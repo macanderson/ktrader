@@ -35,15 +35,19 @@ export interface Stella {
 
 /** Stella keeps a turn for 30 seconds without a reader. */
 const RECONNECTS = 5
+/** Nobody waits longer than this for the end of a turn that is over. Without a reader Stella drops it by itself. */
+const CANCEL_MS = 5_000
 
 export function connectStella({
   url,
   token,
   fetch: send = fetch,
+  cancelMs = CANCEL_MS,
 }: {
   url: string
   token: string
   fetch?: typeof fetch
+  cancelMs?: number
 }): Stella {
   const base = url.replace(/\/+$/, "")
 
@@ -155,6 +159,14 @@ export function connectStella({
     answerTool: (turn, request, output) =>
       post(at(turn, "tool-result"), { request_id: request, output }),
 
-    cancel: (turn) => post(at(turn, "cancel"), {}),
+    async cancel(turn) {
+      const answer = await call(
+        "POST",
+        at(turn, "cancel"),
+        {},
+        AbortSignal.timeout(cancelMs)
+      )
+      await answer.body?.cancel()
+    },
   }
 }

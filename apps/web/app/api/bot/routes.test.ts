@@ -331,6 +331,13 @@ describe("GET /api/bot/history", () => {
     expect(all.check).toMatchObject({ ok: true, count: 0 })
   })
 
+  it("takes a choice of contracts, and refuses one that no contract has", async () => {
+    expect((await history("?class=currencies&asset=EURUSD")).status).toBe(200)
+    const response = await history("?asset=<b>")
+    expect(response.status).toBe(400)
+    expect(((await response.json()) as Refusal).error).toMatch(/no asset "<b>"/)
+  })
+
   it("refuses somebody who may not use the bot", async () => {
     getViewer.mockResolvedValue(member)
     const response = await history("?check=1")
@@ -349,6 +356,7 @@ describe("POST /api/bot/commands", () => {
       const answer = (await response.json()) as CommandAnswer
       expect(answer.entry).toMatchObject({
         userId: "owner",
+        by: "page",
         command,
         outcome: { kind: "done" },
       })

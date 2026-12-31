@@ -16,6 +16,8 @@ import { DataTable } from "@/components/data-table"
 
 type Span = "today" | "day" | "run"
 
+const ABOUT = "Why the bot buys or does not: every look, by what came of it."
+
 const count = (n: number): string => n.toLocaleString("en-US")
 
 function Sums({ sums }: { sums: TallySums }) {
@@ -25,12 +27,12 @@ function Sums({ sums }: { sums: TallySums }) {
       <StatTile
         label="Looks"
         value={count(looks)}
-        note="At one market, once a minute"
+        explain="One look is at one market, once a minute."
       />
       <StatTile
         label="Buys"
         value={count(buys)}
-        note="Looks that led to an order"
+        explain="Looks that led to an order."
       />
       <StatTile label="Orders sent" value={count(sent)} />
       <StatTile label="Orders filled" value={count(filled)} />
@@ -38,7 +40,7 @@ function Sums({ sums }: { sums: TallySums }) {
       <StatTile
         label="Trades"
         value={count(markets)}
-        note="Markets it bought in"
+        explain="Markets that the bot bought in."
       />
     </StatRow>
   )
@@ -54,7 +56,7 @@ export function TurnsPanel({
   const [span, setSpan] = React.useState<Span>("day")
   if (counts === undefined)
     return (
-      <Panel title="Looks and buys" description="Why the bot buys or does not">
+      <Panel title="Looks and buys" explain={ABOUT}>
         <EmptyState
           size="small"
           title="Nothing counted yet"
@@ -85,7 +87,7 @@ export function TurnsPanel({
   return (
     <Panel
       title="Looks and buys"
-      description={`Why the bot buys or does not. Counted since ${momentWords(counts.sinceTs)}`}
+      explain={`${ABOUT} Counted since ${momentWords(counts.sinceTs)}.`}
       action={
         <Segmented
           label="Time to count"

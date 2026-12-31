@@ -43,8 +43,10 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/pack/route.ts": () => import("./pack/route"),
   "app/api/cron/repair/route.ts": () => import("./repair/route"),
   "app/api/cron/scores/route.ts": () => import("./scores/route"),
+  "app/api/cron/track/route.ts": () => import("./track/route"),
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
   "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
+  "app/api/cron/shepherd/route.ts": () => import("./shepherd/route"),
 }
 
 describe("vercel.json", () => {
@@ -78,6 +80,12 @@ describe("vercel.json", () => {
   it("tests the strategies twice an hour, after the data has its new day", () => {
     const scores = settings.crons.find(({ path }) => path.endsWith("/scores"))
     expect(scores?.schedule).toBe("27,57 * * * *")
+  })
+
+  it("writes the track of the strategies down once an hour, after a start of their tests", () => {
+    // The score of a line is the newest one, and a run of the tests that has something to do ends in the hour.
+    const track = settings.crons.find(({ path }) => path.endsWith("/track"))
+    expect(track?.schedule).toBe("31 * * * *")
   })
 
   it("feeds the watch twice an hour, five minutes after the history job starts", () => {
@@ -126,6 +134,15 @@ describe("vercel.json", () => {
     expect(others).toContain(55)
     expect(minutesOf(judge?.schedule ?? "")).toEqual([19, 49])
     for (const minute of [19, 49]) expect(others).not.toContain(minute)
+  })
+
+  it("asks four times an hour whether the shepherd has to wake", () => {
+    // An alarm of the watch waits a quarter of an hour at most, and a wake is over before the next question.
+    const shepherd = settings.crons.find(({ path }) =>
+      path.endsWith("/shepherd")
+    )
+    expect(shepherd?.schedule).toBe("9,24,39,54 * * * *")
+    expect(LONGEST).toBeLessThan(15 * 60)
   })
 
   it("looks for missing results a minute after the journal is copied", () => {

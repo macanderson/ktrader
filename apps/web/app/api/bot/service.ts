@@ -2,10 +2,10 @@
  * The server's side of the Bot page: what the bot last said, what the owner
  * wants from it, and the commands that change the latter.
  *
- * There are two bots, one with real money and one on paper, and each has its
- * own documents, its own list of commands and its own runs in the database.
- * Which one is meant is part of the viewer that every function takes
- * (`side.ts`), so nothing here reads or changes the other one.
+ * Every bot of the list (`@ktrader/core/bots/list`) has its own documents, its own
+ * list of commands and its own runs in the database. Which one is meant is part
+ * of the viewer that every function takes (`BotOwner`), so nothing here reads or
+ * changes another one. What is about all of them is in `api/bots`.
  *
  * The web app never places an order and never talks to the bot. A command is
  * one change of the bot's control document in file storage, which the bot
@@ -24,31 +24,49 @@
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
+import type { WayIn } from "@ktrader/capabilities/approval"
 import {
   type BotControl,
+  defaultPlan,
   type BotPlan,
   type BotStatusDetails,
+  isSubaccount,
+  knowsAccounts,
+  type EquityPoint,
   knowsMoney,
   knowsShares,
   knowsOpenEnds,
   knowsGrowth,
+  knowsList,
   knowsSets,
   planFor,
   planProblem,
   type Rule,
   type RunMode,
   signalCosts,
+  type SignalEntry,
   type SignalHead,
 } from "@ktrader/core"
+import { type BotList, seriesProblem } from "@ktrader/core/bots/list"
+import { botOfRun } from "@ktrader/core/bots/run-id"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
-import { rulesOf, setProblem, someGrow } from "@ktrader/core/plan-legs"
 import {
+  rulesOf,
+  seriesOfPlan,
+  setProblem,
+  someGrow,
+} from "@ktrader/core/plan-legs"
+import {
+  type BotTrade,
   mergeTallies,
   orderStats,
   tradeOf,
   tradeStats,
+  type TradeTally,
 } from "@ktrader/core/records/bot-trades"
+import { profitCurve } from "@ktrader/core/records/profit-curve"
 import { moveProblem, withMove } from "@ktrader/core/release"
+import { tradedParts } from "@ktrader/core/strategy/traded-parts"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
 import type { BotRun, Db, DeletedRun, DocumentStore } from "@ktrader/db"
@@ -56,6 +74,7 @@ import {
   armBot,
   assignRule,
   assignSet,
+  botIdOf,
   can,
   changeBotRelease,
   checkSignalLog,
@@ -64,14 +83,17 @@ import {
   getRun,
   listDeletedRuns,
   listEquity,
+  listLegTallies,
   listOrders,
   listOrderTallies,
   listRuns,
   listTradeTallies,
   neededOf,
   notedPayouts,
+  ownerOfBot,
   readBotActivity,
   readBotControl,
+  readBotList,
   readBotRelease,
   readBotStatus,
   readOwnTrades,
@@ -81,13 +103,25 @@ import {
   saveOwnTrade,
   setBotLimits,
   setBotMoney,
+  setKalshiAccount,
   startOver,
   startPaperRun,
   stopBot,
 } from "@ktrader/db"
 import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
 import { isId, isPrice } from "@ktrader/db/check"
-import { parseMarket } from "@ktrader/kalshi/tickers"
+import { seriesOf } from "@ktrader/kalshi/coins"
+import {
+  type ChoiceParams,
+  choiceOf,
+  choiceProblem,
+  type ContractChoice,
+  EVERY_CONTRACT,
+  isChosen,
+  isEveryContract,
+} from "@ktrader/kalshi/contract-choice"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { closeOf, parseMarket } from "@ktrader/kalshi/tickers"
 
 import type {
   Accounts,
@@ -103,12 +137,15 @@ import type {
   MoneySettings,
   OrderHistory,
   OwnTradeList,
+  RecordSums,
   RecordView,
   Refusal,
   RefusalReason,
+  RunView,
   TradeRecord,
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
+import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem, needsShares } from "../../bot/money"
 import {
@@ -131,6 +168,7 @@ import {
   lostWords,
   noBotForReal,
   OLD_BOT,
+  OLD_FOR_LIST,
   OLD_FOR_OPEN_ENDS,
   OLD_FOR_SHARES,
   OLD_FOR_PAPER_RUN,
@@ -138,6 +176,7 @@ import {
   oldForStrategy,
   PAPER_RUN_LIMITS_FIXED,
 } from "../../bot/words"
+import { marketName, nameInSentence } from "../../strategies/markets"
 import { isStrategyRef, ruleOf } from "../../strategies/names"
 import { logError } from "../../../server/log"
 import {
@@ -150,8 +189,10 @@ import {
 export interface BotTools {
   /** The stand-in that is read, by name. Null for the deployment's own storage. */
   sample: string | null
-  /** Who asks, and which of their two bots is meant. */
+  /** Who asks, and which of their bots is meant. */
   viewer: BotOwner
+  /** What a bot of the list is called. Left out for the two from before the list. */
+  name?: string
   store: DocumentStore
   /** The database, or null when none is connected. Rejects when it cannot be reached. */
   openDb: () => Promise<Db | null>
@@ -174,7 +215,7 @@ const no = (
 ): Answer<never> => ({ ok: false, status, refusal: { reason, error } })
 
 const NOT_ALLOWED = no(403, "not_allowed", "This account may not use the bot.")
-const NO_FILE_STORAGE = no(
+export const NO_FILE_STORAGE = no(
   503,
   "no_file_storage",
   "There is no file storage, so the bot cannot be given a command. Connect a Blob store to the project on Vercel and deploy again."
@@ -197,8 +238,9 @@ export const LOG_LINES = 100
 export const ORDERS_AT_ONCE = 100
 /** Runs to choose from. */
 const NEWEST_RUNS = 20
-/** Markets that the record counts, and how many of them are listed. */
-export const MOST_TRADES = 5_000
+/** Runs whose plans say which strategy made a trade. */
+const MOST_RUNS = 500
+/** Trades that the record lists. It counts every one. */
 export const TRADES_LISTED = 50
 /** Commands on the page. */
 export const NEWEST_COMMANDS = 20
@@ -240,6 +282,8 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
   return yes(
     readingOf({
       side: sideOf(viewer),
+      bot: botIdOf(viewer),
+      name: tools.name ?? null,
       sample,
       now,
       storage: store.kind,
@@ -271,10 +315,20 @@ export interface HistoryRequest {
   run: string | null
   /** `older` of the answer before, for the next page of orders. */
   before: string | null
+  /** Which contracts it is about: orders, record, curve, signals and noted prices. Left out, every contract. */
+  choice?: ContractChoice
   /** `older` of the signal log in the answer before. Left out for its newest lines. */
   beforeLine?: number | null
   /** How many orders and lines one answer has. Left out for as many as the page shows. */
   most?: number
+}
+
+/** The choice of contracts in an address, or in what a program asks for. */
+export function askedContracts(params: ChoiceParams): Answer<ContractChoice> {
+  const problem = choiceProblem(params)
+  return problem === null
+    ? yes(choiceOf(params))
+    : no(400, "bad_request", problem)
 }
 
 async function readCheck(
@@ -301,9 +355,29 @@ async function readDeleted({
   }
 }
 
+/**
+ * The lines about the chosen contracts, oldest first. A fill and the end of an order name the
+ * line of their signal and no market, so one whose signal is older than these lines is left out.
+ */
+function linesAbout(
+  choice: ContractChoice,
+  entries: readonly SignalEntry[]
+): readonly SignalEntry[] {
+  if (isEveryContract(choice)) return entries
+  const signals = new Set<number>()
+  return entries.filter(({ seq, line }) => {
+    if (line.kind === "fill" || line.kind === "order")
+      return signals.has(line.signal)
+    if (line.kind !== "signal" && line.kind !== "quote") return false
+    if (!isChosen(choice, line.ticker)) return false
+    if (line.kind === "signal") signals.add(seq)
+    return true
+  })
+}
+
 async function readLog(
   tools: BotTools,
-  { check, beforeLine = null, most }: HistoryRequest,
+  { check, beforeLine = null, most, choice = EVERY_CONTRACT }: HistoryRequest,
   now: number
 ): Promise<Pick<BotHistory, "check" | "log">> {
   const { store, viewer } = tools
@@ -330,9 +404,12 @@ async function readLog(
       ),
       readDeleted(tools),
     ])
-    const known = withoutRuns(
-      lines,
-      deleted.map(({ runId }) => runId)
+    const known = linesAbout(
+      choice,
+      withoutRuns(
+        lines,
+        deleted.map(({ runId }) => runId)
+      )
     )
     const isPaged = most !== undefined || beforeLine !== null
     const size = most ?? LOG_LINES
@@ -343,7 +420,7 @@ async function readLog(
           )
         : known
     ).slice(-size)
-    // A page that lost lines to a deleted run is shorter, or empty, and still leads to the next one.
+    // A page that lost lines to a deleted run or to the choice is shorter, or empty, and still leads to the next one.
     const oldest = (entries.length === size && entries[0]?.seq) || from
     return {
       check: proof,
@@ -368,9 +445,50 @@ const unread =
     return null
   }
 
+const readNoted = (
+  store: DocumentStore
+): Promise<ReadonlyMap<string, number> | undefined> =>
+  notedPayouts(store)
+    .catch(unread("reading what markets paid"))
+    .then((noted) => noted ?? undefined)
+
+/** `listEquity` for the chosen contracts of a run. The bot writes its curve down for all of them together, so this one is made of their trades. */
+async function curveOf(
+  { store, viewer }: Pick<BotTools, "store" | "viewer">,
+  db: Db,
+  { id, mode, startedTs }: Pick<RunView, "id" | "mode" | "startedTs">,
+  choice: ContractChoice
+): Promise<EquityPoint[]> {
+  const noted = await readNoted(store)
+  const tallies = await listTradeTallies(db, viewer, mode, { runId: id, noted })
+  const trades = tallies
+    .filter(({ ticker }) => isChosen(choice, ticker))
+    .map(tradeOf)
+  return profitCurve(trades, startedTs, closeOf)
+}
+
+/** The series of the chosen contracts that a run had orders on. Undefined for every contract. */
+async function seriesIn(
+  db: Db,
+  viewer: BotOwner,
+  { id, mode }: Pick<RunView, "id" | "mode">,
+  choice: ContractChoice
+): Promise<string[] | undefined> {
+  if (isEveryContract(choice)) return undefined
+  const tallies = await listOrderTallies(db, viewer, mode, { runId: id })
+  return tallies.flatMap(({ series }) =>
+    isChosen(choice, series) ? [series] : []
+  )
+}
+
 async function readOrders(
   { openDb, viewer, store }: BotTools,
-  { run, before, most = ORDERS_AT_ONCE }: HistoryRequest
+  {
+    run,
+    before,
+    most = ORDERS_AT_ONCE,
+    choice = EVERY_CONTRACT,
+  }: HistoryRequest
 ): Promise<OrderHistory> {
   try {
     const db = await openDb()
@@ -378,6 +496,7 @@ async function readOrders(
     const { rows } = await listRuns(db, viewer, {
       limit: NEWEST_RUNS,
       modes: MODES_OF[sideOf(viewer)],
+      botId: botIdOf(viewer),
     })
     const runs = rows.map(
       ({
@@ -410,23 +529,29 @@ async function readOrders(
             .then((status) => status?.runId ?? null)
             .catch(unread("reading the bot's status"))
         : run
-    const runId =
-      runs.find(({ id }) => id === current)?.id ?? runs[0]?.id ?? null
-    if (runId === null)
+    const shown = runs.find(({ id }) => id === current) ?? runs[0]
+    if (shown === undefined)
       return {
         state: "ready",
         runs,
-        runId,
+        runId: null,
         orders: [],
         older: null,
         equity: [],
       }
+    const runId = shown.id
     const orders = await listOrders(db, viewer, runId, {
       cursor: before,
       limit: most,
+      series: await seriesIn(db, viewer, shown, choice),
     })
     // The curve belongs to the run, not to a page of its orders.
-    const equity = before === null ? await listEquity(db, viewer, runId) : []
+    const equity =
+      before !== null
+        ? []
+        : isEveryContract(choice)
+          ? await listEquity(db, viewer, runId)
+          : await curveOf({ store, viewer }, db, shown, choice)
     return {
       state: "ready",
       runs,
@@ -459,45 +584,70 @@ async function modeOf({
  * Wins, losses and orders of every run in the mode that the bot trades in. The
  * record is counted from the fills and the results in the database, so it
  * covers what the bot did before it had one.
+ *
+ * @param choice Which contracts count. The sums of all stand beside theirs.
  */
-async function readRecord({
-  openDb,
-  viewer,
-  store,
-}: BotTools): Promise<TradeRecord> {
+export async function readRecord(
+  { openDb, viewer, store }: BotTools,
+  choice: ContractChoice = EVERY_CONTRACT
+): Promise<TradeRecord> {
   try {
     const db = await openDb()
     if (!db) return { state: "no_database" }
     const mode = await modeOf({ store, viewer })
-    const noted = await notedPayouts(store).catch(
-      unread("reading what markets paid")
-    )
-    const [runs, tallies, orders] = await Promise.all([
-      listRuns(db, viewer, { limit: NEWEST_RUNS, modes: [mode] }),
-      listTradeTallies(db, viewer, mode, MOST_TRADES, noted ?? undefined),
-      listOrderTallies(db, viewer, mode),
+    const noted = await readNoted(store)
+    const botId = botIdOf(viewer)
+    const [{ rows: runs }, tallies, orders, { control }] = await Promise.all([
+      listRuns(db, viewer, { limit: MOST_RUNS, modes: [mode], botId }),
+      listLegTallies(db, viewer, mode, { botId, noted }),
+      listOrderTallies(db, viewer, mode, { botId }),
+      readBotControl(store, viewer, unread("reading the bot's commands")),
     ])
-    const viewOf = (isIn: (runId: string) => boolean): RecordView => {
-      const trades = mergeTallies(
-        tallies.filter(({ runId }) => isIn(runId))
-      ).map(tradeOf)
+    const isWhole = isEveryContract(choice)
+    const chosen = tallies.filter(({ ticker }) => isChosen(choice, ticker))
+    const chosenOrders = orders.filter(({ series }) => isChosen(choice, series))
+    const of = <T extends { runId: string }>(
+      lines: readonly T[],
+      run: string | null
+    ): readonly T[] =>
+      run === null ? lines : lines.filter(({ runId }) => runId === run)
+    const tradesOf = (lines: readonly TradeTally[]): BotTrade[] =>
+      mergeTallies(lines).map(tradeOf)
+    /** Of one run, or of every run without one. `plan` is what it trades, also before the first trade. */
+    const viewOf = (run: BotRun | null, plan: BotPlan | null): RecordView => {
+      const own = of(chosen, run?.id ?? null)
+      const trades = tradesOf(own)
       return {
         trades: tradeStats(trades),
-        orders: orderStats(orders.filter(({ runId }) => isIn(runId))),
+        orders: orderStats(of(chosenOrders, run?.id ?? null)),
         recent: trades.sort((a, b) => b.ts - a.ts).slice(0, TRADES_LISTED),
+        parts: tradedParts({
+          plan,
+          defaults: DEFAULT_SERIES,
+          runs: run ? [run] : runs,
+          tallies: own,
+          seriesOf,
+        }).filter(({ series }) => isChosen(choice, series)),
       }
     }
-    const [newest] = runs.rows
+    const sumsOf = (run: string | null): RecordSums => ({
+      trades: tradeStats(tradesOf(of(tallies, run))),
+      orders: orderStats(of(orders, run)),
+    })
+    const [newest] = runs
     return {
       state: "ready",
       mode,
-      all: viewOf(() => true),
-      run: newest ? viewOf((runId) => runId === newest.id) : null,
-      runs: runs.rows.map(({ id, startedTs, endedTs, stopReason, pnl }) => {
+      all: viewOf(null, control.plan),
+      run: newest ? viewOf(newest, newest.plan) : null,
+      every: { all: sumsOf(null), run: newest ? sumsOf(newest.id) : null },
+      runs: runs.slice(0, NEWEST_RUNS).map((one) => {
+        const { id, startedTs, endedTs, stopReason } = one
+        const own = of(chosen, id)
         const { sent, filled, partly, filledQty } = orderStats(
-          orders.filter(({ runId }) => runId === id)
+          of(chosenOrders, id)
         )
-        const own = tallies.filter(({ runId }) => runId === id)
+        const pnl = isWhole ? one.pnl : tradeStats(tradesOf(own)).net
         return {
           id,
           startedTs,
@@ -510,7 +660,6 @@ async function readRecord({
           pnl,
         }
       }),
-      isCut: tallies.length === MOST_TRADES,
     }
   } catch (error) {
     logError("reading the bot's record", error)
@@ -518,7 +667,7 @@ async function readRecord({
   }
 }
 
-const listCommands = async ({
+export const listCommands = async ({
   store,
   viewer,
 }: BotTools): Promise<CommandList> => {
@@ -530,10 +679,17 @@ const listCommands = async ({
   }
 }
 
-async function readOwn({ store, viewer }: BotTools): Promise<OwnTradeList> {
+async function readOwn(
+  { store, viewer }: BotTools,
+  choice: ContractChoice
+): Promise<OwnTradeList> {
   try {
     const trades = await readOwnTrades(store, viewer)
-    return trades === null ? { state: "damaged" } : { state: "ready", trades }
+    if (trades === null) return { state: "damaged" }
+    return {
+      state: "ready",
+      trades: trades.filter(({ ticker }) => isChosen(choice, ticker)),
+    }
   } catch (error) {
     logError("reading the owner's own trades", error)
     return { state: "unreachable" }
@@ -548,12 +704,13 @@ export async function readHistory(
   if (!can(tools.viewer, "practice_bot")) return NOT_ALLOWED
   if (tools.store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
+  const { choice = EVERY_CONTRACT } = request
   const [log, orders, record, commands, own] = await Promise.all([
     readLog(tools, request, now),
     readOrders(tools, request),
-    request.before === null ? readRecord(tools) : null,
+    request.before === null ? readRecord(tools, choice) : null,
     listCommands(tools),
-    request.before === null ? readOwn(tools) : null,
+    request.before === null ? readOwn(tools, choice) : null,
   ])
   return yes({ now, ...log, orders, record, commands, own })
 }
@@ -646,12 +803,13 @@ export async function deletableRun(
         "Only a run on paper can be deleted. What was traded on an exchange stays."
       )
     if (run.endedTs === null) {
-      const status = await readBotStatus(store, { ...viewer, side: "paper" })
+      const bot = ownerOfBot(viewer, { id: botOfRun(run), side: "paper" })
+      const status = await readBotStatus(store, bot)
       if (status?.runId === runId)
         return no(
           409,
           "run_open",
-          "This run is still going on. Stop the bot on paper first, then delete the run."
+          "This run is still going on. Stop its bot first, then delete the run."
         )
     }
     return yes(run)
@@ -759,6 +917,13 @@ function parseCommand(
           }
         : BAD_REQUEST
     }
+    case "kalshi_account": {
+      const { subaccount } = sent
+      // Paper money is in no account at Kalshi.
+      return side === "real" && isSubaccount(subaccount)
+        ? { kind: "kalshi_account", subaccount }
+        : BAD_REQUEST
+    }
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -783,6 +948,7 @@ const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   limits: false,
   money: false,
   paper_run: false,
+  kalshi_account: false,
   // Without the order in its books the bot can be started again.
   clear: false,
   move: false,
@@ -795,7 +961,8 @@ export const takesRiskAway = (kind: unknown): boolean =>
   Object.hasOwn(TAKES_RISK_AWAY, kind) &&
   TAKES_RISK_AWAY[kind as BotCommand["kind"]]
 
-class Refused extends Error {
+/** Thrown inside a change, with what the page is told. */
+export class Refused extends Error {
   constructor(
     readonly reason: RefusalReason,
     readonly problem: string
@@ -814,6 +981,56 @@ const onlyOn =
         "The strategies of this bot have changed since this was proposed, so nothing was moved. Load the page again to see what fits now."
       )
   }
+
+/**
+ * The last word of the bot, or, from a bot that was just made and has said nothing yet,
+ * that of the old bot of its side: it runs in the same program, so it can do the same.
+ */
+async function spokesmanOf({
+  store,
+  viewer,
+}: Pick<BotTools, "store" | "viewer">): Promise<BotReading["status"]> {
+  const own = await readBotStatus(store, viewer)
+  if (own !== null || viewer.botId === undefined) return own
+  const side = sideOf(viewer)
+  return readBotStatus(store, ownerOfBot(viewer, { id: side, side }))
+}
+
+/** What the old bot with real money trades now, and what it still holds something on. While it is off it leaves its series to others. */
+async function seriesOfOld({
+  store,
+  viewer,
+}: Pick<BotTools, "store" | "viewer">): Promise<string[]> {
+  const old = ownerOfBot(viewer, { id: "real", side: "real" })
+  const [{ enabled, plan }, status] = await Promise.all([
+    controlNow(store, old),
+    readBotStatus(store, old),
+  ])
+  return [
+    ...(enabled ? seriesOfPlan(plan ?? defaultPlan(), DEFAULT_SERIES) : []),
+    ...(status?.positions ?? []).map(({ ticker }) => seriesOf(ticker)),
+  ]
+}
+
+/** Refuses a plan with a series that another bot trades with real money. */
+export async function mustHaveSeries(
+  tools: Pick<BotTools, "store" | "viewer">,
+  plan: BotPlan,
+  bots: BotList | null = null
+): Promise<void> {
+  const { store, viewer } = tools
+  if (sideOf(viewer) !== "real") return
+  const list = bots ?? (await readBotList(store, viewer))?.bots
+  const bot = list?.find(({ id }) => id === botIdOf(viewer))
+  // Whoever cannot read the list knows of the two old bots only, and they never trade the same money.
+  if (list === undefined || bot === undefined) return
+  const problem = seriesProblem(
+    ...([list, bot, seriesOfPlan(plan, DEFAULT_SERIES)] as const),
+    viewer.botId === undefined ? {} : { real: await seriesOfOld(tools) },
+    (series) => nameInSentence(marketName(series))
+  )
+  if (problem !== null) throw new Refused("series_taken", problem)
+}
 
 /** The commands as they stand. Throws when they cannot be read: nobody should act on a guess. */
 async function controlNow(
@@ -862,7 +1079,7 @@ async function mustKnowOpenLimits(
 ): Promise<void> {
   if (
     Object.values(limits).includes(null) &&
-    !knowsOpenEnds(await readBotStatus(store, viewer))
+    !knowsOpenEnds(await spokesmanOf({ store, viewer }))
   )
     throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
 }
@@ -879,7 +1096,10 @@ function mustKnowRules(
 }
 
 /** The same for all rules of a plan. An older bot also takes commands with several strategies for damaged ones, and stops. */
-function mustKnowPlan(status: BotStatusDetails | null, plan: BotPlan): void {
+export function mustKnowPlan(
+  status: BotStatusDetails | null,
+  plan: BotPlan
+): void {
   mustKnowRules(status, rulesOf(plan))
   if (plan.kind === "set" && !knowsSets(status))
     throw new Refused("old_bot", OLD_FOR_SETS)
@@ -899,7 +1119,7 @@ async function ruleNamed(strategy: string, tools: BotTools): Promise<Rule> {
 }
 
 /** The plan of the strategies that a command names. A rule that the bot's plan `held` holds is looked up there, and every other one by its name. */
-async function planNamed(
+export async function planNamed(
   sent: readonly SetLeg[],
   held: BotPlan | null,
   tools: BotTools
@@ -933,6 +1153,11 @@ async function carryOut(
   now: number
 ): Promise<number> {
   const { store, viewer } = tools
+  // A program from before the list never reads the commands of any other bot.
+  if (viewer.botId !== undefined && command.kind !== "stop") {
+    const status = await spokesmanOf(tools)
+    if (!knowsList(status)) throw new Refused("old_bot", OLD_FOR_LIST)
+  }
   switch (command.kind) {
     case "arm": {
       // Nobody but this page changes the mode or the plan, so they are still the same a moment later.
@@ -951,7 +1176,8 @@ async function carryOut(
         )
       const problem = plan === null ? null : planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
-      const status = await readBotStatus(store, viewer)
+      await mustHaveSeries(tools, plan ?? defaultPlan())
+      const status = await spokesmanOf(tools)
       const missing = noBotForReal(
         { side: sideOf(viewer), status, statusUnreachable: false },
         now
@@ -992,7 +1218,7 @@ async function carryOut(
     }
     case "money": {
       const { money, limits, newAccount } = command
-      const status = await readBotStatus(store, viewer)
+      const status = await spokesmanOf(tools)
       if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
       // A bot from before there were shares takes commands that name one for damaged, and stays off.
       if (needsShares(money) && !knowsShares(status))
@@ -1025,7 +1251,8 @@ async function carryOut(
     }
     case "assign": {
       const rule = await ruleNamed(command.strategy, tools)
-      mustKnowRules(await readBotStatus(store, viewer), [rule])
+      mustKnowRules(await spokesmanOf(tools), [rule])
+      await mustHaveSeries(tools, planFor(rule))
       await controlNow(store, viewer)
       await assignRule(store, viewer, now, rule, onlyOn(command.onPlan))
       break
@@ -1039,7 +1266,7 @@ async function carryOut(
       const problem = planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
       mustBeOnPaper(control, "A new paper account")
-      const status = await readBotStatus(store, viewer)
+      const status = await spokesmanOf(tools)
       // The change holds money settings, limits that are off, and a permission without an end.
       if (!knowsMoney(status)) throw new Refused("old_bot", OLD_BOT)
       if (!knowsOpenEnds(status))
@@ -1051,10 +1278,24 @@ async function carryOut(
     case "assign_set": {
       const { plan: held } = await controlNow(store, viewer)
       const plan = await planNamed(command.legs, held, tools)
-      mustKnowPlan(await readBotStatus(store, viewer), plan)
+      mustKnowPlan(await spokesmanOf(tools), plan)
+      await mustHaveSeries(tools, plan)
       await (plan.kind === "rule"
         ? assignRule(store, viewer, now, plan.rule, onlyOn(command.onPlan))
         : assignSet(store, viewer, now, plan.legs, onlyOn(command.onPlan)))
+      break
+    }
+    case "kalshi_account": {
+      const { subaccount } = command
+      await controlNow(store, viewer)
+      const status = await readBotStatus(store, viewer)
+      if (!knowsAccounts(status)) {
+        const no = withoutAccounts({ status, statusUnreachable: false })
+        throw new Refused(no.reason, no.error)
+      }
+      const problem = accountProblem(status.accounts, subaccount)
+      if (problem !== null) throw new Refused("bad_account", problem)
+      await setKalshiAccount(store, viewer, now, subaccount)
       break
     }
     case "clear": {
@@ -1095,13 +1336,17 @@ async function carryOut(
   return (await controlNow(store, viewer)).revision
 }
 
+/** How a command is given today. `CommandEntry.by` holds it. */
+export type Giver = "page" | WayIn
+
 /**
  * Writes a command down, carries it out and writes down what came of it.
  * `body` is whatever the page sent.
  */
 export async function sendCommand(
   tools: BotTools,
-  body: unknown
+  body: unknown,
+  by?: Giver
 ): Promise<Answer<CommandAnswer>> {
   const { viewer, store } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
@@ -1113,6 +1358,7 @@ export async function sendCommand(
     id: tools.newId(),
     ts: now,
     userId: viewer.userId,
+    ...(by && { by }),
     command,
     outcome: null,
   }

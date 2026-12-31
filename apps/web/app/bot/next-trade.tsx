@@ -1,4 +1,5 @@
 import type { Rule } from "@ktrader/core"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { dollars } from "@ktrader/ui/lib/format"
 
 import { exampleWords, type NextTrade, nextTradeWords } from "./money"
@@ -48,7 +49,13 @@ export function NextTrades({
           </div>
         ))}
       </dl>
-      <p className="text-xs text-muted-foreground">{exampleWords(rule)}</p>
+      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+        <p>{exampleWords(rule)}</p>
+        <Explain about="the example">
+          The numbers are made up. They show how these settings size one trade,
+          at the account&rsquo;s size and at ten and a hundred times that.
+        </Explain>
+      </div>
     </div>
   )
 }

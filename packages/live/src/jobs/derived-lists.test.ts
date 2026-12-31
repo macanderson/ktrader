@@ -1,5 +1,5 @@
 /**
- * What the jobs keep and learn from follows from the rows of `coin-rows.ts` alone. This
+ * What the jobs keep and learn from follows from the rows of `series-rows.ts` alone. This
  * writes today's lists out, so that a change of the rows' form that adds or drops a
  * series is seen. A new row changes them too: then add it here.
  */

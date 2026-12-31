@@ -2,7 +2,7 @@
   "name": "ktrader",
   "version": "0.1.0",
   "private": true,
-  "description": "Real-time signal terminal for Kalshi's Bitcoin contracts",
+  "description": "Live odds, edges after fees, order flow and trading bots for Kalshi's short contracts",
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",

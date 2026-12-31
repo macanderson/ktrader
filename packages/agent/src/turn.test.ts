@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest"
 
 import { askModel } from "./ask"
 import type { Provider } from "./provider"
+import { openPurse } from "./purse"
 import { connectStella } from "./stella"
 import { type ClaudeSaid, fakeAnthropic } from "./testing/anthropic"
 import { type FakeEngine, fakeEngine } from "./testing/engine"
@@ -57,13 +58,13 @@ const turn = (
       },
       emit: (event) => events.push(event),
       signal: new AbortController().signal,
-      limitUsd: 0.5,
+      purse: openPurse(0.5),
       ...over,
     }),
   }
 }
 const callsStatus = {
-  calls: [{ name: "bot_status", input: { side: "paper" } }],
+  calls: [{ name: "bot_status", input: { bot: "paper" } }],
 }
 
 it("calls a tool, answers with what it said and adds up the cost", async () => {
@@ -77,7 +78,7 @@ it("calls a tool, answers with what it said and adds up the cost", async () => {
     costUsd: 0.002,
     models: ["maker/model"],
   })
-  expect(run.called).toEqual([["bot_status", { side: "paper" }]])
+  expect(run.called).toEqual([["bot_status", { bot: "paper" }]])
   expect(run.text()).toBe("The bot is on.")
   expect(router.asked[1]?.messages.at(-1)).toEqual({
     role: "tool",
@@ -141,10 +142,7 @@ it("does not run a tool that is not there", async () => {
 })
 
 it("stops at the limit and says so", async () => {
-  const run = turn(
-    fakeOpenAi(() => ({ ...callsStatus, cost: 0.3 })),
-    { limitUsd: 0.5 }
-  )
+  const run = turn(fakeOpenAi(() => ({ ...callsStatus, cost: 0.3 })))
   const end = await run.end
   expect(end).toMatchObject({ ok: false, costUsd: 0.6 })
   expect(end.text).toContain("more than one message may cost")
@@ -176,6 +174,42 @@ it("does not make up a cost that the provider does not say", async () => {
   expect(await run.end).toMatchObject({ ok: true, costUsd: null })
 })
 
+it("holds the limit with a model whose price nobody knows, and lets Stella hold it too", async () => {
+  // At the dearest price that is known a million tokens read are 10 dollars or more.
+  const claude = fakeAnthropic(() => ({
+    ...callsStatus,
+    usage: { read: 30_000 },
+  }))
+  const purse = openPurse(0.5)
+  const run = turn(
+    claude,
+    { purse },
+    { ...AT_ANTHROPIC, model: "claude-opus-99" }
+  )
+  const end = await run.end
+  expect(end).toMatchObject({ ok: false, costUsd: null })
+  expect(end.text).toContain("more than one message may cost")
+  expect(claude.asked).toHaveLength(2)
+  expect(purse.spentUsd).toBeGreaterThanOrEqual(0.5)
+  expect(engine.costs.reduce((sum, cost) => sum + cost)).toBeCloseTo(
+    purse.spentUsd
+  )
+})
+
+it("counts an answer that broke off, and says that nobody knows the sum", async () => {
+  const purse = openPurse(0.5)
+  const run = turn(
+    fakeOpenAi((_, count) =>
+      count === 1
+        ? { text: "The bot is ".repeat(300), breaksOff: true }
+        : { text: "On.", cost: 0.01 }
+    ),
+    { purse }
+  )
+  expect(await run.end).toMatchObject({ ok: true, text: "On.", costUsd: null })
+  expect(purse.spentUsd).toBeGreaterThan(0.05)
+})
+
 it("runs a whole turn with Anthropic, and tells Stella who answers", async () => {
   const answers: ClaudeSaid[] = [
     { thinking: "Look first.", ...callsStatus },
@@ -190,7 +224,7 @@ it("runs a whole turn with Anthropic, and tells Stella who answers", async () =>
   })
   // Twice 100 tokens read and 10 written.
   expect((await run.end).costUsd).toBeCloseTo(0.0012, 10)
-  expect(run.called).toEqual([["bot_status", { side: "paper" }]])
+  expect(run.called).toEqual([["bot_status", { bot: "paper" }]])
   expect(JSON.stringify(claude.asked[1]?.messages)).toContain("signed 1")
   expect(engine.turns[0]).toMatchObject({
     provider_id: "api.anthropic.com",
@@ -212,6 +246,37 @@ it("cancels at Stella when the owner stops it", async () => {
   )
   await expect(run.end).rejects.toThrow()
   expect(engine.cancelled).toBe(1)
+})
+
+it("does not wait for a Stella that hangs to let a turn go", async () => {
+  const stop = new AbortController()
+  const purse = openPurse(0.5)
+  const run = turn(
+    fakeOpenAi(() => callsStatus),
+    {
+      purse,
+      signal: stop.signal,
+      stella: connectStella({
+        ...engine,
+        cancelMs: 1,
+        fetch: (url, init) =>
+          (url as string).endsWith("/cancel")
+            ? new Promise((_, reject) => {
+                init?.signal?.addEventListener("abort", () =>
+                  reject(new Error("Nobody waits."))
+                )
+              })
+            : fetch(url, init),
+      }),
+      callTool: () => {
+        stop.abort()
+        return Promise.resolve({ ok: true, text: "" })
+      },
+    }
+  )
+  await expect(run.end).rejects.toThrow()
+  // What it cost is known all the same.
+  expect(purse.costUsd).toBe(0.001)
 })
 
 it("keeps the token out of an error", async () => {

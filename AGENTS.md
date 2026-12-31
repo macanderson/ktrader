@@ -1,9 +1,9 @@
 # ktrader: working agreements
 
-Real-time signal terminal for Kalshi's Bitcoin contracts: the 15-minute up/down
-markets and the hourly price-level ladders. It shows signals, links to the
-contract, backtests rules and trades the strategies its owner assigns through a
-separate bot, with real money or on paper.
+Real-time signal terminal for Kalshi's short contracts, asset class by asset class. It
+shows live odds for Bitcoin's 15-minute up/down markets and hourly price levels, links to
+the contract, backtests rules and trades the strategies its owner assigns through a
+separate bot, on more coins and on stock indexes too, with real money or on paper.
 Today it serves its owner. It is becoming a paid product for many customers.
 
 First command of every session: `node scripts/progress.mjs start`. It keeps your work safe
@@ -26,6 +26,7 @@ customers' bots.
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
 | `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. Only reads. Outside the pnpm workspace                                                                          |
 | `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |
+| `apps/stella`                   | Stella's server on AWS: many coding sessions at once, each with its own checkout, branch and pull request. The door to the engine of the in-app agent                            |
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
 | `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The log of changes. `docs/agent.md`                                                            |
@@ -243,7 +244,9 @@ cannot show it, do not merge.
   tests have run. `research/README.md` lists them.
 - **Words for people.** What people see while they use ktrader, so pages, buttons, errors
   and mails: plain words, short sentences, sentence case, verbs on buttons, one name per
-  thing, no exclamation marks. An error says what went wrong and what to do now. Everything
+  thing, no exclamation marks. An error says what went wrong and what to do now. A page shows
+  numbers, states and controls, and what explains them goes behind an icon with `Explain`
+  ("Explanations" in `docs/architecture.md`, the owner's decision of 30 December 2026). Everything
   else is written for agents, as above.
 - **UI primitives.** Add them with `pnpm dlx shadcn@latest add <name> -c apps/web`.
   Do not hand-edit `packages/ui/src/components`; extend in `src/kit` with `cva`.

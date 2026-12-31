@@ -29,6 +29,10 @@ describe("the name of the contracts of a series", () => {
     expect(marketName("TEST", ladder)).toBe("TEST")
   })
 
+  it("says what is traded and how for what is no coin", () => {
+    expect(marketName("KXINXU")).toBe("S&P 500, hourly levels")
+  })
+
   it("stays the ticker of a series that is not followed, so no coin is named for it", () => {
     expect(marketName("KXABC15M")).toBe("KXABC15M")
     expect(marketName("TEST")).toBe("TEST")

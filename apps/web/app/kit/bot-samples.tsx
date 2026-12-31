@@ -49,12 +49,9 @@ import {
   windowQuote,
   windowSpec,
 } from "@/app/kit/samples"
-import {
-  type BotData,
-  BotHeader,
-  type BotHandlers,
-  BotView,
-} from "@/components/views/bot"
+import { sampleTrading } from "@/app/kit/sample-trading"
+import type { BotData, BotHandlers } from "@/components/bot/data"
+import { BotHeader, BotView } from "@/components/views/bot"
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -419,6 +416,7 @@ const RECORD: RecordView = {
     },
   ]),
   recent: TRADES,
+  parts: [],
 }
 
 /** Nothing is sent from the gallery. */
@@ -554,6 +552,7 @@ function botSample({
       mode: status.mode,
       all: RECORD,
       run: null,
+      every: { all: RECORD, run: null },
       runs: [
         {
           id: status.runId ?? "r1",
@@ -578,7 +577,6 @@ function botSample({
           pnl: 11_520_000,
         },
       ],
-      isCut: false,
     },
     commands: { state: "ready", entries: COMMANDS },
     own: { state: "ready", trades: own },
@@ -602,7 +600,7 @@ function botSample({
             checkpoint: null,
             notes: [],
           },
-          setupTests: {},
+          trading: sampleTrading(reading),
         }}
       />
     </>

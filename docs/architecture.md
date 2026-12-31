@@ -1,6 +1,6 @@
 # Architecture
 
-ktrader watches Kalshi's Bitcoin contracts, works out its own odds for each one,
+ktrader watches Kalshi's short contracts on coins and stock indexes, works out its own odds for each one,
 compares them with Kalshi's price after fees, and records every prediction with
 its real result. A rule that survives testing can be traded by a separate bot.
 
@@ -38,6 +38,7 @@ flowchart LR
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
 | `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
+| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent (types only)            |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
@@ -111,7 +112,7 @@ the recorder does, in the owner's private storage and for the owner's own resear
 recorded order books needs the index of the same second.
 
 **More coins.** The coins and their up-or-down series are data and nothing else: one
-row for a coin and one for a series in `packages/kalshi/src/coin-rows.ts` (nine
+row for a coin and one for a series in `packages/kalshi/src/series-rows.ts` (nine
 coins, each with a 15-minute series: Bitcoin, Ether, Solana, XRP, Dogecoin,
 Hyperliquid, BNB, Zcash, and NEAR). A row has the source and the id of the price that
 settles the coin's contracts, how many decimals a reading and a result have, and the
@@ -123,7 +124,18 @@ a rule was tested on that series' own history (`tested`, read through
 `TESTED_SERIES`): those are the series to offer where a strategy is given a series
 to trade. Every series is heard, kept, and learned from either way, and a bot trades
 whatever series its owner's plan names. A row says nothing about what a rule earns
-on a coin. A hub is about one series and its coin (`createHub({ of })`): the coin's
+on a coin.
+
+**Kinds of contract.** The same file says for every series what it is about: its asset, the
+class of that asset (crypto, currencies, stock indexes, commodities, interest rates), and
+what its contracts ask and for how long. A new kind is one row there. `contract-kinds.ts` beside it turns
+a market into those three facts, and `contract-choice.ts` is the one way to choose contracts by
+them: in the address of a page, in `GET /api/bot/history` and in the capabilities. Within a
+facet any of the chosen ids will do, and the facets narrow each other. A series without a row is
+"Other" and keeps its ticker as its asset, so it counts in the whole and never as Bitcoin. The row
+of a series whose asset is in `ASSETS` names contracts and does no more: nothing reads their prices.
+
+A hub is about one series and its coin (`createHub({ of })`): the coin's
 own index, its own contracts, and its own estimate from the exchanges' price of that
 coin. Bitcoin's hub also carries Bitcoin's hourly contracts. Whoever builds an
 engine for a hub takes the coin from the hub (`hub.of`), as the minute job does. A
@@ -134,10 +146,11 @@ weeks of results of its own has no weights. Its odds stay Kalshi's price, so a r
 that buys on an edge of those odds buys nothing there. Nothing is borrowed from
 Bitcoin.
 
-**Prices that are no coin.** A row can also be a currency, a stock index, a yield, a
-metal or oil. It says what the price counts (`unit`), whether one reading or an average
+**Prices that are no coin.** A row of `COINS` can also be a currency, a stock index, a yield, a
+metal or oil. It says its class (`class`), what the price counts (`unit`), whether one reading or an average
 settles (`settlesOn`), what the exchanges call it or that they do not trade it
-(`pair: null`), and when it is made (`tradingHours`). None of them is followed yet. A
+(`pair: null`), and when it is made (`tradingHours`). None of them is followed yet. One
+that pages can only name is a row of `ASSETS` in the same file. A
 row whose settling price nobody here reads stays a row (`isFollowed` in `coins.ts`).
 
 - **A market that no row knows** is of the kind `other` and about no coin (`coinOf` in
@@ -454,8 +467,8 @@ again can create a second one. Kalshi does not promise to refuse a repeated clie
 refuses every new order. Only orders that can only reduce a position are allowed then.
 
 **The money at Kalshi.** An order sent through the API can only use what is already on the
-exchange shard of its market. A numbered subaccount with a trading key locked to it can
-keep the bot's money apart from the rest.
+exchange shard of its market. A numbered subaccount, picked on the Bot page, can keep the
+bot's money apart from the rest.
 
 **Where it runs.** Only one copy may trade. The bot holds a lease in its own state document, taken by
 compare-and-swap, and a copy that loses the lease closes its gateway. A process that the service starts in
@@ -491,13 +504,13 @@ orders wait have fewer fills than the bot would get, and the page says so.
 A version for up-or-down contracts is followed on the series of every coin, each by
 itself, and the results of each series are a document of their own.
 
-The Strategies page (`apps/web/app/strategies/load.ts`) puts these results next to the
-backtests and to what the two bots made, and assigns a version to a bot. It reads every
-series and shows the coins side by side: the test on a coin, then what each bot made on
-that coin's contracts, and every line names its coin. A bot's trades on a coin are held
-against the test on the same coin (`liveByPart` in
-`packages/core/src/strategy/compare.ts`), never against another coin's. A backtest counts
-for the coin whose prices it ran with. `docs/bot.md` says what a bot then does.
+`readStrategies` in `apps/web/app/strategies/load.ts` puts these results next to the
+backtests and to what the two bots made. A bot's trades on a series are held against the
+test on the same series (`liveByPart` in `packages/core/src/strategy/compare.ts`), never
+against another one's. A backtest counts for the coin whose prices it ran with. The
+Strategies page shows all of it and assigns a version to a bot, and `docs/bot.md` says what
+a bot then does. The pages about what the bots trade read the same results through
+`app/trading` ("Screens and their frames" below).
 
 ## The agent
 
@@ -656,9 +669,46 @@ live data running:
 | `app/sign-in/`       | None: one thing in the middle (`components/shell/stand-alone.tsx`)        |
 | `not-found`, `error` | None at the root. `(app)` and `settings` show an error in their own frame |
 
-The brackets keep `(app)` out of the address: `app/(app)/levels/page.tsx` is
-`/levels`. Only route files live there. What a page needs besides stays in
-`app/levels/` and the like.
+The brackets keep `(app)` out of the address: `app/(app)/bot/page.tsx` is
+`/bot`. Only route files live there. What a page needs besides stays in
+`app/bot/` and the like.
+
+### Asset classes and contract types
+
+The app is laid out by asset class (crypto, stock indexes), then by contract type (Bitcoin,
+15-minute up or down). `KALSHI_SERIES` in `packages/kalshi/src/series-rows.ts` is the one list of them, and
+`contract-kinds.ts` beside it gives each its class, asset and kind. A row there gives a
+contract type its place in every list and a page of its own. No page
+names a series, except for the live odds that only Bitcoin's contracts have (`hasLiveOdds`).
+
+| Page                  | Answers                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| `/`                   | What both accounts are worth and made, and every market that the bots are on               |
+| `/markets`            | Which contract types there are, and who trades each                                        |
+| `/markets/<contract>` | One contract type: both bots, the live odds, each strategy against its test, newest trades |
+| `/bot`                | One bot now: what it holds, and whether its edge is better or worse than its test promised |
+| `/strategies`         | What can be traded, best first in each asset class, and the record of paper and real money |
+
+`contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as
+`/markets/btc-updown-15`. `/levels` leads to the page that took its place.
+
+`tradingOf` in `apps/web/app/trading/model.ts` joins what the bots trade with the tests,
+once, for all of these pages, and each shows another part. So two pages never disagree about
+a number, and none is a copy of another: before you put a block on a second page, link to the
+page that has it.
+
+### Explanations
+
+A page shows numbers, names, states and controls. What explains one of them stands behind the
+icon beside it: `Explain` in `packages/ui/src/kit/explain.tsx`. It opens a small panel when
+the pointer rests on it, on a press and from the keyboard. With more than about three
+sentences it opens a window (`isLong`). `Panel`, `PageHeader`, `Field` and `StatTile` take the
+words as `explain`, `details` or `hint`, and place the icon by themselves.
+
+In sight stay: what went wrong and what to do now, what a dialog is about to do, why a list
+is empty, and the notice of CFTC Rule 4.41 beside a performance number. A short live fact goes
+into `fact`. The words behind an icon are in no HTML until it opens, so a unit test that reads
+them draws the stand-in `@ktrader/ui/testing/explain`.
 
 The account menu (`components/shell/account.tsx`) sits at the end of the status
 bar and at the foot of the settings' sidebar. It shows the avatar and the name
@@ -666,10 +716,12 @@ from `getProfile()`, and leads to the settings.
 
 ### The status bar
 
-It is on every page of `app/(app)/`. Next to Bitcoin's price it shows the open
-15-minute contract and both accounts:
+It is on every page of `app/(app)/`. `barOf` in `components/shell/bar.ts` says what it shows
+on a page. Bitcoin's price is there on the pages with its live odds alone, and the call only
+on the page of its 15-minute contract and on Flow. The accounts are on every page but the
+dashboard and the Bot page, which show them larger themselves.
 
-- **The call:** the side that is more likely and its chance, as on the Now page.
+- **The call:** the side that is more likely and its chance.
   Kalshi's price stands in while ktrader has no odds of its own, and the bar says so.
 - **Buy or not:** what the bot's rule makes of the contract right now, with the
   side, the price and the expected profit per contract after the fee. It leads to
@@ -782,7 +834,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders          |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first |
-| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | Real orders in a subaccount of its own             |
+| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | The account of real orders until one is picked     |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
@@ -794,6 +846,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings    |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent         |
+| `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost           |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

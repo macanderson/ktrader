@@ -9,15 +9,32 @@
  */
 import { randomUUID } from "node:crypto"
 
-import { getDb, getDocuments, getViewer } from "@ktrader/db"
+import { isBotId } from "@ktrader/core/bots/list"
+import {
+  getDb,
+  getDocuments,
+  getViewer,
+  ownerOfBot,
+  readBotList,
+} from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 import { cookies } from "next/headers"
 
-import type { BotSide } from "../../bot/side"
+import { askedBot, type BotSide } from "../../bot/side"
 import { SAMPLE_COOKIE, samplesAllowed } from "../../journal/sources"
 import { requireOwnerPage } from "../../owner"
 
-import type { BotTools } from "./service"
+import { NO_SUCH_BOT } from "../../bot/words"
+import type { Answer, BotTools } from "./service"
+
+const NOT_ON_LIST: Answer<never> = {
+  ok: false,
+  status: 404,
+  refusal: {
+    reason: "no_such_bot",
+    error: NO_SUCH_BOT,
+  },
+}
 
 /** The names of the bot's stand-ins all begin like this. Other names belong to other pages' tests. */
 const SAMPLE_PREFIX = "bot-"
@@ -36,8 +53,8 @@ export const deployedCommit = (
 }
 
 /**
- * The storage for the request at hand, and the bot it is about. A route passes
- * on whom it let in. A page passes nobody, and then only the owner gets it: anybody else is sent to the
+ * The storage for the request at hand, and which of the two bots from before the list it
+ * is about. A route passes on whom it let in. A page passes nobody, and then only the owner gets it: anybody else is sent to the
  * sign-in page. Call `await connection()` first in a page.
  */
 export async function botTools(
@@ -62,4 +79,30 @@ export async function botTools(
     now: () => Date.now(),
     newId: randomUUID,
   }
+}
+
+/** `tools` for any bot of the list, by its id. */
+export async function onList(
+  id: string,
+  tools: (side: BotSide) => Promise<BotTools>
+): Promise<Answer<BotTools>> {
+  if (id === "real" || id === "paper")
+    return { ok: true, value: await tools(id) }
+  if (!isBotId(id)) return NOT_ON_LIST
+  const one = await tools("paper")
+  const list = await readBotList(one.store, one.viewer)
+  const bot = list?.bots.find((listed) => listed.id === id)
+  if (!bot) return NOT_ON_LIST
+  const viewer = ownerOfBot(one.viewer, bot)
+  return { ok: true, value: { ...one, viewer, name: bot.name } }
+}
+
+/** What a route does with the bot that the request names. */
+export async function onAskedBot<T>(
+  query: URLSearchParams,
+  viewer: Viewer,
+  work: (tools: BotTools) => Promise<Answer<T>>
+): Promise<Answer<T>> {
+  const tools = await onList(askedBot(query), (side) => botTools(side, viewer))
+  return tools.ok ? work(tools.value) : tools
 }

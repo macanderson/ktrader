@@ -11,6 +11,7 @@ import {
   ProgressLabel,
   ProgressValue,
 } from "@ktrader/ui/components/progress"
+import { Explain } from "@ktrader/ui/kit/explain"
 import {
   NumberField,
   SelectField,
@@ -94,7 +95,7 @@ function MoneyFields({
           label: SIZING_FIELDS[kind].choice,
         }))}
         value={sizing}
-        hint="The same choices as the bot has."
+        hint="The bot has the same choices."
         onChange={(kind) => onChange({ ...account, sizing: kind })}
       />
       <NumberField
@@ -209,7 +210,12 @@ export function Controls({
             label: info.title,
           }))}
           value={dataset.info.id}
-          hint={`${counted(open.length, "open day", "open days")}, ${counted(dataset.days.length - open.length, "locked", "locked")}`}
+          fact={[
+            counted(open.length, "open day", "open days"),
+            ...(open.length < dataset.days.length
+              ? [`${dataset.days.length - open.length} locked`]
+              : []),
+          ].join(", ")}
           onChange={(id) => {
             const next = datasets.find(({ info }) => info.id === id)
             if (next) onSettings(withDataset(settings, next, rules))
@@ -228,12 +234,8 @@ export function Controls({
             })),
           ]}
           value={source}
-          hint={
-            picked?.note ??
-            (source === CHANGED
-              ? "Changed since it was picked. It is spelled out beside the result."
-              : undefined)
-          }
+          hint={picked?.note}
+          fact={source === CHANGED && "Changed since it was picked"}
           onChange={(value) =>
             onSettings(
               withRule(
@@ -251,10 +253,11 @@ export function Controls({
           max={last}
           error={dayProblem("firstDay")}
           hint={
-            first && last
-              ? `Open days: ${daysWords(first, last)}, in UTC.`
-              : "This data has no open days yet."
+            first &&
+            last &&
+            `Open days: ${daysWords(first, last)}, in UTC. The first and the last day are both part of the run.`
           }
+          fact={!first && "This data has no open days yet"}
           onChange={(firstDay) => onSettings({ ...settings, firstDay })}
         />
         <TextField
@@ -264,7 +267,6 @@ export function Controls({
           min={first}
           max={last}
           error={dayProblem("lastDay")}
-          hint="Both days are part of the run."
           onChange={(lastDay) => onSettings({ ...settings, lastDay })}
         />
         <MoneyFields
@@ -272,9 +274,15 @@ export function Controls({
           onChange={(account) => onSettings({ ...settings, account })}
         />
         <div className="grid min-w-0 content-start gap-1.5 @5xl/settings:col-span-2">
-          <p className="text-sm text-ui leading-none font-medium text-soft">
-            Orders are placed
-          </p>
+          <div className="flex items-center gap-1">
+            <p className="text-ui leading-none font-medium text-soft">
+              Orders are placed
+            </p>
+            <Explain about="who places the orders">
+              By the bot, {delay(REACTIONS.bot.delayMs)} pass between the signal
+              and the order. By hand it is {delay(REACTIONS.hand.delayMs)}.
+            </Explain>
+          </div>
           <Segmented
             label="Who places the orders"
             segments={[
@@ -285,10 +293,6 @@ export function Controls({
             onChange={(reaction) => onSettings({ ...settings, reaction })}
             className="justify-self-start"
           />
-          <p className="text-xs text-muted-foreground">
-            {delay(REACTIONS[settings.reaction].delayMs)} pass between the
-            signal and the order.
-          </p>
         </div>
       </div>
 
@@ -355,6 +359,7 @@ function RunRow({
       days,
       dataset.emptyDays.filter((day) => !day.locked && isPicked(day))
     )
+    const gaps = missingWords(missing)
     const contracts = days.reduce((sum, day) => sum + day.markets, 0)
     const bytes = days.reduce((sum, day) => sum + day.bytes, 0)
     return (
@@ -369,14 +374,20 @@ function RunRow({
           Run the test
         </Button>
         {onRecount && (
-          <Button
-            size="lg"
-            variant="outline"
-            onClick={onRecount}
-            className="touch-target"
-          >
-            Use this money on the last result
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="lg"
+              variant="outline"
+              onClick={onRecount}
+              className="touch-target"
+            >
+              Use this money on the last result
+            </Button>
+            <Explain about="other money">
+              The money in the settings is not the money of the last result. The
+              same test with other money is no new try.
+            </Explain>
+          </div>
         )}
         <p className="min-w-0 flex-1 basis-64 text-ui text-muted-foreground">
           {problem?.field === "rule"
@@ -385,20 +396,18 @@ function RunRow({
               ? `The money cannot be used yet. ${problem.text}`
               : problem
                 ? "Pick the days of the run first."
-                : `${counted(days.length, "day", "days")}, ${counted(contracts, "contract", "contracts")}, ${megabytes(bytes)} to load. This will be run number ${(dataset.tries + 1).toLocaleString("en-US")} on this data.`}
+                : `${counted(days.length, "day", "days")}, ${counted(contracts, "contract", "contracts")}, ${megabytes(bytes)} to load. Run ${(dataset.tries + 1).toLocaleString("en-US")} on this data.`}
         </p>
-        {onRecount && (
-          <p className="basis-full text-ui text-muted-foreground">
-            The money in the settings is not the money of the last result. The
-            same test with other money is no new try.
-          </p>
+        {!problem && gaps.length > 0 && (
+          <div className="flex basis-full items-center gap-1 text-ui">
+            <p>Some events are missing from these days</p>
+            <Explain about="the missing events">
+              {gaps.map((text) => (
+                <p key={text}>{text}</p>
+              ))}
+            </Explain>
+          </div>
         )}
-        {!problem &&
-          missingWords(missing).map((text) => (
-            <p key={text} className="basis-full text-ui">
-              {text}
-            </p>
-          ))}
       </div>
     )
   }

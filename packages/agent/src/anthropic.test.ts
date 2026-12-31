@@ -25,7 +25,7 @@ const tools = [
 const callsStatus: ClaudeSaid = {
   thinking: "Look first.",
   text: "One moment.",
-  calls: [{ name: "bot_status", input: { side: "paper" } }],
+  calls: [{ name: "bot_status", input: { bot: "paper" } }],
 }
 
 function claude(
@@ -145,7 +145,7 @@ it("gives an answer with its thoughts back exactly as it came", async () => {
   expect(first).toMatchObject({
     text: "One moment.",
     finish_reason: "tool_calls",
-    tool_calls: [{ name: "bot_status", input: { side: "paper" } }],
+    tool_calls: [{ name: "bot_status", input: { bot: "paper" } }],
   })
   await ask({ messages: after(first.text, first.tool_calls) })
   expect(asked[1]?.messages[1]).toMatchObject({
@@ -153,7 +153,7 @@ it("gives an answer with its thoughts back exactly as it came", async () => {
     content: [
       { type: "thinking", thinking: "Look first.", signature: "signed 1" },
       { type: "text", text: "One moment." },
-      { type: "tool_use", id: "toolu_1", input: { side: "paper" } },
+      { type: "tool_use", id: "toolu_1", input: { bot: "paper" } },
     ],
   })
   expect(asked[1]?.messages[2]).toMatchObject({
@@ -262,6 +262,13 @@ it("says nothing of an error that may hold the request", async () => {
       { text: () => undefined, signal: new AbortController().signal }
     )
   ).rejects.toThrow(/^The connection to claude-opus-5-6 broke\.$/)
+})
+
+it("knows an answer that broke off from one that never began, by what it cost", async () => {
+  const { ask } = claude([{ text: "The bot is", breaksOff: true }])
+  await expect(ask()).rejects.toMatchObject({ kind: "down", cost: null })
+  const never = claude([{ status: 529 }])
+  await expect(never.ask()).rejects.toMatchObject({ kind: "down", cost: 0 })
 })
 
 it("lists the models with what each can do", async () => {

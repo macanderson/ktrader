@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { CalibrationChart } from "@ktrader/ui/kit/calibration-chart"
 import { CallCard } from "@ktrader/ui/kit/call-card"
@@ -26,6 +26,8 @@ import type {
   Verdict,
 } from "@ktrader/ui/lib/contract"
 import { FEED_WORDS } from "@ktrader/ui/lib/words"
+
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
 /** 9 December 2026, 2:15 PM in New York. */
 const OPEN = Date.UTC(2026, 11, 9, 19, 15)
@@ -624,26 +626,23 @@ describe("PickTable", () => {
   })
 
   it("marks prices that rest on odds without results behind them", () => {
-    const text = words(table([row(notProven(likelyNo))]))
-    expect(text).toContain("NO 69%*")
-    expect(text).toContain("which results do not back")
-    expect(words(table([row(likelyNo)]))).not.toContain("do not back")
+    expect(words(table([row(notProven(likelyNo))]))).toContain("NO 69%*")
+    expect(words(table([row(likelyNo)]))).not.toContain("%*")
   })
 
-  it("keeps a place for every sentence under the table, whatever the rows say", () => {
-    const places = (plan: Plan, verdict?: Verdict) =>
-      [
-        ...renderToStaticMarkup(table([row(plan, verdict)])).matchAll(
-          /data-text="([^"]+)"/g
-        ),
-      ].map(([, text = ""]) => plainText(text))
-    const all = places(likelyNo)
-    expect(all).toEqual([
-      expect.stringContaining("says why to wait"),
-      expect.stringContaining("which results do not back"),
-    ])
-    expect(places(notProven(likelyNo))).toEqual(all)
-    expect(places(likelyNo, { kind: "wait", reason: "closing" })).toEqual(all)
+  it("says the same under the table whatever the rows say, so that nothing below it moves", () => {
+    const below = (plan: Plan, verdict?: Verdict) =>
+      plainText(
+        renderToStaticMarkup(table([row(plan, verdict)])).split(
+          "</table>"
+        )[1] ?? ""
+      )
+    const always = below(likelyNo)
+    expect(always).toContain("* Not proven")
+    expect(always).toContain("says why to wait")
+    expect(always).toContain("which results do not back")
+    expect(below(notProven(likelyNo))).toBe(always)
+    expect(below(likelyNo, { kind: "wait", reason: "closing" })).toBe(always)
   })
 
   it("gives the reason instead of a price to buy at while no trade is allowed", () => {
@@ -661,13 +660,11 @@ describe("PickTable", () => {
       const text = words(table([row(likelyNo, { kind: "wait", reason })]))
       expect(text).toContain(`${word} 33¢`)
       expect(text).not.toContain("27¢")
-      expect(text).toContain("says why to wait")
     }
     // These two are about the price itself, so the price to wait for stays.
     for (const reason of ["fair_price", "unproven"] as const) {
       const text = words(table([row(likelyNo, { kind: "wait", reason })]))
       expect(text).toContain("YES 27¢")
-      expect(text).not.toContain("says why to wait")
     }
   })
 
@@ -717,8 +714,9 @@ describe("the final minute", () => {
     const text = early(closeTs - 5 * MINUTE)
     expect(text).toContain("Starts in 04:00")
     expect(text).toContain(
-      "The average of 60 readings, one a second, is the result. Up wins at the target of $50,075.22 or above."
+      "The average of 60 readings, one a second, is the result."
     )
+    expect(text).toContain("Up wins at $50,075.22 or above.")
     expect(text).not.toContain("so far")
     expect(early(null)).toContain("Starts in --:--")
   })
@@ -735,26 +733,24 @@ describe("the final minute", () => {
     )
     // In whole cents both are $2.12, and the average would count as level with the target.
     expect(text).toContain(
-      "The average so far is $2.1234, below the target of $2.1235. To change the result, the rest has to average above $2.1236."
+      "Average so far $2.1234, below the target. The rest has to average above $2.1236 to change the result."
     )
   })
 
   it("compares the average in whole cents, as Kalshi does", () => {
     const end = strip(60, 50_075.2163, null)
-    expect(end).toContain(
-      "The average is $50,075.22, level with the target of $50,075.22."
-    )
+    expect(end).toContain("Average $50,075.22, level with the target.")
     expect(end).not.toContain("below")
     expect(strip(60, 50_075.2149, null)).toContain(
-      "The average is $50,075.21, below the target"
+      "Average $50,075.21, below the target"
     )
     expect(strip(30, 50_075.2163, 50_075.2237)).toContain(
-      "level with the target of $50,075.22. To change the result, the rest has to average below $50,075.22."
+      "level with the target. The rest has to average below $50,075.22 to change the result."
     )
   })
 
   it("names no target while there is none", () => {
-    expect(early(closeTs - 5 * MINUTE, null)).not.toContain("target")
+    expect(early(closeTs - 5 * MINUTE, null)).not.toContain("Up wins")
   })
 
   it("does not count down to a minute that has started", () => {
@@ -765,7 +761,7 @@ describe("the final minute", () => {
 
   it("says what could still change the result", () => {
     expect(strip(28, 50_104.31, 50_049.77)).toContain(
-      "The average so far is $50,104.31, above the target of $50,075.22. To change the result, the rest has to average below $50,049.77."
+      "Average so far $50,104.31, above the target. The rest has to average below $50,049.77 to change the result."
     )
     expect(strip(51, 50_061.4, 50_153.54)).toContain("average above $50,153.54")
   })
@@ -773,10 +769,10 @@ describe("the final minute", () => {
   it("claims nothing is left to change once every reading is in", () => {
     const text = strip(60, 50_104.31, null)
     expect(text).toContain("60 of 60")
-    expect(text).toContain("The average is $50,104.31")
-    expect(text).not.toContain("To change")
+    expect(text).toContain("Average $50,104.31")
+    expect(text).not.toContain("to change")
     // Two readings were lost, and the minute is over all the same.
-    expect(strip(58, 50_104.31, null)).toContain("The average is")
+    expect(strip(58, 50_104.31, null)).toContain("Average $50,104.31")
   })
 })
 

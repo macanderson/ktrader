@@ -18,7 +18,7 @@ describe("the id of a run", () => {
     expect(botOfRun({ id: one, mode: "live" })).toBe("b00001")
     expect(botOfRun({ id: two, mode: "live" })).toBe("b00002")
     expect(botOfRun({ id: newRunId(false, NOW), mode: "paper" })).toBe("paper")
-    expect(botOfRun({ id: newRunId(true, NOW), mode: "demo" })).toBe("real")
+    expect(botOfRun({ id: newRunId(true, NOW), mode: "demo" })).toBe("paper")
   })
 
   it("never takes the time of an old run for a bot", () => {

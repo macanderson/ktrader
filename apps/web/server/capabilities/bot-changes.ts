@@ -5,7 +5,12 @@
 import type { ChangeName } from "@ktrader/capabilities/registry"
 import { readingOf, send } from "./bot-command"
 import { botRuns } from "./bot-runs"
-import { knowsMoney, usesMoney } from "@ktrader/core"
+import {
+  accountName,
+  knowsAccounts,
+  knowsMoney,
+  usesMoney,
+} from "@ktrader/core"
 import { edgeFollowing } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { dollars } from "@ktrader/ui/lib/format"
@@ -16,6 +21,7 @@ import {
 } from "../../app/bot/money"
 import { deletableRun, deleteRun } from "../../app/api/bot/service"
 import { dayAndTime } from "../../lib/records"
+import { accountProblem, withoutAccounts } from "../../app/bot/kalshi-account"
 import { choosesSale, lostOrders } from "../../app/bot/reading"
 import {
   OLD_BOT,
@@ -30,14 +36,18 @@ import {
   nextMoney,
   sharesOf,
 } from "./bot-money"
-import { BOT, detail, money, plan } from "./change-words"
+import type { botListChanges } from "./bot-list"
+import { botWords, detail, money, plan } from "./change-words"
 
-export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
+export const botChanges: Pick<
+  Changes,
+  Exclude<Extract<ChangeName, `bot_${string}`>, keyof typeof botListChanges>
+> = {
   ...botRuns,
 
   bot_stop: {
-    async prepare({ side, sells }, context) {
-      const read = await readingOf(side, context)
+    async prepare({ bot, sells }, context) {
+      const read = await readingOf(bot, context)
       if (!read.ok) return read
       const reading = read.value
       if (sells !== undefined && !choosesSale(reading))
@@ -47,31 +57,31 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
           "Whether it sells what it holds can be chosen on paper only. Leave that out."
         )
       return plan(
-        `Stop ${BOT[side]}.`,
-        money(side),
+        `Stop ${botWords(read.value)}.`,
+        money(read.value.side),
         detail(
           "What it holds",
           positionWords(sells ?? reading.control.flattenOnStop)
         )
       )
     },
-    run: ({ side, sells }, context) =>
+    run: ({ bot, sells }, context) =>
       send(
-        side,
+        bot,
         { kind: "stop", ...(sells !== undefined && { sells }) },
         context,
-        `Stopped ${BOT[side]}.`
+        (name) => `Stopped ${name}.`
       ),
   },
 
   bot_set_limits: {
-    async prepare({ side, limits }, context) {
-      const read = await readingOf(side, context)
+    async prepare({ bot, limits }, context) {
+      const read = await readingOf(bot, context)
       if (!read.ok) return read
       if (paperRunStart(read.value.control) !== null)
         return no(409, "paper_run", PAPER_RUN_LIMITS_FIXED)
       const now = settingsNow(read.value)
-      const next = nextLimits(side, limits, read.value)
+      const next = nextLimits(limits, read.value)
       if (!next.ok) return next
       const changed = limitChanges(
         { limits: now.limits, shares: now.money.shares },
@@ -79,22 +89,30 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
       )
       return changed.length === 0
         ? no(409, "no_change", "These limits are set like this already.")
-        : plan(`Change the limits of ${BOT[side]}.`, money(side), ...changed)
+        : plan(
+            `Change the limits of ${botWords(read.value)}.`,
+            money(read.value.side),
+            ...changed
+          )
     },
-    async run({ side, limits }, context) {
-      const read = await readingOf(side, context)
+    async run({ bot, limits }, context) {
+      const read = await readingOf(bot, context)
       if (!read.ok) return read
-      const next = nextLimits(side, limits, read.value)
+      const next = nextLimits(limits, read.value)
       return next.ok
-        ? send(side, next.value, context, `Changed the limits of ${BOT[side]}.`)
+        ? send(
+            bot,
+            next.value,
+            context,
+            (name) => `Changed the limits of ${name}.`
+          )
         : next
     },
   },
 
   bot_set_money: {
     async prepare(input, context) {
-      const { side } = input
-      const read = await readingOf(side, context)
+      const read = await readingOf(input.bot, context)
       if (!read.ok) return read
       if (!usesMoney(read.value.control))
         return no(
@@ -147,37 +165,75 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
       return changed.length === 0
         ? no(409, "no_change", "These settings are like this already.")
         : plan(
-            `Change the trade settings of ${BOT[side]}.`,
-            money(side),
+            `Change the trade settings of ${botWords(read.value)}.`,
+            money(read.value.side),
             ...changed
           )
     },
     async run(input, context) {
-      const read = await readingOf(input.side, context)
+      const read = await readingOf(input.bot, context)
       if (!read.ok) return read
       const next = nextMoney(input, read.value)
       return next.ok
         ? send(
-            input.side,
+            input.bot,
             next.value,
             context,
-            `Changed the trade settings of ${BOT[input.side]}.`
+            (name) => `Changed the trade settings of ${name}.`
           )
         : next
     },
   },
 
+  bot_set_kalshi_account: {
+    async prepare({ bot, subaccount }, context) {
+      const read = await readingOf(bot, context)
+      if (!read.ok) return read
+      const { side, status, control } = read.value
+      if (side !== "real")
+        return no(
+          400,
+          "bad_request",
+          "A bot on paper trades in no account at Kalshi. Name a bot with real money."
+        )
+      if (!knowsAccounts(status)) {
+        const { reason, error } = withoutAccounts(read.value)
+        return no(409, reason, error)
+      }
+      const { accounts } = status
+      const now = control.subaccount ?? accounts.used
+      if (subaccount === now)
+        return no(409, "no_change", "The bot trades in this account already.")
+      const problem = accountProblem(accounts, subaccount)
+      return problem === null
+        ? plan(
+            `Change the account at Kalshi of ${botWords(read.value)}.`,
+            money(side),
+            detail("Account now", accountName(now)),
+            detail("Account from then on", accountName(subaccount))
+          )
+        : no(409, "bad_account", problem)
+    },
+    run: ({ bot, subaccount }, context) =>
+      send(
+        bot,
+        { kind: "kalshi_account", subaccount },
+        context,
+        (name) => `Told ${name} to trade in ${accountName(subaccount)}.`
+      ),
+  },
+
   bot_clear_order: {
-    async prepare({ side, clientId }, context) {
-      const read = await readingOf(side, context)
+    async prepare({ bot, clientId }, context) {
+      const read = await readingOf(bot, context)
       if (!read.ok) return read
       const order = lostOrders(read.value, read.value.now).find(
         (one) => one.clientId === clientId
       )
       return order
         ? plan(
-            `Give up an order of ${BOT[side]} that got no answer.`,
-            money(side),
+            `Give up an order of ${botWords(read.value)} that got no answer.`,
+            money(read.value.side),
             detail("Contract", order.ticker),
             detail("Order", clientId),
             detail("Why it was sent", order.reason)
@@ -188,8 +244,13 @@ export const botChanges: Pick<Changes, Extract<ChangeName, `bot_${string}`>> = {
             "This is no order that got lost, so there is nothing to give up."
           )
     },
-    run: ({ side, clientId }, context) =>
-      send(side, { kind: "clear", clientId }, context, "Gave up the order."),
+    run: ({ bot, clientId }, context) =>
+      send(
+        bot,
+        { kind: "clear", clientId },
+        context,
+        () => "Gave up the order."
+      ),
   },
 
   bot_run_delete: {

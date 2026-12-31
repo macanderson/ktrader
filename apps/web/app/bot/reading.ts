@@ -29,6 +29,9 @@ import type { BotSide } from "./side"
 export interface ReadingParts {
   /** The bot on paper when it is left out. */
   side?: BotSide
+  /** Its id and its name on the list. Left out for the two from before the list. */
+  bot?: string
+  name?: string | null
   sample: string | null
   /** The clock of whoever read the documents. */
   now: number
@@ -180,6 +183,8 @@ export function readingOf(parts: ReadingParts): BotReading {
   return {
     ...parts,
     side: parts.side ?? "paper",
+    bot: parts.bot ?? parts.side ?? "paper",
+    name: parts.name ?? null,
     release: parts.release ?? null,
     silentAfter: status ? status.heartbeatTs + BOT_SILENT_MS : null,
     // Whether the demo exchange is allowed is not in the status. The bot's own note says so when it is not.

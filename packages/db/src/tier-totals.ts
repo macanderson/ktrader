@@ -5,7 +5,7 @@
  */
 import type { MarketKind, Micros, SizeTier } from "@ktrader/core"
 import { SIZE_TIERS } from "@ktrader/core"
-import { and, eq, gt, lte, sql } from "drizzle-orm"
+import { and, eq, gt, inArray, lte, sql } from "drizzle-orm"
 
 import type { Db } from "./client"
 import { type LeftOut, seriesOfTicker, without } from "./left-out"
@@ -30,6 +30,8 @@ export interface TierTotalsQuery {
   from?: number
   to?: number
   kind?: MarketKind
+  /** Only markets of these series. Left out: of every series. */
+  series?: readonly string[]
   /** Markets that must not be part of any sum. */
   leftOut?: LeftOut
 }
@@ -37,7 +39,7 @@ export interface TierTotalsQuery {
 /** Largest size first. A class without a single order in the stretch is left out. */
 export async function sumTiers(
   db: Db,
-  { from, to, kind, leftOut }: TierTotalsQuery = {}
+  { from, to, kind, series, leftOut }: TierTotalsQuery = {}
 ): Promise<TierTotal[]> {
   const spent = sql`(${tierResults.yes} + ${tierResults.no})`
   const total = (value: typeof tierResults.yes | typeof tierResults.orders) =>
@@ -62,6 +64,7 @@ export async function sumTiers(
         from === undefined ? undefined : gt(tierResults.closeTs, from),
         to === undefined ? undefined : lte(tierResults.closeTs, to),
         kind && eq(outcomes.kind, kind),
+        series && inArray(seriesOfTicker(tierResults.ticker), [...series]),
         without(
           leftOut,
           seriesOfTicker(tierResults.ticker),

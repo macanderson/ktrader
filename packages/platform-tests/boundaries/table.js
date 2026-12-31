@@ -44,6 +44,8 @@ export const MAY_IMPORT = {
   ],
   // It knows the web app's address and nothing else of this repository.
   "apps/cli": [],
+  // Coding sessions. It knows nothing of trading.
+  "apps/stella": ["agent"],
   "apps/engine": ["core", "contracts", "kalshi", "feeds", "live", "db"],
   // Neither Kalshi nor a model: it only passes on what the engine has published.
   "apps/stream": ["core", "db"],

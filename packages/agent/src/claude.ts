@@ -134,3 +134,8 @@ export function costOf(
     1_000_000
   )
 }
+
+/** What an answer counts against a limit when nobody says what it cost: its tokens at the price of its model, or at the dearest one that is known here. */
+export const assumedCost = (model: string, used: TokensUsed): number =>
+  costOf(model, used) ??
+  Math.max(...Object.keys(PRICES).map((id) => costOf(id, used) ?? 0))

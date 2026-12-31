@@ -82,9 +82,9 @@ To place real orders with another key than the one that reads the prices, make t
 `/ktrader/bot/KALSHI_TRADE_API_KEY_ID` and `/ktrader/bot/KALSHI_TRADE_PRIVATE_KEY`. The bot
 uses that pair for real orders when it is there.
 
-For real orders in a Kalshi subaccount, make one more: `/ktrader/bot/KALSHI_TRADE_SUBACCOUNT`,
-with the number. Without it the bot trades in the main account. `docs/bot.md`, "A subaccount of
-its own", has the steps at Kalshi and the key that such a subaccount needs.
+Real orders go to the main account at Kalshi until another one is picked on the Bot page:
+`docs/bot.md`, "A subaccount of its own". `/ktrader/bot/KALSHI_TRADE_SUBACCOUNT` names another one
+to begin with. It is not needed.
 
 ### 2. The server
 
@@ -372,7 +372,7 @@ image has to be public, because the server fetches it without a login: on GitHub
 package `ktrader-bot`, Package settings, Change visibility. Until then the page says
 that the server cannot fetch new versions. CI warns about it too.
 
-**When nothing new shows up**, the panel "Version" under Setup says why. On the server,
+**When nothing new shows up**, the panel "Version" under Settings says why. On the server,
 `journalctl -u ktrader-bot-releases -n 50` has the details.
 
 **By hand.** On your own computer, in the folder of this repository:

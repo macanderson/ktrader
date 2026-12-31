@@ -8,6 +8,7 @@ import type {
   Order,
   RiskLimits,
   Rule,
+  StopReason,
 } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
 import type { MoneyShares } from "@ktrader/core/money"
@@ -22,10 +23,25 @@ import type { BotPlan, MarketKind } from "@ktrader/core"
 import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
 import { isLostLook, sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
+import type { TradedPart } from "@ktrader/core/strategy/traded-parts"
 import { COINS } from "@ktrader/kalshi/coins"
+import {
+  choiceWords,
+  type ContractChoice,
+  EVERY_CONTRACT,
+  isChosen,
+  isEveryContract,
+} from "@ktrader/kalshi/contract-choice"
+import { factsOf } from "@ktrader/kalshi/contract-kinds"
 import { contractName } from "@ktrader/ui/lib/words"
 
-import type { BotReading, RunView, SetupTests } from "../../app/bot/api"
+import type {
+  BotReading,
+  RecordSums,
+  RunView,
+  SetupTests,
+  TradeRecord,
+} from "../../app/bot/api"
 import {
   isLossShare,
   LIMIT_FIELDS,
@@ -61,6 +77,7 @@ import { plainMarkets } from "./bot-sets"
 /** Cents, contracts and dollars all have two decimals in their stored units, or six. */
 const HUNDREDTHS = 100
 
+type ReadyRecord = Extract<TradeRecord, { state: "ready" }>
 type Maybe<T> = T extends null ? null : number
 
 export const inDollars = <T extends Micros | null>(value: T): Maybe<T> =>
@@ -249,6 +266,50 @@ export const plainOrderStats = (stats: OrderStats) => ({
   filledPercent: inPercent(stats.fillRate),
 })
 
+/** The bot writes "stopped_by_owner" for every stop that it was told, also by an agent. The list of commands says who it was. */
+export const stopWord = (reason: StopReason | null): string | null =>
+  reason === "stopped_by_owner" ? "stopped_by_command" : reason
+
+/** A strategy on one series: a row of the table of what a bot trades. */
+const plainPart = ({ series, rule, market, ...made }: TradedPart) => {
+  const { class: of, asset, kind } = factsOf(series)
+  return {
+    strategy: rule ? legName(rule) : "Unknown",
+    ref: rule && strategyOf(rule),
+    contracts: `${asset.name}, ${kind.name}`,
+    // What the inputs of the same names take.
+    ...{ class: of.id, asset: asset.id, kind: kind.id },
+    series,
+    // Null when the bot does not trade it any more.
+    sharePercent: market && percentOf(market.share),
+    grows: market?.grows ?? false,
+    trades: made.trades,
+    waitingForResult: made.waiting,
+    winPercent: inPercent(made.winRate),
+    profitDollars: inDollars(made.net),
+    feesDollars: inDollars(made.fees),
+  }
+}
+
+export const plainSums = ({ trades, orders }: RecordSums) => ({
+  trades: plainTradeStats(trades),
+  orders: plainOrderStats(orders),
+})
+
+/** Which contracts an answer is about, and the sums of all contracts beside those of a choice. */
+export const plainChoice = (
+  choice: ContractChoice,
+  { every }: ReadyRecord
+) => ({
+  contracts: choiceWords(choice) ?? "All contracts",
+  everyContract: isEveryContract(choice)
+    ? null
+    : {
+        allRuns: plainSums(every.all),
+        newestRun: every.run && plainSums(every.run),
+      },
+})
+
 export const plainRun = (run: RunView) => ({
   id: run.id,
   mode: run.mode,
@@ -260,7 +321,7 @@ export const plainRun = (run: RunView) => ({
   })),
   started: at(run.startedTs),
   ended: at(run.endedTs),
-  stopReason: run.stopReason,
+  stopReason: stopWord(run.stopReason),
   profitDollars: inDollars(run.pnl),
   feesDollars: inDollars(run.fees),
 })
@@ -304,17 +365,24 @@ function setupInput(command: SetupChoice["command"]) {
     case "start_over":
       return { inputOfBotStartOver: what }
     case "assign":
-      return { inputOfBotAssignStrategy: { side: "real", ...what } }
+      return { inputOfBotAssignStrategy: { bot: "real", ...what } }
     case "assign_set":
-      return { inputOfBotAssignStrategies: { side: "real", ...what } }
+      return { inputOfBotAssignStrategies: { bot: "real", ...what } }
   }
 }
 
-/** @param setupTests What the nightly tests made of our setups. Null when they could not be read. */
+/**
+ * @param setupTests What the nightly tests made of our setups. Null when they could not be read.
+ * @param record The bot's trades in the contracts of `choice`. Positions and open orders are about those too, and nothing else is.
+ */
 export function plainReading(
   reading: BotReading,
-  setupTests: SetupTests | null
+  setupTests: SetupTests | null,
+  record: TradeRecord,
+  choice: ContractChoice = EVERY_CONTRACT
 ) {
+  const isAbout = ({ ticker }: { ticker: string }): boolean =>
+    isChosen(choice, ticker)
   const { control, permission, status, release } = reading
   const { money, limits } = settingsNow(reading)
   const lost = new Set(
@@ -322,6 +390,8 @@ export function plainReading(
   )
   const best = setupWords(reading, reading.now, setupTests)
   return {
+    id: reading.bot,
+    name: reading.name,
     side: reading.side,
     time: at(reading.now),
     summary: runningWords(reading),
@@ -372,13 +442,26 @@ export function plainReading(
       state: status.state,
       note: status.note,
       problem: status.problem,
-      stopReason: status.stopReason,
+      stopReason: stopWord(status.stopReason),
       lastSign: at(status.heartbeatTs),
       isSilent:
         reading.silentAfter !== null && reading.now > reading.silentAfter,
       run: status.runId,
       cashDollars: inDollars(status.cash),
       cashOutOfReach: elsewhereWords(status),
+      kalshiAccounts: status.accounts
+        ? {
+            used: status.accounts.used,
+            told: control.subaccount ?? null,
+            usable:
+              status.accounts.usable?.map((one) => ({
+                subaccount: one.subaccount,
+                cashDollars: inDollars(one.cash),
+                cashElsewhereDollars: inDollars(one.cashElsewhere),
+              })) ?? null,
+            hasSomethingOpen: status.accounts.isBound,
+          }
+        : null,
       worthDollars: inDollars(status.worth ?? null),
       limitsInForce: plainLimits(status.limits),
       profitOfTheRunDollars: inDollars(status.pnlRun ?? null),
@@ -433,7 +516,7 @@ export function plainReading(
       profitTotalDollars: inDollars(status.pnlTotal),
       feesDollars: inDollars(status.feesTotal),
       belowBestPointDollars: inDollars(status.drawdown),
-      positions: status.positions.map((one) => ({
+      positions: status.positions.filter(isAbout).map((one) => ({
         ticker: one.ticker,
         side: one.qty < 0 ? "no" : "yes",
         contracts: Math.abs(inContracts(one.qty)),
@@ -441,7 +524,7 @@ export function plainReading(
         realizedDollars: inDollars(one.realized),
         feesDollars: inDollars(one.fees),
       })),
-      openOrders: status.openOrders.map((one) => ({
+      openOrders: status.openOrders.filter(isAbout).map((one) => ({
         ...plainOrder(one),
         isLost: lost.has(one.clientId),
       })),
@@ -463,5 +546,14 @@ export function plainReading(
       strategies: release.strategies,
       problem: release.problem,
     },
+    tradesByContract:
+      record.state === "ready"
+        ? {
+            mode: record.mode,
+            ...plainChoice(choice, record),
+            allRuns: plainSums(record.all),
+            rows: record.all.parts.map(plainPart),
+          }
+        : record,
   }
 }

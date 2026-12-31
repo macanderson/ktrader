@@ -3,6 +3,7 @@ import {
   DirectionMark,
   type Direction,
 } from "@ktrader/ui/kit/direction"
+import { Explain } from "@ktrader/ui/kit/explain"
 import type { MarketKind, Plan, Side } from "@ktrader/ui/lib/contract"
 import { cents, odds, oddsValue, percent } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
@@ -45,7 +46,7 @@ function missesOf(finishOdds: number): string {
   return misses < 1 ? "fewer than 1" : `about ${misses}`
 }
 
-/** What the confidence rests on, in at most three lines on a phone. */
+/** What the confidence rests on. */
 function reasonFor({ finishOdds, basis }: Plan): string {
   const { confidence, low, high } = basis
   if (confidence === "against")
@@ -63,7 +64,8 @@ function reasonFor({ finishOdds, basis }: Plan): string {
 /**
  * What ktrader would do with a contract, call or no call: how it thinks the
  * contract ends, the most to pay for a side, and the price to get out at. Below
- * that, where the odds come from and how far they can be relied on.
+ * that, where the odds come from and how far they can be relied on. The reasons
+ * stand behind the icon, so the strip has one height whatever they are.
  */
 export function PlanStrip({
   kind,
@@ -133,28 +135,39 @@ export function PlanStrip({
           }
         />
       </dl>
-      {/* Room for two lines, so that what is below stays where it is. */}
-      <p className="mt-2.5 min-h-[2lh] text-ui text-muted-foreground">
-        {noteOn(plan, kind, block)}
-      </p>
-      <Sureness kind={kind} plan={plan} />
+      <Sureness kind={kind} plan={plan} note={noteOn(plan, kind, block)} />
     </div>
   )
 }
 
-function Sureness({ kind, plan }: { kind: MarketKind; plan: Plan | null }) {
+function Sureness({
+  kind,
+  plan,
+  note,
+}: {
+  kind: MarketKind
+  plan: Plan | null
+  /** What the prices above follow from. */
+  note: string
+}) {
   const basis = plan?.basis
   const says = (chance: number | null | undefined) =>
     chance == null ? null : odds(chance)
   const finish = plan && `for ${sideName(kind, plan.finish)}`
   return (
     <div className="mt-3 border-t pt-3">
-      <p className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className="eyebrow text-muted-foreground">Confidence</span>
-        <span className="text-ui font-semibold">
-          {basis ? CONFIDENCE_WORDS[basis.confidence] : "No odds yet"}
-        </span>
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <p className="eyebrow text-muted-foreground">Confidence</p>
+        <div className="flex items-center gap-1">
+          <p className="text-ui font-semibold">
+            {basis ? CONFIDENCE_WORDS[basis.confidence] : "No odds yet"}
+          </p>
+          <Explain about="this pick">
+            <p>{note}</p>
+            {plan && <p>{reasonFor(plan)}</p>}
+          </Explain>
+        </div>
+      </div>
       <dl className="mt-2.5 grid grid-cols-[auto_auto_auto] justify-between gap-x-3">
         <Step
           label="ktrader says"
@@ -168,10 +181,6 @@ function Sureness({ kind, plan }: { kind: MarketKind; plan: Plan | null }) {
           detail="from results"
         />
       </dl>
-      {/* Room for the longest reason: three lines on a phone, two on a wide card. */}
-      <p className="mt-2.5 min-h-[3lh] text-ui text-muted-foreground @md/call:min-h-[2lh]">
-        {plan ? reasonFor(plan) : null}
-      </p>
     </div>
   )
 }

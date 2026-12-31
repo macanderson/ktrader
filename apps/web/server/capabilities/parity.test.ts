@@ -14,6 +14,7 @@ import {
 import { expect, it } from "vitest"
 
 import type { BotCommand } from "../../app/bot/api"
+import type { BotListChange } from "../../app/bots/api"
 import { JOBS } from "@ktrader/live/jobs/runs"
 
 import { CHANGES, READERS } from "./handlers"
@@ -40,6 +41,15 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   "bot/history": ["bot_history"],
   "bot/own-trades": ["own_price_save", "journal_read"],
   "bot/runs/delete": ["bot_run_delete"],
+  bots: [
+    "bots_list",
+    "bot_create",
+    "bot_rename",
+    "bot_shares_set",
+    "bot_put_away",
+  ],
+  "bots/run": ["bot_ledger"],
+  "strategies/runs": ["strategy_runs"],
   "jobs/health": ["system_health"],
   "kalshi/check": ["kalshi_check"],
   "recorder/health": ["system_health"],
@@ -51,6 +61,7 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   "strategies/results": ["strategies_list", "strategy_read"],
   "strategies/delete": ["rule_delete"],
   stream: ["market_read", "signals_now"],
+  trading: ["trading_overview"],
 }
 
 /** Every command that the Bot page can send. The type fails when one is missing. */
@@ -59,12 +70,21 @@ const COMMANDS: Record<BotCommand["kind"], CapabilityName> = {
   stop: "bot_stop",
   limits: "bot_set_limits",
   money: "bot_set_money",
+  kalshi_account: "bot_set_kalshi_account",
   paper_run: "bot_start_paper_run",
   assign: "bot_assign_strategy",
   assign_set: "bot_assign_strategies",
   start_over: "bot_start_over",
   clear: "bot_clear_order",
   move: "bot_move",
+}
+
+/** The same for the list of the bots. */
+const LIST: Record<BotListChange["kind"], CapabilityName> = {
+  create: "bot_create",
+  rename: "bot_rename",
+  shares: "bot_shares_set",
+  put_away: "bot_put_away",
 }
 
 const routes = readdirSync(API, { recursive: true, encoding: "utf8" })
@@ -79,8 +99,8 @@ it("has a capability for every address of the app", () => {
     else for (const name of names) expect(isCapabilityName(name)).toBe(true)
 })
 
-it("has one for every command of the bot, and each is written down as a change", () => {
-  for (const name of Object.values(COMMANDS))
+it("has one for every command of a bot and of the list, and each is written down as a change", () => {
+  for (const name of [...Object.values(COMMANDS), ...Object.values(LIST)])
     expect(Object.hasOwn(CHANGES, name), name).toBe(true)
 })
 

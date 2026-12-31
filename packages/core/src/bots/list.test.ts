@@ -12,7 +12,6 @@ import {
   sharesProblem,
   WHOLE_SHARE,
   withRealMoney,
-  withShare,
   withShares,
 } from "./list"
 
@@ -73,7 +72,7 @@ describe("the shares of the bots with real money", () => {
     for (let at = 1; at <= 7; at++) {
       bots = addBot(bots, real(`b0000${at}`, (at * 1_237) % 9_999, `S${at}`))
       expect(sumOf(bots)).toBe(WHOLE_SHARE)
-      bots = withShare(bots, `b0000${at}`, (at * 3_331) % WHOLE_SHARE)
+      bots = withShares(bots, { [`b0000${at}`]: (at * 3_331) % WHOLE_SHARE })
       expect(sumOf(bots)).toBe(WHOLE_SHARE)
     }
     for (const { id } of withRealMoney(bots).slice(1)) {
@@ -83,9 +82,13 @@ describe("the shares of the bots with real money", () => {
   })
 
   it("give a bot that is alone all of it, whatever is asked", () => {
-    expect(sharesOf(withShare(OLD_BOTS, "real", 2_000))).toEqual({
-      real: WHOLE_SHARE,
+    const none = OLD_BOTS.filter(({ side }) => side === "paper")
+    expect(sharesOf(addBot(none, real("b00001", 2_000, "A")))).toEqual({
+      b00001: WHOLE_SHARE,
     })
+    expect(sharesProblem(OLD_BOTS, { real: 2_000 })).toBe(
+      "The shares add up to 20%. Together they have to be 100%."
+    )
   })
 
   it("split what is left evenly when the others had nothing", () => {
@@ -93,11 +96,36 @@ describe("the shares of the bots with real money", () => {
       addBot(OLD_BOTS, real("b00001", WHOLE_SHARE, "A")),
       real("b00002", WHOLE_SHARE, "B")
     )
-    expect(sharesOf(withShare(bots, "b00002", 5_000))).toEqual({
+    expect(sharesOf(withShares(bots, { b00002: 5_000 }))).toEqual({
       real: 2_500,
       b00001: 2_500,
       b00002: 5_000,
     })
+  })
+
+  it("can be set for some, and the others share what is left", () => {
+    const bots = addBot(
+      addBot(OLD_BOTS, real("b00001", 4_000, "A")),
+      real("b00002", 2_000, "B")
+    )
+    expect(sharesOf(bots)).toEqual({
+      real: 4_800,
+      b00001: 3_200,
+      b00002: 2_000,
+    })
+    expect(sharesOf(withShares(bots, { b00002: 5_000 }))).toEqual({
+      real: 3_000,
+      b00001: 2_000,
+      b00002: 5_000,
+    })
+    expect(sharesOf(withShares(bots, { real: 7_000, b00001: 3_000 }))).toEqual({
+      real: 7_000,
+      b00001: 3_000,
+      b00002: 0,
+    })
+    expect(sharesProblem(bots, { real: 7_000, b00001: 3_001 })).toBe(
+      "The shares add up to 100.01%. Together they have to be 100%."
+    )
   })
 
   it("can be set all at once, and only when they add up to 100%", () => {
@@ -109,24 +137,19 @@ describe("the shares of the bots with real money", () => {
     expect(sharesProblem(bots, { real: 5_000, b00001: 4_000 })).toBe(
       "The shares add up to 90%. Together they have to be 100%."
     )
-    expect(sharesProblem(bots, { real: WHOLE_SHARE })).toBe(
-      "Give Bot b00001 a share too."
-    )
     expect(
       sharesProblem(bots, { real: 5_000, b00001: 5_000, gone: 0 })
     ).toContain("no longer there")
     expect(sharesProblem(bots, { real: 10_500, b00001: -500 })).toContain(
       "from 0 to 100"
     )
-    expect(() => withShares(bots, { real: 1 })).toThrow("a share too")
+    expect(() => withShares(bots, { real: 1, b00001: 1 })).toThrow("add up to")
   })
 
   it("say nothing about paper bots, which have accounts of their own", () => {
     const bots = addBot(OLD_BOTS, paper("b00001"))
     expect(sharesOf(bots)).toEqual({ real: WHOLE_SHARE })
-    expect(() => withShare(bots, "b00001", 10)).toThrow(
-      "no bot with real money"
-    )
+    expect(() => withShares(bots, { b00001: 10 })).toThrow("no longer there")
   })
 })
 

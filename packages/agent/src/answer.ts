@@ -15,7 +15,7 @@ export class ModelError extends Error {
       cost = 0,
       waitMs = null,
     }: {
-      /** What the failed answer cost. */
+      /** What the failed answer cost. Null when nobody knows, as for one that broke off. */
       cost?: number | null
       /** How long the provider wants to be left alone. */
       waitMs?: number | null

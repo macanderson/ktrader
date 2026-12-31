@@ -1,0 +1,338 @@
+/** The profit and loss of one run, the list of bots and the runs of a version, from a real database. */
+import { planFor } from "@ktrader/core"
+import { addBot, putAway } from "@ktrader/core/bots/list"
+import { newRunId } from "@ktrader/core/bots/run-id"
+import { bodyHash, findVersion } from "@ktrader/core/strategy/catalog"
+import {
+  appendSignals,
+  changeBotList,
+  chainSignal,
+  NO_SIGNALS,
+  ownerOfBot,
+  saveBotHistory,
+  writeBotStatus,
+} from "@ktrader/db"
+import { ensureSchema } from "@ktrader/db/client"
+import { outcomes } from "@ktrader/db/schema"
+import {
+  openTestDatabase,
+  startOver,
+  type TestDatabase,
+} from "@ktrader/db/testing/database"
+import { fill, order, outcome, run } from "@ktrader/db/testing/samples"
+import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
+import type { BotTools } from "../bot/service"
+import { readBots } from "./list"
+import { readRunLedger, readVersionRuns } from "./runs"
+
+const HOUR = 3_600_000
+const DOLLAR = 1_000_000
+const RULE = findVersion("above-98@1")?.rule
+if (!RULE) throw new Error("The catalog has no above-98@1.")
+const PLAN = planFor(RULE)
+const HELD = "KXBTC15M-26DEC281300-00"
+const SOLD = "KXBTC15M-26DEC281315-15"
+const OPEN = "KXBTC15M-26DEC281430-30"
+const OLDER = newRunId(false, NOW - 30 * HOUR)
+const RUN = newRunId(false, NOW - 5 * HOUR)
+const NEW_BOT = newRunId(false, NOW - 4 * HOUR, "b00001")
+
+let database: TestDatabase
+let tools: BotTools
+beforeAll(async () => {
+  database = await openTestDatabase()
+  await ensureSchema(database.db)
+})
+afterAll(() => database.close())
+beforeEach(async () => {
+  await startOver(database)
+  tools = await testTools(OWNER, () => Promise.resolve(database.db)).bot(
+    "paper"
+  )
+})
+
+/** Ten contracts bought at 98 cents, and what became of them. */
+const bought = (runId: string, ticker: string, ts: number) => ({
+  order: order({ clientId: `${runId}-${ticker}`, ticker, createdTs: ts }),
+  fill: fill({
+    ...{ id: `${runId}-${ticker}`, clientId: `${runId}-${ticker}`, ticker },
+    ...{ price: 9_800, qty: 1_000, fee: 20_000, ts },
+  }),
+})
+
+async function saveRuns(plan = PLAN) {
+  const { db } = database
+  const first = NOW - 3 * HOUR
+  const [held, sold, open] = [HELD, SOLD, OPEN].map((ticker, at) =>
+    bought(RUN, ticker, first + at * HOUR)
+  ) as [
+    ReturnType<typeof bought>,
+    ReturnType<typeof bought>,
+    ReturnType<typeof bought>,
+  ]
+  const sale = { clientId: `${RUN}-sale`, ticker: SOLD, book: "ask" } as const
+  await saveBotHistory(db, OWNER, {
+    run: run({ id: OLDER, plan: PLAN, startedTs: NOW - 30 * HOUR }),
+  })
+  await saveBotHistory(db, OWNER, {
+    run: run({ id: RUN, plan, startedTs: NOW - 5 * HOUR }),
+    orders: [
+      ...[held.order, sold.order, open.order],
+      order({ ...sale, reduceOnly: true }),
+    ],
+    fills: [
+      ...[held.fill, sold.fill, open.fill],
+      fill({
+        ...{ ...sale, id: "sale", price: 9_500, qty: 1_000, fee: 30_000 },
+        ts: first + HOUR + 60_000,
+      }),
+    ],
+  })
+  const other = bought(NEW_BOT, HELD, first)
+  await saveBotHistory(db, OWNER, {
+    run: run({ id: NEW_BOT, plan: PLAN, startedTs: NOW - 4 * HOUR }),
+    orders: [other.order],
+    fills: [other.fill],
+  })
+  for (const ticker of [HELD, SOLD])
+    await db.insert(outcomes).values({
+      ...outcome({ ticker, seriesTicker: "KXBTC15M", result: "yes" }),
+      recordedTs: NOW,
+    })
+}
+
+/** A test of above-98@1 on Bitcoin with 24 trades a day, of which 23 won. */
+const saveTests = () =>
+  saveStrategies(tools.store, OWNER, "KXBTC15M", {
+    through: NOW,
+    versions: [
+      {
+        hash: bodyHash(RULE),
+        from: NOW - 60 * 24 * HOUR,
+        days: sampleDays(NOW, 60, 24, 9_300, () => 23),
+      },
+    ],
+  })
+
+const ledger = async (runId: string | null, of = tools) => {
+  const answer = await readRunLedger(of, runId)
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  return answer.value
+}
+
+describe("the ledger of a run", () => {
+  it("shows each trade with what it was bought and sold for, or that it was held to the close", async () => {
+    await saveRuns()
+    const { run: read } = await ledger(null)
+    expect(read?.id).toBe(RUN)
+    expect(
+      read?.trades.map(({ ticker, end, bought, sold, payout, pnl }) => [
+        ...[ticker, end, bought.price, sold?.price ?? null, payout, pnl],
+      ])
+    ).toEqual([
+      [OPEN, "open", 9_800, null, null, null],
+      [SOLD, "sold", 9_800, 9_500, 0, -350_000],
+      [HELD, "held", 9_800, null, 10 * DOLLAR, 180_000],
+    ])
+    expect(read?.totals).toMatchObject({
+      stats: { net: -170_000, settled: 2, waiting: 1, wins: 1, losses: 1 },
+      ...{ heldToClose: 1, sold: 1, open: { trades: 1 } },
+    })
+    expect(read?.curve.map(({ pnl }) => pnl)).toEqual([180_000, -170_000])
+  })
+
+  it("lists the bot's runs before it, and none of another bot", async () => {
+    await saveRuns()
+    const { runs, bot } = await ledger(OLDER)
+    expect(bot.id).toBe("paper")
+    expect(runs.map(({ id }) => id)).toEqual([RUN, OLDER])
+    const answer = await readRunLedger(tools, NEW_BOT)
+    expect(answer).toMatchObject({ ok: false, status: 404 })
+  })
+
+  it("holds the number of trades and the profit against the tests", async () => {
+    await saveRuns()
+    await saveTests()
+    const { run: read } = await ledger(RUN)
+    // Five hours of 24 trades a day are five trades, and it made three.
+    expect(read?.against?.trades).toMatchObject({ found: 3, expected: 5 })
+    expect(read?.parts).toHaveLength(1)
+    expect(read?.parts[0]).toMatchObject({
+      series: "KXBTC15M",
+      contracts: "Bitcoin",
+      hash: bodyHash(RULE),
+    })
+  })
+
+  it("counts a run that was cut off to the last sign of life of its bot", async () => {
+    await saveRuns()
+    await saveTests()
+    await writeBotStatus(tools.store, tools.viewer, {
+      ...botStatus("paper"),
+      heartbeatTs: NOW - 2 * HOUR,
+    })
+    const { run: read, runs } = await ledger(RUN)
+    expect(read?.against?.trades?.expected).toBeCloseTo(3, 1)
+    // The one before it ended when the next began.
+    expect(runs[1]?.against?.trades?.expected).toBeCloseTo(25, 1)
+  })
+
+  it("is empty for a bot that never ran", async () => {
+    expect(await ledger(null)).toMatchObject({ run: null, runs: [] })
+  })
+
+  it("says what is missing when there is no database", async () => {
+    const openDb = () => Promise.resolve(null)
+    const answer = await readRunLedger({ ...tools, openDb }, null)
+    expect(answer).toMatchObject({
+      status: 503,
+      refusal: { reason: "no_database" },
+    })
+  })
+
+  it("is for nobody without a bot", async () => {
+    const viewer = { ...tools.viewer, role: "member" as const }
+    expect(await readRunLedger({ ...tools, viewer }, null)).toMatchObject({
+      status: 403,
+    })
+  })
+})
+
+describe("the edge at the time of a trade", () => {
+  it("is in the ledger when the signal log says it, and the page is told when it does not", async () => {
+    // Above 98 goes by the price, and has no odds.
+    const byOdds = findVersion("learned-odds@1")?.rule
+    await saveRuns(planFor(byOdds ?? RULE))
+    const ts = NOW - 3 * HOUR
+    const signal = chainSignal(NO_SIGNALS, {
+      ...{ kind: "signal", ts: ts - 1_000, runId: RUN, ticker: HELD },
+      ...{ closeTs: ts + HOUR, side: "yes", reason: "", book: null },
+      ...{ model: 0.995, blended: 0.995, index: null, refused: null },
+      quote: { ts, bid: 9_700, bidQty: 100, ask: 9_800, askQty: 100 },
+      order: {
+        ...{ clientId: `${RUN}-${HELD}`, book: "bid", price: 9_800 },
+        ...{ qty: 1_000, expiresTs: null },
+      },
+    })
+    await appendSignals(tools.store, tools.viewer, [signal])
+    await writeBotStatus(tools.store, tools.viewer, {
+      ...botStatus("paper"),
+      signals: { seq: 1, hash: signal.hash },
+    })
+    const { run: read } = await ledger(RUN)
+    expect(read?.knowsEdges).toBe(true)
+    const trade = read?.trades.find(({ ticker }) => ticker === HELD)
+    expect(trade?.odds).toBeCloseTo(0.995)
+    // 99.5 cents of worth for 98.2 cents with the fee.
+    expect(trade?.edge).toBeCloseTo(130, 0)
+
+    const readFails = {
+      ...tools.store,
+      list: () => Promise.reject(new Error("down")),
+      read: () => Promise.reject(new Error("down")),
+    }
+    const { run: blind } = await ledger(RUN, { ...tools, store: readFails })
+    expect(blind).toMatchObject({ knowsEdges: false, against: null })
+    expect(blind?.trades).toHaveLength(3)
+  })
+})
+
+describe("the runs of a strategy version", () => {
+  it("are those of every bot, each held against its tests", async () => {
+    await saveRuns()
+    await saveTests()
+    await changeBotList(tools.store, OWNER, (bots) =>
+      addBot(bots, {
+        ...{ id: "b00001", name: "Second", side: "paper", series: null },
+        ...{ share: null, version: null, createdTs: NOW - 5 * HOUR },
+      })
+    )
+    const answer = await readVersionRuns(tools, "version:above-98@1")
+    if (!answer.ok) throw new Error(answer.refusal.error)
+    expect(
+      answer.value.runs.map(({ id, botName, contracts, totals }) => [
+        ...[id, botName, contracts, totals.stats.settled],
+      ])
+    ).toEqual([
+      [NEW_BOT, "Second", "Bitcoin", 1],
+      [RUN, "Paper", "Bitcoin", 2],
+      [OLDER, "Paper", "Bitcoin", 0],
+    ])
+    expect(answer.value.runs[1]?.against?.trades?.found).toBe(3)
+  })
+
+  it("are none of another version, and an unknown one is said so", async () => {
+    await saveRuns()
+    expect(
+      await readVersionRuns(tools, "version:ladder-above-98@1")
+    ).toMatchObject({ ok: true, value: { runs: [] } })
+    for (const ref of ["version:nothing@1", "nonsense", ""])
+      expect(await readVersionRuns(tools, ref)).toMatchObject({ status: 404 })
+  })
+})
+
+describe("the list of bots", () => {
+  const view = async (of = tools) => {
+    const answer = await readBots(of)
+    if (!answer.ok) throw new Error(answer.refusal.error)
+    return answer.value
+  }
+
+  it("has every bot with its newest run, those with real money first", async () => {
+    await saveRuns()
+    await saveTests()
+    await changeBotList(tools.store, OWNER, (bots) => {
+      const one = {
+        ...({ side: "paper", series: null, share: null } as const),
+        ...{ version: null, createdTs: NOW - 5 * HOUR },
+      }
+      const second = addBot(bots, { ...one, id: "b00001", name: "Second" })
+      const both = addBot(second, { ...one, id: "b00002", name: "Gone" })
+      return putAway(both, "b00002", NOW)
+    })
+    await writeBotStatus(tools.store, tools.viewer, {
+      ...botStatus("paper"),
+      ...{ listed: true, cash: 90 * DOLLAR, worth: 99 * DOLLAR },
+    })
+    const { bots, away, noNewBot, problem } = await view()
+    expect(
+      bots.map(({ bot, run: newest, account }) => [
+        ...[bot.id, newest?.id ?? null, newest?.totals.stats.net ?? null],
+        account,
+      ])
+    ).toEqual([
+      ["real", null, null, null],
+      ["paper", RUN, -170_000, 99 * DOLLAR],
+      ["b00001", NEW_BOT, 180_000, null],
+    ])
+    expect(bots[1]?.run?.against?.trades?.found).toBe(3)
+    expect(away.map(({ bot }) => bot.name)).toEqual(["Gone"])
+    expect([noNewBot, problem]).toEqual([null, null])
+  })
+
+  it("says all of the capital, and how each bot is in a word", async () => {
+    const real = ownerOfBot(OWNER, { id: "real", side: "real" })
+    await writeBotStatus(tools.store, real, {
+      ...botStatus("live"),
+      ...{ listed: true, capital: { all: 500 * DOLLAR, of: 1, whole: 1 } },
+    })
+    const { bots, capital } = await view()
+    expect(capital).toBe(500 * DOLLAR)
+    expect(bots[0]).toMatchObject({ isOn: false, state: { word: "Off" } })
+  })
+
+  it("still has the bots when the database does not answer", async () => {
+    const openDb = () => Promise.reject(new Error("down"))
+    const { bots, problem } = await view({ ...tools, openDb })
+    expect(bots).toHaveLength(2)
+    expect(problem).toContain("did not answer")
+  })
+
+  it("says that the program on the server has to be moved before a bot can be made", async () => {
+    await writeBotStatus(tools.store, tools.viewer, botStatus("paper"))
+    expect((await view()).noNewBot).toContain("runs two bots only")
+  })
+})

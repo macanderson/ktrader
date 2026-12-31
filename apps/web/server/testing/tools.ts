@@ -1,4 +1,4 @@
-/** `Tools` for a test: storage in this process, a clock that stands and made-up prices. */
+/** `Tools` for a test: storage in this process, a clock that only a wait moves, made-up prices. */
 import {
   type BotStatus,
   DEFAULT_LIMITS,
@@ -13,6 +13,7 @@ import {
   type Viewer,
 } from "@ktrader/db"
 
+import { onList } from "../../app/api/bot/tools"
 import type { Tools } from "../capabilities/tools"
 
 export const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
@@ -25,14 +26,27 @@ export interface TestTools extends Tools {
   goingOn: Promise<unknown>[]
 }
 
-export function testTools(viewer: Viewer = OWNER): TestTools {
+/** @param openDb The database of the test. There is none when it is left out. */
+export function testTools(
+  viewer: Viewer = OWNER,
+  openDb: Tools["openDb"] = () => Promise.resolve(null)
+): TestTools {
   const clock = { now: NOW }
   const goingOn: Promise<unknown>[] = []
   let ids = 0
   const newId = (): string => `id-${++ids}`
   const store: DocumentStore = { ...memoryStore(), kind: "blob" }
-  const openDb = () => Promise.resolve(null)
   const now = (): number => clock.now
+  const bot: Tools["bot"] = (side) =>
+    Promise.resolve({
+      sample: null,
+      viewer: { ...viewer, side },
+      store,
+      openDb,
+      commit: "a".repeat(40),
+      now,
+      newId,
+    })
   return {
     clock,
     goingOn,
@@ -41,16 +55,8 @@ export function testTools(viewer: Viewer = OWNER): TestTools {
     now,
     newId,
     env: {},
-    bot: (side) =>
-      Promise.resolve({
-        sample: null,
-        viewer: { ...viewer, side },
-        store,
-        openDb,
-        commit: "a".repeat(40),
-        now,
-        newId,
-      }),
+    bot,
+    listedBot: (id) => onList(id, bot),
     backtest: { store, database: openDb, viewer, now, newId },
     rest: {
       event: () =>
@@ -69,12 +75,18 @@ export function testTools(viewer: Viewer = OWNER): TestTools {
         })),
         statuses: [],
       }),
+    arxiv: () => Promise.reject(new Error("A test reached for the network.")),
+    wait: (ms) => {
+      clock.now += ms
+      return Promise.resolve()
+    },
     checks: {
       jobs: () => Promise.resolve(Response.json({ ok: true })),
       recorder: () => Promise.resolve(Response.json({ ok: true })),
       kalshi: () => Promise.resolve(Response.json({ ok: true })),
     },
     startJob: () => Promise.resolve({ ok: true, value: "Ran the job." }),
+    coding: null,
     waitUntil: (work) => void goingOn.push(work),
     cutOffTs: () => clock.now + 800_000,
   }

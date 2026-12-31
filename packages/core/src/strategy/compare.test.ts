@@ -8,7 +8,9 @@ import { bodyHash } from "./catalog"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
+  compareTogether,
   compareWithTest,
+  liveDays,
   liveByPart,
   liveByStrategy,
   liveStats,
@@ -23,6 +25,23 @@ const average = (
   trades = COMPARE_TRADES,
   days = COMPARE_DAYS
 ) => ({ net, margin, trades, days })
+
+/** So many trades a day of one contract at 60¢. `wins` of every ten are won, or as many as it says of that day. */
+const daysOf = (
+  name: string,
+  days: number,
+  aDay: number,
+  wins: number | ((day: number) => number)
+) =>
+  liveDays(
+    Array.from({ length: days * aDay }, (_, n) => {
+      const day = Math.floor(n / aDay)
+      const won = typeof wins === "number" ? wins : wins(day)
+      return tally(`${name}-${n}`, n % 10 < won ? "yes" : "no", {
+        ts: NOON + day * DAY,
+      })
+    })
+  )
 
 /** Contracts of YES at 60¢ with one cent of fees each. */
 const tally = (
@@ -39,6 +58,69 @@ const tally = (
   noValue: 0,
   fees: DOLLAR / 100,
   ...more,
+})
+
+describe("an asset class against its tests", () => {
+  it("adds up the money exactly, and asks each test for what was bought there", () => {
+    const [btc, eth] = [daysOf("BTC", 6, 20, 8), daysOf("ETH", 6, 10, 5)]
+    const { live, test, promised, comparison } = compareTogether([
+      { days: btc, test: average(300, 100, 900, 60) },
+      { days: eth, test: average(900, 400, 500, 50) },
+    ])
+    const made = [...btc, ...eth].reduce((sum, { pnl }) => sum + pnl, 0)
+    expect(live).toMatchObject({ trades: 180, days: 6, pnl: made })
+    // 120 contracts at 3¢ and 60 at 9¢.
+    expect(promised).toBe(120 * 3 * CENT * CONTRACT + 60 * 9 * CENT * CONTRACT)
+    expect(test).toEqual({ net: 500, margin: 200, trades: 1_400, days: 60 })
+    expect(comparison.kind).toBe("in_line")
+  })
+
+  it("is no surer about coins that move together than about one of them", () => {
+    const test = average(300, 100, 900, 60)
+    // Good days and bad ones, the same for every coin.
+    const part = (name: string) => ({
+      days: daysOf(name, 6, 20, (day) => (day % 2 === 0 ? 10 : 4)),
+      test,
+    })
+    const alone = compareTogether([part("BTC")])
+    const seven = compareTogether(
+      Array.from({ length: 7 }, (_, n) => part(`COIN${n}`))
+    )
+    // Seven coins that know nothing of each other would make it 2.6 times as sure.
+    const margin = alone.live?.margin ?? 0
+    expect(margin).toBeGreaterThan(2_000)
+    expect(seven.live?.margin).toBeGreaterThan(0.9 * margin)
+    expect(seven.test?.margin).toBe(100)
+  })
+
+  it("can tell of all of them what is too early for each", () => {
+    const part = (name: string) => ({
+      days: daysOf(name, 6, 4, 0),
+      test: average(300, 100, 900, 60),
+    })
+    expect(compareTogether([part("BTC")]).comparison.kind).toBe("too_few")
+    expect(compareTogether([part("BTC"), part("ETH")]).comparison.kind).toBe(
+      "behind"
+    )
+  })
+
+  it("leaves out what has no test, and says when nothing is left", () => {
+    const days = daysOf("BTC", 6, 20, 8)
+    const test = average(300, 100, 900, 60)
+    const { live } = compareTogether([
+      { days, test },
+      { days: daysOf("SPX", 6, 20, 0), test: null },
+    ])
+    expect(live?.trades).toBe(120)
+    expect(compareTogether([{ days, test: null }])).toEqual({
+      ...{ live: null, test: null, promised: 0 },
+      comparison: { kind: "no_test" },
+    })
+    expect(compareTogether([{ days: [], test }]).comparison.kind).toBe(
+      "no_trades"
+    )
+    expect(compareTogether([]).comparison.kind).toBe("no_test")
+  })
 })
 
 describe("a bot against its test", () => {

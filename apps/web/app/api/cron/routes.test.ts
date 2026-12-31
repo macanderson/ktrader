@@ -8,9 +8,11 @@
  * 4. /api/cron/news
  * 5. /api/cron/repair
  * 6. /api/cron/scores
- * 7. /api/cron/candidates
- * 8. /api/cron/watch
- * 9. /api/cron/history, /api/cron/archive and /api/cron/nights
+ * 7. /api/cron/track
+ * 8. /api/cron/candidates
+ * 9. /api/cron/watch
+ * 10. /api/cron/shepherd
+ * 11. /api/cron/history, /api/cron/archive and /api/cron/nights
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -32,6 +34,7 @@ import type { RepairDid } from "@ktrader/live/jobs/repair"
 import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
 import { ALWAYS, wish, writeDown } from "@ktrader/live/jobs/testing/candidates"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
+import type { TrackDid } from "@ktrader/live/jobs/track"
 import type { WatchDid } from "@ktrader/live/jobs/watch"
 import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
@@ -41,6 +44,8 @@ import type * as OpenHubModule from "@ktrader/live/open-hub"
 import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import type { ShepherdDid } from "../../../server/shepherd/job"
 
 const { openHub } = vi.hoisted(() => ({
   openHub: vi.fn<typeof OpenHubModule.openHub>(),
@@ -69,8 +74,10 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   nights: () => import("./nights/route"),
   archive: () => import("./archive/route"),
   scores: () => import("./scores/route"),
+  track: () => import("./track/route"),
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
+  shepherd: () => import("./shepherd/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -282,6 +289,16 @@ describe("GET /api/cron/scores", () => {
   })
 })
 
+describe("GET /api/cron/track", () => {
+  it("does without a database, and says so", async () => {
+    connect(blobLike())
+    const { status, report } = await call<TrackDid>("track")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toMatchObject({ state: "no_database", lines: 0 })
+  })
+})
+
 describe("GET /api/cron/candidates", () => {
   it("has nothing to judge while no candidate is written down", async () => {
     const store = blobLike()
@@ -367,6 +384,35 @@ describe("GET /api/cron/watch", () => {
   })
 })
 
+describe("GET /api/cron/shepherd", () => {
+  it("wakes nobody while no one has said what a wake may cost", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<ShepherdDid>("shepherd")
+    expect(status).toBe(200)
+    expect(report.did.wake).toBeNull()
+    expect(report.left).toContain("SHEPHERD_WAKE_LIMIT_USD")
+    expect((await store.list("agent/")).documents).toEqual([])
+    expect(offline).not.toHaveBeenCalled()
+  })
+
+  it("wakes the shepherd for the day, and answers 500 with what it lacks to think", async () => {
+    vi.stubEnv("SHEPHERD_WAKE_LIMIT_USD", "2")
+    vi.stubEnv("STELLA_URL", "")
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<ShepherdDid>("shepherd")
+    expect(status).toBe(500)
+    expect(report.failed).toContain("STELLA_URL")
+    expect(report.did.wake).toMatchObject({ day: "2026-12-28", tries: 1 })
+    // What it had read by then is kept.
+    const { documents } = await store.list("agent/")
+    expect(
+      documents.filter(({ name }) => name.includes("/shepherd/wakes/"))
+    ).toHaveLength(1)
+  })
+})
+
 describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => {
   it("leave the work for the next run when Kalshi cannot be reached", async () => {
     const store = blobLike()
@@ -428,6 +474,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
       "archive",
       "nights",
       "scores",
+      "track",
       "watch",
       "candidates",
     ]) {
@@ -436,6 +483,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
         | ArchiveDid
         | NightsDid
         | ScoreStrategiesDid
+        | TrackDid
         | WatchDid
         | CandidatesDid
       >(job)

@@ -11,12 +11,17 @@ import {
   type BotList,
   type ListedBot,
   OLD_BOTS,
-  withShare,
+  withShares,
 } from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import type { BotOwner } from "@ktrader/db"
-import { changeBotControl, ownerOfBot, readBotStatus } from "@ktrader/db"
+import {
+  changeBotControl,
+  ownerOfBot,
+  readBotStatus,
+  setKalshiAccount,
+} from "@ktrader/db"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -72,9 +77,11 @@ async function account() {
     // What `start.ts` puts around the gateway.
     const open: TraderOptions["open"] = (...about) => {
       const venue = desk.openFor(id)(...about)
+      const [, , , , , subaccount = 0] = about
       shareCapital(
         venue.gateway,
         listed,
+        subaccount,
         () => crew.claims(),
         (now) => (allotment = now)
       )
@@ -91,10 +98,13 @@ async function account() {
       crew.say(id, {
         isOn: trader.state?.run?.endedTs === null,
         series: [series],
+        account: trader.state?.subaccount ?? 0,
       })
     return {
       trader,
       say,
+      pick: (subaccount: number) =>
+        setKalshiAccount(desk.store, owner, desk.clock.now(), subaccount),
       status: () => readBotStatus(desk.store, owner),
       turn: (enabled: boolean) =>
         changeBotControl(desk.store, owner, desk.clock.now(), () => ({
@@ -230,6 +240,28 @@ describe("two bots with real money on one account", () => {
     )
   })
 
+  it("share only while they trade in the same account at Kalshi", async () => {
+    const { desk, bitcoin, ether, until } = await account()
+    desk.exchange.floor.openSubaccount(3, 200 * DOLLAR)
+    await bitcoin.turn(true)
+    await ether.turn(true)
+    const have = (first: number, second: number) =>
+      until(() => {
+        isOn(bitcoin)
+        isOn(ether)
+        expect([
+          bitcoin.trader.state?.account.cash,
+          ether.trader.state?.account.cash,
+        ]).toEqual([first * DOLLAR, second * DOLLAR])
+      })
+    await have(600, 400)
+    // Each is alone in its account, so nothing lies idle in either.
+    await bitcoin.pick(3)
+    await have(200, 1_000)
+    await ether.pick(3)
+    await have(120, 80)
+  })
+
   it("follow new shares while they run, without a new run and without a profit from it", async () => {
     const { crew, bitcoin, ether, until, share } = await account()
     await bitcoin.turn(true)
@@ -240,7 +272,7 @@ describe("two bots with real money on one account", () => {
       expect(ether.trader.state?.account.cash).toBe(400 * DOLLAR)
     })
     const run = ether.trader.state?.run?.id
-    share(withShare(crew.list?.bots ?? [], "b00001", 9_000))
+    share(withShares(crew.list?.bots ?? [], { b00001: 9_000 }))
     await until(() =>
       expect([
         bitcoin.trader.state?.account.cash,

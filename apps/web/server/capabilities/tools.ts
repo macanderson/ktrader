@@ -3,9 +3,12 @@
  * own and no handler opens a store, a clock or a connection by itself.
  */
 import { randomUUID } from "node:crypto"
+import { setTimeout as sleep } from "node:timers/promises"
 
+import type { CodingServer } from "@ktrader/agent/sessions"
 import { getDb, getDocuments } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
+import { askArxiv } from "@ktrader/feeds/arxiv/search"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { createMinuteHistories } from "@ktrader/live/history"
 import { getDeadline, waitUntil } from "@vercel/functions"
@@ -14,10 +17,13 @@ import { deployedJobsHealth } from "../../app/api/jobs/health/health"
 import { deployedCheck } from "../../app/api/kalshi/check/check"
 import { deployedRecorderHealth } from "../../app/api/recorder/health/health"
 import type { BotTools } from "../../app/api/bot/service"
-import { botTools } from "../../app/api/bot/tools"
+import { botTools, onList } from "../../app/api/bot/tools"
 import type { BotSide } from "../../app/bot/side"
 import type { BacktestTools } from "../../lib/backtest/server/service"
 
+import type { Answer } from "../http"
+
+import { codingServer } from "./coding"
 import { startJob } from "./job"
 
 export interface Tools {
@@ -26,14 +32,22 @@ export interface Tools {
   now(): number
   newId(): string
   env: Readonly<Record<string, string | undefined>>
+  /** One of the two bots from before the list. */
   bot(side: BotSide): Promise<BotTools>
+  /** Any bot of `bots_list`, by its id. */
+  listedBot(id: string): Promise<Answer<BotTools>>
   backtest: BacktestTools
   rest: Pick<KalshiRest, "event" | "markets" | "books" | "trades" | "candles">
   /** A coin by the minute, over the last 26 hours. Bitcoin unless another is named. */
   history: ReturnType<typeof createMinuteHistories>
+  /** One request to arXiv. Only for `arxiv.ts`, which knows whose turn it is. */
+  arxiv(address: string): Promise<string>
+  wait(ms: number): Promise<unknown>
   /** The three checks, each as its own address answers. */
   checks: Record<"jobs" | "recorder" | "kalshi", () => Promise<Response>>
   startJob: typeof startJob
+  /** Stella's server, for the coding sessions. Null when this deployment has none. */
+  coding: CodingServer | null
   /** Keeps this function alive for work that goes on after its answer. */
   waitUntil(work: Promise<unknown>): void
   /** When this function is cut off, whatever it is doing. Such work has to be over by then. */
@@ -56,6 +70,7 @@ export function openTools(viewer: Viewer): Tools {
     newId: randomUUID,
     env: process.env,
     bot: (side) => botTools(side, viewer),
+    listedBot: (id) => onList(id, (side) => botTools(side, viewer)),
     backtest: {
       store: getDocuments(),
       database: getDb,
@@ -65,12 +80,15 @@ export function openTools(viewer: Viewer): Tools {
     },
     rest,
     history,
+    arxiv: (address) => askArxiv(address),
+    wait: (ms) => sleep(ms),
     checks: {
       jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),
       recorder: deployedRecorderHealth,
       kalshi: deployedCheck,
     },
     startJob,
+    coding: codingServer(process.env),
     waitUntil,
     cutOffTs: () => getDeadline()?.getTime() ?? now() + LONGEST_MS,
   }

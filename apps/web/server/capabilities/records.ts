@@ -1,32 +1,27 @@
-/** The readers of what is written down: the journal, the lab, the watch, strategies, the bots and the app itself. */
+/** The readers of what is written down: the journal, the lab, the watch, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
-import type { RecentEdge } from "@ktrader/core/strategy/recent"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
+  askedContracts,
+  listCommands,
   readAccounts,
   readActivity,
   readBot,
   readHistory,
+  readRecord,
 } from "../../app/api/bot/service"
 import { readAccount } from "../../app/api/settings/service"
 import { readSetupTests } from "../../app/bot/setup-tests"
-import { commandWords, logWords } from "../../app/bot/words"
+import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
-import {
-  type StrategyRow,
-  type Traded,
-  readStrategiesPage,
-} from "../../app/strategies/load"
-import { ruleOf } from "../../app/strategies/names"
-import type { Proposal } from "../../app/strategies/proposals"
 import { missingSettings } from "../../lib/setup"
 
 import { readAgent, showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
-import { plainMarkets } from "./bot-sets"
+import { plainCommands } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
 import {
   at,
@@ -35,21 +30,22 @@ import {
   inContracts,
   inDollars,
   inPercent,
-  plainMoney,
+  plainChoice,
   plainOrder,
-  plainOrderStats,
   plainReading,
-  plainRule,
   plainRun,
-  plainStats,
+  plainSums,
   plainTrade,
-  plainTradeStats,
+  stopWord,
 } from "./plain"
 import { readChanges } from "./store"
 import { plainSpeed, plainTiming, signalTiming } from "./timings"
+import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
 const MOST_LINES = 40
+/** Enough in `bot_status` to see who started, stopped or changed a bot last. `bot_history` has the others. */
+const NEWEST_COMMANDS = 5
 
 const sourcesOf = ({ tools, viewer }: Context) => ({
   sample: null,
@@ -57,93 +53,6 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   viewer,
   store: tools.store,
   openDb: tools.openDb,
-})
-
-const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
-  tradesADay,
-  ...plainStats(each),
-  recent: plainRecent(recent),
-})
-
-const plainStrategy = (row: StrategyRow) => ({
-  ref: row.ref,
-  name: row.name,
-  note: row.note,
-  rule: plainRule(row.rule),
-  assignedTo: row.assigned,
-  tradedNowBy: row.trading,
-  coins: row.coins.map(({ series, name, followed, traded }) => ({
-    series,
-    coin: name,
-    followedOnKalshisPrices: followed && {
-      from: at(followed.from),
-      through: at(followed.through),
-      tradesADay: followed.tradesADay,
-      ...plainStats(followed.stats),
-      recent: plainRecent(followed.recent),
-    },
-    tradedOnPaper: traded.paper && plainTraded(traded.paper),
-    tradedWithRealMoney: traded.real && plainTraded(traded.real),
-  })),
-  stakesNow: row.stakes,
-  nightlyTests: row.nightly.map(({ series, market, line }) => ({
-    series,
-    coin: market,
-    ...(line === null
-      ? { none: "No night has tested it yet" }
-      : {
-          time: at(line.ts),
-          ...("problem" in line
-            ? { cannotBeTested: line.problem }
-            : {
-                tradesADay: line.tradesADay,
-                account: line.account && plainMoney(line.account),
-                ...plainStats(line.stats),
-              }),
-        }),
-  })),
-  backtested: row.backtested && {
-    runs: row.backtested.count,
-    newest: at(row.backtested.ts),
-    dataset: row.backtested.datasetId,
-    coin: row.backtested.market,
-    tradesADay: row.backtested.tradesADay,
-    account: row.backtested.account && plainMoney(row.backtested.account),
-    ...plainStats(row.backtested.stats),
-  },
-})
-
-const plainRecent = (recent: readonly RecentEdge[]) =>
-  recent.map(({ days, stats }) => ({ lastDays: days, ...plainStats(stats) }))
-
-/** A proposal of the page, with the capability and the input that carry it out. Nothing carries it out by itself. */
-const plainProposal = ({ side, from, to, coins, command }: Proposal) => ({
-  bot: side,
-  inPlaceOf: from,
-  trade: to,
-  coins: coins.map(({ name, from: now, to: then }) => ({
-    coin: name,
-    proposed: plainRecent(then),
-    onDuty: plainRecent(now),
-  })),
-  toCarryOut:
-    command.kind === "assign"
-      ? {
-          capability: "bot_assign_strategy",
-          input: { side, strategy: command.strategy, onPlan: command.onPlan },
-        }
-      : {
-          capability: "bot_assign_strategies",
-          input: {
-            side,
-            onPlan: command.onPlan,
-            strategies: command.legs.map(({ id, strategy, markets }) => ({
-              id,
-              strategy,
-              markets: plainMarkets(markets),
-            })),
-          },
-        },
 })
 
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
@@ -157,8 +66,7 @@ export const recordReaders: Pick<
   | "journal_read"
   | "lab_read"
   | "watch_read"
-  | "strategies_list"
-  | "strategy_read"
+  | "trading_overview"
   | "accounts_read"
   | "bot_status"
   | "bot_history"
@@ -224,33 +132,11 @@ export const recordReaders: Pick<
   watch_read: async ({ days }, { tools }) =>
     yes(await readWatchStanding(tools.store, days)),
 
-  async strategies_list(_, { tools }) {
-    const [paper, real] = await Promise.all([
-      tools.bot("paper"),
-      tools.bot("real"),
-    ])
-    const read = await readStrategiesPage({ paper, real })
-    return yes({
-      strategies: read.strategies.map(({ name, note, rows }) => ({
-        name,
-        note,
-        versions: rows.map(plainStrategy),
-      })),
-      yourOwn: read.own.map(plainStrategy),
-      proposals: read.proposals.map(plainProposal),
-      newestNightlyTest: at(read.testedTs),
-      strategiesOfEachBot: read.strategiesOn,
-      isPaperRunUnderWay: read.paperRunEnds !== null,
-      problems: read.problems,
-    })
-  },
-
-  async strategy_read({ strategy }, { tools }) {
-    const rule = await ruleOf(strategy, await tools.bot("paper"))
-    return rule === null
-      ? no(404, "no_such_strategy", "There is no strategy with this name.")
-      : yes({ ref: strategy, inWords: plainRule(rule), rule })
-  },
+  trading_overview: async ({ contract }, { tools }) =>
+    readOverview(
+      { paper: await tools.bot("paper"), real: await tools.bot("real") },
+      contract
+    ),
 
   async accounts_read(_, { tools }) {
     const answer = await readAccounts(
@@ -271,16 +157,23 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_status({ side, timings }, { tools }) {
-    const bot = await tools.bot(side)
-    const [answer, setupTests] = await Promise.all([
+  async bot_status({ bot: id, timings, ...asked }, { tools }) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
+    const listed = await tools.listedBot(id)
+    if (!listed.ok) return listed
+    const bot = listed.value
+    const [answer, setupTests, record, commands] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
+      readRecord(bot, choice.value),
+      listCommands(bot),
     ])
     if (!answer.ok) return answer
     const { status } = answer.value
     return yes({
-      ...plainReading(answer.value, setupTests),
+      ...plainReading(answer.value, setupTests, record, choice.value),
+      newestCommands: plainCommands(commands, NEWEST_COMMANDS),
       ...(timings && {
         timings: {
           speed: status?.speed ? plainSpeed(status.speed) : null,
@@ -290,13 +183,21 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_history({ side, run, before, beforeLine, check }, { tools }) {
-    const answer = await readHistory(await tools.bot(side), {
+  async bot_history(
+    { bot, run, before, beforeLine, check, ...asked },
+    { tools }
+  ) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readHistory(listed.value, {
       run,
       before,
       beforeLine,
       check,
       most: MOST_LINES,
+      choice: choice.value,
     })
     if (!answer.ok) return answer
     const {
@@ -325,21 +226,17 @@ export const recordReaders: Pick<
         record?.state === "ready"
           ? {
               mode: record.mode,
-              isCut: record.isCut,
+              ...plainChoice(choice.value, record),
               allRuns: {
-                trades: plainTradeStats(record.all.trades),
-                orders: plainOrderStats(record.all.orders),
+                ...plainSums(record.all),
                 newest: record.all.recent.slice(0, MOST_LINES).map(plainTrade),
               },
-              newestRun: record.run && {
-                trades: plainTradeStats(record.run.trades),
-                orders: plainOrderStats(record.run.orders),
-              },
+              newestRun: record.run && plainSums(record.run),
               runs: record.runs.map((one) => ({
                 id: one.id,
                 started: at(one.startedTs),
                 ended: at(one.endedTs),
-                stopReason: one.stopReason,
+                stopReason: stopWord(one.stopReason),
                 markets: one.markets,
                 ordersSent: one.sent,
                 ordersFilled: one.filled,
@@ -361,13 +258,7 @@ export const recordReaders: Pick<
             })
           : { state: log.state },
       olderLine: log.state === "ready" ? (log.older ?? null) : null,
-      commands:
-        commands.state === "ready"
-          ? commands.entries.map((entry) => ({
-              time: at(entry.ts),
-              ...commandWords(entry),
-            }))
-          : commands,
+      commands: plainCommands(commands),
       pricesYouNoted:
         own?.state === "ready"
           ? own.trades.map(({ ticker, side: contract, price, ts }) => ({
@@ -380,8 +271,10 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_activity({ side, most }, { tools }) {
-    const answer = await readActivity(await tools.bot(side))
+  async bot_activity({ bot, most }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readActivity(listed.value)
     if (!answer.ok) return answer
     const { state, lines } = answer.value
     return yes({

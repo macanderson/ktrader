@@ -27,6 +27,7 @@ flowchart LR
 | `apps/web/server/capabilities`    | What each contract does (`handlers.ts`), the one way in (`invoke.ts`), the one way through (`carry.ts`) |
 | `apps/web/server/agent`           | The prompt, the provider with its key, and a turn put together                                          |
 | `apps/web/{lib,components}/agent` | The panel, the cards and the charts                                                                     |
+| `apps/web/server/shepherd`        | The agent that wakes by itself and looks after ktrader: `docs/shepherd.md`, section 4                   |
 | `apps/cli`                        | The `ktrader` command. It reads the list of capabilities from the web app                               |
 
 ## Add something the backend can do
@@ -35,17 +36,18 @@ flowchart LR
    `CapabilityEffect` in `packages/core/src/platform/capability.ts`. One that sends money to
    anybody but the account's owner, or lets anybody else take it, has the effect `money`.
 2. Bind it in `apps/web/server/capabilities/handlers.ts`. The types name what is missing. One that
-   puts a strategy on a bot asks `notOurBest` in `bot-runs.ts` first.
+   puts a strategy on a bot asks `notOurBest` in `our-best.ts` first. One that is about one bot names it
+   `bot`: `invoke()` finds it on the list then, and refuses one that is not there.
 
 The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app,
-a command of the bot or a scheduled job has no capability.
+a command of a bot, a change of the list of bots or a scheduled job has no capability.
 
 ## The two guards, and nothing else
 
-| An agent cannot                                                     | Where it is refused                                                       |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Send the owner's money to anybody else                              | `callProblem` in core: the effect `money` is `PERSON_ONLY`                |
-| Give the bot with real money a strategy that is not one of our best | `notOurBest` in `bot-runs.ts`, which asks `isOurBest` in `setup-parts.ts` |
+| An agent cannot                                                   | Where it is refused                                                       |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Send the owner's money to anybody else                            | `callProblem` in core: the effect `money` is `PERSON_ONLY`                |
+| Give a bot with real money a strategy that is not one of our best | `notOurBest` in `our-best.ts`, which asks `isOurBest` in `setup-parts.ts` |
 
 - No capability has the effect `money` today, so there is nothing to refuse yet. A new one is refused
   to every agent from its first day.
@@ -53,8 +55,9 @@ a command of the bot or a scheduled job has no capability.
   tested on, in the newest version that the bot's engine can trade. `bot_status` lists them under
   `bestSetups`. A strategy goes onto that list when its tests show that it makes more than
   what is there, and agents can use it from then on.
-- What is on the bot with real money already stays allowed there, because a person may have chosen it. On paper
-  an agent tries any strategy. The share of each strategy, the money and the limits are free.
+- What is on a bot with real money already stays allowed there, because a person may have chosen it. On paper
+  an agent tries any strategy. The share of each strategy, the money and the limits are free, and so are the
+  number of bots and the share of the capital that each one with real money has.
 - Everything else happens at once, whoever asks. Do not add an approval, a mandate or a limit for
   agents: the owner had them and took them out.
 - **The guards bind a program that holds a token, and the agent of the panel.** Whoever uses a browser
@@ -72,6 +75,11 @@ How a change is made:
   reads the list, then the record page by page.
 - `carry()` works the change out anew first. When anything it rests on has moved since it was written
   down, nothing happens and the caller asks again.
+- **A change that has begun comes to its end,** also when nobody waits for the answer any more: the owner
+  closed the page, or the agent's time was up. One that has not begun by then is not made.
+- Each command to a bot is in the list of commands of that bot as well, with who gave it: the owner on
+  the Bot page, or which agent (`CommandEntry.by`). `bot_status` and `bot_history` tell it. A change of
+  the list of bots is written down the same way (`list-log.ts`), and `bots_list` tells the newest.
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
   new version can end the paper run for good, and the card says it with the sentence of the Bot page.
   `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.
@@ -82,6 +90,33 @@ How a change is made:
 - MCP and the CLI use `AGENT_ACCESS_TOKEN`. **Whoever holds it can start and stop the bot with real
   money**, set its size, and delete a run on paper. Keep it like the key of the bot. The route of the
   panel refuses it, and refuses a request from another site.
+
+## Coding sessions
+
+`coding_start` hands work on code to Stella's server (`apps/stella/README.md`): a session with a
+checkout, a branch and a conversation of its own, several at once. `coding_list`, `coding_read`,
+`coding_send` and `coding_stop` do the rest, for the panel, MCP and the CLI alike. The server keeps
+the sessions, and the web app only passes on (`server/capabilities/coding.ts`). A session takes the
+model and effort of the agent unless it is given others, and the key that the server has.
+
+```bash
+node apps/cli/bin/ktrader.mjs coding_start --title "Fix the footer" --task "On the start page the footer …"
+node apps/cli/bin/ktrader.mjs coding_list
+```
+
+## Research papers
+
+`arxiv_search` (`arxiv.ts` beside `handlers.ts`) finds papers on arXiv through its public API. It answers with
+the description of a paper, never with its text.
+
+- **What arXiv allows** (its [terms](https://info.arxiv.org/help/api/tou.html)): to keep and show the
+  descriptions, and to send one request every three seconds over one connection, for all our servers together.
+  Its PDFs and sources may not be served from ours, so an answer has the address of each paper.
+- **Whose turn it is** stands in `arxiv/turns.json`. A search waits up to 30 seconds for its turn. After a failure
+  nobody asks for a minute, or for as long as arXiv says.
+- **The same search is sent once a day**, because arXiv adds papers once a day and asks for that. The answers of
+  the day are in the same document.
+- The words of a search go to arXiv. The contract tells the model to name nothing private in them.
 
 ## Which model answers
 
@@ -107,35 +142,29 @@ Anthropic with medium effort.
   the page of the owner can save one. It is no input of a capability, because the log of changes
   writes inputs down, and no answer has it.
 - **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
-  `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, which cannot count what
-  has no known price.
+  `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, where an answer without a
+  known cost counts as its tokens at the dearest price that is known (`purse.ts`).
+- **The shepherd** asks the same model with the same effort. What one of its wakes may cost is a
+  setting of its own (`docs/jobs.md`, "The shepherd's job").
 - OpenRouter is told not to use a provider that keeps or trains on what it is sent.
 - **What providers do differently** is in `fieldsFor` in `openai.ts`, and nowhere else.
 
 ## Set it up
 
-1. **The engine.** On a small server of its own with Docker and a domain name, copy
-   `packages/agent/deploy/compose.yaml` and write `.env` beside it:
-
-   ```bash
-   echo "STELLA_DOMAIN=stella.example.com" > .env
-   echo "STELLA_TOKEN=$(openssl rand -hex 32)" >> .env
-   docker compose up -d
-   curl https://stella.example.com/healthz
-   ```
-
-   Do not put it on the bot's server.
+1. **The engine.** It runs on Stella's server on AWS, together with the coding sessions.
+   `apps/stella/README.md` says how to set that up.
 
 2. **The web app.** Set these for production and deploy again:
 
-   | Variable               | What it is                                                                      |
-   | ---------------------- | ------------------------------------------------------------------------------- |
-   | `STELLA_URL`           | The address of the engine, with `https://`                                      |
-   | `STELLA_TOKEN`         | The same token as in its `.env`                                                 |
-   | `ANTHROPIC_API_KEY`    | Optional. A key of Anthropic, when none is saved in the settings                |
-   | `OPENROUTER_API_KEY`   | Optional. The same for OpenRouter                                               |
-   | `AGENT_ACCESS_TOKEN`   | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
-   | `AGENT_TURN_LIMIT_USD` | Optional. The most that one message may cost. 2 unless set                      |
+   | Variable                  | What it is                                                                      |
+   | ------------------------- | ------------------------------------------------------------------------------- |
+   | `STELLA_URL`              | The address of Stella's server, with `https://`                                 |
+   | `STELLA_TOKEN`            | Its password. `apps/stella/README.md` says how to read it                       |
+   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, when none is saved in the settings                |
+   | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                               |
+   | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
+   | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                      |
+   | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2` |
 
    Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
    word and says whether that worked.
@@ -148,7 +177,7 @@ Anthropic with medium effort.
 
    ```bash
    node apps/cli/bin/ktrader.mjs help
-   node apps/cli/bin/ktrader.mjs bot_status --side paper
+   node apps/cli/bin/ktrader.mjs bot_status --bot paper
    ```
 
    It asks the owner's ktrader. `KTRADER_URL` names another one. Exit code 1 means that it
@@ -158,7 +187,7 @@ Anthropic with medium effort.
    `node scripts/agent-access.mjs`, typed in the checkout on the owner's computer, does the work
    in Vercel for this step and the next: it makes both passwords, saves them in `.env.local` at
    the root, sets them on the project and deploys production again. Then:
-   `node --env-file=.env.local apps/cli/bin/ktrader.mjs bot_status --side paper`. With `--new` it
+   `node --env-file=.env.local apps/cli/bin/ktrader.mjs bot_status --bot paper`. With `--new` it
    replaces both. It cannot save the network secrets of a cloud environment, a person does that.
 
 5. **A cloud session** (Claude Code on the web). It uses the same command and never sees the

@@ -42,11 +42,18 @@ export {
   setBotLimits,
   setBotMoney,
   setBotPlan,
+  setKalshiAccount,
   startOver,
   startPaperRun,
   stopBot,
   writeBotStatus,
 } from "./bot"
+export {
+  listRunFills,
+  readRunSignals,
+  type RunFills,
+  type RunSpan,
+} from "./run-record"
 export {
   activityOf,
   type ActivityReading,
@@ -146,6 +153,7 @@ export {
   listOrders,
   listOrderTallies,
   listRules,
+  listNewestRuns,
   listRuns,
   listTradeTallies,
   listTrials,

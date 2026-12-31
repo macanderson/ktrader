@@ -154,9 +154,8 @@ pages and in the tests.
 
 - **A new idea is a new strategy version**, added at the end. Never change the rule of one
   that exists: its results would then belong to something else.
-- **What is in it** stays, whatever its tests say. Nothing is hidden, locked or asked twice
-  because of a result. The K scores below tell its owner how it did. A strategy version that
-  could not be tested yet says so.
+- **What is in it** stays, because runs, orders and tests name it. What is listed and can be
+  picked is less: see "The bar" below.
 - **Any rule can be traded**, also one that is not in the catalog. Commit it on the Backtest
   page, and the Strategies page lists it under "Your own".
 - **A bot that was assigned nothing** trades `learned-odds@5`: `defaultPlan` in
@@ -167,9 +166,48 @@ pages and in the tests.
 `packages/live` follows every strategy version on Kalshi's prices. `docs/architecture.md`
 says how.
 
+## The bar
+
+ktrader lists and offers only strategies that made something in their tests and come within a
+tenth of the best one for the same contracts (the owner's decision of 30 December 2026).
+`packages/core/src/strategy/proven.ts` holds the rule. A strategy version passes in one of two ways:
+
+- **Alone:** its K Profit Score is above 1 and at least nine tenths of the best one on the
+  same series.
+- **In a setup:** it is a part of a setup that passes against the other setups of its asset
+  class. A setup is tested as one account, so it is judged as one.
+
+Two things use the rule:
+
+- **`retired` in the catalog** marks a version that did not pass. `OFFERED_VERSIONS` leaves it
+  out, and every list and every form that offers a strategy reads that: the Strategies page, the
+  Backtest page, "Change strategies" and the proposals. A person or an agent sets the mark in a
+  pull request, after a look at the nightly scores. Nothing sets it by itself.
+- **`standingsFrom`** in `packages/live/src/standings.ts` says how each version stands by the
+  scores of last night. The Strategies page and `strategies_list` show it, so a version that has
+  fallen behind, or a retired one that would pass again, is seen the next morning.
+
+What the mark does not do: a bot that trades a retired version goes on with it, and an agent can
+still name it in a command. The Strategies page lists it while a bot trades it or will at its next
+start. The nights go on testing it. A setup marked `forOldBots` did not pass either. Only a bot
+whose engine is too old for every other setup is offered it (`offeredTo`).
+
+## The record of paper and real money against the tests
+
+Once an hour the app writes down what each bot made with each strategy on each series, a line a
+day, beside what the test of that strategy had shown when the day began ("The track job" in
+`docs/jobs.md`). `@ktrader/core/strategy/track` adds the lines up: what the bot made, what the
+test had promised for the same contracts, and whether the bot is ahead of its test, in line with
+it or behind (`compareWithTest`). Pages read it with `readTracks`
+(`apps/web/app/strategies/tracks.ts`), agents with `strategies_record`.
+
+The numbers of `load.ts` are worked out anew at every look, against the test as it is now. The
+record is what was known at the time, so a test that is made again cannot make a bot look better
+or worse than it was.
+
 ## The K Profit Score and the K Safety Score
 
-Two numbers from 1 to 100 that inform and never decide. `packages/core/src/sim/k-scores.ts`
+Two numbers from 1 to 100. They decide what is listed ("The bar"), and never what a bot trades. `packages/core/src/sim/k-scores.ts`
 works them out, from the same test with an account as the rest of the result: 2,000
 replays of 90 days, each drawn from the test's days drawn again, so that a short test gives
 replays that lie far apart.
@@ -183,16 +221,16 @@ A run of the Backtest page with too few days to draw again has none, and neither
 from before the scores.
 
 Every strategy of the catalog is tested on every saved dataset without anybody asking
-(`docs/jobs.md`, "The scores job"). The table "Every strategy, best first" shows a line for
-each strategy and coin from those tests, and a line without one shows the newest backtest
-of that coin. Among equal K Profit Scores the one that made more stands first (`byKProfit`).
-A strategy's own section and the Bot page show the newer of the two and say which it is.
+(`docs/jobs.md`, "The scores job"). The Strategies page sorts by those scores inside each
+asset class (`shelvesOf` in `apps/web/components/strategies/shelf.ts`). Among equal K Profit
+Scores the one that made more stands first (`byKProfit`). An open row shows the newer of the
+nightly test and the last backtest, and says which it is.
 
 **A set of strategies has scores of its own.** Those of its strategies do not tell them: in
 a set they share one cash balance and one stake on a market, and the stake of each follows
 the edge of its own trades. `runSetBacktest` in `packages/core/src/sim/backtest.ts` trades
 them together on the days of the first one, and another one joins on the first day of its
-data. The scores job does this for the setups of the card "Our best setup", which shows the
+data. The scores job does this for `BEST_SETUPS`, and the list "Setups" shows the
 scores. `docs/bot.md` says how a bot trades a set, and `apps/bot/src/parity-set.test.ts` holds
 the orders of the two together.
 
@@ -266,7 +304,7 @@ setting.
 
 A share below the whole stake can also grow (`PlanMarket.grows`). Then it is where the stake
 starts, and the strategy's own trades take it up to a whole stake or down to nothing: see
-"Size and limits" in `docs/bot.md`. In the setups of the card "Our best setup"
+"Size and limits" in `docs/bot.md`. In the setups of the Strategies page
 (`BEST_SETUPS`) every part below a whole stake grows.
 
 ## Small edges behind the main rule
@@ -362,13 +400,13 @@ York day counts as one observation. `readStrategyResults` in
 the rule with a `bodyHash`.
 
 `/backtest?rule=<name>` opens the Backtest page with a rule, by the same name that the
-commands use: `version:learned-odds@2` or `saved:<id>`.
+commands use: `version:learned-odds@12` or `saved:<id>`. A retired version has no such link.
 
 ## What the last days propose
 
-The Strategies page shows what one contract made in the last 7, 28 and 90 days, in the test
-of each strategy and in each bot's own purchases (`recentEdges` in
-`packages/core/src/strategy/recent.ts`). What those days propose stands at the top.
+An open row of the Strategies page shows what one contract made in the last 7, 28 and 90 days,
+in the test of the strategy and in each bot's own purchases (`recentEdges` in
+`packages/core/src/strategy/recent.ts`). What those days propose stands at the top of the page.
 
 **The test comes from the backtest engine, and no second one runs with the bot's code.** The
 followed days replay every market with one contract an order. The bot is held to that engine
@@ -401,12 +439,14 @@ still tested on the past, or after the nightly job has failed for days.
   between them, one that waits for its minute (`entry.waitsForMinute`) and one that does not
   can buy in the same turn, because they decide it by other odds. So such a pair is never
   proposed.
-- **Nothing moves a bot by itself.** A proposal is worked out when the page is read, and
+- **A proposal moves no bot.** It is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made
   for (`onPlan`), and the server refuses it once the bot has another one, so an old page never
   undoes a later change. During a paper run the page asks first. Agents read the same proposals in
-  `strategies_list`, with the input that carries one out. The owner decides on it.
+  `strategies_list`. An agent, the shepherd among them, may carry one out by itself, as an act of its own
+  that is written down (`docs/agent.md`). For the bot with real money it gets the call only for a version
+  among our best, because the server takes no other from an agent (`Proposal.isOurBest`).
 
 ## Size and limits
 
