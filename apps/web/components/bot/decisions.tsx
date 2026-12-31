@@ -162,6 +162,8 @@ export function Decisions({
           <BothSides
             kind={kind}
             sides={numbers.sides}
+            needed={numbers.needed}
+            neededBelow={numbers.neededBelow}
             caption={
               live === null
                 ? `Both sides at ${timeOfDay(numbers.turn)}`
@@ -199,8 +201,11 @@ export function Decisions({
 function BothSides({
   kind,
   sides,
+  needed,
+  neededBelow,
   caption,
-}: Pick<TurnReading, "sides"> & Pick<LiveView, "kind"> & { caption: string }) {
+}: Pick<TurnReading, "sides" | "needed" | "neededBelow"> &
+  Pick<LiveView, "kind"> & { caption: string }) {
   return (
     <DataTable
       caption={caption}
@@ -229,7 +234,7 @@ function BothSides({
         {
           head: "Rule",
           numeric: true,
-          cell: ({ meets }) => (meets ? "Cheap enough" : "Too dear"),
+          cell: (each) => sideRuleWords(each, { needed, neededBelow }),
         },
       ]}
     />

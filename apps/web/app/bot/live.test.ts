@@ -239,7 +239,9 @@ describe("the call on the contract that trades now", () => {
     ]) {
       const view = viewWith(parts)
       expect(view.call).toEqual({ kind: "none", isOver: false })
-      expect(liveWords(view)).toBe("The newest price is too old to act on.")
+      expect(liveWords(view)).toBe(
+        "The newest price is too old for this page to judge."
+      )
     }
   })
 

@@ -5,6 +5,7 @@ import type { BotTrade } from "@ktrader/core/records/bot-trades"
 import type { Decision } from "@ktrader/core/records/decisions"
 import { paidMore } from "@ktrader/core/records/own-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import type { SideReading, TurnReading } from "@ktrader/core/sim/turn-reading"
 import { noTradeWords } from "@ktrader/core/sim/turn-words"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 import {
@@ -202,13 +203,27 @@ export function liveWords({
     return "This page reads live prices of Bitcoin's 15-minute windows only. The numbers here are the ones that the bot itself saw."
   if (live === null)
     return "There are no live prices of this contract here yet."
-  if (isOld) return "The newest price is too old to act on."
+  if (isOld) return "The newest price is too old for this page to judge."
   if (call.kind === "buy")
     return isDeciding
       ? "The rule buys at the price of this moment. The bot itself decides at its next minute."
       : "The rule buys at the price of this moment. The bot itself is not running."
   const why = noTradeWords(live)
   return why === null ? null : `Right now the rule would not buy: ${why}.`
+}
+
+/** What the rule makes of one side, beside its price and its edge. */
+export function sideRuleWords(
+  { edge, meets }: Pick<SideReading, "edge" | "meets">,
+  { needed, neededBelow }: Pick<TurnReading, "needed" | "neededBelow">
+): string {
+  // Such a rule does not go by the price.
+  if (needed === null) return meets ? "Wanted" : "Not wanted"
+  if (edge === null) return "–"
+  if (meets) return "Cheap enough"
+  return neededBelow !== undefined && edge >= neededBelow
+    ? "Edge too large"
+    : "Too dear"
 }
 
 /** When the bot decides next. */

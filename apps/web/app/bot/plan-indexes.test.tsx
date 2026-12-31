@@ -23,6 +23,8 @@ describe("what Kalshi says about the official indexes", () => {
 
   it("is left out where the plan trades Bitcoin only", () => {
     expect(shown(on("KXBTC15M"), SAID)).toBe("")
+    // The levels of the hour are on the same index.
+    expect(shown(on("KXBTC15M", "KXBTCD", "KXBTC"), SAID)).toBe("")
   })
 
   it("is left out until Kalshi has said it, and for a bot from before", () => {

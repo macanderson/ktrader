@@ -296,6 +296,10 @@ describe("what a strategy made", () => {
     expect(madeWords(-500_000, 100_000)).toBe("Lost $0.50 after $0.10 in fees")
     expect(madeWords(2_000_000, 0)).toBe("Made $2.00")
     expect(madeWords(0, 70_000)).toBe("Made nothing after $0.07 in fees")
+    // A hundredth of a contract makes less than a cent.
+    expect(madeWords(-3_000, 1_000)).toBe(
+      "Lost under 1¢ after under 1¢ in fees"
+    )
   })
 })
 

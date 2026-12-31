@@ -26,6 +26,7 @@ import { marketName, nameInSentence } from "../strategies/markets"
 import type { BotReading } from "./api"
 import type { SetLeg } from "./plan-set"
 import { paperRunOf } from "./reading"
+import { paidDollars } from "./small-money"
 
 const OWN_RULE = "A rule of your own"
 
@@ -173,9 +174,9 @@ export const OLD_FOR_GROWTH =
  */
 export function madeWords(pnl: Micros, fees: Micros): string {
   if (pnl === 0 && fees === 0) return "No result yet"
-  const after = fees === 0 ? "" : ` after ${dollars(fees)} in fees`
+  const after = fees === 0 ? "" : ` after ${paidDollars(fees)} in fees`
   if (pnl === 0) return `Made nothing${after}`
-  return `${pnl > 0 ? "Made" : "Lost"} ${dollars(Math.abs(pnl))}${after}`
+  return `${pnl > 0 ? "Made" : "Lost"} ${paidDollars(Math.abs(pnl))}${after}`
 }
 
 type PaperRunBot = Pick<BotReading, "control" | "status">

@@ -1,5 +1,5 @@
 import type { PlanLeg } from "@ktrader/core/plan-legs"
-import { upDownOf } from "@ktrader/kalshi/coins"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 
 /**
  * What Kalshi says about the official indexes (`indexes` in the bot's status), under a plan
@@ -14,7 +14,7 @@ export function PlanIndexes({
   indexes: string | null | undefined
 }) {
   const needsIndex = legs.some(({ markets }) =>
-    markets.some(({ series }) => !upDownOf(series)?.coin.estimateChecked)
+    markets.some(({ series }) => !coinOfTicker(series)?.estimateChecked)
   )
   if (!indexes || !needsIndex) return null
   return <p className="text-ui text-muted-foreground">{indexes}</p>
