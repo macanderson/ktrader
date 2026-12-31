@@ -106,3 +106,22 @@ five of ten minutes (`terraform/README.md`).
   15-minute and the 5-minute ones among them, and no seal stops a reader. No study may read
   those before the test has been run, which is due on 17 January 2027. Its plan is
   `notes/specs/SEALED-WEEKS-PLAN.md` in `macanderson/ktrader-data`.
+
+## The coins
+
+`tape coins` is a second recorder in the same program, on a machine of its own (`terraform/live/market`). It needs no
+key and reads the public feeds of Kraken and Bitstamp, one connection per coin and exchange:
+
+| Stream         | Holds                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kraken-BTC`   | `book`, 1,000 prices on each side and every change, with Kraken's checksum. `trade`, with buyer or seller and market or limit order                                |
+| `bitstamp-BTC` | `live_orders`, every single order when it is placed, changed or taken away. `diff_order_book`, every change of a price. `live_trades`, with the ids of both orders |
+
+Files, lines and notes are as above, under `live/v1/date=<UTC>/hour=<UTC>/stream=<s>/`. The time of receipt comes first,
+the exchange's own time is in the frame. A book is whole again after `connected` and every full hour: Kraken sends a new
+`snapshot`, and for Bitstamp the line `"event":"book"` holds the answer of its REST API with every order. Drop the
+changes whose `microtimestamp` is not later than the one in it.
+
+Settings: `TAPE_BUCKET`, `AWS_REGION`, `TAPE_DIR`, and `TAPE_COINS`, for example `BTC,ETH,SOL,XRP`. `/health` is on port 8788.
+Four coins write about 0.05 MB a second after compression, so about 140 GB a month. Never add an exchange that
+`apps/recorder/src/sources.ts` refuses.
