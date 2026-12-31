@@ -83,10 +83,12 @@ export const recordReaders: Pick<
   | "kalshi_check"
   | "approvals_list"
 > = {
-  async journal_read({ show, before, most }, context) {
+  async journal_read({ show, before, most, ...asked }, context) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
     const { data, held, problems, older, ts, from } = await readJournal(
       sourcesOf(context),
-      { show, before }
+      { show, before, choice: choice.value }
     )
     const entries = data?.entries ?? []
     return yes({

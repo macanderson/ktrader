@@ -402,6 +402,7 @@ export const CAPABILITIES = {
         .default(null)
         .describe('"older" of the answer before, for the next page.'),
       most: z.int().min(1).max(200).default(40),
+      ...contracts,
     }),
   }),
   lab_read: capability({

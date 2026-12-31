@@ -90,6 +90,29 @@ test.describe("Journal", () => {
     await looksRight(page, "journal-sealed")
   })
 
+  test("can be about one kind of contract alone", async ({ page, context }) => {
+    await ask(context, "opened")
+    const main = await open(page, "/journal?show=calls")
+    const record = main.getByRole("region", { name: /Kalshi's price$/ })
+    const whole = await record.innerText()
+    const only = main.getByRole("group", { name: "Show only" })
+    await only.getByRole("button", { name: "15-minute up or down" }).click()
+    await expect(page).toHaveURL(/show=calls&kind=updown-15$/)
+    await expect(record).not.toHaveText(whole, { useInnerText: true })
+    // The other list keeps the choice, and a reload does too.
+    await main
+      .getByRole("radio", { name: "All" })
+      .or(main.getByRole("button", { name: "All", exact: true }))
+      .click()
+    await expect(page).toHaveURL(/show=all&kind=updown-15$/)
+    await page.reload()
+    const pressed = only.getByRole("button", { name: "15-minute up or down" })
+    await expect(pressed).toHaveAttribute("aria-pressed", "true")
+    await looksRight(page, "journal-chosen")
+    await only.getByRole("button", { name: "Show all" }).click()
+    await expect(page).toHaveURL(/show=all$/)
+  })
+
   test("shows every result once the sealed weeks are over", async ({
     page,
     context,

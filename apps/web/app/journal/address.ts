@@ -1,7 +1,13 @@
 /**
- * The Journal page's address: which predictions it lists and from where on.
+ * The Journal page's address: which predictions it lists, of which contracts, and from where on.
  * For the server, which reads it, and for the browser, which writes it.
  */
+import {
+  choiceOf,
+  type ContractChoice,
+  EVERY_CONTRACT,
+  searchWith,
+} from "@ktrader/kalshi/contract-choice"
 import type { Route } from "next"
 
 /** Which predictions the list shows: one for each contract, the calls, or all that the database has. */
@@ -12,6 +18,8 @@ export interface JournalRequest {
   show: Show
   /** `older` of the page before. Null for the newest predictions. */
   before: string | null
+  /** The contracts that the list and every score are about. */
+  choice: ContractChoice
 }
 
 /** Turns the page's address into a request. Anything unknown means the default. */
@@ -25,14 +33,22 @@ export function journalRequest(
   return {
     show: SHOWS.find((show) => show === one("show")) ?? "scored",
     before: one("before"),
+    choice: choiceOf(params),
   }
 }
 
 /** Where the list of one kind of prediction is. Older pages hang on `before`. */
-export function journalPath(show: Show, before: string | null = null): Route {
-  const query = new URLSearchParams({
-    ...(show !== "scored" && { show }),
-    ...(before !== null && { before }),
-  }).toString()
+export function journalPath(
+  show: Show,
+  before: string | null = null,
+  choice: ContractChoice = EVERY_CONTRACT
+): Route {
+  const query = searchWith(
+    new URLSearchParams({
+      ...(show !== "scored" && { show }),
+      ...(before !== null && { before }),
+    }),
+    choice
+  ).toString()
   return (query ? `/journal?${query}` : "/journal") as Route
 }
