@@ -39,9 +39,7 @@ export function TestedStrategy({
         <div className="grid gap-5">
           <StrategyResults row={result.row} title={result.title} />
           <AssignButtons
-            strategy={result.row.ref}
-            label={result.title}
-            assigned={result.row.assigned}
+            row={result.row}
             paperRunEnds={result.paperRunEnds}
             strategiesOn={result.strategiesOn}
             canAdd={result.canAdd}

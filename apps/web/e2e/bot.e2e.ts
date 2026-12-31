@@ -1462,6 +1462,14 @@ test.describe("Bot", () => {
     })
     await share.fill("25")
     await form.getByRole("button", { name: "Assign these strategies" }).click()
+    const asks = page.getByRole("dialog", { name: "Trade these strategies?" })
+    await expect(
+      asks.getByRole("rowheader", { name: /^Solana/ })
+    ).toContainText("25% of the stake")
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-confirm-strategies.png`,
+    })
+    await asks.getByRole("button", { name: "Assign these strategies" }).click()
     await expect(form).toHaveCount(0)
     await expect(strategies).toContainText(
       "3 strategies are assigned. The bot changes over within seconds."
@@ -1490,6 +1498,7 @@ test.describe("Bot", () => {
       .getByLabel("Share of the stake", { exact: true })
       .fill("100")
     await form.getByRole("button", { name: "Assign this strategy" }).click()
+    await asks.getByRole("button", { name: "Assign this strategy" }).click()
     await expect(form).toHaveCount(0)
     const strategy = panel(main, "Strategy")
     await expect(strategy).toContainText(

@@ -1,6 +1,6 @@
 "use client"
 
-import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { DEFAULT_ACCOUNT, FAIR_SCORE, GOOD_SCORE } from "@ktrader/core/account"
 import {
   Collapsible,
   CollapsibleContent,
@@ -13,6 +13,7 @@ import { ChevronDownIcon } from "lucide-react"
 
 import { Proposals } from "@/app/strategies/actions"
 import type { StrategiesPage, StrategyRow } from "@/app/strategies/load"
+import { scoreBook } from "@/app/strategies/picked"
 import {
   ContractChoiceBar,
   useContractChoice,
@@ -29,9 +30,13 @@ import { TrackRecord } from "@/components/strategies/record"
 import { Setups } from "@/components/strategies/setups"
 import { seriesOnShelves, shelvesOf } from "@/components/strategies/shelf"
 import { ShelfList } from "@/components/strategies/shelf-list"
+import { KScorePair } from "@/components/strategy-results/k-scores"
 import {
   K_PROFIT,
   K_SAFETY,
+  lacks,
+  newestTest,
+  scoresOf,
   testWords,
 } from "@/components/strategy-results/words"
 
@@ -48,7 +53,9 @@ export function StrategiesHeader() {
           </p>
           <p>
             Both scores run from 1 to 100, higher is better. The {K_PROFIT} says
-            how much the test made of the money, the {K_SAFETY} how surely.
+            how much the test made of the money, the {K_SAFETY} how surely. From{" "}
+            {GOOD_SCORE} on a score is green, from {FAIR_SCORE} on amber, and
+            below that red.
           </p>
           <p>
             A strategy that lost money, or that is more than a tenth behind the
@@ -84,6 +91,7 @@ export function StrategiesView({
   const [choice, setChoice] = useContractChoice()
   const rows = strategies.flatMap((one) => one.rows)
   const shelves = shelvesOf(rows, choice)
+  const scores = scoreBook([...rows, ...own])
   return (
     <div className="grid gap-10">
       <Problems problems={problems} />
@@ -117,11 +125,12 @@ export function StrategiesView({
           <Proposals
             proposals={proposals}
             paperRunEnds={assigning.paperRunEnds}
+            scores={scores}
           />
         </Panel>
       )}
       <TrackRecord tracks={tracks} choice={choice} />
-      <Setups readings={readings} tests={setupTests} />
+      <Setups readings={readings} tests={setupTests} scores={scores} />
       <Own rows={own} assigning={assigning} />
     </div>
   )
@@ -151,11 +160,15 @@ function Own({
           {rows.map((row) => (
             <li key={row.ref}>
               <Collapsible>
-                <CollapsibleTrigger className="group flex w-full items-start gap-4 py-3.5 text-left hover:bg-muted/40">
-                  <span className="grid min-w-0 flex-1 gap-0.5">
+                <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]">
+                  <span className="grid min-w-0 gap-0.5">
                     <span className="font-semibold">{row.title}</span>
                     <span className="text-ui text-soft">{testWords(row)}</span>
                   </span>
+                  <KScorePair
+                    scores={scoresOf(row)}
+                    unscored={lacks(newestTest(row)?.account ?? null)}
+                  />
                   <ChevronDownIcon
                     aria-hidden="true"
                     className="mt-1 size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"

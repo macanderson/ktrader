@@ -7,13 +7,9 @@
  * Everything else of the plan stays: the other strategies, the coins, the shares, and
  * the money settings. No markup.
  */
-import { defaultPlan } from "@ktrader/core"
+import { type BotPlan, defaultPlan, planFor } from "@ktrader/core"
 import { EVERY_SERIES, legsOf, rulesOf } from "@ktrader/core/plan-legs"
-import {
-  bodyHash,
-  STRATEGY_VERSIONS,
-  versionName,
-} from "@ktrader/core/strategy/catalog"
+import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import {
   type ProposalEvidence,
   proposeSwaps,
@@ -27,6 +23,7 @@ import type { BotCommand, BotReading } from "../bot/api"
 import { planKey, strategyOf } from "../bot/plan-set"
 import type { BotSide } from "../bot/side"
 
+import { hashOf } from "./hash"
 import { marketName } from "./markets"
 
 export interface Proposal {
@@ -49,15 +46,8 @@ export interface Proposal {
   command: Extract<BotCommand, { kind: "assign" | "assign_set" }> & {
     onPlan: string
   }
-}
-
-/** Null for a rule from long ago that this version cannot read. */
-function hashOf(rule: Parameters<typeof bodyHash>[0]): string | null {
-  try {
-    return bodyHash(rule)
-  } catch {
-    return null
-  }
+  /** What the bot trades then. */
+  plan: BotPlan
 }
 
 /** What a proposal needs to know of a bot. */
@@ -94,6 +84,22 @@ function commandOf(
       markets,
     })),
   }
+}
+
+/** The plan that `commandOf` asks for. */
+function planAfter(
+  held: BotReading["control"]["plan"],
+  { legId, to }: SwapProposal
+): BotPlan {
+  const plan = held ?? defaultPlan()
+  return plan.kind === "set"
+    ? {
+        ...plan,
+        legs: plan.legs.map((leg) =>
+          leg.id === legId ? { ...leg, rule: to.rule } : leg
+        ),
+      }
+    : planFor(to.rule)
 }
 
 /**
@@ -135,5 +141,6 @@ export function proposalsFor(
       held,
     })),
     command: commandOf(plan, proposal),
+    plan: planAfter(plan, proposal),
   }))
 }

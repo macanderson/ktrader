@@ -66,6 +66,14 @@ const order = (setups: Locator): Promise<string[]> =>
       lines.map((line) => line.querySelector("span span")?.textContent ?? "")
     )
 
+/** Answers the question before a setup goes to the bot, once it has listed what the bot trades then. */
+async function confirmSetup(page: Page, yes: string): Promise<void> {
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("table")).toContainText("Crypto")
+  await dialog.getByRole("button", { name: yes, exact: true }).click()
+  await expect(dialog).toBeHidden()
+}
+
 test.describe("Setups", () => {
   test("gives the bot with real money seven strategies with one click, and leaves its settings and its start to the owner", async ({
     page,
@@ -92,6 +100,14 @@ test.describe("Setups", () => {
     })
     await expect(press).toHaveText("Trade this setup")
     await press.click()
+    const dialog = page.getByRole("dialog", {
+      name: "Trade these strategies with real money?",
+    })
+    await expect(dialog).toContainText("All of them in one account")
+    // The head of the asset class, and a line for each strategy.
+    await expect(dialog.getByRole("rowheader")).toHaveCount(8)
+    await looksRight(page, "setups-confirm")
+    await confirmSetup(page, "Trade this setup")
 
     await expect(setups).toContainText(
       "7 strategies are assigned. The next start trades them."
@@ -152,6 +168,7 @@ test.describe("Setups", () => {
     await only
       .getByRole("button", { name: /^Start over with \$100 on/ })
       .click()
+    await confirmSetup(page, "Start over with $100")
     await expect(only).toContainText("The bot is on with this.")
     const main = await open(page)
     await expect(
@@ -190,6 +207,7 @@ test.describe("Setups", () => {
         name: `Start over with $100 on ${name}`,
       })
     await over(SEVEN).click()
+    await confirmSetup(page, "Start over with $100")
     await expect(setups).toContainText("The bot is started on 7 strategies.")
     await expect(setup(setups, SEVEN)).toContainText("The bot is on with this.")
     await expect(over(SEVEN)).toHaveCount(0)
@@ -206,6 +224,7 @@ test.describe("Setups", () => {
     await expect(setup(setups, SEVEN)).toContainText("The bot is on with this.")
     await openSetup(setups, BOTH)
     await over(BOTH).click()
+    await confirmSetup(page, "Start over with $100")
     await expect(setups).toContainText("The bot is started on 2 strategies.")
     await expect(await newest()).toContainText(
       "Start over with $100 on 2 strategies on Bitcoin"
@@ -225,6 +244,7 @@ test.describe("Setups", () => {
     await setup(elsewhere, BOTH)
       .getByRole("button", { name: `Start over with $100 on ${BOTH}` })
       .click()
+    await confirmSetup(other, "Start over with $100")
     await expect(elsewhere).toContainText("The bot is started on 2 strategies.")
     await other.close()
     // The page asks again when somebody comes back to it.

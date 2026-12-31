@@ -11,7 +11,10 @@ import { ChevronDownIcon } from "lucide-react"
 
 import type { BotSide } from "@/app/bot/side"
 import type { StrategyRow } from "@/app/strategies/load"
-import { KScoreCell } from "@/components/strategy-results/k-scores"
+import {
+  KScorePair,
+  KScoresInline,
+} from "@/components/strategy-results/k-scores"
 
 import { type Assigning, StrategyDetails } from "./details"
 import type { Shelf, ShelfLine, ShelfRow } from "./shelf"
@@ -60,28 +63,19 @@ function Row({
   assigning: Assigning
 }) {
   const [best] = lines
-  const scores = best?.scores ?? null
   return (
     <li>
       <Collapsible>
-        <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_7rem_auto]">
+        <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]">
           <span className="grid min-w-0 gap-1">
             <span className="font-semibold text-pretty">{row.title}</span>
             <Contracts lines={lines} />
             <Duty bots={bots} isOffered={row.isOffered} />
           </span>
-          {scores === null ? (
-            <span className="max-w-36 text-right text-ui text-muted-foreground md:col-span-2">
-              {best?.unscored}
-            </span>
-          ) : (
-            <>
-              <KScoreCell of="profit" value={scores.profit} />
-              <span className="hidden md:block">
-                <KScoreCell of="safety" value={scores.safety} />
-              </span>
-            </>
-          )}
+          <KScorePair
+            scores={best?.scores ?? null}
+            unscored={best?.unscored ?? "No scores yet"}
+          />
           <ChevronDownIcon
             aria-hidden="true"
             className="mt-1 size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"
@@ -95,7 +89,7 @@ function Row({
   )
 }
 
-/** Every contract type that it is offered on, each with its own score where there are several. */
+/** Every contract type that it is offered on, each with its own scores where there are several. */
 const Contracts = ({ lines }: { lines: readonly ShelfLine[] }) => (
   <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-ui text-soft">
     {lines.map(({ facts: { series, asset, kind }, scores }) => (
@@ -105,10 +99,10 @@ const Contracts = ({ lines }: { lines: readonly ShelfLine[] }) => (
           <span className="text-muted-foreground"> {kind.name}</span>
         ) : (
           scores !== null && (
-            <span className="font-medium text-foreground tabular-nums">
+            <>
               {" "}
-              {scores.profit}
-            </span>
+              <KScoresInline scores={scores} />
+            </>
           )
         )}
       </span>
