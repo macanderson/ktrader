@@ -406,6 +406,7 @@ describe("every capability", () => {
     bot_status: { bot: "real" },
     bot_history: { bot: "paper" },
     bot_activity: { bot: "paper" },
+    bot_report: { bot: "paper" },
     bot_ledger: { bot: "paper" },
     strategy_runs: { strategy: "version:above-98@1" },
     journal_read: {},
