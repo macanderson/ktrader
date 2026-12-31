@@ -146,6 +146,11 @@ describe("what the tests say", () => {
       "The newest of its 2 backtests, on Dec 5, made $0.023 on each contract after fees, going by 1 day with a trade. One day cannot say how far off that is."
     )
     expect(
+      testWords(row({ backtested: backtested({ days: 2, margin: 10_000 }) }))
+    ).toContain(
+      "going by 2 days with a trade. 2 days cannot say how far off that is."
+    )
+    expect(
       testWords(row({ backtested: { ...backtested(), count: 1 } }))
     ).toContain("Its backtest on Dec 5 made $0.023 on each contract")
   })

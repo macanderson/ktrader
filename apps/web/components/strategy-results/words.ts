@@ -257,7 +257,7 @@ export function resultLines({
 /** Where the average can lie. Two days at least are needed to say that. */
 const rangeWords = ({ net, margin, days }: BacktestStats): string =>
   days < 2 || margin >= PRICE_ONE
-    ? "One day cannot say how far off that is."
+    ? `${days < 2 ? "One day" : counted(days, "day")} cannot say how far off that is.`
     : `The true average is most likely ${betweenEach(net, margin)}.`
 
 const madeWords = (net: number): string =>
