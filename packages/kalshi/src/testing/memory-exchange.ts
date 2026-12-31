@@ -116,6 +116,8 @@ export interface AccountView {
   positions: Position[]
   /** By exchange. */
   money: Map<number, Micros>
+  /** By exchange: when that money last changed. Without an entry, before the test began. */
+  changed: Map<number, number>
   /** The part of it on `CRYPTO_EXCHANGE`. */
   cash: Micros
   /** The part of it on `MAIN_EXCHANGE`. */
@@ -132,12 +134,13 @@ export const MAIN_ACCOUNT = 0
 interface Wallet {
   /** By exchange. One that is missing never had any, and Kalshi refuses an order there with another code. */
   money: Map<number, Micros>
+  changed: Map<number, number>
   positions: Map<string, Position>
 }
 
 /** All subaccounts at one moment. */
 interface Past extends Pick<AccountView, "ts" | "orders" | "fills"> {
-  wallets: Map<number, Pick<AccountView, "money" | "positions">>
+  wallets: Map<number, Pick<AccountView, "money" | "changed" | "positions">>
 }
 
 /** Money that moves from one of Kalshi's exchanges to another, inside one subaccount. */
@@ -148,7 +151,7 @@ export interface MockTransfer {
   from: number
   to: number
   amount: Micros
-  status: "complete"
+  status: "pending" | "complete" | "failed"
   createdTs: number
 }
 
@@ -170,6 +173,8 @@ export class MemoryExchange {
   readonly groups = new Map<string, MockGroup>()
   /** `trading`: cancels still work. `exchange`: nothing does. */
   paused: "trading" | "exchange" | null = null
+  /** What becomes of a transfer that is asked for from now on. */
+  transferring: MockTransfer["status"] = "complete"
   readonly transfers: MockTransfer[] = []
   readonly payments: MockPayment[] = []
 
@@ -438,7 +443,7 @@ export class MemoryExchange {
       if (!position) continue
       const { qty } = position
       const paid = Math.abs(qty) * paidFor(qty > 0 ? "yes" : "no", result)
-      add(wallet, market.shard, paid)
+      this.add(wallet, market.shard, paid)
       wallet.positions.delete(ticker)
       this.remember()
     }
@@ -515,7 +520,7 @@ export class MemoryExchange {
 
   /** Somebody pays money in, or takes some out when it is below zero. */
   deposit(amount: Micros, shard: number = CRYPTO_EXCHANGE): void {
-    add(this.wallet(MAIN_ACCOUNT), shard, amount)
+    this.add(this.wallet(MAIN_ACCOUNT), shard, amount)
     this.payments.push({
       id: this.id("payment"),
       kind: amount < 0 ? "withdrawal" : "deposit",
@@ -541,7 +546,10 @@ export class MemoryExchange {
     })
   }
 
-  /** Moves money from one exchange to another, at once. */
+  /**
+   * Moves money from one exchange to another. A transfer that waits has left
+   * where it came from and has not arrived yet.
+   */
   transfer(
     input: Pick<MockTransfer, "clientId" | "from" | "to" | "amount"> &
       Partial<Pick<MockTransfer, "subaccount">>
@@ -567,14 +575,24 @@ export class MemoryExchange {
       from,
       to,
       amount,
-      status: "complete",
+      status: this.transferring,
       createdTs: this.now(),
     }
     this.transfers.push(transfer)
-    add(wallet, from, -amount)
-    add(wallet, to, amount)
+    if (transfer.status !== "failed") this.add(wallet, from, -amount)
+    if (transfer.status === "complete") this.add(wallet, to, amount)
     this.remember()
     return transfer
+  }
+
+  /** Every transfer that waits arrives. */
+  finishTransfers(): void {
+    for (const transfer of this.transfers) {
+      if (transfer.status !== "pending") continue
+      transfer.status = "complete"
+      this.add(this.wallet(transfer.subaccount), transfer.to, transfer.amount)
+    }
+    this.remember()
   }
 
   /**
@@ -590,13 +608,16 @@ export class MemoryExchange {
     const ts = this.now() - lagMs
     const past = this.history.filter((one) => one.ts <= ts).at(-1)
     const number = subaccount ?? MAIN_ACCOUNT
-    const { money = new Map(this.wallet(number).money), positions = [] } =
-      past?.wallets.get(number) ?? {}
+    const { money, changed, positions } = past?.wallets.get(number) ?? {
+      ...structuredClone(this.wallet(number)),
+      positions: [],
+    }
     const isAsked = (one: { subaccount: number }): boolean =>
       subaccount === null || one.subaccount === subaccount
     return {
       positions,
       money,
+      changed,
       cash: money.get(CRYPTO_EXCHANGE) ?? 0,
       elsewhere: money.get(MAIN_EXCHANGE) ?? 0,
       ts,
@@ -658,7 +679,11 @@ export class MemoryExchange {
       fees: 0,
     }
     wallet.positions.set(order.ticker, position)
-    add(wallet, order.shard, addTrade(position, order.book, price, qty) - fee)
+    this.add(
+      wallet,
+      order.shard,
+      addTrade(position, order.book, price, qty) - fee
+    )
     position.fees += fee
     order.filled += qty
     order.fees[role] += fee
@@ -733,12 +758,17 @@ export class MemoryExchange {
     this.remember()
   }
 
+  private add({ money, changed }: Wallet, shard: number, amount: Micros): void {
+    money.set(shard, (money.get(shard) ?? 0) + amount)
+    changed.set(shard, this.now())
+  }
+
   private remember(): void {
     const { fills } = this
     const orders = [...this.orders.values()]
     const wallets: Past["wallets"] = new Map()
-    for (const [subaccount, { money, positions }] of this.wallets)
-      wallets.set(subaccount, { money, positions: [...positions.values()] })
+    for (const [subaccount, { positions, ...wallet }] of this.wallets)
+      wallets.set(subaccount, { ...wallet, positions: [...positions.values()] })
     const ts = this.now()
     this.history.push(structuredClone({ ts, orders, fills, wallets }))
     // Nobody asks for anything older than a few minutes.
@@ -755,12 +785,9 @@ const walletWith = (cash: Micros, elsewhere: Micros): Wallet => ({
     [MAIN_EXCHANGE, elsewhere],
     [CRYPTO_EXCHANGE, cash],
   ]),
+  changed: new Map(),
   positions: new Map(),
 })
-
-function add({ money }: Wallet, shard: number, amount: Micros): void {
-  money.set(shard, (money.get(shard) ?? 0) + amount)
-}
 
 const other = (side: BookSide): BookSide => (side === "bid" ? "ask" : "bid")
 

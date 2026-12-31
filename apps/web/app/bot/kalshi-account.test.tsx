@@ -128,10 +128,10 @@ describe("the choice of the account at Kalshi", () => {
         {
           subaccount: 3,
           label:
-            "Subaccount 3: $0.00 in cash, and $100.00 outside the part for crypto",
+            "Subaccount 3: $0.00 in cash, and $100.00 in other parts of your predictions account",
         },
       ],
-      note: "The next start trades with the cash of the account that you pick. The bot can only trade with what is in the part for crypto.",
+      note: "The next start trades with the cash of the account that you pick. The bot can only trade with what is in the part that pays for its contracts.",
     })
   })
 

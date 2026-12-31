@@ -21,7 +21,8 @@
  * In one account at Kalshi only: `sharersOf` leaves out the bots that trade in another.
  *
  * On one of Kalshi's exchanges only: `cash` and `positions` are those of the exchange
- * that the bot trades on, and cash elsewhere pays for nothing there.
+ * that the bot trades on, and cash elsewhere pays for nothing there. One bot brings what
+ * lies where no other bot trades (`cashPeers`).
  */
 import type { Position } from "../orders"
 import type { Micros } from "../units"
@@ -37,6 +38,10 @@ export interface CapitalClaim {
   series: readonly string[]
   /** Its account at Kalshi, by number. Left out until it has said so. */
   account?: number
+  /** The exchange of Kalshi that it trades on. Left out while it has not said. */
+  shard?: number
+  /** Whether it may bring cash from Kalshi's other exchanges to there right now. */
+  bringsCash?: boolean
 }
 
 /**
@@ -120,6 +125,46 @@ export function allotted(
   const due = partOf(capital, part) - own
   const cash = Math.max(0, Math.min(account.cash, due))
   return { cash: cash - (cash % CASH_STEP), capital, part }
+}
+
+/** What a bot has to know of the others before it moves cash between Kalshi's exchanges. */
+export interface CashPeers {
+  /** Another bot is on, so the cash is not this one's alone. */
+  isSharing: boolean
+  /** One that is on has not said where it trades. Its cash could be anywhere. */
+  isUnclear: boolean
+  /** The exchanges where others that are on trade. The cash there is theirs. */
+  shards: readonly number[]
+  /** The exchange that another bot brings free cash to. Null when that is this bot's to do. */
+  bringsTo: number | null
+}
+
+export const NO_PEERS: CashPeers = {
+  isSharing: false,
+  isUnclear: false,
+  shards: [],
+  bringsTo: null,
+}
+
+/**
+ * Of all bots that are on and may bring cash, the first one of the list does it. A bot
+ * that is off keeps no cash on its exchange, as it keeps no share of the capital.
+ */
+export function cashPeers(
+  claims: readonly CapitalClaim[],
+  id: string
+): CashPeers {
+  const others = claims.filter((claim) => claim.isOn && claim.id !== id)
+  const at = claims.findIndex((claim) => claim.id === id)
+  const first = claims
+    .slice(0, Math.max(0, at))
+    .find((claim) => claim.isOn && claim.bringsCash)
+  return {
+    isSharing: others.length > 0,
+    isUnclear: others.some(({ shard }) => shard === undefined),
+    shards: others.flatMap(({ shard }) => shard ?? []),
+    bringsTo: first?.shard ?? null,
+  }
 }
 
 /**

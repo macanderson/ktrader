@@ -242,6 +242,14 @@ describe("real money", () => {
     expect((await make({ mode: "demo", allowLive: true })).mode).toBe("demo")
   })
 
+  it("can bring cash here with real money in the main account only", async () => {
+    const live = { mode: "live", allowLive: true } as const
+    expect((await make(live)).cashMover).toBeDefined()
+    expect((await make({ ...live, subaccount: 0 })).cashMover).toBeDefined()
+    expect((await make({ ...live, subaccount: 3 })).cashMover).toBeUndefined()
+    expect((await make({ mode: "demo" })).cashMover).toBeUndefined()
+  })
+
   it("accepts no mode it does not know", async () => {
     const mode = "paper" as "demo"
     await expect(make({ mode })).rejects.toThrow('called "paper"')

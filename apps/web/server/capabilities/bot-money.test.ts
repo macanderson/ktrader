@@ -130,6 +130,52 @@ it("refuses an amount that is given twice, and a share for a bot that reads sums
   ).toMatch(/older version/)
 })
 
+it("turns the moving of cash at Kalshi off and on again, for a bot with real money that can move it", async () => {
+  const REAL = { ...OWNER, side: "real" } as const
+  const report = (movesCash?: boolean) =>
+    writeBotStatus(tools.store, REAL, {
+      ...botStatus("live"),
+      shares: true,
+      ...(movesCash !== undefined && { movesCash }),
+    })
+  const moneyOfReal = async () =>
+    (await readBotControl(tools.store, REAL)).control.money
+  await report()
+  const off = { bot: "real", movesCash: false }
+  // Whether it is asked to begin or to leave off, a bot that cannot do it says so.
+  for (const movesCash of [false, true])
+    expect(await refused("bot_set_money", { bot: "real", movesCash })).toMatch(
+      /older version/
+    )
+  expect(await moneyOfReal()).not.toHaveProperty("moveCash")
+
+  await report(true)
+  const { card } = await set("bot_set_money", off)
+  expect(JSON.stringify(card.details)).toContain("The bot leaves the cash")
+  expect(await moneyOfReal()).toMatchObject({ moveCash: false })
+  // What is not named stays.
+  await set("bot_set_money", { bot: "real", maxTradePercent: 10 })
+  expect(await moneyOfReal()).toMatchObject({ moveCash: false })
+  await set("bot_set_money", { bot: "real", movesCash: true })
+  expect(await moneyOfReal()).not.toHaveProperty("moveCash")
+
+  expect(await refused("bot_set_money", { movesCash: false })).toMatch(
+    /Only the bot with real money/
+  )
+
+  // In a numbered subaccount what was set stays, and can be switched on again. After that there is nothing to switch.
+  await set("bot_set_money", off)
+  await report(false)
+  await set("bot_set_money", { bot: "real", maxTradePercent: 12 })
+  expect(await moneyOfReal()).toMatchObject({ moveCash: false })
+  await set("bot_set_money", { bot: "real", movesCash: true })
+  expect(await moneyOfReal()).not.toHaveProperty("moveCash")
+  for (const movesCash of [false, true])
+    expect(await refused("bot_set_money", { bot: "real", movesCash })).toMatch(
+      /numbered subaccount/
+    )
+})
+
 it("shows every strategy of a set, and where each one trades, before a start", async () => {
   await assignSet(tools.store, PAPER, NOW, [
     {

@@ -563,12 +563,12 @@ export class MockExchange {
             .subaccounts()
             .filter((subaccount) => named === null || subaccount === named)
             .flatMap((subaccount) => {
-              const { money: lies, ts } = account(subaccount)
+              const { money: lies, changed } = account(subaccount)
               return [...lies].map(([shard, amount]) => ({
                 subaccount_number: subaccount,
                 exchange_index: shard,
                 balance: money(amount).slice(0, -2),
-                updated_ts: Math.floor(ts / 1_000),
+                updated_ts: Math.floor((changed.get(shard) ?? 0) / 1_000),
               }))
             }),
         })

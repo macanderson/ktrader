@@ -18,6 +18,7 @@ import {
   afterLook,
   afterMove,
   isReleaseNews,
+  LATE_SETTINGS,
   type ReleaseFacts,
   type ReleaseStep,
   type StrategyPicks,
@@ -40,7 +41,7 @@ import {
 
 import { reasonOf } from "./log"
 
-/** What the server's script knows. It cannot say which strategies this version has. */
+/** What the server's script knows. It cannot say which strategies and settings this version knows. */
 export type ServerFacts = Omit<ReleaseFacts, "own"> & { own: string }
 
 /** Writes down what the server found. Answers with what it has to do now. */
@@ -54,7 +55,10 @@ export async function look(
   await changeBotRelease(store, await getViewer(), (saved) => {
     const { release, step } = afterLook(
       saved,
-      { ...facts, own: { commit: own, strategies } },
+      {
+        ...facts,
+        own: { commit: own, strategies, settings: [...LATE_SETTINGS] },
+      },
       now
     )
     steps.push(step)

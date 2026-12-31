@@ -20,6 +20,7 @@ import {
   PAPER_RUN_PLAN,
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
+import { addBot } from "@ktrader/core/bots/list"
 import type { BotRelease } from "@ktrader/core/release"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
@@ -32,6 +33,7 @@ import { ENGINE_VERSION, engineNeeded } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
   chainSignal,
+  changeBotList,
   changeBotControl,
   changeBotRelease,
   type Db,
@@ -723,6 +725,25 @@ describe("a command", () => {
       valueOf(await sendCommand(tools, setMoney()))
     }
   )
+
+  it("saves that the bot leaves cash where it is, for a bot with real money that can move it", async () => {
+    const off = setMoney({ bankroll: 0, moveCash: false })
+    const real = bench(REAL)
+    // An older bot would take the commands for damaged.
+    await writeBotStatus(real.store, REAL, REPORT)
+    expect(await sendCommand(real, off)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "old_bot" },
+    })
+    await writeBotStatus(real.store, REAL, { ...REPORT, movesCash: true })
+    const { reading } = valueOf(await sendCommand(real, off))
+    expect(reading.control.money).toMatchObject({ moveCash: false })
+    // On paper there is nothing to move.
+    expect(
+      await sendCommand(bench(), setMoney({ moveCash: false }))
+    ).toMatchObject({ ok: false, status: 400 })
+  })
 
   it.each([
     [{ shares: { maxTrade: 1.5 } }, "Largest trade: Enter a share"],
@@ -2012,6 +2033,58 @@ describe("a command", () => {
       ).toMatchObject(refused)
       valueOf(await sendCommand(tools, MOVE))
       expect(await sendCommand(tools, MOVE)).toMatchObject(refused)
+    })
+
+    it("goes back only to a version that reads the settings of the bot with real money", async () => {
+      const tools = bench()
+      const real = bench(REAL, tools.store)
+      const BEFORE = "a".repeat(40)
+      const back = {
+        ...MOVE,
+        commit: BEFORE,
+        strategies: { paper: null, real: null },
+      }
+      const release = {
+        ...RELEASE,
+        previous: { commit: BEFORE, ts: NOW - 24 * HOUR },
+      }
+      await changeBotRelease(tools.store, owner, () => release)
+      await writeBotStatus(tools.store, REAL, { ...REPORT, movesCash: true })
+      const stays = setMoney({ bankroll: 0, moveCash: false })
+      valueOf(await sendCommand(real, stays))
+      // Whichever of the two pages asks: both bots move.
+      for (const page of [tools, real]) {
+        const answer = await sendCommand(page, back)
+        expect(answer).toMatchObject({ ok: false, status: 409 })
+        expect(!answer.ok && answer.refusal.error).toContain("would not trade")
+      }
+      expect(valueOf(await readBot(tools)).release).toEqual(release)
+      // A version that has said that it reads the setting.
+      const reads = { ...release, settings: { [BEFORE]: ["moveCash"] } }
+      await changeBotRelease(tools.store, owner, () => reads)
+      valueOf(await sendCommand(tools, back))
+      // Every bot with real money counts, also a new one of the list.
+      await changeBotRelease(tools.store, owner, () => release)
+      valueOf(await sendCommand(real, setMoney({ bankroll: 0 })))
+      const id = "b00001"
+      await changeBotList(tools.store, owner, (bots) =>
+        addBot(bots, {
+          ...{ id, name: "Ether", side: "real", series: "KXETH15M" },
+          ...{ share: 4_000, version: null, createdTs: NOW },
+        })
+      )
+      const listed = { ...REAL, botId: id }
+      const money = (await readBotControl(tools.store, REAL)).control.money
+      if (!money) throw new Error("The bot has no settings.")
+      const set = (moveCash?: false) =>
+        changeBotControl(tools.store, listed, NOW, () => ({
+          money: { ...money, ...(moveCash === false && { moveCash }) },
+        }))
+      await set(false)
+      expect(await sendCommand(tools, back)).toMatchObject({ status: 409 })
+      // With the setting on there is nothing that an older one could not read.
+      await set()
+      valueOf(await sendCommand(tools, back))
     })
 
     it("leaves the rest of the page readable when the versions cannot be read", async () => {
