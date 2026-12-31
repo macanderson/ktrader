@@ -107,11 +107,16 @@ export async function forgetParts(
   await store.remove(old)
 }
 
-/** `getStore` is asked at every call, because the store is not there yet when a route is built. */
+/**
+ * `getStore` is asked at every call, because the store is not there yet when a route is built.
+ * `partsOf` names the folder of a series' parts. Whoever reads days that no other job reads
+ * gives a name of its own, or the history job removes them with the parts of older days.
+ */
 export function withSavedBars(
   getStore: () => DocumentStore,
   load: BarsLoader,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  partsOf: (series: PastSeries) => string = datasetOf
 ): BarsLoader {
   const isOver = (ts: number): boolean => ts + RESULT_WAIT_MS <= now()
 
@@ -166,7 +171,7 @@ export function withSavedBars(
     for (;;) {
       const end = Math.ceil(next / length) * length
       if (next > to || !isOver(end)) break
-      const document = documentOf(datasetOf(series), end)
+      const document = documentOf(partsOf(series), end)
       let part = (await document.load(getStore())).value
       if (!part || !haveOddsOf(part.bars, numbers)) {
         await beforePart?.()

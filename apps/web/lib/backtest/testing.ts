@@ -5,7 +5,12 @@
 import type { MarketBars } from "@ktrader/core"
 import { fairMarkets } from "@ktrader/core/sim/testing"
 import type { DatasetManifest, DocumentStore, EmptyDay } from "@ktrader/db"
-import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
+import {
+  addToEarlierDataset,
+  memoryStore,
+  publishDataset,
+  saveShard,
+} from "@ktrader/db"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -123,3 +128,14 @@ export const sampleStore = (): DocumentStore => ({
   ...memoryStore(),
   kind: "folder",
 })
+
+/** Adds days from before a published sample began. They have to end where it begins. */
+export async function publishEarlierSample(
+  store: DocumentStore,
+  { info }: DatasetManifest,
+  days: readonly MarketBars[][]
+): Promise<void> {
+  const shards = []
+  for (const day of days) shards.push(await saveShard(store, info.id, day))
+  await addToEarlierDataset(store, info, shards, [], (a, b) => a.to === b.to)
+}

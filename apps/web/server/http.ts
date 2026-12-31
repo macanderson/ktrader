@@ -20,6 +20,7 @@ import {
   askingAccount,
   requireOwner,
   requireOwnerOrProgram,
+  requireOwnerOrWidget,
   viewerWith,
 } from "../app/owner"
 import type { Access } from "../app/owner"
@@ -103,6 +104,8 @@ export interface Checks<B> {
   changes?: boolean
   /** Whether the owner's own programs may ask too, with their token in place of a session. */
   programs?: boolean
+  /** Whether the widgets may ask too, with a token that opens nothing else. Only for a route that reads. */
+  widgets?: boolean
   /** The most that this route takes. `MOST_BYTES` unless it needs more. */
   mostBytes?: number
   /** The shape of the body. Without it the route gets whatever was sent. */
@@ -221,7 +224,9 @@ export function route<B = unknown>(
     if (!checks.changes) await connection()
     const stranger = await (checks.programs
       ? requireOwnerOrProgram()
-      : requireOwner())
+      : checks.widgets && !checks.changes
+        ? requireOwnerOrWidget()
+        : requireOwner())
     if (stranger) return stranger
     if (checks.changes && senderOf(request.headers) === "other_site")
       return refuse(403, OTHER_SITE)

@@ -29,6 +29,7 @@ import {
   type WorkerLike,
 } from "../../lib/backtest/store"
 import {
+  publishEarlierSample,
   publishSample,
   SAMPLE_DATASET,
   sampleDays,
@@ -47,6 +48,8 @@ const day = (daysAgo: number): string =>
 const RULE = ruleWith({ entry: { kind: "edge", minEdge: 0, odds: "model" } })
 const ORIGIN = "https://ktrader.test"
 
+const EARLIER = 370
+
 /**
  * Thirty open days and the ten newest locked. The same made-up markets every time: their
  * prices are fair and our odds always lie 6¢ higher, so stakes that follow the edge shrink.
@@ -54,7 +57,7 @@ const ORIGIN = "https://ktrader.test"
 async function bench(): Promise<TestTools> {
   const tools = testTools()
   const days = sampleDays({ firstDay: TODAY - 40 * DAY, days: 40, perDay: 24 })
-  await publishSample(
+  const published = await publishSample(
     tools.store,
     days.map((markets) =>
       markets.map((market) => ({
@@ -63,6 +66,16 @@ async function bench(): Promise<TestTools> {
       }))
     ),
     TODAY - 10 * DAY
+  )
+  // And more than a year from before the dataset began.
+  await publishEarlierSample(
+    tools.store,
+    published,
+    sampleDays({
+      firstDay: TODAY - (40 + EARLIER) * DAY,
+      days: EARLIER,
+      perDay: 4,
+    })
   )
   return tools
 }
@@ -153,6 +166,11 @@ const CASES: {
     sent: { firstDay: day(40) },
   },
   {
+    name: "more than a year, from before the dataset began",
+    typed: { firstDay: day(40 + EARLIER) },
+    sent: { firstDay: day(40 + EARLIER) },
+  },
+  {
     name: "a period, a share of the account and a largest order, by hand",
     typed: {
       firstDay: day(35),
@@ -235,6 +253,8 @@ it.each(CASES)(
     expect(run?.end).toMatchObject({ kind: "result" })
     expect(server.run).toEqual(run)
     expect(outcome.result.account?.trades).toBeGreaterThan(50)
+    if (sent.firstDay === day(40 + EARLIER))
+      expect(outcome.ticket.days).toHaveLength(EARLIER + 30)
   }
 )
 

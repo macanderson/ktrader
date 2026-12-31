@@ -66,8 +66,7 @@ import { readNightsState } from "../nights"
 import { readTrust } from "../trust"
 import { readArchiveDay, readArchiveState } from "./archive"
 import type { ArchiveDay, ArchiveState } from "./archive"
-import { readDatasets, readHistoryState } from "./history"
-import type { DatasetReading } from "./history"
+import { readHistoryState } from "./history"
 import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
 import { isSealedMarket, sealedFrom, sealedSeries } from "./seal"
@@ -425,14 +424,6 @@ export async function loadFlowHistory(
     whales: whales.rows,
   }
 }
-
-/**
- * Every backtest dataset with its shards, and how far the history job has come.
- * For the Backtest page. Read a shard with `readShard` and `unpackBars`, and ask
- * `isLocked` before a rule may see it. From file storage.
- */
-export const loadDatasets = (store: DocumentStore): Promise<DatasetReading[]> =>
-  readDatasets(store)
 
 /** How far the archive has come, series by series. One read from file storage. */
 export const loadArchive = (store: DocumentStore): Promise<ArchiveState> =>
