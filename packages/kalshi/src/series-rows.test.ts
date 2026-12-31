@@ -1,9 +1,9 @@
 /**
  * A new coin, a series of another length and a series of another asset are one row
  * each, and no code changes. Here rows are added that are not in the list: Bitcoin's
- * five-minute series, a made-up coin whose index only its own 15-minute events
- * draw, a price that closes at night, two that nothing here can follow yet, and a
- * made-up metal with daily ranges.
+ * five-minute series, a made-up coin whose index only its own 15-minute events draw, a
+ * price that closes at night, two that nothing here can follow yet, and a made-up metal
+ * with daily ranges.
  */
 import {
   coinOf as priceCoinOf,
@@ -34,7 +34,6 @@ vi.mock("./series-rows", async (original) => {
   const abc: Rows.Coin = {
     id: "ABC",
     name: "Abc coin",
-    class: "crypto",
     unit: "dollars",
     decimals: 4,
     source: "cfbenchmarks",
@@ -45,6 +44,12 @@ vi.mock("./series-rows", async (original) => {
     chart: "KXABC15M",
     pair: "ABC",
   }
+  const updown = (
+    series: string,
+    asset: string,
+    minutes: number,
+    title: string
+  ): Rows.KalshiSeries => ({ series, asset, kind: "updown", minutes, title })
   return {
     ...rows,
     COINS: [
@@ -53,8 +58,8 @@ vi.mock("./series-rows", async (original) => {
       {
         ...abc,
         id: "IDX",
-        name: "Abc 100",
         class: "stock-indexes",
+        name: "Abc 100",
         unit: "points",
         index: "IDX",
         tradingHours: CLOSES_AT_NIGHT,
@@ -67,26 +72,11 @@ vi.mock("./series-rows", async (original) => {
     ASSETS: [...rows.ASSETS, { id: "TIN", name: "Tin", class: "commodities" }],
     KALSHI_SERIES: [
       ...rows.KALSHI_SERIES,
-      {
-        ...{ series: "KXBTC5M", asset: "BTC", kind: "updown" },
-        ...{ minutes: 5, title: "BTC 5 min" },
-      },
-      {
-        ...{ series: "KXABC15M", asset: "ABC", kind: "updown" },
-        ...{ minutes: 15, title: "Abc 15min" },
-      },
-      {
-        ...{ series: "KXIDX15M", asset: "IDX", kind: "updown" },
-        ...{ minutes: 15, title: "Abc 100 15min" },
-      },
-      {
-        ...{ series: "KXFAR15M", asset: "FAR", kind: "updown" },
-        ...{ minutes: 15, title: "Far 15min" },
-      },
-      {
-        ...{ series: "KXONE15M", asset: "ONE", kind: "updown" },
-        ...{ minutes: 15, title: "One 15min" },
-      },
+      updown("KXBTC5M", "BTC", 5, "BTC 5 min"),
+      updown("KXABC15M", "ABC", 15, "Abc 15min"),
+      updown("KXIDX15M", "IDX", 15, "Abc 100 15min"),
+      updown("KXFAR15M", "FAR", 15, "Far 15min"),
+      updown("KXONE15M", "ONE", 15, "One 15min"),
       {
         ...{ series: "KXTIN", asset: "TIN", kind: "range" },
         ...{ minutes: 1440, title: "Tin price range" },
@@ -283,18 +273,20 @@ describe("a row whose price is not read here yet", () => {
 })
 
 describe("a row for a price that closes at night", () => {
-  it("has the class of its own row, although it is followed like a coin", () => {
+  const index = need("KXIDX15M")
+  /** Friday, 8 January 2027, and the Monday after it. */
+  const friday = (clock: string): number => at(`2027-01-08T${clock}:00-05:00`)
+  const monday = (clock: string): number => at(`2027-01-11T${clock}:00-05:00`)
+
+  it("is grouped under the class that its row names", () => {
     expect(factsOf("KXIDX15M-27JAN080945-45")).toMatchObject({
       class: { id: "stock-indexes", name: "Stock indexes" },
       asset: { id: "IDX", name: "Abc 100" },
       kind: { id: "updown-15" },
     })
+    // A row that names none is a coin's.
+    expect(factsOf("KXABC15M").class.id).toBe("crypto")
   })
-
-  const index = need("KXIDX15M")
-  /** Friday, 8 January 2027, and the Monday after it. */
-  const friday = (clock: string): number => at(`2027-01-08T${clock}:00-05:00`)
-  const monday = (clock: string): number => at(`2027-01-11T${clock}:00-05:00`)
 
   it("has contracts from the open to the close, and none in between", () => {
     expect(currentWindow(friday("09:29"), index)).toBeNull()

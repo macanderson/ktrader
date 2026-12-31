@@ -13,6 +13,7 @@ import {
   InputGroupInput,
 } from "@ktrader/ui/components/input-group"
 import { ChoiceCards } from "@ktrader/ui/kit/choice-cards"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { Field, SwitchField } from "@ktrader/ui/kit/field"
 import { dollars } from "@ktrader/ui/lib/format"
 import { BellIcon, LockIcon, Volume2Icon } from "lucide-react"
@@ -190,11 +191,11 @@ function NotificationSwitch({
     <SwitchField
       label={field.label}
       hint={
-        obstacle ??
-        (access === "default"
+        access === "default"
           ? `${field.help} Your browser asks for permission when you turn this on.`
-          : field.help)
+          : field.help
       }
+      fact={obstacle}
       // Off and blocked is no mistake. On and blocked is: alerts are expected and none can come.
       error={isOn ? obstacle : null}
       checked={isOn}
@@ -214,9 +215,11 @@ function Row({
 }) {
   return (
     <div className="grid gap-1.5">
-      <p className="text-ui font-medium text-soft">{field.label}</p>
+      <div className="flex items-center gap-1">
+        <p className="text-ui font-medium text-soft">{field.label}</p>
+        <Explain about={field.label}>{field.help}</Explain>
+      </div>
       {children}
-      <p className="text-xs text-muted-foreground">{field.help}</p>
     </div>
   )
 }

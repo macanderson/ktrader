@@ -15,89 +15,85 @@ import { ArrowUpRightIcon, LayersIcon } from "lucide-react"
 import * as React from "react"
 
 import { TimeLeft } from "@/components/live-provider"
-import { PageHeader } from "@/components/page-header"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import { openCalls } from "@/lib/calls"
 import { useDesk, useLiveState, useProblem } from "@/lib/live"
-import { bitcoinPrice, hourAt, hourCloses, windowSpecs } from "@/lib/live/parts"
+import {
+  bitcoinPrice,
+  hourAt,
+  hourCloses,
+  oldestPrice,
+  priceAgeWords,
+  windowSpecs,
+} from "@/lib/live/parts"
 import { offTitle } from "@/lib/live/problem-words"
 import { setsOnOffer } from "@/lib/live/set-words"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
 
-type Family = "above" | "ranges"
+/** The two kinds of hourly contracts, by their names on the desk. */
+export type Family = "above" | "ranges"
 /** What to do with each contract, or the odds and the edges behind it. */
 type Show = "picks" | "odds"
 
-/** Every hourly contract near the price, with room for both families and the hours after this one. */
-export function LevelsView({ setup }: { setup?: React.ReactNode }) {
+/**
+ * Bitcoin's hourly contracts of one kind as they trade: every one near the price, for this hour
+ * and those after it. The live part of the pages of these two contract types.
+ */
+export function HourLive({
+  family,
+  setup,
+}: {
+  family: Family
+  setup?: React.ReactNode
+}) {
   const state = useLiveState()
   const problem = useProblem()
   const [closeTs, setCloseTs] = React.useState<number | null>(null)
-  const [family, setFamily] = React.useState<Family>("above")
   const [show, setShow] = React.useState<Show>("picks")
   const closes = useDesk(hourCloses) ?? []
   // The chosen hour ends while the page is open. Then the next one takes its place.
   const hour = useDesk((desk) => hourAt(desk, closeTs))
-  if (state === "connecting") return <LevelsSkeleton />
+  if (state === "connecting") return <HourSkeleton />
   if (!hour)
     return (
-      <>
-        <LevelsHeader />
-        <div className={COLUMNS}>
-          <EmptyState
-            size="page"
-            icon={<LayersIcon />}
-            title={
-              state === "off"
-                ? offTitle(problem)
-                : "No hourly contracts are open"
-            }
-            description="Each level Kalshi lists for the hour, from high to low: its price, ktrader's odds and the edge after fees on both sides."
-          />
-          {setup}
-        </div>
-      </>
+      <div className={COLUMNS}>
+        <EmptyState
+          icon={<LayersIcon />}
+          title={
+            state === "off" ? offTitle(problem) : "No hourly contracts are open"
+          }
+          description="Each contract Kalshi lists for the hour, from high to low: its price, ktrader's odds and the edge after fees on both sides."
+        />
+        {setup}
+      </div>
     )
 
   return (
     <>
-      <LevelsHeader
-        action={
-          <div className="flex flex-wrap gap-3">
-            {closes.length > 1 && (
-              <Segmented
-                label="Hour"
-                value={String(hour.closeTs)}
-                onChange={(value) => setCloseTs(Number(value))}
-                segments={closes.map((close) => ({
-                  value: String(close),
-                  label: hourOfDay(close),
-                }))}
-              />
-            )}
-            <Segmented
-              label="Kind of contract"
-              value={family}
-              onChange={setFamily}
-              segments={[
-                { value: "above", label: "Above" },
-                { value: "ranges", label: "Range" },
-              ]}
-            />
-            <Segmented
-              label="What to show"
-              value={show}
-              onChange={setShow}
-              segments={[
-                { value: "picks", label: "Picks" },
-                { value: "odds", label: "Odds" },
-              ]}
-            />
-          </div>
-        }
-      />
+      <div className="mb-6 flex flex-wrap gap-3">
+        {closes.length > 1 && (
+          <Segmented
+            label="Hour"
+            value={String(hour.closeTs)}
+            onChange={(value) => setCloseTs(Number(value))}
+            segments={closes.map((close) => ({
+              value: String(close),
+              label: hourOfDay(close),
+            }))}
+          />
+        )}
+        <Segmented
+          label="What to show"
+          value={show}
+          onChange={setShow}
+          segments={[
+            { value: "picks", label: "Picks" },
+            { value: "odds", label: "Odds" },
+          ]}
+        />
+      </div>
       <div className={COLUMNS}>
         <Ladder hour={hour} family={family} show={show} />
         <div className="grid min-w-0 content-start gap-10">
@@ -121,6 +117,7 @@ function Ladder({
   const price = useDesk(bitcoinPrice)
   const rows = hour[family]
   const calls = openCalls(rows).length
+  const age = useDesk(({ ts }) => oldestPrice(rows, ts))
   const linkTo = (ticker: string) => contractUrl({ ticker })
   return (
     <Panel
@@ -129,7 +126,7 @@ function Ladder({
           ? `Bitcoin above a level at ${hourOfDay(hour.closeTs)}`
           : `Bitcoin between two prices at ${hourOfDay(hour.closeTs)}`
       }
-      description={
+      fact={
         <>
           Closes in{" "}
           <TimeLeft
@@ -138,7 +135,8 @@ function Ladder({
           />
           .{" "}
           {rows.length > 0 &&
-            `${calls === 0 ? "None" : calls} of ${rows.length} worth buying`}
+            `${calls === 0 ? "None" : calls} of ${rows.length} worth buying. `}
+          {age !== null && priceAgeWords(age)}
         </>
       }
     >
@@ -166,7 +164,7 @@ function Landing({ hour: { closeTs, buckets } }: { hour: HourView }) {
   return (
     <Panel
       title={`Where ${hourOfDay(closeTs)} lands`}
-      description="The chance of each price range, read off the levels"
+      explain="The chance of each price range, read off the prices of the levels."
     >
       {buckets.length > 0 ? (
         <LandingChart buckets={buckets} price={price} />
@@ -178,16 +176,6 @@ function Landing({ hour: { closeTs, buckets } }: { hour: HourView }) {
         />
       )}
     </Panel>
-  )
-}
-
-function LevelsHeader({ action }: { action?: React.ReactNode }) {
-  return (
-    <PageHeader
-      title="Levels"
-      description="Where Bitcoin ends the hour. Each row is one contract on Kalshi."
-      action={action}
-    />
   )
 }
 
@@ -206,7 +194,7 @@ function Locks({ hour: { locks, above, ranges } }: { hour: HourView }) {
   return (
     <Panel
       title="Contradicting prices"
-      description="Buy every contract of a set and it pays whatever Bitcoin does"
+      explain="Buy every contract of a set and it pays whatever Bitcoin does."
     >
       {locks.length === 0 ? (
         <EmptyState
@@ -280,17 +268,14 @@ function LockSet({
   )
 }
 
-function LevelsSkeleton() {
+function HourSkeleton() {
   return (
-    <>
-      <LevelsHeader />
-      <div role="status" aria-label="Loading prices" className={COLUMNS}>
-        <RowsSkeleton rows={15} />
-        <div className="grid content-start gap-10">
-          <Skeleton className="h-72 rounded-xl" />
-          <RowsSkeleton rows={3} />
-        </div>
+    <div role="status" aria-label="Loading prices" className={COLUMNS}>
+      <RowsSkeleton rows={15} />
+      <div className="grid content-start gap-10">
+        <Skeleton className="h-72 rounded-xl" />
+        <RowsSkeleton rows={3} />
       </div>
-    </>
+    </div>
   )
 }

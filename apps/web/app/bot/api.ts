@@ -210,7 +210,7 @@ export interface BotReading {
   release: BotRelease | null
 }
 
-/** The newest nightly test of a setup of the card "Our best setup": one new account that trades all of it. */
+/** The newest nightly test of one of our setups: one new account that trades all of it. */
 export type SetupTest =
   | {
       /** How many days of prices it had, with the first open and the last close of them. */
@@ -341,8 +341,6 @@ export type TradeRecord =
       every: { all: RecordSums; run: RecordSums | null }
       /** The newest runs one by one, newest first. */
       runs: RunSum[]
-      /** True when there are more trades than were read, so the oldest are left out. */
-      isCut: boolean
     }
 
 export type CommandList =

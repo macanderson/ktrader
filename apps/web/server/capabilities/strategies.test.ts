@@ -1,6 +1,6 @@
 /** What the nightly job works out is what `strategies_list` hands to a program. */
 import { CAPABILITIES } from "@ktrader/capabilities/registry"
-import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { findVersion, OFFERED_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { assignSet } from "@ktrader/db"
 import { systemClock } from "@ktrader/live/clock"
 import { runScoreStrategies } from "@ktrader/live/jobs/score-strategies"
@@ -20,7 +20,11 @@ const DAY = 24 * 3_600_000
 interface Listed {
   newestNightlyTest: string | null
   strategies: {
-    versions: { ref: string; nightlyTests: Record<string, unknown>[] }[]
+    versions: {
+      ref: string
+      isOffered: boolean
+      nightlyTests: Record<string, unknown>[]
+    }[]
   }[]
 }
 
@@ -38,10 +42,8 @@ it("reports the nightly test of a strategy with its scores", async () => {
     today,
     "btc-15m"
   )
-  const tested = STRATEGY_VERSIONS.find(
-    ({ rule: { market, entry } }) =>
-      market === "updown" && entry.kind === "edge" && !entry.numbers
-  )
+  // What both bots trade while nobody gave them anything, so it is listed.
+  const tested = findVersion("learned-odds@5")
   if (!tested) throw new Error("The catalog has no such strategy.")
   await runScoreStrategies({
     store: tools.store,
@@ -65,18 +67,24 @@ it("reports the nightly test of a strategy with its scores", async () => {
     {
       series: "KXBTC15M",
       coin: "Bitcoin",
+      passesTheBar: expect.any(Boolean) as boolean,
       account: {
         startDollars: expect.any(Number) as number,
         kScores: { outOf: 100, kProfitScore: expect.any(Number) as number },
       },
     },
   ])
-  const other = STRATEGY_VERSIONS.find(
-    ({ id, rule }) => rule.market === "updown" && id !== tested.id
-  )
+  const other = OFFERED_VERSIONS.find(({ rule }) => rule.market === "updown")
   expect(testsOf(`version:${other?.id}`)).toEqual([
-    expect.objectContaining({ none: "No night has tested it yet" }),
+    expect.objectContaining({
+      none: "No night has tested it yet",
+      passesTheBar: false,
+      why: "It has no K Profit Score there yet.",
+    }),
   ])
+  expect(
+    versions.filter(({ isOffered }) => !isOffered).map(({ ref }) => ref)
+  ).toEqual([`version:${tested.id}`])
 })
 
 it("hands on what the last days propose, with an input that the named capability takes", async () => {

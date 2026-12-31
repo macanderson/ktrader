@@ -9,6 +9,7 @@
 import type { Rule } from "@ktrader/core"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import { coinOfTicker, upDownOf, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import { factsOf } from "@ktrader/kalshi/contract-kinds"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 /** Which of a coin's contracts are meant, where the coin alone does not say it. */
@@ -32,7 +33,8 @@ function contractsOf(
 /**
  * What a person calls the contracts of a series: "Ethereum", or "Bitcoin, hourly
  * levels". The coin alone means its 15-minute windows. Where a coin has windows of more
- * than one length, the length is said too. A series that ktrader does not follow keeps
+ * than one length, the length is said too. Anything else says its kind: "S&P 500, hourly
+ * levels". A series that is in no list keeps
  * its ticker, so nothing is put down to a coin that it is not about.
  *
  * @param rule What trades them. A ladder rule trades only the last quarter of an hour, and the name says so.
@@ -41,7 +43,13 @@ export function marketName(
   series: string,
   rule: Pick<Rule, "market"> | null = null
 ): string {
-  const coin = coinOfTicker(series)?.name ?? series
+  const coin = coinOfTicker(series)?.name
+  if (coin === undefined) {
+    const { asset, kind } = factsOf(series)
+    return asset.id === series
+      ? series
+      : `${asset.name}, ${kind.name.toLowerCase()}`
+  }
   const contracts = contractsOf(series, rule)
   return contracts === null ? coin : `${coin}, ${contracts}`
 }

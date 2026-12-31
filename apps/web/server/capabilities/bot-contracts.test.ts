@@ -296,7 +296,7 @@ describe("a bot's trades for a choice of contracts", () => {
       ["Bitcoin, 15-minute up or down", 50, 1],
       ["Euro, 15-minute up or down", 25, 1],
       ["Bitcoin, 15-minute up or down", 40, 1],
-      ["KXHIGHNY, Unknown", null, 1],
+      ["KXHIGHNY, Other", null, 1],
       // Bought by a strategy that nobody can name.
       ["Bitcoin, 15-minute up or down", null, 0],
     ])
@@ -308,26 +308,26 @@ describe("a bot's trades for a choice of contracts", () => {
       )
   })
 
-  it("shows a series that is not in the list as unknown, and never as Bitcoin's", async () => {
+  it("shows a series that is not in the list by its ticker, and never as Bitcoin's", async () => {
     const { rows } = (await statusOf()).tradesByContract
     expect(rows.find(({ series }) => series === "KXHIGHNY")).toMatchObject({
-      ...{ class: "unknown", asset: "KXHIGHNY", kind: "unknown" },
+      ...{ class: "other", asset: "KXHIGHNY", kind: "other" },
       profitDollars: (900 * 6_700 - 130_017) / 1e6,
     })
     const bitcoin = (await historyOf({ asset: "BTC" })).record
-    const unknown = (await historyOf({ class: "unknown" })).record
+    const other = (await historyOf({ class: "other" })).record
     expect(bitcoin.runs.find(({ id }) => id === "before")?.markets).toBe(1)
-    expect(unknown.allRuns.trades).toMatchObject({ settled: 1, wins: 1 })
-    expect(unknown.allRuns.orders.sent).toBe(1)
-    const { orders } = await historyOf({ class: "unknown", run: "before" })
+    expect(other.allRuns.trades).toMatchObject({ settled: 1, wins: 1 })
+    expect(other.allRuns.orders.sent).toBe(1)
+    const { orders } = await historyOf({ class: "other", run: "before" })
     expect(orders.orders.map(({ ticker }) => ticker)).toEqual([UNLISTED])
   })
 
   it.each([
-    [["crypto", "currencies", "unknown"].map((id) => ({ class: id }))],
+    [["crypto", "currencies", "other"].map((id) => ({ class: id }))],
     [["BTC", "EURUSD", "KXHIGHNY"].map((id) => ({ asset: id }))],
-    [["updown-15", "unknown"].map((id) => ({ kind: id }))],
-    [[{ class: "crypto,unknown" }, { class: "currencies" }]],
+    [["updown-15", "other"].map((id) => ({ kind: id }))],
+    [[{ class: "crypto,other" }, { class: "currencies" }]],
   ])("adds up to the whole, part by part: %j", async (choices) => {
     const whole = (await historyOf()).record
     const parts = await Promise.all(
@@ -405,9 +405,12 @@ describe("a bot's trades for a choice of contracts", () => {
   it("keeps what became of an order whose signal is the last line of the page before", async () => {
     // An answer has 40 lines. So of these 60 the newest begins with line 21, a fill of the signal in line 20.
     const order = {
-      ...{ clientId: "x", book: "bid", price: 5_500, qty: 100 },
+      clientId: "x",
+      book: "bid" as const,
+      price: 5_500,
+      qty: 100,
       expiresTs: null,
-    } as const
+    }
     const filled: SignalLine = {
       ...{ kind: "fill", ts: NOW - HOUR, fillTs: NOW - HOUR, signal: 20 },
       ...{ clientId: "x", price: 5_500, qty: 100, fee: 0, maker: false },

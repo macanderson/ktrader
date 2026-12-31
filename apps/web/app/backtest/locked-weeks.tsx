@@ -59,12 +59,12 @@ export function LockedWeeks({
   const [first, last] = [locked[0], locked.at(-1)]
   if (!first || !last)
     return (
-      <Panel title="Locked weeks">
+      <Panel
+        title="Locked weeks"
+        explain={`The newest four weeks are kept back as soon as the data reaches them: it ends on ${dayWords(dayOf(dataset.info.to - 1))}, and the lock begins on ${dayWords(dayOf(dataset.info.lockedFrom))}.`}
+      >
         <p className="text-ui text-muted-foreground">
-          Nothing is locked in this data yet. The newest four weeks are kept
-          back as soon as the data reaches them: it ends on{" "}
-          {dayWords(dayOf(dataset.info.to - 1))}, and the lock begins on{" "}
-          {dayWords(dayOf(dataset.info.lockedFrom))}.
+          Nothing is locked in this data yet.
         </p>
       </Panel>
     )
@@ -75,7 +75,27 @@ export function LockedWeeks({
     dataset.emptyDays.filter((day) => day.locked)
   )
   return (
-    <Panel title="Locked weeks">
+    <Panel
+      title="Locked weeks"
+      details={
+        <>
+          <p>
+            No test runs on these days. A rule that is tuned on the days it is
+            tested on always looks good, so the newest weeks are kept back until
+            a rule is final.
+            {dataset.opensTs !== null &&
+              ` The oldest of them opens on ${dayWords(dayOf(dataset.opensTs))}, when a newer week takes its place.`}
+          </p>
+          <p>
+            Before that, a committed rule may look at them once. The look is
+            used up as soon as its run starts, even when you stop the run.
+          </p>
+          {missingWords(missing).map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+        </>
+      }
+    >
       <div className="rounded-xl border bg-card p-4 text-ui">
         <p className="flex items-start gap-2.5 font-medium">
           <LockIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -84,28 +104,8 @@ export function LockedWeeks({
             {counted(contracts, "contract", "contracts")}
           </span>
         </p>
-        <p className="mt-2 text-muted-foreground">
-          No test runs on these days. A rule that is tuned on the days it is
-          tested on always looks good, so the newest weeks are kept back until a
-          rule is final.
-          {dataset.opensTs !== null &&
-            ` The oldest of them opens on ${dayWords(dayOf(dataset.opensTs))}, when a newer week takes its place.`}
-        </p>
-        <p className="mt-2 text-muted-foreground">
-          Before that, a committed rule may look at them once. The look is used
-          up as soon as its run starts, even when you stop the run.
-        </p>
-        {missingWords(missing).map((text) => (
-          <p key={text} className="mt-2">
-            {text}
-          </p>
-        ))}
         <ol className="mt-4 grid gap-3 border-t pt-4">
-          <Step done={steps.tested} title="Run it on the open days">
-            {steps.tested
-              ? "This rule has a result on the open days."
-              : "This rule has no result on the open days yet."}
-          </Step>
+          <Step done={steps.tested} title="Run it on the open days" />
           <Step done={steps.committed !== null} title="Commit it">
             {steps.committed ? (
               `Committed as "${steps.committed.name}" on ${dayWords(dayOf(steps.committed.committedTs ?? 0))}. It cannot be changed any more.`
@@ -129,9 +129,7 @@ export function LockedWeeks({
                   if (steps.committed) onLook(steps.committed.id)
                 }}
               />
-            ) : (
-              "Open to this rule after the two steps above."
-            )}
+            ) : null}
           </Step>
         </ol>
       </div>
@@ -146,7 +144,8 @@ function Step({
 }: {
   done: boolean
   title: string
-  children: React.ReactNode
+  /** What came of it, or how to take it. */
+  children?: React.ReactNode
 }) {
   const Icon = done ? CheckIcon : CircleDashedIcon
   return (
@@ -160,7 +159,7 @@ function Step({
           {title}
           <span className="sr-only">{done ? ": done" : ": not yet"}</span>
         </p>
-        <div className="text-muted-foreground">{children}</div>
+        {children && <div className="text-muted-foreground">{children}</div>}
       </div>
     </li>
   )

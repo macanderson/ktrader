@@ -1,23 +1,26 @@
 /**
  * The one list of Kalshi's series: what each is about, which class that belongs
- * to, what its contracts ask and how long they last. With the assets and the
- * coins behind them. Safe in the browser.
+ * to, what its contracts ask and how long they last. With the underlyings behind
+ * them, which are the prices that contracts are about. Safe in the browser.
  *
  * This file is data and nothing else. Two things follow from it:
  *
  * - **What the pages and the agent call a contract, and group it by**, for every
  *   row of `KALSHI_SERIES` (`contract-kinds.ts`). A new kind of contract is one row.
- *   Its asset is a coin of `COINS`, or one row of `ASSETS`.
- * - **What is heard, kept, learned from and may be traded**, with its live prices
- *   and trading hours, for the rows that are up-or-down contracts of a coin of
- *   `COINS`, and for them alone (`UPDOWN_SERIES` in `coins.ts`). And only when the
- *   settling price of that coin is one that code here reads (`isFollowed` in
- *   `coins.ts`). Any other series is named here and no more: its contracts get no
- *   odds and no order, and nothing takes them for a coin's.
+ *   What it is about is a row of `COINS`, or one of `ASSETS`.
+ * - **What is heard, kept, learned from and may be traded**, for the rows that
+ *   are up-or-down contracts of a row of `COINS`, and for them alone
+ *   (`UPDOWN_SERIES` in `coins.ts`): datasets, live prices, trading hours. A row of
+ *   `ASSETS` is a name and no more: nothing reads its price, and no bot trades it.
  *
- * So another underlying to follow is its row in `COINS`, instead of one in
- * `ASSETS`, and the row of its series. A series of another length, such as five
- * minutes, is one more row of `KALSHI_SERIES`.
+ * So another underlying is its row in `COINS` and the row of its series. It leaves
+ * `ASSETS` when it gets one. A series of another length, such as five minutes, is one
+ * more row of `KALSHI_SERIES`. `coins.ts` has the questions that the rest of the code
+ * asks.
+ *
+ * A row of `COINS` is followed only when its settling price is one that code here reads
+ * (`isFollowed` in `coins.ts`). Any other is a row and nothing more: its contracts get
+ * no odds and no order, and nothing takes them for a coin's.
  *
  * Every fact is Kalshi's own and was read there: a series and its title from
  * `GET /series/<ticker>`, the id of an index from the documentation of the
@@ -40,7 +43,7 @@ export const CLASSES = [
 ] as const
 export type ClassId = (typeof CLASSES)[number]["id"]
 
-/** Something with a price that has no row in `COINS`, because nothing here reads that price. */
+/** Something with a price that nothing here reads yet. Pages can name it. */
 export interface Asset {
   /** A short name of its own, also different from every `Coin.id`: "EURUSD". It stands in addresses. */
   id: string
@@ -58,8 +61,8 @@ export interface Coin {
   id: string
   /** What a person reads: "Ethereum". */
   name: string
-  /** The class of what it is: a stock index with a row here is no crypto. */
-  class: ClassId
+  /** The class that its contracts are grouped under. Left out: crypto. */
+  class?: ClassId
   /** What its price counts. A currency, a metal and oil are in dollars like a coin. */
   unit: "dollars" | "points" | "percent"
   /**
@@ -136,7 +139,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "BTC",
     name: "Bitcoin",
-    class: "crypto",
     unit: "dollars",
     decimals: 2,
     source: "cfbenchmarks",
@@ -152,7 +154,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "ETH",
     name: "Ethereum",
-    class: "crypto",
     unit: "dollars",
     decimals: 2,
     source: "cfbenchmarks",
@@ -166,7 +167,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "SOL",
     name: "Solana",
-    class: "crypto",
     unit: "dollars",
     decimals: 4,
     source: "cfbenchmarks",
@@ -180,7 +180,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "XRP",
     name: "XRP",
-    class: "crypto",
     unit: "dollars",
     decimals: 4,
     source: "cfbenchmarks",
@@ -194,7 +193,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "DOGE",
     name: "Dogecoin",
-    class: "crypto",
     unit: "dollars",
     // Kalshi cuts the strike's number to six decimals: `specFrom` takes the full one.
     decimals: 7,
@@ -209,7 +207,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "HYPE",
     name: "Hyperliquid",
-    class: "crypto",
     unit: "dollars",
     decimals: 4,
     source: "cfbenchmarks",
@@ -223,7 +220,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "BNB",
     name: "BNB",
-    class: "crypto",
     unit: "dollars",
     decimals: 2,
     source: "cfbenchmarks",
@@ -238,7 +234,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "ZEC",
     name: "Zcash",
-    class: "crypto",
     unit: "dollars",
     decimals: 4,
     source: "cfbenchmarks",
@@ -252,7 +247,6 @@ export const COINS: readonly Coin[] = [
   {
     id: "NEAR",
     name: "NEAR",
-    class: "crypto",
     unit: "dollars",
     decimals: 4,
     source: "cfbenchmarks",

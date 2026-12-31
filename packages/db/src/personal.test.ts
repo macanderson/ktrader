@@ -463,14 +463,12 @@ describe("the bot's record", () => {
       ["b00001", own],
       ["paper", old],
     ] as const) {
-      const trades = await personal.listTradeTallies(
-        ...([db, first, "paper", 10, undefined, { bot: botId }] as const)
-      )
-      const legs = await personal.listLegTallies(
-        ...([db, first, "paper", 10, undefined, { bot: botId }] as const)
-      )
+      const trades = await personal.listTradeTallies(db, first, "paper", {
+        botId,
+      })
+      const legs = await personal.listLegTallies(db, first, "paper", { botId })
       const orders = await personal.listOrderTallies(db, first, "paper", {
-        bot: botId,
+        botId,
       })
       expect([...trades, ...legs, ...orders].map(({ runId }) => runId)).toEqual(
         [id, id, id]
@@ -530,18 +528,13 @@ describe("the bot's record", () => {
         fees: 90_000,
       },
     ])
-    expect(await personal.listTradeTallies(db, first, "paper", 1)).toHaveLength(
-      1
-    )
+    expect(
+      await personal.listTradeTallies(db, first, "paper", { limit: 1 })
+    ).toHaveLength(1)
     expect(await personal.listTradeTallies(db, first, "demo")).toEqual([])
-    const only = await personal.listTradeTallies(
-      db,
-      first,
-      "paper",
-      10,
-      new Map(),
-      { run: "run-2" }
-    )
+    const only = await personal.listTradeTallies(db, first, "paper", {
+      runId: "run-2",
+    })
     expect(only.map(({ runId, ticker }) => [runId, ticker])).toEqual([
       ["run-2", "WON"],
     ])
@@ -622,7 +615,15 @@ describe("the bot's record", () => {
       expect(sum((part) => part.fees)).toBe(fees)
       expect(Math.max(...parts.map((part) => part.ts))).toBe(ts)
     }
-    expect(await personal.listLegTallies(db, first, "paper", 3)).toHaveLength(3)
+    // A bot of the list has its name at the end of its runs. The others are of the old one.
+    const named = "rmjq2x0abb0000z"
+    await save(named, {
+      fills: [bought(window, sent(named, "btc", window, 1))],
+    })
+    const of = async (botId: string) =>
+      (await personal.listLegTallies(db, first, "paper", { botId })).length
+    expect(await of("b0000z")).toBe(1)
+    expect(await of("paper")).toBe(8)
     expect(await personal.listLegTallies(db, first, "demo")).toEqual([])
     expect(await personal.listLegTallies(db, second, "paper")).toEqual([])
   })

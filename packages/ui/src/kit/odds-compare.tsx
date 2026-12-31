@@ -1,3 +1,4 @@
+import { Explain } from "@ktrader/ui/kit/explain"
 import { OddsMark } from "@ktrader/ui/kit/odds-mark"
 import type { Quote, Score } from "@ktrader/ui/lib/contract"
 import { centsValue, odds, percent } from "@ktrader/ui/lib/format"
@@ -38,8 +39,13 @@ export function OddsCompare({
   const kalshi = kalshiPrice(quote)
   return (
     <figure className={cn("@container/odds", className)}>
-      <figcaption className="text-ui text-muted-foreground">
+      <figcaption className="flex items-center gap-1 text-ui text-muted-foreground">
         {question}
+        {score.model !== null && (
+          <Explain about="how the two are combined">
+            {weightText(score.modelWeight)}
+          </Explain>
+        )}
       </figcaption>
       <div className="mt-3">
         <OddsMark
@@ -83,11 +89,6 @@ export function OddsCompare({
           </dd>
         </div>
       </dl>
-      {score.model !== null && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          {weightText(score.modelWeight)}
-        </p>
-      )}
     </figure>
   )
 }

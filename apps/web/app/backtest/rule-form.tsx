@@ -1,6 +1,8 @@
 "use client"
 
 import type { Entry, OrderStyle, Sizing, Stance } from "@ktrader/core"
+import * as React from "react"
+import { Explain } from "@ktrader/ui/kit/explain"
 import type { Choice, Choices } from "@ktrader/ui/kit/field"
 import { NumberField, SelectField, SwitchField } from "@ktrader/ui/kit/field"
 
@@ -242,7 +244,7 @@ export function RuleForm({
 
       <Group
         title="Sells"
-        description="Whatever comes first. With all of it empty, it holds to the result."
+        explain="Whatever comes first. With all of it empty, it holds to the result."
       >
         {number("exit.target", "When it is up", "¢")}
         {number("exit.stop", "When it is down", "¢")}
@@ -259,7 +261,7 @@ export function RuleForm({
 
       <Group
         title="Size in the rule"
-        description="Only for the numbers on one contract and the list of trades. Your money above has sizes of its own."
+        explain="Only for the numbers on one contract and the list of trades. Your money above has sizes of its own."
       >
         <SelectField
           label="Size of an order"
@@ -289,21 +291,23 @@ export function RuleForm({
 
 function Group({
   title,
-  description,
+  explain,
   children,
 }: {
   title: string
-  description?: string
+  explain?: string
   children: React.ReactNode
 }) {
+  const id = React.useId()
   return (
-    <fieldset className="min-w-0">
-      <legend className="mb-3 text-ui font-medium text-soft">{title}</legend>
-      {description && (
-        <p className="-mt-2 mb-3 text-xs text-muted-foreground">
-          {description}
-        </p>
-      )}
+    // The legend also holds the icon, which is no part of the name.
+    <fieldset aria-labelledby={id} className="min-w-0">
+      <legend className="mb-3 text-ui font-medium text-soft">
+        <span className="flex items-center gap-1">
+          <span id={id}>{title}</span>
+          {explain && <Explain about={title}>{explain}</Explain>}
+        </span>
+      </legend>
       <div className="grid grid-cols-2 gap-x-4 gap-y-4">{children}</div>
     </fieldset>
   )

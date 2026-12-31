@@ -11,6 +11,7 @@
     { "path": "/api/cron/pack", "schedule": "10 * * * *" },
     { "path": "/api/cron/repair", "schedule": "16 * * * *" },
     { "path": "/api/cron/scores", "schedule": "27,57 * * * *" },
+    { "path": "/api/cron/track", "schedule": "31 * * * *" },
     { "path": "/api/cron/watch", "schedule": "4,34 * * * *" },
     { "path": "/api/cron/candidates", "schedule": "19,49 * * * *" }
   ],
@@ -38,6 +39,7 @@
     "app/api/cron/pack/route.ts": { "maxDuration": 800 },
     "app/api/cron/repair/route.ts": { "maxDuration": 120 },
     "app/api/cron/scores/route.ts": { "maxDuration": 800 },
+    "app/api/cron/track/route.ts": { "maxDuration": 120 },
     "app/api/cron/watch/route.ts": { "maxDuration": 800 },
     "app/api/cron/candidates/route.ts": { "maxDuration": 800 }
   }

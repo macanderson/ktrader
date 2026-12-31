@@ -8,7 +8,7 @@ import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { withBankroll } from "@ktrader/core/rules/size"
 import { backtestHash, tradeHash } from "@ktrader/core/rules/trade-hash"
-import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
+import { OFFERED_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 
 import type { DatasetView, RunView, SavedRuleView, StartRequest } from "./api"
 import { missingIn } from "./calendar"
@@ -68,7 +68,7 @@ export function ruleChoices(
             ? null
             : "Committed. It cannot be changed: a change makes it another rule.",
       })),
-    ...STRATEGY_VERSIONS.filter(({ rule }) => fits(rule)).map((version) => ({
+    ...OFFERED_VERSIONS.filter(({ rule }) => fits(rule)).map((version) => ({
       value: `version:${version.id}`,
       label: versionName(version),
       group: "Strategies",

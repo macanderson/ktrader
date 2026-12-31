@@ -519,7 +519,6 @@ export function plainReading(
       record.state === "ready"
         ? {
             mode: record.mode,
-            isCut: record.isCut,
             ...plainChoice(choice, record),
             allRuns: plainSums(record.all),
             rows: record.all.parts.map(plainPart),

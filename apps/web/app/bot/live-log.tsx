@@ -9,7 +9,7 @@ import { Segmented } from "@ktrader/ui/kit/segmented"
 import { dayOfYear, timeWithSeconds } from "@ktrader/ui/lib/format"
 import * as React from "react"
 
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import { ownerFetch } from "@/lib/owner/leave"
 import { createPoll, pageSeen } from "@/lib/poll"
 import { tickerName } from "@/lib/records"
@@ -32,7 +32,7 @@ export function LiveLog({ side }: { side: BotSide }) {
   return (
     <Panel
       title="Live log"
-      description="What the bot sees every minute, why it buys or passes, and its own messages, newest first"
+      explain="What the bot sees every minute, why it buys or passes, and its own messages, newest first."
       action={
         <Button
           variant="outline"
