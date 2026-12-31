@@ -1,0 +1,412 @@
+/**
+ * The capture ledger of one day: every signal of every strategy, and what became of it.
+ * Taken, or missed with exactly one cause (`causes.ts`).
+ *
+ * All signals are those of the replay (`signals.ts`) and those that the bot wrote down and
+ * the replay did not see, because bars show one price a minute. Each counts at one contract,
+ * so a cause costs what the signals behind it made, and money and stakes play no part.
+ *
+ * Versions of one strategy repeat each other: ten of them can want the same contract at the
+ * same moment, and it can be bought once. So the totals count one side of one contract at one
+ * moment once. It is taken when one of the strategies took it, and otherwise the strategy
+ * that came nearest to a trade says why it was missed.
+ */
+import type { SignalEntry } from "../bot"
+import { paidFor } from "../market"
+import type { Ending, Side } from "../market"
+import { isSaleOrder } from "../orders"
+import type { LedgerFill, LedgerTrade } from "../records/run-ledger"
+import type { TurnOutcome } from "../records/turn-counts"
+import { bestOffer, onYesScale } from "../rules/side"
+import { CONTRACT } from "../units"
+import type { Micros } from "../units"
+import { causeOfLine, causeOfTurn, MISS_CAUSES } from "./causes"
+import type { MissCause } from "./causes"
+import { capturedMarket, lookOf, profitOf } from "./signals"
+import type { CapturedVersion, PossibleSignal } from "./signals"
+
+/** What the bot counted one turn as. Kept by the bot, because its log has only the turns that wanted an order. */
+export interface KeptTurn {
+  leg: string | null
+  ticker: string
+  turn: number
+  outcome: TurnOutcome
+}
+
+/** What one run of the bot left of the day. */
+export interface CapturedRun {
+  /** While it traded. */
+  fromTs: number
+  toTs: number
+  /** Its strategies, each with the series that it traded there. */
+  legs: readonly {
+    id: string | null
+    version: CapturedVersion
+    /** True for a series that the leg trades. */
+    trades: (series: string) => boolean
+  }[]
+  /** Its lines of the signal log about contracts of the day. */
+  signals: readonly SignalEntry[]
+  /** Its trades and fills on those contracts: `runLedger`. */
+  trades: readonly LedgerTrade[]
+  fills: readonly Pick<
+    LedgerFill,
+    "clientId" | "ticker" | "price" | "qty" | "fee" | "isSale"
+  >[]
+  /** Null for a bot from before it kept them. Then a turn without a signal in the log has `isAssumed`. */
+  turns: readonly KeptTurn[] | null
+}
+
+export interface CapturedSignal {
+  version: string
+  series: string
+  ticker: string
+  closeTs: number
+  ts: number
+  side: Side
+  /** Null for a signal that was taken. */
+  cause: MissCause | null
+  /** The bot wrote nothing about it, and nobody can tell more than that its rule saw no signal. */
+  isAssumed: boolean
+  /** What one contract made after fees: the bot's own when it was taken. Zero where nobody sold at the price, and null while nobody knows the result. */
+  profit: Micros | null
+}
+
+export interface CauseSum {
+  cause: MissCause
+  signals: number
+  /** How many of them are `CapturedSignal.isAssumed`. */
+  assumed: number
+  /** What those signals would have made. Below zero when it was good to miss them. */
+  cost: Micros
+}
+
+export interface CaptureSums {
+  signals: number
+  taken: number
+  /** All causes, in the order of `MISS_CAUSES`. `taken` and their signals add up to `signals`. */
+  missed: CauseSum[]
+  /** Signals of the bot on contracts whose result nobody knows yet. They count as zero in every sum of money. */
+  unsettled: number
+  /** What was taken made. */
+  profit: Micros
+  /** What all signals made: `profit` and the cost of every cause. */
+  possible: Micros
+  /** `profit` as a part of `possible`. Null when there was nothing to win. */
+  capture: number | null
+  /** The cause that cost most. Null when no cause cost anything. */
+  largest: MissCause | null
+}
+
+export interface CaptureLedger extends CaptureSums {
+  /** By strategy and series, in the order of the catalog, and then those that only the bot has. */
+  parts: (CaptureSums & { version: string; series: string })[]
+  /** Every signal of every strategy, in the order of the closes. */
+  list: CapturedSignal[]
+}
+
+export interface CaptureInput {
+  versions: readonly CapturedVersion[]
+  possible: readonly PossibleSignal[]
+  runs: readonly CapturedRun[]
+  results: ReadonlyMap<string, Ending>
+  seriesOf: (ticker: string) => string
+}
+
+/** One signal of the bot: all lines of one look at one side of one contract. */
+interface OwnSignal {
+  version: CapturedVersion
+  ticker: string
+  closeTs: number
+  ts: number
+  look: number
+  side: Side
+  cause: MissCause | null
+  profit: Micros | null
+}
+
+/** How near to a trade: taken comes first. */
+const nearness = (cause: MissCause | null): number =>
+  cause === null ? MISS_CAUSES.length : MISS_CAUSES.indexOf(cause)
+
+const keyOf = (
+  { hash, rule }: CapturedVersion,
+  one: Pick<PossibleSignal, "ticker" | "look" | "side">
+): string =>
+  `${hash} ${capturedMarket(rule, one.ticker)} ${one.look} ${one.side}`
+
+/** What one contract of these fills made. */
+function madeBy(
+  {
+    ticker,
+    fills,
+    trade,
+  }: {
+    ticker: string
+    fills: CapturedRun["fills"]
+    trade: LedgerTrade | undefined
+  },
+  side: Side,
+  results: ReadonlyMap<string, Ending>
+): Micros | null {
+  // Sold before the close: nobody can say which order bought what was sold.
+  if (trade?.sold)
+    return trade.pnl === null
+      ? null
+      : Math.round((trade.pnl * CONTRACT) / trade.bought.qty)
+  const result = results.get(ticker) ?? trade?.result
+  if (result == null) return null
+  let [qty, all] = [0, 0]
+  for (const fill of fills) {
+    qty += fill.qty
+    all +=
+      (paidFor(side, result) - onYesScale(side, fill.price)) * fill.qty -
+      fill.fee
+  }
+  return qty === 0 ? null : Math.round((all * CONTRACT) / qty)
+}
+
+/** What the log of one run says of its signals. */
+function ownSignals(
+  { legs, signals, trades, fills, turns }: CapturedRun,
+  results: ReadonlyMap<string, Ending>
+): OwnSignal[] {
+  const outcomes = outcomesOf(legs, turns ?? [])
+  const found = new Map<string, OwnSignal>()
+  const nth = new Map<string, number>()
+  for (const { line } of signals) {
+    if (line.kind !== "signal") continue
+    if (isSaleOrder({ reduceOnly: false, reason: line.reason })) continue
+    const leg = legs.find(({ id }) => id === (line.leg ?? null))
+    if (!leg) continue
+    const { version } = leg
+    const { ticker, closeTs, ts, side, order } = line
+    const place = `${leg.id ?? ""} ${ticker} ${side}`
+    const before = nth.get(place) ?? 0
+    nth.set(place, before + 1)
+    const look = lookOf(version.rule, closeTs, ts, before)
+    const own = order
+      ? fills.filter((one) => one.clientId === order.clientId && !one.isSale)
+      : []
+    const trade = trades.find(
+      (one) => one.leg === leg.id && one.ticker === ticker && one.side === side
+    )
+    const result = results.get(ticker)
+    const offer = bestOffer(side, line.quote)
+    const cause =
+      own.length > 0
+        ? null
+        : causeOfLine(
+            line,
+            outcomes.get(turnKey(leg.id, version, ticker, look))
+          )
+    const signal: OwnSignal = {
+      ...{ version, ticker, closeTs, ts, look, side, cause },
+      profit:
+        cause === null
+          ? madeBy({ ticker, fills: own, trade }, side, results)
+          : result === undefined
+            ? null
+            : offer === null
+              ? 0
+              : profitOf(side, offer, result),
+    }
+    const key = `${leg.id ?? ""} ${keyOf(version, signal)}`
+    const known = found.get(key)
+    // The bid of a turn and the order for the rest are one signal.
+    if (!known || nearness(cause) > nearness(known.cause))
+      found.set(key, { ...signal, ts: known?.ts ?? ts })
+  }
+  return [...found.values()]
+}
+
+const turnKey = (
+  leg: string | null,
+  { rule }: CapturedVersion,
+  ticker: string,
+  turn: number
+): string => `${leg ?? ""} ${capturedMarket(rule, ticker)} ${turn}`
+
+/** What each turn was counted as, by `turnKey`. A turn that was told twice counts as told last. */
+function outcomesOf(
+  legs: CapturedRun["legs"],
+  turns: readonly KeptTurn[]
+): Map<string, TurnOutcome> {
+  const versions = new Map(legs.map(({ id, version }) => [id, version]))
+  const outcomes = new Map<string, TurnOutcome>()
+  for (const { leg, ticker, turn, outcome } of turns) {
+    const version = versions.get(leg)
+    if (version) outcomes.set(turnKey(leg, version, ticker, turn), outcome)
+  }
+  return outcomes
+}
+
+/** Why the bot wrote no signal down that the replay saw. */
+function whyUnseen(
+  { version, series, ticker, ts, look }: PossibleSignal,
+  runs: readonly (CapturedRun & { outcomes: Map<string, TurnOutcome> })[]
+): Pick<CapturedSignal, "cause" | "isAssumed"> {
+  let nearest: { cause: MissCause; isAssumed: boolean } = {
+    cause: "not_watched",
+    isAssumed: false,
+  }
+  for (const { fromTs, toTs, legs, turns, outcomes } of runs) {
+    if (ts < fromTs || ts > toTs) continue
+    for (const leg of legs) {
+      if (leg.version.hash !== version || !leg.trades(series)) continue
+      const told = outcomes.get(turnKey(leg.id, leg.version, ticker, look))
+      // A rule without turns tells of none.
+      const isKept = turns !== null && leg.version.rule.every !== undefined
+      const found = {
+        cause: told
+          ? causeOfTurn(told)
+          : isKept
+            ? ("not_watched" as const)
+            : ("filtered_out" as const),
+        isAssumed: !told && !isKept,
+      }
+      if (nearness(found.cause) > nearness(nearest.cause)) nearest = found
+    }
+  }
+  return nearest
+}
+
+export function sumsOf(signals: readonly CapturedSignal[]): CaptureSums {
+  const missed = MISS_CAUSES.map((cause): CauseSum => {
+    const own = signals.filter((one) => one.cause === cause)
+    return {
+      cause,
+      signals: own.length,
+      assumed: own.filter(({ isAssumed }) => isAssumed).length,
+      cost: madeOf(own),
+    }
+  })
+  const taken = signals.filter(({ cause }) => cause === null)
+  const profit = madeOf(taken)
+  const possible = madeOf(signals)
+  const largest = missed.reduce<CauseSum | null>(
+    (most, one) => (one.cost > (most?.cost ?? 0) ? one : most),
+    null
+  )
+  return {
+    ...{ signals: signals.length, taken: taken.length, missed },
+    unsettled: signals.filter((one) => one.profit === null).length,
+    ...{ profit, possible, largest: largest?.cause ?? null },
+    capture: possible > 0 ? profit / possible : null,
+  }
+}
+
+const madeOf = (signals: readonly CapturedSignal[]): Micros =>
+  signals.reduce((sum, { profit }) => sum + (profit ?? 0), 0)
+
+const MINUTE = 60_000
+
+/** One of each: the same side of the same contract in the same minute. */
+function onceEach(signals: readonly CapturedSignal[]): CapturedSignal[] {
+  const once = new Map<string, CapturedSignal>()
+  for (const one of signals) {
+    const key = `${one.ticker} ${one.side} ${Math.floor(one.ts / MINUTE)}`
+    const known = once.get(key)
+    if (!known || nearness(one.cause) > nearness(known.cause))
+      once.set(key, one)
+  }
+  return [...once.values()]
+}
+
+/** The same input gives the same ledger: nothing here depends on when it is asked. */
+export function captureLedger({
+  versions,
+  possible,
+  runs,
+  results,
+  seriesOf,
+}: CaptureInput): CaptureLedger {
+  const known = new Map(versions.map((one) => [one.hash, one]))
+  const own = new Map<string, OwnSignal>()
+  for (const run of runs)
+    for (const signal of ownSignals(run, results)) {
+      const { version } = signal
+      if (!known.has(version.hash)) known.set(version.hash, version)
+      const key = keyOf(version, signal)
+      const before = own.get(key)
+      if (!before || nearness(signal.cause) > nearness(before.cause))
+        own.set(key, signal)
+    }
+  const kept = runs.map((run) => ({
+    ...run,
+    outcomes: outcomesOf(run.legs, run.turns ?? []),
+  }))
+
+  const list: CapturedSignal[] = []
+  for (const signal of possible) {
+    const version = known.get(signal.version)
+    if (!version) continue
+    const { series, ticker, closeTs, ts, side } = signal
+    const key = keyOf(version, signal)
+    const mine = own.get(key)
+    own.delete(key)
+    const isTaken = mine?.cause === null
+    list.push({
+      ...{ version: version.hash, series, closeTs, ts, side },
+      ticker: mine?.ticker ?? ticker,
+      ...(mine
+        ? { cause: mine.cause, isAssumed: false }
+        : whyUnseen(signal, kept)),
+      profit: isTaken ? mine.profit : (signal.profit ?? 0),
+    })
+  }
+  for (const {
+    version,
+    ticker,
+    closeTs,
+    ts,
+    side,
+    cause,
+    profit,
+  } of own.values())
+    list.push({
+      ...{ version: version.hash, series: seriesOf(ticker), ticker, closeTs },
+      ...{ ts, side, cause, isAssumed: false, profit },
+    })
+
+  const order = new Map([...known.keys()].map((hash, at) => [hash, at]))
+  const place = ({ version }: CapturedSignal): number => order.get(version) ?? 0
+  const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+  list.sort(
+    (a, b) =>
+      a.closeTs - b.closeTs ||
+      a.ts - b.ts ||
+      byText(a.ticker, b.ticker) ||
+      place(a) - place(b) ||
+      byText(a.side, b.side)
+  )
+  const parts = new Map<string, CapturedSignal[]>()
+  for (const one of list) {
+    const name = `${one.version} ${one.series}`
+    const part = parts.get(name)
+    if (part) part.push(one)
+    else parts.set(name, [one])
+  }
+  return {
+    ...sumsOf(onceEach(list)),
+    parts: [...parts.values()]
+      .flatMap((own) => {
+        const [first] = own
+        return first
+          ? [
+              {
+                first,
+                version: first.version,
+                series: first.series,
+                ...sumsOf(own),
+              },
+            ]
+          : []
+      })
+      .sort(
+        (a, b) => place(a.first) - place(b.first) || byText(a.series, b.series)
+      )
+      .map(({ first: _, ...part }) => part),
+    list,
+  }
+}
