@@ -1,7 +1,7 @@
 /**
  * The parts of Stella's HTTP contract that a turn uses. The whole of it is
  * `docs/wire/serveframe.d.ts` in github.com/macanderson/stella. The image that
- * `deploy/compose.yaml` starts has to speak this.
+ * `apps/stella/deploy/engine.sh` starts has to speak this.
  */
 
 export interface ToolCall {

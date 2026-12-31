@@ -1,0 +1,9 @@
+[Unit]
+Description=Tells AWS that Stella's server is well
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+EnvironmentFile=/etc/stella/machine.env
+ExecStart=/opt/ktrader/apps/stella/deploy/heartbeat.sh
+TimeoutStartSec=50

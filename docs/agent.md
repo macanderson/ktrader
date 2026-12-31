@@ -85,6 +85,19 @@ How a change is made:
   money**, set its size, and delete a run on paper. Keep it like the key of the bot. The route of the
   panel refuses it, and refuses a request from another site.
 
+## Coding sessions
+
+`coding_start` hands work on code to Stella's server (`apps/stella/README.md`): a session with a
+checkout, a branch and a conversation of its own, several at once. `coding_list`, `coding_read`,
+`coding_send` and `coding_stop` do the rest, for the panel, MCP and the CLI alike. The server keeps
+the sessions, and the web app only passes on (`server/capabilities/coding.ts`). A session takes the
+model and effort of the agent unless it is given others, and the key that the server has.
+
+```bash
+node apps/cli/bin/ktrader.mjs coding_start --title "Fix the footer" --task "On the start page the footer …"
+node apps/cli/bin/ktrader.mjs coding_list
+```
+
 ## Which model answers
 
 One model of one provider, with one effort, answers every message. Nothing else steps in for it: when
@@ -116,24 +129,15 @@ Anthropic with medium effort.
 
 ## Set it up
 
-1. **The engine.** On a small server of its own with Docker and a domain name, copy
-   `packages/agent/deploy/compose.yaml` and write `.env` beside it:
-
-   ```bash
-   echo "STELLA_DOMAIN=stella.example.com" > .env
-   echo "STELLA_TOKEN=$(openssl rand -hex 32)" >> .env
-   docker compose up -d
-   curl https://stella.example.com/healthz
-   ```
-
-   Do not put it on the bot's server.
+1. **The engine.** It runs on Stella's server on AWS, together with the coding sessions.
+   `apps/stella/README.md` says how to set that up.
 
 2. **The web app.** Set these for production and deploy again:
 
    | Variable               | What it is                                                                      |
    | ---------------------- | ------------------------------------------------------------------------------- |
-   | `STELLA_URL`           | The address of the engine, with `https://`                                      |
-   | `STELLA_TOKEN`         | The same token as in its `.env`                                                 |
+   | `STELLA_URL`           | The address of Stella's server, with `https://`                                 |
+   | `STELLA_TOKEN`         | Its password. `apps/stella/README.md` says how to read it                       |
    | `ANTHROPIC_API_KEY`    | Optional. A key of Anthropic, when none is saved in the settings                |
    | `OPENROUTER_API_KEY`   | Optional. The same for OpenRouter                                               |
    | `AGENT_ACCESS_TOKEN`   | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
