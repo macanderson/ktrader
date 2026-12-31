@@ -1,0 +1,257 @@
+import { tradingHoursProblem } from "@ktrader/core/trading-hours"
+import { describe, expect, it } from "vitest"
+
+import { COINS } from "./coins"
+import { UNDERLYING_CHARTS, underlyingChartOf } from "./underlying-charts"
+import type { UnderlyingChart } from "./underlying-charts"
+import { chartEventsOf, readUnderlyingChart } from "./underlying-events"
+
+const HOUR = 3_600_000
+const utc = (month: number, day: number, hour = 0, minute = 0): number =>
+  Date.UTC(2026, month - 1, day, hour, minute)
+
+function rowOf(id: string): UnderlyingChart {
+  const row = underlyingChartOf(id)
+  if (!row) throw new Error(`No row ${id}`)
+  return row
+}
+
+const tickers = (
+  id: string,
+  day: number,
+  draws: "seconds" | "minutes"
+): string[] =>
+  chartEventsOf(rowOf(id), day)
+    .filter((event) => event.draws === draws)
+    .map(({ ticker }) => ticker)
+
+describe("the table", () => {
+  it("has every underlying once, with hours that can be used and series of its own", () => {
+    const ids = UNDERLYING_CHARTS.map(({ id }) => id)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const { tradingHours } of UNDERLYING_CHARTS)
+      expect(tradingHoursProblem(tradingHours)).toBeNull()
+    const series = UNDERLYING_CHARTS.flatMap(({ seconds, minutes }) => [
+      ...(seconds === null ? [] : [seconds]),
+      minutes.ticker.split("-")[0],
+    ])
+    expect(new Set(series).size).toBe(series.length)
+  })
+
+  it("has a series of seconds for each one but those whose tickers Kalshi does not know", () => {
+    // It lists no contract in many of these series and draws their charts all the same.
+    // Each was asked for one: these seven answered 404.
+    const without = UNDERLYING_CHARTS.filter(({ seconds }) => seconds === null)
+    expect(without.map(({ id }) => id)).toEqual([
+      "US7Y",
+      "TTF",
+      "NZDUSD",
+      "USDBRL",
+      "USDCHF",
+      "USDNOK",
+      "USDSEK",
+    ])
+    expect(tickers("USDSGD", utc(12, 29), "seconds")).toContain(
+      "KXUSDSGD15M-26DEC291200"
+    )
+  })
+
+  it("has no coin: their index is kept elsewhere", () => {
+    for (const { id } of COINS) expect(underlyingChartOf(id)).toBeNull()
+  })
+})
+
+describe("the events of a day", () => {
+  it("has one chart of seconds for every hour of trading, the last one first", () => {
+    // A Tuesday in winter: gold rests from 22:00 to 23:00 UTC.
+    const day = tickers("GOLD", utc(12, 29), "seconds")
+    expect(day).toHaveLength(23)
+    expect(day.slice(0, 3)).toEqual([
+      "KXGOLD15M-26DEC291900",
+      "KXGOLD15M-26DEC291700",
+      "KXGOLD15M-26DEC291600",
+    ])
+    expect(day.at(-1)).toBe("KXGOLD15M-26DEC282000")
+  })
+
+  it("covers a whole hour with each of them", () => {
+    for (const { fromTs, closeTs, draws } of chartEventsOf(
+      rowOf("GOLD"),
+      utc(12, 29)
+    ))
+      if (draws === "seconds") {
+        expect(fromTs % HOUR).toBe(0)
+        expect(closeTs - fromTs).toBe(HOUR)
+      }
+  })
+
+  it("asks twice an hour for charts that show the hour before the request, and once more after the close", () => {
+    const day = tickers("NDQ", utc(12, 29), "seconds")
+    expect(day).toHaveLength(14)
+    expect(day.slice(0, 3)).toEqual([
+      "KXNDQ15M-26DEC291615",
+      "KXNDQ15M-26DEC291600",
+      "KXNDQ15M-26DEC291530",
+    ])
+    expect(day.at(-1)).toBe("KXNDQ15M-26DEC291000")
+    const whenOf = (wanted: string) =>
+      chartEventsOf(rowOf("NDQ"), utc(12, 29))
+        .filter(({ ticker }) => ticker === wanted)
+        .map(({ readyTs, goneTs }) => [readyTs, goneTs])
+    // The jobs run at 26 and 56 past.
+    expect(whenOf("KXNDQ15M-26DEC291600")).toEqual([
+      [utc(12, 29, 20, 50), utc(12, 29, 22)],
+    ])
+    expect(whenOf("KXNDQ15M-26DEC291615")).toEqual([
+      [utc(12, 29, 21, 21), utc(12, 29, 22, 15)],
+    ])
+    // Stocks close at 1 PM on Christmas Eve.
+    expect(tickers("NDQ", utc(12, 24), "seconds")[0]).toBe(
+      "KXNDQ15M-26DEC241315"
+    )
+  })
+
+  it("ends with the last contracts of a day that is cut short", () => {
+    // Gold until 1:45 PM on Christmas Eve, stocks until 1 PM.
+    expect(tickers("GOLD", utc(12, 24), "seconds")[0]).toBe(
+      "KXGOLD15M-26DEC241345"
+    )
+    expect(tickers("GOLD", utc(12, 24), "minutes")).toEqual([
+      "KXGOLDD-26DEC2413",
+    ])
+    expect(tickers("INX", utc(12, 24), "seconds")).toEqual([
+      "KXINX15M-26DEC241300",
+      "KXINX15M-26DEC241200",
+      "KXINX15M-26DEC241100",
+      "KXINX15M-26DEC241000",
+    ])
+    expect(tickers("INX", utc(12, 24), "minutes")).toEqual([
+      "KXINX-26DEC24H1300",
+    ])
+  })
+
+  it("has none on a day without trading", () => {
+    expect(chartEventsOf(rowOf("INX"), utc(12, 25))).toEqual([])
+    expect(chartEventsOf(rowOf("GOLD"), utc(12, 26))).toEqual([])
+    expect(chartEventsOf(rowOf("US10Y"), utc(11, 11))).toEqual([])
+  })
+
+  it("names both charts of minutes that a day of currencies needs", () => {
+    // They close at 5 PM in New York, two hours before the UTC day ends.
+    expect(tickers("USDCHF", utc(12, 29), "minutes")).toEqual([
+      "KXUSDCHFAD-26DEC30",
+      "KXUSDCHFAD-26DEC29",
+    ])
+    // Sunday evening belongs to Monday's, and Friday's is the last of the week.
+    expect(tickers("USDCHF", utc(12, 27), "minutes")).toEqual([
+      "KXUSDCHFAD-26DEC28",
+    ])
+    expect(tickers("USDCHF", utc(12, 18), "minutes")).toEqual([
+      "KXUSDCHFAD-26DEC18",
+    ])
+  })
+
+  it("goes by New York's clock in summer too", () => {
+    const [last, first] = chartEventsOf(rowOf("USDCHF"), utc(8, 11))
+    expect(last?.ticker).toBe("KXUSDCHFAD-26AUG12")
+    expect(first).toEqual({
+      ticker: "KXUSDCHFAD-26AUG11",
+      draws: "minutes",
+      fromTs: utc(8, 10, 21),
+      closeTs: utc(8, 11, 21),
+      readyTs: utc(8, 11, 21, 6),
+      goneTs: Infinity,
+    })
+  })
+
+  it("writes each series' tickers in its own form", () => {
+    expect(tickers("US7Y", utc(12, 30), "minutes")).toEqual([
+      "KX7YRRATEH-30DEC2617",
+      "KX7YRRATEH-30DEC2614",
+      "KX7YRRATEH-30DEC2608",
+    ])
+    expect(tickers("TTF", utc(12, 29), "minutes")).toEqual([
+      "KXTTFD-29DEC261659",
+    ])
+    expect(tickers("TTF", utc(12, 24), "minutes")).toEqual([
+      "KXTTFD-24DEC261359",
+    ])
+    expect(tickers("WTI", utc(12, 30), "minutes")).toEqual([
+      "KXWTIH-26DEC3100",
+      "KXWTIH-26DEC3017",
+      "KXWTIH-26DEC3012",
+      "KXWTIH-26DEC3006",
+      "KXWTIH-26DEC3000",
+    ])
+  })
+
+  it("takes the chart of a week from its last trading day", () => {
+    for (const day of [13, 14, 16])
+      expect(tickers("USDSEK", utc(12, day), "minutes")).toEqual([
+        "KXUSDSEKAW-26DEC18",
+      ])
+    // The week that ends on Christmas Eve reaches back into the Friday before it.
+    expect(tickers("USDSEK", utc(12, 18), "minutes")).toEqual([
+      "KXUSDSEKAW-26DEC24",
+      "KXUSDSEKAW-26DEC18",
+    ])
+    // Friday is New Year's Day.
+    expect(tickers("USDSEK", utc(12, 30), "minutes")).toEqual([
+      "KXUSDSEKAW-26DEC31",
+    ])
+  })
+})
+
+describe("a chart", () => {
+  const drawn = (details: object) => ({
+    live_data: { type: "commodity", details },
+  })
+
+  it("says what it draws, how often, and each value", () => {
+    expect(
+      readUnderlyingChart(
+        drawn({
+          asset: "GOLD",
+          interval: "1s",
+          timeseries: [
+            { t: 1_000, v: 10.5 },
+            { t: 2_000, v: 10.25 },
+            { t: 3_000, v: null },
+          ],
+        })
+      )
+    ).toEqual({
+      id: "GOLD",
+      everyMs: 1_000,
+      points: [
+        { ts: 1_000, value: 10.5 },
+        { ts: 2_000, value: 10.25 },
+      ],
+    })
+  })
+
+  it("can be empty or missing", () => {
+    expect(readUnderlyingChart({})).toBeNull()
+    expect(
+      readUnderlyingChart(
+        drawn({ asset: "GOLD", interval: "1m", timeseries: [] })
+      )?.points
+    ).toEqual([])
+  })
+
+  it("is refused when it is drawn in another way", () => {
+    // As that of KXWTI, whose values are a day apart.
+    expect(() =>
+      readUnderlyingChart(drawn({ asset: "WTI", interval: "1d" }))
+    ).toThrow(/every "1d"/)
+    expect(() =>
+      readUnderlyingChart(
+        drawn({
+          asset: "GOLD",
+          interval: "1m",
+          timeseries: [{ t: 61_000, v: 1 }],
+        })
+      )
+    ).toThrow(/61000/)
+  })
+})
