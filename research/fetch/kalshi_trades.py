@@ -105,8 +105,8 @@ Usage
 ::
 
     uv run --with httpx --with pandas --with pyarrow --with scipy python research/fetch/kalshi_trades.py \\
-        fetch --series KXBTC15M --days 10
-    ... fetch --series KXBTCD --start 2026-12-24 --end 2026-12-26
+        fetch --series KXBTC15M --start 2026-12-03 --end 2026-12-05
+    ... fetch --series KXBTCD --start 2026-12-14 --end 2026-12-16
     ... stats --series KXBTC15M KXBTCD
     ... verify --series KXBTC15M
 

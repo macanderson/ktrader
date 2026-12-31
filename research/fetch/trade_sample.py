@@ -8,8 +8,10 @@ months are worth far more than a few contiguous days.
 Design
   * Population: every settled KXBTC15M market in ``kxbtc15m_markets.parquet`` that
     closed in one of the two periods below and traded at all.
-  * Two strata, interleaved one for one: ``recent`` (the last 40 days, the regime
-    the app trades in) and ``older`` (1 April 2026 up to the recent period).
+  * Two strata, interleaved one for one: ``recent`` (after ``RECENT_START``, 17
+    November 2026) and ``older`` (1 April 2026 up to ``RECENT_START``). Both stop at
+    the weeks held back for a test (``END``, from ``sealed.py``), so ``recent`` is not
+    the newest days.
   * Within a stratum the order is a fixed random permutation (seeded), so the set
     of markets on disk is a simple random sample *wherever the run is stopped*.
     Never sort the queue by size, date or outcome: that would break this property.

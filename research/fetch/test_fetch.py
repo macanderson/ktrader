@@ -484,6 +484,11 @@ def test_a_sealed_window_gets_no_tape(tmp_path: Path, monkeypatch: pytest.Monkey
     assert asked == ["OPEN"]
 
 
+@pytest.mark.parametrize(("series", "first"), [("KXBTC5M", "2026-12-28"), ("KXBTC", "2026-12-17")])
+def test_a_series_on_a_held_back_index_is_held_back_too(series: str, first: str) -> None:
+    assert not kalshi_trades.is_open(series, dt.date.fromisoformat(first))
+
+
 def test_the_trade_sample_draws_no_sealed_window() -> None:
     closes = pd.to_datetime(["2026-12-06T00:00Z", "2026-12-06T00:15Z"])
     markets = pd.DataFrame({"ticker": ["OPEN", "SEALED"], "close_time": closes, "result": "yes", "volume": 1.0})
