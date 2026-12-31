@@ -4,6 +4,9 @@
  * serves the owner, before anything is read or written. The proxy is not part
  * of this test, so each route is shown to hold on its own.
  */
+import { glob, readFile } from "node:fs/promises"
+import path from "node:path"
+
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
@@ -20,6 +23,11 @@ import {
   OTHER_MADE_UP_KEY,
 } from "../../lib/owner/testing"
 
+import {
+  GET as getAgentSettings,
+  POST as postAgentSettings,
+} from "./agent/settings/route"
+import { POST as postTurn } from "./agent/turn/route"
 import { GET as getBacktest } from "./backtest/route"
 import { POST as postRule } from "./backtest/rules/route"
 import { POST as postResult } from "./backtest/runs/[run]/result/route"
@@ -32,12 +40,22 @@ import { GET as getBotHistory } from "./bot/history/route"
 import { POST as postOwnPrice } from "./bot/own-trades/route"
 import { POST as postDeleteRun } from "./bot/runs/delete/route"
 import { GET as getBot } from "./bot/route"
+import { GET as getBots, POST as postBots } from "./bots/route"
+import { GET as getRunOfBot } from "./bots/run/route"
+import { POST as postCapability } from "./capabilities/[name]/route"
+import { GET as getCapabilities } from "./capabilities/route"
+import { GET as getJobs } from "./jobs/health/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
+import { POST as postMcp } from "./mcp/route"
 import { GET as getHealth } from "./recorder/health/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
+import { POST as postDeleteStrategy } from "./strategies/delete/route"
+import { GET as getResults } from "./strategies/results/route"
+import { GET as getVersionRuns } from "./strategies/runs/route"
 import { GET as getStream } from "./stream/route"
+import { GET as getTrading } from "./trading/route"
 
 const { cookies, headers, getViewer, getDocuments, getDb } = vi.hoisted(() => ({
   cookies:
@@ -103,7 +121,18 @@ const OWN_PRICE = {
 
 const RUN = { runId: "run-1" }
 
-/** Every address that serves the owner, asked the way its page asks it. */
+/** Whoever has the jobs' secret may ask these too. */
+const FOR_MONITORS = /\/(?:recorder|jobs)\/health$/
+
+/** The addresses that do not serve the owner, and what they are for. */
+const NOT_THE_OWNERS: Record<string, string> = {
+  "POST /api/session": "Signing in.",
+  "POST /api/session/sign-out": "Signing out.",
+  "POST /api/session/csp":
+    "What a browser blocked. It holds nothing of the owner's.",
+}
+
+/** Every address that serves the owner, asked the way its page asks it. A new route fails the test below until it is here. */
 const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/bot", () => getBot()],
   ["GET /api/bot/accounts", () => getAccounts()],
@@ -144,6 +173,47 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
         params: Promise.resolve({ dataset: "set", shard: "part" }),
       }),
   ],
+  ["GET /api/bots", () => getBots(get("/api/bots"))],
+  [
+    "POST /api/bots",
+    () => postBots(post("/api/bots", { kind: "nothing" }, SAME_SITE)),
+  ],
+  ["GET /api/bots/run", () => getRunOfBot(get("/api/bots/run"))],
+  [
+    "GET /api/strategies/results",
+    () => getResults(get("/api/strategies/results?bot=paper")),
+  ],
+  [
+    "GET /api/strategies/runs",
+    () => getVersionRuns(get("/api/strategies/runs")),
+  ],
+  [
+    "POST /api/strategies/delete",
+    () =>
+      postDeleteStrategy(
+        post("/api/strategies/delete", { id: "rule-1" }, SAME_SITE)
+      ),
+  ],
+  ["GET /api/trading", () => getTrading(get("/api/trading"))],
+  ["GET /api/agent/settings", () => getAgentSettings()],
+  [
+    "POST /api/agent/settings",
+    () => postAgentSettings(post("/api/agent/settings", {}, SAME_SITE)),
+  ],
+  [
+    "POST /api/agent/turn",
+    () => postTurn(post("/api/agent/turn", {}, SAME_SITE)),
+  ],
+  ["GET /api/capabilities", () => getCapabilities()],
+  [
+    "POST /api/capabilities/[name]",
+    () =>
+      postCapability(post("/api/capabilities/nothing", {}, SAME_SITE), {
+        params: Promise.resolve({ name: "nothing" }),
+      }),
+  ],
+  ["POST /api/mcp", () => postMcp(post("/api/mcp", {}, SAME_SITE))],
+  ["GET /api/jobs/health", () => getJobs()],
   ["GET /api/kalshi/check", () => getKalshiCheck(get("/api/kalshi/check"))],
   ["GET /api/recorder/health", () => getHealth()],
   ["GET /api/start", () => getStart()],
@@ -183,6 +253,22 @@ async function expectTurnedAway(response: Response, reason = "signed_out") {
   expect(getDb).not.toHaveBeenCalled()
 }
 
+it("asks every route there is but the scheduled jobs", async () => {
+  const found: string[] = []
+  for await (const file of glob("**/route.ts", { cwd: import.meta.dirname })) {
+    const folder = path.dirname(file).split(path.sep).join("/")
+    if (folder.startsWith("cron/")) continue
+    const source = await readFile(path.join(import.meta.dirname, file), "utf8")
+    for (const [, method] of source.matchAll(
+      /^export (?:const|async function) ([A-Z]+)\b/gm
+    ))
+      found.push(`${method} /api/${folder}`)
+  }
+  expect(
+    [...ROUTES.map(([name]) => name), ...Object.keys(NOT_THE_OWNERS)].sort()
+  ).toEqual(found.sort())
+})
+
 describe("with the lock on", () => {
   it.each(ROUTES)("%s refuses a request without a session", async (_, ask) => {
     await expectTurnedAway(await ask())
@@ -198,7 +284,7 @@ describe("with the lock on", () => {
     }
   )
 
-  it.each(ROUTES.filter(([name]) => !name.includes("/recorder/health")))(
+  it.each(ROUTES.filter(([name]) => !FOR_MONITORS.test(name)))(
     "%s does not take the jobs' secret for a session",
     async (_, ask) => {
       carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
