@@ -2,9 +2,18 @@ import type { Rule } from "@ktrader/core"
 import type { EngineInputs } from "@ktrader/core/live/engine"
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { ruleWith } from "@ktrader/core/sim/testing"
-import { describe, expect, it } from "vitest"
+import type { TradingHours } from "@ktrader/core/trading-hours"
+import { memoryStore } from "@ktrader/db"
+import { describe, expect, it, vi } from "vitest"
 
-import { inputNews, learnedNews, seriesLearned, seriesOnNight } from "./inputs"
+import {
+  createNewsReader,
+  hoursNews,
+  inputNews,
+  learnedNews,
+  seriesLearned,
+  seriesOnNight,
+} from "./inputs"
 
 type Learned = EngineInputs["learned"][string]
 
@@ -157,5 +166,82 @@ describe("the news about an input", () => {
       "warn The news calendar: No answer.",
       "info The news calendar can be read again.",
     ])
+  })
+})
+
+describe("a coin's last hours", () => {
+  const failed = {
+    id: "bitstamp-history",
+    label: "Bitstamp price history",
+    okTs: null,
+    error: "No answer",
+  }
+  /** One close a minute, `count` of them, the newest `ago` minutes before NOW. */
+  const closes = (count: number, ago = 0) =>
+    Array.from({ length: count }, (_, i) => ({
+      ts: NOW - (ago + count - 1 - i) * 60_000,
+      close: 60_000,
+    }))
+  const newsOf = (
+    count: number,
+    ago = 0,
+    tradingHours: TradingHours = "always"
+  ) =>
+    hoursNews(
+      { closes: closes(count, ago), statuses: [failed] },
+      { tradingHours },
+      NOW
+    )
+
+  it("are too little when the newest of a whole day is old", () => {
+    expect(newsOf(1_440)).toBe(null)
+    expect(newsOf(1_440, 6)).toBe(null)
+    expect(newsOf(1_440, 7)).toContain("Bitstamp price history")
+    expect(newsOf(1_439)).toContain("Bitstamp price history")
+  })
+
+  it("count only the minutes in which the price is made", () => {
+    // Midnight to noon in New York, every day. NOW is 7 AM there.
+    const mornings: TradingHours = {
+      week: Array.from({ length: 7 }, () => [[0, 720] as const]),
+      days: {},
+    }
+    expect(newsOf(2_000, 0, mornings)).toContain("Bitstamp price history")
+    expect(newsOf(3_000, 0, mornings)).toBe(null)
+  })
+})
+
+describe("the news calendar", () => {
+  const write = (store: ReturnType<typeof memoryStore>, body: string) =>
+    store.write("news/latest.json", new TextEncoder().encode(body))
+  const whole = JSON.stringify({ ts: NOW, events: [], items: [], sources: [] })
+
+  it("is no problem while it was never written", async () => {
+    const hand = vi.fn()
+    expect(await createNewsReader(memoryStore(), hand)()).toBe(null)
+    expect(hand).not.toHaveBeenCalled()
+  })
+
+  it("says that no dates are known when it is damaged from the start", async () => {
+    const store = memoryStore()
+    const hand = vi.fn()
+    await write(store, "not a calendar")
+    expect(await createNewsReader(store, hand)()).toBe(
+      "It is missing or cannot be read. No dates of news are known."
+    )
+    expect(hand).not.toHaveBeenCalled()
+  })
+
+  it("keeps the dates of one that is gone after it was read, and says so", async () => {
+    const store = memoryStore()
+    const hand = vi.fn()
+    const read = createNewsReader(store, hand)
+    await write(store, whole)
+    expect(await read()).toBe(null)
+    await store.remove(["news/latest.json"])
+    expect(await read()).toBe(
+      "It is missing or cannot be read. The dates read before still hold."
+    )
+    expect(hand.mock.calls).toEqual([[[]]])
   })
 })
