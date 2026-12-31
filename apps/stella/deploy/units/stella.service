@@ -17,6 +17,9 @@ Environment=CODING_DIR=/srv/stella CODING_RUN_DIR=/run/stella CODING_EFFORTS=/sr
 Environment=CODING_PORT=8090 CODING_LOCAL_PORT=8091 CODING_ENGINE_PORT=8080
 # About 2.5 GB for each on a machine of 16 GB.
 Environment=CODING_AT_ONCE=6
+# How long one turn may run. 55 is Stella's own value for a turn that nobody watches
+# (`DEFAULT_WORK_TURN_TIMEOUT_SECS` in its self-driving loop).
+Environment=CODING_TURN_MINUTES=55
 Environment=CODING_TRUSTED=macanderson
 # AWS_REGION and CODING_PARAMETERS.
 EnvironmentFile=/etc/stella/machine.env

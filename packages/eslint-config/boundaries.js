@@ -8,7 +8,7 @@ import { join } from "node:path"
  * Every shared config includes `boundaries()`. It finds its row by the name in the
  * package.json of the folder that ESLint runs in.
  *
- * Names are without "@ktrader/". A workspace without a row may import nothing of ours.
+ * Names are without "@ktrader/"; a name of another scope is whole. A workspace without a row may import nothing of ours.
  *
  * @type {Readonly<Record<string, readonly string[]>>}
  */
@@ -56,6 +56,9 @@ export const MAY_IMPORT = {
 
   "eslint-config": [],
   "typescript-config": [],
+
+  // The private repository of this name holds ktrader as a submodule and lints with these rules.
+  "@macanderson/ktrader-contracts": ["core", "contracts", "kalshi", "feeds"],
 }
 
 /** An app is a process of its own. No other workspace imports one, not even in a test. */

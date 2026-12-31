@@ -16,6 +16,7 @@ import { createRequire } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import {
+  isCount,
   isMoment,
   isText,
   oneOf,
@@ -90,6 +91,7 @@ const isReport = shape<SelfLearningReport>({
     nightly: recordOf(isMoment),
     nights: recordOf(isMoment),
   }),
+  daysRead: isCount,
 })
 
 /** The report in the last line of what it wrote. */
