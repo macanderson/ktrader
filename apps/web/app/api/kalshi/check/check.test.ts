@@ -6,7 +6,7 @@ import type { ConnectionReport } from "@ktrader/kalshi/check"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 import { describe, expect, it, vi } from "vitest"
 
-import { createCheck } from "./check"
+import { createCheck, whereDeployed } from "./check"
 import type { CheckAnswer } from "./check"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
@@ -180,5 +180,20 @@ describe("checking the Kalshi key", () => {
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+})
+
+describe("which deployment answers", () => {
+  it("is what Vercel says there, and our own server by the commit of its image", () => {
+    expect(
+      whereDeployed({ VERCEL_REGION: "cle1", VERCEL_ENV: "preview" })
+    ).toEqual(where)
+    expect(
+      whereDeployed({ KTRADER_COMMIT: "0123", AWS_REGION: "us-east-2" })
+    ).toEqual({ region: "us-east-2", environment: "production" })
+    expect(whereDeployed({ AWS_REGION: "us-east-2" })).toEqual({
+      region: "local",
+      environment: "local",
+    })
   })
 })

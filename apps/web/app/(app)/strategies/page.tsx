@@ -1,18 +1,17 @@
-import { can } from "@ktrader/db"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LockIcon } from "lucide-react"
 import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { botTools } from "@/app/api/bot/tools"
 import { SampleNote } from "@/app/journal/sample-note"
-import { readStrategiesPage } from "@/app/strategies/load"
+import { NoAnswer } from "@/components/no-answer"
 import {
   StrategiesHeader,
   StrategiesSkeleton,
   StrategiesView,
 } from "@/components/views/strategies"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Strategies" }
 
@@ -30,8 +29,9 @@ export default function StrategiesPage() {
 /** Read when the page is asked for. */
 async function StrategiesBody() {
   await connection()
-  const [paper, real] = [await botTools("paper"), await botTools("real")]
-  if (!can(paper.viewer, "practice_bot"))
+  const read = await pageReading("strategies", null)
+  if (!read.ok) return <NoAnswer />
+  if (!read.value)
     return (
       <EmptyState
         size="page"
@@ -42,8 +42,8 @@ async function StrategiesBody() {
     )
   return (
     <>
-      <SampleNote sample={paper.sample} />
-      <StrategiesView {...await readStrategiesPage({ paper, real })} />
+      <SampleNote sample={read.value.sample} />
+      <StrategiesView {...read.value.page} />
     </>
   )
 }

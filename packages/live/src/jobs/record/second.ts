@@ -25,6 +25,8 @@ export function readSecondCopy(
 ): SecondCopy {
   const token = env[SECOND_TOKEN]?.trim() ?? ""
   if (token === "") return { token: null, why: NO_SECOND_COPY }
+  // The first copy is in S3 then, whatever is still set for the Blob store before it.
+  if (env.DOCUMENTS_BUCKET?.trim()) return { token, why: null }
   const first =
     storeOf(env.BLOB_READ_WRITE_TOKEN) ??
     env.BLOB_STORE_ID?.trim()
