@@ -435,6 +435,31 @@ describe("the learning that the bots trade by", () => {
     expect(look({ learning: { problem: null } })).toEqual([])
   })
 
+  it("is told once a day that the bot's server has too little memory to learn", () => {
+    const { look } = owner()
+    const SHORT = "ktrader: the bot's server has too little memory to learn"
+    /** What every bot of the server says of the process that ended so many hours after the first look. */
+    const short = (hours) => {
+      const learnerOutOfMemoryTs = NOW + hours * HOUR
+      const one = {
+        status: status({ learnerOutOfMemoryTs }),
+        before: null,
+        startedTs: 0,
+      }
+      return look({ bots: { real: one, paper: one } })
+    }
+    const [message, ...rest] = short(0)
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe(SHORT)
+    expect(message?.text).toContain(
+      "its memory ran out on Dec 28, 2026, 10:00 AM in New York"
+    )
+    expect(short(0)).toEqual([])
+    expect(short(0.25)).toEqual([])
+    expect(short(24)).toEqual([])
+    expect(subjects(short(24.25))).toEqual([SHORT])
+  })
+
   const TOLD = "ktrader: the bot's server learns in place of the web app"
   const BACK = "ktrader: the web app learns again"
   /** What the bot's server learned last, each with the hours since the web app has. A name of letters alone is a coin's. */

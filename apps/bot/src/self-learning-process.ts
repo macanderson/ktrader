@@ -38,6 +38,7 @@ const PASSED_ON = ["BLOB_READ_WRITE_TOKEN", "NODE_ENV", "PATH", "TMPDIR"]
  * fit into 96 and not into 80. With all else the process takes about 230 MB of what the
  * container may use (`apps/bot/deploy/aws/ktrader-bot@.service`), and up to 100 MB more while
  * it holds saved days of those contracts (`jobs/saved-bars.ts`), most of it outside this heap.
+ * `apps/bot/deploy/aws/memory.test.mjs` checks that the container has room for it.
  */
 const HEAP_MB = 192
 /** Of what it writes, the end is kept: the report, or how it crashed. */
@@ -61,6 +62,8 @@ export interface SelfLearningEnd {
   report: SelfLearningReport | null
   /** For the server's log: the report with what the turn has used, or how it ended without one. */
   detail: string
+  /** Whether it ended because memory ran out: that of the container, or its own heap. */
+  isOutOfMemory?: boolean
 }
 
 export interface SelfLearningProcess {
@@ -113,6 +116,7 @@ export const selfLearningStarter =
     for (const one of [child, child.stdin, child.stdout, child.stderr])
       one?.on("error", () => undefined)
     const words = { said: "", complained: "" }
+    let isKilledHere = false
     child.stdout?.setEncoding("utf8").on("data", (part: string) => {
       words.said = (words.said + part).slice(-LAST_WORDS)
     })
@@ -132,6 +136,10 @@ export const selfLearningStarter =
           detail: report
             ? words.said.trim()
             : `It ended with ${signal ?? `exit code ${code}`}. ${words.complained.trim()}`,
+          // The kernel says nothing. But nobody else kills a process in the container.
+          isOutOfMemory:
+            (signal === "SIGKILL" && !isKilledHere) ||
+            words.complained.includes("heap out of memory"),
         }
       } catch (error) {
         return { report: null, detail: `It did not run: ${String(error)}` }
@@ -140,6 +148,9 @@ export const selfLearningStarter =
     return {
       ended: hasEnded(),
       end: () => void child.kill("SIGTERM"),
-      kill: () => void child.kill("SIGKILL"),
+      kill: () => {
+        isKilledHere = true
+        child.kill("SIGKILL")
+      },
     }
   }

@@ -516,6 +516,8 @@ export interface TraderOptions {
   cashPeers?: (account: number) => CashPeers
   /** Whether the commands changed since the revision that was read. While they did not, they are read once in `quietControlMs`. Left out, they are read every time. */
   hasNewCommands?: (revision: number) => boolean
+  /** When the process that learns in place of the web app ran out of memory, for the status alone: `Crew.learnerOutOfMemoryTs`. */
+  learnerOutOfMemoryTs?: () => number | null
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
   clockGapMs?: () => number
   /** How Kalshi answers the pings of this process, for the status alone. */
@@ -5329,6 +5331,7 @@ export class Trader {
   private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const clockGapMs = this.options.clockGapMs?.() ?? 0
+    const learnerOutOfMemoryTs = this.options.learnerOutOfMemoryTs?.() ?? null
     const allotment = this.options.allotment?.() ?? null
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)
@@ -5426,6 +5429,7 @@ export class Trader {
       ...(saved.counts && { counts: turnReport(saved.counts, now) }),
       ...(saved.speed && { speed: speedReport(saved.speed, now) }),
       ...(Math.abs(clockGapMs) >= CLOCK_GAP_MS && { clockGapMs }),
+      ...(learnerOutOfMemoryTs !== null && { learnerOutOfMemoryTs }),
       ...(this.options.pings && { pings: this.options.pings() }),
     }
   }

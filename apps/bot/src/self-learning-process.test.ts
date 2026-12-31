@@ -185,6 +185,30 @@ describe("the process that learns in place of the web app", () => {
     expect(detail).toContain(why)
   })
 
+  it("says when it was memory that ran out, and not when the bot has killed it", async () => {
+    const heap = await start(orderFor("fills")).ended
+    expect(heap.isOutOfMemory).toBe(true)
+    const crash = await start(orderFor("crashes")).ended
+    expect(crash.isOutOfMemory).toBe(false)
+
+    // The kernel ends the process like this when the container has no memory left.
+    expect(await start(orderFor("dies")).ended).toEqual({
+      report: null,
+      detail: "It ended with SIGKILL. ",
+      isOutOfMemory: true,
+    })
+
+    const again = events()
+    const hanging = start(orderFor("hangs"))
+    const { hears } = await again
+    await hears("ready")
+    hanging.kill()
+    expect(await hanging.ended).toMatchObject({
+      report: null,
+      isOutOfMemory: false,
+    })
+  })
+
   it("may not even start", async () => {
     const { report, detail } = await start(orderFor(""), fileOf("nowhere"))
       .ended

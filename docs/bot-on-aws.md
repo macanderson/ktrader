@@ -122,12 +122,32 @@ sudo ktrader-bot status
 - It says `Took the lease.` and `Prices arrive live from Kalshi.` When
   Kalshi does not accept the key, a line says so instead.
 - What the installation said is in `/var/log/cloud-init-output.log`.
-- Memory: `sudo docker stats --no-stream`. The container may use 768 MB. While the
-  server learns in place of the web app, up to 330 MB of that go to the process that
-  does it.
+- Memory: `sudo docker stats --no-stream`. See "How much memory it has".
 
 Then start the bot on the Bot page. In a quiet hour, look at the signal log: only
 a few signals should be refused because the price is too old.
+
+## How much memory it has
+
+The container may use 1 GB (`--memory` in `ktrader-bot@.service`). That is enough for twelve
+bots with real money:
+
+| What                                                            | About  |
+| --------------------------------------------------------------- | ------ |
+| The first thread, with all paper bots                           | 100 MB |
+| Each bot with real money, in a thread of its own                | 40 MB  |
+| The process that learns in place of the web app, while it works | 330 MB |
+
+These were measured with stand-ins for Kalshi and the store, so look at `docker stats` when
+bots are added. A `t4g.small` has about 1.85 GB for programs. Its system and the sign of life
+take up to 560 MB of that, so more bots need a larger server first, and then a higher limit
+in the same file. `apps/bot/deploy/aws/memory.test.mjs` holds the sum. A new limit comes with the next
+`ktrader-bot install` or `update`: a container that runs keeps the one that it was started with.
+
+During an update two bots run at once for a minute or two. When memory runs out, the
+process that learns is the first to go, and no bot. The status of every bot then has
+`learnerOutOfMemoryTs`, the live log of the paper bots says "Its process ran out of
+memory", and the server sends a message, once a day at most.
 
 ## On the recorder's server
 
@@ -137,7 +157,7 @@ The keys are the same parameters under `/ktrader/bot/`.
 
 Once, before the bot is installed:
 
-- Add a swap file of 2 GB. During an update two bots run at once, up to 768 MB
+- Add a swap file of 2 GB. During an update two bots run at once, up to 1 GB
   each.
 - Set the server's metadata hop limit to 1, so that the bot's container cannot
   get the server's role: EC2, Instances, Actions, Instance settings, Modify

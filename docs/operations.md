@@ -177,6 +177,16 @@ on with the weights that it has.
    `/api/cron/nights` by hand, see "Settings" in `docs/jobs.md`. Each run goes on where the
    last one stopped.
 
+**"The bot's server has too little memory to learn"**
+
+A job of the web app has learned nothing for hours, and the process that does it on the bot's
+server ran out of memory. The bots trade on with the weights that they have.
+
+1. Take the steps for "A scheduled job of the web app needs a look". Once the job learns
+   again, nothing else is needed.
+2. "How much memory it has" in `docs/bot-on-aws.md` says for how many bots it is enough, and
+   what more of them need.
+
 **"The recorder needs a look", or `/api/recorder/health` names a problem**
 
 1. On the server, run `sudo ktrader-recorder health`, then

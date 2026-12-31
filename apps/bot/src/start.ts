@@ -505,6 +505,9 @@ export async function runBot(
         clock,
         log,
         start: startSelfLearning,
+        onMemory: (outOfMemoryTs) => {
+          crew.sayLearner(outOfMemoryTs)
+        },
       })
     const refresh = async (): Promise<void> => {
       const now = clock.now()
@@ -678,6 +681,7 @@ export async function runBot(
           bot.side === "paper" && {
             hasNewCommands: (revision) => crew.hasNewCommands(bot.id, revision),
           }),
+        learnerOutOfMemoryTs: () => crew.learnerOutOfMemoryTs,
         clockGapMs: () => clock.gapMs(),
         pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),
         log: calmly(logTo([page], prefix), () => clock.now()),

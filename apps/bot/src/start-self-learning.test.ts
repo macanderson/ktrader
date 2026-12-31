@@ -3,6 +3,7 @@ import type { BookLevel, BotControl, MarketSpec, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
+import { readBotStatus } from "@ktrader/db"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
 import { describe, expect, it } from "vitest"
 
@@ -16,7 +17,8 @@ import {
 } from "./self-learning"
 import type { SelfLearningEnd } from "./self-learning-process"
 import { EXIT } from "./start"
-import { market, OPEN, ruleWith } from "./testing/bench"
+import type { BotClients } from "./start"
+import { market, OPEN, OWNER, ruleWith } from "./testing/bench"
 import { BITCOIN, ETHER, processWith, START } from "./testing/bot-process"
 import type { Started } from "./testing/bot-process"
 import { leaveLearning } from "./testing/learning"
@@ -252,6 +254,41 @@ describe("a bot that learns in place of the web app", () => {
     expect(told().slice(2)).toEqual([
       "The web app's scheduled jobs learn again what the bots trade by. The bot's server has stopped doing it.",
     ])
+  })
+
+  it("says in its status when memory ran out for the process, until one ends well", async () => {
+    let hasMemory = false
+    const startSelfLearning: BotClients["startSelfLearning"] = () => ({
+      ended: Promise.resolve(
+        hasMemory
+          ? {
+              report: {
+                state: "up_to_date",
+                problem: null,
+                moved: { usual: {}, nightly: {}, nights: {} },
+              },
+              detail: "",
+            }
+          : {
+              report: null,
+              detail: "It ended with SIGKILL. ",
+              isOutOfMemory: true,
+            }
+      ),
+      end: () => undefined,
+      kill: () => undefined,
+    })
+    const bot = processWith({}, { startSelfLearning })
+    const status = () => readBotStatus(bot.store, OWNER)
+    await leaveLearning(bot.store, START - 2 * DAY)
+    await bot.arm({ armedUntil: START + DAY })
+    await wait(bot, FIRST_WAIT_MS + 5 * MINUTE)
+    const { learnerOutOfMemoryTs = 0 } = (await status()) ?? {}
+    expect(learnerOutOfMemoryTs).toBeGreaterThan(START)
+    expect(learnerOutOfMemoryTs).toBeLessThanOrEqual(bot.now())
+    hasMemory = true
+    await wait(bot, 20 * MINUTE)
+    expect(await status()).not.toHaveProperty("learnerOutOfMemoryTs")
   })
 
   it("goes by Kalshi's time only", async () => {

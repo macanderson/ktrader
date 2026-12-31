@@ -118,6 +118,8 @@ export interface SelfLearningOptions {
   clock: Pick<Clock, "now" | "after">
   log: Log
   start: (order: SelfLearningOrder) => SelfLearningProcess
+  /** Hears when memory ran out in the last turn, and null when that is over. */
+  onMemory?: (outOfMemoryTs: number | null) => void
 }
 
 export interface SelfLearning {
@@ -166,6 +168,7 @@ export function createSelfLearning({
   clock,
   log,
   start,
+  onMemory = () => undefined,
 }: SelfLearningOptions): SelfLearning {
   let things = new Map<string, Thing>()
   /** When the reading of the last look began. */
@@ -177,6 +180,13 @@ export function createSelfLearning({
   /** What was learned in place of the web app and not by the web app since, by `keyOf`. */
   const standsIn = new Set<string>()
   const told = { done: -Infinity, problem: -Infinity, busy: -Infinity }
+  /** When memory ran out in the last turn. Null once a turn has ended well or nothing is late any more. */
+  let outOfMemoryTs: number | null = null
+  const setMemory = (ts: number | null): void => {
+    if (outOfMemoryTs === ts) return
+    outOfMemoryTs = ts
+    onMemory(ts)
+  }
   const onceAnHour = (what: keyof typeof told, tell: () => void): void => {
     if (clock.now() - told[what] < HOUR) return
     told[what] = clock.now()
@@ -210,17 +220,21 @@ export function createSelfLearning({
   const hearEnd = (
     keys: readonly string[],
     wasTooLong: boolean,
-    { report, detail }: SelfLearningEnd
+    { report, detail, isOutOfMemory = false }: SelfLearningEnd
   ): void => {
     running = null
     endedTs = clock.now()
     if (hasStopped) return
+    if (report) setMemory(null)
+    else if (isOutOfMemory) setMemory(endedTs)
     const done = report && doneWords(report.moved)
     const problem =
       report === null
         ? wasTooLong
           ? "Its process did not end in time."
-          : "Its process crashed."
+          : isOutOfMemory
+            ? "Its process ran out of memory."
+            : "Its process crashed."
         : report.state === "behind" && !done
           ? (report.problem ?? "Its time was over before anything was learned.")
           : report.problem
@@ -330,7 +344,8 @@ export function createSelfLearning({
       const isLate = [...things.values()].some(
         ({ quietTs }) => now - quietTs > LATE_MS
       )
-      if (isLate && running === null && now >= nextTs) begin()
+      if (!isLate) setMemory(null)
+      else if (running === null && now >= nextTs) begin()
     },
     stop() {
       hasStopped = true

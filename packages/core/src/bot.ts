@@ -996,6 +996,8 @@ export interface BotStatusDetails {
   speed?: SpeedReport
   /** How far Kalshi's clock is ahead of the one of the bot's computer, below zero when it is behind. Only while the two differ by half a second or more. The bot goes by Kalshi's. */
   clockGapMs?: number
+  /** When the process that learns on the bot's server in place of the web app last ended because memory ran out. Only until a later one ends well or the web app learns again. */
+  learnerOutOfMemoryTs?: number
   /** How Kalshi answers the bot's pings. In a quiet market only the answers keep a steady price fresh. */
   pings?: PingReport
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */

@@ -72,6 +72,8 @@ const ROLES: Record<string, (order: SelfLearningOrder) => unknown> = {
   crashes: () => {
     throw new Error("The stand-in crashed.")
   },
+  /** As the kernel ends it when the container has no memory left. */
+  dies: () => process.kill(process.pid, "SIGKILL"),
   fills: () => {
     const kept: number[][] = []
     for (;;) kept.push(Array.from({ length: 100_000 }, Math.random))

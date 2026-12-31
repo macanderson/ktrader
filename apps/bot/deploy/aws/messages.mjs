@@ -58,6 +58,7 @@
  * @property {string[]} heard Which news of the watch the owner was told of, by id: the newest `HEARD`.
  * @property {boolean} isLearningOld Whether the owner was told that the learning is old or gone.
  * @property {Pick<StandIn, "key" | "job">[]} standsIn What the owner was told that the bot's server learns in place of the web app. Empty once the web app learns all of it again.
+ * @property {number} noMemoryTs The end of the learning for want of memory that the owner was told of last.
  * @property {Record<string, SideMemory>} bots By the ids of the bots (`@ktrader/core/bots/list`).
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
@@ -132,6 +133,7 @@ const NOTHING = {
   heard: [],
   isLearningOld: false,
   standsIn: [],
+  noMemoryTs: 0,
   bots: {},
   server: null,
   restartedTs: 0,
@@ -711,6 +713,21 @@ export function newsFor(
     const news = newsOfLearning(learning, memory, now)
     Object.assign(next, news.memory)
     messages.push(...news.messages)
+  }
+
+  // Every bot on this server says the same of the one process that learns for all of them.
+  const noMemoryTs = Math.max(
+    0,
+    ...Object.values(bots).map(({ status }) => status.learnerOutOfMemoryTs ?? 0)
+  )
+  // It tries again every quarter of an hour.
+  if (noMemoryTs - memory.noMemoryTs > DAY) {
+    next.noMemoryTs = noMemoryTs
+    messages.push({
+      id: `learning-memory-${noMemoryTs}`,
+      subject: "ktrader: the bot's server has too little memory to learn",
+      text: `The web app's scheduled jobs have learned nothing for hours. The bot's server tried to do it for them, and its memory ran out on ${moment(noMemoryTs)}. The bots trade on with what was learned last.\n\nWhat helps at once is to get the web app's scheduled jobs to work again. "What to do when an alarm goes off" in docs/operations.md has the steps. While it goes on, the next message comes after a day.`,
+    })
   }
 
   if (release) {
