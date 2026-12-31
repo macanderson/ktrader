@@ -98,6 +98,7 @@ import {
 } from "./self-learning"
 import type { SelfLearningProcess } from "./self-learning-process"
 import { openShared, wordOf } from "./shared-capital"
+import { TurnLog } from "./turn-log"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
 import { venueOpener } from "./venues"
@@ -258,6 +259,8 @@ export async function runBot(
   )
   /** The same lines for the Bot page, one log for each bot. Empty until the process knows whose bots these are. */
   const activities: ActivityLog[] = []
+  /** What became of every turn of the bots that are at work, by their ids. */
+  const turnLogs = new Map<string, TurnLog>()
 
   /** Writes a line to the output and to the pages of these bots. */
   const logTo =
@@ -288,7 +291,9 @@ export async function runBot(
   /** The last lines say why the process ended, so they are waited for, but not for long. */
   const saveLastLines = (): Promise<unknown> =>
     Promise.race([
-      Promise.all(activities.map((page) => page.close())),
+      Promise.all(
+        [...activities, ...turnLogs.values()].map((kept) => kept.close())
+      ),
       new Promise<void>((done) => clock.after(LAST_LINES_MS, done)),
     ])
 
@@ -667,6 +672,8 @@ export async function runBot(
       const owner = ownerOfBot(viewer, bot)
       const prefix = prefixOf(bot)
       let allotment: Allotment | null = null
+      const turns = new TurnLog({ store, viewer: owner })
+      turnLogs.set(bot.id, turns)
       return new Trader({
         store,
         ...(journal !== null && { timing: { storeWaitMs: STORE_WAIT_MS } }),
@@ -709,6 +716,9 @@ export async function runBot(
         pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
+        turns: (turn) => {
+          turns.add(turn)
+        },
       })
     }
 
@@ -733,6 +743,7 @@ export async function runBot(
       followed.forget(now)
       // Not waited for: the page's log must never hold up a trade.
       void page.flush(now)
+      void turnLogs.get(bot.id)?.flush(now)
       const took = clock.now() - now
       if (took > SLOW_LOOK_MS)
         logTo([page], prefixOf(bot))(
@@ -753,6 +764,8 @@ export async function runBot(
       pages.delete(id)
       activities.splice(activities.indexOf(page), 1)
       void page.close()
+      void turnLogs.get(id)?.close()
+      turnLogs.delete(id)
     }
     /** Puts a bot to work. It hears everything from now on, and looks for the first time once `ready` resolves. */
     const begin = (bot: ListedBot, ready: Promise<unknown>): void => {
