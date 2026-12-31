@@ -1288,12 +1288,18 @@ async function carryOut(
     case "kalshi_account": {
       const { subaccount } = command
       await controlNow(store, viewer)
-      const status = await readBotStatus(store, viewer)
+      const own = await readBotStatus(store, viewer)
+      const status = own ?? (await spokesmanOf(tools))
       if (!knowsAccounts(status)) {
         const no = withoutAccounts({ status, statusUnreachable: false })
         throw new Refused(no.reason, no.error)
       }
-      const problem = accountProblem(status.accounts, subaccount)
+      const { accounts } = status
+      const problem = accountProblem(
+        // What the old bot holds does not bind one that was just made.
+        own === null ? { ...accounts, isBound: false } : accounts,
+        subaccount
+      )
       if (problem !== null) throw new Refused("bad_account", problem)
       await setKalshiAccount(store, viewer, now, subaccount)
       break

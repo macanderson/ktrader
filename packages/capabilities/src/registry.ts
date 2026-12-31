@@ -714,7 +714,7 @@ export const CAPABILITIES = {
   bot_create: capability({
     title: "Make a bot",
     description:
-      "Makes one more bot. On paper it gets a paper account of its own, and there can be as many as you like. With real money it trades one contract type that no other bot trades with real money, and uses its share of the capital: the others keep their proportions in what is left, so that all of the capital is always in use.",
+      "Makes one more bot. On paper it gets a paper account of its own, and there can be as many as you like. With real money it trades one contract type that no other bot trades with real money, in the account at Kalshi that the bot real trades in, unless subaccount names another one. It uses its share of the capital there: the capital is shared among the bots in the same account at Kalshi, and the others keep their proportions in what is left, so that all of the capital is always in use.",
     needs: "practice_bot",
     effect: "power",
     input: z
@@ -738,6 +738,15 @@ export const CAPABILITIES = {
           .describe(
             "With real money: its share of the capital. Null on paper."
           ),
+        subaccount: z
+          .int()
+          .min(0)
+          .max(63)
+          .nullable()
+          .default(null)
+          .describe(
+            "With real money: the number of the account at Kalshi that it trades in, 0 for the main one. bot_status of the bot real lists them under kalshiAccounts. Null for the account of the bot real, and on paper."
+          ),
         strategies,
         starts: z
           .boolean()
@@ -745,10 +754,11 @@ export const CAPABILITIES = {
           .describe("Whether it begins to trade at once."),
       })
       .refine(
-        ({ money, series, sharePercent }) =>
+        ({ money, series, sharePercent, subaccount }) =>
           (money === "real") === (series !== null) &&
-          (money === "real") === (sharePercent !== null),
-        "A bot with real money needs series and sharePercent, and one on paper takes neither."
+          (money === "real") === (sharePercent !== null) &&
+          (money === "real" || subaccount === null),
+        "A bot with real money needs series and sharePercent, and one on paper takes neither of them and no subaccount."
       ),
   }),
   bot_rename: capability({
@@ -761,7 +771,7 @@ export const CAPABILITIES = {
   bot_shares_set: capability({
     title: "Share out the capital",
     description:
-      "Sets how much of the capital each bot with real money uses. All shares make up 100 percent. A bot that is left out keeps its proportion in what is left. A bot that is off leaves its share to those that are on.",
+      "Sets how much of the capital each bot with real money uses. All shares make up 100 percent. A bot that is left out keeps its proportion in what is left. The capital is shared among the bots in the same account at Kalshi, in the proportions of their shares: one that is off, or in another account, leaves its share to those that are on there.",
     needs: "practice_bot",
     effect: "setting",
     input: z.strictObject({
