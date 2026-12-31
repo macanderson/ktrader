@@ -128,7 +128,7 @@ const Row = ({
 }) => (
   <div
     className={cn(
-      "flex items-center gap-x-2.5 whitespace-nowrap sm:gap-x-4 xl:gap-x-5",
+      "flex items-center gap-x-2.5 whitespace-nowrap max-sm:flex-wrap sm:gap-x-4 xl:gap-x-5",
       className
     )}
   >
@@ -140,6 +140,9 @@ const TOTALS: readonly { side: BotSide; label: string; name: string }[] = [
   { side: "real", label: "Real", name: "Real-money account" },
   { side: "paper", label: "Paper", name: "Paper account" },
 ]
+
+/** As wide as "$1,234.56", or as "$1,234" without the cents, so that nothing moves when a total arrives. */
+const AMOUNT = "min-w-9 sm:min-w-16"
 
 function Total({
   side,
@@ -166,15 +169,14 @@ function Total({
       </span>
       <span className="sr-only">{name}</span>
       {total === null ? (
-        <>
-          <span aria-hidden="true" className="text-muted-foreground">
-            –
-          </span>
+        <span className={cn(AMOUNT, "text-muted-foreground")}>
+          <span aria-hidden="true">–</span>
           <span className="sr-only">not known yet</span>
-        </>
+        </span>
       ) : (
         <span
           className={cn(
+            AMOUNT,
             "font-semibold tabular-nums",
             heardTs !== null && "font-normal text-muted-foreground"
           )}
@@ -235,15 +237,22 @@ const WAIT_WORDS: Record<WaitNow, string> = {
   price: "the price is out of range",
 }
 
+/** On a phone it has a line of its own, below the chip and the accounts. */
+const RULE_LINE =
+  "flex items-center max-sm:order-last max-sm:min-h-8 max-sm:basis-full"
+
 /** Nothing while no contract is open. The chip says that already. */
 function RuleInBar({ signal }: { signal: Accounts["signal"] | null }) {
   const desk = useHeldDesk(CALL_EVERY_MS)
-  if (!desk?.current) return null
+  // The line is there from the start, so that the page below does not move.
+  if (desk === null) return <div className={RULE_LINE} />
   const { current } = desk
+  if (!current) return null
   const buy = ruleNow(signal?.rule ?? defaultPlan().rule, desk, current)
+  if (buy === null) return null
   return (
-    <>
-      {buy?.kind === "buy" && (
+    <div className={RULE_LINE}>
+      {buy.kind === "buy" && (
         <a
           href={contractUrl(current.spec)}
           target="_blank"
@@ -265,12 +274,11 @@ function RuleInBar({ signal }: { signal: Accounts["signal"] | null }) {
           </span>
         </a>
       )}
-      {buy?.kind === "wait" && (
+      {buy.kind === "wait" && (
         <p className="whitespace-nowrap text-muted-foreground">
-          No buy
-          <span className="max-sm:sr-only">: {WAIT_WORDS[buy.why]}</span>
+          No buy: {WAIT_WORDS[buy.why]}
         </p>
       )}
-    </>
+    </div>
   )
 }

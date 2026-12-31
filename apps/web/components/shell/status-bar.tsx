@@ -34,6 +34,25 @@ import { isPractice, worstFeed } from "@/lib/feeds"
 import { useDesk, useLiveState, useProblem } from "@/lib/live"
 import { PROBLEM_WORDS } from "@/lib/live/problem-words"
 
+const SECOND_LINE = "order-last min-h-11 basis-full border-t border-border/60"
+/** What is in the bar fits on one line from this width on. */
+const ONE_LINE_FROM_XL = {
+  row: "xl:flex-nowrap",
+  start: "xl:flex-none xl:basis-auto",
+  end: "xl:ml-auto",
+  line: cn(SECOND_LINE, "xl:order-none xl:min-h-0 xl:basis-auto xl:border-t-0"),
+}
+/** With the price, the clock and the rule in it, it takes a wider screen. */
+const ONE_LINE_FROM_2XL: typeof ONE_LINE_FROM_XL = {
+  row: "2xl:flex-nowrap",
+  start: "2xl:flex-none 2xl:basis-auto",
+  end: "2xl:ml-auto",
+  line: cn(
+    SECOND_LINE,
+    "2xl:order-none 2xl:min-h-0 2xl:basis-auto 2xl:border-t-0"
+  ),
+}
+
 /**
  * What to know on every page: is the data alive, what both accounts are worth, and Bitcoin's
  * 15-minute contract with its prediction, which opens the list of all open markets
@@ -41,7 +60,7 @@ import { PROBLEM_WORDS } from "@/lib/live/problem-words"
  * that of Bitcoin's 15-minute contract the clock and what the bot's rule would do: `barOf` says
  * which. Each part reads only what it shows, so a new price does not draw the clock again.
  *
- * On a phone, a tablet and a small laptop the chip and the accounts have a line of their own.
+ * On a narrow screen the chip and the accounts have a line of their own.
  */
 export function StatusBar({
   path,
@@ -56,12 +75,23 @@ export function StatusBar({
 }) {
   const pathname = usePathname()
   const { hasPrice, hasCall } = barOf(path ?? pathname)
-  const line =
-    "max-xl:order-last max-xl:min-h-11 max-xl:basis-full max-xl:border-t max-xl:border-border/60"
+  const { row, start, end, line } = hasCall
+    ? ONE_LINE_FROM_2XL
+    : ONE_LINE_FROM_XL
   return (
     <header className="sticky top-0 z-30 border-b bg-background pt-[env(safe-area-inset-top)]">
-      <div className="flex flex-wrap items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:px-6 xl:flex-nowrap">
-        <div className="flex h-12 min-w-0 flex-1 basis-0 items-center gap-x-2.5 sm:gap-x-6 xl:flex-none xl:basis-auto">
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:px-6",
+          row
+        )}
+      >
+        <div
+          className={cn(
+            "flex h-12 min-w-0 flex-1 basis-0 items-center gap-x-2.5 sm:gap-x-6",
+            start
+          )}
+        >
           <Link
             href="/"
             aria-label="ktrader, back to Home"
@@ -81,7 +111,12 @@ export function StatusBar({
         ) : (
           <CallAndTotals hasCall={hasCall} className={line} />
         )}
-        <div className="flex h-12 shrink-0 items-center gap-x-2.5 sm:gap-x-6 xl:ml-auto">
+        <div
+          className={cn(
+            "flex h-12 shrink-0 items-center gap-x-2.5 sm:gap-x-6",
+            end
+          )}
+        >
           {hasCall && <TimeLeftInWindow />}
           <TimeOfDay />
           <AgentPanel />
