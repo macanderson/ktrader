@@ -724,6 +724,12 @@ on a page. Bitcoin's price is there on the pages with its live odds alone, and t
 on the page of its 15-minute contract and on Flow. The accounts are on every page but the
 dashboard and the Bot page, which show them larger themselves.
 
+- **The coins:** a line on every page with each coin that has a tested 15-minute contract: its
+  price, the side that ktrader thinks is more likely with the chance, and what that side costs on
+  Kalshi (`components/shell/coin-strip.tsx`). Bitcoin comes from the browser's own feed. The rest
+  comes from `GET /api/coins`: Kraken's price, Kalshi's open contract, and the newest odds that a
+  bot had for it. Without such odds it shows the quote alone and no prediction. Where Bitcoin's
+  price is in the bar already, the line leaves it out.
 - **The call:** the side that is more likely and its chance.
   Kalshi's price stands in while ktrader has no odds of its own, and the bar says so.
 - **Buy or not:** what the bot's rule makes of the contract right now, with the
