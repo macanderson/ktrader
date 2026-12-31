@@ -483,6 +483,21 @@ describe("LadderTable", () => {
     expect(words(table(ranges, 51_000))).not.toContain("in the range below")
   })
 
+  it("puts a price on the edge of two ranges into the one that pays for it", () => {
+    const ranges = [row(50_200, 50_299.99), row(50_100, 50_199.99)]
+    // The cap of the lower range still pays, and so does the floor of the upper one.
+    expect(order(ranges, 50_199.99)).toEqual([
+      "$50,200–50,300",
+      "Bitcoin $50,199.99",
+      "$50,100–50,200",
+    ])
+    expect(order(ranges, 50_200)[0]).toBe("Bitcoin $50,200.00")
+    // Half a cent between the two counts for the range that it rounds to.
+    expect(order(ranges, 50_199.996)[0]).toBe("Bitcoin $50,200.00")
+    for (const price of [50_199.99, 50_199.994, 50_199.996, 50_200])
+      expect(words(table(ranges, price))).toContain("is in the range below")
+  })
+
   describe("with only some of the rows", () => {
     // $52,500 down to $50,100, like the 25 levels the live feed follows.
     const many = Array.from({ length: 25 }, (_, i) => row(52_500 - i * 100))
@@ -671,6 +686,14 @@ describe("PickTable", () => {
   it("invents nothing for a contract without odds", () => {
     const text = words(table([row(null)]))
     expect(text).not.toMatch(/\d%|\d¢/)
+  })
+
+  it("says where to sell a contract that is not worth buying", () => {
+    const plan = { ...likelyNo, buyUpTo: null, sellFrom: 500 }
+    expect(words(table([row(plan)]))).toContain("22¢ – not available 5¢")
+    expect(words(table([row({ ...plan, sellFrom: null })]))).not.toContain(
+      "Hold"
+    )
   })
 
   it("tells to hold when no price beats the result", () => {

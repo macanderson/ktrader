@@ -15,7 +15,7 @@ import type { TradingHours } from "@ktrader/core/trading-hours"
 import { BITCOIN, upDownOf } from "./coins"
 import type { Coin } from "./coins"
 import type { KalshiRest } from "./rest"
-import { formatEvent } from "./tickers"
+import { formatEvent, isListed } from "./tickers"
 import { asRow, optional, readNumber, readRows, type Row } from "./wire"
 
 const SECOND = 1_000
@@ -155,32 +155,44 @@ function mornings(charts: readonly EventChart[]): Stretch[] {
  * When the events close whose charts together cover the `hours` before `now`. The first
  * one is still open.
  *
- * No event closes while the price is not made, and asking for one would look like a
- * chart that did not load. So a closed night has no chart, and an evening has that of
- * its last event. A morning has that of the event which shows its open, however little
- * of the day that is: a later one can begin after the open, and `mornings` reads the two
- * together.
+ * No event closes while the price is not made or in the weekly maintenance, and asking
+ * for one would look like a chart that did not load. So a closed night has no chart, and an
+ * evening has that of its last event. A morning has that of the event which shows its open,
+ * however little of the day that is: a later one can begin after the open, and `mornings`
+ * reads the two together. The hours of the maintenance have that of the first event after
+ * it, as far as that one reaches back.
+ *
+ * @param isThere Whether the timetable of the series has an event that closes then.
  */
 export function chartsFor(
   now: number,
   hours: number,
   { span, step }: ChartPlan = HOURLY,
-  tradingHours: TradingHours = "always"
+  tradingHours: TradingHours = "always",
+  isThere: (closeTs: number) => boolean = () => true
 ): number[] {
+  const closes = (ts: number): boolean =>
+    isTradingMinute(tradingHours, ts) && isThere(ts)
   /** The last event that closes after `from` and by `to`. */
   const lastIn = (from: number, to: number): number[] => {
-    let closeTs = to
-    while (closeTs > from && !isTradingMinute(tradingHours, closeTs))
-      closeTs -= step
-    return closeTs > from ? [closeTs] : []
+    for (let ts = to; ts > from; ts -= step) if (closes(ts)) return [ts]
+    return []
+  }
+  /** The event whose chart shows the time after `from` and up to `to`. */
+  const chartOf = (from: number, to: number): number[] => {
+    const own = lastIn(from, to)
+    if (own.length > 0 || !isTradingMinute(tradingHours, to)) return own
+    for (let ts = to + step; ts < to + span && ts <= now; ts += step)
+      if (closes(ts)) return [ts]
+    return []
   }
   // Always the same hours of the day, so that a chart read once can be used for as long as it is needed.
   let end = Math.floor(now / span) * span
   const last = Math.floor(now / step) * step
-  const closes = lastIn(end, isTrading(tradingHours, now) ? last + step : last)
+  const found = lastIn(end, isTrading(tradingHours, now) ? last + step : last)
   for (; end > now - hours * HOUR; end -= span)
-    closes.push(...lastIn(end - span, end))
-  return closes
+    found.push(...chartOf(end - span, end))
+  return [...new Set(found)]
 }
 
 export interface IndexHistory {
@@ -203,7 +215,9 @@ export function createIndexHistory(
 
   return async (now, hours) => {
     const charts = await Promise.all(
-      chartsFor(now, hours, plan, coin.tradingHours).map(async (closeTs) => {
+      chartsFor(now, hours, plan, coin.tradingHours, (closeTs) =>
+        isListed(coin.chart, closeTs)
+      ).map(async (closeTs) => {
         const event = formatEvent(coin.chart, closeTs)
         const known =
           finished.get(closeTs) ?? readChart(rest, event, coin.indexDecimals)

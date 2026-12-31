@@ -23,6 +23,7 @@ import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore } from "@ktrader/db"
 
 import { legOfOrder } from "../legs"
+import { LOOK_EVERY_MS } from "../look-loop"
 import { createPaperGateway } from "../paper-gateway"
 import { Trader } from "../trader"
 import type { TraderOptions } from "../trader"
@@ -33,8 +34,6 @@ import { MINUTE, SECOND } from "./replay-markets"
 import { engineWithOdds } from "./replay-odds"
 import type { NightsOf } from "./replay-odds"
 
-/** As in `start.ts`. */
-const LOOK_EVERY_MS = 250
 /** Far from a turn nothing can happen that the bot decides on, so it looks less often there. That keeps a day short. */
 const QUIET_LOOK_MS = 5 * SECOND
 const BUSY_BEFORE = 1.5 * SECOND
@@ -75,7 +74,7 @@ export interface BotRun {
   phaseMs?: number
   /** Whether Kelly stakes follow the edge that the bot's own trades brought in. As in `settings` unless said otherwise. */
   followsEdge?: boolean
-  /** From one look to the next. As in `start.ts` unless said otherwise. */
+  /** From one look to the next. As in `look-loop.ts` unless said otherwise. */
   everyMs?: number
   /** How far the bot's own clock is ahead of the true time. */
   clockAheadMs?: number

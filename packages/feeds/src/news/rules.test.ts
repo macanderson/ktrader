@@ -71,6 +71,7 @@ const PRESS: Example[] = [
   ["Fed could cut rates in March", 1, "rates"],
   ["Will the Fed cut rates?", 1, "rates"],
   ["SEC approves Solana fund rule for crypto", 1, "regulation"],
+  ["SEC approves a Bitcoin Cash fund", 1, "regulation"],
 
   // Not for us.
   ["Coach suspended after the game", null],
@@ -92,6 +93,13 @@ const NOISE = [
 ]
 
 const OFFICIAL: Example[] = [
+  ["SEC: SEC approves a Bitcoin Cash fund", 2, "regulation"],
+  [
+    "CFTC: CFTC approves bitcoin cash-settled options",
+    3,
+    "regulation",
+    "options",
+  ],
   ["Federal Reserve: Federal Reserve issues FOMC statement", 3, "rates"],
   ["Federal Reserve: Emergency lending facility announced", 3, "rates"],
   ["Federal Reserve: Minutes of the discount rate meetings", 2, "rates"],

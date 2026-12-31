@@ -16,13 +16,6 @@ export interface AccountReading {
   locked: SettingKey[]
 }
 
-/** What a change looks like: only what changes, by name. */
-export interface SaveRequest {
-  /** Whose settings the page shows. A page that was loaded for somebody else is refused. */
-  account?: string
-  values: Partial<Settings>
-}
-
 export interface SettingsRefusal {
   reason:
     | OwnerRefusal["reason"]

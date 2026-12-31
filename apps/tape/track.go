@@ -58,8 +58,8 @@ type books struct {
 	// Wanted, not confirmed and not turned down. Kept up to date with every change: to find
 	// them by a walk over `want` holds the lock so long that the news of combos comes late.
 	todo map[string]struct{}
-	// Markets that Kalshi turned down on their own. Tried again after a reconnect, and
-	// when the news says that they opened.
+	// Markets that Kalshi turned down on their own. Tried again after a reconnect, when the
+	// list of open markets has them, and when the news says `created` or `activated`.
 	refused map[string]struct{}
 	// Markets that the news named since they were last asked for. A refusal that is still
 	// on its way is older than that news.
@@ -106,6 +106,14 @@ func (b *books) refuse(ticker string) {
 		b.refused[ticker] = struct{}{}
 		b.note(ticker)
 	}
+}
+
+// reopen asks once more for a market that was turned down. No `revived` entry: the list calls
+// this for every open market there is.
+func (b *books) reopen(ticker string) {
+	b.add(ticker)
+	delete(b.refused, ticker)
+	b.note(ticker)
 }
 
 func (b *books) retry(ticker string) {

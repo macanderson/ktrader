@@ -105,7 +105,15 @@ export async function pollNews(
         : memory
       return {
         source,
-        memory: { ...latest, items: stillCurrent(source, latest, now) },
+        memory: {
+          ...latest,
+          items: stillCurrent(source, latest, now),
+          // With its items gone, "nothing changed" would no longer say what is going on.
+          ...(isForgotten(source, latest, now) && {
+            etag: null,
+            lastModified: null,
+          }),
+        },
       }
     })
   )
@@ -204,12 +212,20 @@ function update(
   return [...items.values()]
 }
 
+/** Whether a source of what is going on has been silent for too long to go by. */
+const isForgotten = (
+  source: NewsSource,
+  { okTs }: SourceMemory,
+  now: number
+): boolean => source.ongoing === true && now - (okTs ?? 0) > ONGOING_MS
+
 function stillCurrent(
   source: NewsSource,
-  { items, okTs }: SourceMemory,
+  memory: SourceMemory,
   now: number
 ): NewsItem[] {
-  if (source.ongoing) return now - (okTs ?? 0) <= ONGOING_MS ? items : []
+  const { items } = memory
+  if (source.ongoing) return isForgotten(source, memory, now) ? [] : items
   return items.filter((item) => now - item.ts <= KEEP_MS)
 }
 

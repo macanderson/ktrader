@@ -2,8 +2,8 @@
  * Whose settings this browser keeps. They are stored under the id of the
  * account, so two people who use one browser never find each other's.
  *
- * The id comes in a cookie that the proxy sets with every page and that ends
- * with signing out. A page can read it, so it knows whose settings to show
+ * The id comes in a cookie that the proxy sets with a page when it is missing or
+ * names somebody else, and that ends with signing out. A page can read it, so it knows whose settings to show
  * before it asks the server anything. It only chooses a place in this browser:
  * what the server gives out goes by the session alone.
  */
@@ -15,7 +15,11 @@ export type SettingsStorage = Pick<
 >
 
 export const ACCOUNT_COOKIE = "ktrader-account"
-const DAYS_30 = 30 * 24 * 60 * 60
+/**
+ * The most a browser keeps. The proxy does not renew the cookie, so it has to outlast every
+ * session: a cookie that ran out looks like signing out, and that clears the settings.
+ */
+const DAYS_400 = 400 * 24 * 60 * 60
 
 /** An id that is safe in a cookie and in a name. */
 const ID = /^[\w.-]{1,128}$/
@@ -46,7 +50,7 @@ export function accountCookie(id: string, secure: boolean): string {
   return [
     `${ACCOUNT_COOKIE}=${value}`,
     "Path=/",
-    `Max-Age=${value === "" ? 0 : DAYS_30}`,
+    `Max-Age=${value === "" ? 0 : DAYS_400}`,
     "SameSite=Lax",
     ...(secure ? ["Secure"] : []),
   ].join("; ")

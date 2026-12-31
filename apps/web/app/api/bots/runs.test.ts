@@ -180,6 +180,20 @@ describe("the ledger of a run", () => {
     expect(runs[1]?.against?.trades?.expected).toBeCloseTo(25, 1)
   })
 
+  it("ends a run that was cut off at the bot's next one, also when that is not among those listed", async () => {
+    await saveTests()
+    const start = (hours: number) =>
+      saveBotHistory(database.db, OWNER, {
+        run: run({
+          id: newRunId(false, NOW - hours * HOUR),
+          ...{ plan: PLAN, startedTs: NOW - hours * HOUR },
+        }),
+      })
+    for (const hours of [100, 99, ...Array(25).keys()]) await start(hours)
+    const { run: read } = await ledger(newRunId(false, NOW - 100 * HOUR))
+    expect(read?.against?.trades?.expected).toBeCloseTo(1, 1)
+  })
+
   it("is empty for a bot that never ran", async () => {
     expect(await ledger(null)).toMatchObject({ run: null, runs: [] })
   })
@@ -262,6 +276,34 @@ describe("the runs of a strategy version", () => {
       [OLDER, "Paper", "Bitcoin", 0],
     ])
     expect(answer.value.runs[1]?.against?.trades?.found).toBe(3)
+  })
+
+  it("end at the bot's next run, also when that traded another strategy", async () => {
+    const ladder = findVersion("ladder-above-98@1")?.rule
+    if (!ladder) throw new Error("The catalog has no ladder-above-98@1.")
+    await saveTests()
+    const { db } = database
+    const next = newRunId(false, NOW - 29 * HOUR)
+    await saveBotHistory(db, OWNER, {
+      run: run({ id: OLDER, plan: PLAN, startedTs: NOW - 30 * HOUR }),
+    })
+    await saveBotHistory(db, OWNER, {
+      run: run({
+        ...{ id: next, plan: planFor(ladder), startedTs: NOW - 29 * HOUR },
+      }),
+    })
+    const first = await readVersionRuns(tools, "version:above-98@1")
+    if (!first.ok) throw new Error(first.refusal.error)
+    expect(first.value.runs[0]?.against?.trades?.expected).toBeCloseTo(1, 1)
+
+    // A ladder strategy trades a part of the hour, and both answers say so.
+    const second = await readVersionRuns(tools, "version:ladder-above-98@1")
+    if (!second.ok) throw new Error(second.refusal.error)
+    const { run: read } = await ledger(next)
+    expect(second.value.runs[0]?.contracts).toBe(
+      "Bitcoin, hourly levels, last 15 minutes"
+    )
+    expect(read?.parts[0]?.contracts).toBe(second.value.runs[0]?.contracts)
   })
 
   it("are none of another version, and an unknown one is said so", async () => {

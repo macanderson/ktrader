@@ -306,6 +306,18 @@ describe("with the official index", () => {
     })
   })
 
+  it("gives the estimate beside it to whoever keeps the two apart", () => {
+    const { estimator, end } = follow(10)
+    const beside = estimator.estimate(end + 200)
+    expect(beside).toMatchObject({ source: "estimate", venues: 2 })
+    // The same one that stands in once the official index is silent.
+    expect(estimator.read(end + 3_101)?.value).toBeCloseTo(
+      beside?.value ?? NaN,
+      1
+    )
+    expect(estimator.estimate(end + 11_000)).toBeNull()
+  })
+
   it("falls back to an estimate that has learned the difference", () => {
     const { estimator, end } = follow(10)
     expect(estimator.read(end + 3_100)?.source).toBe("official")

@@ -323,13 +323,17 @@ export async function publishDataset(
   }
   let manifest: DatasetManifest = { ...contents, retired: [] }
   let unused: string[] = []
+  /** What the last try wrote. Its answer can have been lost: then it is what is stored now, and it is done. */
+  let written: string | null = null
   await updateDocument(store, manifestOf(about.id), (saved) => {
+    if (saved !== null && JSON.stringify(saved) === written) return null
     const before = saved?.shards.map((shard) => shard.name) ?? []
     const retired = before.filter((name) => !names.includes(name))
     unused = (saved?.retired ?? []).filter(
       (name) => !names.includes(name) && !retired.includes(name)
     )
     manifest = { ...contents, retired }
+    written = JSON.stringify(manifest)
     return manifest
   })
   await store.remove(unused.map((name) => shardsOf(about.id) + name))

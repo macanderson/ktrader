@@ -181,7 +181,7 @@ export function planOfLegs(
 /** One coin of a strategy in the editor. */
 export interface EditMarket {
   series: string
-  /** The share of the stake in percent, as typed. Null while it is no number. */
+  /** The share of the stake in percent, as typed. Null while it is empty, NaN while it is no number. */
   percent: number | null
   /** The share that the plan holds for this line. Null for a line that was added. */
   was: number | null

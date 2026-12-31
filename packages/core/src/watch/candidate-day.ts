@@ -6,7 +6,9 @@
  * order, with the trust that our own odds had when the market opened, and out of the
  * market around news when its rule asks for that. A saved day holds less than a bot
  * sees, so a replay is not all that a bot would have traded (more: sim/replay.ts):
- *  - The rule looks once a minute, at the end of a bar. A bot looks all the time.
+ *  - The rule looks once a minute, at the end of a bar. A bot looks all the time. One that
+ *    acts between two bars gets no place (`candidateRuleProblem` in packages/live/src/candidate-door.ts),
+ *    and none that goes by large orders: the bars do not hold them.
  *  - An order meets the price that the rule saw, as if every move inside a bar came
  *    after it. That is the kind end.
  *  - An order fills whole. The bars do not say how much was on offer.

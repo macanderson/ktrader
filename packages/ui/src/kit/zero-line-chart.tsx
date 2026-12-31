@@ -3,7 +3,11 @@
 import * as React from "react"
 
 import { useReading } from "@ktrader/ui/hooks/use-reading"
-import { DIRECTION_TEXT, directionOf } from "@ktrader/ui/kit/direction"
+import {
+  DIRECTION_TEXT,
+  DirectionMark,
+  directionOf,
+} from "@ktrader/ui/kit/direction"
 import { ChartTable, Crosshair, Dot, Plot } from "@ktrader/ui/kit/plot"
 import {
   areaPath,
@@ -94,14 +98,17 @@ export function ZeroLineChart<P extends TimeValue>({
   const at = reading.index ?? points.length - 1
   const shown = points[at] ?? last
   const text = say(shown.value)
+  // A value that rounds to nothing is no win and no loss.
+  const direction = /[1-9]/.test(text) ? directionOf(shown.value) : "flat"
   const number = (
-    <span
-      className={cn(
-        "text-2xl display",
-        // A value that rounds to nothing is no win and no loss.
-        DIRECTION_TEXT[/[1-9]/.test(text) ? directionOf(shown.value) : "flat"]
+    <span className={cn("text-2xl display", DIRECTION_TEXT[direction])}>
+      {/* What an account was worth has no sign, and colour is never the only one. */}
+      {!/^[+−]/.test(text) && (
+        <DirectionMark
+          direction={direction}
+          className="mr-1.5 inline-block align-middle"
+        />
       )}
-    >
       {text}
     </span>
   )

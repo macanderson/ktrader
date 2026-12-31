@@ -39,11 +39,19 @@ const rung = cva(
   }
 )
 
+/** The price as the market would settle on it, so that none falls between two ranges. */
+const settledPrice = ({ spec }: ContractRow, price: number): number =>
+  Number(price.toFixed(spec.decimals ?? 2))
+
 /** Where in a list sorted from high to low the Bitcoin price belongs. */
 function priceSlot(rows: readonly ContractRow[], price: number): number {
-  const below = rows.findIndex(
-    ({ spec }) => (spec.floorStrike ?? -Infinity) < price
-  )
+  const below = rows.findIndex((row) => {
+    const floor = row.spec.floorStrike ?? -Infinity
+    // A range pays on its floor. "$50,300 or above" is stored as above 50,299.99.
+    return row.spec.kind === "range"
+      ? floor <= settledPrice(row, price)
+      : floor < price
+  })
   return below === -1 ? rows.length : below
 }
 
@@ -77,11 +85,11 @@ export function rowsAround(
   return { rows, slot: price === null ? -1 : priceSlot(rows, price) }
 }
 
-/** True for the range that Bitcoin is in now. */
-export const holds = ({ spec }: ContractRow, price: number): boolean =>
-  spec.kind === "range" &&
-  (spec.floorStrike ?? -Infinity) <= price &&
-  price < (spec.capStrike ?? Infinity)
+/** True for the range that Bitcoin is in now. Its cap pays too, as in `payingRange` of the core. */
+export const holds = (row: ContractRow, price: number): boolean =>
+  row.spec.kind === "range" &&
+  (row.spec.floorStrike ?? -Infinity) <= settledPrice(row, price) &&
+  settledPrice(row, price) <= (row.spec.capStrike ?? Infinity)
 
 /**
  * The hourly levels, highest first, with the Bitcoin price marked between them.

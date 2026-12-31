@@ -85,6 +85,8 @@ def by_name(api: Kalshi, series: str, windows: pd.DataFrame, grids: list[tuple[l
 
 def by_event(api: Kalshi, series: str, windows: pd.DataFrame, pool: ThreadPoolExecutor) -> pd.DataFrame:
     """Whole ladders, one event at a time for 10 tokens.  An archived event answers without its markets."""
+    if windows.empty:
+        return market_frame([], series, "live")
 
     def ask(close: pd.Timestamp) -> pd.DataFrame:
         event = (api.get(f"/events/{event_of(series, close)}", with_nested_markets="true") or {}).get("event") or {}

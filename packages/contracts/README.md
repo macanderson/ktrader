@@ -13,7 +13,7 @@ sample. ktrader's own models and strategies are in a private package.
 
 ## Who loads packages
 
-The engine and the bot, once, when they start. The web app and the stream never
+The engine, once, when it starts. The bot does not yet. The web app and the stream never
 do. Lint enforces that.
 
 `CONTRACT_PACKAGES` holds the names of the packages, with commas between them:

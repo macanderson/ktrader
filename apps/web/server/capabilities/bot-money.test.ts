@@ -1,6 +1,6 @@
 import { assignSet, readBotControl, writeBotStatus } from "@ktrader/db"
 import { defaultPlan } from "@ktrader/core"
-import { DOLLAR } from "@ktrader/core/units"
+import { DOLLAR, MOST_CASH, MOST_QTY } from "@ktrader/core/units"
 import { beforeEach, expect, it } from "vitest"
 
 import {
@@ -41,6 +41,42 @@ const refused = async (name: string, input: object): Promise<string> => {
   const answer = await invoke(name, { bot: "paper", ...input }, asker)
   return answer.ok ? "It was done." : answer.refusal.error
 }
+
+it("takes what the page takes: parts of a contract, and as much as can be counted", async () => {
+  const most = { dollars: MOST_CASH / DOLLAR, contracts: MOST_QTY / 100 }
+  const { control } = await set("bot_set_limits", {
+    limits: {
+      ...{ maxOrderContracts: 0.29, maxQuoteAgeSeconds: 90 },
+      ...{ minSecondsToClose: 7_200, maxOrdersPerMinute: 20_000 },
+      ...{ maxOpenOrders: Number.MAX_SAFE_INTEGER },
+      maxDailyLossDollars: most.dollars,
+    },
+  })
+  expect(control.limits).toMatchObject({
+    ...{ maxOrderContracts: 0.29, maxQuoteAgeMs: 90_000 },
+    ...{ minSecondsToClose: 7_200, maxOrdersPerMinute: 20_000 },
+    ...{ maxOpenOrders: Number.MAX_SAFE_INTEGER, maxDailyLoss: MOST_CASH },
+  })
+  const largest = await set("bot_set_limits", {
+    limits: { maxOrderContracts: most.contracts },
+  })
+  expect(largest.control.limits.maxOrderContracts).toBe(most.contracts)
+
+  const money = {
+    ...{ paperAccountDollars: 2_000_000, minTradeDollars: 1_500_000 },
+    maxTradeDollars: most.dollars,
+  }
+  for (const sizing of [
+    { kind: "contracts", contracts: 2_147_483_647 },
+    { kind: "dollars", dollars: 2_000_000 },
+  ]) {
+    const { control } = await set("bot_set_money", { ...money, sizing })
+    expect(control.money).toMatchObject({
+      ...{ bankroll: 2_000_000 * DOLLAR, maxTrade: MOST_CASH },
+      sizing: { kind: sizing.kind },
+    })
+  }
+})
 
 it("lets a share of the account and a sum take each other's place", async () => {
   const share = await set("bot_set_limits", {

@@ -68,7 +68,7 @@ export const PERSON_ONLY = [
 ] as const satisfies readonly CapabilityEffect[]
 
 export interface Capability {
-  /** Lowercase words with underscores, like `set_bot_limits`. The same on every door. */
+  /** Lowercase words with underscores, like `bot_set_limits`. The same on every door. */
   id: string
   /** What a person reads: a verb and what it acts on, like "Change the bot's limits". */
   title: string

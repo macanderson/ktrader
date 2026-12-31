@@ -274,6 +274,8 @@ describe("a save", () => {
     await bot.take()
     const swap = remote.store.compareAndSwap.bind(remote.store)
     let copies = 0
+    // Not `expect` in there: the journal takes what it throws for a failed copy and tries again.
+    const wrong: string[] = []
     remote.store.compareAndSwap = async (name, body, expected) => {
       const etag = await swap(name, body, expected)
       copies += 1
@@ -283,9 +285,11 @@ describe("a save", () => {
       const lines = await readSignals(remote.store, owner)
       const last = lines.at(-1)?.seq ?? 0
       // No line that the books do not know, and none that is in neither place.
-      expect(last).toBeLessThanOrEqual(signals.head.seq)
+      if (last > signals.head.seq)
+        wrong.push(`line ${last} is ahead of the books at ${signals.head.seq}`)
       const first = signals.outbox[0]?.seq ?? signals.head.seq + 1
-      expect(first).toBeLessThanOrEqual(last + 1)
+      if (first > last + 1)
+        wrong.push(`lines ${last + 1} to ${first - 1} are in neither place`)
       return etag
     }
     for (let n = 1; n <= 30; n++) {
@@ -294,6 +298,7 @@ describe("a save", () => {
     }
     await settle()
     expect(copies).toBeGreaterThan(10)
+    expect(wrong).toEqual([])
     expect(await checkSignalLog(remote.store, owner, bot.head)).toMatchObject({
       ok: true,
     })

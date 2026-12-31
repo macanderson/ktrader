@@ -569,6 +569,73 @@ describe("the program", () => {
     assert.deepEqual(await ids(Date.now() + LATER), [])
   })
 
+  it("gives a lane back at the first try when its session saved work of its own elsewhere", async () => {
+    const folder = clone()
+    git(folder, "switch", "-q", "-c", "claude/lane-of-a")
+    write(folder, { "a1.txt": "a\n" })
+    session(ask("Build a", { cwd: folder }) + say("Half", null), "of-a")
+    const env = (id) => ({ env: { CLAUDE_CODE_SESSION_ID: id } })
+    assert.equal(program(["start"], env("of-a")).stderr, "")
+    const store = await reader("reader-own")
+    const now = Date.now() + LATER
+    await take(store, "of-a", "of-b", now, nothing)
+    const [place] = placesOf(join(settings.KTRADER_WORK, "of-a"))
+    commit(place, "a")
+    git(place, "push", "-q", "origin", "claude/lane-of-a")
+
+    const mine = clone()
+    git(mine, "switch", "-q", "-c", "claude/own-of-b")
+    write(mine, { "mine.txt": "mine\n" })
+    session(ask("Resume", { cwd: mine }) + say("Built a"), "of-b")
+    // It is saved after the take, whose time is made up.
+    const activeAt = new Date(now + 60_000)
+    utimesSync(join(projects, "of-b.jsonl"), activeAt, activeAt)
+    assert.equal(program(["start"], env("of-b")).stderr, "")
+    const ids = async (time) =>
+      (await open(store, time, nothing)).lanes
+        .map((l) => l.id)
+        .filter((id) => id.startsWith("of-"))
+    assert.deepEqual(await ids(now + 60_000), ["of-a"])
+
+    const end = { now: now + 60_000, from: nothing }
+    // A second look puts its own part into what the claim has seen.
+    for (const looks of [false, true]) {
+      if (looks) await take(store, "of-a", "of-b", now + 60_000, nothing)
+      await giveBack(store, "of-a", "of-b", "done", "built", end)
+      assert.deepEqual(await ids(now + 2 * LATER), ["of-b"])
+      if (looks) break
+      write(folder, { "a2.txt": "more of a\n" })
+      assert.equal(program(["save"], env("of-a")).stderr, "")
+      await take(store, "of-a", "of-b", now + 60_000, nothing)
+      for (const name of readdirSync(settings.KTRADER_WORK))
+        if (name.startsWith("of-a-"))
+          rmSync(join(settings.KTRADER_WORK, name), { recursive: true })
+    }
+  })
+
+  it("writes the brief of a lane that is taken again after its pull request was merged", async () => {
+    const folder = clone()
+    git(folder, "switch", "-q", "-c", "claude/merged-soon")
+    write(folder, { "m.txt": "m\n" })
+    const head = commit(folder, "m")
+    git(folder, "push", "-q", "origin", "claude/merged-soon")
+    const one = {
+      ...{ number: 9, title: "the old title", branch: "claude/merged-soon" },
+      ...{ head, changedAt: 1 },
+    }
+    const from = async (repo) => ({
+      ...(await nothing(repo)),
+      pulls: repo === "ktrader" ? [one] : [],
+    })
+    const store = await reader("reader-merged")
+    await take(store, "pull-ktrader-9", "s9", Date.now(), from)
+    const lane = join(settings.KTRADER_WORK, "pull-ktrader-9")
+    rmSync(lane, { recursive: true })
+    await take(store, "pull-ktrader-9", "s9", Date.now(), nothing)
+    const brief = readFileSync(join(lane, "BRIEF.md"), "utf8")
+    assert.match(brief, /^# pull-ktrader-9: the old title\n/)
+  })
+
   it("checks out the branch of a pull request that somebody takes", async () => {
     const folder = clone()
     git(folder, "switch", "-q", "-c", "claude/pull")

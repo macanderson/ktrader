@@ -398,6 +398,20 @@ describe("an order that does not go out", () => {
     expect(await run()).toMatchObject({ limit: 2, bought: 1, filled: 1 })
   })
 
+  it("uses up no buy while the bot may only close what it holds", async () => {
+    const { desk, pass, run } = counted()
+    await desk.arm({ ...TURNS, maxEntries: 3 })
+    await pass(40)
+    expect(await run()).toMatchObject({ bought: 1 })
+    // The fee of the first contract is more than the day may lose now.
+    await desk.control({ limits: { ...LIMITS, maxDailyLoss: 10_000 } })
+    await pass(120)
+    expect(desk.sends).toHaveLength(1)
+    await desk.control({ limits: LIMITS })
+    await pass(300)
+    expect(desk.sends).toHaveLength(3)
+  })
+
   it("is counted as not sent when the signal log cannot be written", async () => {
     const { desk, pass, run } = counted()
     const swap = desk.store.compareAndSwap.bind(desk.store)

@@ -73,11 +73,6 @@ export class TurnTracer {
   /** By `marketKey`. */
   private readonly seen = new Map<string, Seen>()
 
-  /** For a new run. */
-  clear(): void {
-    this.seen.clear()
-  }
-
   /** Whether this turn of a market was told, or is known to have been decided before. `market` is its `marketKey`. */
   knows(market: string, turn: number): boolean {
     const last = this.seen.get(market)
@@ -105,7 +100,8 @@ export class TurnTracer {
       if (this.seen.size > MOST_MARKETS && oldest !== undefined)
         this.seen.delete(oldest)
     }
-    if (after.pausedUntil !== before.pausedUntil) {
+    // A decision only ever sets it later. A turn that bid first and bought nothing sets it back when it is over.
+    if (after.pausedUntil > before.pausedUntil) {
       note(true)
       const judged = judgeTurn(rule, view, turn, sizeOf)
       // The wait was over, and the rule went by a price that is too old, or by the other strikes of the hour.

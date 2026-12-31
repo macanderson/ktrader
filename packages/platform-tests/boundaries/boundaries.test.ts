@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { APPS, MAY_IMPORT as LINTED } from "@ktrader/eslint-config/boundaries"
 import { Linter } from "eslint"
 import { describe, expect, it } from "vitest"
 
@@ -174,6 +175,23 @@ describe("every package.json", () => {
 
   it("has a line in the list, and the list has no others", () => {
     expect(Object.keys(MAY_IMPORT).sort()).toEqual(workspaces.sort())
+  })
+
+  it("is the same list that the lint of each workspace reads", () => {
+    const linted = Object.entries(LINTED).map(([name, row]) =>
+      APPS.includes(name)
+        ? // The web app's files that import the recorder are in EXCEPTIONS there.
+          [`apps/${name}`, name === "web" ? [...row, "recorder"] : row]
+        : [`packages/${name}`, row]
+    )
+    const sorted = (rows: Iterable<readonly unknown[]>) =>
+      Object.fromEntries(
+        Array.from(rows, ([path, row]) => [
+          path,
+          [...(row as readonly string[])].sort(),
+        ])
+      )
+    expect(sorted(linted)).toEqual(sorted(Object.entries(MAY_IMPORT)))
   })
 
   it.each(workspaces)("%s depends only on what it may import", (path) => {

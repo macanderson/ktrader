@@ -7,6 +7,7 @@ import type { ContractView, Desk } from "./desk"
 import type { MarketView } from "./engine"
 import { confirmedTs, quoteAge } from "./market"
 import type { Side } from "./market"
+import { numbersOf } from "./pricing/nightly"
 import { flatPosition } from "./risk/account"
 import type { Entry, Rule } from "./rule"
 import { edgeAt, entryPrice, isEdgeTooLarge } from "./rules/signal"
@@ -67,7 +68,7 @@ const KNOWN_TO_THE_DESK: readonly Entry["kind"][] = ["edge", "leader", "always"]
  *
  * How much to buy is up to whoever follows it, so the size never stands in the
  * way. Null for a rule that trades another market, or that looks at something
- * the desk does not know.
+ * the desk does not know, such as the odds of the nightly numbers.
  */
 export function ruleNow(
   rule: Rule,
@@ -77,6 +78,7 @@ export function ruleNow(
   const { entry } = rule
   if (rule.market !== spec.kind || !KNOWN_TO_THE_DESK.includes(entry.kind))
     return null
+  if (numbersOf(rule) === "nightly") return null
   const wait = (why: WaitNow): RuleNow => ({ kind: "wait", why })
   if (spec.status !== "open" || ts < spec.openTs || ts >= spec.closeTs)
     return wait("not open")

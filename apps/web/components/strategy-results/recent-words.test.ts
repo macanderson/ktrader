@@ -69,6 +69,13 @@ describe("the table of the last days", () => {
     expect(cell?.sure).toMatch(/, 120 trades$/)
     const one = test(1, 4, () => 3)[0]?.stats
     expect(edgeCell(one ?? null)?.sure).toBe("4 trades on one day")
+    // Two days that went so differently that nobody can say how far off their average is.
+    const uneven = recentEdges(
+      sampleDays(NOW, 2, 12, 5_000, (day) => (day % 2 === 0 ? 7 : 4)),
+      NOW
+    )[0]?.stats
+    expect(uneven?.margin).toBe(10_000)
+    expect(edgeCell(uneven ?? null)?.sure).toBe("24 trades on 2 days")
     expect(edgeCell(NONE[0]?.stats ?? null)).toBeNull()
     expect(edgeCell(null)).toBeNull()
   })

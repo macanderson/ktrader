@@ -4,7 +4,7 @@
  */
 import { formatPriceWire, formatQtyWire } from "@ktrader/core"
 
-import { writeLine } from "../format"
+import { HOUR, hourOf, hourStart, writeLine } from "../format"
 import type { Log } from "../log"
 import { readHour, readManifest } from "../reader"
 import type { Unseal } from "../reader"
@@ -89,6 +89,11 @@ export async function readCommand(command: ReadCommand): Promise<void> {
       if (Number.isNaN(at))
         throw new UsageError(
           `${JSON.stringify(fourth)} is not a time. Write it like 2026-11-20T15:07:30Z.`
+        )
+      // Behind the hour's last line the book would be the one of its end, however old.
+      if (at < hourStart(second) || at >= hourStart(second) + HOUR)
+        throw new UsageError(
+          `${fourth} is not in the hour ${second}. Ask for the hour ${hourOf(at)}.`
         )
       const hour = await readHour(store, first, second, options)
       const book = await bookAt(hour.lines(), third, at, hour.laterDoubts)

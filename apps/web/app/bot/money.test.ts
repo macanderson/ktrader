@@ -319,6 +319,22 @@ describe("the trading settings as they are typed", () => {
     })
   })
 
+  it("keep what was typed for a limit that a preset leaves alone, also while another one is wrong", () => {
+    const typed = form({
+      limits: {
+        ...form().limits,
+        maxOpenOrders: "3",
+        minSecondsToClose: "x",
+        maxDailyLoss: "abc",
+      },
+    })
+    expect(presetTexts("bold", typed, PAPER_LIMITS)?.limits).toMatchObject({
+      maxOpenOrders: "3",
+      minSecondsToClose: "x",
+      maxDailyLoss: "50%",
+    })
+  })
+
   it("are filled in by a preset as shares of the account", () => {
     const typed = form({
       bankroll: "20,000",

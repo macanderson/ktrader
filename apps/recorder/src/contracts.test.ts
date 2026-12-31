@@ -779,6 +779,18 @@ describe("comparing books with Kalshi", () => {
     test.tick(2 * MINUTE)
     test.recorder.tick()
     expect(test.link.refreshed).toEqual([])
+
+    // The connection is up and no book is missing. Only the news about markets has a gap.
+    const other = setup(MINUTE)
+    other.whole(A)
+    other.recorder.unlist("slow consumer", T)
+    other.tick(2 * MINUTE)
+    other.recorder.tick()
+    expect(other.link.refreshed).toEqual([])
+    other.recorder.listed("KXBTC15M")
+    other.recorder.listed("KXBTCD")
+    other.recorder.tick()
+    expect(other.link.refreshed).toEqual([[A]])
   })
 
   it("counts what it holds, so that a test can see that nothing piles up", () => {

@@ -11,7 +11,7 @@ import {
 import { coinOf } from "./coins"
 import type { Coin } from "./coins"
 import { KalshiError } from "./rest"
-import { closeOf, formatEvent } from "./tickers"
+import { closeOf, formatEvent, isListed } from "./tickers"
 import type { Row } from "./wire"
 
 const SECOND = 1_000
@@ -160,6 +160,73 @@ describe("chartsFor", () => {
     const [, ...now] = chartsFor(NOW, 26)
     const [, ...later] = chartsFor(NOW + 30 * MINUTE, 26)
     expect(later).toEqual(now)
+  })
+})
+
+describe("the charts around the weekly maintenance", () => {
+  const coin = (id: string) => {
+    const found = coinOf(id)
+    if (!found) throw new Error(`${id} is not followed`)
+    return found
+  }
+  /** What the timetable leaves out on two Thursdays, as Kalshi names it: a winter's and a summer's. */
+  const MISSING = {
+    KXBTCD: ["02", "03", "04", "05"],
+    KXZEC15M: ["0315", "0330", "0345", "0400", "0415", "0430", "0445", "0500"],
+  }
+  const THURSDAYS = [
+    { day: "26DEC31", noon: Date.UTC(2026, 11, 31, 17) },
+    { day: "26JUL09", noon: Date.UTC(2026, 6, 9, 16) },
+  ]
+
+  it.each([
+    ["BTC", "KXBTCD"],
+    ["ZEC", "KXZEC15M"],
+  ] as const)(
+    "of %s are asked for only where there is an event",
+    async (id, series) => {
+      for (const { day, noon } of THURSDAYS) {
+        const missing = MISSING[series].map((time) => `${series}-${day}${time}`)
+        // From the evening before to the next morning, so also in the maintenance itself.
+        for (let now = noon - 14 * HOUR; now < noon + DAY; now += 25 * MINUTE) {
+          const asked: string[] = []
+          const read = (_: string, call: { params?: Row } = {}) => {
+            const event = String(call.params?.event_ticker)
+            asked.push(event)
+            return missing.includes(event)
+              ? Promise.reject(new KalshiError("No such event.", 404, null))
+              : Promise.resolve({})
+          }
+          const { failed } = await createIndexHistory({ read }, coin(id))(
+            now,
+            26
+          )
+          expect(asked.filter((event) => missing.includes(event))).toEqual([])
+          expect(failed).toBe(0)
+          expect(asked.length).toBeGreaterThan(0)
+        }
+      }
+    }
+  )
+
+  it("cover all but what no event shows", () => {
+    for (const [id, hole] of [
+      ["BTC", 2 * HOUR],
+      ["ZEC", 75 * MINUTE],
+    ] as const) {
+      const { chart: series } = coin(id)
+      const plan = chartPlanOf(coin(id))
+      for (const { noon } of THURSDAYS) {
+        const closes = chartsFor(noon + 5 * MINUTE, 26, plan, "always", (ts) =>
+          isListed(series, ts)
+        ).toSorted((a, b) => a - b)
+        const holes = closes
+          .slice(1)
+          .map((ts, i) => ts - plan.span - (closes[i] ?? 0))
+          .filter((ms) => ms > 0)
+        expect(holes).toEqual([hole])
+      }
+    }
   })
 })
 

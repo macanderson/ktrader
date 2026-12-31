@@ -37,6 +37,12 @@ const PARTS = [
     label: "What was learned",
     note: "What was learned so far could not be loaded. Until then the odds follow Kalshi's prices.",
   },
+  {
+    part: "nightly",
+    id: "nightly",
+    label: "Nightly numbers",
+    note: "The nightly numbers could not be loaded. Until then this page has no odds for a strategy that goes by them.",
+  },
 ] as const
 
 export type Fetch = (
@@ -133,10 +139,11 @@ export function createStartLoader({
 
 /** Keeps the parts that arrived. */
 function toInputs(answer: unknown): Partial<EngineInputs> {
-  const { closes, learned, events } = Object(answer) as StartData
+  const { closes, learned, nightly, events } = Object(answer) as StartData
   const inputs: Partial<EngineInputs> = {}
   if (closes && closes.length > 0) inputs.closes = closes
   if (learned) inputs.learned = learned
+  if (nightly) inputs.nightly = nightly
   if (events) inputs.events = events
   return inputs
 }

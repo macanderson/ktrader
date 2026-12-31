@@ -115,6 +115,30 @@ describe("the bot's live log of its turns", () => {
     expect(desk.sends).toHaveLength(2)
   })
 
+  it("tells once of a turn that bids first and buys nothing, also when the rule pauses for longer than a turn after a buy", async () => {
+    const { desk, pass, of } = told()
+    desk.setOdds(TICKER, 0.7)
+    await desk.arm(
+      ruleWith({
+        every: 60,
+        maxEntries: 13,
+        cooldown: 180,
+        entry: { kind: "edge", minEdge: 1, odds: "model" },
+        order: { kind: "take", maxSlippage: 0, bidFirst: 5 },
+      })
+    )
+    await pass(30)
+    // Nobody sells at the bid, and the price is gone when the bid is over.
+    for (let second = 0; second < 20; second += 1) {
+      desk.quote(TICKER, 80, 82)
+      await desk.run(1_000)
+    }
+    expect(of("minute")).toEqual([
+      expect.stringMatching(/^14 min left. Wants to buy 1 UP at 48.0¢/),
+    ])
+    expect((await desk.status())?.counts?.run).toMatchObject({ bought: 1 })
+  })
+
   it("tells of a turn that was missed, and why", async () => {
     const { desk, pass, of } = told()
     await desk.arm(TURNS)

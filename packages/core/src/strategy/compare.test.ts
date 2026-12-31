@@ -12,8 +12,8 @@ import {
   compareWithTest,
   liveDays,
   liveByPart,
-  liveByStrategy,
   liveStats,
+  talliesByStrategy,
 } from "./compare"
 
 const DAY = 86_400_000
@@ -206,6 +206,42 @@ describe("the average of a bot's trades", () => {
     expect(stats).toMatchObject({ trades: 1, pnl: DOLLAR / 10, net: 5 * CENT })
   })
 
+  it("counts the contracts that were bought, and not those of the sale before the result", () => {
+    // Bought at 70¢ and sold at 74¢ without a fee: 4¢ a contract, as the test counts it.
+    const sale = { noQty: CONTRACT, noValue: 74 * CENT * CONTRACT }
+    const sold = (n: number): TradeTally =>
+      tally(`T-${n}`, n % 2 === 0 ? "yes" : "no", {
+        ts: NOON + (n % 6) * DAY,
+        yesValue: 70 * CENT * CONTRACT,
+        ...sale,
+        fees: 0,
+        closed: { yesQty: 0, yesValue: 0, ...sale },
+      })
+    const trades = Array.from({ length: 60 }, (_, n) => sold(n))
+    expect(liveStats(trades)).toMatchObject({
+      ...{ trades: 60, net: 4 * CENT, avgPaid: 70 * CENT, winRate: 1 },
+      pnl: 60 * 4 * CENT * CONTRACT,
+    })
+    const { comparison, promised } = compareTogether([
+      { days: liveDays(trades), test: average(4 * CENT, 100) },
+    ])
+    expect(comparison).toMatchObject({ kind: "in_line", difference: 0 })
+    expect(promised).toBe(60 * 4 * CENT * CONTRACT)
+    // Two runs of one market, and the later one only sold what the first one held.
+    const [bought, later] = [
+      tally("ONE", "yes", { fees: 0 }),
+      tally("ONE", "yes", {
+        ...sold(0),
+        yesQty: 0,
+        yesValue: 0,
+        ticker: "ONE",
+      }),
+    ]
+    expect(liveStats([bought, later])).toMatchObject({ net: 14 * CENT })
+    // Without the purchase its money still counts.
+    expect(liveStats([later]).trades).toBe(1)
+  })
+
   it("counts what a market paid that was settled between yes and no", () => {
     // YES at 60¢ with a fee of 1¢ got 40¢.
     const stats = liveStats([tally("ONE", 40 * CENT)])
@@ -231,7 +267,7 @@ describe("the average of a bot's trades", () => {
       ...EVERY_MINUTE,
       size: { kind: "contracts", contracts: 100 },
     } as const
-    const found = liveByStrategy(
+    const found = talliesByStrategy(
       [
         { id: "a", rule: EVERY_MINUTE },
         { id: "b", rule: larger },
@@ -247,7 +283,7 @@ describe("the average of a bot's trades", () => {
       ]
     )
     expect([...found.keys()]).toEqual([bodyHash(EVERY_MINUTE)])
-    expect(found.get(bodyHash(EVERY_MINUTE))).toMatchObject({
+    expect(liveStats(found.get(bodyHash(EVERY_MINUTE)) ?? [])).toMatchObject({
       trades: 2,
       pnl: 0.17 * DOLLAR,
     })
@@ -294,13 +330,7 @@ describe("the average of a bot's trades", () => {
       each: { trades: 1, pnl: -0.61 * DOLLAR },
     })
     // The parts of a strategy add up to the whole of it.
-    const whole = liveByStrategy(
-      [{ id: "a", rule: EVERY_MINUTE }],
-      [
-        { ...tally("BTC-1", "yes"), runId: "a" },
-        { ...tally("ETH-1", "no"), runId: "a" },
-      ]
-    ).get(bodyHash(EVERY_MINUTE))
+    const whole = liveStats([tally("BTC-1", "yes"), tally("ETH-1", "no")])
     const parts = liveByPart(
       [{ id: "a", rule: EVERY_MINUTE }],
       [
@@ -311,7 +341,7 @@ describe("the average of a bot's trades", () => {
     ).get(bodyHash(EVERY_MINUTE))
     expect(
       [...(parts?.values() ?? [])].reduce((sum, { each }) => sum + each.pnl, 0)
-    ).toBe(whole?.pnl)
+    ).toBe(whole.pnl)
     expect([...(found.get(bodyHash(LEARNED_ODDS))?.keys() ?? [])]).toEqual([
       "SOL",
     ])
