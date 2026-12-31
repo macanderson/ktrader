@@ -40,6 +40,18 @@ key gets a limit of its own at the provider. All sessions share one user: they a
 and not separated from each other. Hooks and tools that a repository brings run only when its owner
 is in `CODING_TRUSTED`.
 
+## Decisions without a record
+
+They wait for a record in `docs/adr`. Both: 31 December 2026, decided by an agent and not by the
+owner, no ADR number: cloud session.
+
+- **A turn ends after 55 minutes** (`CODING_TURN_MINUTES`). Before, a hung turn kept its place and
+  its checkout for ever. The number is not from ktrader: it is Stella's own limit for a work turn,
+  `DEFAULT_WORK_TURN_TIMEOUT_SECS` (3300) in `crates/stella-cli` at v0.9.539.
+- **An answer without a reported cost counts at the purse's cautious price** (`assumedCost` in
+  `packages/agent/src/claude.ts`). Stella sends `cost_usd: 0` when it knows no price, so free and
+  unknown look the same here. A model that is really free is therefore counted too dear.
+
 ## Set it up
 
 1. `terraform/run.sh stella apply`, with Terraform 1.17 and rights in AWS. CloudFront takes about
