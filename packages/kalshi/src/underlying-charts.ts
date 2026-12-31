@@ -4,8 +4,8 @@
  * `underlying-events.ts` works out from it which events hold a day of values.
  *
  * A row is a price to save and nothing more. It gives no underlying odds, contracts or
- * orders: that takes a row of `COINS` in `coin-rows.ts`, which then takes its trading
- * hours from here.
+ * orders: that takes a row of `COINS` in `series-rows.ts`, which then takes its trading
+ * hours from here. What the pages call some of them is a row of `ASSETS` there.
  *
  * Kalshi draws the chart of an event for every ticker of the right form, also where it
  * listed no contract, as at night in its weekly maintenance. So a row needs the form of
@@ -14,7 +14,7 @@
  */
 import type { Stretch, Timetable } from "@ktrader/core/trading-hours"
 
-import type { Coin } from "./coin-rows"
+import type { Coin } from "./series-rows"
 
 /** The events whose charts draw one value a minute. */
 export interface MinuteCharts {
@@ -32,7 +32,10 @@ export interface MinuteCharts {
 }
 
 export interface UnderlyingChart extends Pick<Coin, "name" | "source"> {
-  /** As Kalshi writes it in its charts (`details.asset`): "GOLD", "USDJPY". */
+  /**
+   * As Kalshi writes it in its charts (`details.asset`): "GOLD", "USDJPY". `Asset.id` is
+   * another name for two of them: INX is SPX there, and NDQ is NDX.
+   */
   id: string
   /**
    * When the price is made. In other hours a chart repeats the last price or shows one

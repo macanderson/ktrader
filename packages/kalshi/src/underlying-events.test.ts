@@ -2,6 +2,7 @@ import { tradingHoursProblem } from "@ktrader/core/trading-hours"
 import { describe, expect, it } from "vitest"
 
 import { COINS } from "./coins"
+import { ASSETS, KALSHI_SERIES } from "./series-rows"
 import { UNDERLYING_CHARTS, underlyingChartOf } from "./underlying-charts"
 import type { UnderlyingChart } from "./underlying-charts"
 import { chartEventsOf, readUnderlyingChart } from "./underlying-events"
@@ -54,6 +55,16 @@ describe("the table", () => {
     expect(tickers("USDSGD", utc(12, 29), "seconds")).toContain(
       "KXUSDSGD15M-26DEC291200"
     )
+  })
+
+  it("saves the price of everything else that the pages name", () => {
+    const saved = UNDERLYING_CHARTS.map(({ seconds }) => seconds)
+    for (const { id } of ASSETS) {
+      const series = KALSHI_SERIES.find(
+        ({ asset, minutes }) => asset === id && minutes === 15
+      )
+      expect(saved, id).toContain(series?.series)
+    }
   })
 
   it("has no coin: their index is kept elsewhere", () => {
