@@ -341,16 +341,14 @@ describe("why nothing is proposed for a place", () => {
         evidence: each({ ...better, held: 12 }, { ...better, held: 27 }),
       })
     ).toEqual([{ kind: "too_few_days", held: 27, series: AT }])
-    // Days are what is missing to the one that is up to date.
-    expect(why({ evidence: each("too_old", { ...better, held: 5 }) })).toEqual([
-      { kind: "too_few_days", held: 5, series: AT },
-    ])
   })
 
-  it("says that the tests are too old", () => {
-    expect(why({ evidence: () => "too_old" })).toEqual([
-      { kind: "tests_too_old", series: AT },
-    ])
+  it("says that the tests are too old, also when another version has no test or a short one", () => {
+    for (const other of ["too_old", null, { ...better, held: 5 }] as const) {
+      const old = [{ kind: "tests_too_old", series: AT }]
+      expect(why({ evidence: each("too_old", other) })).toEqual(old)
+      expect(why({ evidence: each(other, "too_old") })).toEqual(old)
+    }
   })
 
   it("names the better version that the engine of the bot cannot trade", () => {

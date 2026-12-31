@@ -205,9 +205,9 @@ export interface StrategiesRead {
   deleted: DeletedRow[]
   /** When the newest nightly test ran. Null while none has. */
   testedTs: number | null
-  /** What the last days propose for each bot, real money first. Nothing moves a bot but a press. */
+  /** What the last days propose for the two bots from before the list, real money first. Nothing moves a bot but a press. */
   proposals: Proposal[]
-  /** Why nothing is proposed, for every strategy on duty without a proposal, real money first. */
+  /** Why nothing is proposed, for every strategy without a proposal on these two bots, real money first. */
   noProposals: NoProposal[]
   problems: string[]
 }

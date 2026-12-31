@@ -216,6 +216,7 @@ const plainNoProposal = (one: NoProposal) => ({
   strategy: one.strategy ?? undefined,
   contracts: one.contracts.length > 0 ? one.contracts : undefined,
   reason: one.reason,
+  versions: one.versions ?? undefined,
   why: one.words,
 })
 

@@ -95,7 +95,47 @@ describe("the words of a reason", () => {
       "Too few shared days to compare on Bitcoin: 14 of 28.",
     ])
     expect(wordsFor(() => "too_old", both)).toEqual([
-      "The tests on Bitcoin are more than 3 days behind, so nothing can be compared.",
+      "The last full day of the tests on Bitcoin is more than 3 days back, so nothing can be compared.",
+    ])
+  })
+
+  it("do not say 0 of 28 days for tests that stopped days ago, also when a version has none", () => {
+    for (const none of [last, rest[0]])
+      expect(
+        wordsFor((_, to) => (to === none?.hash ? null : "too_old"))
+      ).toEqual([
+        "The last full day of the tests is more than 3 days back, so nothing can be compared.",
+      ])
+  })
+
+  it("hand out the counts that tell the best there is from the best so far", () => {
+    const versionsFor = (evidence: ProposalEvidence) =>
+      noProposalsFor("real", reading(ON_DUTY.rule), evidence).map(
+        ({ versions }) => versions
+      )
+    expect(versionsFor(() => SAME)).toEqual([
+      { compared: count, notCompared: 0 },
+    ])
+    expect(versionsFor((_, to) => (to === last?.hash ? null : SAME))).toEqual([
+      { compared: count - 1, notCompared: 1 },
+    ])
+    expect(versionsFor(() => null)).toEqual([null])
+  })
+
+  it("tell a lost plan, which wants a strategy again, from storage that does not answer", () => {
+    const told = (more: Partial<ProposalReading>) =>
+      noProposalsFor(
+        "real",
+        { ...reading(ON_DUTY.rule), ...more },
+        () => SAME
+      ).map(({ reason }) => reason)
+    expect(told({ controlProblem: "damaged", lost: ["plan"] })).toEqual([
+      "plan_lost",
+    ])
+    expect(told({ lost: ["plan"] })).toEqual(["plan_lost"])
+    expect(told({ controlProblem: "unreachable" })).toEqual(["unreadable"])
+    expect(noProposalsFor("real", null, () => SAME)).toMatchObject([
+      { reason: "unreadable" },
     ])
   })
 

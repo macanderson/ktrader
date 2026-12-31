@@ -1,6 +1,6 @@
 /** Each reason for which nothing is proposed, on the Strategies page and in `strategies_list`, from the same stored documents. */
 import { DEFAULT_LIMITS, type Rule } from "@ktrader/core"
-import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import { assignSet, type DocumentStore, writeBotStatus } from "@ktrader/db"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -80,8 +80,12 @@ interface Told {
   strategy?: string
   contracts?: string[]
   reason: NoProposalReason
+  versions?: { compared: number; notCompared: number }
   why: string
 }
+
+/** Where the icon begins, in `line`. What follows is not in sight on the page. */
+const ICON = "(i)"
 
 /** What both say of the paper bot. */
 async function told(): Promise<{ line: string; told: Told[] }> {
@@ -99,6 +103,7 @@ async function told(): Promise<{ line: string; told: Told[] }> {
       ?.split("<li")
       .map((one) =>
         `<li${one}`
+          .replace(/<div data-explain[^>]*>/g, ` ${ICON} `)
           .replace(/<[^>]*>/g, " ")
           .replace(/&#x27;/g, "'")
           .replace(/&quot;/g, '"')
@@ -131,7 +136,11 @@ describe("why nothing is proposed for a bot", () => {
         await followed([ON_DUTY.id, BETTER.id], { more: 0 })
         await onDuty(["btc", ON_DUTY.rule, "KXBTC15M"])
       },
-      { strategy: "Learned odds 4", contracts: ["Bitcoin"] },
+      {
+        strategy: "Learned odds 4",
+        contracts: ["Bitcoin"],
+        versions: { compared: 1, notCompared: expect.any(Number) as number },
+      },
     ],
     [
       "too_few_days",
@@ -143,15 +152,10 @@ describe("why nothing is proposed for a bot", () => {
     ],
     [
       "tests_too_old",
-      "The tests are more than 3 days behind, so nothing can be compared.",
+      "The last full day of the tests is more than 3 days back, so nothing can be compared.",
       async () => {
-        const all = STRATEGY_VERSIONS.filter(
-          ({ strategyId }) => strategyId === ON_DUTY.strategyId
-        )
-        await followed(
-          all.map(({ id }) => id),
-          { late: 5, more: 0 }
-        )
+        // The other versions of the strategy have no test at all.
+        await followed([ON_DUTY.id, BETTER.id], { late: 5 })
         await onDuty(["btc", ON_DUTY.rule, "KXBTC15M"])
       },
     ],
@@ -186,12 +190,25 @@ describe("why nothing is proposed for a bot", () => {
     ],
     [
       "unreadable",
-      "The bot could not be read, so nobody can tell what it trades.",
+      "The bot could not be read, so nobody can tell what it trades. Try again in a minute.",
+      () => {
+        const { store, bot } = tools
+        tools.bot = async (side) => ({
+          ...(await bot(side)),
+          store: breaking(store, "bot/owner/control"),
+        })
+        return Promise.resolve()
+      },
+    ],
+    [
+      "plan_lost",
+      "Its strategy is lost. Assign one again.",
       () => tools.store.write("bot/owner/control.json", "{ not json"),
     ],
     [
       "plan_lost",
       "Its strategy is lost. Assign one again.",
+      // Another command wrote the damaged document again.
       async () => {
         await tools.store.write("bot/owner/control.json", "{ not json")
         await sendCommand(await tools.bot("paper"), {
@@ -244,7 +261,7 @@ describe("why nothing is proposed for a bot", () => {
     )
     const { line, told: found } = await told()
     expect(line).toContain(
-      "No suggestion for the paper bot. Of 3 strategies: no better version for 1, nothing to compare for 2."
+      "No suggestion for the paper bot. Of 3 strategies: no better version among those compared so far for 1, nothing to compare for 2."
     )
     for (const words of [
       "Learned odds 4 on Bitcoin: The one version that could be compared",
@@ -267,8 +284,41 @@ describe("why nothing is proposed for a bot", () => {
       ["btc", ON_DUTY.rule, "KXBTC15M"],
       ["alone", ALONE.rule, "KXBTC15M"]
     )
+    // One is left, so the line names it.
     expect((await told()).line).toContain(
-      "No suggestion for the other strategies of the paper bot. There is no other version"
+      "No suggestion for First to 30¢ 1 on Bitcoin, which the paper bot trades. There is no other version"
+    )
+    await onDuty(
+      ["btc", ON_DUTY.rule, "KXBTC15M"],
+      ["alone", ALONE.rule, "KXBTC15M"],
+      ["eth", ALONE.rule, "KXETH15M"]
+    )
+    const { line } = await told()
+    expect(line).toContain(
+      "No suggestion for the other strategies of the paper bot. There is no other version that would fit."
+    )
+    expect(line).toContain(
+      "(i) First to 30¢ 1 on Bitcoin; First to 30¢ 1 on Ethereum: There is no other version that would fit."
+    )
+  })
+
+  it("keeps what has to be done in sight beside other reasons", async () => {
+    await followed([ON_DUTY.id, BETTER.id])
+    await onDuty(
+      ["btc", ON_DUTY.rule, "KXBTC15M"],
+      ["alone", ALONE.rule, "KXBTC15M"]
+    )
+    await writeBotStatus(tools.store, PAPER, {
+      ...botStatus("paper"),
+      engine: 1,
+    })
+    const { line } = await told()
+    const [inSight, behind] = line.split(ICON)
+    expect(inSight).toContain(
+      'Of 2 strategies: the bot is too old for a better version of 1, nothing to compare for 1. Learned odds 4 on Bitcoin: Learned odds 12 did clearly better, but the bot on your server is too old for it. Update the bot first with "Move both bots" on the Bot page.'
+    )
+    expect(behind?.trim()).toBe(
+      "First to 30¢ 1 on Bitcoin: There is no other version that would fit."
     )
   })
 })

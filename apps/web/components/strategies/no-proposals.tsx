@@ -1,6 +1,7 @@
 import { Explain } from "@ktrader/ui/kit/explain"
 
 import type { BotSide } from "@/app/bot/side"
+import { strategyInSentence } from "@/app/bot/words"
 import type { StrategiesRead } from "@/app/strategies/load"
 import { nameInSentence } from "@/app/strategies/markets"
 import type { NoProposal, NoProposalReason } from "@/app/strategies/no-proposal"
@@ -22,24 +23,56 @@ const SHORT: Record<NoProposalReason, string> = {
   tests_unread: "not known for",
 }
 
+/** Never "no better version" while some could not be compared: nobody knows that yet. */
+const shortOf = ({ reason, versions }: NoProposal): string =>
+  versions && versions.notCompared > 0
+    ? "no better version among those compared so far for"
+    : SHORT[reason]
+
 /** "Of 7 strategies: no better version for 2, nothing to compare for 5." */
 function sumsOf(reasons: readonly NoProposal[]): string {
   const counts = new Map<string, number>()
-  for (const { reason } of reasons)
-    counts.set(SHORT[reason], (counts.get(SHORT[reason]) ?? 0) + 1)
+  for (const one of reasons)
+    counts.set(shortOf(one), (counts.get(shortOf(one)) ?? 0) + 1)
   const sums = [...counts].map(([words, count]) => `${words} ${count}`)
   return `Of ${reasons.length} strategies: ${sums.join(", ")}.`
 }
 
-/** "Learned odds 12 on Bitcoin: None of the 13 other versions did clearly better." */
-const lineOf = ({ strategy, contracts, words }: NoProposal): string => {
+/** "Learned odds 12 on Bitcoin, Ethereum". */
+const nameOf = ({ strategy, contracts }: NoProposal): string => {
   const on = contracts.map(nameInSentence).join(", ")
-  return `${strategy ?? ""}${on && ` on ${on}`}: ${words}`
+  return `${strategy ?? ""}${on && ` on ${on}`}`
+}
+
+/** "Learned odds 12 on Bitcoin; Learned odds 4 on Solana: None of the 13 other versions did clearly better." One for each reason. */
+function linesOf(reasons: readonly NoProposal[]): string[] {
+  const names = new Map<string, Set<string>>()
+  for (const one of reasons)
+    names.set(
+      one.words,
+      (names.get(one.words) ?? new Set<string>()).add(nameOf(one))
+    )
+  return [...names].map(([words, of]) => `${[...of].join("; ")}: ${words}`)
+}
+
+/** What the line of a bot is about: all that it trades, or what has no suggestion while the rest has one. */
+function leadOf(
+  side: BotSide,
+  reasons: readonly NoProposal[],
+  isRest: boolean
+): string {
+  const bot = `the ${BOT_NAMES[side]}`
+  const [first] = reasons
+  if (!isRest || !first) return `No suggestion for ${bot}.`
+  return reasons.length === 1
+    ? `No suggestion for ${strategyInSentence(nameOf(first))}, which ${bot} trades.`
+    : `No suggestion for the other strategies of ${bot}.`
 }
 
 /**
  * One line for each bot that says why nothing is suggested for its strategies. When they
  * have different reasons, the line counts them, and each strategy stands behind the icon.
+ * A reason that asks for something to be done is always in sight.
  */
 export function NoProposals({
   noProposals,
@@ -49,11 +82,27 @@ export function NoProposals({
     const reasons = noProposals.filter((one) => one.side === side)
     const [first] = reasons
     if (!first) return []
-    const others = proposals.some((one) => one.side === side)
-    const lead = `No suggestion for ${others ? "the other strategies of " : ""}the ${BOT_NAMES[side]}.`
-    const isSame = reasons.every(({ words }) => words === first.words)
-    const text = `${lead} ${isSame ? first.words : sumsOf(reasons)}`
-    return [{ side, text, details: isSame ? [] : reasons.map(lineOf) }]
+    const isRest = proposals.some((one) => one.side === side)
+    const lead = leadOf(side, reasons, isRest)
+    if (reasons.every(({ words }) => words === first.words))
+      return [
+        {
+          side,
+          text: `${lead} ${first.words}`,
+          // Which ones "the other strategies" are.
+          details: isRest && reasons.length > 1 ? linesOf(reasons) : [],
+        },
+      ]
+    const isToDo = ({ reason }: NoProposal) => reason === "bot_too_old"
+    return [
+      {
+        side,
+        text: [lead, sumsOf(reasons), ...linesOf(reasons.filter(isToDo))].join(
+          " "
+        ),
+        details: linesOf(reasons.filter((one) => !isToDo(one))),
+      },
+    ]
   })
   if (lines.length === 0) return null
   return (
@@ -71,7 +120,7 @@ export function NoProposals({
                 about={`why nothing is suggested for the ${BOT_NAMES[side]}`}
                 isLong
               >
-                {[...new Set(details)].map((line) => (
+                {details.map((line) => (
                   <p key={line}>{line}</p>
                 ))}
               </Explain>

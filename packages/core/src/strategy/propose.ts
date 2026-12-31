@@ -94,9 +94,9 @@ export type WhyNone<Version extends ProposalVersion = ProposalVersion> =
    * is enough. For `notCompared` more the tests do not say yet.
    */
   | { kind: "none_better"; compared: number; notCompared: number }
-  /** No other version shares 28 days on every series. The nearest one has `held` on `series`. */
+  /** No other version shares 28 days on every series, and none is too old. The nearest one has `held` on `series`. */
   | { kind: "too_few_days"; held: number; series: string }
-  /** The last day that the tests on `series` share is too long ago. */
+  /** No other version could be compared, and of one or more the last day shared on `series` is too long ago. */
   | { kind: "tests_too_old"; series: string }
 
 /** What the last days say of one place: a proposal, or why there is none. */
@@ -213,8 +213,6 @@ function compare(
 function whyNone(
   compared: readonly Compared[]
 ): Exclude<WhyNone, { kind: "bot_too_old" }> {
-  const short = compared.filter((one) => one.kind === "too_few_days")
-  const old = compared.find((one) => one.kind === "tests_too_old")
   const worse = compared.filter((one) => one.kind === "not_better").length
   if (worse > 0)
     return {
@@ -222,9 +220,14 @@ function whyNone(
       compared: worse,
       notCompared: compared.length - worse,
     }
+  // As in `compare`: an old test comes before a short one. Whoever reads "0 of 28 days" waits,
+  // and waiting does not bring back a nightly job that has stopped.
+  const old = compared.find((one) => one.kind === "tests_too_old")
   // The nearest to its 28 days says how long it takes until something can be compared.
-  const [nearest] = short.sort((a, b) => b.held - a.held)
-  return nearest ?? old ?? { kind: "no_other_version" }
+  const [nearest] = compared
+    .filter((one) => one.kind === "too_few_days")
+    .sort((a, b) => b.held - a.held)
+  return old ?? nearest ?? { kind: "no_other_version" }
 }
 
 /**

@@ -37,12 +37,18 @@ export interface NoProposal {
   /** `marketName` of every series that it trades there. */
   contracts: string[]
   reason: NoProposalReason
+  /**
+   * For `none_better`: how many other versions were compared, and how many could not be yet.
+   * Only with 0 of the second is it the best there is. Null for every other reason.
+   */
+  versions: { compared: number; notCompared: number } | null
   /** The reason in a sentence or two. They name neither the bot nor the strategy. */
   words: string
 }
 
 const WHOLE_BOT: Record<NoPlaces | "tests_unread", string> = {
-  unreadable: "The bot could not be read, so nobody can tell what it trades.",
+  unreadable:
+    "The bot could not be read, so nobody can tell what it trades. Try again in a minute.",
   plan_lost: "Its strategy is lost. Assign one again.",
   unknown_rule:
     "One of its rules is too old to be read. Assign its strategies again.",
@@ -86,7 +92,8 @@ function wordsOf(
     case "too_few_days":
       return `Too few shared days to compare${on(why.series)}: ${why.held} of ${PROPOSAL_DAYS.bar}.`
     case "tests_too_old":
-      return `The tests${on(why.series)} are more than ${MOST_DAYS_BACK} days behind, so nothing can be compared.`
+      // As `areTooOld` measures it: the last whole day, by the dates of New York.
+      return `The last full day of the tests${on(why.series)} is more than ${MOST_DAYS_BACK} days back, so nothing can be compared.`
   }
 }
 
@@ -107,7 +114,10 @@ export function noProposalsFor(
   titleOf: (hash: string) => string | undefined = () => undefined
 ): NoProposal[] {
   const whole = (reason: keyof typeof WHOLE_BOT): NoProposal[] => [
-    { side, strategy: null, contracts: [], reason, words: WHOLE_BOT[reason] },
+    {
+      ...{ side, strategy: null, contracts: [], reason, versions: null },
+      words: WHOLE_BOT[reason],
+    },
   ]
   const places = placesOf(reading)
   if (typeof places === "string") return whole(places)
@@ -128,6 +138,10 @@ export function noProposalsFor(
             : (titleOf(hash) ?? "A rule of your own"),
           contracts: [...contracts.values()],
           reason: why.kind,
+          versions:
+            why.kind === "none_better"
+              ? { compared: why.compared, notCompared: why.notCompared }
+              : null,
           words: wordsOf(why, contracts),
         },
       ]

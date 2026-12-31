@@ -474,11 +474,15 @@ still tested on the past, or after the nightly job has failed for days.
 - **A strategy without a proposal has a reason.** `judgePlaces`, which `proposeSwaps` takes its
   proposals from, gives each strategy on duty one of the two, so the reason never has a bar of
   its own. "None did clearly better" means that the others were compared and fell short of the
-  bar. "Too few shared days" and "tests behind" mean that nobody can tell yet. The other
+  bar, and it always says how many could not be compared yet. "Too few shared days" and tests
+  that end "more than 3 days back" mean that nobody can tell yet. The second one wins where
+  both are true, because waiting does not mend a nightly job that has stopped. The other
   reasons: no version may take the place, the rule is the owner's own, the bot is too old for
   the better version, or the bot, its plan or the tests could not be read.
   `apps/web/app/strategies/no-proposal.ts` writes the words once. The page shows them in one
   line for each bot at its end, and agents read them under `noProposals` in `strategies_list`.
+- **Both are about two bots:** those from before the list of bots, one with real money and one
+  on paper. A bot that was made later gets neither a proposal nor a reason.
 - **A proposal moves no bot.** It is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made
