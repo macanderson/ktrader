@@ -16,8 +16,10 @@ const (
 	alike = 50
 	// perMarket is how many Kalshi markets are proposed for one Polymarket market: the most alike.
 	perMarket = 3
-	// common words say nothing. A word that more than this share of Kalshi's markets use is not looked up.
-	commonOneIn = 20
+	// Common words say nothing. A word is not looked up when more than one in commonOneIn of Kalshi's markets
+	// use it, and more than commonAtLeast do: in a short list every word is common.
+	commonOneIn   = 20
+	commonAtLeast = 25
 )
 
 // Pair is one question for the judge.
@@ -69,7 +71,7 @@ func Candidates(polys []Poly, kalshis []Kalshi) []Pair {
 			uses[w] = append(uses[w], i)
 		}
 	}
-	tooCommon := len(kalshis)/commonOneIn + 1
+	tooCommon := max(len(kalshis)/commonOneIn, commonAtLeast)
 
 	var pairs []Pair
 	for _, p := range polys {
