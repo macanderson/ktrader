@@ -1,0 +1,227 @@
+/** All bots in a few numbers, from a real database, a made-up status and made-up prices. */
+import type { MarketSpec, Position } from "@ktrader/core"
+import { addBot, putAway } from "@ktrader/core/bots/list"
+import { newRunId } from "@ktrader/core/bots/run-id"
+import {
+  changeBotList,
+  ownerOfBot,
+  saveBotHistory,
+  writeBotStatus,
+} from "@ktrader/db"
+import { ensureSchema } from "@ktrader/db/client"
+import { outcomes } from "@ktrader/db/schema"
+import {
+  openTestDatabase,
+  startOver,
+  type TestDatabase,
+} from "@ktrader/db/testing/database"
+import { fill, order, outcome, run } from "@ktrader/db/testing/samples"
+import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+
+import {
+  botStatus,
+  NOW,
+  OWNER,
+  testTools,
+} from "../../../../server/testing/tools"
+import type { BotTools } from "../../bot/service"
+
+import { type BotsSummary, readBotsSummary } from "./summary"
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+const DOLLAR = 1_000_000
+const NOTHING = { trades: 0, unpriced: 0, pnl: 0 }
+
+let database: TestDatabase
+let tools: BotTools
+beforeAll(async () => {
+  database = await openTestDatabase()
+  await ensureSchema(database.db)
+})
+afterAll(() => database.close())
+beforeEach(async () => {
+  await startOver(database)
+  tools = await testTools(OWNER, () => Promise.resolve(database.db)).bot(
+    "paper"
+  )
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+/** Kalshi with these prices for YES. The markets close in an hour, unless they are named as closed. */
+const kalshi = (
+  prices: Record<string, [bid: number, ask: number]> = {},
+  closed: readonly string[] = []
+) => {
+  const markets = vi.fn<KalshiRest["markets"]>(({ tickers = [] }) =>
+    Promise.resolve(
+      tickers.flatMap((ticker): MarketRow[] => {
+        const found = prices[ticker]
+        const closeTs = NOW + (closed.includes(ticker) ? -1 : HOUR)
+        return found
+          ? [
+              {
+                spec: { ticker, closeTs } as MarketSpec,
+                quote: {
+                  ...{ ticker, ts: NOW, last: null, bidQty: 100, askQty: 100 },
+                  ...{ bid: found[0], ask: found[1] },
+                },
+                ...{ volume: 0, openInterest: 0 },
+              },
+            ]
+          : []
+      })
+    )
+  )
+  return { markets }
+}
+
+async function read(rest = kalshi()): Promise<BotsSummary> {
+  const answer = await readBotsSummary(tools, rest)
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  return answer.value
+}
+
+/** A run of one trade: ten contracts for 60 cents each, which pay a dollar each when it is won. */
+async function traded(
+  bot: { side: "real" | "paper"; id?: string },
+  ago: number,
+  result: "yes" | "no" | null = "yes"
+): Promise<string> {
+  const ts = NOW - ago
+  const id = newRunId(bot.side === "real", ts, bot.id)
+  const ticker = `KXBTC15M-${id}`
+  const one = { clientId: `${id}-${ticker}`, ticker, price: 6_000 }
+  await saveBotHistory(database.db, OWNER, {
+    run: run({
+      id,
+      mode: bot.side === "real" ? "live" : "paper",
+      startedTs: ts,
+    }),
+    orders: [order({ ...one, createdTs: ts })],
+    fills: [fill({ ...one, id: `${id}-fill`, qty: 1_000, ts })],
+  })
+  if (result)
+    await database.db.insert(outcomes).values({
+      ...outcome({ ticker, closeTs: ts + 60_000, result }),
+      recordedTs: NOW,
+    })
+  return ticker
+}
+
+const held = (ticker: string): Position => ({
+  ...{ ticker, qty: 1_000, cost: 6 * DOLLAR, realized: 0, fees: 0 },
+})
+
+const holds = (side: "real" | "paper", positions: Position[]) =>
+  writeBotStatus(tools.store, ownerOfBot(OWNER, { id: side, side }), {
+    ...botStatus(side === "real" ? "live" : "paper"),
+    ...{ state: "running", positions },
+  })
+
+describe("readBotsSummary", () => {
+  it("tells what each side made today, in 7 days and in all", async () => {
+    await traded({ side: "real" }, HOUR)
+    await traded({ side: "real" }, 3 * DAY, "no")
+    await traded({ side: "paper" }, 20 * DAY)
+    const { sides, problems } = await read()
+    expect(sides.real.made).toEqual({
+      ...{ today: 4 * DOLLAR, week: -2 * DOLLAR, all: -2 * DOLLAR },
+    })
+    expect(sides.paper.made).toEqual({ today: 0, week: 0, all: 4 * DOLLAR })
+    expect(problems).toEqual([])
+  })
+
+  it("counts each bot by itself, and keeps what one made that was put away", async () => {
+    const id = "b00001"
+    await changeBotList(tools.store, OWNER, (bots) =>
+      addBot(bots, {
+        ...{ id, name: "Second", side: "paper", series: null },
+        ...{ share: null, version: null, createdTs: NOW - DAY },
+      })
+    )
+    await traded({ side: "paper" }, HOUR)
+    await traded({ side: "paper", id }, 2 * HOUR, "no")
+    const before = await read()
+    expect(before.bots.map(({ name, made }) => [name, made?.all])).toEqual([
+      ["Real money", 0],
+      ["Paper", 4 * DOLLAR],
+      ["Second", -6 * DOLLAR],
+    ])
+    expect(before.sides.paper).toMatchObject({
+      ...{ bots: 2, made: { all: -2 * DOLLAR } },
+    })
+    await changeBotList(tools.store, OWNER, (bots) => putAway(bots, id, NOW))
+    const after = await read()
+    expect(after.bots).toHaveLength(2)
+    expect(after.sides.paper).toMatchObject({
+      ...{ bots: 1, made: { all: -2 * DOLLAR } },
+    })
+  })
+
+  it("tells what the open trades would bring now, and leaves out those with a result", async () => {
+    const open = await traded({ side: "real" }, HOUR, null)
+    const over = await traded({ side: "real" }, 2 * HOUR)
+    await holds("real", [held(open), held(over)])
+    const rest = kalshi({ [open]: [7_000, 7_200], [over]: [9_900, 10_000] })
+    const { sides, bots } = await read(rest)
+    expect(sides.real.open).toEqual({ trades: 1, unpriced: 0, pnl: DOLLAR })
+    expect(sides.paper.open).toEqual(NOTHING)
+    expect(bots[0]).toMatchObject({ word: "Running", isTrading: true })
+    expect(sides.real.trading).toBe(1)
+    expect(rest.markets).toHaveBeenCalledTimes(1)
+    expect(rest.markets).toHaveBeenCalledWith({ tickers: [open] })
+  })
+
+  it("has no number for a trade whose market is closed and has no result yet", async () => {
+    await holds("paper", [held("CLOSED")])
+    const { sides } = await read(kalshi({ CLOSED: [5_000, 5_100] }, ["CLOSED"]))
+    expect(sides.paper.open).toEqual({ trades: 1, unpriced: 1, pnl: null })
+  })
+
+  it("asks Kalshi for nothing when nothing is open", async () => {
+    const rest = kalshi()
+    expect((await read(rest)).sides.real.open).toEqual(NOTHING)
+    expect(rest.markets).not.toHaveBeenCalled()
+  })
+
+  it("answers with the rest, and says so, when Kalshi or the database is away", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    await traded({ side: "real" }, HOUR)
+    await holds("real", [held("OPEN")])
+    const noPrices = await read({
+      markets: () => Promise.reject(new Error("away")),
+    })
+    expect(noPrices.sides.real).toMatchObject({
+      made: { today: 4 * DOLLAR },
+      open: { trades: 1, unpriced: 1, pnl: null },
+    })
+    expect(noPrices.problems).toEqual([expect.stringMatching(/^Kalshi/)])
+
+    tools = { ...tools, openDb: () => Promise.reject(new Error("away")) }
+    const noDatabase = await read(kalshi({ OPEN: [7_000, 7_100] }))
+    expect(noDatabase.sides.real).toMatchObject({
+      made: null,
+      open: { trades: 1, pnl: DOLLAR },
+    })
+    expect(noDatabase.problems).toHaveLength(1)
+  })
+
+  it("is for nobody without a bot", async () => {
+    const viewer = { ...tools.viewer, role: "member" as const }
+    const answer = await readBotsSummary({ ...tools, viewer }, kalshi())
+    expect(answer).toMatchObject({ ok: false, status: 403 })
+  })
+})

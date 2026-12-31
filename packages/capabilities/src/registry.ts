@@ -732,6 +732,14 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  bots_summary: capability({
+    title: "Read what the bots made, in short",
+    description:
+      "All bots in a few numbers, for a quick look: whether each one trades, what it made today, in 7 days and in all after fees, and what its open trades stand at if they were sold right now. With the sums for real money and for paper, which also have what bots made that were put away since. The widgets on the owner's phone and Mac show the same. bots_list and bot_ledger say more.",
+    needs: "practice_bot",
+    effect: "read",
+    input: nothing,
+  }),
   bot_ledger: capability({
     title: "Read the profit and loss of a run",
     description:

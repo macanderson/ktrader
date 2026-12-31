@@ -180,7 +180,9 @@ Every address about one bot takes `?bot=<id>`.
 
 `GET /api/bots/run` and `bot_ledger` answer both for one run of one bot. `GET /api/bots` and
 `bots_list` do for the newest run of each, and `GET /api/strategies/runs` and
-`strategy_runs` for every run that one strategy took part in.
+`strategy_runs` for every run that one strategy took part in. `GET /api/bots/summary` and
+`bots_summary` sum it up for a quick look, with what the open trades stand at right now
+(`packages/core/src/records/open-profit.ts`). The widgets of `apps/widget` show that.
 
 - **The ledger** (`packages/core/src/records/run-ledger.ts`): one trade is one strategy on
   one side of one contract. It has what was bought, what was sold or that it was held to
