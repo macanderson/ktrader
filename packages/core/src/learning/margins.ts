@@ -3,7 +3,8 @@
  *
  * Predictions made on one day are not independent: the same move decides many
  * of them. So a New York day counts as one observation, however many
- * predictions it holds.
+ * predictions it holds. Rows about one event are settled by one number: each
+ * carries its part of the `weight` of that result (`Resolved.weight`).
  */
 import { studentInv } from "../math/student"
 import { newYorkDay } from "../time"
@@ -35,13 +36,27 @@ export interface DailyAverage {
   error: number
 }
 
-export function averageByDay(
-  rows: readonly { day: string; value: number }[]
-): DailyAverage {
-  const average = rows.reduce((sum, row) => sum + row.value, 0) / rows.length
+/** A number of one day. `weight` is what it counts, above 0, and 1 when it is left out. */
+export interface DayRow {
+  day: string
+  value: number
+  weight?: number
+}
+
+export function averageByDay(rows: readonly DayRow[]): DailyAverage {
+  let total = 0
+  let sum = 0
+  for (const { value, weight = 1 } of rows) {
+    total += weight
+    sum += weight * value
+  }
+  const average = sum / total
   const surplus = new Map<string, number>()
-  for (const { day, value } of rows)
-    surplus.set(day, (surplus.get(day) ?? 0) + value - average)
+  for (const { day, value, weight = 1 } of rows)
+    surplus.set(
+      day,
+      (surplus.get(day) ?? 0) + weight * value - weight * average
+    )
   const days = surplus.size
   const spread = Array.from(surplus.values()).reduce(
     (sum, daily) => sum + daily ** 2,
@@ -53,18 +68,17 @@ export function averageByDay(
     error:
       days < 2
         ? Number.POSITIVE_INFINITY
-        : Math.sqrt((spread * days) / (days - 1)) / rows.length,
+        : Math.sqrt((spread * days) / (days - 1)) / total,
   }
 }
 
 /**
  * Wilson's 95% interval for a share: how often something happens, from rows that
  * are 1 when it did and 0 when it did not. The rows of one day hang together, so
- * they are worth fewer independent ones: at least one per day.
+ * they are worth fewer independent ones: at least one per day. Rows that name the
+ * same `event` are worth one between them at most.
  */
-export function shareInterval(
-  rows: readonly { day: string; value: number }[]
-): {
+export function shareInterval(rows: readonly (DayRow & { event?: string })[]): {
   low: number
   high: number
 } {
@@ -72,7 +86,8 @@ export function shareInterval(
   if (days < 2) return { low: 0, high: 1 }
   const worth = (average * (1 - average)) / error ** 2
   // When every row is the same the error is 0 and says nothing: fall back to the days.
-  const n = Math.min(rows.length, Math.max(days, worth || days))
+  const events = new Set(rows.map((row, at) => row.event ?? at)).size
+  const n = Math.min(events, Math.max(days, worth || days))
   const t2n = errorsFor95(days) ** 2 / n
   const middle = (average + t2n / 2) / (1 + t2n)
   const half = Math.sqrt(t2n * (average * (1 - average) + t2n / 4)) / (1 + t2n)

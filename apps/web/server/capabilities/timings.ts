@@ -2,7 +2,14 @@
  * How old the bot's numbers were when it decided, for whoever measures it. The bot
  * writes all of it down already (`docs/bot.md`, "How fast it is"): these only read it.
  */
-import type { BotTurn, SignalCost, SignalEntry } from "@ktrader/core"
+import type {
+  BotTurn,
+  OrderLineTimes,
+  SignalCost,
+  SignalEntry,
+} from "@ktrader/core"
+import type { DelayDay, DelayOf } from "@ktrader/core/records/order-delay"
+import { delayOf } from "@ktrader/core/records/order-delay"
 import { SPEED_KEYS } from "@ktrader/core/records/speed"
 import type { SpeedReport } from "@ktrader/core/records/speed"
 
@@ -47,7 +54,32 @@ export function plainTiming(decision: BotTurn) {
   }
 }
 
-/** What belongs beside the words of a signal's line. Nothing for any other line. `cost` is what `signalCosts` made of it. */
+const namedDelay = (times: OrderLineTimes) => {
+  const { tickToOrderMs, heardToOrderMs, orderToAnswerMs } = delayOf(times)
+  return {
+    indexToOrderMs: tickToOrderMs,
+    ofThatTheBotMs: heardToOrderMs,
+    orderToAnswerMs,
+  }
+}
+
+const plainDelay = (delay: DelayOf | null) =>
+  delay && {
+    orders: delay.orders,
+    middleMs: delay.middleMs,
+    slowestTenthMs: delay.slowMs,
+  }
+
+/** One day of `bot_delays`. */
+export const plainDelayDay = (one: DelayDay) => ({
+  day: one.day,
+  ordersTimed: one.timed,
+  indexToOrder: plainDelay(one.tickToOrder),
+  ofThatTheBot: plainDelay(one.heardToOrder),
+  orderToAnswer: plainDelay(one.orderToAnswer),
+})
+
+/** What belongs beside the words of a signal's line and of the end of its order. Nothing for any other line. `cost` is what `signalCosts` made of it. */
 export const signalTiming = ({ line }: SignalEntry, cost?: SignalCost) =>
   line.kind === "signal"
     ? {
@@ -59,4 +91,6 @@ export const signalTiming = ({ line }: SignalEntry, cost?: SignalCost) =>
         indexBehindPriceMs: line.indexDelayMs ?? null,
         newestMinuteBehindIndexMs: line.minuteAgeMs ?? null,
       }
-    : {}
+    : line.kind === "order" && line.times
+      ? { clientId: line.clientId, ...namedDelay(line.times) }
+      : {}

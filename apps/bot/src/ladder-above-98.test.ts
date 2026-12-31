@@ -355,25 +355,33 @@ describe("the stake of the hour", () => {
     expect(Math.round(quarter * 100)).toBe(Math.floor(whole * 100 * 0.25))
   })
 
-  it("is used up by what an earlier run holds on another strike of the hour", async () => {
-    const plan = { kind: "set" as const, legs: [ladderLeg()] }
-    const { desk, trader } = await ladderBot({ ...withMoney, plan })
-    await until(desk, QUARTER + 70_000, TWO)
-    const first = heldOn(trader)[strikeAt(49_900)] ?? 0
-    expect(first).toBeGreaterThan(0)
-    // The owner stops the bot and starts it again. The new run remembers no order of this hour.
-    await desk.control({ enabled: false })
-    await until(desk, QUARTER + 90_000, DULL_LADDER)
-    await desk.arm(LADDER_ABOVE_98, {
-      ...withMoney,
-      plan,
-      armedUntil: desk.now + HOUR,
-    })
-    await until(desk, QUARTER + 250_000, ONE)
-    // The odds on 50,000 are lower, so the whole stake there is smaller than what lies on 49,900.
-    expect(heldOn(trader)).toEqual({ [strikeAt(49_900)]: first })
-    expect((await countsOf(desk))?.run).toMatchObject({ size: 3 })
-  })
+  it.each([
+    // The rule is another one, so the new run may buy this hour. The stake says no.
+    ["another rule", { ...LADDER_ABOVE_98, maxEntries: 2 }, { size: 3 }],
+    // The same rule has had its purchase of this hour, whichever run it was in.
+    ["the same rule", LADDER_ABOVE_98, { most_buys: 3 }],
+  ])(
+    "is used up by what an earlier run holds on another strike of the hour: %s",
+    async (_name, rule, counted) => {
+      const plan = { kind: "set" as const, legs: [ladderLeg()] }
+      const { desk, trader } = await ladderBot({ ...withMoney, plan })
+      await until(desk, QUARTER + 70_000, TWO)
+      const first = heldOn(trader)[strikeAt(49_900)] ?? 0
+      expect(first).toBeGreaterThan(0)
+      // The owner stops the bot and starts it again.
+      await desk.control({ enabled: false })
+      await until(desk, QUARTER + 90_000, DULL_LADDER)
+      await desk.arm(LADDER_ABOVE_98, {
+        ...withMoney,
+        plan: { kind: "set", legs: [{ ...ladderLeg(), rule }] },
+        armedUntil: desk.now + HOUR,
+      })
+      await until(desk, QUARTER + 250_000, ONE)
+      // The odds on 50,000 are lower, so the whole stake there is smaller than what lies on 49,900.
+      expect(heldOn(trader)).toEqual({ [strikeAt(49_900)]: first })
+      expect((await countsOf(desk))?.run).toMatchObject(counted)
+    }
+  )
 
   it("is not what a strategy on the 15-minute window has: each buys with its own", async () => {
     const alone = await ladderBot({

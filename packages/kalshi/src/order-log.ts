@@ -37,6 +37,8 @@ export interface OrderRecord {
   /** What the caller gets to see. Replaced with every change, never modified. */
   order: Order
   phase: Phase
+  /** Whether a request for it went out in this run. */
+  isSent: boolean
   /** What Kalshi says has filled. The fills themselves can arrive a moment later. */
   saidFilled: Qty
   readonly fillIds: Set<string>
@@ -138,6 +140,7 @@ export class OrderLog {
         error: null,
       },
       phase: "queued",
+      isSent: false,
       saidFilled: 0,
       fillIds: new Set(),
       value: 0,
@@ -160,6 +163,7 @@ export class OrderLog {
   }
 
   sent(record: OrderRecord): void {
+    record.isSent = true
     record.phase = "sent"
   }
 

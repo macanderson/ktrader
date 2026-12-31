@@ -53,7 +53,8 @@ export function nightNews(
   {
     numbers: { nights, learned },
     through,
-  }: Pick<NightlyReading, "numbers" | "through">,
+    taughtDay,
+  }: Pick<NightlyReading, "numbers" | "through" | "taughtDay">,
   traded: readonly string[],
   now: number,
   nightAlone: readonly string[] = []
@@ -83,7 +84,7 @@ export function nightNews(
     ...(without.length > 0 ? [noNights(without)] : []),
     // Two series of one coin have the same nights.
     ...new Set(old),
-    ...oldLearning(through, withNight, now),
+    ...oldLearning({ through, taughtDay }, withNight, now),
   ]
   return problems.length === 0 ? null : problems.join(" ")
 }

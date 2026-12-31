@@ -315,6 +315,30 @@ async function run(seed: number): Promise<Tally> {
   return tally
 }
 
+describe("a process that takes over", () => {
+  it("names the books to hear all the way through", async () => {
+    const desk = bench(BEGIN)
+    const one = desk.trader("a")
+    await desk.arm(BUSY)
+    await desk.run(2 * SECOND)
+    const two = desk.trader("b")
+    await desk.run(2 * SECOND)
+    expect(two.isHolding).toBe(false)
+
+    // Other bots of the thread look while this one waits for the store, and the desk drops what none of them names.
+    const heard: boolean[] = []
+    const read = desk.store.read.bind(desk.store)
+    desk.store.read = (name) => {
+      heard.push(two.booksToHear !== null)
+      return read(name)
+    }
+    one.leave()
+    await desk.run(10 * SECOND)
+    expect(two.isHolding).toBe(true)
+    expect(heard).not.toContain(false)
+  })
+})
+
 describe("shifts on a schedule that is not kept", () => {
   it(
     `hand over without two traders, a lost order or a broken log on ${SEEDS} days`,

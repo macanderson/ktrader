@@ -278,6 +278,23 @@ describe("when the index does not come", () => {
     expect(only(test.lines, "resume")).toHaveLength(1)
   })
 
+  it("goes on asking for every name once Kalshi has accepted them all", async () => {
+    const test = await run()
+    await accepted(test)
+    for (let i = 0; i < 3; i++) test.exchange.refuseCommand("subscribe", 18)
+    test.exchange.disconnect()
+    await until(() => test.subscribed().length === 2, "the refused try")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    // Longer than the feed gives Kalshi to accept the names the first time.
+    test.clock.jump(21_000)
+    await until(() => test.subscribed().length === 5, "the accepted try")
+
+    expect(test.subscribed()).toEqual(
+      Array.from({ length: 5 }, () => Object.values(INDEX_IDS))
+    )
+    expect(test.logs).toEqual([])
+  })
+
   it("says plainly when the key may not read the index", async () => {
     const test = await run({ notAllowed: ["cfbenchmarks_value"] })
     await accepted(test)
