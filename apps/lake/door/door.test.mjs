@@ -1,0 +1,504 @@
+// Proves the lake's door: `author` gets no held-back row and no sealed one through any table, view or
+// the s3() function, `judge` gets the held-back ones, and every read is logged with its purpose.
+//
+// Run: node --test apps/lake/door/door.test.mjs, with the ClickHouse of ../sql/clickhouse-version.txt
+// on the path or named in CLICKHOUSE. It starts a server of its own on made-up rows, about 20 seconds.
+// Parts: 1 what the contract says, 2 a made-up lake, 3 asking, 4 the tests.
+//
+// The contract: `notes/platform/all-data/SPEC.md` of ktrader-data, "The door". Part 1 says it a second
+// time on purpose, so a change of the door that opens a table fails here until this file agrees.
+//
+// The door is the program that DOOR names, otherwise apply.mjs beside this file. It runs again whenever
+// a table or a setting changed, finds the tables in the server, and is given by its environment:
+//   CLICKHOUSE_URL, CLICKHOUSE_USER, CLICKHOUSE_PASSWORD   the server and a login that may make logins
+//   AUTHOR_PASSWORD, JUDGE_PASSWORD, LOADER_PASSWORD       what the three logins get
+//   HOLD_DAYS                                              the hold. Missing: every held row stays shut
+import assert from "node:assert/strict"
+import { execFile, spawn } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, before, test } from "node:test"
+import { setTimeout as sleep } from "node:timers/promises"
+import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
+
+import { madeUpS3 } from "./made-up-s3.mjs"
+
+const here = dirname(fileURLToPath(import.meta.url))
+const clickhouse = process.env.CLICKHOUSE ?? "clickhouse"
+const door = process.env.DOOR ?? join(here, "apply.mjs")
+
+// 1 What the contract says ------------------------------------------------------------------------
+
+const HELD = [
+  "book_changes",
+  "book_full",
+  "quotes",
+  "perp_changes",
+  "perp_full",
+  "perp_quotes",
+  "under_book",
+  "under_orders",
+  "poly_book_changes",
+  "poly_book_full",
+  "poly_quotes",
+  "second",
+  "notes",
+]
+const OPEN = [
+  "trades",
+  "perp_trades",
+  "under_trades",
+  "poly_trades",
+  "candles",
+  "index_1s",
+  "index_5hz",
+  "life",
+  "poly_life",
+  "poly_markets",
+  "ref_series",
+  "ref_events",
+  "ref_markets",
+  "ref_milestones",
+  "ref_live",
+  "match",
+  "loaded",
+]
+// In neither list of the contract, so held.
+const UNNAMED = "a_table_of_tomorrow"
+const PURPOSE = "issue 251: the test of the door"
+
+// 2 A made-up lake ----------------------------------------------------------------------------------
+// Each table has a fast part and an older part on S3, and a view of the table's name over both. Every
+// row says in `extra`, a column that all tables have, what it is: `open`, `held` or `sealed`.
+
+const PASSWORDS = {
+  boss: "made-up-boss",
+  author: "made-up-author",
+  judge: "made-up-judge",
+  loader: "made-up-loader",
+}
+const DAY = 86_400_000
+const HOLD = 28
+let folder, server, s3, url, today
+
+const freePort = () =>
+  new Promise((done) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address()
+      probe.close(() => done(port))
+    })
+  })
+
+/** A moment of a UTC day that lies `days` before today, in ns, as SQL. `of` is a share of the day. */
+const momentOf = (days, of) =>
+  `toUInt64(${today - days * DAY + Math.floor(of * (DAY - 1))}) * 1000000`
+
+// The days next to the edge, at their first and last moment: the hold opens whole days.
+const rows = (mark) =>
+  mark === "sealed"
+    ? [[HOLD + 30, 0.5, "sealed"]]
+    : [
+        [HOLD + 30, 0.5, "open"],
+        [HOLD + 1, 0, "open"],
+        [HOLD + 1, 1, "open"],
+        [HOLD, 0, "held"],
+        [HOLD, 1, "held"],
+        [0, 0, "held"],
+      ]
+const selectRows = (mark) =>
+  rows(mark)
+    .map(
+      ([days, of, extra]) =>
+        `SELECT ${momentOf(days, of)} AS recv_ns, 'T' AS ticker, '${extra}' AS extra`
+    )
+    .join(" UNION ALL ")
+
+const parquet = (kind, table) =>
+  `'${s3.address}/lake/${kind}/${table}/date=2030-01-01/hour=00/a.parquet', 'k', 's', 'Parquet'`
+
+async function makeTable(database, table, kind, mark) {
+  const columns = "(recv_ns UInt64, ticker String, extra String)"
+  const name = `${database}.${table}`
+  await boss(
+    `CREATE TABLE ${name}_fast ${columns} ENGINE = MergeTree ORDER BY (ticker, recv_ns)`
+  )
+  await boss(`INSERT INTO ${name}_fast ${selectRows(mark)}`)
+  await boss(
+    `INSERT INTO FUNCTION s3(${parquet(kind, table)}) ${selectRows(mark)}`
+  )
+  await boss(
+    `CREATE TABLE ${name}_older ${columns} ENGINE = S3(${parquet(kind, table)})`
+  )
+  await boss(
+    `CREATE VIEW ${name} SQL SECURITY INVOKER AS SELECT recv_ns, ticker, extra FROM ${name}_fast UNION ALL SELECT recv_ns, ticker, extra FROM ${name}_older`
+  )
+}
+
+async function applyDoor(hold) {
+  const { HOLD_DAYS: _, ...env } = process.env
+  await promisify(execFile)(process.execPath, [door], {
+    env: {
+      ...env,
+      CLICKHOUSE_URL: url,
+      CLICKHOUSE_USER: "boss",
+      CLICKHOUSE_PASSWORD: PASSWORDS.boss,
+      AUTHOR_PASSWORD: PASSWORDS.author,
+      JUDGE_PASSWORD: PASSWORDS.judge,
+      LOADER_PASSWORD: PASSWORDS.loader,
+      ...(hold === undefined ? {} : { HOLD_DAYS: String(hold) }),
+    },
+  })
+}
+
+before(async () => {
+  // The rows lie around midnight UTC, so the day must not end while the tests run.
+  const left = DAY - (Date.now() % DAY)
+  if (left < 120_000) await sleep(left + 1000)
+  today = Math.floor(Date.now() / DAY) * DAY
+
+  folder = mkdtempSync(join(tmpdir(), "lake-door-"))
+  mkdirSync(join(folder, "s3"))
+  s3 = await madeUpS3(join(folder, "s3"))
+  const [http, tcp] = [await freePort(), await freePort()]
+  url = `http://127.0.0.1:${http}/`
+  // What the package's own config.xml has and matters here: the four switches of access.
+  writeFileSync(
+    join(folder, "config.xml"),
+    `<clickhouse>
+      <logger><level>warning</level><log>${folder}/log</log></logger>
+      <listen_host>127.0.0.1</listen_host><http_port>${http}</http_port><tcp_port>${tcp}</tcp_port>
+      <path>${folder}/data/</path><tmp_path>${folder}/tmp/</tmp_path><user_files_path>${folder}/files/</user_files_path>
+      <user_directories><users_xml><path>${folder}/users.xml</path></users_xml><local_directory><path>${folder}/access/</path></local_directory></user_directories>
+      <access_control_improvements>
+        <users_without_row_policies_can_read_rows>true</users_without_row_policies_can_read_rows>
+        <select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>
+        <select_from_information_schema_requires_grant>true</select_from_information_schema_requires_grant>
+        <settings_constraints_replace_previous>true</settings_constraints_replace_previous>
+      </access_control_improvements>
+      <query_log><database>system</database><table>query_log</table></query_log>
+    </clickhouse>`
+  )
+  writeFileSync(
+    join(folder, "users.xml"),
+    `<clickhouse><profiles><default/></profiles><quotas><default/></quotas><users><boss>
+      <password>${PASSWORDS.boss}</password><networks><ip>127.0.0.1</ip></networks><profile>default</profile><quota>default</quota>
+      <access_management>1</access_management><named_collection_control>1</named_collection_control>
+    </boss></users></clickhouse>`
+  )
+  server = spawn(
+    clickhouse,
+    ["server", `--config-file=${join(folder, "config.xml")}`],
+    { cwd: folder, stdio: "ignore" }
+  )
+  let failed
+  server.on("error", (error) => (failed = error))
+  server.on("exit", (code) => (failed ??= new Error(`it ended with ${code}`)))
+  for (;;) {
+    if (failed) throw new Error(`No ClickHouse server: ${failed.message}`)
+    if (
+      await fetch(`${url}ping`).then(
+        (r) => r.ok,
+        () => false
+      )
+    )
+      break
+    await sleep(100)
+  }
+
+  await boss("CREATE DATABASE lake")
+  await boss("CREATE DATABASE lake_sealed")
+  await Promise.all(
+    [...HELD, ...OPEN, UNNAMED].map((table) =>
+      makeTable("lake", table, "v1", "all")
+    )
+  )
+  await makeTable("lake_sealed", "trades", "v1-sealed", "sealed")
+  await boss(
+    "CREATE VIEW lake.both SQL SECURITY INVOKER AS SELECT * FROM lake.quotes UNION ALL SELECT * FROM lake.poly_quotes"
+  )
+  // A mistake that somebody will make: this kind of view reads with its maker's rights.
+  await boss(
+    "CREATE VIEW lake.past_the_door DEFINER = boss SQL SECURITY DEFINER AS SELECT * FROM lake.book_full_fast"
+  )
+  await applyDoor(HOLD)
+})
+
+after(async () => {
+  s3?.stop()
+  if (server && server.exitCode === null) {
+    const ended = new Promise((done) => server.once("exit", done))
+    server.kill("SIGKILL")
+    await ended
+  }
+  if (folder) rmSync(folder, { recursive: true, force: true })
+})
+
+// 3 Asking ------------------------------------------------------------------------------------------
+
+async function ask(login, sql, purpose = PURPOSE) {
+  const response = await fetch(
+    `${url}?log_comment=${encodeURIComponent(purpose)}`,
+    {
+      method: "POST",
+      body: sql,
+      headers: {
+        "X-ClickHouse-User": login,
+        "X-ClickHouse-Key": PASSWORDS[login],
+      },
+    }
+  )
+  const text = (await response.text()).trim()
+  return { ok: response.ok && !/DB::Exception/.test(text), text }
+}
+
+async function boss(sql) {
+  const { ok, text } = await ask("boss", sql)
+  assert.ok(ok, `${sql}\n${text}`)
+  return text
+}
+
+/** How many rows of each mark a login gets from a table. `refused`: the server gave none at all. */
+async function marks(login, table) {
+  const { ok, text } = await ask(
+    login,
+    `SELECT extra, count() FROM ${table} GROUP BY extra ORDER BY extra FORMAT TSV`
+  )
+  if (!ok) return "refused"
+  return Object.fromEntries(
+    text === ""
+      ? []
+      : text.split("\n").map((line) => {
+          const [mark, count] = line.split("\t")
+          return [mark, Number(count)]
+        })
+  )
+}
+
+/** Every table and view with rows of the lake, whatever it is called, as the server lists them. */
+async function relations() {
+  const text = await boss(
+    `SELECT DISTINCT concat(database, '.', table) FROM system.columns
+     WHERE name = 'extra' AND database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
+     ORDER BY 1 FORMAT TSV`
+  )
+  return text.split("\n")
+}
+const isSealed = (relation) => relation.startsWith("lake_sealed.")
+const isOpen = (relation) =>
+  OPEN.includes(relation.replace(/^lake\./, "").replace(/_(fast|older)$/, ""))
+const isUnion = (relation) => !/_(fast|older)$/.test(relation)
+
+// 4 The tests ---------------------------------------------------------------------------------------
+
+test("author gets no held-back and no sealed row through any table or view, and every open one", async () => {
+  const all = await relations()
+  assert.ok(all.length > 90, `only ${all.length} tables and views`)
+  for (const relation of all) {
+    const got = await marks("author", relation)
+    if (relation === "lake.past_the_door") {
+      assert.ok(got === "refused" || !got.held, relation)
+    } else if (isSealed(relation)) {
+      assert.equal(got, "refused", relation)
+    } else {
+      const parts = relation === "lake.both" ? 4 : isUnion(relation) ? 2 : 1
+      const want = { open: 3 * parts }
+      if (isOpen(relation)) want.held = 3 * parts
+      assert.deepEqual(got, want, relation)
+    }
+  }
+})
+
+test("judge gets the held-back rows of every table and view, and no sealed one", async () => {
+  for (const relation of await relations()) {
+    if (relation === "lake.past_the_door") continue
+    const got = await marks("judge", relation)
+    if (isSealed(relation)) {
+      assert.equal(got, "refused", relation)
+      continue
+    }
+    const parts = relation === "lake.both" ? 4 : isUnion(relation) ? 2 : 1
+    assert.deepEqual(got, { open: 3 * parts, held: 3 * parts }, relation)
+  }
+})
+
+test("loader gets the sealed rows too", async () => {
+  assert.deepEqual(await marks("loader", "lake_sealed.trades"), { sealed: 2 })
+  assert.deepEqual(await marks("loader", "lake.book_full"), {
+    open: 6,
+    held: 6,
+  })
+})
+
+test("author and judge read no file themselves, by s3() or another way", async () => {
+  const files = ["v1", "v1-sealed"].flatMap((kind) => [
+    `s3(${parquet(kind, "trades")})`,
+    `s3(${parquet(kind, "trades").replaceAll("2030-01-01", "*")})`,
+    `url('${s3.address}/lake/${kind}/trades/date=2030-01-01/hour=00/a.parquet', 'Parquet')`,
+  ])
+  const own = [
+    `file('a.parquet', 'Parquet')`,
+    `remote('127.0.0.1', 'lake', 'book_full', 'boss', '${PASSWORDS.boss}')`,
+    "system.query_log",
+    "system.parts",
+  ]
+  // The same files do open for whoever has the right: otherwise a refusal below would prove nothing.
+  assert.match(await boss(`SELECT count() FROM ${files[0]}`), /^6$/)
+  assert.match(await boss(`SELECT count() FROM ${files[3]}`), /^1$/)
+  for (const login of ["author", "judge"])
+    for (const source of [...files, ...own]) {
+      const { ok, text } = await ask(login, `SELECT * FROM ${source}`)
+      assert.ok(!ok, `${login}: ${source}`)
+      assert.match(text, /ACCESS_DENIED|UNKNOWN_TABLE|READONLY/, source)
+    }
+  // Three locks hold those shut, so one that is missing would not show above: `readonly`, and two rights.
+  const rights = await boss(
+    `SELECT DISTINCT access_type FROM system.grants
+     WHERE user_name IN ('author', 'judge') OR role_name != '' FORMAT TSV`
+  )
+  assert.equal(rights, "SELECT")
+})
+
+test("no function, condition or error message tells author what a held-back row holds", async () => {
+  for (const table of ["book_full", "book_full_fast", "book_full_older"]) {
+    const { ok, text } = await ask(
+      "author",
+      `SELECT count() FROM lake.${table} WHERE throwIf(extra = 'held', 'it is there') = 0`
+    )
+    assert.ok(ok, `lake.${table}: ${text}`)
+  }
+  for (const source of [
+    "merge('lake', '^book_full')",
+    "view(SELECT * FROM lake.book_full)",
+    "(SELECT * FROM lake.book_full_fast FINAL)",
+  ]) {
+    const got = await marks("author", source)
+    assert.ok(got === "refused" || !got.held, source)
+  }
+  const index = await ask(
+    "author",
+    "SELECT * FROM mergeTreeIndex('lake', 'book_full_fast')"
+  )
+  assert.ok(!index.ok, index.text)
+})
+
+test("author and judge write nothing", async () => {
+  for (const login of ["author", "judge"])
+    for (const sql of [
+      "INSERT INTO lake.trades_fast SELECT 1, 'T', 'open'",
+      "ALTER TABLE lake.trades_fast DELETE WHERE 1",
+      "DROP TABLE lake.trades_fast",
+      "CREATE TABLE lake.own (a UInt8) ENGINE = Memory",
+      `CREATE USER ${login}2`,
+      "GRANT SELECT ON *.* TO author",
+      `DROP ROW POLICY IF EXISTS hold ON lake.book_full_fast`,
+      `INSERT INTO FUNCTION s3(${parquet("v1", "own")}) SELECT 1`,
+    ]) {
+      const { ok } = await ask(login, sql)
+      assert.ok(!ok, `${login}: ${sql}`)
+    }
+})
+
+test("a table that came after the door is shut until the door runs again", async () => {
+  await makeTable("lake", "came_later", "v1", "all")
+  for (const login of ["author", "judge"])
+    for (const part of ["", "_fast", "_older"])
+      assert.equal(await marks(login, `lake.came_later${part}`), "refused")
+  await applyDoor(HOLD)
+  assert.deepEqual(await marks("author", "lake.came_later"), { open: 6 })
+  assert.deepEqual(await marks("judge", "lake.came_later"), {
+    open: 6,
+    held: 6,
+  })
+})
+
+test("a read without a purpose of 20 characters is refused, on open tables too", async () => {
+  for (const login of ["author", "judge"])
+    for (const table of ["lake.trades", "lake.book_full", "lake.index_1s_fast"])
+      for (const purpose of ["", "x".repeat(19), " ".repeat(30)]) {
+        const { ok } = await ask(login, `SELECT * FROM ${table}`, purpose)
+        assert.ok(!ok, `${login} read ${table} for "${purpose}"`)
+      }
+  const { ok, text } = await ask(
+    "author",
+    "SELECT * FROM lake.trades",
+    "x".repeat(20)
+  )
+  assert.ok(ok, text)
+})
+
+test("every read is logged with its login and its purpose, refused ones too, and nobody switches that off", async () => {
+  const refused = `SELECT * FROM s3(${parquet("v1", "trades")})`
+  await ask("author", "SELECT count() FROM lake.trades", `${PURPOSE}, a`)
+  await ask("judge", "SELECT count() FROM lake.book_full", `${PURPOSE}, b`)
+  await ask("author", refused, `${PURPOSE}, c`)
+  for (const login of ["author", "judge"])
+    for (const off of [
+      "log_queries = 0",
+      "log_queries_probability = 0",
+      "log_queries_min_query_duration_ms = 100000",
+      "log_queries_min_type = 'EXCEPTION_WHILE_PROCESSING'",
+      "log_queries_cut_to_length = 1",
+    ]) {
+      const { ok } = await ask(
+        login,
+        `SELECT count() FROM lake.trades SETTINGS ${off}`
+      )
+      assert.ok(!ok, `${login}: ${off}`)
+    }
+  await boss("SYSTEM FLUSH LOGS")
+  const reads = await boss(
+    "SELECT concat(database, '.', name) FROM system.tables WHERE name = 'reads' FORMAT TSV"
+  )
+  assert.match(reads, /^\w+\.reads$/, "one table `reads`")
+  for (const login of ["author", "judge"])
+    assert.ok(!(await ask(login, `SELECT * FROM ${reads}`)).ok, login)
+  const { ok, text } = await ask(
+    "loader",
+    `SELECT login, purpose, query, rows_given, error != '' FROM ${reads}
+     WHERE purpose LIKE '${PURPOSE}, %' ORDER BY purpose FORMAT JSONCompactEachRow`
+  )
+  assert.ok(ok, text)
+  assert.deepEqual(
+    text.split("\n").map((line) => JSON.parse(line).map(String)),
+    [
+      ["author", `${PURPOSE}, a`, "SELECT count() FROM lake.trades", "1", "0"],
+      [
+        "judge",
+        `${PURPOSE}, b`,
+        "SELECT count() FROM lake.book_full",
+        "1",
+        "0",
+      ],
+      // ClickHouse leaves the key of a file out of its log.
+      [
+        "author",
+        `${PURPOSE}, c`,
+        refused.replace("'s', 'Parquet'", "'[HIDDEN]', 'Parquet'"),
+        "0",
+        "1",
+      ],
+    ]
+  )
+})
+
+// Last: it changes the hold.
+test("the hold is as long as the setting says, and without a setting nothing held opens", async () => {
+  await applyDoor(HOLD + 1)
+  assert.deepEqual(await marks("author", "lake.book_full_fast"), { open: 1 })
+  await applyDoor(HOLD - 1)
+  assert.deepEqual(await marks("author", "lake.book_full_fast"), {
+    open: 3,
+    held: 2,
+  })
+  await applyDoor(undefined).catch(() => {})
+  for (const table of ["lake.book_full_fast", "lake.book_full_older"]) {
+    const got = await marks("author", table)
+    assert.ok(
+      got === "refused" || Object.keys(got).length === 0,
+      `${table}: ${JSON.stringify(got)}`
+    )
+  }
+})
