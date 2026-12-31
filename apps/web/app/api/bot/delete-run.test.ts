@@ -5,6 +5,7 @@ import {
   type SignalEntry,
   type SignalLine,
 } from "@ktrader/core"
+import { newRunId } from "@ktrader/core/bots/run-id"
 import {
   appendSignals,
   type BotRun,
@@ -248,6 +249,12 @@ describe("deleting a run on paper", () => {
       const answer = await readBot(tools)
       return answer.ok ? answer.value.status?.endedPaperRuns : null
     }
+    expect(await shown()).toEqual([first, second])
+    // Another bot on paper traded at the same time. Its run was never a part of these.
+    const startedTs = NOW - 2.5 * HOUR
+    const others = newRunId(false, startedTs, "b00001")
+    await save(others, { startedTs, endedTs: NOW - 2 * HOUR })
+    expect((await deleteRun(tools, { runId: others })).ok).toBe(true)
     expect(await shown()).toEqual([first, second])
     await deleteRun(tools, { runId: "gone" })
     expect(await shown()).toEqual([second])

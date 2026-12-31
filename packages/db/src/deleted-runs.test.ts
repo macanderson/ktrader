@@ -88,6 +88,17 @@ describe("deleting a run on paper", () => {
     expect(await deletePaperRun(db, ME, "gone")).toBe(false)
   })
 
+  it("answers false to the slower of two that delete the same run at once", async () => {
+    await save("gone")
+    const both = [
+      deletePaperRun(db, ME, "gone"),
+      deletePaperRun(db, ME, "gone"),
+    ]
+    expect(await Promise.all(both)).toEqual([true, false])
+    expect(await rowsOf("gone")).toEqual([0, 0, 0, 0])
+    expect(await listDeletedRuns(db, ME)).toHaveLength(1)
+  })
+
   it("lets a bot that runs send rows of it on, and keeps none of them", async () => {
     await save("gone")
     await deletePaperRun(db, ME, "gone")

@@ -279,7 +279,8 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
       ...status,
       endedPaperRuns: withoutDeleted(
         status.endedPaperRuns,
-        await readDeleted(tools)
+        await readDeleted(tools),
+        botIdOf(viewer)
       ),
     }
   return yes(
