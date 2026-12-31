@@ -7,6 +7,7 @@ import type { BotPlan, Price, RunMode, SignalEntry } from "@ktrader/core"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import type { Ending } from "@ktrader/core/market"
 import { endingAt } from "@ktrader/core/market"
+import { isSaleOrder } from "@ktrader/core/orders"
 import type { LedgerFill } from "@ktrader/core/records/run-ledger"
 import { and, desc, eq, inArray } from "drizzle-orm"
 
@@ -61,7 +62,8 @@ export async function listRunFills(
   const rows = await db
     .select({
       ...{ runId, clientId, ticker, book, price, qty, fee, ts },
-      isSale: botOrders.reduceOnly,
+      reduceOnly: botOrders.reduceOnly,
+      reason: botOrders.reason,
       mode: botRuns.mode,
       plan: botRuns.plan,
       result: outcomes.result,
@@ -95,14 +97,18 @@ export async function listRunFills(
   const placeOf = (run: { id: string; mode: RunMode }, market: string) =>
     `${run.mode} ${botOfRun(run)} ${market}`
   const traded = new Map<string, Set<string>>()
-  for (const { mode, plan, result, isSale, ...fill } of rows) {
+  for (const { mode, plan, result, reduceOnly, reason, ...fill } of rows) {
     if (!plans.has(fill.runId)) plans.set(fill.runId, planOfRun(plan))
     if (result === null) open.add(fill.ticker)
     else results.set(fill.ticker, result)
     const place = placeOf({ id: fill.runId, mode }, fill.ticker)
     const there = held.get(place) ?? []
     // A fill whose order was never saved is a purchase: every sale of the bot is saved first.
-    there.push({ ...fill, isSale: isSale ?? false })
+    const isSale =
+      reduceOnly !== null &&
+      reason !== null &&
+      isSaleOrder({ reduceOnly, reason })
+    there.push({ ...fill, isSale })
     held.set(place, there)
     const places = traded.get(fill.runId) ?? new Set()
     traded.set(fill.runId, places.add(place))

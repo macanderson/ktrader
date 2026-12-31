@@ -1,6 +1,7 @@
 import type { SignalLine } from "@ktrader/core"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import type { SignalEntry } from "@ktrader/core/bot"
+import { WAITING_AT_TARGET } from "@ktrader/core/orders"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { memoryStore } from "./blob"
@@ -76,6 +77,33 @@ describe("the fills of a run", () => {
         `${RUN} ONLY-${RUN} bought`,
       ].sort()
     )
+  })
+
+  it("know the sale that waited at the target, which could have opened a position too", async () => {
+    const id = newRunId(false, NOW + 1_000)
+    const offer = order({ clientId: `${id}-target`, book: "ask" })
+    await saveBotHistory(db, viewer, {
+      run: run({ id }),
+      orders: [
+        { ...offer, reason: WAITING_AT_TARGET },
+        order({ clientId: `${id}-down`, book: "ask" }),
+      ],
+      fills: ["target", "down"].map((name) =>
+        fill({
+          ...{ id: name, clientId: `${id}-${name}`, book: "ask" },
+          ticker: `TARGET-${id}`,
+        })
+      ),
+    })
+    const { of } = await read([id])
+    expect(
+      of(id)
+        .map(({ clientId, isSale }) => [clientId, isSale])
+        .sort()
+    ).toEqual([
+      [`${id}-down`, false],
+      [`${id}-target`, true],
+    ])
   })
 
   it("are never mixed with those of another bot on the same market", async () => {
