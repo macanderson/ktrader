@@ -1,8 +1,13 @@
 /** How old the bot's numbers were at each decision: what an agent reads is what the bot wrote down. */
-import type { SignalLine } from "@ktrader/core"
+import type { SignalEntry, SignalLine } from "@ktrader/core"
 import { signalCosts } from "@ktrader/core"
-import { writeBotStatus } from "@ktrader/db"
-import { beforeEach, expect, it } from "vitest"
+import {
+  appendSignals,
+  chainSignal,
+  NO_SIGNALS,
+  writeBotStatus,
+} from "@ktrader/db"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import {
   botStatus,
@@ -12,6 +17,7 @@ import {
   testTools,
 } from "../testing/tools"
 
+import { readDelays } from "../../app/api/bot/delays"
 import { invoke } from "./invoke"
 import { signalTiming } from "./timings"
 
@@ -139,4 +145,111 @@ it("puts the age and the price seen beside a signal, also one that bought nothin
     error: null,
   }
   expect(signalTiming({ ...entry, line: over })).toEqual({})
+  const times = { indexTs: NOW - 1_100, indexHeardTs: NOW - 400, sentTs: NOW }
+  expect(signalTiming({ ...entry, line: { ...over, times } })).toEqual({
+    clientId: "r1-btc-1",
+    indexToOrderMs: 1_100,
+    ofThatTheBotMs: 400,
+    orderToAnswerMs: null,
+  })
+})
+
+describe("bot_delays", () => {
+  const DAY = 86_400_000
+  const PAPER = { ...OWNER, side: "paper" } as const
+
+  /** The end of an order that left `daysAgo` days ago, `tickMs` after the second of its index. */
+  const ended = (daysAgo: number, tickMs: number, n = 0): SignalLine => {
+    const sentTs = NOW - daysAgo * DAY
+    return {
+      ...{ kind: "order", ts: sentTs + 90, signal: 1, clientId: `r1-a-${n}` },
+      ...{ status: "filled", filledQty: 100, error: null },
+      times: {
+        ...{ indexTs: sentTs - tickMs, indexHeardTs: sentTs - 300 },
+        ...{ sentTs, answeredTs: sentTs + 80 },
+      },
+    }
+  }
+  const leave = async (lines: readonly SignalLine[]): Promise<void> => {
+    const entries: SignalEntry[] = []
+    for (const line of lines)
+      entries.push(chainSignal(entries.at(-1) ?? NO_SIGNALS, line))
+    await appendSignals(tools.store, PAPER, entries)
+    const { seq, hash } = entries.at(-1) ?? NO_SIGNALS
+    await writeBotStatus(tools.store, PAPER, {
+      ...botStatus("paper"),
+      signals: { seq, hash },
+    })
+  }
+  const delays = async (days: number): Promise<unknown> => {
+    const read = await invoke(
+      "bot_delays",
+      { bot: "paper", days },
+      { viewer: OWNER, tools, via: "app", conversation: "talk" }
+    )
+    if (!read.ok || read.value.kind !== "done") throw new Error("No answer.")
+    return read.value.value
+  }
+
+  it("gives the middle and the slowest tenth of every day that was asked for", async () => {
+    // More lines than are read at once, so that the oldest day is on another page.
+    const many = Array.from({ length: 1_100 }, (_, n) => ended(1, 1_500, n))
+    await leave([ended(9, 9_000), ended(2, 2_000), ...many, ended(0, 1_100)])
+    const day = (orders: number, tickMs: number) => ({
+      ordersTimed: orders,
+      indexToOrder: { orders, middleMs: tickMs, slowestTenthMs: tickMs },
+      ofThatTheBot: { orders, middleMs: 300, slowestTenthMs: 300 },
+      orderToAnswer: { orders, middleMs: 80, slowestTenthMs: 80 },
+    })
+    const lately = [day(1, 1_100), day(1_100, 1_500), day(1, 2_000)]
+    expect(await delays(7)).toMatchObject({
+      days: lately,
+      readToTheFirstDay: true,
+    })
+    expect(await delays(30)).toMatchObject({
+      days: [...lately, day(1, 9_000)],
+      readToTheFirstDay: true,
+    })
+  })
+
+  it("counts days by the date, also on the days of 25 and of 23 hours", async () => {
+    const at = (iso: string): SignalLine => {
+      const sentTs = Date.parse(iso)
+      return {
+        ...{ kind: "order", ts: sentTs, signal: 1, clientId: `r1-${iso}` },
+        ...{ status: "filled", filledQty: 100, error: null },
+        times: { sentTs },
+      }
+    }
+    const daysAt = async (iso: string): Promise<unknown> => {
+      const paper = { ...tools, viewer: PAPER }
+      const read = await readDelays(paper, 2, Date.parse(iso))
+      return read.ok && read.value.days.map(({ day }) => day)
+    }
+    await leave([
+      ...["2026-10-31T16:00:00Z", "2026-11-01T16:00:00Z"].map(at),
+      ...["2027-03-13T17:00:00Z", "2027-03-14T17:00:00Z"].map(at),
+      at("2027-03-15T04:10:00Z"),
+    ])
+    // Half past midnight after the short day.
+    expect(await daysAt("2027-03-15T04:30:00Z")).toEqual([
+      "2027-03-15",
+      "2027-03-14",
+    ])
+    await leave(["2026-10-31T16:00:00Z", "2026-11-01T16:00:00Z"].map(at))
+    // Half past eleven at night on the long day.
+    expect(await daysAt("2026-11-02T04:30:00Z")).toEqual([
+      "2026-11-01",
+      "2026-10-31",
+    ])
+  })
+
+  it("has no day for a bot whose orders name no times", async () => {
+    const { times: _, ...untimed } = ended(0, 1_000) as Extract<
+      SignalLine,
+      { kind: "order" }
+    >
+    await leave([untimed])
+    expect(await delays(7)).toMatchObject({ days: [], readToTheFirstDay: true })
+  })
 })

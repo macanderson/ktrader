@@ -879,6 +879,7 @@ describe("placing", () => {
     })
     const elsewhere = await gateway.place(request({ ticker: B }))
     expect(elsewhere.status).toBe("resting")
+    expect(gateway.reachOf(elsewhere.clientId)).toBe("answered")
     expect(latest(first.clientId)).toBeUndefined()
     expect((await answered).status).toBe("resting")
     expect((await second).status).toBe("resting")
@@ -963,6 +964,9 @@ describe("a lost answer", () => {
     const next = await gateway.place(request())
     expect(next.status).toBe("rejected")
     expect(next.error).toContain("not known yet what became")
+    // What measures the delays has to tell these apart from what Kalshi answered.
+    expect(gateway.reachOf(lost.clientId)).toBe("sent")
+    expect(gateway.reachOf(next.clientId)).toBe("kept")
     const elsewhere = await gateway.place(request({ ticker: B }))
     expect(elsewhere.status).toBe("resting")
     // Getting out has to stay possible.
@@ -981,6 +985,8 @@ describe("a lost answer", () => {
         error: "Kalshi never answered, and the order never turned up.",
       })
     })
+    // Written off, and still without a word of Kalshi's.
+    expect(gateway.reachOf(lost.clientId)).toBe("sent")
     expect((await gateway.place(request())).status).toBe("resting")
     expect(halts).toEqual([])
   })

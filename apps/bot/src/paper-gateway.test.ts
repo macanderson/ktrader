@@ -187,6 +187,7 @@ describe("the paper gateway", () => {
       status: "rejected",
       error: "The gateway is not running.",
     })
+    expect(gateway.reachOf?.("one")).toBe("kept")
     await gateway.start()
     expect(gateway.problem).toBe(null)
     gateway.stop()

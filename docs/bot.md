@@ -814,6 +814,8 @@ slowest tenth of the last 24 hours, and one sentence names the slowest step.
 | `index`                                | How far the index was behind the price. `indexDelayMs` of a decision, with one that was ahead counted as zero |
 | `minute`                               | How old the newest minute in the forecast was. `minuteAgeMs` of a decision                                    |
 | `decided`, `saved`, `sent`, `answered` | The steps of an order, each from the end of the one before. A step that was not measured has no row           |
+| `tick`                                 | The whole way: from the second that the index reading in the odds describes until the order left              |
+| `heard`                                | The bot's own part of that way: from when it heard the reading                                                |
 
 `indexDelayMs` is the moment up to which the bot knows the contract's price to be right,
 less the time of the newest index reading in the odds. Both are put on the bot's clock by
@@ -827,6 +829,17 @@ each of `status.turns`. The counts have every turn that was decided, bought or n
 without turns looks all the time, so only its looks that send an order are counted. A strategy of several is counted for itself. The counts are part of the
 books, so a restart goes on with them. The server's health file has them too
 (docs/bot-on-aws.md).
+
+**From the index to each order.** The `order` line of the signal log, which says that the order of
+a signal is over, has `times` (`OrderLineTimes`): the second of the index reading in the odds,
+when the bot heard it, when the order left and when the exchange first said something of it.
+`OrderTimes` (`apps/bot/src/order-times.ts`) takes them and nothing waits for it. What nobody can
+tell is left out: the index of a rule without odds, the answer to an order that the exchange never
+spoke of, all of it for an order that the gateway turned down itself (`OrderGateway.reachOf`) or that
+was over only after a restart. `bot_delays` gives the middle and the slowest tenth of each day
+(`packages/core/src/records/order-delay.ts`), and `bot_history` the milliseconds of each order.
+`heard` is what the bot can make shorter. The rest of `tick` is the age of a reading when it
+arrives, and a rule that decides at the end of a minute goes by the newest one that is there.
 
 An agent reads them with `bot_status` and `timings`: every step of the last 24 hours, and for
 each of `status.turns` the age of the price, how far the index was behind it, and their sum,
@@ -1681,6 +1694,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `turn-counts.test.ts`             | The count of turns and orders, a price, a store or the end of the minute that comes late in a turn                |
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
+| `order-delay.test.ts`             | The way from an index reading to its order: in the log, in the counts, and without a change to any order          |
 | `sent-dates.test.ts`              | How long ago an order left once the clock was set back: orders in a minute, a lost answer, an order that waits    |
 | `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |

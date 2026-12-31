@@ -277,15 +277,19 @@ setting the bot saves in the Blob store first, as on any other computer.
 
 The bot looks at once when a price of a market it follows changes, at the exact end of
 each turn, and every quarter of a second in any case. For each order its log has one line
-with the event `order_times`. The field `times` holds five moments in milliseconds:
+with the event `order_times`. The field `times` holds seven moments in milliseconds:
 
-| Field        | When                                                 |
-| ------------ | ---------------------------------------------------- |
-| `priceTs`    | The newest price that the decision could see came in |
-| `decidedTs`  | The decision was made                                |
-| `savedTs`    | The books with the order in them were saved          |
-| `sentTs`     | The order was handed over to be sent                 |
-| `answeredTs` | The exchange had answered. Empty when no answer came |
+| Field          | When                                                                        |
+| -------------- | --------------------------------------------------------------------------- |
+| `indexTs`      | The second that the index reading in the odds describes. Empty without odds |
+| `indexHeardTs` | That reading came in                                                        |
+| `priceTs`      | The newest price that the decision could see came in                        |
+| `decidedTs`    | The decision was made                                                       |
+| `savedTs`      | The books with the order in them were saved                                 |
+| `sentTs`       | The order was handed over to be sent                                        |
+| `answeredTs`   | The exchange had said something of the order. Empty when it said nothing    |
+
+The signal log keeps four of them for good: "From the index to each order" in `docs/bot.md`.
 
 `packages/db/src/journal-store.ts` says at its top what happens in every case.
 
