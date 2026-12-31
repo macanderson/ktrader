@@ -30,7 +30,7 @@ export interface ListedBot {
   readonly series: string | null
   /** The share of the capital of a bot with real money. Null on paper. */
   readonly share: number | null
-  /** The strategy version that a paper bot was made for, like `above-98@1`: all that it was told to trade then. Null for every other bot. `versions.ts` goes by it. */
+  /** The strategy version of a paper bot, like `above-98@1`: the one that it was made for, and from when it is put away the one that it traded alone last. Null when there is none, and with real money. `versions.ts` goes by it. */
   readonly version: string | null
   readonly createdTs: number
   /** When it was put away. It trades no more, and its runs stay. Null while it is in use. */
@@ -211,11 +211,27 @@ export function addBot(
 export const isOldBot = (id: string): boolean =>
   OLD_BOTS.some((old) => old.id === id)
 
-/** Takes a bot out of use. Its share goes to the other bots with real money, in their proportions. */
-export function putAway(bots: BotList, id: string, now: number): BotList {
+/**
+ * Takes a bot out of use. Its share goes to the other bots with real money, in their proportions.
+ *
+ * @param traded The strategy version that a paper bot traded alone until now (`onlyVersionOf`). Null
+ * when it was none, or nobody knows: then the one that it was made for stays noted.
+ */
+export function putAway(
+  bots: BotList,
+  id: string,
+  now: number,
+  traded: string | null = null
+): BotList {
   if (isOldBot(id)) throw new Error(`The bot ${id} stays on the list.`)
   const rest = bots.map((bot) =>
-    bot.id === id && bot.archivedTs === null ? { ...bot, archivedTs: now } : bot
+    bot.id === id && bot.archivedTs === null
+      ? {
+          ...bot,
+          archivedTs: now,
+          version: bot.side === "paper" ? (traded ?? bot.version) : null,
+        }
+      : bot
   )
   return rescaled(rest, WHOLE_SHARE)
 }

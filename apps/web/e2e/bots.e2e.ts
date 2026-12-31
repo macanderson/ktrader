@@ -150,6 +150,44 @@ test.describe("Bots", () => {
     await expect(paper.getByRole("button", { name: /^Make/ })).toHaveCount(0)
   })
 
+  test("goes on with the other paper bots when the answer for one that was made is lost", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    await ask(context, "many", true)
+    const asked: string[] = []
+    await page.route("**/api/bots", async (route) => {
+      if (route.request().method() !== "POST") return route.continue()
+      const { name } = route.request().postDataJSON() as { name: string }
+      asked.push(name)
+      if (asked.length !== 2) return route.continue()
+      // The server makes it, and its answer does not arrive.
+      await route.fetch()
+      return route.abort()
+    })
+    const main = await openAt(page, "/bots")
+    const paper = panel(main, "Paper")
+    await paper.getByRole("button", { name: /^Make \d+ paper bots$/ }).click()
+    const question = page.getByRole("dialog")
+    const title = question.getByRole("heading")
+    const count = Number(/\d+/.exec((await title.textContent()) ?? "")?.[0])
+    const yes = question.getByRole("button", { name: "Make and start" })
+    await yes.click()
+    await expect(question.getByRole("alert")).toBeVisible()
+    // The two that are on the list are no longer part of the question.
+    await expect(title).toHaveText(`Make ${count - 2} paper bots?`)
+    await yes.click()
+    await expect(question).toHaveCount(0, { timeout: 60_000 })
+    expect(asked).toHaveLength(count)
+    expect(new Set(asked).size).toBe(count)
+    // The browser logs the answer that was lost, and nothing else.
+    expect(problems).toHaveLength(2)
+    expect(problems.join()).toMatch(/api\/bots .*ERR_FAILED/)
+    problems.length = 0
+    await expect(paper).not.toContainText("no paper bot")
+  })
+
   test("asks a new bot with real money for one contract type and a share of the capital", async ({
     page,
     context,

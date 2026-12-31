@@ -1,8 +1,11 @@
 /** What can be done to the list of bots, and what is refused before anything is written. */
 import { type BotAccounts } from "@ktrader/core"
 import { WHOLE_SHARE } from "@ktrader/core/bots/list"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import {
+  botFolder,
+  changeBotList,
   ownerOfBot,
   readBotControl,
   readBotList,
@@ -329,6 +332,87 @@ describe("a bot that is put away", () => {
     expect((await controlOf(tools, { id, side: "real" })).enabled).toBe(false)
     // Its contract type is free again.
     expect((await changed(tools, ETHER)).bot?.id).not.toBe(id)
+  })
+
+  describe("on paper keeps the version that it traded alone last", () => {
+    const [ONE, TWO] = ["above-98@1", "learned-odds@1"] as const
+    const legs = (version: string) => [
+      { ...leg("KXBTC15M"), strategy: `version:${version}` },
+    ]
+    /** One for `ONE`. */
+    const madeBot = async (tools: BotTools) => {
+      const { bot } = await changed(tools, PAPER)
+      if (!bot) throw new Error("No bot was made.")
+      return { bot, viewer: ownerOfBot(OWNER, bot) }
+    }
+    /** As every bot from before the list kept versions has none. */
+    const forgetVersion = ({ store }: BotTools) =>
+      changeBotList(store, OWNER, (bots) =>
+        bots.map((bot) => ({ ...bot, version: null }))
+      )
+    const isOffered = async (tools: BotTools, version: string) => {
+      const answer = await readBots(tools)
+      if (!answer.ok || answer.value.toMake === null)
+        throw new Error("Nobody can tell.")
+      return answer.value.toMake.some((one) => one.version === version)
+    }
+
+    it("so nobody is offered another bot for it, also when none was noted before", async () => {
+      const tools = await bench()
+      const { bot } = await madeBot(tools)
+      await forgetVersion(tools)
+      const away = await changed(tools, { kind: "put_away", bot: bot.id })
+      expect(away.bot).toMatchObject({ version: ONE, archivedTs: NOW })
+      expect(await isOffered(tools, ONE)).toBe(false)
+      expect(await isOffered(tools, TWO)).toBe(true)
+    })
+
+    it("in place of the one that it was made for", async () => {
+      const tools = await bench()
+      const { bot, viewer } = await madeBot(tools)
+      const command = { kind: "assign_set", legs: legs(TWO) }
+      const assigned = await sendCommand({ ...tools, viewer }, command)
+      expect(assigned.ok).toBe(true)
+      const away = await changed(tools, { kind: "put_away", bot: bot.id })
+      expect(away.bot?.version).toBe(TWO)
+      expect(await isOffered(tools, TWO)).toBe(false)
+    })
+
+    it("by its last run, where its commands were damaged", async () => {
+      const tools = await bench()
+      const { bot, viewer } = await madeBot(tools)
+      await forgetVersion(tools)
+      await writeBotStatus(tools.store, viewer, {
+        ...{ ...botStatus("paper"), engine: ENGINE_VERSION, sets: true },
+        strategy: findVersion(ONE)?.hash ?? null,
+      })
+      await tools.store.write(`${botFolder(viewer)}control.json`, "not json")
+      const away = await changed(tools, { kind: "put_away", bot: bot.id })
+      expect(away.bot?.version).toBe(ONE)
+    })
+
+    it("and is not put away while nobody can read what that is", async () => {
+      /** Puts a bot away, and storage gives no answer to the read of its commands with this number. */
+      const putAwayWith = async (broken: number | null) => {
+        const tools = await bench()
+        const { bot, viewer } = await madeBot(tools)
+        await forgetVersion(tools)
+        const name = `${botFolder(viewer)}control.json`
+        const { read } = tools.store
+        let reads = 0
+        tools.store.read = (...asked) =>
+          asked[0] === name && ++reads === broken
+            ? Promise.reject(new Error("no answer"))
+            : read(...asked)
+        const put = () => changeBots(tools, { kind: "put_away", bot: bot.id })
+        return { answer: await put(), reads, put }
+      }
+      // The last read comes after the stop, for the version.
+      const { reads } = await putAwayWith(null)
+      const { answer, put } = await putAwayWith(reads)
+      expect(answer).toMatchObject({ refusal: { reason: "unreachable" } })
+      expect(await put()).toMatchObject({ value: { bot: { version: ONE } } })
+    })
   })
 
   it("is never one of the first two", async () => {

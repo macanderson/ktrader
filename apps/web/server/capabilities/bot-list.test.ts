@@ -24,6 +24,7 @@ import { fill, order, outcome, run } from "@ktrader/db/testing/samples"
 import { partsOfSetup } from "@ktrader/kalshi/setup-parts"
 import { beforeEach, describe, expect, it } from "vitest"
 
+import { sendCommand } from "../../app/api/bot/service"
 import { changeBots } from "../../app/api/bots/changes"
 import { listLogName } from "../../app/api/bots/list-log"
 import {
@@ -158,6 +159,13 @@ describe("an agent", () => {
     const paper = ownerOfBot(OWNER, { id: "paper", side: "paper" })
     const name = `${botFolder(paper)}control.json`
     await tools.store.write(name, "not json")
+    expect((await ask("bots_list", {})).versionsWithoutPaperBot).toBe(null)
+    // A stop writes commands that can be read, and what the bot was to trade is still lost.
+    const stopped = await sendCommand(await tools.bot("paper"), {
+      kind: "stop",
+    })
+    expect(stopped.ok).toBe(true)
+    expect((await controlOf("paper")).plan).toBe(null)
     expect((await ask("bots_list", {})).versionsWithoutPaperBot).toBe(null)
     // A program from before the list runs no other bot.
     await writeBotStatus(tools.store, paper, botStatus("paper"))

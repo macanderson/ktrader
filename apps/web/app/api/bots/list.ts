@@ -22,7 +22,7 @@ import {
 
 import { logError } from "../../../server/log"
 import type { BotReading } from "../../bot/api"
-import { readingOf } from "../../bot/reading"
+import { isPlanUnknown, readingOf } from "../../bot/reading"
 import { OLD_FOR_LIST, strategyNow } from "../../bot/words"
 import type { BotLine, BotsView, RunLine, VersionBot } from "../../bots/api"
 import { versionBots } from "../../bots/each-version"
@@ -137,10 +137,8 @@ async function readToMake(
   status: BotReading["status"]
 ): Promise<VersionBot[] | null> {
   const paper = readings.filter(({ side }) => side === "paper")
-  // Who takes unread commands for none makes a second bot for the same version.
-  const isKnown = ({ controlProblem: problem }: BotReading): boolean =>
-    problem === null || problem === "missing"
-  if (!paper.every(isKnown)) return null
+  // Who takes an unknown plan for none makes a second bot for the same version.
+  if (paper.some(isPlanUnknown)) return null
   try {
     const gone = await readDeletedStrategies(store, viewer)
     return versionBots({

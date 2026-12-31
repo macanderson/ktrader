@@ -18,8 +18,9 @@ export function onlyVersionOf(plan: BotPlan | null): string | null {
 
 /**
  * Those of `versions` that no paper bot is there for, in their order. One is there when a
- * paper bot in use trades that version alone, also while it is stopped. A bot that was made
- * for a version and put away counts for good: somebody ended it, so nobody makes it again.
+ * paper bot in use trades that version alone, also while it is stopped. One that was put away
+ * counts for good for the version that it traded alone last (`putAway` notes it), or else
+ * for the one that it was made for: somebody ended it, so nobody makes it again.
  * One that did not get its strategy when it was made counts too, or each try would add one.
  *
  * @param plans By bot in use: what it was told to trade.

@@ -9,7 +9,8 @@ import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import { seriesOfMarket } from "@ktrader/live/strategies"
 import { describe, expect, it } from "vitest"
 
-import { planOfAll, versionBots } from "./each-version"
+import type { ListAnswer } from "./api"
+import { makeBots, planOfAll, stillMissing, versionBots } from "./each-version"
 
 const nothing = {
   ...{ bots: OLD_BOTS, plans: new Map(), gone: [] },
@@ -84,5 +85,73 @@ describe("the paper bots that are missing", () => {
     expect(plan.legs.map(({ markets }) => markets)).toEqual(
       found.map(({ change }) => change.legs[0]?.markets)
     )
+  })
+})
+
+describe("making the bots that are missing", () => {
+  const asked = versionBots(nothing).slice(0, 4)
+  const done = (problem: string | null = null) => ({
+    ok: true as const,
+    value: { bots: [], bot: null, problem } satisfies ListAnswer,
+  })
+  /** A server that answers `answer` for the bot at `at`, and what it was asked for. */
+  const server = (
+    at: number,
+    answer: ReturnType<typeof done> | { ok: false; text: string }
+  ) => {
+    const names: string[] = []
+    const failing = asked[at]?.change.name
+    const make = ({ name }: { name: string }) => {
+      names.push(name)
+      return Promise.resolve(name === failing ? answer : done())
+    }
+    return { names, make }
+  }
+  const namesOf = (bots: typeof asked) => bots.map(({ change }) => change.name)
+
+  it("goes through all of them, one after the other", async () => {
+    const { names, make } = server(-1, done())
+    const turns: number[] = []
+    expect(await makeBots(asked, make, (at) => turns.push(at))).toEqual({
+      ...{ left: [], problem: null, notYet: null },
+    })
+    expect(names).toEqual(namesOf(asked))
+    expect(turns).toEqual([1, 2, 3, 4])
+  })
+
+  it("stops at the first that fails, and goes on behind it once that one is on the list", async () => {
+    const text = "It may or may not have arrived."
+    const { names, make } = server(1, { ok: false, text })
+    const { left, problem } = await makeBots(asked, make, () => undefined)
+    expect(problem).toBe(text)
+    expect(names).toEqual(namesOf(asked.slice(0, 2)))
+    expect(left).toEqual(asked.slice(1))
+    // The bot was made after all, and the newest list knows it.
+    const again = stillMissing(left, asked.slice(2))
+    expect(await makeBots(again, make, () => undefined)).toMatchObject({
+      ...{ left: [], problem: null },
+    })
+    expect(names).toEqual(namesOf(asked))
+  })
+
+  it("stops at a bot that was made and does not trade yet, and says why", async () => {
+    const { names, make } = server(1, done("It could not start."))
+    expect(await makeBots(asked, make, () => undefined)).toEqual({
+      ...{ left: asked.slice(2), problem: null },
+      notYet: "It could not start.",
+    })
+    expect(names).toHaveLength(2)
+  })
+
+  it("asks only for those of the question that are missing now, by the names of the newest list", () => {
+    const [first, second, third, fourth] = asked
+    if (!first || !second || !third || !fourth) throw new Error("Too few.")
+    const renamed = { ...third, change: { ...third.change, name: "Third, 2" } }
+    expect(stillMissing([second, third], [first, renamed, fourth])).toEqual([
+      renamed,
+    ])
+    expect(stillMissing([second], [])).toEqual([])
+    // Nobody can tell what is missing.
+    expect(stillMissing([second, third], null)).toEqual([second, third])
   })
 })

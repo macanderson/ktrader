@@ -79,7 +79,12 @@ describe("the versions without a paper bot", () => {
     expect(without(putAway(bots, "b00001", 2))).toEqual([TWO])
     // It was made and did not get its strategy.
     expect(without(bots, { b00001: null })).toEqual([TWO])
-    // One that was made for something else says nothing about a version.
+    // What it traded last counts, whatever it was made for.
+    for (const madeFor of [null, ONE])
+      expect(
+        without(putAway(made("b00001", madeFor), "b00001", 2, TWO))
+      ).toEqual([ONE])
+    // One that never was that of a version says nothing about a version.
     const mixed = putAway(made("b00001", null), "b00001", 2)
     expect(without(mixed)).toEqual([ONE, TWO])
   })

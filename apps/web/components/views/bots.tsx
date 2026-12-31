@@ -118,7 +118,7 @@ export function BotsView({
           }
           action={
             <EachVersion
-              toMake={toMake ?? []}
+              toMake={toMake}
               onChange={onChange}
               onEnd={(problem) => {
                 setNotYet(problem)

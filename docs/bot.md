@@ -105,8 +105,9 @@ markets. They share the first thread of the process.
 **Every strategy version has a paper bot of its own**, so that its trades on prices of the day can
 be held against its tests (the owner's decision of 30 December 2026). `versionBots` in
 `apps/web/app/bots/each-version.ts` says which bots are missing. A version has one when a paper bot in use
-trades it and nothing else, whoever made that bot and also while it is stopped. A bot that was made for a
-version notes it (`ListedBot.version`), and after it is put away nobody makes it again. A version that the
+trades it and nothing else, whoever made that bot and also while it is stopped. The list notes the
+version that a bot was made for, and when it is put away the one that it traded alone last (`ListedBot.version`):
+nobody makes a bot for that one again. A version that the
 owner deleted gets none. Such a bot trades every contract type that its version is tested on and a bot can be
 given, each with a whole stake.
 The missing ones are made with one button on the Bots page, or by an agent: `bots_list` has the call for

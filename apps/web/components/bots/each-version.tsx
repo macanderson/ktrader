@@ -4,7 +4,7 @@ import { Button } from "@ktrader/ui/components/button"
 import * as React from "react"
 
 import type { VersionBot } from "@/app/bots/api"
-import { planOfAll } from "@/app/bots/each-version"
+import { makeBots, planOfAll, stillMissing } from "@/app/bots/each-version"
 import { usePicks } from "@/app/strategies/use-picks"
 import { ConfirmStrategies } from "@/components/strategies/confirm"
 
@@ -19,12 +19,12 @@ export function EachVersion({
   onChange,
   onEnd,
 }: {
-  toMake: readonly VersionBot[]
+  toMake: readonly VersionBot[] | null
   onChange: ChangeList
   /** The list is another one now. Why a bot that was made does not trade yet, as a sentence, or null. */
   onEnd: (notYet: string | null) => void
 }) {
-  // What was asked about stays while the list below is read again. After a failure it is what is left.
+  // What the question is about. After a failure it is what is left.
   const [asked, setAsked] = React.useState<readonly VersionBot[]>([])
   const [isOpen, setOpen] = React.useState(false)
   /** Which one is being made, counted from 1. Null while none is. */
@@ -32,31 +32,26 @@ export function EachVersion({
   const [problem, setProblem] = React.useState<string | null>(null)
   const { scores } = usePicks(isOpen)
 
+  // While they are made the question stays as it was pressed. Else the newest list says what is missing.
+  const left = at === null ? stillMissing(asked, toMake) : asked
+  if (isOpen && left.length === 0) setOpen(false)
+  // The last ones stay while the dialog closes.
+  const shown = left.length > 0 ? left : asked
+
   async function makeAll(): Promise<void> {
     setProblem(null)
-    for (const [index, { change }] of asked.entries()) {
-      setAt(index + 1)
-      const changed = await onChange(change)
-      const notYet = changed.ok ? changed.value.problem : null
-      if (changed.ok && notYet === null) continue
-      // What stopped this one would stop the next one too.
-      setAt(null)
-      if (changed.ok) setOpen(false)
-      else {
-        setAsked(asked.slice(index))
-        setProblem(changed.text)
-      }
-      onEnd(notYet)
-      return
-    }
+    setAsked(left)
+    const made = await makeBots(left, onChange, setAt)
     setAt(null)
-    setOpen(false)
-    onEnd(null)
+    if (made.problem === null) setOpen(false)
+    else setAsked(made.left)
+    setProblem(made.problem)
+    onEnd(made.notYet)
   }
 
   return (
     <>
-      {toMake.length > 0 && (
+      {toMake !== null && toMake.length > 0 && (
         <Button
           variant="outline"
           onClick={() => {
@@ -71,17 +66,17 @@ export function EachVersion({
       )}
       <ConfirmStrategies
         ask={
-          asked.length === 0
+          shown.length === 0
             ? null
             : {
-                title: `Make ${botWords(asked.length)}?`,
+                title: `Make ${botWords(shown.length)}?`,
                 lines: [
                   "Each one trades one version of a strategy with practice money of its own, on every contract type listed with it here. They start at once.",
                 ],
-                plan: planOfAll(asked),
+                plan: planOfAll(shown),
                 scores,
                 yes: "Make and start",
-                sending: `Making ${at ?? 1} of ${asked.length}`,
+                sending: `Making ${at ?? 1} of ${shown.length}`,
               }
         }
         isOpen={isOpen}
