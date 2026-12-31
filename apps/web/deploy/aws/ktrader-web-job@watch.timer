@@ -1,10 +1,10 @@
-# 12,42 * * * * in apps/web/vercel.json. deploy/deploy.test.ts compares the two.
+# 4,34 * * * * in apps/web/vercel.json. deploy/deploy.test.ts compares the two.
 
 [Unit]
 Description=ktrader scheduled job watch, on time
 
 [Timer]
-OnCalendar=*:12,42:00
+OnCalendar=*:04,34:00
 AccuracySec=1s
 
 [Install]

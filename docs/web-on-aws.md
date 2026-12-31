@@ -25,15 +25,17 @@ Those without a secret stand in `/etc/ktrader/web.env`, one `NAME=value` a line,
 | `DATABASE_POOL_SIZE` | How many connections to keep to a Postgres of our own, 1 to 50. 10 is plenty. Not set: Neon's limits                                                                                        |
 | `KTRADER_ADDRESS`    | Where the app asks itself to start a job. Not needed: it is `http://localhost:<PORT>`                                                                                                       |
 | `PORT`               | 3000 when not set                                                                                                                                                                           |
-| `AWS_REGION`         | Named by the Kalshi check on the settings page                                                                                                                                              |
+| `AWS_REGION`         | The region of `DOCUMENTS_BUCKET`. Named by the Kalshi check on the settings page too                                                                                                        |
 
 The image sets `KTRADER_COMMIT` and `KTRADER_BRANCH` itself.
 
 The secrets are the parameters under `/ktrader/web/` in Parameter Store, `SecureString`, each
 named like its setting. They are the ones that Vercel has, with the same values: a session, a
 token or a key goes on working because nothing about it changes.
-`docs/architecture.md`, "Environment variables", lists them. Two notes:
+`docs/architecture.md`, "Environment variables", lists them. Three notes:
 
+- `DOCUMENTS_BUCKET` belongs here too: the name of the bucket holds the number of the AWS account,
+  so no log shows it.
 - Never copy Vercel's own variables (`VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_REGION`,
   `VERCEL_DEPLOYMENT_ID`). With one of them the app trusts headers that only Vercel can vouch
   for. `ktrader-web secrets` refuses them.
@@ -68,8 +70,9 @@ role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath
    applies the migrations, starts it, and takes it back when it does not answer.
 
 The health check of the load balancer is `GET /sign-in`, which needs no session, no database and no
-store. Its idle timeout has to stay below 65 seconds, the time after which this side closes a
-connection. The stream sends something more often than that.
+store. Set its idle timeout to 840 seconds. A capability or an MCP tool can work for 800 seconds
+without a word, and the default of 60 would end it. This side closes a connection after 900
+(`--keepAliveTimeout`), so that the load balancer is always the first.
 
 ## Move the jobs
 
@@ -88,3 +91,27 @@ SIGTERM ends it cleanly. Next.js takes no new request. Streams end at once, and 
 again. A job stops at its next step and still saves its run. What goes on after an answer
 (`waitUntil` in `apps/web/server/running.ts`) is finished. An update means some seconds without an
 answer, because one container takes the place of the other.
+
+## A frontend on Vercel in front of it
+
+With `BACKEND_URL` a build of the same app is a frontend: it serves the pages and holds nothing.
+
+- `/api/*` goes to the backend (`next.config.ts`), and what a page shows is asked there, at
+  `/api/pages/<name>` (`apps/web/server/pages/ask.ts`). A new page reads through `pageReading`
+  too, or it would be empty there: `app/api/owner-check.test.ts` fails when it does not.
+- The lock is checked here first and at the backend again. A request with an `authorization` header
+  passes the first check only on the addresses for programs and monitors, because the token is
+  known to the backend alone: `apps/web/proxy.test.ts` asks every address of the app.
+- When the backend does not answer, each page says so and the menu stays.
+
+| Setting                  | Value                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------- |
+| `BACKEND_URL`            | The https address of the backend and nothing behind it. It counts when the app is **built** |
+| `OWNER_ACCESS_KEY`       | The same as at the backend. Another one signs nobody in                                     |
+| `KTRADER_FORWARD_SECRET` | The same as at the backend. Without it one who guesses keys locks out everybody             |
+
+It needs no other setting: no database, no store, no key of Kalshi, no `CRON_SECRET`. Deploy it with
+`vercel --local-config vercel.frontend.json`, which starts no job and migrates nothing. A project that Vercel
+builds from the repository reads `vercel.json` instead. Its build then leaves the database alone because of `BACKEND_URL`, and
+its jobs are answered with 404. Vercel ends a request that is silent for 120 seconds, so programs ask the
+backend at its own address.

@@ -74,6 +74,13 @@ describe("the timers of the jobs", () => {
     ).toEqual(expected)
   })
 
+  it("say the schedule at their top as `vercel.json` has it", () => {
+    for (const [job, timer] of Object.entries(timers))
+      expect(timer.split("\n", 1)[0], job).toBe(
+        `# ${onVercel[job]} in apps/web/vercel.json. deploy/deploy.test.ts compares the two.`
+      )
+  })
+
   it("start on the second, and with the server", () => {
     for (const [job, timer] of Object.entries(timers)) {
       // Without this systemd may wait a minute, and the odds of a minute belong to it.

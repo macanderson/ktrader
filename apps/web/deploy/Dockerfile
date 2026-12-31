@@ -47,6 +47,6 @@ WORKDIR /app/apps/web
 
 # SIGTERM ends it cleanly: streams end, requests and the work after them are finished.
 STOPSIGNAL SIGTERM
-# The load balancer keeps a connection for 60 seconds. When this side closes it first, a request
-# can meet the closing and fail with 502.
-CMD ["node", "node_modules/next/dist/bin/next", "start", "--keepAliveTimeout", "65000"]
+# Longer than the load balancer keeps a connection, 840 seconds (docs/web-on-aws.md). When this
+# side closes it first, a request can meet the closing and fail with 502.
+CMD ["node", "node_modules/next/dist/bin/next", "start", "--keepAliveTimeout", "900000"]
