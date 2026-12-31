@@ -113,10 +113,11 @@ const grown = (
 const heldOf = ({ bought, sold }: Lot): Qty => bought.qty - (sold?.qty ?? 0)
 
 /**
- * Puts the fills together into lots. A sale of a run that trades several strategies names
- * none of them when it closes everything at once. It is shared out as the bot's own books
- * do that: in the order of the set, each with what this run bought first, then to whoever
- * else of the bot held something there. What it took beyond that was nobody's here.
+ * Puts the fills together into lots. A sale that names a strategy takes what the strategy of
+ * that name bought, in any run of the bot. A sale of a run that trades several strategies
+ * names none of them when it closes everything at once. It is shared out as the bot's own
+ * books do that: in the order of the set, each with what this run bought first, then to
+ * whoever else of the bot held something there. What it took beyond that was nobody's here.
  */
 function lotsOf({ fills, plans }: LedgerInputs): Lot[] {
   const lots: Lot[] = []
@@ -158,7 +159,7 @@ function lotsOf({ fills, plans }: LedgerInputs): Lot[] {
           lot.ticker === ticker &&
           lot.side === side &&
           heldOf(lot) > 0 &&
-          (leg === null || (lot.leg === leg && lot.runId === runId))
+          (leg === null || lot.leg === leg)
       )
       .sort(
         (a, b) =>

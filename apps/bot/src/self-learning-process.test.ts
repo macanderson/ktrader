@@ -147,6 +147,17 @@ describe("the process that learns in place of the web app", () => {
     )
   })
 
+  it("gets the bucket and its region once the documents are there", async () => {
+    const bucket = { DOCUMENTS_BUCKET: "my-bucket", AWS_REGION: "us-east-2" }
+    const env = envWith({ ...SECRETS, ...bucket })
+    const { ended } = selfLearningStarter(env, STAND_IN)(orderFor("tells"))
+    const { detail } = await ended
+    const { about } = JSON.parse(detail.split("\n").at(-1) ?? "") as {
+      about: About
+    }
+    expect(about.env).toMatchObject(bucket)
+  })
+
   it.runIf(process.platform === "linux")(
     "comes last for the processor and first when memory runs out, with every thread",
     async () => {

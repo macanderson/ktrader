@@ -419,6 +419,28 @@ export async function listRuns(
   return toPage(runs, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
 }
 
+/** Every run that `listRuns` pages through, the newest first: for sums, which a page of the newest alone would make too small. */
+export async function listEveryRun(
+  db: Db,
+  viewer: Viewer,
+  which: Omit<
+    NonNullable<Parameters<typeof listRuns>[2]>,
+    "cursor" | "limit"
+  > = {}
+): Promise<BotRun[]> {
+  const runs: BotRun[] = []
+  let cursor: string | null = null
+  do {
+    const page: Page<BotRun> = await listRuns(db, viewer, {
+      ...which,
+      ...{ cursor, limit: 500 },
+    })
+    runs.push(...page.rows)
+    cursor = page.next
+  } while (cursor !== null)
+  return runs
+}
+
 /** The newest run of every bot that ever ran, in no order. `botOfRun` says whose each is. */
 export async function listNewestRuns(
   db: Db,

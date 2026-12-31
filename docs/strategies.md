@@ -163,7 +163,7 @@ pages and in the tests.
 
 `versionOf(rule)` finds the strategy version that a rule belongs to, whatever its size.
 `runsByStrategy` in `results.ts` sorts a bot's runs by it, and `advanceStrategies` in
-`packages/live` follows every strategy version on Kalshi's prices. `docs/architecture.md`
+`packages/live` follows the strategy versions on Kalshi's prices. `docs/architecture.md`
 says how.
 
 ## The list and what the owner deletes
@@ -205,6 +205,11 @@ The numbers of `load.ts` are worked out anew at every look, against the test as 
 record is what was known at the time, so a test that is made again cannot make a bot look better
 or worse than it was.
 
+What the bots made is the same in both. The record and the trading pages are about the two bots
+from before the list of bots (`tradedBy` of `load.ts`), and the Strategies page counts every bot
+(`StrategyRow.coins`). `apps/web/app/strategies/tracks-agree.test.ts` holds `strategies_record`
+and `trading_overview` against each other on the same trades.
+
 ## The K Profit Score and the K Safety Score
 
 Two numbers from 1 to 100. They sort the list, and never say what a bot trades: a person and
@@ -227,7 +232,7 @@ Everywhere in the app a score has the colour of a traffic light, with a word bes
 in `apps/web/components/strategies/confirm.tsx`): it lists all that the bot would trade then, asset class
 by asset class, with both scores beside each strategy on each contract type. Every place where a person
 picks a strategy opens it: the page of a version, "Setups", a proposal, the Backtest page and
-"Change strategies" on the Bot page and "New bot" on the Bots page. "Move both bots" has the same list in its own window. A new place
+"Change strategies" on the Bot page, and "New bot" and "Make paper bots" on the Bots page. "Move both bots" has the same list in its own window. A new place
 where strategies are picked opens it too (the owner's decision of 31 December 2026). It informs: its button
 always works.
 
@@ -392,7 +397,8 @@ name of a strategy leads there (`versionPath`):
   its bot. `GET /api/strategies/runs`, for agents `strategy_runs`.
 - **Its tests**: the next section.
 
-"New bot with it" opens the form for a new bot with this version chosen.
+"New bot with it" opens the form for a new bot with this version chosen. Every version has a paper bot of
+its own: "Many bots" in `docs/bot.md`.
 
 ## The results of a strategy
 
@@ -407,7 +413,8 @@ The page of a version and the Backtest page show one block for a strategy
   strategy that ordered it, because the id of every order names it (`listLegTallies` in
   `packages/db`). A stop sells what is held in one order that names no strategy. That sale
   is shared out among the strategies that held it, in the order of the plan (`legRuns` in
-  `packages/core/src/strategy/run-legs.ts`).
+  `packages/core/src/strategy/run-legs.ts`). Only runs of the same bot and mode count as holding
+  it, so the sale of one account never closes contracts of another.
 - **Live against the test.** `compareWithTest` in `compare.ts` holds the two averages
   against each other. A bot is behind or ahead only when the difference is larger than both
   margins together, which add up as squares. With fewer than 30 trades or 5 days on either

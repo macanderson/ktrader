@@ -30,6 +30,7 @@ it("hands over the newest two nights of every coin and what was learned from the
   expect(await read()).toEqual({
     numbers: { nights: {}, learned: {} },
     through: {},
+    taughtDay: {},
     standInFrom: { nightly: {}, nights: {} },
   })
 
@@ -51,6 +52,7 @@ it("hands over the newest two nights of every coin and what was learned from the
       learned: { KXBTC15M: learned },
     },
     through: { KXBTC15M: NIGHT + 5 },
+    taughtDay: { KXBTC15M: learned.day },
     standInFrom: { nightly: {}, nights: {} },
   })
 })

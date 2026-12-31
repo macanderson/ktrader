@@ -43,6 +43,11 @@ export interface MarketView {
    */
   indexDelayMs?: number | null
   /**
+   * The moment that the index reading in the odds describes, by the clock that ages are
+   * measured with. Null and left out like the delay.
+   */
+  indexTs?: number | null
+  /**
    * From the end of the newest minute in the forecast to that reading. At a look right
    * after a minute has ended, near zero means that this minute is in the forecast, and
    * near 59 seconds that it is missing. Null and left out like the delay.
@@ -122,6 +127,9 @@ export interface CashMover {
  * A gateway sends an order once and finds out by itself what became of one whose
  * answer got lost. It says so through `onOrder`, however long that takes.
  */
+/** How far an order got: `kept` when the gateway turned it down itself, `sent` while or because the exchange never said anything of it. */
+export type OrderReach = "kept" | "sent" | "answered"
+
 export interface OrderGateway {
   readonly mode: RunMode
   /** Why an order that could open a position would be refused right now, as one sentence. Null when all is well. */
@@ -137,6 +145,8 @@ export interface OrderGateway {
   stop(): void
   /** Resolves once the exchange has answered. An order whose fate is unknown comes back with status `unknown`, never as an exception. */
   place(request: OrderRequest): Promise<Order>
+  /** How far an order placed here got. For the measuring of delays alone. A stand-in may leave it out: then every order counts as answered. */
+  reachOf?(clientId: string): OrderReach
   /** Keeps a waiting order alive until `expiresTs`. Resolves with the order as it is afterwards. One that could not be renewed ends on time. */
   renew(order: Pick<Order, "clientId">, expiresTs: number): Promise<Order>
   cancel(order: Pick<Order, "clientId" | "orderId" | "ticker">): Promise<void>

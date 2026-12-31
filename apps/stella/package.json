@@ -14,11 +14,11 @@
     "test": "vitest run --testTimeout 60000"
   },
   "dependencies": {
+    "@ktrader/agent": "workspace:*",
     "tsx": "^4.23.16",
     "zod": "catalog:"
   },
   "devDependencies": {
-    "@ktrader/agent": "workspace:*",
     "@ktrader/eslint-config": "workspace:*",
     "@ktrader/typescript-config": "workspace:*",
     "@types/node": "catalog:",

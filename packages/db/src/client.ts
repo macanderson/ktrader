@@ -17,7 +17,7 @@ import {
   pgSchema,
   text,
 } from "drizzle-orm/pg-core"
-import { Pool } from "pg"
+import { Pool, type PoolConfig } from "pg"
 
 import { type Migration, MIGRATIONS } from "./migrations"
 
@@ -42,19 +42,47 @@ export async function getDb(): Promise<Db | null> {
   return current
 }
 
+/** One process never needs more. Our own Postgres takes 100 connections in all unless told otherwise. */
+const MOST_CONNECTIONS = 50
+
+/**
+ * How many connections are kept, and for how long. The limits for Neon and for functions,
+ * unless `DATABASE_POOL_SIZE` says that this is a server that runs on, beside a Postgres
+ * of our own: then so many, kept through quiet minutes. The bot does not have the setting.
+ */
+export function poolLimits(size: string | undefined): PoolConfig {
+  if (size === undefined)
+    return {
+      // Neon pools connections itself, so a few per function are plenty.
+      max: 3,
+      // The function stays alive this long after a query to close its connections properly.
+      idleTimeoutMillis: 5_000,
+    }
+  const max = Number(size)
+  if (!Number.isInteger(max) || max < 1 || max > MOST_CONNECTIONS)
+    throw new Error(
+      `DATABASE_POOL_SIZE has to be a whole number from 1 to ${MOST_CONNECTIONS}.`
+    )
+  return {
+    max,
+    idleTimeoutMillis: 5 * 60_000,
+    // Finds out that the other side is gone before a query waits for it.
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 30_000,
+  }
+}
+
 async function open(url: string): Promise<Db> {
   const pool = new Pool({
-    connectionString: withStrictTls(url),
-    // Neon pools connections itself, so a few per function are plenty.
-    max: 3,
-    // The function stays alive this long after a query to close its connections properly.
-    idleTimeoutMillis: 5_000,
+    ...connectionTo(url, process.env.DATABASE_CA),
+    ...poolLimits(process.env.DATABASE_POOL_SIZE),
     connectionTimeoutMillis: 15_000,
     query_timeout: 30_000,
     allowExitOnIdle: true,
   })
   // Neon drops idle connections when it goes to sleep. Without a listener that would end the process.
   pool.on("error", () => undefined)
+  // Keeps a function on Vercel alive until its idle connections are closed. Does nothing anywhere else.
   attachDatabasePool(pool)
   const db = onPool(pool)
   try {
@@ -91,12 +119,44 @@ export function onPool(pool: Pool): Db {
 /**
  * Says out loud what `pg` already does with Neon's `sslmode=require`: check the
  * certificate. Left as it is, `pg` prints a security warning on every start.
+ *
+ * Our own Postgres has a certificate of a private authority. Its address names the file
+ * with that authority's certificate: `?sslmode=verify-full&sslrootcert=/path/ca.pem`. Then
+ * only that authority counts for this connection. `NODE_EXTRA_CA_CERTS` works too, but
+ * makes every connection of the process trust it. The certificate has to name the server as
+ * the address does. `src/tls.test.ts` proves all of it.
  */
 export function withStrictTls(url: string): string {
   return url.replace(
     /([?&]sslmode=)(?:prefer|require|verify-ca)\b/,
     "$1verify-full"
   )
+}
+
+/**
+ * How `pg` is told where to connect. `authority` is for a container that has no file to name
+ * in `sslrootcert`, such as the bot's: the certificate of the private authority itself, as PEM
+ * or as base64 of it in one line. Only that authority counts then, whatever the address says.
+ */
+export function connectionTo(
+  url: string,
+  authority: string | undefined
+): Pick<PoolConfig, "connectionString" | "ssl"> {
+  if (!authority) return { connectionString: withStrictTls(url) }
+  const ca = authority.startsWith("-----BEGIN")
+    ? authority
+    : Buffer.from(authority, "base64").toString("utf8")
+  // Node would trust the public authorities instead of saying that this is no certificate.
+  if (!ca.startsWith("-----BEGIN CERTIFICATE-----"))
+    throw new Error("DATABASE_CA is no certificate in PEM form.")
+  const address = new URL(url)
+  // `pg` lets what the address says about TLS win over `ssl`.
+  for (const name of [...address.searchParams.keys()])
+    if (name.startsWith("ssl")) address.searchParams.delete(name)
+  return {
+    connectionString: address.toString(),
+    ssl: { ca, rejectUnauthorized: true },
+  }
 }
 
 /** Where drizzle-kit keeps its own log, so that `drizzle-kit migrate` and the deploy step agree on what has been applied. */
@@ -169,6 +229,7 @@ const hashOf = ({ sql: text }: Migration): string =>
  * there, `payouts.ts` keeps that in the document store.
  * 0012 lets a person delete a run on paper. Until it is there nothing was deleted.
  * 0013 makes the list of the days that left the journal for files. Until it is there none did.
+ * 0014 lets a run on an exchange that has ended be deleted. Until it is there the database refuses it.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -179,6 +240,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0011_market_payouts",
   "0012_deleted_runs",
   "0013_packed_days",
+  "0014_delete_ended_exchange_runs",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

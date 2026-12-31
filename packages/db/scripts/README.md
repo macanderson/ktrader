@@ -18,21 +18,14 @@ customers has to take `ktrader_operator` too.
 
 ## The deploy step
 
-**A merge to `main` runs it for you.** Every production build on Vercel first runs
-`migrate-live.ts` in this folder: `buildCommand` in `apps/web/vercel.json` starts it.
-It applies what is missing, and only then is the new version built and put live. When
-a migration fails, the build fails, its log says why, and the version before stays live.
-Correct the migration and merge again. If only the database did not answer, choose
-Redeploy in Vercel.
+**An update of the backend runs it for you.** `ktrader-web update <commit>`
+(`apps/web/deploy/aws/ktrader-web.sh`) runs `migrate-live.ts --server` in the image of the new
+version, before that version starts. When a migration fails, the version before stays live.
+Correct the migration, merge and update again. Only an image that was built from main changes
+the tables. The step needs a database and ends with 1 without one. A build on Vercel changes none.
 
-A preview applies nothing. It has no database. When you promote a preview of another
-branch to production, its build only looks, and fails when a migration is missing: merge
-the branch instead. The same goes for a deployment that was started with Vercel's command
-line, which may not say which branch it is.
-
-**Going back.** Vercel's Instant Rollback keeps the new tables, and the older version
-works with them. From then on merges are built and still change the tables, but none goes
-live until you promote one. When you revert a pull request that had a migration, keep the
+**Going back.** `ktrader-web update <older commit>` keeps the new tables, and the older version
+works with them. When you revert a pull request that had a migration, keep the
 migration's files: without them the next new migration fails every build.
 
 The version that is live must still work with the new tables, because it runs on until

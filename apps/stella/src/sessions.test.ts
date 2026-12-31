@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 
-import { ASKED, openBench, settled } from "./testing/tools"
+import { ASKED, openBench, settled, TURN_LIMIT_MS } from "./testing/tools"
 
 const PULLS = "/repos/macanderson/ktrader/pulls"
 
@@ -71,7 +71,7 @@ it("tells a new session how to work, and later only what is new", async () => {
   )
   first?.read()
   first?.heard.onEntry({ kind: "said", text: "Done." })
-  first?.heard.onCost(0.25)
+  first?.heard.onCost(0.25, true)
   await first?.end()
   await sessions.send(id, "And the date.")
   await settled()
@@ -225,6 +225,44 @@ it("says why a session failed, and tries again with the next message", async () 
   expect(stateOf(id)).toBe("working")
   // The model never read the task, so it comes along once more.
   expect(turns[1]?.asked.prompt).toMatch(/Fix the clock\.\n\nAgain\.$/)
+})
+
+it("gives the place and the checkout of a turn that timed out free, and lets a message go on with it", async () => {
+  const { sessions, turns, stateOf, clock, removed } = openBench({ atOnce: 1 })
+  const { id } = sessions.start(ASKED, null)
+  const other = sessions.start({ ...ASKED, title: "Next" }, null).id
+  await settled()
+  expect(turns[0]?.asked.limitMs).toBe(TURN_LIMIT_MS)
+  expect(stateOf(other)).toBe("queued")
+  turns[0]?.read()
+  await turns[0]?.end({ ok: false, problem: "The turn timed out." })
+  expect(sessions.read(id, 0)).toMatchObject({
+    session: { state: "failed", problem: "The turn timed out." },
+    entries: [{ kind: "asked" }, { kind: "problem" }],
+  })
+  expect(stateOf(other)).toBe("working")
+  clock.ts += 4 * 24 * 60 * 60_000
+  await sessions.tidy()
+  expect(removed).toEqual([id])
+  await turns[1]?.end()
+  await sessions.send(id, "Go on.")
+  await settled()
+  expect(turns[2]?.asked.resume).toBe("ses-1")
+})
+
+it("remembers that a part of the cost was never reported", async () => {
+  const { sessions, turns } = openBench()
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  const cost = () => {
+    const { costUsd, isCostReported } = sessions.read(id, 0).session
+    return { costUsd, isCostReported }
+  }
+  turns[0]?.heard.onCost(0.25, true)
+  expect(cost()).toEqual({ costUsd: 0.25, isCostReported: true })
+  turns[0]?.heard.onCost(2, false)
+  turns[0]?.heard.onCost(0.25, true)
+  expect(cost()).toEqual({ costUsd: 2.5, isCostReported: false })
 })
 
 it("goes on after the machine or the server stopped in the middle", async () => {

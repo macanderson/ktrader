@@ -66,8 +66,7 @@ import { readNightsState } from "../nights"
 import { readTrust } from "../trust"
 import { readArchiveDay, readArchiveState } from "./archive"
 import type { ArchiveDay, ArchiveState } from "./archive"
-import { readDatasets, readHistoryState } from "./history"
-import type { DatasetReading } from "./history"
+import { readHistoryState } from "./history"
 import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
 import { isSealedMarket, sealedFrom, sealedSeries } from "./seal"
@@ -426,14 +425,6 @@ export async function loadFlowHistory(
   }
 }
 
-/**
- * Every backtest dataset with its shards, and how far the history job has come.
- * For the Backtest page. Read a shard with `readShard` and `unpackBars`, and ask
- * `isLocked` before a rule may see it. From file storage.
- */
-export const loadDatasets = (store: DocumentStore): Promise<DatasetReading[]> =>
-  readDatasets(store)
-
 /** How far the archive has come, series by series. One read from file storage. */
 export const loadArchive = (store: DocumentStore): Promise<ArchiveState> =>
   readArchiveState(store)
@@ -455,6 +446,8 @@ export interface Freshness {
   news: number | null
   /** By series: what closed by then has been learned from. */
   learned: Record<string, number | null>
+  /** By series that has learned something: the UTC day of the newest market it took in (`isUntaught` in `trust.ts`). */
+  taughtDay: Record<string, number>
   /** By coin: midnight of the newest night whose numbers are there. */
   nights: Record<string, number>
   /** By dataset: every day that ended by then is in. */
@@ -481,6 +474,12 @@ export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
     news: news?.ts ?? null,
     learned: Object.fromEntries(
       PAST_SERIES.map((series, i) => [series, trust[i]?.through ?? null])
+    ),
+    taughtDay: Object.fromEntries(
+      PAST_SERIES.flatMap((series, i) => {
+        const day = trust[i]?.learned?.day
+        return day === undefined ? [] : [[series, day]]
+      })
     ),
     nights: nights.nights,
     datasets: history.through,

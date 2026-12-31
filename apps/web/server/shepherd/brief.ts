@@ -23,6 +23,8 @@ const PARTS: readonly { capability: ReaderName; input: object }[] = [
   { capability: "candidates_list", input: {} },
   { capability: "system_health", input: {} },
   { capability: "approvals_list", input: {} },
+  // What it had built, and whether the server for it is ready.
+  { capability: "coding_list", input: {} },
   { capability: "shepherd_read", input: { most: 3 } },
 ]
 /** A slow part must not take the time of the model. */

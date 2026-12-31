@@ -16,6 +16,7 @@ import { createRequire } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import {
+  isCount,
   isMoment,
   isText,
   oneOf,
@@ -32,7 +33,14 @@ import type {
 import type { Env } from "./config"
 
 /** Where the documents are, and what Node and tsx need to run. */
-const PASSED_ON = ["BLOB_READ_WRITE_TOKEN", "NODE_ENV", "PATH", "TMPDIR"]
+const PASSED_ON = [
+  "BLOB_READ_WRITE_TOKEN",
+  "DOCUMENTS_BUCKET",
+  "AWS_REGION",
+  "NODE_ENV",
+  "PATH",
+  "TMPDIR",
+]
 /**
  * Twice what a turn needs at most: six hours of hourly contracts with 200 price levels each
  * fit into 96 and not into 80. With all else the process takes about 230 MB of what the
@@ -83,6 +91,7 @@ const isReport = shape<SelfLearningReport>({
     nightly: recordOf(isMoment),
     nights: recordOf(isMoment),
   }),
+  daysRead: isCount,
 })
 
 /** The report in the last line of what it wrote. */

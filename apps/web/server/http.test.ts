@@ -57,6 +57,22 @@ async function expectRefused(
   expect(said.error).toMatch(/^[A-Z].*\.$/)
 }
 
+it("lets nobody keep an answer that a handler made itself, unless it says so", async () => {
+  getViewer.mockResolvedValue(owner)
+  const cacheOf = async (answer: Response): Promise<string | null> =>
+    (
+      await route(
+        { feature: "signed_in" },
+        () => answer
+      )(new Request(`${SITE}/api/thing`))
+    ).headers.get("cache-control")
+  expect(await cacheOf(new Response(null, { status: 204 }))).toBe("no-store")
+  const kept = { "Cache-Control": "private, max-age=60" }
+  expect(await cacheOf(new Response("x", { headers: kept }))).toBe(
+    "private, max-age=60"
+  )
+})
+
 beforeEach(() => {
   vi.stubEnv("OWNER_ACCESS_KEY", "")
   getViewer.mockReset().mockResolvedValue(owner)

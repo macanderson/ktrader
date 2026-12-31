@@ -25,7 +25,7 @@ import {
 import type { BotRun, Db, DocumentStore } from "@ktrader/db"
 import {
   changeBotList,
-  deletePaperRun,
+  deleteWholeRun,
   saveBotHistory,
   saveSetting,
 } from "@ktrader/db"
@@ -457,8 +457,8 @@ describe("what the signs never read", () => {
     await look(closeAt(2) + 4 * MINUTE)
     expect((await only("results")).state.counted).toBe(2)
 
-    await deletePaperRun(db, OWNER, "run-1")
-    await deletePaperRun(db, OWNER, "run-3")
+    await deleteWholeRun(db, OWNER, "run-1")
+    await deleteWholeRun(db, OWNER, "run-3")
     await addSignals(store, [
       ...rounds(3, 3, holds, { runId: "run-2" }),
       ...rounds(4, 4, holds, { runId: "run-3" }),
@@ -577,7 +577,7 @@ describe("the bots that were made for the list", () => {
       [...rounds(1, 2, holds), ...rounds(3, 3, holds, { runId: "run-2" })],
       PAPER
     )
-    await deletePaperRun(db, OWNER, "run-1")
+    await deleteWholeRun(db, OWNER, "run-1")
     await look(closeAt(3) + 4 * MINUTE)
     expect(await counted()).toEqual({ b00001: 1 })
   })

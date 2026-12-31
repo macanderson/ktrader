@@ -1,8 +1,8 @@
 /**
  * Named documents: what was learned, the last hours of the journal, what the
- * owner wants from the bot, the backtest data. One interface and three places to
- * keep them: a private Vercel Blob store, a folder for local development, and
- * memory when neither is set up. Server only.
+ * owner wants from the bot, the backtest data. One interface and four places to
+ * keep them: a private S3 bucket (`s3-documents.ts`), a private Vercel Blob store, a
+ * folder for local development, and memory when none is set up. Server only.
  */
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
@@ -19,6 +19,7 @@ import {
 import { dirname, join, sep } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import type { S3ClientConfig } from "@aws-sdk/client-s3"
 import {
   BlobNotFoundError,
   BlobPreconditionFailedError,
@@ -29,6 +30,7 @@ import {
 } from "@vercel/blob"
 
 import { chunks } from "./rows"
+import { checked, strong, TIMEOUT_MS, toBytes } from "./store-parts"
 
 export interface StoredDocument {
   body: Uint8Array
@@ -38,7 +40,7 @@ export interface StoredDocument {
 
 export interface DocumentStore {
   /** `memory` means nothing outlives the process, and the page has to say so. */
-  readonly kind: "blob" | "folder" | "memory"
+  readonly kind: "s3" | "blob" | "folder" | "memory"
   /** The newest version, never a cached one. Null when there is none. */
   read(name: string): Promise<StoredDocument | null>
   /** Creates or replaces, and returns the new ETag. */
@@ -80,6 +82,9 @@ export function getDocuments(): DocumentStore {
 export function openDocuments(
   env: Record<string, string | undefined>
 ): DocumentStore {
+  const bucket = env.DOCUMENTS_BUCKET?.trim()
+  // Never the Blob store in its place: two stores would hold two different truths.
+  if (bucket) return s3Store(bucket, regionOf(bucket, env))
   // Vercel sets the store id; the token is for a bot that runs somewhere else.
   if (env.BLOB_STORE_ID || env.BLOB_READ_WRITE_TOKEN) return blobStore()
   const folder =
@@ -89,6 +94,28 @@ export function openDocuments(
   return folder ? folderStore(join(folder, "data", "documents")) : memoryStore()
 }
 
+/** `DOCUMENTS_BUCKET` cannot be used as it is set. The message says what to write instead. */
+export class DocumentsSettingError extends Error {
+  override readonly name = "DocumentsSettingError"
+}
+
+/** The region for `DOCUMENTS_BUCKET`, once both settings make sense. */
+function regionOf(
+  bucket: string,
+  env: Record<string, string | undefined>
+): string {
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket))
+    throw new DocumentsSettingError(
+      `DOCUMENTS_BUCKET is ${JSON.stringify(bucket)}, which is not the name of an S3 bucket. Set it to the name alone, such as my-bucket.`
+    )
+  const region = env.AWS_REGION?.trim()
+  if (!region)
+    throw new DocumentsSettingError(
+      "DOCUMENTS_BUCKET is set, but AWS_REGION is not. Set it to the region of the bucket, such as us-east-2."
+    )
+  return region
+}
+
 /** The repository, so that the web app and the bot find the same folder. */
 function workspaceFolder(from: string): string | null {
   if (existsSync(join(from, "pnpm-workspace.yaml"))) return from
@@ -96,20 +123,37 @@ function workspaceFolder(from: string): string | null {
   return parent === from ? null : workspaceFolder(parent)
 }
 
-/** Always a copy. (`slice` would not be one: a Node `Buffer` gives a view of the same memory.) */
-const toBytes = (body: string | Uint8Array): Uint8Array =>
-  typeof body === "string"
-    ? new TextEncoder().encode(body)
-    : new Uint8Array(body)
-
-/** Plain segments only: a name can never climb out of its folder. */
-function checked(name: string): string {
-  if (!/^[A-Za-z0-9_][\w.-]*(\/[A-Za-z0-9_][\w.-]*)*$/.test(name))
-    throw new Error(`not a document name: ${JSON.stringify(name)}`)
-  return name
+/**
+ * A private S3 bucket. The machine's role signs the requests: no key is ever a setting.
+ * `settings` is for tests.
+ */
+export function s3Store(
+  bucket: string,
+  region: string,
+  settings?: S3ClientConfig
+): DocumentStore {
+  // The client for S3 is loaded with the first request, so that nobody else carries it.
+  let opened: Promise<DocumentStore> | undefined
+  const open = (): Promise<DocumentStore> =>
+    (opened ??= import("./s3-documents").then(({ s3Documents }) =>
+      s3Documents(bucket, region, settings)
+    ))
+  return {
+    kind: "s3",
+    read: async (name) => (await open()).read(name),
+    // Copied before the wait, so that the caller may use its memory again.
+    async write(name, body) {
+      const bytes = toBytes(body)
+      return (await open()).write(name, bytes)
+    },
+    async compareAndSwap(name, body, expected) {
+      const bytes = toBytes(body)
+      return (await open()).compareAndSwap(name, bytes, expected)
+    },
+    list: async (prefix, next) => (await open()).list(prefix, next),
+    remove: async (names) => (await open()).remove(names),
+  }
 }
-
-const TIMEOUT_MS = 10_000
 
 /**
  * A private Blob store. Without a token it is the deployment's own. With one
@@ -208,16 +252,6 @@ export function blobStore(token?: string): DocumentStore {
         })
     },
   }
-}
-
-/**
- * A proxy that compresses an answer marks its ETag as weak (`W/"..."`), and a
- * conditional write only accepts the original. An empty one would silently turn a
- * conditional write into an unconditional one.
- */
-function strong(etag: string): string {
-  if (etag === "") throw new Error("The store sent no ETag.")
-  return etag.replace(/^W\//, "")
 }
 
 /** For local development. The web app and the bot may share one folder. */

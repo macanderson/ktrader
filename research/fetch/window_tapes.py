@@ -26,6 +26,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from kalshi_api import Kalshi
+from sealed import SEALED
 from tapes import to_table
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,7 +64,8 @@ def main() -> None:
     cutoff = pd.Timestamp(api.get("/historical/cutoff")["trades_created_ts"])
     jobs = []
     for series in o.series:
-        m = pd.read_parquet(o.lists / f"{series}_markets.parquet", columns=["ticker", "close_time", "volume"])
+        until = [("close_time", "<=", SEALED[series])] if series in SEALED else None  # a sealed window is not even loaded
+        m = pd.read_parquet(o.lists / f"{series}_markets.parquet", columns=["ticker", "close_time", "volume"], filters=until)
         m = m[(m["close_time"] > pd.Timestamp(o.start, tz="UTC")) & (m["volume"] > 0)]
         if o.end:
             m = m[m["close_time"] <= pd.Timestamp(o.end, tz="UTC")]

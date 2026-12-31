@@ -1,0 +1,115 @@
+# The web app on our own server
+
+`apps/web` runs on Vercel, and with the same code as ktrader's backend on a server in AWS:
+`next build`, then `next start` in a container. There it answers every `/api` route, the live
+stream, MCP and the scheduled jobs. Everything that differs is a setting. Where none is set the
+app does what it does on Vercel, and where Vercel's own signs are present they win.
+
+| File                                      | What it does                                                     |
+| ----------------------------------------- | ---------------------------------------------------------------- |
+| `apps/web/deploy/Dockerfile`              | The image. No secret is in it, and it runs as the user `node`    |
+| `apps/web/deploy/aws/ktrader-web.sh`      | `ktrader-web` on the server: set up, update, migrate, run a job  |
+| `apps/web/deploy/aws/ktrader-web.service` | Fetches the secrets and runs the container                       |
+| `apps/web/deploy/aws/ktrader-web-job@*`   | One timer for each job, at the times of `jobs.json`              |
+| `apps/web/deploy/deploy.test.ts`          | Timers and `jobs.json` agree. The script, with stand-ins for AWS |
+
+## Settings
+
+Those without a secret stand in `/etc/ktrader/web.env`, one `NAME=value` a line, without quotes.
+
+| Setting              | Value                                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `KTRADER_JOBS`       | `off` until no other server runs the jobs, then `on`: all but `record` and `pack`. The image says `off`                                                                                     |
+| `KTRADER_BALANCER`   | `on` when every request comes through AWS's load balancer. The last `x-forwarded-for` is then the caller. Without it all callers count as one, and one who guesses keys locks out everybody |
+| `KTRADER_MCP_HOST`   | The one host for MCP, such as `mcp.ktrader.app`. It has to begin with `mcp.`. It answers at `/`, `/mcp` and `/api/mcp`, everything else there is 404, and so is `/api/mcp` on other hosts   |
+| `DATABASE_POOL_SIZE` | How many connections to keep to a Postgres of our own, 1 to 50. 10 is plenty. Not set: Neon's limits                                                                                        |
+| `KTRADER_ADDRESS`    | The server that runs the jobs, for a second one with `KTRADER_JOBS=off`: a job that somebody starts by hand is started there. Not set: itself                                               |
+| `PORT`               | 3000 when not set                                                                                                                                                                           |
+| `AWS_REGION`         | The region of `DOCUMENTS_BUCKET`. Named by the Kalshi check on the settings page too                                                                                                        |
+
+The image sets `KTRADER_COMMIT` and `KTRADER_BRANCH` itself.
+
+The secrets are the parameters under `/ktrader/web/` in Parameter Store, `SecureString`, each
+named like its setting. They are the ones that Vercel has, with the same values: a session, a
+token or a key goes on working because nothing about it changes.
+`docs/architecture.md`, "Environment variables", lists them. Three notes:
+
+- `DOCUMENTS_BUCKET` belongs here too: the name of the bucket holds the number of the AWS account,
+  so no log shows it.
+- Never copy Vercel's own variables (`VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_REGION`,
+  `VERCEL_DEPLOYMENT_ID`). With one of them the app trusts headers that only Vercel can vouch
+  for. `ktrader-web secrets` refuses them.
+- `KTRADER_FORWARD_SECRET`, at least 32 characters, is only for the time when Vercel passes
+  requests on to this server, and both sides need it. `apps/web/proxy.ts` sends it. The load balancer then sees Vercel as the
+  caller, so Vercel names the visitor in `x-ktrader-forward-address` and proves it with this
+  secret in `x-ktrader-forward-secret`: `apps/web/server/forwarded.ts` has both sides. A wrong or
+  missing secret means that the load balancer's word counts. It signs nobody in.
+
+## Our own Postgres
+
+Its certificate comes from a private authority. Put that authority's certificate (never its
+key) into `/etc/ktrader/ca/`, and name it in the address:
+
+```
+DATABASE_URL=postgres://<user>:<password>@<host name>:5432/ktrader?sslmode=verify-full&sslrootcert=/etc/ktrader/ca/ca.pem
+```
+
+The certificate has to name the host as the address does. Another name, or another authority, is
+refused before the password is sent: `packages/db/src/tls.test.ts`.
+
+## Set it up
+
+The server needs Docker, the AWS CLI, `curl`, `/etc/ktrader/aws.conf` with a line `REGION=`, and a
+role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath`,
+`ssm:GetParameter`). Only the load balancer may reach its port.
+
+1. Write `/etc/ktrader/web.env` with `KTRADER_JOBS=off`, and the secrets into Parameter Store.
+2. `sudo apps/web/deploy/aws/ktrader-web.sh setup`. The timers tick from now on, and every job
+   answers that it does not run here.
+3. `sudo ktrader-web update <commit>`. It fetches `ghcr.io/macanderson/ktrader-web:<commit>`,
+   applies the migrations, starts it, and takes it back when it does not answer.
+
+The health check of the load balancer is `GET /sign-in`, which needs no session, no database and no
+store. Its idle timeout is 900 seconds (`terraform/live/backend`), because a capability or an MCP tool
+can work for 800 without a word. This side closes a connection after 960 (`--keepAliveTimeout`), so
+that the load balancer is always the first.
+
+## Move the jobs
+
+Two servers that do the same job write over each other. So first set `KTRADER_JOBS=off` in
+Vercel's settings for production and deploy again: its crons then answer that they do not run
+there. Wait until the last run has ended, at most 800 seconds. Then set `KTRADER_JOBS=on` here and
+`systemctl restart ktrader-web`. Between the two, no odds are written down, so do it without a
+pause. To go back, do the same the other way round, and delete the setting on Vercel, because
+`on` leaves out `record` and `pack`.
+
+`GET /api/jobs/health` says whether all of them run. It no longer waits for `record` and `pack` then: `docs/recorder-on-aws.md`.
+
+## When it stops
+
+SIGTERM ends it cleanly. Next.js takes no new request. Streams end at once, and the page connects
+again. A job stops at its next step and still saves its run. What goes on after an answer
+(`waitUntil` in `apps/web/server/running.ts`) is finished. An update means some seconds without an
+answer, because one container takes the place of the other.
+
+## A frontend on Vercel in front of it
+
+With `BACKEND_URL` a build of the same app is a frontend: it serves the pages and holds nothing.
+
+- `/api/*` goes to the backend (`next.config.ts`), and what a page shows is asked there, at
+  `/api/pages/<name>` (`apps/web/server/pages/ask.ts`). A new page reads through `pageReading`
+  too, or it would be empty there: `app/api/owner-check.test.ts` fails when it does not.
+- The lock is checked here first and at the backend again. A request with an `authorization` header
+  passes the first check only on the addresses for programs and monitors, because the token is
+  known to the backend alone: `apps/web/proxy.test.ts` asks every address of the app.
+- When the backend does not answer, each page says so and the menu stays.
+
+| Setting                  | Value                                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------------------- |
+| `BACKEND_URL`            | The https address of the backend and nothing behind it. It counts when the app is **built** |
+| `OWNER_ACCESS_KEY`       | The same as at the backend. Another one signs nobody in                                     |
+| `KTRADER_FORWARD_SECRET` | The same as at the backend. Without it one who guesses keys locks out everybody             |
+
+It needs no other setting: no database, no store, no key of Kalshi, no `CRON_SECRET`. Vercel builds it from
+`main` with `apps/web/vercel.json`, which starts no job and migrates nothing. Vercel ends a request that is
+silent for 120 seconds, so programs ask the backend at its own address.

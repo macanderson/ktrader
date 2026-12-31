@@ -19,6 +19,8 @@ export const ASKED: CodingAsked = {
   base: null,
 }
 
+export const TURN_LIMIT_MS = 55 * 60_000
+
 export interface RunningTurn {
   asked: TurnAsked
   heard: TurnHeard
@@ -130,6 +132,7 @@ export function openBench({
     stella: ["as-another-user", "stella"],
     overlayOf: (effort) => `/etc/${effort}.toml`,
     atOnce,
+    turnLimitMs: TURN_LIMIT_MS,
     parameters: "/ktrader/stella",
     now: () => clock.ts,
     newId: () => `id0${(ids += 1)}`,

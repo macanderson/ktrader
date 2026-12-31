@@ -5,7 +5,7 @@ import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { SCORING } from "@ktrader/core/sim/scoring"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import {
-  deletePaperRun,
+  deleteWholeRun,
   type DocumentStore,
   saveBotHistory,
   updateDocument,
@@ -281,7 +281,7 @@ describe("the track job", () => {
       "2026-11",
       "2026-12",
     ])
-    expect(await deletePaperRun(test.db, desk.viewer, "p5")).toBe(true)
+    expect(await deleteWholeRun(test.db, desk.viewer, "p5")).toBe(true)
     // The page does not wait for the job.
     expect(await desk.lines(["p5"])).toMatchObject([{ runs: ["p6"] }])
     expect((await desk.look()).did.written).toEqual(["2026-11"])
