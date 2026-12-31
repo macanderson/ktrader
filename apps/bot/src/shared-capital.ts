@@ -10,7 +10,7 @@
  * whoever asks for both at once gets one answer.
  */
 import type { Micros, OrderGateway, Position } from "@ktrader/core"
-import { allotted, seesSeries } from "@ktrader/core/bots/capital"
+import { allotted, seesSeries, sharersOf } from "@ktrader/core/bots/capital"
 import type { Allotment, CapitalClaim } from "@ktrader/core/bots/capital"
 import type { ListedBot } from "@ktrader/core/bots/list"
 import { seriesOf } from "@ktrader/kalshi/coins"
@@ -20,10 +20,15 @@ interface Reading {
   cash: Promise<Micros>
 }
 
-/** @param tell Hears what the account came to, each time the bot reads its cash. */
+/**
+ * @param account The number of the account at Kalshi that the gateway trades in. It is not
+ *   taken from the claims: they still name the one before while a bot moves.
+ * @param tell Hears what the account came to, each time the bot reads its cash.
+ */
 export function shareCapital(
   gateway: OrderGateway,
   bot: Pick<ListedBot, "id" | "series">,
+  account: number,
   claims: () => readonly CapitalClaim[],
   tell: (allotment: Allotment) => void
 ): void {
@@ -52,7 +57,7 @@ export function shareCapital(
     const [held, cash] = await Promise.all([now.positions, now.cash])
     const allotment = allotted(
       { cash, positions: held },
-      claims(),
+      sharersOf(claims(), bot.id, account),
       bot.id,
       seriesOf
     )

@@ -22,7 +22,7 @@ describe("real threads", () => {
     const said = lines.slice(1)
     expect(said.filter((line) => !line.startsWith("line "))).toEqual([
       "crashed with 1",
-      `heard [{"id":"real","share":10000,"isOn":false,"series":["KXBTC15M"]}]`,
+      `heard [{"id":"real","share":10000,"isOn":false,"series":["KXBTC15M"],"account":0}]`,
       "thread runs real",
       "thread is done",
       "ended with 0",

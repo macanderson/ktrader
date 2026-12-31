@@ -76,6 +76,7 @@ import { nightNews } from "./nights"
 import { OrderTimes, timesWords } from "./order-times"
 import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
+import { kalshiAccountOf } from "./saved"
 import type { Books } from "./saved"
 import { shareCapital } from "./shared-capital"
 import { Trader } from "./trader"
@@ -284,7 +285,7 @@ export async function runBot(
       log: toOutput,
       recover: bookRecovery({
         log: toOutput,
-        async bookkeeper(mode) {
+        async bookkeeper(mode, books) {
           const now = (): number => clock.now()
           if (mode === "demo") {
             const { credentials } = await findKey(env, viewer, "demo")
@@ -297,7 +298,7 @@ export async function runBot(
                 tradeKey.credentials,
                 LIVE_HOSTS,
                 now,
-                switches.tradeSubaccount
+                kalshiAccountOf(books, switches)
               )
             : tradeKey.why
         },
@@ -581,8 +582,15 @@ export async function runBot(
       return (...about) => {
         const venue = open(...about)
         const { gateway } = venue
+        const [, , , , , subaccount] = about
         if (gateway.mode === "live")
-          shareCapital(gateway, bot, () => crew.claims(), tell)
+          shareCapital(
+            gateway,
+            bot,
+            subaccount ?? kalshiAccountOf({}, switches),
+            () => crew.claims(),
+            tell
+          )
         const place = gateway.place.bind(gateway)
         gateway.place = (request) => orderTimes.time(request, place)
         return journal === null
@@ -688,6 +696,7 @@ export async function runBot(
             crew.say(bot.id, {
               isOn: state.run?.endedTs === null,
               series: [...needed],
+              account: kalshiAccountOf(state, switches),
             })
         },
         isOver: () => trader.isGone,

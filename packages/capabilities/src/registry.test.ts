@@ -9,6 +9,7 @@ const CHANGES = [
   "bot_stop",
   "bot_set_limits",
   "bot_set_money",
+  "bot_set_kalshi_account",
   "bot_start_paper_run",
   "bot_assign_strategy",
   "bot_assign_strategies",

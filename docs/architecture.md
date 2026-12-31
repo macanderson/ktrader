@@ -467,8 +467,8 @@ again can create a second one. Kalshi does not promise to refuse a repeated clie
 refuses every new order. Only orders that can only reduce a position are allowed then.
 
 **The money at Kalshi.** An order sent through the API can only use what is already on the
-exchange shard of its market. A numbered subaccount with a trading key locked to it can
-keep the bot's money apart from the rest.
+exchange shard of its market. A numbered subaccount, picked on the Bot page, can keep the
+bot's money apart from the rest.
 
 **Where it runs.** Only one copy may trade. The bot holds a lease in its own state document, taken by
 compare-and-swap, and a copy that loses the lease closes its gateway. A process that the service starts in
@@ -836,7 +836,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders          |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first |
-| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | Real orders in a subaccount of its own             |
+| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | The account of real orders until one is picked     |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
@@ -848,6 +848,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings    |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent         |
+| `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost           |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

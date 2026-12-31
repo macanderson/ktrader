@@ -1,8 +1,9 @@
 # Scheduled jobs
 
 These jobs run on a timer. Vercel calls their addresses and sends a secret along.
-The logic lives in `packages/live/src/jobs`. The routes in `apps/web/app/api/cron`
-only check the secret, call the job, log one line and answer with its report.
+The logic lives in `packages/live/src/jobs`, the shepherd's in `apps/web/server/shepherd`. The
+routes in `apps/web/app/api/cron` only check the secret, call the job, log one line and answer
+with its report.
 
 | Address                | Runs (UTC)            | Limit | What it does                                             |
 | ---------------------- | --------------------- | ----- | -------------------------------------------------------- |
@@ -18,6 +19,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/track`      | at 31 past every hour | 120 s | Writes down how each strategy does against its test      |
 | `/api/cron/watch`      | at 4 and 34 past      | 800 s | Gives the signs of the watch the bots' rounds and days   |
 | `/api/cron/candidates` | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
+| `/api/cron/shepherd`   | at 9, 24, 39, 54 past | 800 s | Wakes the shepherd once a day and at every alarm         |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
@@ -56,6 +58,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   | history, archive | something went wrong before a single day was added                                               |
   | nights           | something went wrong before a single night was learned                                           |
   | repair           | the database or the store did not answer                                                         |
+  | shepherd         | the last wake ended without a report, until one ends with it                                     |
   | track            | the database or the store did not answer                                                         |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
@@ -519,6 +522,48 @@ what a candidate is, what a round is and what an earned place shows.
 - **A rule that skips news** takes rounds from the first day on whose calendar was kept
   (`no_calendar`). A day from before that never gets one.
 
+## The shepherd's job
+
+`runShepherd` in `apps/web/server/shepherd/job.ts`. It wakes the shepherd, the agent that looks
+after ktrader: `docs/shepherd.md` section 4 says what it does when it is awake. The job lives in
+the web app because the shepherd works through the capabilities, and those live there.
+
+- **The timer changes nothing.** A run asks what there is to wake the shepherd for (`dueWake` in
+  `wake.ts`), and most runs find nothing. Each change is an act of the agent, through `invoke()`,
+  written down before it is made (`docs/agent.md`).
+- **The switch is `SHEPHERD_WAKE_LIMIT_USD`,** the dollars that one wake may spend on models. Without it
+  every run is a good one and says how to switch the shepherd on. A value that is no sum of dollars fails.
+- **The limit is asked before an answer,** never in the middle of one, so the last answer can go beyond it.
+  An answer whose cost nobody says, by a model without a known price or one that broke off, counts as its
+  tokens at the dearest price that is known (`packages/agent/src/purse.ts`). `shepherd_read` tells both: what
+  a wake cost, null when nobody knows, and what counted.
+- **The model, its effort and its key are those of the agent in the app** (`docs/agent.md`, "Which
+  model answers").
+- **A reason to wake it** is a day, from noon UTC on, or an alarm of a gap sign, for a week after the
+  day that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
+  the next try of another reason.
+- **A wake that ends without a report is tried again** an hour after it began, three times in all.
+  So the same reasons cost up to three times the limit, and an alarm in between starts the count anew.
+  One that spent its limit is not tried again: the next one would only cost as much. After that the
+  reasons are over, and the next day or alarm wakes it as before. Three wakes that were cut off leave
+  their reasons open: an alarm among them comes along with the wake of the next day.
+- **What is stored, and when.** That a wake has begun, before anything is read: the next run sees
+  one that was cut off. What it knew, before a model is asked. Its end, with the report, in one write
+  into the wake's own document, which is made again until it works or the function is over.
+  Whether its reasons are over is worked out from that document (`readShepherdState`): with a second
+  write for it, a wake whose second write failed would be paid twice. Without the Blob store nothing
+  would remember that a day had its wake, so no model is asked.
+- **It ends with its report.** When its time, its money or its number of calls is nearly used up,
+  every tool answers that the report is due (`scarce` in `turn.ts`): `REPORT_MS` before the model is
+  stopped, once less is left than a quarter of the limit or than two answers like the dearest so far,
+  or after `ROUNDS` rounds of calls. A tool that is still at work then is not waited for. The model is
+  stopped `LAST_WRITE_MS` before the function is over. Last words count as the report when they
+  have one of its parts (`isReport`), so a wake that ends with "Let me look at the bots" is tried again.
+- **What has begun comes to its end.** A change that is being made when the report is due is made, and
+  the log of changes says what came of it. One that has not begun by then is not made (`over` in
+  `invoke.ts`). A backtest started with `asJob` ends with this function, by the `endsBy` of its answer:
+  one that is not done by then has no result.
+
 ## The repair job
 
 `runRepair` in `jobs/repair.ts`. A day after a contract closed it looks whether its
@@ -645,7 +690,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, candidates, nights, repair, scores, track, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, candidates, nights, repair, scores, shepherd, track, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -725,6 +770,9 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `watch/candidates.json`                     | `candidate_write` | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                         |
 | `watch/candidate-tests.json`                | candidates        | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out |
 | `jobs/leases/candidates.json`               | candidates        | `{ holder, until }`: which run judges the candidates right now                                                                       |
+| `agent/<userId>/shepherd/state.json`        | shepherd          | `ShepherdState`: the reasons that are over, the wake that is open, and why the last one ended badly                                  |
+| `agent/<userId>/shepherd/wakes/<name>.json` | shepherd          | `ShepherdWake`: why it woke, what it knew and asked, its report and its cost. The newest name comes first. Never removed             |
+| `jobs/leases/shepherd.json`                 | shepherd          | `{ holder, until }`: which run is awake right now                                                                                    |
 
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.
@@ -847,6 +895,7 @@ Notes for whoever wires a page:
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled                                             |
 | `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md`                                             |
 | `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"                                                |
+| `SHEPHERD_WAKE_LIMIT_USD`                 | The shepherd, see "The shepherd's job"                                                             |
 
 To run a job by hand:
 

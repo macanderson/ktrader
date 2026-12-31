@@ -826,6 +826,71 @@ describe("the shutdown", () => {
   })
 })
 
+describe("a process that does not find the disk of the last one", () => {
+  const REAL = "bot/owner/real/state.json"
+
+  it.each([
+    { books: "names one", picked: { subaccount: 3 }, asked: "3" },
+    { books: "names none", picked: {}, asked: "5" },
+  ])(
+    "asks for lost orders in subaccount $asked when its server names 5 and the books $books",
+    async ({ picked, asked }) => {
+      // Nothing leaves this computer. The list of orders never comes, so nobody takes the lease and trades.
+      const accounts: (string | null)[] = []
+      const kalshi = vi.spyOn(globalThis, "fetch").mockImplementation((to) => {
+        const { pathname, searchParams } = new URL(
+          to instanceof Request ? to.url : to
+        )
+        if (pathname.endsWith("/exchange/user_data_timestamp"))
+          return Promise.resolve(
+            Response.json({ as_of_time: new Date(START).toISOString() })
+          )
+        if (pathname.endsWith("/portfolio/orders"))
+          accounts.push(searchParams.get("subaccount"))
+        return Promise.resolve(Response.json({}, { status: 500 }))
+      })
+      try {
+        const store = sharedStore()
+        const one = processWith(
+          { BOT_JOURNAL_DIR: await journalFolder() },
+          {},
+          { store }
+        )
+        await until(
+          () =>
+            one.events().filter((event) => event === "lease_taken").length ===
+            2,
+          () => one.run(LOOK_MS)
+        )
+        // It ends here. Its lease has run out, and its folder is gone.
+        const found = await store.read(REAL)
+        const books = JSON.parse(String(found && Buffer.from(found.body))) as {
+          lease: object
+        }
+        const lease = { ...books.lease, leaseUntil: START }
+        await store.write(REAL, JSON.stringify({ ...books, ...picked, lease }))
+        const two = processWith(
+          {
+            BOT_JOURNAL_DIR: await journalFolder(),
+            KALSHI_API_KEY_ID: "one",
+            KALSHI_PRIVATE_KEY: privateKey,
+            KALSHI_TRADE_SUBACCOUNT: "5",
+          },
+          {},
+          { store }
+        )
+        await until(
+          () => accounts.length > 0,
+          () => two.run(LOOK_MS)
+        )
+        expect(new Set(accounts)).toEqual(new Set([asked]))
+      } finally {
+        kalshi.mockRestore()
+      }
+    }
+  )
+})
+
 describe("a process that a service starts in the place of the last one", () => {
   /** The first process, which waits for a good price. From then on the shared store takes none of its saves, so nobody tells it anything. */
   async function cutOff() {

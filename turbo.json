@@ -13,6 +13,7 @@
     "ANTHROPIC_API_KEY",
     "OPENROUTER_API_KEY",
     "OTEL_*",
+    "SHEPHERD_*",
     "STELLA_*",
     "STREAM_*",
     "STRIPE_*",

@@ -24,11 +24,14 @@
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
+import type { WayIn } from "@ktrader/capabilities/approval"
 import {
   type BotControl,
   defaultPlan,
   type BotPlan,
   type BotStatusDetails,
+  isSubaccount,
+  knowsAccounts,
   type EquityPoint,
   knowsMoney,
   knowsShares,
@@ -99,6 +102,7 @@ import {
   saveOwnTrade,
   setBotLimits,
   setBotMoney,
+  setKalshiAccount,
   startOver,
   startPaperRun,
   stopBot,
@@ -141,6 +145,7 @@ import type {
   TradeRecord,
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
+import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem, needsShares } from "../../bot/money"
 import {
@@ -662,7 +667,7 @@ export async function readRecord(
   }
 }
 
-const listCommands = async ({
+export const listCommands = async ({
   store,
   viewer,
 }: BotTools): Promise<CommandList> => {
@@ -918,6 +923,13 @@ function parseCommand(
           }
         : BAD_REQUEST
     }
+    case "kalshi_account": {
+      const { subaccount } = sent
+      // Paper money is in no account at Kalshi.
+      return side === "real" && isSubaccount(subaccount)
+        ? { kind: "kalshi_account", subaccount }
+        : BAD_REQUEST
+    }
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -942,6 +954,7 @@ const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   limits: false,
   money: false,
   paper_run: false,
+  kalshi_account: false,
   // Without the order in its books the bot can be started again.
   clear: false,
   move: false,
@@ -1278,6 +1291,19 @@ async function carryOut(
         : assignSet(store, viewer, now, plan.legs, onlyOn(command.onPlan)))
       break
     }
+    case "kalshi_account": {
+      const { subaccount } = command
+      await controlNow(store, viewer)
+      const status = await readBotStatus(store, viewer)
+      if (!knowsAccounts(status)) {
+        const no = withoutAccounts({ status, statusUnreachable: false })
+        throw new Refused(no.reason, no.error)
+      }
+      const problem = accountProblem(status.accounts, subaccount)
+      if (problem !== null) throw new Refused("bad_account", problem)
+      await setKalshiAccount(store, viewer, now, subaccount)
+      break
+    }
     case "clear": {
       const { clientId } = command
       const control = await controlNow(store, viewer)
@@ -1316,13 +1342,17 @@ async function carryOut(
   return (await controlNow(store, viewer)).revision
 }
 
+/** How a command is given today. `CommandEntry.by` holds it. */
+export type Giver = "page" | WayIn
+
 /**
  * Writes a command down, carries it out and writes down what came of it.
  * `body` is whatever the page sent.
  */
 export async function sendCommand(
   tools: BotTools,
-  body: unknown
+  body: unknown,
+  by?: Giver
 ): Promise<Answer<CommandAnswer>> {
   const { viewer, store } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
@@ -1334,6 +1364,7 @@ export async function sendCommand(
     id: tools.newId(),
     ts: now,
     userId: viewer.userId,
+    ...(by && { by }),
     command,
     outcome: null,
   }
