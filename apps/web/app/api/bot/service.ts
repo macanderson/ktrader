@@ -84,7 +84,6 @@ import {
   listOrders,
   listOrderTallies,
   listRuns,
-  listTradeTallies,
   neededOf,
   notedPayouts,
   ownerOfBot,
@@ -455,10 +454,10 @@ async function curveOf(
   choice: ContractChoice
 ): Promise<EquityPoint[]> {
   const noted = await readNoted(store)
-  const tallies = await listTradeTallies(db, viewer, mode, { runId: id, noted })
-  const trades = tallies
-    .filter(({ ticker }) => isChosen(choice, ticker))
-    .map(tradeOf)
+  const tallies = await listLegTallies(db, viewer, mode, { runId: id, noted })
+  const trades = mergeTallies(
+    tallies.filter(({ ticker }) => isChosen(choice, ticker))
+  ).map(tradeOf)
   return profitCurve(trades, startedTs, closeOf)
 }
 
