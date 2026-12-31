@@ -1,0 +1,138 @@
+/** `shepherd_read`: what the shepherd (`../shepherd/job.ts`) did in its last wakes. */
+import { type Approval, stateAt } from "@ktrader/capabilities/approval"
+
+import { shepherdSwitch } from "../shepherd/settings"
+import {
+  readShepherdState,
+  readWake,
+  readWakes,
+  type ShepherdWake,
+} from "../shepherd/store"
+import { CUT_OFF, nextDayTs } from "../shepherd/wake"
+import { logError } from "../log"
+
+import { type Context, no, type Reader, yes } from "./handler"
+import { at } from "./plain"
+import { changesBetween } from "./store"
+
+/** A run of its job is over by then. A wake that has no end yet was cut off. */
+const OVER_AFTER_MS = 15 * 60_000
+
+/** What these wakes changed, and what is wrong when nobody can tell: the reports are told all the same. */
+interface Changed {
+  changes: Approval[] | null
+  changesProblem: string | null
+}
+
+/** The log of changes has a wake's id as the conversation. */
+async function changesOf(
+  wakes: readonly ShepherdWake[],
+  { tools, viewer }: Context
+): Promise<Changed> {
+  if (wakes.length === 0) return { changes: [], changesProblem: null }
+  const starts = wakes.map(({ startedTs }) => startedTs)
+  try {
+    const changes = await changesBetween(
+      tools.store,
+      viewer,
+      Math.min(...starts),
+      Math.max(...starts) + OVER_AFTER_MS
+    )
+    return { changes, changesProblem: null }
+  } catch (error) {
+    logError("reading what the shepherd changed", error)
+    return {
+      changes: null,
+      changesProblem:
+        "The log of changes cannot be read, so nobody can tell what these wakes changed. The log of the app says why.",
+    }
+  }
+}
+
+const plainWake = (
+  name: string,
+  wake: ShepherdWake,
+  changes: readonly Approval[] | null,
+  now: number
+) => ({
+  wake: name,
+  started: at(wake.startedTs),
+  ended: at(wake.endedTs),
+  day: wake.why.day,
+  alarms: wake.why.alarms.map(({ ts, title, text }) => ({
+    time: at(ts),
+    title,
+    text,
+  })),
+  tries: wake.tries,
+  report: wake.report,
+  problem:
+    wake.endedTs === null && now - wake.startedTs > OVER_AFTER_MS
+      ? CUT_OFF
+      : (wake.problem?.text ?? null),
+  changes:
+    changes
+      ?.filter(({ conversation }) => conversation === wake.id)
+      .map((one) => ({
+        time: at(one.askedTs),
+        capability: one.capability,
+        summary: one.summary,
+        state: stateAt(one, now),
+        outcome: one.outcome,
+      })) ?? null,
+  questions: wake.asked.length,
+  costDollars: inWholeCents(wake.costUsd),
+  countedDollars: inWholeCents(wake.countedUsd),
+  models: wake.models,
+})
+
+const inWholeCents = (usd: number | null): number | null =>
+  usd === null ? null : Math.round(usd * 100) / 100
+
+export const readShepherd: Reader<"shepherd_read"> = async (
+  { most, before, wake: name },
+  context
+) => {
+  const { tools, viewer } = context
+  const { store } = tools
+  const now = tools.now()
+  if (name !== null) {
+    const wake = await readWake(store, viewer, name)
+    if (wake === null)
+      return no(
+        404,
+        "no_wake",
+        'There is no such wake, or it cannot be read. Take "wake" from the list, as it is.'
+      )
+    const { changes, changesProblem } = await changesOf([wake], context)
+    return yes({
+      ...plainWake(name, wake, changes, now),
+      changesProblem,
+      asked: wake.asked,
+      brief: wake.brief,
+    })
+  }
+  const [state, { wakes, older }] = await Promise.all([
+    readShepherdState(store, viewer),
+    readWakes(store, viewer, { before, most }),
+  ])
+  const { changes, changesProblem } = await changesOf(
+    wakes.flatMap(({ wake }) => (wake ? [wake] : [])),
+    context
+  )
+  const power = shepherdSwitch(tools.env)
+  return yes({
+    isOn: power.isOn,
+    whyOff: power.isOn ? null : power.why,
+    mayCostDollarsAWake: power.isOn ? power.limitUsd : null,
+    nextDayWakes: at(nextDayTs(now)),
+    problem: state.problem,
+    changesProblem,
+    older,
+    wakes: wakes.map(({ name, wake }) =>
+      wake
+        ? plainWake(name, wake, changes, now)
+        : { wake: name, problem: "This wake cannot be read." }
+    ),
+  })
+}

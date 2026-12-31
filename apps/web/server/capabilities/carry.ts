@@ -15,7 +15,7 @@ import {
 import { logError } from "../log"
 
 import { mayUse } from "./access"
-import type { Change, Context } from "./handler"
+import type { Change, ChangeContext } from "./handler"
 import { CHANGES } from "./handlers"
 import { approvalWith, changeApprovals } from "./store"
 
@@ -27,7 +27,7 @@ const UNKNOWN =
 /** The entry with what came of it. Null when it does not wait any more. */
 export async function carry(
   id: string,
-  context: Context
+  context: ChangeContext
 ): Promise<Approval | null> {
   const { tools, viewer } = context
   const claim = tools.newId()
@@ -59,7 +59,7 @@ export async function carry(
 
 async function carryOut(
   one: Approval,
-  context: Context
+  context: ChangeContext
 ): Promise<{ ok: boolean; outcome: string }> {
   // An older version of the app may have written it down.
   if (!isCapabilityName(one.capability)) return { ok: false, outcome: CHANGED }

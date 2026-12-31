@@ -25,6 +25,8 @@ export interface FakeEngine {
   token: string
   /** Every turn it was asked for. */
   turns: TurnRequest[]
+  /** What each answer of a model was said to cost. It counts by this. */
+  costs: number[]
   cancelled: number
   /** Drops the stream after so many frames, once. The caller has to come back. */
   dropAfter: number | null
@@ -79,7 +81,8 @@ export async function fakeEngine(): Promise<FakeEngine> {
         complete({ status: "aborted", reason: answer.error.message })
         return
       }
-      const { text, tool_calls } = answer.result
+      const { text, tool_calls, cost_usd } = answer.result
+      engine.costs.push(cost_usd)
       if (tool_calls.length === 0) {
         complete({ status: "completed", text, cost_usd: 0 })
         return
@@ -159,6 +162,7 @@ export async function fakeEngine(): Promise<FakeEngine> {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     token,
     turns: [],
+    costs: [],
     cancelled: 0,
     dropAfter: null,
     close: () =>
