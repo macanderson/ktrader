@@ -47,6 +47,8 @@ const (
 	bitstampHeartbeat = `{"event":"bts:heartbeat"}`
 	// How often Kraken's list of tokens is read. A new token is recorded from the next full hour.
 	tokensEvery = 10 * time.Minute
+	// The first wait for a list that did not come. It grows as in wait.go.
+	tokensAgain = time.Second
 	// A whole book is asked for every full hour. Older than this, and one of those did not come.
 	bookWithin = 65 * time.Minute
 )
@@ -59,8 +61,9 @@ type source struct {
 	pairs func() []string
 	// What the exchange wants to hear for these pairs after connecting, in this order. The answers and everything after go on the tape.
 	subscribe func(pairs []string) []string
-	// What it wants to hear every full hour, so that an hour can be read alone. `held` have a book on this connection. nil: nothing.
-	again func(held, wanted []string) []string
+	// What it wants to hear every full hour, so that an hour can be read alone. `held` have a book on this
+	// connection, `trading` have their trades on it. nil: nothing.
+	again func(held, trading, wanted []string) []string
 	// Where REST has the whole book of a pair, for an exchange whose socket only sends changes. nil: nowhere.
 	book func(pair string) string
 	// Sent every `beat`, and the answer is the sign of life of a pair that nobody trades. Empty: the exchange speaks by itself.
@@ -86,6 +89,8 @@ type source struct {
 	mu sync.Mutex
 	// What this connection asked for.
 	held []string
+	// The pairs whose trades this connection has, by the exchange's own word (`tradesGiven`).
+	trading []string
 	// The pairs of it that the exchange refused, and those whose whole book REST did not give, each with the reason.
 	refused, bookless map[string]string
 }
@@ -106,12 +111,15 @@ func krakenSource(name string, pairs func() []string) *source {
 	s.subscribe = func(pairs []string) []string {
 		return []string{krakenSay("subscribe", "trade", pairs, last50), krakenSay("subscribe", "book", pairs, krakenDeep)}
 	}
-	// A book that is subscribed again starts with a `snapshot`. Trades go on, and only a new pair is asked for.
-	s.again = func(held, wanted []string) (all []string) {
+	// A book that is subscribed again starts with a `snapshot`. Trades go on, and only a pair without them is
+	// asked for. Trades that are asked for twice are "Already subscribed", and that costs the connection
+	// (`heed`). So `trading` decides and not `held`: a token that left the list keeps its trades, and a pair
+	// can lose its book alone.
+	s.again = func(held, trading, wanted []string) (all []string) {
 		if len(held) > 0 {
 			all = append(all, krakenSay("unsubscribe", "book", held, krakenDeep))
 		}
-		added := slices.DeleteFunc(slices.Clone(wanted), func(pair string) bool { return slices.Contains(held, pair) })
+		added := slices.DeleteFunc(slices.Clone(wanted), func(pair string) bool { return slices.Contains(trading, pair) })
 		if len(added) > 0 {
 			all = append(all, krakenSay("subscribe", "trade", added, last50))
 		}
@@ -130,7 +138,7 @@ func krakenInstruments() *source {
 	s.subscribe = func([]string) []string {
 		return []string{`{"method":"subscribe","params":{` + which + `,"snapshot":true}}`}
 	}
-	s.again = func(_, _ []string) []string {
+	s.again = func(_, _, _ []string) []string {
 		return append([]string{`{"method":"unsubscribe","params":{` + which + `}}`}, s.subscribe(nil)...)
 	}
 	return s
@@ -251,7 +259,7 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		return nil
 	}
 	s.mu.Lock()
-	s.held, s.refused = wanted, map[string]string{}
+	s.held, s.trading, s.refused = wanted, nil, map[string]string{}
 	s.mu.Unlock()
 	if err := say(s.subscribe(wanted)); err != nil {
 		return err
@@ -259,9 +267,9 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 	workers.Go(func() {
 		s.wholeBooks(ctx, wanted)
 		s.hour(ctx, func() {
-			held, wanted := s.nextHour()
+			held, trading, wanted := s.nextHour()
 			if s.again != nil {
-				if err := say(s.again(held, wanted)); err != nil {
+				if err := say(s.again(held, trading, wanted)); err != nil {
 					conn.CloseNow()
 					return
 				}
@@ -296,6 +304,11 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		if pair != "" {
 			leave = s.refuse(pair, why)
 		}
+		if pair := tradesGiven(data); pair != "" {
+			s.mu.Lock()
+			s.trading = append(s.trading, pair)
+			s.mu.Unlock()
+		}
 		if leave {
 			s.refusal.Store(why)
 			return errors.New(why)
@@ -308,9 +321,9 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 	}
 }
 
-// nextHour says which pairs have a book on this connection and which are wanted from now on. A refused pair
-// has none, and is asked for again with the new ones.
-func (s *source) nextHour() (held, wanted []string) {
+// nextHour says which pairs have a book on this connection, which have their trades on it, and which are
+// wanted from now on. A refused pair has no book, and is asked for again with the new ones.
+func (s *source) nextHour() (held, trading, wanted []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, pair := range s.held {
@@ -323,7 +336,7 @@ func (s *source) nextHour() (held, wanted []string) {
 		wanted = s.held
 	}
 	s.held, s.refused = wanted, map[string]string{}
-	return held, wanted
+	return held, slices.Clone(s.trading), wanted
 }
 
 // refuse writes down that the exchange does not give this pair. leave: it gives none of this connection, so
@@ -391,6 +404,26 @@ func heed(data []byte) (why, pair string, leave bool) {
 	return why, "", true
 }
 
+// tradesGiven names the pair whose trades Kraken has just said it sends. A refusal of Kraken names its pair
+// and not its channel, so this is the only word on whether a pair has its trades.
+func tradesGiven(data []byte) (pair string) {
+	if len(data) > 2000 || !bytes.Contains(data, []byte(`"success":true`)) || !bytes.Contains(data, []byte(`"trade"`)) {
+		return ""
+	}
+	var said struct {
+		Method  string `json:"method"`
+		Success bool   `json:"success"`
+		Result  struct {
+			Channel string `json:"channel"`
+			Symbol  string `json:"symbol"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(data, &said) != nil || said.Method != "subscribe" || !said.Success || said.Result.Channel != "trade" {
+		return ""
+	}
+	return said.Result.Symbol
+}
+
 // wholeBooks puts the book of each pair from REST on the tape as one line,
 // `{"type":"tape","event":"book","pair":…,"book":…}`. Its own `microtimestamp` says which changes it already holds.
 func (s *source) wholeBooks(ctx context.Context, pairs []string) {
@@ -456,6 +489,8 @@ func getJSON(ctx context.Context, address, what string) (json.RawMessage, error)
 // and again. A list that does not come takes no pair away.
 type tokenList struct {
 	address string
+	// How long until the next reading: after one that came, and at first after one that did not.
+	every, again time.Duration
 
 	mu    sync.Mutex
 	pairs []string
@@ -519,15 +554,39 @@ func (l *tokenList) state() (pairs int, why string) {
 	return len(l.pairs), l.why
 }
 
+// keep reads the list again and again.
 func (l *tokenList) keep(ctx context.Context) {
-	for failures := 1; l.read(ctx) != nil; failures++ {
-		if !sleep(ctx, waitAfter(failures, time.Second, rand.Float64())) {
+	for failures := 0; ; {
+		if l.read(ctx) == nil {
+			failures = 0
+		} else {
+			failures++
+		}
+		if !sleep(ctx, l.wait(failures, rand.Float64())) {
 			return
 		}
 	}
-	for sleep(ctx, tokensEvery) {
-		_ = l.read(ctx)
+}
+
+// wait says how long until the next reading, after `failures` in a row. A list that did not come is asked
+// for again within seconds, at the start and later alike: while it is missing, /health/complete says so, and
+// five such minutes mail the owner (`coins_incomplete` in coins.tf). `part` is the random part of wait.go.
+func (l *tokenList) wait(failures int, part float64) time.Duration {
+	if failures == 0 {
+		return l.every
 	}
+	return min(l.every, waitAfter(failures, l.again, part))
+}
+
+// followTokens starts the reading of Kraken's list at `address`. nil when no token is wanted: the health
+// page then asks nothing of the list.
+func followTokens(ctx context.Context, set coinSettings, address string) *tokenList {
+	if set.tokenConnections == 0 {
+		return nil
+	}
+	tokens := &tokenList{address: address, every: tokensEvery, again: tokensAgain}
+	go tokens.keep(ctx)
+	return tokens
 }
 
 const (
@@ -667,12 +726,7 @@ func recordCoins(set coinSettings) error {
 	for _, path := range old {
 		bucket.add(path)
 	}
-	// nil when no token is wanted. The health page then asks nothing of the list.
-	var tokens *tokenList
-	if set.tokenConnections > 0 {
-		tokens = &tokenList{address: krakenTokensURL}
-		go tokens.keep(ctx)
-	}
+	tokens := followTokens(ctx, set, krakenTokensURL)
 	sources := coinSources(set, tokens)
 	var running sync.WaitGroup
 	broken := make(chan error, len(sources))

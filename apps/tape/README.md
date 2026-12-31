@@ -132,7 +132,9 @@ token can be more or less than one share (`multiplier` in `kraken-instrument`).
 - **Spelling.** Kraken's socket says `BTC/USD` and `DOGE/USD`. Its REST API says `XBT` and `XDG`, and the socket
   refuses those. Tokens end in a small x or in `SPV`: `SPYx/USD`, `SPYSPV/USD`. Bitstamp says `btcusd`.
 - **Tokens.** The recorder reads Kraken's list (`AssetPairs?aclass_base=tokenized_asset`) at its start and every ten
-  minutes. A new token is recorded from the next full hour. A list that does not come takes no pair away.
+  minutes. A new token is recorded from the next full hour. A list that does not come takes no pair away and is
+  asked for again within seconds. A token that leaves the list gives up its book at the next full hour and keeps
+  its trades while the connection holds.
 - **Files, lines and notes** are as above, under `live/v1/date=<UTC>/hour=<UTC>/stream=<s>/`. The time of receipt
   comes first, the exchange's own time is in the frame.
 - **A book is whole again** after `connected` and every full hour. Kraken sends a new `snapshot` for each pair. For
