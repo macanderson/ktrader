@@ -41,6 +41,7 @@ const result = (
   roundsRefused: 3,
   roundMinutes: 15,
   roundsToSee: 8_737.2,
+  daysToSee: 291.2,
   lastRound: "2027-01-31T12:00:00.000Z",
   alarms: 0,
   rangAt: [],
@@ -83,15 +84,25 @@ describe("watchRows", () => {
       name: "Our odds",
       about: "Made up, Ethereum's 15-minute windows",
       wayToAlarm: 0.1,
-      toSee: "about 8,700 rounds",
+      toSee: "about 8,700 rounds, 290 days",
       counted: "1,204 rounds",
       refused: "3 not usable",
       rang: null,
     })
+    const [young] = watchRows({
+      signs: [],
+      resultSigns: [result({ daysToSee: null })],
+    }).bot
+    expect(young?.toSee).toBe("about 8,700 rounds")
     const [silent] = watchRows({
       signs: [],
       resultSigns: [
-        result({ roundsToSee: null, roundsCounted: 0, roundsRefused: 0 }),
+        result({
+          roundsToSee: null,
+          daysToSee: null,
+          roundsCounted: 0,
+          roundsRefused: 0,
+        }),
       ],
     }).bot
     expect(silent).toMatchObject({

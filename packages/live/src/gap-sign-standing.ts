@@ -85,7 +85,7 @@ export interface GapSignStanding {
   lastDay: string | null
   /** While it fills: the days with a reading that are kept for its past, and how many the past needs. Null otherwise. */
   pastFilled: { days: number; of: number } | null
-  /** By chance it rings once in so many days on average, and no more often (`DaySignRule.runLength`). */
+  /** By chance it is meant to ring once in so many days on average (`DaySignRule.runLength`). It can ring more often: `false-alarms.ts` in the core says why. */
   falseAlarmOnceInDays: number
   /** How far the level is on its way to the alarm, from 0 to 1, counted in doublings (`alarmShare`). */
   wayToAlarm: number
@@ -187,9 +187,9 @@ export const gapSignStandings = (
 
 export interface WatchStanding {
   /**
-   * How many false alarms a year all signs together may give, and among how many signs the
+   * How many false alarms a year all signs together aim at, and among how many signs the
    * watch job last divided that: one half among the gap signs (`signs`), the other among
-   * those that read the bots (`resultSigns`). From "watch/state.json".
+   * those that read the bots (`resultSigns`). Only these keep their half. From "watch/state.json".
    */
   falseAlarmsAYear: number
   dividedAmong: { gapSigns: number; resultSigns: number }

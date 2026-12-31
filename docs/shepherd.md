@@ -101,15 +101,17 @@ Every change is written down before it is made. Three parts of the trail have no
 
 `packages/core/src/watch/e-detector.ts` explains the guarantee and its proof. In short: the watch turns each
 round into fair evidence, multiplies it up, and rings when the level reaches the run length. A false alarm
-comes at most once in a run length of rounds on average, whatever the distribution of the stream. The owner
-sets how rare a false alarm has to be. Nobody sets a threshold in cents, counts or seconds.
+comes at most once in a run length of rounds on average, whatever the distribution of the stream, as long as each
+round's evidence is fair given everything before it. The signs on results and odds have that. A sign that is fed
+once a day does not: the rules below say what holds for it (`day-sign.ts`). The owner sets how rare a false alarm
+has to be. Nobody sets a threshold in cents, counts or seconds.
 
 | Sign                 | Stream, one value a round or a day                                                   | Evidence                          | What it shows, and how soon                                                                                                                                                            |
 | -------------------- | ------------------------------------------------------------------------------------ | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Results              | What a contract made after fees, minus its line                                      | `shortfallEvidence`               | The edge is gone. Slow: the result of a contract is far larger than its edge                                                                                                           |
 | The price afterwards | The price some minutes after an order, minus what was paid                           | `shortfallEvidence`               | The market no longer moves our way. Much less noise, so much sooner. Silent for an edge that the market only pays at the close                                                         |
 | Our odds             | The odds the rule trades on and the market's price at each decision, with the result | `oddsEvidence`                    | The rule's odds say more than the results hold: the truth lies part of the way toward the price. On every market, traded or not. As slow as the two odds are close (`oddsRoundsToSee`) |
-| Chances              | Signals a day, and the gap between our odds and the price                            | `addSignDay`                      | The market has closed the gap. No result is needed, so days                                                                                                                            |
+| Chances              | Signals a day, and the gap between our odds and the price                            | `addSignDay`                      | The market has closed the gap. No result is needed, so weeks                                                                                                                           |
 | Orders               | Cost above the price seen, the share that fills, the age of the price at decision    | `rankAmong`, then `shiftEvidence` | The way we trade got worse                                                                                                                                                             |
 | Inputs               | Gaps and delays of each price source and of Kalshi's stream                          | `rankAmong`, then `shiftEvidence` | What the model reads has changed                                                                                                                                                       |
 
@@ -182,9 +184,12 @@ Rules that every use of the watch keeps:
   take nothing before the test of January 2027. The rounds that they pass until then are not lost: `waits` in
   the documents keeps where in the log they begin, and once the wait has an end, those after it are taken. Lines
   of a deleted run count nowhere, and a stream that had taken some begins again at zero.
-- **The owner's one number is how many false alarms a year the watch may give** (`false-alarms.ts` in the core).
+- **The owner's one number is how many false alarms a year the watch aims at** (`false-alarms.ts` in the core).
+  The signs that read the bots keep it together. For the gap signs it only sets the line: the gap also moves over
+  weeks while nothing is wrong, so they can ring by mistake more often than their part. No page, message or
+  capability may call it what all signs together give.
   Alarm rates add up, so it is divided among all detectors. One half goes to the gap signs, because they are
-  few and the only ones that see a fade early. The other half goes to the signs that read the bots: one for each
+  few and the only ones that can see a fade within weeks. The other half goes to the signs that read the bots: one for each
   sign of each stream that had a round in the last 30 days. A new choice moves the lines of all of them, and a
   stream more those of the other streams, and never the evidence that they have. What the watch goes by is in `watch/state.json`. The job writes
   it, and so does whoever saves the setting (`saveWatchChoice`), so the pages and the capabilities show the lines
@@ -218,10 +223,15 @@ Rules that every use of the watch keeps:
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of
   15-minute markets, at 3 points ten weeks, at 1 point almost two years, and no detector with the same rate of
   false alarms is much sooner. So where an edge is thin, the signs on results guard against a break, and what
-  tells a fade in time is a sign that needs no result.
+  tells a fade sooner is a sign that needs no result. That one shows a gap which halves at once within weeks, not always, and
+  mostly misses a slow slide (`day-sign.test.ts`). No sign promises to notice a fade within a set time.
+- **The proof of the run length covers a line that only rises.** The line of a sign falls when other signs leave,
+  or when the owner chooses more false alarms. A fall adds at most the level times (1 / new - 1 / old) alarms on
+  average, as much as a few more rounds would. A choice that is made after a look at the levels has no promise.
 - **The sign on our odds is fed the odds that the rule trades on.** It rings when the truth lies part of the
   way from those odds to the price, also while they are the nearer of the two. Fed a model's own odds, it rings
   on the distance between the two, whatever the edge. So only a rule that trades on learned odds has this sign.
+  Its alarm can be right while the rule earns, so its message does not call it a lost edge.
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
   A gap sign keeps the count in its state. `/api/jobs/health` names one whose newest three days in a row had no
   reading (`gapSignUnreadDays` in `packages/live/src/gap-signs.ts`): that does not pass by itself. A day with

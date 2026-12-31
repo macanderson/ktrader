@@ -18,6 +18,10 @@ test("shows how near each sign of the bot is to an alarm", async ({
   await expect(rows("In this bot")).toHaveCount(6)
   await expect(rows("In this bot").first()).toContainText("Rang Dec 27, 2026")
   await expect(rows("In this bot").nth(2)).toContainText("In doubt")
+  // How long a lost edge takes to show, at the pace of the strategy.
+  await expect(rows("In this bot").first()).toContainText(
+    /about \d+ rounds, \d+ days?/
+  )
   await signs.getByRole("button", { name: "More of this bot (2)" }).click()
   await expect(rows("In this bot, the others")).toHaveCount(2)
   await looksRight(page, "bot-watch")

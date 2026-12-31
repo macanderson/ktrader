@@ -69,9 +69,18 @@ const gapRow = (sign: GapSignStanding): WatchRow => ({
   rang: rangWords(sign.rangOn, sign.alarms),
 })
 
-/** Rounded, because it is an estimate. */
-const aboutRounds = (rounds: number): string =>
-  `about ${Math.ceil(rounds).toLocaleString("en-US", { maximumSignificantDigits: 2 })} rounds`
+/** Two figures, because it is an estimate. */
+const rounded = (n: number, one: string): string =>
+  many(Number(Math.ceil(n).toPrecision(2)), one)
+
+/** In days as well, once the strategy's pace is known: nobody knows how long a round of it takes. */
+const toSeeWords = ({
+  roundsToSee,
+  daysToSee,
+}: ResultSignStanding): string | null =>
+  roundsToSee === null
+    ? null
+    : `about ${rounded(roundsToSee, "round")}${daysToSee === null ? "" : `, ${rounded(daysToSee, "day")}`}`
 
 const resultRow = (sign: ResultSignStanding): WatchRow => ({
   key: `${sign.sign} ${sign.stream}`,
@@ -86,7 +95,7 @@ const resultRow = (sign: ResultSignStanding): WatchRow => ({
   inDoubt: sign.inDoubt,
   wayToAlarm:
     sign.stage === "waits" || sign.roundsCounted === 0 ? null : sign.wayToAlarm,
-  toSee: sign.roundsToSee === null ? null : aboutRounds(sign.roundsToSee),
+  toSee: toSeeWords(sign),
   counted: many(sign.roundsCounted, "round"),
   refused: refusedWords(sign.roundsRefused),
   rang: rangWords(sign.rangAt, sign.alarms),

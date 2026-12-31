@@ -48,13 +48,19 @@ describe("watchNews", () => {
     })
     expect(news?.text).toContain("Ethereum's 15-minute windows")
     expect(news?.text).toContain("it stops nothing")
+    expect(news?.text).toContain("does not say that the edge is gone")
+    expect(news?.text).toContain("how many a year all signs together aim at")
+    expect(news?.text).toContain("can ring by chance more often than that")
   })
 
   it("tells of a doubt only when the owner wants it", () => {
     const doubted = gaps({ doubts: [PLACE] })
     expect(watchNews(doubted, none, false)).toEqual([])
     expect(watchNews(doubted, none, true)).toMatchObject([
-      { title: "a sign of the watch is in doubt" },
+      {
+        title: "a sign of the watch is in doubt",
+        text: expect.stringContaining("more often than that") as string,
+      },
     ])
   })
 
@@ -92,6 +98,26 @@ it("tells of a sign that read a bot in the words of the sign, and names the bot,
         `${RESULT_SIGN_SAYS[sign]} (the paper bot, a rule of your own, Ethereum's 15-minute windows)`
       )
     )
+  // These keep their number.
+  for (const { text } of news) expect(text).not.toContain("more often")
+})
+
+it("calls an alarm of the odds no lost edge: it also comes while the rule earns", () => {
+  const record = {
+    ...NO_RESULT_SIGNS,
+    streams: { [streamKey(stream)]: { ...stream, doubted: [PLACE * DAY - 1] } },
+  }
+  const titles = (records: Parameters<typeof watchNews>[1]) =>
+    watchNews(null, records, true).map(({ title }) => title)
+  const doubt = "a sign of the watch is in doubt"
+  expect(titles({ results: null, odds: record })).toEqual([
+    doubt,
+    "a strategy's odds may lie too far from the price",
+  ])
+  expect(titles({ results: record, odds: null })).toEqual([
+    doubt,
+    "an edge may have faded",
+  ])
 })
 
 it("forgetRun begins a stream of a deleted run again, and takes its alarm back", async () => {

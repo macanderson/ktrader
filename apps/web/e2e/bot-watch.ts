@@ -7,7 +7,7 @@ import type {
   ResultSignName,
 } from "@ktrader/core/watch/result-sign"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
-import { gapSignsDocument } from "@ktrader/live/gap-signs"
+import { gapSignsDocument, LINES_KEPT } from "@ktrader/live/gap-signs"
 import {
   NO_RESULT_SIGNS,
   resultSignDocuments,
@@ -54,14 +54,13 @@ export async function writeWatch(
       alarms: at === 0 ? 1 : 0,
       refused: at,
     },
-    rounds: [
-      {
-        ts: BOT_SAMPLE_NOW - ROUND,
-        share: 0,
-        counted: true,
-        measure: [0.9, 0.8],
-      },
-    ],
+    // More than a day of them, so that the page can tell the wait in days.
+    rounds: Array.from({ length: LINES_KEPT }, (_, back) => ({
+      ts: BOT_SAMPLE_NOW - (LINES_KEPT - back) * ROUND,
+      share: 0,
+      counted: true,
+      measure: [0.9, 0.8] as [number, number],
+    })),
     rang: at === 0 ? [BOT_SAMPLE_NOW - 96 * ROUND] : [],
     doubted: [],
     runs: ["sample"],

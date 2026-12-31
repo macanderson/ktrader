@@ -13,14 +13,18 @@ import { RESULT_SIGNS, soonest } from "@ktrader/core/watch/result-sign"
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
 import { botIdOf } from "@ktrader/db"
 
-import { watchWaitsUntil } from "./gap-signs"
+import { LINES_KEPT, watchWaitsUntil } from "./gap-signs"
 import {
   isLiveStream,
   roundMs,
   streamKey,
   streamRunLength,
 } from "./result-signs"
-import type { ResultRecords, SavedResultStream } from "./result-signs"
+import type {
+  ResultRecords,
+  ResultRound,
+  SavedResultStream,
+} from "./result-signs"
 import { botWords, seriesWords, strategyWords } from "./watch-state"
 
 export interface ResultSignStanding {
@@ -67,6 +71,11 @@ export interface ResultSignStanding {
    * newest rounds. Null when nobody can say.
    */
   roundsToSee: number | null
+  /**
+   * The same in days, at the pace of its newest rounds. Null when `roundsToSee` is, and
+   * while there are too few rounds to tell the pace.
+   */
+  daysToSee: number | null
   /** When the last round that it took closed. Null before the first: for `results` also while no order has bought anything. */
   lastRound: string | null
   /** How often it rang, ever, and when: the newest ones, oldest first. */
@@ -74,6 +83,27 @@ export interface ResultSignStanding {
   rangAt: string[]
   /** Its newest rounds, oldest first. */
   rounds: { closed: string; wayToAlarm: number; counted: boolean }[]
+}
+
+const DAY = 86_400_000
+/**
+ * How many rounds with evidence the sign takes a day, from the oldest round that is kept
+ * until now, so that a strategy which has fallen silent slows it. Null before a whole
+ * day: a strategy trades more in some hours than in others. Rounds that come so fast that
+ * those kept do not cover a day tell it all the same.
+ */
+function roundsADay(
+  rounds: readonly ResultRound[],
+  now: number
+): number | null {
+  const first = rounds[0]
+  if (first === undefined) return null
+  const days = (now - first.ts) / DAY
+  // The first one only starts the clock.
+  const taken = rounds.slice(1).filter(({ counted }) => counted).length
+  return taken === 0 || (days < 1 && rounds.length < LINES_KEPT)
+    ? null
+    : taken / days
 }
 
 const momentOf = (ts: number): string => new Date(ts).toISOString()
@@ -102,6 +132,12 @@ export function resultSignStanding(
 ): ResultSignStanding {
   const { series, version, state } = stream
   const runLength = streamRunLength(series, years)
+  const roundsToSee = soonest(
+    sign,
+    stream.rounds.flatMap(({ measure }) => (measure ? [measure] : [])),
+    runLength
+  )
+  const pace = roundsADay(stream.rounds, now)
   return {
     stream: streamKey(stream),
     sign,
@@ -117,11 +153,9 @@ export function resultSignStanding(
     roundsCounted: state.counted,
     roundsRefused: state.refused,
     roundMinutes: roundMs(series) / 60_000,
-    roundsToSee: soonest(
-      sign,
-      stream.rounds.flatMap(({ measure }) => (measure ? [measure] : [])),
-      runLength
-    ),
+    roundsToSee,
+    daysToSee:
+      roundsToSee === null || pace === null ? null : roundsToSee / pace,
     lastRound: state.lastTs === null ? null : momentOf(state.lastTs),
     alarms: state.alarms,
     rangAt: stream.rang.map(momentOf),

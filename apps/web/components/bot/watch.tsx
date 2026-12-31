@@ -46,20 +46,25 @@ export function WatchView({
       title="Signs of a fading edge"
       fact={
         standing &&
-        `Set to about ${falseAlarmWords(standing.falseAlarmsAYear)} over all signs of all bots`
+        `Results and odds of all bots stay within about ${falseAlarmWords(standing.falseAlarmsAYear)}. Gap signs can add more`
       }
       details={
         <>
           <p>
-            Each sign gathers evidence that an edge is gone, and rings when it
-            has enough. An alarm sends a message and stops nothing. Some alarms
-            come by chance: how many a year is your choice in the settings.
+            Each sign gathers evidence of one change for the worse, and rings
+            when it has enough. An alarm sends a message and stops nothing. Some
+            alarms come by chance. How many a year is your choice in the
+            settings, and the signs on results and odds stay within it on
+            average. For the gap signs it only sets the line: they can ring by
+            chance more often.
           </p>
           <p>
             <b>{GAP_NAME}.</b> Our odds lie closer to Kalshi&apos;s price than
-            on days of the same kind in the weeks before. It reads the markets
-            once a day and needs no trade, so it is the quickest. It is the same
-            for every bot.
+            on days of the same kind in the weeks before. An alarm says that the
+            market has changed, not that the edge is gone. It reads the markets
+            once a day and needs no trade, so it is the quickest: a gap that
+            halves at once can show within three weeks, and a slow slide is
+            mostly missed. It is the same for every bot.
           </p>
           <p>
             <b>Results.</b> {RESULT_SIGN_SAYS.results}
@@ -73,8 +78,10 @@ export function WatchView({
           </p>
           <p>
             A round is every market of the same contracts that closed together.
-            Results and odds need many of them: the number below the way to the
-            alarm says after how many a lost edge shows.
+            Results and odds need many of them. Below the way to the alarm
+            stands after about how many rounds an edge that is gone shows, and
+            how many days that takes at the pace of the strategy. That is often
+            months, and an edge that only fades takes longer.
           </p>
         </>
       }

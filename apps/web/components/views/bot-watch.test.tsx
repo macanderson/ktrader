@@ -33,7 +33,11 @@ const STANDING: WatchStanding = {
 
 it("shows how each sign stands, never nearer to an alarm than it is", () => {
   const text = words(<WatchView standing={STANDING} problem={null} />)
-  expect(text).toContain("Set to about 1 false alarm a year over all signs")
+  expect(text).toContain(
+    "Results and odds of all bots stay within about 1 false alarm a year. Gap signs can add more"
+  )
+  // The number is no promise of the gap signs.
+  expect(text).not.toContain("over all signs")
   expect(text).toMatch(
     /Ethereum's 15-minute windows In doubt 99% 40 days 2 not usable/
   )

@@ -961,8 +961,8 @@ interface JobsHealth {
     over, and as one more problem under one name the first would hide the second. Each is named
     until four days after the last look at it. The text names the day or the bot and what
     differs, and no amounts.
-  - The watch (`readWatchNews` in `watch-state.ts`): an edge that may have faded. Each is named
-    for a week.
+  - The watch (`readWatchNews` in `watch-state.ts`): an edge that may have faded, or a
+    strategy's odds that may lie too far from the price. Each is named for a week.
 - The underlying-values job is late as well when the newest saved price of an underlying is
   too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
   hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
