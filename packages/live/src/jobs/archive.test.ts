@@ -351,6 +351,56 @@ describe("runArchive", () => {
     expect(day?.markets).toHaveLength(74)
   })
 
+  it("asks again for a part that came without a market, and saves the day as it is after six hours", async () => {
+    const { rest, asked } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
+    const hole = utc(11, 19, 9)
+    let isAway = true
+    const forgetful: ArchiveRest = {
+      ...rest,
+      markets: async (filter, signal) => {
+        const rows = await rest.markets(filter, signal)
+        return isAway && filter.closesTo === hole ? [] : rows
+      },
+    }
+    const runNow = (store: DocumentStore, clock: Clock) =>
+      run(store, forgetful, clock, 800, ["KXBTCD"])
+    const saved = async (store: DocumentStore) =>
+      (await readArchiveDay(store, "KXBTCD", "2026-11-19", NOW))?.markets.length
+    const waits = {
+      did: { state: "behind", days: {}, problem: null },
+      left: "There are finished days left to save. Kalshi sent no markets of KXBTCD for a part of 2026-11-19, so that day waits. The next run carries on.",
+    }
+
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const first = await runNow(store, clock)
+    expect(first).toMatchObject(waits)
+    // Nothing went wrong, so nobody is told that the run failed.
+    expect(first.failed).toBeUndefined()
+    expect(await saved(store)).toBeUndefined()
+    expect((await readArchiveState(store)).through.KXBTCD).toBeUndefined()
+    asked.markets.length = 0
+    clock.pass(15 * MINUTE)
+    isAway = false
+    expect((await runNow(store, clock)).did.days).toEqual({ KXBTCD: 1 })
+    expect(asked.markets.map(({ closesTo }) => closesTo)).toEqual([hole])
+    expect(await saved(store)).toBe(74)
+
+    // Kalshi never has them.
+    isAway = true
+    const other = blobLike()
+    const later = clockAt(NOW)
+    await runNow(other, later)
+    later.pass(6 * HOUR - MINUTE)
+    expect(await runNow(other, later)).toMatchObject(waits)
+    later.pass(MINUTE)
+    expect((await runNow(other, later)).did).toMatchObject({
+      state: "up_to_date",
+      days: { KXBTCD: 1 },
+    })
+    expect(await saved(other)).toBe(74 - 9)
+  })
+
   it("removes the parts of a day that a run left behind", async () => {
     const memory = blobLike()
     let isCutOff = true

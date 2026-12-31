@@ -67,6 +67,12 @@ const MARKETS_AT_ONCE = 100
 const LONGEST_STEP_MS = 120 * SECOND
 /** A day of the largest series is about seventy requests, more than three minutes at the pace the jobs keep. A part is ten. */
 const PART_MS = 3 * HOUR
+/**
+ * How long a day waits for a part that Kalshi answers without a single market, while other
+ * parts of the day have some. Such an answer looks like one that is right, and a saved day is
+ * never read again. Below the twelve hours after which the archive counts as late.
+ */
+const EMPTY_PART_PATIENCE_MS = 6 * HOUR
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 /** A journal minute that could not be copied is kept this long for someone to look at. */
@@ -143,12 +149,18 @@ export interface ArchiveState {
   days: Record<string, number>
   /** When the journal's leftovers were last cleared. */
   cleanedTs: number
+  /**
+   * By series: the last day that came with a part without markets, by its end, and since when
+   * it waited for them. Missing where no day ever did.
+   */
+  waiting?: Record<string, { to: number; since: number }>
 }
 
 const isState = shape<ArchiveState>({
   through: recordOf(isMoment),
   days: recordOf(isCount),
   cleanedTs: isMoment,
+  waiting: orMissing(recordOf(shape({ to: isMoment, since: isMoment }))),
 })
 const stateDocument = jsonDocument<ArchiveState>(
   "jobs/archive.json",
@@ -316,6 +328,8 @@ export async function runArchive(
   let turns: Turns | null = null
   /** Series that could not be read in this run, each with what went wrong. */
   const failed = new Map<string, string>()
+  /** Series whose oldest day lacks the markets of a part, each with that day. The next run asks again. */
+  const incomplete = new Map<string, string>()
   let hasWorked = false
   try {
     let state = await readArchiveState(store)
@@ -368,7 +382,7 @@ export async function runArchive(
       const behind: { name: string; through: number }[] = []
       for (const name of series) {
         // A series that failed stays the oldest. Left in, it would be asked again and again and nothing else would be saved.
-        if (failed.has(name)) continue
+        if (failed.has(name) || incomplete.has(name)) continue
         const through = await throughOf(name)
         if (through < newest) behind.push({ name, through })
       }
@@ -407,20 +421,35 @@ export async function runArchive(
           return null
         }
       }
+      /** Null as well while a part has no markets: see `EMPTY_PART_PATIENCE_MS`. */
       const readDay = async (): Promise<ArchiveDay | null> => {
         if (parts.length === 0) return readPeriod(next.through, dayEnd)
         const markets: ArchivedMarket[] = []
+        let isWhole = true
         for (const to of parts) {
           const name = `${partsFolder(partsKey(next.name))}${to}.json.gz`
           let part = await readDocument(store, name)
-          if (!part) {
+          if (!part || part.markets.length === 0) {
             part = await readPeriod(to - PART_MS, to)
             if (!part) return null
-            await saveDocument(store, name, part)
+            if (part.markets.length > 0) await saveDocument(store, name, part)
+            else isWhole = false
           }
           markets.push(...part.markets)
         }
-        return dayOf(markets)
+        // A series without a market on the whole day was not listed yet.
+        if (isWhole || markets.length === 0) return dayOf(markets)
+        const known = state.waiting?.[next.name]
+        if (known?.to !== dayEnd) {
+          const waits = { [next.name]: { to: dayEnd, since: clock.now() } }
+          await change((before) => ({
+            ...before,
+            waiting: { ...before.waiting, ...waits },
+          }))
+        } else if (clock.now() - known.since >= EMPTY_PART_PATIENCE_MS)
+          return dayOf(markets)
+        incomplete.set(next.name, dayName(dayEnd))
+        return null
       }
       const day = await readDay()
       if (!day) continue
@@ -467,9 +496,18 @@ export async function runArchive(
     // What ended the whole run says more than what one series lacked.
     did.problem ??= problemOf(failed, hasWorked)
   }
+  if (incomplete.size > 0) did.state = "behind"
+  const waits = [...incomplete].map(
+    ([name, day]) =>
+      `Kalshi sent no markets of ${name} for a part of ${day}, so that day waits.`
+  )
   return done(
     did.state === "behind"
-      ? "There are finished days left to save. The next run carries on."
+      ? [
+          "There are finished days left to save.",
+          ...waits,
+          "The next run carries on.",
+        ].join(" ")
       : null
   )
 }

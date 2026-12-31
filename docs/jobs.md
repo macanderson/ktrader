@@ -673,7 +673,9 @@ that is added to the list is archived by itself.
   traded for longer than a day is kept for its last day.
 - A day of price levels is read in parts of three hours, which wait under
   `jobs/parts/archive/` until the day is whole. What a run that was cut off right then
-  leaves there goes with the parts of the next day.
+  leaves there goes with the parts of the next day. A part that Kalshi answers without a
+  single market is not saved while other parts of the day have some: the day waits, every run
+  asks for that part again, and the report says so. After six hours the day is saved as it is.
 - It works on the oldest missing day first, whichever series it belongs to, and
   begins 45 days back or where Kalshi's quick endpoints begin, whichever is later.
 - A series that had no market on any day of a run is named in the report under
@@ -820,7 +822,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/nights.json`                          | nights                   | `NightsState`: `{ nights, stuck, standInFrom }` by coin. The last one names the coins whose night the bot's server made                          |
 | `jobs/earlier-days.json`                    | nights                   | `EarlierDays` by series: `{ from, empty, failures }`, how far back it has come                                                                   |
 | `archive/<series>/<day>.json.gz`            | archive                  | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                                           |
-| `jobs/archive.json`                         | archive                  | `ArchiveState`: `{ through, days, cleanedTs }`                                                                                                   |
+| `jobs/archive.json`                         | archive                  | `ArchiveState`: `{ through, days, cleanedTs, waiting }`                                                                                          |
 | `jobs/repair.json`                          | repair                   | `{ through }`: how far it has looked for missing results                                                                                         |
 | `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                                           |
 | `jobs/leases/kalshi.json`                   | bulk readers             | `{ holder, until, wantedUntil, line }`: who reads Kalshi's past right now, and who waits                                                         |
