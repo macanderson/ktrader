@@ -16,9 +16,10 @@ const learned = (day: number): Learned => ({
 })
 
 const HOUR = 3_600_000
+const DAY = 24 * HOUR
 const NOW = Date.UTC(2026, 11, 30, 12)
-/** What was read about these series, each behind by so many hours. */
-const read = (behind: Record<string, number>) => ({
+/** What was read about these series, each behind by so many hours. A market of the last day it came to taught it, unless `untaught` says how many days before that. */
+const read = (behind: Record<string, number>, untaught = 0) => ({
   learned: Object.fromEntries(
     Object.keys(behind).map((series) => [series, learned(5)])
   ),
@@ -26,6 +27,12 @@ const read = (behind: Record<string, number>) => ({
     Object.entries(behind).map(([series, hours]) => [
       series,
       NOW - hours * HOUR,
+    ])
+  ),
+  taughtDay: Object.fromEntries(
+    Object.entries(behind).map(([series, hours]) => [
+      series,
+      Math.floor((NOW - hours * HOUR) / DAY) - untaught,
     ])
   ),
 })
@@ -56,6 +63,21 @@ describe("what was learned", () => {
     const later = { ...read({ A: 37, B: 1 }) }
     expect(problemOf(later, ["A"], NOW + HOUR)).toBe(old)
     expect(problemOf(read({ A: 0, B: 1 }), ["A"], NOW)).toBe(null)
+  })
+
+  it("is called untaught after a whole day without a market, although the learning goes on", () => {
+    const problemOf = learnedNews()
+    const series = "KXBTC15M"
+    // The day under way may still bring one.
+    expect(problemOf(read({ [series]: 1 }, 1), [series], NOW)).toBe(null)
+    expect(problemOf(read({ [series]: 1 }, 2), [series], NOW)).toBe(
+      "No finished market has taught anything about KXBTC15M since 2026-12-28, although its learning goes on. The bot trades on with the old weights. Either Kalshi has had no such market with trades, or ktrader can no longer read what it answers."
+    )
+    // Learning that has stopped is named as that, and once.
+    expect(problemOf(read({ [series]: 37 }, 2), [series], NOW)).not.toContain(
+      "No finished market"
+    )
+    expect(problemOf(read({ [series]: 1 }, 2), [], NOW)).toBe(null)
   })
 
   it("may be old where the bot does not trade", () => {

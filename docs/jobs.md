@@ -928,6 +928,11 @@ interface JobsHealth {
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
   a test of the strategies by more than 36 behind its dataset.
+- The minute job is late too when learning from a series goes on and takes in no market: a
+  whole UTC day on which its contracts closed lies between the newest market that taught
+  something and how far the learning has come (`isUntaught` in `trust.ts`). The learning
+  also moves on past markets that are not to be had, so nothing else says that the weights
+  grow old.
 - What the bot's server learns in place of a job hides nothing: the minute job is late when it
   has learned nothing by itself for six hours, and the nights job when the server has made two
   nights in a row (`standInFrom`). One night proves nothing, because the job cannot make it

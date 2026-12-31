@@ -4,11 +4,13 @@ import { numbersOf } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import { PAST_SERIES } from "@ktrader/live/bars"
+import { isUntaught } from "@ktrader/live/trust"
 import type { Learning } from "@ktrader/live/trust"
 
 import type { Log } from "./log"
 
 const HOUR_MS = 3_600_000
+const DAY_MS = 24 * HOUR_MS
 /** Contracts close all day long, and a pause of the exchange takes hours. Learning that is behind by more has stopped. */
 export const LEARNING_OLD_MS = 36 * HOUR_MS
 
@@ -42,17 +44,23 @@ export const seriesOnNight = (legs: readonly TradedLeg[]): string[] => [
 export const minuteOf = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
 
-/** One sentence for each `traded` series whose learning has stopped. */
+/** One sentence for each `traded` series whose learning has stopped, or goes on without a finished market. */
 export const oldLearning = (
-  through: Learning["through"],
+  { through, taughtDay }: Pick<Learning, "through" | "taughtDay">,
   traded: readonly string[],
   now: number
 ): string[] =>
   traded.flatMap((series) => {
     const ts = through[series]
-    return ts !== undefined && now - ts > LEARNING_OLD_MS
+    if (ts === undefined) return []
+    if (now - ts > LEARNING_OLD_MS)
+      return [
+        `Nothing new was learned about ${series} since ${minuteOf(ts)}. The web app's minute job does the learning, and the bot's server does it when that job is hours late. Until one of them has caught up, the bot trades on with the old weights. Look at the web app's scheduled jobs.`,
+      ]
+    const day = taughtDay[series]
+    return day !== undefined && isUntaught(series, ts, day)
       ? [
-          `Nothing new was learned about ${series} since ${minuteOf(ts)}. The web app's minute job does the learning, and the bot's server does it when that job is hours late. Until one of them has caught up, the bot trades on with the old weights. Look at the web app's scheduled jobs.`,
+          `No finished market has taught anything about ${series} since ${new Date(day * DAY_MS).toISOString().slice(0, 10)}, although its learning goes on. The bot trades on with the old weights. Either Kalshi has had no such market with trades, or ktrader can no longer read what it answers.`,
         ]
       : []
   })
@@ -61,22 +69,22 @@ export const oldLearning = (
  * What is wrong with what was learned, as one sentence. Null when all is well. A
  * series whose document is gone or damaged is left out of the read, and then its
  * odds fall back to Kalshi's price and the rule hardly buys there. A series that is
- * `traded` is also named when its learning has stopped: the weights are what follows
- * an edge that slips. It is a report, and the bot trades on.
+ * `traded` is also named when its learning has stopped or takes in no market: the
+ * weights are what follows an edge that slips. It is a report, and the bot trades on.
  */
 export function learnedNews(): (
-  read: Pick<Learning, "learned" | "through">,
+  read: Pick<Learning, "learned" | "through" | "taughtDay">,
   traded: readonly string[],
   now: number
 ) => string | null {
   const known = new Set<string>()
-  return ({ learned, through }, traded, now) => {
+  return ({ learned, through, taughtDay }, traded, now) => {
     for (const series of Object.keys(learned)) known.add(series)
     if (known.size === 0)
       return "Nothing that was learned could be found, so the odds stay close to Kalshi's price and the rule hardly buys."
     for (const series of traded) known.add(series)
     const gone = [...known].filter((series) => !(series in learned))
-    const problems = oldLearning(through, traded, now)
+    const problems = oldLearning({ through, taughtDay }, traded, now)
     if (gone.length > 0)
       problems.unshift(
         `What was learned about ${gone.join(" and ")} is gone or damaged. The odds there fall back to Kalshi's price, so the rule hardly buys.`
