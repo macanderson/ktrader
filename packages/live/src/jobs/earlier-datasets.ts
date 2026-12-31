@@ -26,6 +26,7 @@ import type { Coin } from "@ktrader/kalshi/coins"
 import { isClosedDay } from "../bars"
 import type { BarsLoader, PastSeries } from "../bars"
 import {
+  forgetFilledDay,
   isAtTheStart,
   readEarlierDays,
   readFilledDays,
@@ -64,7 +65,7 @@ const LEASE_MARGIN_MS = 30 * SECOND
 const PAUSE_MS = MINUTE
 /** How often to look whether the lease is free. */
 const LOOK_AGAIN_MS = 10 * SECOND
-/** Runs in which a day may fail, as for learning's earlier days: six hours of them. Then it is tried without the source of the index that fails, and kept as a day that could not be read when that does not help. */
+/** Runs in which a day may fail, as for learning's earlier days: six hours of them. Then it is tried without the source of the index that fails, without nightly odds when there is no index at all, and kept as a day that could not be read when that does not help. */
 const PATIENCE = 24
 
 /** The folder of a series' parts. The history job removes the parts of older days from its own. */
@@ -133,9 +134,10 @@ async function hasWindows(
   if (!own) return false
   const days = daysIn(earlier)
   if (dayEnd > beginningOfDataset(own) || days.has(dayEnd)) return true
-  // Before the first window there is nothing to wait for.
-  const oldestFirst = [...days].sort(([a], [b]) => a - b)
-  return isBeforeTheSeries(oldestFirst.map(([, day]) => day).reverse())
+  // Before the first window there is nothing to wait for. A day that is missing between two others is still to come.
+  const newestFirst = [...days].sort(([a], [b]) => b - a)
+  const oldest = newestFirst.at(-1)?.[0] ?? Infinity
+  return dayEnd < oldest && isBeforeTheSeries(newestFirst.map(([, day]) => day))
 }
 
 /** Goes on with the earlier days in the time that is left, and adds that to the report of the history job. */
@@ -147,8 +149,10 @@ export async function fillEarlierDatasets(
   const end = request.deadline - END_MARGIN_MS
   const earlier: Record<string, number> = {}
   // What the bots learn from comes first: the newest days, and whoever has the lease now.
-  const { state } = report.did
-  if (store.kind === "memory" || state === "behind" || state === "busy")
+  // A dataset that Kalshi refuses holds up its own earlier days and no others.
+  const { state, unread } = report.did
+  const isLate = state === "behind" && unread.length === 0
+  if (store.kind === "memory" || isLate || state === "busy")
     return { ...report, did: { ...report.did, earlier } }
 
   const { signal, cancel } = abortAt(clock, end, request.signal)
@@ -198,10 +202,10 @@ export async function fillEarlierDatasets(
     const reached = await readEarlierDays(store)
     const open: Next[] = []
     for (const plan of datasets) {
-      const dayEnd = failed.has(plan.id)
-        ? null
-        : await nextDayOf(store, plan, reached)
+      if (failed.has(plan.id) || unread.includes(plan.id)) continue
+      const dayEnd = await nextDayOf(store, plan, reached)
       if (dayEnd !== null) open.push({ plan, dayEnd })
+      else await forgetFilledDay(store, plan.id)
     }
     const isLevels = ({ plan }: Next): number =>
       upDownOf(plan.series) === null ? 1 : 0
@@ -256,7 +260,14 @@ export async function fillEarlierDatasets(
     if (isClosedDay(series, dayEnd)) return keep([])
     try {
       const from = dayEnd - DAY
-      nights = await nightsOfDay(coin, from, isPatient)
+      try {
+        nights = await nightsOfDay(coin, from, isPatient)
+      } catch (error) {
+        // The index can begin after the contracts: then no night has ever been known for them.
+        if (isPatient || signal.aborted || error instanceof OutOfTime)
+          throw error
+        nights = []
+      }
       const day = { series, from: from + MINUTE, to: dayEnd }
       const numbers = nights.length > 0 ? ("nightly" as const) : undefined
       await keep(await load({ ...day, numbers }, signal, undefined, takeTurn))

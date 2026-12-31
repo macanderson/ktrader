@@ -7,10 +7,8 @@
  * In this order: what a request means (the rule, the days, the money), a result in plain
  * words (`plainResult`), a run from its start to its answer (`runHere`), the readers.
  */
-import {
-  DAYS_OF_A_BACKTEST,
-  type InputOf,
-} from "@ktrader/capabilities/registry"
+import { DAYS_OF_A_BACKTEST } from "@ktrader/capabilities/backtest-days"
+import { type InputOf } from "@ktrader/capabilities/registry"
 import type {
   AccountResult,
   AccountSettings,

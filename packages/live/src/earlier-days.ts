@@ -77,6 +77,17 @@ export const rememberFilledDay = (
 ): Promise<void> =>
   updateDocument(store, filled, (saved) => ({ ...saved, [dataset]: day }))
 
+/** Nothing of a dataset is read next, so the index behind it need not stay. */
+export const forgetFilledDay = (
+  store: DocumentStore,
+  dataset: string
+): Promise<void> =>
+  updateDocument(store, filled, (saved) => {
+    if (!saved?.[dataset]) return null
+    const { [dataset]: _, ...others } = saved
+    return others
+  })
+
 /**
  * Tells which days of a coin's index the next of these days rests on, by their last
  * midnight: those behind the night that begins with it, and behind the night before.

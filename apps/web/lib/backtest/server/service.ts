@@ -19,7 +19,7 @@
  * Every function answers with a value or a refusal in plain words. None throws
  * for missing storage.
  */
-import type { Rule, RuleMarket } from "@ktrader/core"
+import type { IgnoredInput, Rule, RuleMarket } from "@ktrader/core"
 import { contractKind } from "@ktrader/core/rule"
 import { parseRule, ruleHash } from "@ktrader/core/rules/schema"
 import { backtestHash } from "@ktrader/core/rules/trade-hash"
@@ -205,9 +205,14 @@ export function opensAt(lockedFrom: number): number {
   return lockedFrom
 }
 
+/** By the dataset's own days, never by the earlier ones. */
+const ignoredIn = (own: DatasetManifest): IgnoredInput[] =>
+  missingIn(own.shards.map(dayOf(own)))
+
 /** One name for all rules that make the same trades on these days. A rule's one look goes by it. */
-const namesOn = (days: readonly DayView[]): ((rule: Rule) => string) => {
-  const missing = missingIn(days)
+const namesOn = (
+  missing: readonly IgnoredInput[]
+): ((rule: Rule) => string) => {
   return (rule) => backtestHash(rule, missing)
 }
 
@@ -240,11 +245,13 @@ function datasetView(
   const days = whole.shards.map(dayOf(whole))
   const runs = record === "damaged" ? [] : record.runs
   const counted = tries(runs)
-  const nameOf = namesOn(manifest.shards.map(dayOf(manifest)))
+  const ignored = ignoredIn(manifest)
+  const nameOf = namesOn(ignored)
   return {
     info: whole.info,
     days,
     isComplete,
+    ignored,
     emptyDays: emptyDaysOf(whole),
     opensTs: days.some(({ locked }) => locked)
       ? opensAt(manifest.info.lockedFrom)
@@ -412,7 +419,7 @@ export async function startRun(
   const days = manifest.shards.map(dayOf(manifest))
   const emptyDays = emptyDaysOf(manifest)
   const open = days.filter(({ locked }) => !locked)
-  const nameOf = namesOn(own.shards.map(dayOf(own)))
+  const nameOf = namesOn(ignoredIn(own))
 
   let run: RunView
   let load: DayView[]

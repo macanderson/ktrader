@@ -11,7 +11,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { BarsRequest } from "../bars"
 import { systemClock } from "../clock"
-import { neededForEarlierDays, rememberEarlierDays } from "../earlier-days"
+import {
+  neededForEarlierDays,
+  readFilledDays,
+  rememberEarlierDays,
+} from "../earlier-days"
 import { windowAt } from "../testing/fake-past"
 import { indexDayOf } from "../testing/nights"
 import { EARLIER_SERIES } from "./earlier-days"
@@ -19,7 +23,7 @@ import type { EarlierDaysRequest } from "./earlier-days"
 import { fillEarlierDatasets } from "./earlier-datasets"
 import { DATASETS } from "./history"
 import type { DatasetPlan, HistoryDid } from "./history"
-import { loadWholeDatasets } from "./kept-days"
+import { keepEarlierDay, loadWholeDatasets } from "./kept-days"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import type { JobReport } from "./report"
 import { sleep } from "./report"
@@ -104,7 +108,7 @@ const historyReport = (
     startedTs: Date.now(),
     tookMs: 0,
     missing: [],
-    did: { state, days: {}, problem: null },
+    did: { state, days: {}, unread: [], problem: null },
     left: null,
   }) as unknown as JobReport<HistoryDid>
 
@@ -283,7 +287,73 @@ describe("fillEarlierDatasets", () => {
     expect(earlier?.shards.map(({ from }) => from)).toEqual([FIRST - 2 * DAY])
   }, 120_000)
 
-  it("keeps the days of the index that its next day rests on", async () => {
+  it("reads the contracts without nightly odds when their index begins later", async () => {
+    const eth = planOf("eth-15m")
+    const store = await begun(eth)
+    await rememberEarlierDays(store, eth.series, {
+      from: FIRST - 10 * DAY,
+      empty: 7,
+      failures: 0,
+    })
+    const { openBars } = past({ begins: FIRST - 2 * DAY })
+    const openIndex: EarlierDaysRequest["openIndex"] = () => (to) =>
+      to > FIRST - 20 * DAY
+        ? Promise.resolve(indexDayOf(to))
+        : Promise.reject(new Error("Nobody has a price of that day."))
+    let report = await run(store, { openIndex, openBars }, [eth])
+    for (let runs = 0; report.left !== null && runs < 300; runs++)
+      report = await run(store, { openIndex, openBars }, [eth])
+    expect(report.left).toBeNull()
+    const [reading] = await loadWholeDatasets(store)
+    expect(reading).toMatchObject({ isComplete: true })
+    expect(reading?.whole.shards).toHaveLength(3)
+    expect(reading?.whole.emptyDays).toEqual([])
+  }, 120_000)
+
+  it("saves no levels while the windows of their day are missing between two others", async () => {
+    const store = await begun(BITCOIN, LEVELS)
+    await rememberEarlierDays(store, BITCOIN.series, {
+      from: FIRST - 12 * DAY,
+      empty: 7,
+      failures: 0,
+    })
+    // Learning kept the week before the series, and none of the days after it.
+    for (let day = 5; day < 12; day++)
+      await keepEarlierDay(store, BITCOIN.id, FIRST - day * DAY, [])
+    const { openIndex, openBars } = past({
+      onMarkets: ({ series }) => {
+        if (series === BITCOIN.series) throw new Error("Kalshi is away.")
+      },
+    })
+    await run(store, { openIndex, openBars }, [BITCOIN, LEVELS])
+    expect(await loadEarlierDataset(store, LEVELS.id)).toBeNull()
+  })
+
+  it("goes on with the others while Kalshi refuses one dataset", async () => {
+    const store = await begun(UNLEARNED, OTHER)
+    const { openIndex, openBars, asked } = past()
+    const report = historyReport("behind")
+    report.did.unread = [UNLEARNED.id]
+    await finish(
+      fillEarlierDatasets(
+        {
+          store,
+          clock: systemClock,
+          deadline: Date.now() + 800 * SECOND,
+          openIndex,
+          openBars,
+          datasets: [UNLEARNED, OTHER],
+        },
+        report
+      ),
+      800
+    )
+    expect(new Set(asked.map(({ series }) => series))).toEqual(
+      new Set([OTHER.series])
+    )
+  })
+
+  it("keeps the days of the index that its next day rests on, and no longer than that", async () => {
     const store = await begun(LEVELS, BITCOIN)
     const isNeeded = async () =>
       (await neededForEarlierDays(store, "BTC"))(FIRST - DAY)
@@ -296,6 +366,14 @@ describe("fillEarlierDatasets", () => {
     const { openIndex, openBars } = past({ partMs: 150 * SECOND })
     await run(store, { openIndex, openBars }, [BITCOIN])
     expect(await isNeeded()).toBe(true)
+    // Learning has it again: nothing here is next.
+    await rememberEarlierDays(store, BITCOIN.series, {
+      from: FIRST,
+      empty: 0,
+      failures: 0,
+    })
+    await run(store, { openIndex, openBars }, [BITCOIN])
+    expect(await readFilledDays(store)).toEqual({})
   })
 
   it("does nothing without file storage", async () => {

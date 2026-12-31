@@ -32,6 +32,7 @@ import {
   sampleDays,
   sampleStore,
 } from "../testing"
+import { lockSteps } from "../settings"
 import { readRecord, recordName } from "./record"
 import type { Answer, BacktestTools } from "./service"
 import {
@@ -257,6 +258,24 @@ describe("the days from before the dataset began", () => {
     const first = await readDay(tools, SAMPLE_DATASET, all.days[0]!.name, null)
     expect(first.ok).toBe(true)
     expect((await finishRun(tools, all.run.id, result())).ok).toBe(true)
+  })
+
+  // No day from before the dataset began says when news was due.
+  it("leave the page and the server with one name for a rule", async () => {
+    const tools = await desk()
+    const manifest = await loadDataset(tools.store, SAMPLE_DATASET)
+    if (!manifest) throw new Error("no dataset")
+    await publishDataset(
+      tools.store,
+      manifest.info,
+      manifest.shards.map((shard) => ({ ...shard, events: [] }))
+    )
+    const rule = ruleWith({ filters: { ...RULE.filters, skipNews: true } })
+    await tryOnOpenDays(tools, rule)
+    await withEarlierDays(tools)
+    const [dataset] = (await readSetup(tools)).datasets
+    if (!dataset) throw new Error("no dataset")
+    expect(lockSteps(dataset, [], rule).tested).toBe(true)
   })
 
   it("leave the locked weeks and the one look at them as they were", async () => {

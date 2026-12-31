@@ -1,3 +1,4 @@
+import { DAYS_OF_A_BACKTEST } from "@ktrader/capabilities/backtest-days"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { contractKind } from "@ktrader/core/rule"
@@ -141,6 +142,18 @@ describe("the form", () => {
       account: FIRST_ACCOUNT,
     })
     expect(settingsFor(dataset(), [saved("a")])?.source).toBe("saved:a")
+  })
+
+  it("opens on the newest open days alone when there are years of them", () => {
+    const data = dataset()
+    const day = data.days[0]!
+    const years = Array.from({ length: 400 }, (_, i) => ({
+      ...day,
+      day: new Date(Date.UTC(2025, 0, 1 + i)).toISOString().slice(0, 10),
+    }))
+    const settings = settingsFor({ ...data, days: years }, [])
+    expect(settings?.lastDay).toBe(years.at(-1)?.day)
+    expect(settings?.firstDay).toBe(years.at(-DAYS_OF_A_BACKTEST)?.day)
   })
 
   it("keeps the money and who orders when the data changes", () => {

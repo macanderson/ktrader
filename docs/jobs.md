@@ -333,6 +333,20 @@ results keep the decimals of the coin's row.
   asks again. The state of the report is `waiting` then. Once the next day is due, 27
   hours after the day ended, it is given up. The manifest lists it under `emptyDays`,
   with all of its events as missing.
+- **Closed days.** On a weekend or a holiday of a price that has them (`isClosedDay` in
+  `bars.ts`) Kalshi is asked for nothing. The manifest lists the day under `emptyDays` with
+  no event missing, so whoever reads the saved days can tell it from a day that was lost.
+- **The locked weeks.** `lockedFrom` is the Monday (00:00 UTC) of this week, less
+  four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
+  once, after its owner has committed to it. When a new week begins the datasets
+  are published again with the new date, without reading anything.
+- **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
+  rule. The job leaves them out while they are sealed. Once `jobs/seal.ts` opens
+  them, it catches up with those days by itself.
+- **A dataset that cannot be read.** When Kalshi refuses a dataset's series, that
+  dataset waits for the next run and the others go on. The report names it in
+  `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:
+  nothing after it could be saved either.
 
 ### The days from before a dataset began
 
@@ -353,29 +367,19 @@ can cover all of it.
   windows of its date, whose strikes it gets.
 - **Its place in the line** is the last one: it takes the lease only while nobody has it or
   waits, for two minutes at a time, and leaves it alone for a minute after that. It reads
-  nothing in a run in which the history job is behind. Its pace is that of all jobs (`jobs/kalshi.ts`).
+  nothing in a run in which the history job lacks the time for the newest days. A dataset
+  that Kalshi refuses holds up its own earlier days and no others. Its pace is that of all jobs (`jobs/kalshi.ts`).
 - **A day in parts.** The parts are under `jobs/parts/earlier-<id>/`, so a day may take
   longer than a run.
-- **The end.** Seven days in a row for which Kalshi has no market. A day that fails for six
-  hours is written down as unread (`isUnread`). It is a hole that the page tells, and never one of
+- **The end.** Seven days in a row for which Kalshi has no market. A day whose
+  index does not load for six hours is read without nightly odds: the index can begin after the
+  contracts. A day whose markets do not load for as long is written down as unread (`isUnread`). It is a hole that the page tells, and never one of
   those seven.
 - **What a backtest covers.** Days count back from the dataset without a gap, up to the first one
   that was not read yet. `beginsWithTheSeries` in `backtest_setup` says whether that is the first
-  day of the series.
-- **Closed days.** On a weekend or a holiday of a price that has them (`isClosedDay` in
-  `bars.ts`) Kalshi is asked for nothing. The manifest lists the day under `emptyDays` with
-  no event missing, so whoever reads the saved days can tell it from a day that was lost.
-- **The locked weeks.** `lockedFrom` is the Monday (00:00 UTC) of this week, less
-  four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
-  once, after its owner has committed to it. When a new week begins the datasets
-  are published again with the new date, without reading anything.
-- **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
-  rule. The job leaves them out while they are sealed. Once `jobs/seal.ts` opens
-  them, it catches up with those days by itself.
-- **A dataset that cannot be read.** When Kalshi refuses a dataset's series, that
-  dataset waits for the next run and the others go on. The report names it in
-  `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:
-  nothing after it could be saved either.
+  day of the series. The page and `backtest_run` begin with the newest 30 open days
+  (`DAYS_OF_A_BACKTEST`), because a run loads all of its days first. All open days are one click
+  or one `firstDay` away.
 
 ## The nights job
 

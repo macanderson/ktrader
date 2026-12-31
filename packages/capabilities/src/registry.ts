@@ -22,6 +22,7 @@ import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
+import { DAYS_OF_A_BACKTEST } from "./backtest-days"
 import {
   capability,
   type CapabilityContract,
@@ -232,9 +233,6 @@ const followsEdge = z.strictObject({
     .optional()
     .describe("Days until a result counts half."),
 })
-
-/** How many of the newest open days `backtest_run` reads when nobody says which. */
-export const DAYS_OF_A_BACKTEST = 30
 
 const asJob = z
   .boolean()

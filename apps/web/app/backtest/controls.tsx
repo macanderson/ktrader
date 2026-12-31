@@ -272,6 +272,19 @@ export function Controls({
           error={dayProblem("lastDay")}
           onChange={(lastDay) => onSettings({ ...settings, lastDay })}
         />
+        {first &&
+          last &&
+          (settings.firstDay !== first || settings.lastDay !== last) && (
+            <Button
+              variant="outline"
+              className="self-end justify-self-start touch-target"
+              onClick={() =>
+                onSettings({ ...settings, firstDay: first, lastDay: last })
+              }
+            >
+              Use all {open.length.toLocaleString("en-US")} open days
+            </Button>
+          )}
         <MoneyFields
           account={settings.account}
           onChange={(account) => onSettings({ ...settings, account })}
