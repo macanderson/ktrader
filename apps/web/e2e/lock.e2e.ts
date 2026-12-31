@@ -404,6 +404,8 @@ test.describe("locked with a key", () => {
 
   test("the sign-in page works from the keyboard alone", async ({ page }) => {
     await page.goto("/flow")
+    // The page can still show its loading mark once it has loaded, and then Tab finds nothing to go to.
+    await expect(field(page)).toBeVisible()
     await page.keyboard.press("Tab")
     await expect(field(page)).toBeFocused()
     await page.keyboard.type(MADE_UP_KEY)
