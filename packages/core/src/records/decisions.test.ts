@@ -129,6 +129,59 @@ describe("the bot's decisions on one hour", () => {
   })
 })
 
+describe("a turn that sent a bid and then an order for the rest", () => {
+  const at = OPEN + 2 * MINUTE
+  const sent = (
+    ts: number,
+    clientId: string,
+    price: number,
+    qty: number
+  ): SignalLine =>
+    signal(ts, {
+      side: "yes",
+      order: { clientId, book: "bid", price, qty, expiresTs: null },
+    })
+  const bid = [sent(at + 700, "run-1-1", 6_300, 1_000), over(1, 600)]
+  const rest = sent(at + 5_700, "run-1-2", 6_500, 400)
+  const filled = logged([
+    ...bid,
+    rest,
+    fill(1, 6_300, 600),
+    fill(3, 6_500, 400),
+    over(3, 400),
+  ])
+  const expired = logged([...bid, rest, fill(1, 6_300, 600), over(3, 0)])
+  const turn: BotTurn = { ...turnAt(2, 0.9), qty: 1_000, limit: 6_500 }
+
+  it("is one decision with the fills of both, from the log alone and with the status", () => {
+    for (const turns of [[], [turn]]) {
+      expect(
+        decisionsOf(TICKER, { ...NOTHING, turns, log: filled })
+      ).toMatchObject([
+        { turn: at, qty: 1_000, limit: 6_500, filled: 1_000, paid: 6_380 },
+      ])
+      expect(
+        decisionsOf(TICKER, { ...NOTHING, turns, log: expired })
+      ).toMatchObject([{ turn: at, qty: 1_000, filled: 600, paid: 6_300 }])
+    }
+  })
+
+  it("counts what is known while the rest is on its way", () => {
+    expect(
+      decisionsOf(TICKER, {
+        ...NOTHING,
+        log: logged([...bid, rest, fill(1, 6_300, 600)]),
+      })
+    ).toMatchObject([{ qty: 1_000, filled: 600, paid: 6_300 }])
+    expect(
+      decisionsOf(TICKER, {
+        ...NOTHING,
+        log: logged([sent(at + 700, "run-1-1", 6_300, 1_000), rest]),
+      })
+    ).toMatchObject([{ qty: 1_000, filled: null, paid: null }])
+  })
+})
+
 describe("the bot's decisions on one contract", () => {
   it("tells a buy from a turn without one and from one that a limit held back", () => {
     const turns = [
