@@ -689,6 +689,35 @@ describe("what the exchange holds", () => {
   })
 })
 
+describe("a run that the bot starts by itself inside a window", () => {
+  it("knows what the last one bought there: a rule that buys once in a window buys no more", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    /** Lets time pass with prices that stay fresh, so that every turn can be decided. */
+    const pass = async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 2_000) {
+        desk.quote(TICKER, 48, 50)
+        await desk.run(2_000)
+      }
+    }
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith({ every: 60, maxEntries: 1 }))
+    await pass(20_000)
+    expect(desk.sends).toHaveLength(1)
+    const first = trader.state?.run?.id
+    const [gateway] = desk.gateways
+    if (!gateway) throw new Error("No gateway was opened.")
+    gateway.positions = () => Promise.resolve<Position[]>([])
+
+    // The run ends over the list, the next one starts in the same window, and turns go by.
+    await pass(240_000)
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+    expect(desk.sends).toHaveLength(1)
+  })
+})
+
 describe("a stop at the exchange that the books know nothing of", () => {
   it("ends the run that was under way, and the next run lifts it", async () => {
     const desk = await setUp("real")

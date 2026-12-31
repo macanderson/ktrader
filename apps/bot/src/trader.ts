@@ -274,6 +274,7 @@ import {
 import { KalshiError } from "@ktrader/kalshi/rest"
 
 import { bookLeft } from "./book-left"
+import { carriedTurns } from "./carried-turns"
 import {
   differences,
   flattenRequest,
@@ -2911,8 +2912,8 @@ export class Trader {
       draft.account = newRunAccount(account, now)
       draft.lossBase = newRunBase(draft.lossBase, draft.account, now)
     }
-    // The rule starts over, and with the new run id so do the ids of its orders.
-    draft.rules = {}
+    // With the new run id the ids of the rule's orders start over. What a rule that buys in turns has bought of a window stays counted.
+    draft.rules = carriedTurns(draft, last, legs ?? [{ id: null, rule }])
     draft.signals = { ...draft.signals, refused: {} }
     this.tracers.clear()
     this.unsold.clear()

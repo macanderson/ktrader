@@ -524,7 +524,8 @@ is bought, the exchange sets it off against what is held. The contracts of one w
 mostly win or lose together. A stake by the edge counts what is held there already, so all
 the turns together stake it once. With another size the limit for the loss on one market is
 what caps them. Such a rule may trade wherever any other rule may: `permission` asks both for
-the same.
+the same. A run that starts inside a window keeps what the rule has bought of it ("What a new
+run knows of a window").
 
 `permission(control, switches, lastEndTs, now)` in `@ktrader/core` is the one
 function that decides whether the bot may open positions. The page can call it
@@ -1726,6 +1727,14 @@ without a final answer, and reads the positions and the cash. After that:
 - When a list agrees with the books and no order is open, the next run starts in the same
   look, with a new run id. The strategy, the money settings and the limits are the ones in
   `control.json`.
+
+**What a new run knows of a window.** A rule that buys in turns counts its buys of a market
+in its memory, not by what is held. So a new run takes over, for each strategy whose rule is
+the same as in the run before, how often it has bought a market and until when it pauses
+there (`apps/bot/src/carried-turns.ts`). That holds for every new run: one that the bot
+started by itself, one for another plan and one after a stop. A rule that has bought
+`maxEntries` times in a window buys no more there. A strategy whose rule changed starts over,
+and so does every strategy with the books of another mode or of a new paper account.
 
 **The waits.** The first try comes 5 seconds after the end. Each try that does not get
 there doubles the wait, up to 5 minutes, and the tries go on for as long as it takes. A
