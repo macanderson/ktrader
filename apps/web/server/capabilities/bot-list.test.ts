@@ -117,19 +117,11 @@ describe("an agent", () => {
     ])
   })
 
-  it("gives a bot with real money only our best strategies", async () => {
-    const other = { ...real(), ...on("version:learned-odds@1", ETHER) }
-    expect((await refusal("bot_create", other)).reason).toBe("not_our_best")
-    expect(await bots()).toHaveLength(2)
-
-    await ask("bot_create", real())
-    const swap = {
-      bot: await idOf("Mine"),
-      ...on("version:learned-odds@1", ETHER),
-    }
-    expect((await refusal("bot_assign_strategies", swap)).reason).toBe(
-      "not_our_best"
-    )
+  it("gives a bot with real money any strategy that an agent chooses", async () => {
+    const older = on("version:learned-odds@1", ETHER)
+    await ask("bot_create", { ...real(), ...older })
+    expect(await bots()).toHaveLength(3)
+    await ask("bot_assign_strategies", { bot: await idOf("Mine"), ...older })
   })
 
   it("hears why a bot cannot be made before anything is written down", async () => {

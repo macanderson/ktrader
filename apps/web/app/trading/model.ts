@@ -38,6 +38,7 @@ import type { AccountTotal, BotReading } from "../bot/api"
 import type { BotSide } from "../bot/side"
 import type { Everything, StrategyRow } from "../strategies/load"
 import type { StrategyRef } from "../strategies/names"
+import { scoreBook, type ScoreBook } from "../strategies/picked"
 import { byClass } from "./contracts"
 
 /** Real money first, as on every page. */
@@ -134,6 +135,8 @@ export interface Trading {
   contracts: ContractTrading[]
   /** Only for what a bot is on now. Real money first, and the classes in the order of the list. */
   classes: ClassEdge[]
+  /** Of every strategy that can be picked, for the pages where one is. */
+  scores: ScoreBook
   problems: string[]
 }
 
@@ -347,6 +350,7 @@ export function tradingOf(
   return {
     now,
     bots: { real: botOf("real"), paper: botOf("paper") },
+    scores: scoreBook(sources.byHash.values()),
     contracts: series.map((of) => ({
       facts: factsOf(of),
       sides: { real: sideOf("real", of), paper: sideOf("paper", of) },

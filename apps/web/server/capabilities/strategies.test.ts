@@ -51,8 +51,7 @@ interface Listed {
   }[]
   strategies: { ref: string; name: string; assignedTo: string[] }[]
   proposals: {
-    toCarryOut?: { capability: CapabilityName; input: unknown }
-    onlyTheOwner?: string
+    toCarryOut: { capability: CapabilityName; input: unknown }
   }[]
 }
 
@@ -332,7 +331,6 @@ describe("strategies_list", () => {
     })
     const { toCarryOut: call } = proposal
     expect(call).toEqual(callFor("real", "learned-odds@12"))
-    if (call === undefined) return
     expect(await invoke(call.capability, call.input, asker)).toMatchObject({
       ok: true,
       value: { kind: "done" },
@@ -341,32 +339,21 @@ describe("strategies_list", () => {
     expect((await list()).proposals).toEqual([])
   })
 
-  it("gives no call where the server takes that strategy only from the owner", async () => {
-    // Offered, or it would never be proposed, and not among our best for the newest engine.
-    const [best, other] = ["learned-odds@12", "learned-odds@10"] as const
-    const real = await propose("real", best, other)
-    expect(real.toCarryOut).toBeUndefined()
-    expect(real.onlyTheOwner).toContain("not one of our best strategies")
-    const { capability, input } = callFor("real", other)
-    expect(
-      await invoke(capability, { ...input, onPlan: undefined }, asker)
-    ).toMatchObject({ ok: false, refusal: { reason: "not_our_best" } })
-
-    // On paper an agent tries whatever it likes.
-    tools = testTools()
-    asker = { ...asker, tools }
-    const { toCarryOut: call, onlyTheOwner } = await propose(
-      "paper",
-      best,
-      other
-    )
-    expect(onlyTheOwner).toBeUndefined()
-    expect(call).toEqual(callFor("paper", other))
-    if (call === undefined) return
-    expect(await invoke(call.capability, call.input, asker)).toMatchObject({
-      ok: true,
-      value: { kind: "done" },
-    })
+  it("hands on a call for a strategy outside our setups too, with real money as on paper", async () => {
+    for (const side of ["real", "paper"] as const) {
+      tools = testTools()
+      asker = { ...asker, tools }
+      const { toCarryOut: call } = await propose(
+        side,
+        "learned-odds@12",
+        "learned-odds@10"
+      )
+      expect(call).toEqual(callFor(side, "learned-odds@10"))
+      expect(await invoke(call.capability, call.input, asker)).toMatchObject({
+        ok: true,
+        value: { kind: "done" },
+      })
+    }
   })
 })
 

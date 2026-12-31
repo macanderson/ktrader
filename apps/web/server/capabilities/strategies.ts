@@ -193,7 +193,7 @@ const callOf = ({ side, command }: Proposal) =>
         },
       }
 
-/** A proposal of the page, with its call where the server takes that from an agent (`notOurBest` in `our-best.ts`). */
+/** A proposal of the page, with the call that carries it out. */
 const plainProposal = (proposal: Proposal) => ({
   bot: proposal.side,
   inPlaceOf: proposal.from,
@@ -203,12 +203,7 @@ const plainProposal = (proposal: Proposal) => ({
     proposed: lastDays(then),
     onDuty: lastDays(now),
   })),
-  ...(proposal.side === "paper" || proposal.isOurBest
-    ? { toCarryOut: callOf(proposal) }
-    : {
-        onlyTheOwner:
-          "This is not one of our best strategies, so an agent cannot give it to the bot with real money. The owner can, on the Strategies page.",
-      }),
+  toCarryOut: callOf(proposal),
 })
 
 const HOW_TO_READ =

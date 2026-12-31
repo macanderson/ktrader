@@ -1,7 +1,8 @@
 /**
  * The K Profit Score and the K Safety Score: how much a strategy made of an
  * account in its test, and how surely, as two numbers from 1 to 100. They inform
- * and never decide: nothing is hidden, locked, or asked again because of them.
+ * and never decide: nothing is locked because of them. The app shows them as a traffic
+ * light (`scoreTone`), and once more before a bot gets a strategy.
  *
  * Each replay first draws the test's days again, as if the test had fallen on
  * other weeks, and then draws `KSCORE_DAYS` days out of those. So a short test

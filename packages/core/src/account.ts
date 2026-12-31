@@ -108,6 +108,17 @@ export interface KScores {
   fall: number
 }
 
+/** What a K score says, as a traffic light: bad is red, fair is amber, good is green. */
+export type ScoreTone = "good" | "fair" | "bad"
+
+/** The lowest K score that is good, and the lowest that is fair: a third of the scale each. */
+export const GOOD_SCORE = 67
+export const FAIR_SCORE = 34
+
+/** The same for the K Profit Score and the K Safety Score. It colours a score and decides nothing. */
+export const scoreTone = (score: number): ScoreTone =>
+  score >= GOOD_SCORE ? "good" : score >= FAIR_SCORE ? "fair" : "bad"
+
 /** Ten times the start is this many points of the K Profit Score, and a hundred times is twice as many. */
 const POINTS_FOR_TENFOLD = 50
 

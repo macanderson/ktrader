@@ -5,7 +5,9 @@ import type {
   ReadyVersion,
   StrategyPicks,
 } from "@ktrader/core/release"
+import { planFor } from "@ktrader/core"
 import { isMoving } from "@ktrader/core/release"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Dialog,
@@ -20,7 +22,9 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react"
 import * as React from "react"
 
+import type { ScoreBook } from "@/app/strategies/picked"
 import { Problems } from "@/components/held-back"
+import { PickedStrategies } from "@/components/strategies/confirm"
 
 import { NotNow, Problem, type SendCommand, useSend, Words } from "./actions"
 import type { BotReading } from "./api"
@@ -34,6 +38,7 @@ import {
   strategiesToPick,
   versionWords,
 } from "./release"
+import { SIDES } from "./side"
 
 interface Told {
   reading: BotReading
@@ -45,7 +50,15 @@ const KEEP = "keep"
 const NO_PICKS: StrategyPicks = { paper: null, real: null }
 
 /** The notice above the status, and the window behind its button. Shows nothing while there is nothing new. */
-export function NewVersion({ reading, now, onCommand }: Told) {
+export function NewVersion({
+  reading,
+  now,
+  onCommand,
+  scores,
+}: Told & {
+  /** Null until they have been read. */
+  scores: ScoreBook | null
+}) {
   const { release } = reading
   const [isOpen, setOpen] = React.useState(false)
   // What the window was opened with. The page reads on, and another version that arrives
@@ -172,6 +185,20 @@ export function NewVersion({ reading, now, onCommand }: Told) {
                 {picked !== null && (
                   <p className="text-sm font-medium">{picked}</p>
                 )}
+                {SIDES.map(({ value: side, label }) => {
+                  const rule = findVersion(picks[side] ?? "")?.rule
+                  return (
+                    rule && (
+                      <div key={side} className="grid gap-2">
+                        <h4 className="text-sm font-medium">{label}</h4>
+                        <PickedStrategies
+                          plan={planFor(rule)}
+                          scores={scores}
+                        />
+                      </div>
+                    )
+                  )
+                })}
               </section>
             )}
             <Problem problem={problem} />

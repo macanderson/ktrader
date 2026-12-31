@@ -216,7 +216,7 @@ describe("what a model makes of a wake", () => {
     expect(JSON.stringify(first)).toContain(INSTRUCTIONS.slice(0, 60))
   })
 
-  it("cannot give the bot with real money a strategy that is not one of our best", async () => {
+  it("gives the bot with real money any strategy, one outside our setups too", async () => {
     const made = await thought([
       {
         calls: [
@@ -226,15 +226,14 @@ describe("what a model makes of a wake", () => {
           },
         ],
       },
-      { text: "Changes: none, it was refused." },
+      { text: "Changes: the bot with real money has another strategy." },
     ])
     expect(made.asked).toMatchObject([
-      { capability: "bot_assign_strategy", ok: false },
+      { capability: "bot_assign_strategy", ok: true },
     ])
-    expect(JSON.stringify(made.router.asked[1]?.messages)).toContain(
-      "not one of our best strategies"
-    )
-    expect(await readApprovals(tools.store, OWNER)).toEqual([])
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      { capability: "bot_assign_strategy", via: "shepherd", state: "done" },
+    ])
   })
 
   it("is written while there is time: from then on no tool runs", async () => {

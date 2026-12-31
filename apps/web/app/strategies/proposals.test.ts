@@ -73,28 +73,10 @@ describe("the proposals for a bot", () => {
         strategy: "version:learned-odds@12",
         onPlan: planKey(planFor(ON_DUTY.rule)),
       },
+      plan: planFor(findVersion("learned-odds@12")!.rule),
     })
     expect(proposal?.from).toContain("Learned odds 4")
     expect(proposal?.to).toContain("Learned odds 12")
-  })
-
-  it("says whether the better version is one of our best, for the engine of that bot", () => {
-    const bestOn = (series: string, engine: number, rule = ON_DUTY.rule) =>
-      proposalsFor(
-        "real",
-        reading(
-          { kind: "set", legs: [leg("one", rule, series)] },
-          { status: { engine } }
-        ),
-        (from, to) => evidence(from, to, "KXBTC15M")
-      ).map((one) => [one.to.replace(/:.*/, ""), one.isOurBest])
-    expect(bestOn("KXBTC15M", ENGINE_VERSION)).toEqual([
-      ["Learned odds 12", true],
-    ])
-    // Our best setups trade Bitcoin and three other coins, and none of them this one.
-    expect(bestOn("KXDOGE15M", ENGINE_VERSION)).toEqual([
-      ["Learned odds 12", false],
-    ])
   })
 
   it("changes one strategy of a set, and keeps every other one with its coins and shares", () => {
@@ -130,6 +112,12 @@ describe("the proposals for a bot", () => {
           markets: legs[2]?.markets,
         },
       ],
+    })
+    // The question before the press lists the very plan that the command makes.
+    const better = findVersion("learned-odds@12")!.rule
+    expect(proposal?.plan).toEqual({
+      kind: "set",
+      legs: [{ ...legs[0], rule: better }, legs[1], legs[2]],
     })
   })
 

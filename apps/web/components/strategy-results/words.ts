@@ -4,7 +4,7 @@
  * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
-import { type KScores, type RunMoney } from "@ktrader/core/account"
+import type { KScores, RunMoney, ScoreTone } from "@ktrader/core/account"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
   COMPARE_DAYS,
@@ -38,6 +38,13 @@ const counted = (count: number, one: string, many = `${one}s`): string =>
 
 export const K_PROFIT = "K Profit Score"
 export const K_SAFETY = "K Safety Score"
+
+/** What the colour of a score says, for whoever does not see it. */
+export const TONE_WORDS: Record<ScoreTone, string> = {
+  good: "Good",
+  fair: "Fair",
+  bad: "Bad",
+}
 
 /** What the two scores of a test are read from, in one line each. */
 export function kScoreWords({

@@ -87,8 +87,8 @@ it("changes what is saved at once too", async () => {
   expect(await noted()).toBe(1)
 })
 
-it("tells the model why the bot with real money does not take a strategy", async () => {
-  const { cards, asked } = await say("Trade the first version", [
+it("gives the bot with real money any strategy, at once", async () => {
+  const { cards } = await say("Trade the first version", [
     {
       calls: [
         {
@@ -97,12 +97,9 @@ it("tells the model why the bot with real money does not take a strategy", async
         },
       ],
     },
-    { text: "It is not one of the best." },
+    { text: "It trades it now." },
   ])
-  expect(cards).toEqual([])
-  expect(JSON.stringify(asked[1]?.messages)).toContain(
-    "not one of our best strategies"
-  )
+  expect(cards).toMatchObject([{ title: "Assign a strategy", state: "done" }])
 })
 
 it("takes a history that holds what older versions wrote", async () => {
