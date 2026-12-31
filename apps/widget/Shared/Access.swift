@@ -1,5 +1,5 @@
-/// Where ktrader is and the two passwords that let the widgets in. `scripts/agent-access.mjs
-/// --widget` makes them and hands them over as one setup code.
+/// Where ktrader is and the password that lets the widgets in. `scripts/agent-access.mjs --widget`
+/// makes it and hands both over as one setup code.
 import Foundation
 import Security
 
@@ -7,8 +7,6 @@ struct Access: Codable, Equatable, Sendable {
   var address: URL
   /// `KTRADER_WIDGET_TOKEN`: opens the summary of the bots and nothing else.
   var token: String
-  /// Gets a request past Vercel's own login. Nil where ktrader is not behind one.
-  var bypass: String?
 
   /// The setup code is this in JSON, as base64 without padding and safe for an address.
   init?(setupCode: String) {
@@ -23,7 +21,7 @@ struct Access: Codable, Equatable, Sendable {
     self = found
   }
 
-  /// The passwords only leave this device encrypted.
+  /// The password only leaves this device encrypted.
   private var isSafe: Bool {
     guard let host = address.host() else { return false }
     #if DEBUG

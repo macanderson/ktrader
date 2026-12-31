@@ -19,7 +19,7 @@ struct Client: Sendable {
   var access: Access
   var session: URLSession = .shared
 
-  /// Both passwords go to the one address they were made for: a redirect is not followed.
+  /// The password goes to the one address it was made for: a redirect is not followed.
   private final class StaysHere: NSObject, URLSessionTaskDelegate {
     func urlSession(
       _ session: URLSession, task: URLSessionTask,
@@ -34,9 +34,6 @@ struct Client: Sendable {
     request.httpShouldHandleCookies = false
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("Bearer \(access.token)", forHTTPHeaderField: "Authorization")
-    if let bypass = access.bypass {
-      request.setValue(bypass, forHTTPHeaderField: "x-vercel-protection-bypass")
-    }
     let data: Data
     let response: URLResponse
     do {
@@ -48,7 +45,7 @@ struct Client: Sendable {
     }
     switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
     case 200: break
-    // Vercel sends whoever it does not know to its login.
+    // A redirect: ktrader has moved, and a new setup code names the new address.
     case 300..<400, 401, 403: throw Problem.refused
     case 429: throw Problem.busy
     default: throw Problem.away
