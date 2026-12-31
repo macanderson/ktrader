@@ -193,7 +193,7 @@ describe("advanceStrategies", () => {
         yield { bars: await load({ ...request, to: through }), through }
       }
     }
-    await beginNightlyTrust(store, "KXBTC15M", days())
+    await beginNightlyTrust(store, "KXBTC15M", days(), NOW)
     await follow()
     // Neither record has the other's versions, and the usual one is as it would be alone.
     const usual = await read(store)
@@ -424,7 +424,8 @@ describe("advanceStrategies for a ladder rule", () => {
           if (through !== undefined)
             yield await Promise.resolve({ bars, through })
         }
-      })()
+      })(),
+      now
     )
     return store
   }

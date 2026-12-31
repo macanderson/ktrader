@@ -24,12 +24,13 @@ import {
   spaceInWords,
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
 
 import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-gaps"
 import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
-import { NIGHT_LATE_MS, NIGHT_LEFT_MS } from "../nights"
+import { NIGHT_LATE_MS, NIGHT_LEFT_MS, nightsHoldUntil } from "../nights"
 import type { OwnerNews } from "../owner-news"
 import { scoresDocument, setScoresDocument } from "../scores"
 import { lateUnderlyings, readUnderlyingsKept } from "../underlyings-kept"
@@ -365,6 +366,26 @@ export async function jobsHealth({
             ? `Learning from ${series} has only come to ${when(through)}.`
             : `The minute job has learned nothing from ${series} since ${when(standInFrom.learned[series] ?? through)}. The bot's server does it.`
       )
+  // The odds of the nightly numbers teach on their own, only until their newest night ends, and not before they have
+  // begun. So it counts what could be learned as long ago as the usual limit: a night that comes late, or a trust that
+  // begins late, opens many hours at once, and the job needs its time for them.
+  const askedTs = now - LEARNING_LATE_MS
+  for (const [series, through] of Object.entries(freshness.nightly)) {
+    if (through === null || (freshness.nightlyBegun[series] ?? 0) > askedTs)
+      continue
+    const until = Math.min(
+      askedTs,
+      nightsHoldUntil(freshness, coinOfTicker(series)?.id ?? "", askedTs)
+    )
+    const own = standInFrom.nightly[series] ?? through
+    if (own < until)
+      markLate(
+        "minute",
+        through < until
+          ? `Learning from the nightly odds of ${series} has only come to ${when(through)}.`
+          : `The minute job has learned nothing from the nightly odds of ${series} since ${when(own)}. The bot's server does it.`
+      )
+  }
   // Counted from Kalshi's first answer without a result. While it has not answered
   // at all, from the moment the event was first due.
   const unresolved = results.events.filter(

@@ -68,6 +68,8 @@ export interface TrustState {
    * and the notes of the job's runs cannot say who has learned.
    */
   standInFrom?: number
+  /** Only of the odds of the nightly numbers: when `beginNightlyTrust` began it, with days that were long over. Missing in what an older version wrote. */
+  begunTs?: number
 }
 
 /** One for every part of a contract's life. */
@@ -99,6 +101,7 @@ const isState = shape<TrustState>({
     })
   ),
   standInFrom: orMissing(isMoment),
+  begunTs: orMissing(isMoment),
 })
 
 const folderOf = (numbers: Numbers): string =>
@@ -236,13 +239,14 @@ export interface Lessons extends Pick<NextBars, "through"> {
  * Begins the trust in the odds of the nightly numbers with days that are saved, oldest
  * first: reading those weeks from Kalshi again would take hours. It goes as far as the
  * last day with such odds, and `advanceTrust` goes on from there. Says whether it has
- * begun now. It does not where it had, and where no market has such odds. `isStandIn` as
- * in `advanceTrust`.
+ * begun now. It does not where it had, and where no market has such odds. `now` is kept as
+ * `begunTs`. `isStandIn` as in `advanceTrust`.
  */
 export async function beginNightlyTrust(
   store: DocumentStore,
   series: PastSeries,
   days: AsyncIterable<Lessons>,
+  now: number,
   isStandIn = false
 ): Promise<boolean> {
   const document = documentOf(series, "nightly")
@@ -256,7 +260,11 @@ export async function beginNightlyTrust(
       state = learnMore(state, earlier, { bars: known, through })
   }
   if (!state) return false
-  const begun = isStandIn ? { ...state, standInFrom: state.through } : state
+  const begun = {
+    ...state,
+    begunTs: now,
+    ...(isStandIn && { standInFrom: state.through }),
+  }
   return (await document.replace(store, begun, etag)) !== null
 }
 
@@ -336,5 +344,6 @@ function learnMore(
     through,
     learned,
     nights: [...(value?.nights ?? []), ...nights].slice(-NIGHTS),
+    ...(value?.begunTs !== undefined && { begunTs: value.begunTs }),
   }
 }

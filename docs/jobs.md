@@ -932,6 +932,13 @@ interface JobsHealth {
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
   a test of the strategies by more than 36 behind its dataset.
+- The odds of the nightly numbers have a trust of their own, so the six hours count for it as
+  well, up to the end of the newest night. They run from when the minute job could learn: from
+  when a late night came (`freshness.came`) or the trust began (`freshness.nightlyBegun`).
+  `freshness.nightly` has how far it has come. Null
+  is a series whose trust has not begun, and no alarm. `freshness.earlierDays` has how far back
+  "The days before learning began" have come: `from` is the oldest day that is done, `empty` 7
+  the end, and `failures` counts the runs in which the next day could not be read.
 - What the bot's server learns in place of a job hides nothing: the minute job is late when it
   has learned nothing by itself for six hours, and the nights job when the server has made two
   nights in a row (`standInFrom`). One night proves nothing, because the job cannot make it
@@ -1013,7 +1020,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/history.json`                         | history                  | `HistoryState`: `{ through, lockedFrom, nightly, strikes }` by dataset                                                                           |
 | `index/<coin>/<yyyy-mm-dd>.json`            | nights                   | `IndexDay`: `{ to, moved, closes }`, by the minute. Kept 80 days, and what the next earlier day needs                                            |
 | `model/nights/<coin>.json`                  | nights                   | `CoinNights`: `{ through, nights }`. A night never changes                                                                                       |
-| `jobs/nights.json`                          | nights                   | `NightsState`: `{ nights, stuck, standInFrom }` by coin. The last one names the coins whose night the bot's server made                          |
+| `jobs/nights.json`                          | nights                   | `NightsState`: `{ nights, stuck, standInFrom, came }` by coin. `standInFrom`: the bot's server made the night. `came`: when                      |
 | `jobs/earlier-days.json`                    | nights                   | `EarlierDays` by series: `{ from, empty, failures }`, how far back it has come                                                                   |
 | `archive/<series>/<day>.json.gz`            | archive                  | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                                           |
 | `jobs/archive.json`                         | archive                  | `ArchiveState`: `{ through, days, cleanedTs, waiting }`                                                                                          |
@@ -1105,7 +1112,7 @@ Neon still has, so while that is down only old days are missing.
 | `loadDatasets(store)`                     | Backtest      | Blob  | `{ manifest, through }[]`                                                              |
 | `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                                         |
 | `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
-| `loadFreshness(store)`                    | jobs' health  | Blob  | `{ news, learned, nights, datasets, archive, standInFrom }`: how far each job has come |
+| `loadFreshness(store)`                    | jobs' health  | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
 
 Readers that existed before and that the jobs keep fresh:
 
