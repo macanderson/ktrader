@@ -1114,7 +1114,9 @@ Notes for whoever wires a page:
 - **Journal.** `loadJournal` scores one prediction per finished contract: the one
   made with five to six minutes left (`SCORED_SECONDS_LEFT`). Pass `secondsLeft`
   for another moment, `days` for another stretch (30 by default) and `entries` for
-  which predictions to list. For the newest minutes, which Neon does not have yet,
+  which predictions to list. In the scores and the calibration the predictions about
+  one event (a window, or all price levels of an hour) count as one result between
+  them (`Resolved.weight`); `n` and `scored` count predictions. For the newest minutes, which Neon does not have yet,
   add `loadRecentJournal`.
 - **Flow.** `sumTiers` (in `packages/db/src/tier-totals.ts`) adds a size class
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed

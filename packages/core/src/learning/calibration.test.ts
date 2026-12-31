@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { OddsSource, Prediction } from "../journal"
 import { joinOutcomes } from "../records/prediction"
 import type { Resolved } from "../records/prediction"
-import { outcome, prediction } from "../records/testing"
+import { hourOfLevels, outcome, prediction } from "../records/testing"
 import { createRandom } from "../testing/random"
 import { calibrationBins } from "./calibration"
 
@@ -85,6 +85,32 @@ describe("calibrationBins", () => {
     const [bin] = calibrationBins(days(never, 0.03, 5), "kalshi")
     expect(bin).toMatchObject({ actual: 0, low: 0 })
     expect(bin?.high).toBeCloseTo(0.3385, 4)
+  })
+
+  it("counts an hour once in a step, however many of its price levels are there", () => {
+    const mixed = (levels: number) => {
+      const parts = [0, 1, 2, 3, 4].flatMap((day) => [
+        {
+          predictions: [prediction(day * DAY, 5, { market: 0.62 })],
+          outcomes: [outcome(day * DAY, day < 4 ? "yes" : "no")],
+        },
+        hourOfLevels(day * DAY + 1, levels, day < 1 ? "yes" : "no", {
+          market: 0.68,
+        }),
+      ])
+      const rows = joinOutcomes(
+        parts.flatMap((part) => part.predictions),
+        parts.flatMap((part) => part.outcomes)
+      )
+      return calibrationBins(rows, "kalshi")[0]
+    }
+    const [one, twenty] = [mixed(1), mixed(20)]
+    expect(twenty?.n).toBe(105)
+    for (const key of ["predicted", "actual", "low", "high"] as const)
+      expect(twenty?.[key]).toBeCloseTo(one?.[key] ?? 0, 12)
+    // Five windows and five hours: ten results, of which five came true.
+    expect(twenty?.actual).toBeCloseTo(0.5, 12)
+    expect(twenty?.predicted).toBeCloseTo(0.65, 12)
   })
 
   it("claims nothing after a single day", () => {
