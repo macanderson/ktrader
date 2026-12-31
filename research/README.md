@@ -16,6 +16,7 @@ coin test have been run. Their checksums are in the test plans:
 `HOLDOUT_15M` and `HOLDOUT_HOURLY` in `study/common.py` therefore stay as they are:
 in the studies those weeks stay out until the test, although the app shows them.
 Do not use what the app shows of them to change the 15-minute rule before then.
+The trade loaders in `fetch/` stop at the same instants (`fetch/sealed.py`).
 
 ## Getting the data back
 
