@@ -188,8 +188,8 @@ suggestions. `strategy_restore` or "Deleted" at the end of the page puts it back
 `trendOf` in `packages/core/src/strategy/trend.ts` holds the last 4 weeks of the followed test
 against the 8 before, by what one contract made after fees. It says `improving` or `fading` only
 when the difference is larger than chance allows and both parts have 30 trades on 5 days. The
-list draws the 12 weeks as small bars (`TrendBars`), an open row as a chart with the trades of
-each bot in the same weeks (`TrendChart`). A week ends on the day of the newest look, in New
+list draws the 12 weeks as small bars (`TrendBars`), the page of a strategy as a chart with the
+trades of each bot in the same weeks (`TrendChart`). A week ends on the day of the newest look, in New
 York, and not on a Sunday.
 
 ## The record of paper and real money against the tests

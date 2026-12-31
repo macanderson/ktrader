@@ -41,24 +41,23 @@ export interface Others {
   taken: readonly string[]
 }
 
-/**
- * Every version that the owner did not delete (`gone`, by `bodyHash`), under its strategy.
- * With nothing left all of them are there, because a bot needs one.
- */
-export function newStrategies(gone: readonly string[] = []): PlanChoice[] {
-  const choicesOf = (without: readonly string[]): PlanChoice[] =>
-    STRATEGIES.flatMap(({ name, versions }) =>
-      versions
-        .filter(({ hash }) => !without.includes(hash))
-        .map((version) => ({
-          value: strategyOf(version.rule),
-          label: versionName(version),
-          group: name,
-        }))
-    )
-  const left = choicesOf(gone)
-  return left.length > 0 ? left : choicesOf([])
-}
+/** Every version that the owner did not delete (`gone`, by `bodyHash`), under its strategy. */
+export const newStrategies = (gone: readonly string[] = []): PlanChoice[] =>
+  STRATEGIES.flatMap(({ name, versions }) =>
+    versions
+      .filter(({ hash }) => !gone.includes(hash))
+      .map((version) => ({
+        value: strategyOf(version.rule),
+        label: versionName(version),
+        group: name,
+      }))
+  )
+
+/** Why no bot can be made: every strategy is deleted. Null while one is left. */
+export const noneLeft = (gone: readonly string[]): string | null =>
+  newStrategies(gone).length > 0
+    ? null
+    : "Every strategy is deleted. Put one back at the end of the Strategies page, then make a bot."
 
 /** What the form opens with: the strategy that a bot without a choice trades, or the first one left. */
 function firstStrategy(gone: readonly string[]): string {

@@ -29,6 +29,7 @@ import {
   type NewBotForm,
   newContracts,
   newStrategies,
+  noneLeft,
   type Others,
   othersWords,
   readForm,
@@ -47,7 +48,7 @@ const WHAT = {
 /** Makes a bot: which money, which strategy, on which contracts, and with real money its share of the capital. */
 export function NewBot({
   others,
-  problem: closed,
+  problem: stopped,
   strategy,
   gone,
   onChange,
@@ -64,6 +65,7 @@ export function NewBot({
   const [form, setForm] = React.useState<NewBotForm | null>(() =>
     strategy === undefined ? null : emptyForm(others, strategy, gone)
   )
+  const closed = stopped ?? noneLeft(gone)
   const [isChecked, setChecked] = React.useState(false)
   const [isAsking, setAsking] = React.useState(false)
   const { isSending, problem, send, forget } = useListChange(onChange, () => {

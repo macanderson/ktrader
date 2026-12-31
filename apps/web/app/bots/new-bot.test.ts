@@ -9,6 +9,7 @@ import {
   nameOf,
   newContracts,
   newStrategies,
+  noneLeft,
   type Others,
   othersWords,
   readForm,
@@ -46,11 +47,16 @@ describe("the form for a new bot", () => {
     )
   })
 
-  it("leaves out what the owner deleted, and has all of them when nothing is left", () => {
+  it("leaves out what the owner deleted, and says what to do when nothing is left", () => {
     const [one, ...others] = STRATEGY_VERSIONS.map(({ hash }) => hash)
     const all = newStrategies()
     expect(newStrategies([one ?? ""])).toEqual(all.slice(1))
-    expect(newStrategies([one ?? "", ...others])).toEqual(all)
+    expect(noneLeft([one ?? ""])).toBeNull()
+    const every = [one ?? "", ...others]
+    expect(newStrategies(every)).toEqual([])
+    expect(noneLeft(every)).toContain("Put one back")
+    // The form is made before it is known that none is left, so it may not throw.
+    expect(readForm(emptyForm(two, undefined, every), two).ok).toBe(false)
     // It opens with the strategy of a bot that was given none, while that is there.
     const hash = STRATEGY_VERSIONS.find(
       ({ id }) => standard === `version:${id}`
