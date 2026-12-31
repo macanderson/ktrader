@@ -2266,8 +2266,9 @@ test("both: a question for one pair and a minute reads that pair's minute and no
     "poly_book_full",
   ])
     assert.ok(
-      read[table] > 0 && read[table] <= TABLE_ROWS / 64,
-      `a question for one of 64 pairs and one of 512 seconds reads ${read[table]} of ${TABLE_ROWS} rows of ${table}: ` +
+      // One pair has 512 rows in each table, its minute 60. A mark is 8 rows, so a few more are read than asked.
+      read[table] >= 60 && read[table] <= 128,
+      `a question for one of 64 pairs and 60 of 512 seconds reads ${read[table]} of ${TABLE_ROWS} rows of ${table}: ` +
         `the filter on kalshi_ticker, asset_id and second no longer reaches the table's sort key in poly_both.sql`
     )
 })
