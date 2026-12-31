@@ -1,4 +1,6 @@
 /** All bots in a few numbers, from a real database, a made-up status and made-up prices. */
+import { readFile } from "node:fs/promises"
+
 import type { MarketSpec, Position } from "@ktrader/core"
 import { addBot, putAway } from "@ktrader/core/bots/list"
 import { newRunId } from "@ktrader/core/bots/run-id"
@@ -88,7 +90,9 @@ const kalshi = (
   return { markets }
 }
 
-async function read(rest = kalshi()): Promise<BotsSummary> {
+async function read(
+  rest: Pick<KalshiRest, "markets"> = kalshi()
+): Promise<BotsSummary> {
   const answer = await readBotsSummary(tools, rest)
   if (!answer.ok) throw new Error(answer.refusal.error)
   return answer.value
@@ -217,6 +221,33 @@ describe("readBotsSummary", () => {
       open: { trades: 1, pnl: DOLLAR },
     })
     expect(noDatabase.problems).toHaveLength(1)
+  })
+
+  it("answers in the shape that the widgets read", async () => {
+    const file = new URL(
+      "../../../../../../widget/Tests/summary.json",
+      import.meta.url
+    )
+    const expected = JSON.parse(await readFile(file, "utf8")) as BotsSummary
+    await holds("real", [held("OPEN")])
+    const { sides, bots, ...rest } = await read(
+      kalshi({ OPEN: [7_000, 7_100] })
+    )
+    const shapeOf = (value: unknown): unknown =>
+      Array.isArray(value)
+        ? "a list"
+        : value !== null && typeof value === "object"
+          ? Object.fromEntries(
+              Object.entries(value)
+                .map(([name, one]) => [name, shapeOf(one)])
+                .sort()
+            )
+          : typeof value
+    expect(shapeOf(sides.real)).toEqual(shapeOf(expected.sides.real))
+    expect(shapeOf(bots[0])).toEqual(shapeOf(expected.bots[0]))
+    expect(shapeOf({ sides: {}, bots, ...rest })).toEqual(
+      shapeOf({ ...expected, sides: {} })
+    )
   })
 
   it("is for nobody without a bot", async () => {

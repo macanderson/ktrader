@@ -361,6 +361,20 @@ jobs:
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
 
+  widgets:
+    # Swift, for iPhone and Mac (apps/widget). Nothing is signed here: that needs the owner's Apple Account.
+    name: The widgets
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The Mac app builds, and the tests pass
+        working-directory: apps/widget
+        run: xcodebuild test -project ktrader.xcodeproj -scheme ktrader -destination platform=macOS CODE_SIGNING_ALLOWED=NO
+      - name: The iPhone app builds
+        working-directory: apps/widget
+        run: xcodebuild build -project ktrader.xcodeproj -scheme ktrader -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
+
   bot-image:
     name: The bot's image
     # The server in AWS has the same processor.
