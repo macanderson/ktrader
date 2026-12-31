@@ -127,6 +127,8 @@ markets. They share the first thread of the process.
   a bot may use less than its part and never more.
 - **Each may trade in another account at Kalshi** ("A subaccount of its own"). Only bots in the
   same account share its money, and one that is alone there uses all of it (`sharersOf`).
+  A bot that is made trades in the account of the bot `real`, or in the one that was asked for
+  (`accountOfNew` in `apps/web/app/api/bots/changes.ts`).
 - The capital is the cash on the exchange of the bot's contracts. Bots whose contracts are on
   different exchanges of Kalshi each share the cash of their own.
 

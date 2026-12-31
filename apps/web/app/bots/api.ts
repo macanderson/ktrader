@@ -88,7 +88,7 @@ export interface BotLine {
   isOn: boolean
   /** What it trades. Null when nothing was assigned to it yet. */
   strategy: string | null
-  /** What it can trade with right now: its paper account, or its part of the capital. Null when it has not said yet. */
+  /** What it can trade with right now: its paper account, or its part of the capital in its account at Kalshi. Null when it has not said yet. */
   account: Micros | null
   /** The newest run. Null for a bot that never ran, and while the database does not answer. */
   run: RunLine | null
@@ -100,7 +100,7 @@ export interface BotsView {
   bots: BotLine[]
   /** Those that were put away, with their last run. */
   away: { bot: ListedBot; run: RunLine | null }[]
-  /** All of the capital that the bots with real money share. Null when none of them has said. */
+  /** The capital of every account at Kalshi that the bots with real money trade in, added up. Null when none of them has said. */
   capital: Micros | null
   /** Why no bot can be made right now, as a sentence. Null when one can. */
   noNewBot: string | null
@@ -118,6 +118,8 @@ export type BotListChange =
       series: string | null
       /** Its share of the capital in hundredths of a percent. Null on paper. */
       share: number | null
+      /** With real money: the number of its account at Kalshi. Left out, the one of the bot `real`. */
+      subaccount?: number
       /** The strategies, as `assign_set` takes them. */
       legs: SetLeg[]
       /** Whether it begins to trade at once. */
