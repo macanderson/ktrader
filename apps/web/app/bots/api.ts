@@ -10,7 +10,10 @@ import type {
   LedgerTrade,
 } from "@ktrader/core/records/run-ledger"
 import type { AgainstTest } from "@ktrader/core/strategy/against-test"
-import type { ProjectedMonths } from "@ktrader/core/strategy/projected-months"
+import type {
+  NothingProjected,
+  ProjectedMonths,
+} from "@ktrader/core/strategy/projected-months"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 
 import type { SetLeg } from "../bot/plan-set"
@@ -61,8 +64,8 @@ export interface RunLedger {
         /** The profit after each trade that is over. */
         curve: LedgerTotals["curve"]
         parts: RunPart[]
-        /** Each month beside what the tests had projected for it. Null when a strategy had no test before the run, or the tests could not be read. */
-        months: ProjectedMonths | null
+        /** Each month beside what the tests had projected for it. A word says why nothing was projected. Null when the tests could not be read. */
+        months: ProjectedMonths | NothingProjected | null
         /** False when the signal log did not answer: then no trade says what its edge was. */
         knowsEdges: boolean
       })

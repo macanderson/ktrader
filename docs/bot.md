@@ -210,7 +210,9 @@ Every address about one bot takes `?bot=<id>`.
   alone. Below the low end with all the edge it says so, above the high end with no edge too, each with the
   rate at which luck alone does it (5 of 100 months), and between the two it cannot tell. A month that goes on has no
   verdict. Months are looked at one after another, so a low one within a year is no surprise.
-  A run with a strategy that has no test from before it has none.
+  `made` and `trades` are of the same strategies as the range. One that never traded in its test has no projection,
+  so its trades stand apart in `rest`. A run with a strategy that has no test from before it has no months, nor has one
+  whose strategies never traded in their tests: `months` is then the reason (`NothingProjected`).
 
 All are worked out from the nightly tests (`readVersionTests` in
 `packages/live/src/version-tests.ts`), for each strategy of the run and for all of it.

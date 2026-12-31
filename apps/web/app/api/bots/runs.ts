@@ -21,6 +21,7 @@ import {
 } from "@ktrader/core/strategy/against-test"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import {
+  type NothingProjected,
   type ProjectedMonths,
   projectedMonths,
   type RunSpan,
@@ -100,11 +101,11 @@ interface RunRecords {
     trades: readonly LedgerTrade[],
     parts: readonly TestedPart[]
   ) => RunLine
-  /** All of the run month by month, beside what its tests had projected. */
+  /** All of the run month by month, beside what its tests had projected. Null when the tests could not be read. */
   monthsOf: (
     run: BotRun,
     trades: readonly LedgerTrade[]
-  ) => ProjectedMonths | null
+  ) => ProjectedMonths | NothingProjected | null
 }
 
 type Reads = Pick<BotTools, "store" | "viewer" | "now">
@@ -204,7 +205,7 @@ async function recordsOf(
       against: testOn && againstTest(parts, trades, seriesOf, spanOf(run)),
     }),
     monthsOf: (run, trades) =>
-      projectedMonths(partsOf(run), trades, seriesOf, spanOf(run)),
+      testOn && projectedMonths(partsOf(run), trades, seriesOf, spanOf(run)),
   }
 }
 

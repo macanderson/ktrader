@@ -1,4 +1,5 @@
 import type {
+  NothingProjected,
   ProjectedMonth,
   ProjectedMonths,
 } from "@ktrader/core/strategy/projected-months"
@@ -29,9 +30,11 @@ import {
   MONTH_RANGE,
   MONTH_VERDICT,
   MONTH_WORDS,
+  NOTHING_PROJECTED,
   partOfMonth,
   projectedWords,
   projectionSource,
+  restWords,
 } from "@/app/bots/month-words"
 
 import { type Column, DataTable } from "./data-table"
@@ -85,18 +88,22 @@ const COLUMNS: Column<ProjectedMonth>[] = [
   {
     head: "Made",
     numeric: true,
-    cell: ({ made }) => {
+    cell: ({ made, rest }) => {
       const direction = directionOf(made)
+      const without = restWords({ rest })
       return (
-        <span
-          className={cn(
-            "inline-flex items-baseline gap-1 font-medium",
-            DIRECTION_TEXT[direction]
-          )}
-        >
-          <DirectionMark direction={direction} className="size-[0.6em]" />
-          {signedDollars(made)}
-        </span>
+        <>
+          <span
+            className={cn(
+              "inline-flex items-baseline gap-1 font-medium",
+              DIRECTION_TEXT[direction]
+            )}
+          >
+            <DirectionMark direction={direction} className="size-[0.6em]" />
+            {signedDollars(made)}
+          </span>
+          {without !== null && <Small>{without}</Small>}
+        </>
       )
     },
   },
@@ -143,17 +150,16 @@ const COLUMNS: Column<ProjectedMonth>[] = [
 export const MonthsAgainstTests = ({
   months: projected,
 }: {
-  /** Null when nothing could be projected for the run. */
-  months: ProjectedMonths | null
+  /** Or why nothing was projected for the run. */
+  months: ProjectedMonths | NothingProjected
 }) => (
   <Panel
     title="Month by month against the projection"
     explain={`${MONTH_RANGE} The projected markets go by the last four weeks of the tests, or by all of them where that is fewer.`}
   >
-    {projected === null ? (
+    {typeof projected === "string" ? (
       <p className="max-w-[75ch] text-ui text-muted-foreground">
-        Nothing was projected for this run, because one of its strategies had no
-        test of at least five days before it began.
+        {NOTHING_PROJECTED[projected]}
       </p>
     ) : (
       <div className="grid gap-3">

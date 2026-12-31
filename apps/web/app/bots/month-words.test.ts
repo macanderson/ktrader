@@ -10,6 +10,7 @@ import {
   partOfMonth,
   projectedWords,
   projectionSource,
+  restWords,
 } from "./month-words"
 
 const ends = (low: number, middle: number, high: number) => ({
@@ -53,6 +54,13 @@ describe("a month against its projection, in words", () => {
     )
     expect(marketsWords({ markets: { found: 1042, projected: 57.6 } })).toBe(
       "1,042 of 58"
+    )
+  })
+
+  it("says what the trades made that no test projected, where there are some", () => {
+    expect(restWords({ rest: { trades: 0, made: 0 } })).toBeNull()
+    expect(restWords({ rest: { trades: 1, made: 2 * DOLLAR } })).toBe(
+      "Without +$2.00 from 1 trade that no test projected"
     )
   })
 

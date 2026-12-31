@@ -5,6 +5,7 @@ import type { Comparison } from "@ktrader/core/strategy/compare"
 import type {
   EdgeEnds,
   MonthEnds,
+  NothingProjected,
   ProjectedMonths,
 } from "@ktrader/core/strategy/projected-months"
 
@@ -12,6 +13,7 @@ import {
   MONTH_NOTES,
   MONTH_RANGE,
   MONTH_VERDICT,
+  NOTHING_PROJECTED,
   projectionSource,
 } from "../../app/bots/month-words"
 import type {
@@ -158,16 +160,22 @@ const plainEdges = <Ends>(
 })
 
 /** What the run made in each month beside what the tests had projected for it. Whoever tells the sums tells the source with them. */
-const plainMonths = ({ basis, months }: ProjectedMonths) => ({
+const plainProjected = ({ basis, months }: ProjectedMonths) => ({
   restsOn: projectionSource(basis),
   range: MONTH_RANGE,
   howFarToTrustAVerdict: MONTH_VERDICT,
-  months: months.map(({ month, days, trades, made, ...one }) => ({
+  months: months.map(({ month, days, trades, made, rest, ...one }) => ({
     month,
     days: Math.round(days * 10) / 10,
     isWholeMonth: one.isWhole,
     tradesOver: trades,
     madeDollars: inDollars(made),
+    ...(rest.trades > 0 && {
+      leftOutBecauseNoTestProjectedThem: {
+        tradesOver: rest.trades,
+        madeDollars: inDollars(rest.made),
+      },
+    }),
     markets: {
       found: one.markets.found,
       projected: Math.round(one.markets.projected * 10) / 10,
@@ -187,6 +195,12 @@ const plainMonths = ({ basis, months }: ProjectedMonths) => ({
     }),
   })),
 })
+
+/** Null when the tests could not be read. */
+const plainMonths = (months: ProjectedMonths | NothingProjected | null) =>
+  typeof months === "string"
+    ? { nothingProjected: NOTHING_PROJECTED[months] }
+    : months && plainProjected(months)
 
 const plainPart = (part: RunPart) => ({
   strategy: part.strategy,
@@ -238,7 +252,7 @@ export const plainLedger = (
   name: bot.name,
   run: run && {
     ...plainLine(run),
-    monthsAgainstTheProjection: run.months && plainMonths(run.months),
+    monthsAgainstTheProjection: plainMonths(run.months),
     strategies: run.parts.map(plainPart),
     trades: run.trades.slice(0, most).map(plainLedgerTrade),
     tradesLeftOut: Math.max(0, run.trades.length - most),

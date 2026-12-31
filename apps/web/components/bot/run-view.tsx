@@ -228,7 +228,7 @@ function OneRun({
           <MoreNumbers totals={totals} />
         </div>
       </Panel>
-      {against !== null && <MonthsAgainstTests months={months} />}
+      {months !== null && <MonthsAgainstTests months={months} />}
       <RunTrades trades={trades} now={now} knowsEdges={knowsEdges} />
       {parts.length > 1 && <Parts parts={parts} />}
     </>

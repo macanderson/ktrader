@@ -62,7 +62,7 @@ const trade = (
   }
 }
 /** A run that ended after so many days. */
-const months = (
+const readRun = (
   parts: TestedPart[],
   trades: LedgerTrade[],
   days = 30,
@@ -73,6 +73,17 @@ const months = (
     ...{ startedTs: START, untilTs, isOn: false, now: untilTs },
     ...more,
   })
+}
+/** The same where something was projected. */
+const months = (
+  parts: TestedPart[],
+  trades: LedgerTrade[],
+  days = 30,
+  more: Partial<RunSpan> = {}
+) => {
+  const read = readRun(parts, trades, days, more)
+  if (typeof read === "string") throw new Error(`Nothing projected: ${read}.`)
+  return read
 }
 /** A trade in each of so many markets over nine days, each of the same size and result. */
 const many = (
@@ -90,7 +101,7 @@ describe("the months of a run against what its tests had projected", () => {
   it("splits the run at the New York months, each with its own trades", () => {
     const read = months([part(evenDays())], [trade(1, 4), trade(15, -6)])
     expect(
-      read?.months.map(({ month, days, trades, made }) => [
+      read.months.map(({ month, days, trades, made }) => [
         ...[month, days, trades, made],
       ])
     ).toEqual([
@@ -104,14 +115,14 @@ describe("the months of a run against what its tests had projected", () => {
 
   it("goes over the end of a year", () => {
     const read = months([part(evenDays())], [trade(41, 4)], 50)
-    expect(read?.months.map(({ month }) => month)).toEqual([
+    expect(read.months.map(({ month }) => month)).toEqual([
       ...["2026-11", "2026-12", "2027-01"],
     ])
-    expect(read?.months[2]).toMatchObject({ trades: 1 })
+    expect(read.months[2]).toMatchObject({ trades: 1 })
   })
 
   it("leads from the low end with no edge to the high end with all of it", () => {
-    const month = months([part(evenDays())], many(100, 4), 10)?.months[0]
+    const month = months([part(evenDays())], many(100, 4), 10).months[0]
     const projected = month?.projected
     // A hundred contracts: 4 cents each, half of that, and the fee of 1 cent lost.
     expect(projected?.whole.middle).toBe(400 * DOLLARS)
@@ -127,7 +138,7 @@ describe("the months of a run against what its tests had projected", () => {
 
   it("works the range out at the markets that were found, more or fewer than projected", () => {
     const middle = (found: number) => {
-      const month = months([part(evenDays())], many(found, 4), 10)?.months[0]
+      const month = months([part(evenDays())], many(found, 4), 10).months[0]
       expect(month?.markets).toEqual({ found, projected: 100 })
       return month?.projected?.whole.middle
     }
@@ -138,7 +149,7 @@ describe("the months of a run against what its tests had projected", () => {
 
   it("does not call a month low or high because it had fewer or more trades", () => {
     const verdict = (found: number, cents: number) =>
-      months([part(evenDays())], many(found, cents), 10)?.months[0]?.verdict
+      months([part(evenDays())], many(found, cents), 10).months[0]?.verdict
     // As tested on each contract, and with the edge gone, at a third and at five times the pace.
     for (const found of [30, 100, 500]) expect(verdict(found, 4)).toBe("high")
     for (const found of [30, 100, 500]) expect(verdict(found, -3)).toBe("low")
@@ -149,7 +160,7 @@ describe("the months of a run against what its tests had projected", () => {
       at < 12 ? { ...one } : day(COUNT - at, 4, at % 2 === 0 ? 5 : 3)
     )
     const projected = (days: DayTally[]) =>
-      months([part(days)], [trade(1, 4)], 10)?.months[0]?.markets.projected
+      months([part(days)], [trade(1, 4)], 10).months[0]?.markets.projected
     expect(projected(quieter)).toBeCloseTo(4 * 10)
     // Busier lately: the whole test counts, 8.2 a day.
     const busier = evenDays().map((one, at) =>
@@ -164,7 +175,7 @@ describe("the months of a run against what its tests had projected", () => {
       day(COUNT - at, 10, at % 2 === 0 ? 4 + by : 4 - by)
     )
   const verdictOf = (cents: number, by = 1, days = 10, more = {}) =>
-    months([part(uneven(by))], many(100, cents), days, more)?.months[0]?.verdict
+    months([part(uneven(by))], many(100, cents), days, more).months[0]?.verdict
 
   it("says low, high, both or neither by the ends with all of the edge and with none", () => {
     // The ends lie far apart: whole.low is above none.high.
@@ -187,13 +198,13 @@ describe("the months of a run against what its tests had projected", () => {
     expect(verdictOf(-20, 1, 10, later)).toBe("low")
     expect(verdictOf(-20, 1, 4)).toBe("too_early")
     expect(
-      months([part(evenDays())], many(4, -20), 10)?.months[0]?.verdict
+      months([part(evenDays())], many(4, -20), 10).months[0]?.verdict
     ).toBe("too_early")
   })
 
   it("marks a month that the run covers only in part", () => {
     const read = months([part(evenDays())], many(9, 4), 45)
-    expect(read?.months.map(({ month, isWhole }) => [month, isWhole])).toEqual([
+    expect(read.months.map(({ month, isWhole }) => [month, isWhole])).toEqual([
       ...[
         ["2026-11", false],
         ["2026-12", true],
@@ -207,7 +218,7 @@ describe("the months of a run against what its tests had projected", () => {
     const grown = Array.from({ length: 100 }, (_, at) =>
       trade(at / 12 + 0.01, at < 80 ? 4 : -6, at < 80 ? 1 : 10)
     )
-    const month = months([part(uneven(6))], grown, 10)?.months[0]
+    const month = months([part(uneven(6))], grown, 10).months[0]
     expect(month?.made).toBeLessThan(month?.projected?.whole.low ?? 0)
     expect(month?.edge?.made).toBeCloseTo(2 * CENT)
     expect(month?.verdict).toBe("unclear")
@@ -216,7 +227,7 @@ describe("the months of a run against what its tests had projected", () => {
   it("does not move the range of a month by the sizes of a later one", () => {
     const early = many(20, 4, 3)
     const read = (more: LedgerTrade[]) =>
-      months([part(evenDays())], [...early, ...more], 30)?.months
+      months([part(evenDays())], [...early, ...more], 30).months
     expect(read([trade(20, 4, 500)])?.[0]).toEqual(read([])?.[0])
     // Nothing was bought in December, and nobody knows at which size it would have been.
     expect(read([])?.[1]).toMatchObject({
@@ -238,10 +249,10 @@ describe("the months of a run against what its tests had projected", () => {
     )
     for (const edge of ["whole", "half", "none"] as const)
       for (const end of ["low", "middle", "high"] as const)
-        expect(
-          read?.months[0]?.edge?.[edge][end],
-          `${edge} ${end}`
-        ).toBeCloseTo(forOneContract[edge][end], 5)
+        expect(read.months[0]?.edge?.[edge][end], `${edge} ${end}`).toBeCloseTo(
+          forOneContract[edge][end],
+          5
+        )
   })
 
   it("sees no trade of the run itself, nor a test that was made later", () => {
@@ -253,10 +264,11 @@ describe("the months of a run against what its tests had projected", () => {
 
   it("projects nothing where a strategy had no test, and no sum before the first result", () => {
     const young = part([], { leg: "b", test: null })
-    expect(months([part(evenDays()), young], [trade(1, 4)])).toBeNull()
-    expect(months([part([])], [trade(1, 4)])).toBeNull()
+    expect(readRun([part(evenDays()), young], [trade(1, 4)])).toBe("short_test")
+    // Forty days of a test, and no trade in them.
+    expect(readRun([part([])], [trade(1, 4)])).toBe("never_traded")
     const waiting = trade(1, 4, 1, { pnl: null, end: "open" })
-    expect(months([part(evenDays())], [waiting])?.months[0]).toMatchObject({
+    expect(months([part(evenDays())], [waiting]).months[0]).toMatchObject({
       ...{ projected: null, edge: null, verdict: "too_early", trades: 0 },
     })
   })
@@ -268,10 +280,31 @@ describe("the months of a run against what its tests had projected", () => {
       ...many(100, 4, 2, { leg: "a" }),
       ...many(50, 1, 6, { leg: "b" }),
     ]
-    const both = months([...legs, quiet], own, 10)?.months[0]
+    const both = months([...legs, quiet], own, 10).months[0]
     expect(both?.projected?.whole.middle).toBe((100 * 2 + 50 * 6) * 4 * DOLLARS)
     expect(both?.markets).toEqual({ found: 150, projected: 200 })
     expect(both?.edge?.made).toBeCloseTo(3 * CENT)
+  })
+
+  it("holds apart what a strategy made that never traded in its test", () => {
+    const parts = [part(evenDays(), { leg: "a" }), part([], { leg: "b" })]
+    const own = many(100, 4, 1, { leg: "a" })
+    const read = (more: LedgerTrade[]) =>
+      months(parts, [...own, ...more], 10).months[0]
+    const month = read(many(20, -50, 10, { leg: "b" }))
+    expect(month?.rest).toEqual({ trades: 20, made: -10_000 * DOLLARS })
+    // The sum beside the range is of the same trades as the range, the markets and the verdict.
+    expect(month).toMatchObject({
+      ...{ trades: 100, made: 400 * DOLLARS, verdict: "high" },
+      markets: { found: 100, projected: 100 },
+    })
+    expect({ ...month, rest: null }).toEqual({ ...read([]), rest: null })
+    // A month with such trades alone has nothing to compare.
+    const alone = months(parts, [trade(1, -50, 1, { leg: "b" })], 10)
+    expect(alone.months[0]).toMatchObject({
+      ...{ trades: 0, made: 0, projected: null, edge: null },
+      rest: { trades: 1, made: -50 * DOLLARS },
+    })
   })
 
   it("keeps room for the loss that a test of dear contracts has not seen", () => {
@@ -279,7 +312,7 @@ describe("the months of a run against what its tests had projected", () => {
       ...day(COUNT - at, 10, 1),
       ...{ wins: 10, losses: 0, paid: 98 * CENT * 10 * CONTRACT },
     }))
-    const month = months([part(wins)], many(100, 1), 10)?.months[0]
+    const month = months([part(wins)], many(100, 1), 10).months[0]
     // Without a single loss the days are all alike, and a month with one loss would be "low".
     expect(month?.projected?.whole.low).toBeLessThan(0)
   })
@@ -302,7 +335,7 @@ describe("the months of a run against what its tests had projected", () => {
       const made = Array.from({ length: 9 * 20 }, drawn).map((cents, at) =>
         trade(at / 20 + 0.01, cents)
       )
-      const month = months([part(days)], made, 9)?.months[0]
+      const month = months([part(days)], made, 9).months[0]
       const { low = 0, high = 0 } = month?.edge?.whole ?? {}
       if ((month?.edge?.made ?? 0) < low) below++
       if ((month?.edge?.made ?? 0) > high) above++

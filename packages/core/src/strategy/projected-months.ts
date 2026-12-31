@@ -84,10 +84,12 @@ export interface ProjectedMonth {
   /** The part of the month that the run covers, in days, and whether that is all of it. */
   days: number
   isWhole: boolean
-  /** The trades that were over in it, and what they made after fees. */
+  /** The trades that were over in it and what they made after fees, of the strategies that traded in their tests: the same ones as in the range and the verdict. */
   trades: number
   made: Micros
-  /** Markets with a trade that was over, of the strategies that traded in their tests, and as many as those tests had projected. */
+  /** The other trades that were over in it, of strategies that never traded in their tests: nothing was projected for them. */
+  rest: { trades: number; made: Micros }
+  /** Markets of `trades`, and as many as the tests had projected. */
   markets: { found: number; projected: number }
   /** Both null for a month without such a market. */
   projected: Projection | null
@@ -101,6 +103,13 @@ export interface ProjectedMonths {
   /** The first month first. */
   months: ProjectedMonth[]
 }
+
+/**
+ * Why nothing was projected for a run:
+ * - `short_test`: one of its strategies had no test of `RATIO_DAYS` days before it began.
+ * - `never_traded`: all of them had one, and none of them traded in it.
+ */
+export type NothingProjected = "short_test" | "never_traded"
 
 /** When a run traded. */
 export interface RunSpan {
@@ -306,39 +315,40 @@ function verdictOf(
 /**
  * @param parts Each strategy of the run on each series that it trades.
  * @param trades The ledger of the run (`runLedger`).
- * @returns Null when a part of the run had no test of `RATIO_DAYS` days before it began, or none of them ever
- *   traded: then nothing was projected for the run.
  */
 export function projectedMonths(
   parts: readonly TestedPart[],
   trades: readonly LedgerTrade[],
   seriesOf: (ticker: string) => string,
   run: RunSpan
-): ProjectedMonths | null {
+): ProjectedMonths | NothingProjected {
   const known: PartBefore[] = []
   for (const part of parts) {
     const before = part.test && daysBefore(part.test, run.startedTs)
-    if (!before || before.count < RATIO_DAYS) return null
+    if (!before || before.count < RATIO_DAYS) return "short_test"
     const one = partBefore(part, before)
     if (one) known.push(one)
   }
-  if (known.length === 0) return null
+  if (known.length === 0) return "never_traded"
   const spans = monthsOf(run)
   const last = spans.at(-1)?.month ?? ""
   const over = trades.flatMap((trade) => {
     if (trade.pnl === null) return []
     // A market can close just after the run ended.
     const month = newYorkDay(overTs(trade)).slice(0, 7)
-    return [{ trade, made: trade.pnl, month: month < last ? month : last }]
+    const one = known.find(
+      ({ part }) =>
+        part.leg === trade.leg && part.series === seriesOf(trade.ticker)
+    )
+    return [{ trade, one, made: trade.pnl, month: month < last ? month : last }]
   })
   /** From the trades of the month alone, so that no later one moves the range of a month that is over. */
   const tradedOf = (own: typeof over): Traded[] =>
     known.flatMap((one) => {
-      const { leg, series, market } = one.part
       const markets = new Map<string, { qty: number; made: number }>()
-      for (const { trade, made } of own) {
-        if (trade.leg !== leg || seriesOf(trade.ticker) !== series) continue
-        const name = marketOf(trade.ticker, market)
+      for (const { trade, made, one: its } of own) {
+        if (its !== one) continue
+        const name = marketOf(trade.ticker, one.part.market)
         const sum = markets.get(name) ?? { qty: 0, made: 0 }
         sum.qty += trade.bought.qty
         sum.made += made
@@ -365,14 +375,17 @@ export function projectedMonths(
     },
     months: spans.map((span): ProjectedMonth => {
       const { month, days, isWhole } = span
-      const own = over.filter((one) => one.month === month)
+      const all = over.filter((one) => one.month === month)
+      const own = all.filter(({ one }) => one !== undefined)
+      const rest = all.filter(({ one }) => one === undefined)
       const traded = days > 0 ? tradedOf(own) : []
       const found = sumOf(traded, (part) => part.markets)
       const edge = found === 0 ? null : edgeOf(traded, days)
       return {
         ...{ month, days, isWhole },
         trades: own.length,
-        made: sumOf(own, (one) => one.made),
+        made: sumOf(own, ({ made }) => made),
+        rest: { trades: rest.length, made: sumOf(rest, ({ made }) => made) },
         markets: {
           found,
           projected: sumOf(known, (one) => one.projected) * days,

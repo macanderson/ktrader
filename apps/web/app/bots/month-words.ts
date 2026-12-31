@@ -1,11 +1,17 @@
 /** What a run made in a month beside the projection of its tests, in words. The numbers come from `@ktrader/core/strategy/projected-months`. */
 import type {
   MonthEdge,
+  NothingProjected,
   ProjectedMonth,
   ProjectedMonths,
   Projection,
 } from "@ktrader/core/strategy/projected-months"
-import { dayOfYear, eachDollars, plainDollars } from "@ktrader/ui/lib/format"
+import {
+  dayOfYear,
+  eachDollars,
+  plainDollars,
+  signedDollars,
+} from "@ktrader/ui/lib/format"
 
 export const MONTH_WORDS: Record<ProjectedMonth["verdict"], string> = {
   not_over: "Not over yet",
@@ -35,6 +41,22 @@ export const MONTH_RANGE =
 
 export const MONTH_VERDICT =
   "The verdict goes by what a contract made, with the same weight for every market, so the stakes and the number of trades do not move it. It is a weak one. Over a year a low month by luck is common, even with all of the edge. A month can miss that the edge is gone, and it mostly misses that half of it is."
+
+/** Why a run has no projected months, for the page and for the agent. */
+export const NOTHING_PROJECTED: Record<NothingProjected, string> = {
+  short_test:
+    "Nothing was projected for this run, because one of its strategies had no test of at least five days before it began.",
+  never_traded:
+    "Nothing was projected for this run, because its strategies never traded in their tests from before it began.",
+}
+
+/** The trades that no test had projected, so that what they made is not read as part of the month's comparison. Null without one. */
+export const restWords = ({
+  rest: { trades, made },
+}: Pick<ProjectedMonth, "rest">): string | null =>
+  trades === 0
+    ? null
+    : `Without ${signedDollars(made)} from ${trades.toLocaleString("en-US")} ${trades === 1 ? "trade" : "trades"} that no test projected`
 
 /** How much of the month the run covers. Null for all of it. */
 export const partOfMonth = ({
