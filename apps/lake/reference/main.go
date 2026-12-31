@@ -10,7 +10,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -109,18 +108,17 @@ func askToCover(address string, in io.Reader, out io.Writer) int {
 		return 1
 	}
 	defer res.Body.Close()
-	missing := 0
-	lines := bufio.NewScanner(res.Body)
-	for lines.Scan() {
-		missing++
-		fmt.Fprintln(out, lines.Text())
-	}
-	switch {
-	case res.StatusCode != http.StatusOK || lines.Err() != nil:
-		log.Printf("the recorder could not ask Kalshi (%d). What stands above is its reason.", res.StatusCode)
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusOK {
+		log.Printf("the recorder could not ask Kalshi (%d): %s %v", res.StatusCode, strings.TrimSpace(string(body)), err)
 		return 1
-	case missing > 0:
-		log.Printf("Kalshi knows %d of these tickers neither live nor in its archive. They stand above.", missing)
+	}
+	missing := strings.Fields(string(body))
+	for _, ticker := range missing {
+		fmt.Fprintln(out, ticker)
+	}
+	if len(missing) > 0 {
+		log.Printf("Kalshi knows %d of these tickers neither live nor in its archive. They stand above.", len(missing))
 		return 1
 	}
 	return 0
