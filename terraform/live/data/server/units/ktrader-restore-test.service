@@ -1,0 +1,10 @@
+[Unit]
+Description=Restores the newest backup of the database and reads it
+After=ktrader-backup.service
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/usr/local/bin/ktrader-restore-test
+Nice=10
+TimeoutStartSec=6h

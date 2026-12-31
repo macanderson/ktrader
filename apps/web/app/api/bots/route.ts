@@ -30,5 +30,6 @@ export const POST = route(
     body: isObject,
     limit: { by: often, spares: ({ kind }) => kind === "put_away" },
   },
-  async ({ viewer, body }) => changeBots(await botTools("paper", viewer), body)
+  async ({ viewer, body }) =>
+    changeBots(await botTools("paper", viewer), body, "page")
 )

@@ -2175,25 +2175,25 @@ describe("a subaccount of its own", () => {
       name: "a key for another subaccount",
       lockedTo: 3,
       subaccount: 4,
-      says: "KALSHI_TRADE_SUBACCOUNT is 4, but the trading key is locked to subaccount 3: set it to 3, or use a key for subaccount 4.",
+      says: "The trading key can use subaccount 3, and not subaccount 4. Pick an account that it can use on the Bot page, or use a key for subaccount 4.",
     },
     {
       name: "a locked key and no setting",
       lockedTo: 3,
       subaccount: undefined,
-      says: "KALSHI_TRADE_SUBACCOUNT is not set, but the trading key is locked to subaccount 3: set it to 3, or use a key for the main account.",
+      says: "The trading key can use subaccount 3, and not the main account. Pick an account that it can use on the Bot page, or use a key for the main account.",
     },
     {
       name: "a locked key and the main account",
       lockedTo: 3,
       subaccount: 0,
-      says: "KALSHI_TRADE_SUBACCOUNT is 0, but the trading key is locked to subaccount 3: set it to 3, or use a key for the main account.",
+      says: "The trading key can use subaccount 3, and not the main account. Pick an account that it can use on the Bot page, or use a key for the main account.",
     },
     {
       name: "a subaccount that does not exist",
       lockedTo: null,
       subaccount: 9,
-      says: "KALSHI_TRADE_SUBACCOUNT is 9, but the trading key cannot use subaccount 9: make that subaccount at Kalshi and a key that is locked to it, or leave the setting out to trade in the main account.",
+      says: "The trading key can use the main account and subaccount 3, and not subaccount 9. Pick an account that it can use on the Bot page, or use a key for subaccount 9.",
     },
   ])("says what to change for $name", async (one) => {
     const setting = await openExchange()
@@ -2215,6 +2215,36 @@ describe("a subaccount of its own", () => {
     await gateway.start()
     expect(gateway.halted).toBeNull()
   })
+
+  it.each([
+    {
+      key: "a key that is locked to another one",
+      lockedTo: 3,
+      accounts: [
+        { subaccount: 3, cash: 500_000_000, cashElsewhere: 200_000_000 },
+      ],
+    },
+    {
+      key: "a key that may use every account",
+      lockedTo: null,
+      accounts: [
+        { subaccount: 0, cash: 1_000_000_000, cashElsewhere: 0 },
+        { subaccount: 3, cash: 500_000_000, cashElsewhere: 200_000_000 },
+        { subaccount: 12, cash: 0, cashElsewhere: 0 },
+      ],
+    },
+  ])(
+    "lists the accounts, before a start, with the cash that it could use there and the rest apart, for $key",
+    async ({ lockedTo, accounts }) => {
+      const setting = await openExchange()
+      const { exchange } = setting
+      exchange.floor.openSubaccount(12, 0)
+      exchange.floor.openSubaccount(3, 500_000_000, 200_000_000)
+      exchange.lockedTo = lockedTo
+      const { gateway } = connect(setting, { subaccount: 9 })
+      expect(await gateway.accounts()).toEqual(accounts)
+    }
+  )
 
   it("keeps Kalshi's own words when the question itself fails", async () => {
     const setting = await openExchange()

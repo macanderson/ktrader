@@ -43,6 +43,7 @@ export type LogEvent =
   | "exchange_changed"
   | "cash_moved"
   | "cash_not_moved"
+  | "kalshi_account_changed"
   | "position_taken"
   | "hand_trade"
   | "result_without_value"

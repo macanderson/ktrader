@@ -1,4 +1,5 @@
 /** A stand-in for Anthropic: answers that a test wrote, streamed as its API streams them. */
+import { brokenStream } from "./broken"
 
 export type ClaudeSaid =
   | {
@@ -12,6 +13,8 @@ export type ClaudeSaid =
         intoCache?: number
         written?: number
       }
+      /** The connection is lost before it says why it stopped. */
+      breaksOff?: true
     }
   | { status: number; message?: string }
 
@@ -137,14 +140,18 @@ export function fakeAnthropic(
         },
         { type: "message_stop" },
       ]
+      const written = (all: readonly Block[]): string =>
+        all
+          .map(
+            (event) =>
+              `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`
+          )
+          .join("")
       return Promise.resolve(
         new Response(
-          events
-            .map(
-              (event) =>
-                `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`
-            )
-            .join(""),
+          said.breaksOff
+            ? brokenStream(written(events.slice(0, -2)))
+            : written(events),
           { headers: { "content-type": "text/event-stream" } }
         )
       )

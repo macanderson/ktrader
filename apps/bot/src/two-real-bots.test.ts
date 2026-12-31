@@ -5,7 +5,7 @@
  */
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import type { BotMoney, MarketSpec } from "@ktrader/core"
-import { cashPeers } from "@ktrader/core/bots/capital"
+import { cashPeers, sharersOf } from "@ktrader/core/bots/capital"
 import type { Allotment } from "@ktrader/core/bots/capital"
 import {
   addBot,
@@ -17,7 +17,12 @@ import {
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import type { BotOwner } from "@ktrader/db"
-import { changeBotControl, ownerOfBot, readBotStatus } from "@ktrader/db"
+import {
+  changeBotControl,
+  ownerOfBot,
+  readBotStatus,
+  setKalshiAccount,
+} from "@ktrader/db"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -79,9 +84,11 @@ async function account(
     // What `start.ts` puts around the gateway.
     const open: TraderOptions["open"] = (...about) => {
       const venue = desk.openFor(id)(...about)
+      const [, , , , , subaccount = 0] = about
       shareCapital(
         venue.gateway,
         listed,
+        subaccount,
         () => crew.claims(),
         (now) => (allotment = now)
       )
@@ -92,18 +99,21 @@ async function account(
       open,
       series: { updown: series, ladder: series },
       allotment: () => allotment,
-      cashPeers: () => cashPeers(crew.claims(), id),
+      cashPeers: (at) => cashPeers(sharersOf(crew.claims(), id, at), id),
       log: (_, text) => void words.push(`${id}: ${text}`),
     })
     const say = (): void =>
       crew.say(id, {
         isOn: trader.state?.run?.endedTs === null,
         series: [series],
+        account: trader.state?.subaccount ?? 0,
         ...trader.cashPlace,
       })
     return {
       trader,
       say,
+      pick: (subaccount: number) =>
+        setKalshiAccount(desk.store, owner, desk.clock.now(), subaccount),
       status: () => readBotStatus(desk.store, owner),
       turn: (enabled: boolean) =>
         changeBotControl(desk.store, owner, desk.clock.now(), () => ({
@@ -264,6 +274,28 @@ describe("two bots with real money on one account", () => {
     )
     expect((await bitcoin.status())?.pnlTotal).toBe(0)
     expect((await ether.status())?.pnlTotal).toBe(0)
+  })
+
+  it("share only while they trade in the same account at Kalshi", async () => {
+    const { desk, bitcoin, ether, until } = await account()
+    desk.exchange.floor.openSubaccount(3, 200 * DOLLAR)
+    await bitcoin.turn(true)
+    await ether.turn(true)
+    const have = (first: number, second: number) =>
+      until(() => {
+        isOn(bitcoin)
+        isOn(ether)
+        expect([
+          bitcoin.trader.state?.account.cash,
+          ether.trader.state?.account.cash,
+        ]).toEqual([first * DOLLAR, second * DOLLAR])
+      })
+    await have(600, 400)
+    // Each is alone in its account, so nothing lies idle in either.
+    await bitcoin.pick(3)
+    await have(200, 1_000)
+    await ether.pick(3)
+    await have(120, 80)
   })
 
   it("follow new shares while they run, without a new run and without a profit from it", async () => {

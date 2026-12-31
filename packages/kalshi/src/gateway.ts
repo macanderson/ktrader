@@ -19,11 +19,12 @@
  */
 import type { Agent } from "node:http"
 
-import { PRICE_ONE, SHORT_OF_CASH } from "@ktrader/core"
+import { accountName, PRICE_ONE, SHORT_OF_CASH } from "@ktrader/core"
 import type {
   CashMover,
   CashSplit,
   Fill,
+  KalshiAccount,
   Micros,
   Order,
   OrderGateway,
@@ -367,20 +368,12 @@ export class KalshiGateway implements OrderGateway {
   }
 
   private async misfit(): Promise<string | null> {
-    const { given, subaccount } = this
-    const allowed = await this.portfolio.subaccounts()
-    if (allowed.includes(subaccount)) return null
-    const isSet =
-      given === null
-        ? "KALSHI_TRADE_SUBACCOUNT is not set"
-        : `KALSHI_TRADE_SUBACCOUNT is ${given}`
-    const ours =
-      subaccount === 0 ? "the main account" : `subaccount ${subaccount}`
-    const [only] = allowed
-    // A key that is not locked is always shown the main account.
-    if (only !== undefined && !allowed.includes(0))
-      return `${isSet}, but the trading key is locked to subaccount ${only}: set it to ${only}, or use a key for ${ours}.`
-    return `${isSet}, but the trading key cannot use ${ours}: make that subaccount at Kalshi and a key that is locked to it, or leave the setting out to trade in the main account.`
+    const accounts = await this.portfolio.accounts()
+    if (accounts.some(({ subaccount }) => subaccount === this.subaccount))
+      return null
+    const names = accounts.map(({ subaccount }) => accountName(subaccount))
+    const ours = accountName(this.subaccount)
+    return `The trading key can use ${names.join(" and ") || "no account"}, and not ${ours}. Pick an account that it can use on the Bot page, or use a key for ${ours}.`
   }
 
   /** Throws the error, in words that say what to change when it is about the subaccount. */
@@ -803,6 +796,11 @@ export class KalshiGateway implements OrderGateway {
 
   cashSplit(): Promise<CashSplit> {
     return this.reading(() => this.portfolio.cashSplit())
+  }
+
+  // Without the check of the key: whoever has to pick another account asks this.
+  accounts(): Promise<KalshiAccount[]> {
+    return this.portfolio.accounts()
   }
 
   // What stands in the way of an order

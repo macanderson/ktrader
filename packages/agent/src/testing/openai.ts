@@ -1,4 +1,5 @@
 /** A stand-in for a provider with OpenAI's API: answers that a test wrote, streamed as OpenRouter streams them. */
+import { brokenStream } from "./broken"
 
 export type Said =
   | {
@@ -11,6 +12,8 @@ export type Said =
       thought?: string
       /** Why it stopped, when that is not the usual reason. */
       finish?: string
+      /** The connection is lost before it says why it stopped. */
+      breaksOff?: true
     }
   | { status: number; message?: string }
 
@@ -66,6 +69,12 @@ export function fakeOpenAi(
         for (const part of [json.slice(0, half), json.slice(half)])
           delta({ tool_calls: [{ index, function: { arguments: part } }] })
       }
+      const written = (all: readonly object[]): string =>
+        `: OPENROUTER PROCESSING\n\n${all
+          .map((line) => `data: ${JSON.stringify(line)}\n\n`)
+          .join("")}`
+      if (said.breaksOff)
+        return Promise.resolve(new Response(brokenStream(written(lines))))
       lines.push({
         choices: [
           {
@@ -83,13 +92,7 @@ export function fakeOpenAi(
           prompt_tokens_details: { cached_tokens: 40 },
         },
       })
-      return Promise.resolve(
-        new Response(
-          `: OPENROUTER PROCESSING\n\n${lines
-            .map((line) => `data: ${JSON.stringify(line)}\n\n`)
-            .join("")}data: [DONE]\n\n`
-        )
-      )
+      return Promise.resolve(new Response(`${written(lines)}data: [DONE]\n\n`))
     },
   }
 }

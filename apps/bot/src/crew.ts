@@ -3,8 +3,8 @@
  *
  * Every bot with real money has a thread of its own, and all paper bots share the first
  * one (`threads.ts`). One thread reads the list of bots and passes it on. Every bot with
- * real money says whether it is on and which series it trades, because the others need
- * that to know their part of the capital (`@ktrader/core/bots/capital`).
+ * real money says whether it is on, which series it trades and in which account at Kalshi,
+ * because the others need that to know their part of the capital (`@ktrader/core/bots/capital`).
  *
  * WHAT IS NOT KNOWN YET COUNTS AS TAKEN. A bot of the list that has said nothing so far
  * counts as on, with its share. So right after a start a bot may use less than its part,
@@ -19,6 +19,8 @@ import type { SavedBotList } from "@ktrader/db"
 interface Word {
   isOn: boolean
   series: readonly string[]
+  /** The number of its account at Kalshi. */
+  account: number
   /** Where it trades and whether it may bring cash there, for `cashPeers`. */
   shard?: number
   bringsCash?: boolean

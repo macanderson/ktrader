@@ -3,7 +3,7 @@ import type { BotCommand, BotReading } from "../../app/bot/api"
 import { readBot, sendCommand } from "../../app/api/bot/service"
 import type { Answer } from "../http"
 import { botWords } from "./change-words"
-import { type Context, no, yes } from "./handler"
+import { type ChangeContext, type Context, no, yes } from "./handler"
 
 /** The bot as it stands. Refuses while its commands cannot be read: nobody should decide on a guess. */
 export async function readingOf(
@@ -34,12 +34,12 @@ export async function readingOf(
 export async function send(
   bot: string,
   command: BotCommand,
-  { tools }: Context,
+  { tools, via }: ChangeContext,
   done: (name: string) => string
 ): Promise<Answer<string>> {
   const found = await tools.listedBot(bot)
   if (!found.ok) return found
-  const answer = await sendCommand(found.value, command)
+  const answer = await sendCommand(found.value, command, via)
   if (!answer.ok) return answer
   const words = done(botWords(answer.value.reading))
   return yes(

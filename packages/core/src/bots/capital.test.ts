@@ -9,6 +9,7 @@ import {
   NO_PEERS,
   partInForce,
   seesSeries,
+  sharersOf,
 } from "./capital"
 
 const seriesOf = (ticker: string): string => ticker.split("-")[0] ?? ""
@@ -146,6 +147,26 @@ describe("the bot that brings cash from Kalshi's other exchanges", () => {
     const claims = [claim("btc", 5_000, "BTC"), at("eth", 2)]
     expect(cashPeers(claims, "eth").isUnclear).toBe(true)
     expect(cashPeers(claims, "btc").isUnclear).toBe(false)
+  })
+})
+
+describe("the bots that share one account", () => {
+  const at = (id: string, account?: number): CapitalClaim => ({
+    ...claim(id, 5_000, id),
+    ...(account !== undefined && { account }),
+  })
+  const idsOf = (claims: CapitalClaim[], id: string, account: number) =>
+    sharersOf(claims, id, account).map((one) => one.id)
+
+  it("are those that trade in it, and those that have not said where they are", () => {
+    const claims = [at("a", 0), at("b", 3), at("c")]
+    expect(idsOf(claims, "a", 0)).toEqual(["a", "c"])
+    expect(idsOf(claims, "b", 3)).toEqual(["b", "c"])
+  })
+
+  it("go by where the bot itself trades now, also when its claim still names the account before", () => {
+    const claims = [at("a", 0), at("b", 3)]
+    expect(idsOf(claims, "a", 3)).toEqual(["a", "b"])
   })
 })
 

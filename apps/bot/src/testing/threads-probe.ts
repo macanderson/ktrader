@@ -25,7 +25,7 @@ if (task) {
     // A thread lives as long as something of its own does. The channel keeps none alive.
     const timer = setInterval(() => {
       if (crew.list === null) return
-      crew.say(task.botId, { isOn: false, series: ["KXBTC15M"] })
+      crew.say(task.botId, { isOn: false, series: ["KXBTC15M"], account: 0 })
       if (!crew.isToldToLeave) return
       clearInterval(timer)
       done()

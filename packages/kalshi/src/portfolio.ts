@@ -9,6 +9,7 @@ import type {
   CashMover,
   CashSplit,
   CashTransfer,
+  KalshiAccount,
   Micros,
   Order,
   OrderRequest,
@@ -222,12 +223,23 @@ export class Portfolio {
       : answer.message
   }
 
-  /** The subaccounts that the key may use. A key that is locked to one is shown only that one. */
-  async subaccounts(): Promise<number[]> {
+  /** The accounts that the key may use, by number. A key that is locked to one is shown only that one. `cash` is what lies on our exchange. */
+  async accounts(): Promise<KalshiAccount[]> {
     const body = await this.rest.read("/portfolio/subaccounts/balances")
-    const rows = readRows(body, "subaccount_balances")
-    // Kalshi has a row for each exchange that a subaccount is on.
-    return [...new Set(rows.map((row) => readNumber(row, "subaccount_number")))]
+    const accounts = new Map<number, KalshiAccount>()
+    // Kalshi has a row for each exchange that an account is on.
+    for (const row of readRows(body, "subaccount_balances")) {
+      const subaccount = readNumber(row, "subaccount_number")
+      const account = accounts.get(subaccount) ?? {
+        subaccount,
+        cash: 0,
+        cashElsewhere: 0,
+      }
+      const isHere = readNumber(row, "exchange_index") === this.shard
+      account[isHere ? "cash" : "cashElsewhere"] += readMoney(row, "balance")
+      accounts.set(subaccount, account)
+    }
+    return [...accounts.values()].sort((a, b) => a.subaccount - b.subaccount)
   }
 
   asOf(): Promise<number> {

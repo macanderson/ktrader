@@ -17,6 +17,8 @@ import { fill, order, outcome, run } from "@ktrader/db/testing/samples"
 import { partsOfSetup } from "@ktrader/kalshi/setup-parts"
 import { beforeEach, describe, expect, it } from "vitest"
 
+import { changeBots } from "../../app/api/bots/changes"
+import { listLogName } from "../../app/api/bots/list-log"
 import {
   botStatus,
   NOW,
@@ -179,6 +181,61 @@ describe("an agent", () => {
     expect((await refusal("bot_put_away", { bot: id })).error).toMatch(
       /put away already/
     )
+  })
+
+  it("reads who changed the list last, and the commands of a change have the same giver", async () => {
+    const byHand = {
+      ...{ kind: "create", name: "By hand", side: "paper", series: null },
+      ...{ share: null, starts: true },
+      legs: [
+        {
+          ...{ id: "a", strategy: "version:above-98@1" },
+          markets: [{ series: "KXBTC15M", share: 1 }],
+        },
+      ],
+    }
+    await changeBots(await tools.bot("paper"), byHand, "page")
+    await ask("bot_create", real())
+    const id = await idOf("Mine")
+    asker = { ...asker, via: "shepherd" }
+    await ask("bot_shares_set", { shares: [{ bot: id, percent: 30 }] })
+    await ask("bot_put_away", { bot: id })
+
+    const owner = { by: "the owner, on the Bot page" }
+    const program = { by: "the owner or another agent, with the command line" }
+    const shepherd = { by: "the shepherd" }
+    expect((await ask("bots_list", {})).newestChanges).toEqual([
+      {
+        ...{ time: "2026-12-28T19:22:30.000Z", ...shepherd },
+        ...{ what: "Stop Mine and put it away.", outcome: "Done." },
+      },
+      expect.objectContaining({
+        ...{ ...shepherd, what: "Share out the capital: Mine 30%." },
+      }),
+      expect.objectContaining(program),
+      expect.objectContaining({
+        ...{ ...owner, what: "Make the paper bot By hand and start it." },
+      }),
+    ])
+    const commandsOf = async (bot: string) =>
+      (await ask("bot_status", { bot })).newestCommands
+    expect(await commandsOf(await idOf("By hand"))).toMatchObject([owner])
+    expect(await commandsOf(id)).toMatchObject([
+      { ...shepherd, title: "Stop" },
+      program,
+      program,
+    ])
+  })
+
+  it("is told when nobody can read who changed the list", async () => {
+    const name = listLogName(OWNER, NOW)
+    await tools.store.write(name, "not json")
+    const damaged = { state: "damaged", name }
+    expect((await ask("bots_list", {})).newestChanges).toEqual(damaged)
+    tools.store.list = () => Promise.reject(new Error("no answer"))
+    const { newestChanges, bots: listed } = await ask("bots_list", {})
+    expect(newestChanges).toEqual({ state: "unreachable" })
+    expect(listed).toHaveLength(2)
   })
 
   it("is told of a bot that is not on the list", async () => {

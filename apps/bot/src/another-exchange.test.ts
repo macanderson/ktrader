@@ -8,6 +8,7 @@
  */
 import type { MarketSpec } from "@ktrader/core"
 import { CONTRACT, planFor, UNKNOWN_SHARD } from "@ktrader/core"
+import { memoryStore } from "@ktrader/db"
 import { windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -19,12 +20,14 @@ import {
   positionOf,
   setUp,
   stopAll,
+  TIMING,
 } from "./testing/exchange-desk"
 import {
   dollars,
   FAVORITE,
   HALF,
   PLENTY,
+  running,
   sent,
   settled,
   started,
@@ -195,6 +198,72 @@ describe("a bot whose next market is on another of Kalshi's exchanges", () => {
     )
     // The person's contracts are untouched.
     expect(desk.held(long.ticker)).toBe(10 * CONTRACT)
+  })
+
+  it("trades with the cash there from the first order on, also where a person holds contracts by hand", async () => {
+    // As rarely as in truth. Asked five times a second, the bot would soon know better than the first answer.
+    const timing = { ...TIMING, positionsMs: 30_000, recheckMs: 5_000 }
+    const { desk, trader } = await started(dollars(100), {}, 0, { timing })
+    const { floor } = desk.exchange
+    floor.deposit(dollars(660), NEW)
+    // A person is faster than the list that the bot reads.
+    floor.addMarket(next)
+    await toTurn(desk, 14, next)
+    floor.setBook(next.ticker, { ask: [[6_000, PLENTY * CONTRACT]] })
+    floor.byHand(next.ticker, "bid", 6_000, 10 * CONTRACT)
+    desk.list(next)
+    await favorite(desk, next, 13)
+    await isOn(desk, trader, NEW)
+    await desk.until(() => {
+      expect(sent(desk)).toHaveLength(1)
+    })
+    // Half of $653, at up to 98 cents, and not half of the $100 on the old one.
+    expect(sent(desk)[0]?.contracts).toBeGreaterThan(300)
+    expect(turnedDown(desk)).toEqual([])
+  })
+
+  it("goes on with its run when the old one stops trading in the moment in which it leaves", async () => {
+    const store = memoryStore()
+    const swap = store.compareAndSwap.bind(store)
+    const halts: ((why: string) => void)[] = []
+    let isMoved = false
+    store.compareAndSwap = (name, body, expected) => {
+      const isBooks = name === "bot/owner/real/state.json"
+      if (
+        !isMoved &&
+        isBooks &&
+        (JSON.parse(String(body)) as { shard?: number }).shard === NEW
+      ) {
+        isMoved = true
+        halts[0]?.("The order group was tripped.")
+      }
+      return swap(name, body, expected)
+    }
+    const desk = await setUp("real", { store })
+    desk.exchange.floor.open(dollars(100))
+    desk.exchange.floor.deposit(dollars(60), NEW)
+    const opens = desk.openFor("a")
+    const trader = desk.trader("a", {
+      open(...about) {
+        const venue = opens(...about)
+        const { gateway } = venue
+        const listen = gateway.onHalt.bind(gateway)
+        gateway.onHalt = (listener) => {
+          halts.push(listener)
+          return listen(listener)
+        }
+        return venue
+      },
+    })
+    await desk.arm(FAVORITE, { armedUntil: null })
+    await running(desk)
+    const runId = trader.state?.run?.id
+    desk.list(next)
+    await toTurn(desk, 13, next)
+    await isOn(desk, trader, NEW)
+    expect(isMoved).toBe(true)
+    await desk.pass(200)
+    expect(trader.state?.run).toMatchObject({ id: runId, endedTs: null })
   })
 
   it("trades what it can reach there, and says that the other strategies wait", async () => {

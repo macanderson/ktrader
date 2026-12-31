@@ -1,4 +1,5 @@
 import {
+  type BotAccounts,
   type BotStatus,
   DEFAULT_EDGE,
   DEFAULT_LIMITS,
@@ -63,6 +64,7 @@ import { planOfSetup } from "../../bot/setups"
 import type { BotOwner } from "../../bot/side"
 import {
   checkWords,
+  commandWords,
   headline,
   isSilent,
   oldForStrategy,
@@ -2091,6 +2093,132 @@ describe("a command", () => {
         breaking(blobStore(), (name) => name.endsWith("release.json"))
       )
       expect(valueOf(await readBot(tools)).release).toBeNull()
+    })
+  })
+
+  describe("to trade in another account at Kalshi", () => {
+    const IN_SUBACCOUNT: BotCommand = { kind: "kalshi_account", subaccount: 3 }
+    const ACCOUNTS: BotAccounts = {
+      used: 0,
+      usable: [
+        { subaccount: 0, cash: 500_000_000, cashElsewhere: 0 },
+        { subaccount: 3, cash: 100_000_000, cashElsewhere: 0 },
+      ],
+      isBound: false,
+    }
+    /** What the server makes of the command when the bot has said this about its accounts. */
+    const answerTo = async (
+      accounts: Partial<BotAccounts> | null,
+      command: unknown = IN_SUBACCOUNT
+    ) => {
+      const tools = bench(REAL)
+      await writeBotStatus(tools.store, REAL, {
+        ...REAL_BOT,
+        ...(accounts && { accounts: { ...ACCOUNTS, ...accounts } }),
+      })
+      const before = await readBotControl(tools.store, REAL)
+      const answer = await sendCommand(tools, command)
+      const { control } = await readBotControl(tools.store, REAL)
+      return { tools, answer, before: before.control, control }
+    }
+
+    it("names the account and changes nothing else", async () => {
+      const { tools, answer, before, control } = await answerTo({})
+      const { reading, entry } = valueOf(answer)
+      const { revision, updatedTs } = control
+      expect(control).toEqual({ ...before, revision, updatedTs, subaccount: 3 })
+      expect(reading.control).toEqual(control)
+      expect(entry).toMatchObject({
+        command: IN_SUBACCOUNT,
+        outcome: { kind: "done", revision },
+      })
+      // The line can be read again, and says what it was.
+      const [line] = await entriesOf(tools)
+      expect(line && commandWords(line).title).toBe(
+        "Trade in subaccount 3 at Kalshi"
+      )
+      const paper = await readBotControl(tools.store, owner)
+      expect(paper.problem).toBe("missing")
+    })
+
+    it.each<{
+      about: string
+      accounts: Partial<BotAccounts> | null
+      reason: string
+      says: RegExp
+    }>([
+      {
+        about: "while the bot has something open",
+        accounts: { isBound: true },
+        reason: "bad_account",
+        says: /still has orders, or contracts without a result, in the main account/,
+      },
+      {
+        about: "that the key can't use",
+        accounts: { usable: ACCOUNTS.usable?.slice(0, 1) },
+        reason: "bad_account",
+        says: /can't use subaccount 3/,
+      },
+      {
+        about: "before Kalshi has listed any",
+        accounts: { usable: null },
+        reason: "bad_account",
+        says: /has not said yet/,
+      },
+      {
+        about: "of a bot that would take it for damaged commands",
+        accounts: null,
+        reason: "old_bot",
+        says: /older version/,
+      },
+    ])("is refused $about", async ({ accounts, reason, says }) => {
+      const { tools, answer, before, control } = await answerTo(accounts)
+      expect(answer).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason, error: expect.stringMatching(says) as string },
+      })
+      expect(control).toEqual(before)
+      expect((await entriesOf(tools))[0]?.outcome).toMatchObject({
+        kind: "refused",
+      })
+    })
+
+    it("is refused in other words before a bot has reported", async () => {
+      const tools = bench(REAL)
+      await sendCommand(tools, { kind: "stop" })
+      expect(await sendCommand(tools, IN_SUBACCOUNT)).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: {
+          reason: "no_bot",
+          error: expect.stringMatching(/has reported yet/) as string,
+        },
+      })
+    })
+
+    it("can be taken back while the bot waits to go there", async () => {
+      const { tools } = await answerTo({})
+      await writeBotStatus(tools.store, REAL, {
+        ...REAL_BOT,
+        accounts: { ...ACCOUNTS, isBound: true },
+      })
+      valueOf(
+        await sendCommand(tools, { kind: "kalshi_account", subaccount: 0 })
+      )
+      const { control } = await readBotControl(tools.store, REAL)
+      expect(control.subaccount).toBe(0)
+    })
+
+    it("is not for paper money, and no other number is one", async () => {
+      expect(await sendCommand(bench(), IN_SUBACCOUNT)).toMatchObject({
+        ok: false,
+        status: 400,
+      })
+      for (const subaccount of [-1, 64, 1.5, "3", null, undefined]) {
+        const { answer } = await answerTo({}, { ...IN_SUBACCOUNT, subaccount })
+        expect(answer).toMatchObject({ ok: false, status: 400 })
+      }
     })
   })
 

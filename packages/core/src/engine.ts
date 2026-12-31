@@ -5,6 +5,7 @@
  * `Intent`s. The backtester feeds it history, the paper account and the bot feed
  * it live data; the rule cannot tell which one it is talking to.
  */
+import type { KalshiAccount } from "./kalshi-account"
 import type { MarketSpec } from "./market"
 import type { Order, OrderRequest, Position, RunMode, Fill } from "./orders"
 import type { Micros, Price, Qty } from "./units"
@@ -156,6 +157,8 @@ export interface OrderGateway {
   onOrder(listener: (order: Order) => void): () => void
   /** Calls back when trading stopped without a call of `halt`. The reason is one sentence. */
   onHalt(listener: (why: string) => void): () => void
+  /** Every account that the key may use, by number, also when this gateway's is not among them. A gateway without a key, as on paper, leaves this out. */
+  accounts?(): Promise<KalshiAccount[]>
 }
 
 /** How the error of an order begins that was refused because the cash did not pay for it. A gateway puts it in front of what the exchange said. */

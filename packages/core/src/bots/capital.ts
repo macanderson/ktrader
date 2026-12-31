@@ -17,6 +17,8 @@
  * more than its new part, a bot gets the cash that is there and no more. The rest comes
  * with the other bot's next results.
  *
+ * In one account at Kalshi only: `sharersOf` leaves out the bots that trade in another.
+ *
  * On one of Kalshi's exchanges only: `cash` and `positions` are those of the exchange
  * that the bot trades on, and cash elsewhere pays for nothing there. One bot brings what
  * lies where no other bot trades (`cashPeers`).
@@ -33,11 +35,30 @@ export interface CapitalClaim {
   isOn: boolean
   /** The series that it trades and those that it still holds something on. */
   series: readonly string[]
+  /** Its account at Kalshi, by number. Left out until it has said so. */
+  account?: number
   /** The exchange of Kalshi that it trades on. Left out while it has not said. */
   shard?: number
   /** Whether it may bring cash from Kalshi's other exchanges to there right now. */
   bringsCash?: boolean
 }
+
+/**
+ * The bots that share the money of one account with this one. A bot in another account
+ * uses the money there. One that has not said where it is counts as here, so that nobody
+ * uses more than its part.
+ */
+export const sharersOf = (
+  claims: readonly CapitalClaim[],
+  id: string,
+  account: number
+): CapitalClaim[] =>
+  claims.filter(
+    (claim) =>
+      claim.id === id ||
+      claim.account === undefined ||
+      claim.account === account
+  )
 
 /** A part of the capital, as two whole numbers. */
 export interface CapitalPart {

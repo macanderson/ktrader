@@ -65,7 +65,7 @@ start without the Blob store or without a Kalshi key.
 | `BLOB_READ_WRITE_TOKEN`                               | none    | The web app's Blob store. Needed in production                      |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | none    | Live prices through the socket, and real trades                     |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | none    | Another key for real trades. It is used in place of the one above   |
-| `KALSHI_TRADE_SUBACCOUNT`                             | none    | 0 to 63. The Kalshi subaccount that real money trades in            |
+| `KALSHI_TRADE_SUBACCOUNT`                             | none    | 0 to 63. The Kalshi account of real money until one is picked       |
 | `BOT_ALLOW_DEMO`                                      | off     | `true` connects this process to the demo exchange, and to that only |
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | none    | The key for the demo exchange                                       |
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
@@ -125,6 +125,8 @@ markets. They share the first thread of the process.
   of its bot. The threads tell each other over a channel which bot is on and what it trades
   (`apps/bot/src/crew.ts`). A bot that has said nothing yet counts as on, so right after a start
   a bot may use less than its part and never more.
+- **Each may trade in another account at Kalshi** ("A subaccount of its own"). Only bots in the
+  same account share its money, and one that is alone there uses all of it (`sharersOf`).
 - The capital is the cash on the exchange of the bot's contracts. Bots whose contracts are on
   different exchanges of Kalshi each share the cash of their own.
 - **One bot brings the cash** from Kalshi's other exchanges to its own: the first one on the list
@@ -153,9 +155,10 @@ run it.
 **What can be done to the list**: make a bot, rename it, share out the capital, put a bot
 away. `changeBots` in `apps/web/app/api/bots/changes.ts` does each, for `POST /api/bots` and
 for the capabilities `bot_create`, `bot_rename`, `bot_shares_set` and `bot_put_away`. Every
-change is a line of `bot/<user id>/list-changes/<year>-<month>.json` before it is made
-(`list-log.ts` there). What a bot then trades goes through its own commands, as for the two
-old ones. Every address about one bot takes `?bot=<id>`.
+change is a line of `bot/<user id>/list-changes/<year>-<month>.json` before it is made, with
+who made it (`list-log.ts` there), and `bots_list` tells the newest ones. What a bot then
+trades goes through its own commands, as for the two old ones, and they name the same giver.
+Every address about one bot takes `?bot=<id>`.
 
 ### What a run made, and whether that is what the tests found
 
@@ -197,13 +200,14 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/months/*.jsonl.gz`    | the bot      | The signal log of past months, one compressed file for each          |
 | `signals/checkpoints.json`     | a check      | How far the signal log was checked                                   |
 | `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
-| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
+| `commands/<year>-<month>.json` | the web app  | The list of commands: who told the bot what, and the outcome         |
 | `bots.json`                    | the Bot page | The list of bots, and which commands are new. One for all of them    |
 | `list-changes/<month>.json`    | the Bot page | What was done to the list, and the outcome. One for all of them      |
 | `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
 
-The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
-The bot never reads it. A command is written there before `control.json` is
+The list of commands is the web app's audit log (`apps/web/app/api/bot/audit.ts`).
+The bot never reads it, and ends its run as `stopped_by_owner` after any stop that it is told, also one by
+an agent: who gave a command stands only here (`by`). A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
 not have arrived. A stop is carried out even when it cannot be written down, and the
@@ -233,6 +237,7 @@ and raises its `revision`.
 | `setBotLimits(store, owner, now, limits)`                      | New limits. They apply at the next look, also to a run that is under way                                                                                                              |
 | `setBotMoney(store, owner, now, settings, limits, newAccount)` | The size of the trades and the limits, and on paper the account, as one change. See "Money and trade size"                                                                            |
 | `startPaperRun(store, owner, now, isNew, forMs)`               | Starts the paper bot on the paper run, or lets it go on. See "The paper run"                                                                                                          |
+| `setKalshiAccount(store, owner, now, subaccount)`              | Real money only: another account at Kalshi. See "A subaccount of its own"                                                                                                             |
 | `clearBotOrder(store, owner, now, clientId)`                   | Gives an order without an answer up for lost. See "Orders"                                                                                                                            |
 | `setBotPlan(store, owner, now, {mode, plan, flattenOnStop})`   | The rule, where to trade it, and whether a stop also sells. No page calls it. It is for the demo exchange                                                                             |
 | `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                                                                                        |
@@ -540,6 +545,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `cashElsewhere`                                                   | Cash on Kalshi's other exchanges or on its way from there, which no order here can use yet             |
 | `movesCash`                                                       | With real money: whether the bot can bring that cash here. False in a numbered subaccount              |
 | `cashStuck`                                                       | Why it does not come now, in a sentence or two. Left out while the bot brings it                       |
+| `accounts`                                                        | Real money only: the account at Kalshi in use, those the key may use, and whether something is open    |
 | `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words |
 | `oldSizes`                                                        | True while a run goes on with the sizes of the older bot that started it. Left out otherwise           |
 | `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge          |
@@ -681,11 +687,11 @@ Below it one of three tabs is open. The address keeps the bot and the tab
 (`?side=paper&tab=history`, and `tab=setup` for Settings), and changing the bot keeps the
 tab.
 
-| Tab      | Holds                                                                                                                                                        |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Now      | What is open now, then every strategy that it trades, by asset class, each with its edge against its test                                                    |
-| History  | What is over: the trade record, every run, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands |
-| Settings | What the owner decides: the paper run, the trading settings with the next trade they make, the measured edge, the strategy, how far each stop is, the limits |
+| Tab      | Holds                                                                                                                                                                               |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Now      | What is open now, then every strategy that it trades, by asset class, each with its edge against its test                                                                           |
+| History  | What is over: the trade record, every run, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                        |
+| Settings | What the owner decides: the paper run, the account at Kalshi, the trading settings with the next trade they make, the measured edge, the strategy, how far each stop is, the limits |
 
 The page is about what the bot does. How good a strategy is, which others there are and what the
 last days propose is on the Strategies page, and a contract type has a page of its own.
@@ -1214,8 +1220,8 @@ side of the Bot page, and until the owner presses Stop.
 - **The key.** It uses `KALSHI_TRADE_API_KEY_ID` and `KALSHI_TRADE_PRIVATE_KEY` when they are
   set, and otherwise the key that reads the prices. The key needs the right to trade at
   Kalshi. Without one, or when Kalshi refuses it, the Bot page says what to set, and the
-  paper bot goes on. With `KALSHI_TRADE_SUBACCOUNT` it trades in a subaccount of its own.
-  See "A subaccount of its own".
+  paper bot goes on. It trades in the account that is picked on the Bot page. See
+  "A subaccount of its own".
 - **The money.** The books go by the cash at Kalshi, at the start and all the time after it.
   The profit, the fees and the limits count what the bot itself trades. See "Money in and
   out, and trades by hand".
@@ -1343,25 +1349,50 @@ exchanges.
 ### A subaccount of its own
 
 Kalshi can split one account into numbered subaccounts. Number 0 is the main account. It
-is the one that Kalshi's own pages trade in. With `KALSHI_TRADE_SUBACCOUNT` set, the bot
-trades in that subaccount only. Its money, its positions, its orders and its order group
-are then apart from yours, and you can trade by hand in the main account while it runs.
+is the one that Kalshi's own pages trade in. The bot trades real money in one of them at a
+time. In a subaccount its money, its positions, its orders and its order group are apart
+from yours, and you can trade by hand in the main account while it runs.
 
-- **What it reads and writes.** Every request names the subaccount, and a message about
+**You pick the account on the Bot page**, under "Settings", "Kalshi account". The page lists
+each account that the bot's key may use, by number and with the cash that the bot could trade
+with there: what lies on the exchange of its markets. Cash on Kalshi's other exchanges is named
+apart. With only one account it shows no choice. An agent and the command line do the same with
+`bot_set_kalshi_account`. Rules for all three are in `accountProblem`
+(`apps/web/app/bot/kalshi-account.ts`).
+
+- **When it goes there.** A bot that is off goes at its next look, so the page shows the
+  other account's cash before you start it. A bot that runs ends its run and goes on there
+  in a new one, without a new start (`accountPicked` and `changeAccount` in the trader).
+- **Nothing of its own may be open.** The choice is refused while the bot has an order out, or
+  contracts without a result. When it bought something in the moment before, it stays until
+  that has its result, and buys nothing more until then. What you hold by hand does not count,
+  stays yours, and leaves the books.
+- **What goes along.** The strategy, the size, the limits, the record, and the profit and loss
+  of the day. The books take the cash of the other account, as after a payment, with the first
+  answer from there and before the first order, also when a person holds contracts there
+  (`awaitsCash` in `state.json`, the same after a move to another exchange).
+- **Nobody picked one.** The bot trades in the account that `KALSHI_TRADE_SUBACCOUNT` names, or
+  else in the main one. A choice on the page comes before that setting, for good: `state.json` keeps
+  it as `subaccount`, also when the commands are damaged later. Without a choice nothing is
+  written there.
+- **What it reads and writes.** Every request names the account, and a message about
   another one changes nothing in the books. The size of a trade counts the money of the
-  subaccount only.
-- **The check.** Before anything else the bot asks Kalshi which subaccounts the key may
-  use. When the setting does not fit the key, the bot does not start, and the Bot page
-  says what to change. It asks again by itself, so a change at Kalshi is enough. A change
-  of the setting or the key needs a restart.
-- **Without the setting** the bot trades in the main account and asks nothing more.
+  account only.
+- **The check.** Before anything else the bot asks Kalshi which accounts the key may use.
+  When the one that it is told to trade in is not among them, the bot does not start, and the
+  Bot page says so. It asks again by itself, so another choice there or a change at Kalshi is
+  enough. Another key or setting needs a restart.
+- **An older version of the bot** takes commands that name an account for damaged ones, and
+  looks for its contracts in the account of its server. So the page offers the choice only to a
+  bot whose status has `accounts`, and `withoutAccounts` says why there is none: no bot has
+  reported yet, or it is an older one. A bot that is moved back to such a version after a choice
+  trades nothing until it is moved to a newer one, and its contracts have to end before.
 - **The demo exchange** always uses the main account of the demo key.
 
 You make the subaccount yourself. Neither the bot nor the web app does any of these steps.
 
-1. **Stop the real-money bot** on the Bot page. Wait until it holds nothing and no order
-   of it waits. What it still holds would stay in the main account, where it no longer
-   looks.
+1. **Stop the real-money bot** on the Bot page, and wait until it has nothing open. Before
+   that the page refuses another account.
 2. **Have one order placed through the API** among the last 100 orders of the account.
    Kalshi asks for it before the next step. An order that the bot placed counts. One from
    Kalshi's page or app does not.
@@ -1428,25 +1459,25 @@ You make the subaccount yourself. Neither the bot nor the web app does any of th
    node kalshi.mjs POST /portfolio/subaccounts/transfer "{\"client_transfer_id\":\"$(uuidgen)\",\"from_subaccount\":0,\"to_subaccount\":1,\"amount_cents\":10000,\"exchange_index\":2}"
    ```
 
-8. **Make the bot's key.** It is locked to the subaccount and may only read and trade. It
-   cannot move money. The private key stays in `bot.key`, and Kalshi gets the public one.
+8. **Pick the account on the Bot page**, look at the money that it shows, and press Start. It is
+   in the list within a minute when the bot's key may use every account.
+9. **Delete the key from step 3** on your profile at Kalshi, and delete the folder.
 
-   ```bash
-   openssl genpkey -algorithm ed25519 -out bot.key
-   openssl pkey -in bot.key -pubout -out bot.pub
-   node kalshi.mjs POST /api_keys "$(node -p 'JSON.stringify({name: "ktrader bot", public_key: require("fs").readFileSync("bot.pub", "utf8"), scopes: ["read", "write::trade"], subaccount: 1})')"
-   ```
+A key that is locked to the subaccount keeps the bot out of your other accounts at Kalshi as
+well. It is not needed for the choice. To make one, do this before step 8. It may only read and
+trade, and cannot move money. The private key stays in `bot.key`, and Kalshi gets the public one.
 
-9. **Give the bot all three settings at once**, then restart it: `KALSHI_TRADE_API_KEY_ID`
-   with the id from step 8, `KALSHI_TRADE_PRIVATE_KEY` with the content of `bot.key`, and
-   `KALSHI_TRADE_SUBACCOUNT` with the number. On a server they are three parameters in
-   Parameter Store (`docs/bot-on-aws.md`).
-10. **Look at the Bot page.** It has to show the money of the subaccount and no problem.
-    Then press Start.
-11. **Delete the key from step 3** on your profile at Kalshi, and delete the folder.
+```bash
+openssl genpkey -algorithm ed25519 -out bot.key
+openssl pkey -in bot.key -pubout -out bot.pub
+node kalshi.mjs POST /api_keys "$(node -p 'JSON.stringify({name: "ktrader bot", public_key: require("fs").readFileSync("bot.pub", "utf8"), scopes: ["read", "write::trade"], subaccount: 1})')"
+```
 
-To give the bot more money later, repeat steps 5 and 7 with a new full-access key. The bot
-cannot do it with its own.
+Give the bot `KALSHI_TRADE_API_KEY_ID` with the id from the answer and
+`KALSHI_TRADE_PRIVATE_KEY` with the content of `bot.key`, and restart it. On a server they are
+parameters in Parameter Store (`docs/bot-on-aws.md`).
+
+To give the bot more money later, repeat steps 5 and 7 with a new full-access key.
 
 Subaccounts do not separate everything:
 
@@ -1480,6 +1511,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `cash-moves*.test.ts`             | Cash on another of Kalshi's exchanges: moved once, after a restart, a lost answer or a refusal, and only in a run |
 | `another-exchange.test.ts`        | Kalshi lists the next contracts on another of its exchanges: the way there and back, and what stays behind        |
 | `subaccount.test.ts`              | The bot in its own subaccount while a person trades in the main account, and a setting that does not fit the key  |
+| `kalshi-account.test.ts`          | Another account at Kalshi: stopped and started again, while it runs, while something is open, and nobody picks    |
 | `whole-contracts.test.ts`         | A market that refuses a part of a contract: the same turn, the turns after it, a bid that goes first              |
 | `ladder-*.test.ts`                | An hour of price levels as one market: on paper, with real money, and the whole process with the real engine      |
 | `bid-first.test.ts`               | What the bid of a turn left after a restart, without the index, and without news about the orders                 |

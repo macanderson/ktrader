@@ -7,6 +7,7 @@
  */
 import type { BotMoney } from "@ktrader/core"
 import { DAY_PAUSE, planFor } from "@ktrader/core"
+import { setKalshiAccount } from "@ktrader/db"
 import { windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -268,7 +269,7 @@ describe("cash stays where it is", () => {
     floor.openSubaccount(3, dollars(50), dollars(25))
     desk.trader("a", {
       switches: { allowDemo: false, tradeSubaccount: 3 },
-      open: desk.openFor("a", { tradeSubaccount: 3 }),
+      open: desk.openFor("a", { allowDemo: false, tradeSubaccount: 3 }),
     })
     /** The same before the start: no page promises a move that never comes. */
     const says = () =>
@@ -514,6 +515,56 @@ describe("a move of cash whose answer never comes", () => {
     expect(floor.transfers).toHaveLength(1)
     expect(trader.state?.cashMoves?.open).toBeNull()
   })
+
+  it.each([
+    ["Kalshi took it in", "answer lost"],
+    ["it never arrived", "request lost"],
+  ] as const)(
+    "waits while the bot trades in another account at Kalshi, and happens once when it is back: %s",
+    async (_, kind) => {
+      const desk = await setUp("real")
+      const { store, owner, clock, exchange } = desk
+      const { floor } = exchange
+      floor.open(0, dollars(60))
+      floor.openSubaccount(3, dollars(100), dollars(25))
+      exchange.trouble(MOVE, { kind })
+      const trader = desk.trader("a")
+      await desk.arm(FAVORITE, {
+        limits: NO_LIMITS,
+        armedUntil: null,
+        money: HALF,
+      })
+      await desk.until(() => {
+        expect(trader.state?.cashMoves?.open).toBeTruthy()
+      })
+      const open = trader.state?.cashMoves?.open
+      await setKalshiAccount(store, owner, clock.now(), 3)
+      await has(desk, trader, dollars(100))
+      await running(desk)
+      const before = moves(desk).length
+      await seconds(desk, 45)
+      // Nothing of the main account is touched, counted or forgotten here.
+      expect(moves(desk)).toHaveLength(before)
+      expect(trader.state?.cashMoves?.open).toEqual(open)
+      expect(await desk.status()).toMatchObject({
+        worth: dollars(100),
+        cashElsewhere: dollars(25),
+        movesCash: false,
+      })
+
+      await setKalshiAccount(store, owner, clock.now(), 0)
+      await desk.until(() => {
+        expect(trader.state?.subaccount).toBe(0)
+      })
+      await running(desk)
+      await reads(desk, 4)
+      await has(desk, trader, dollars(60))
+      expect(floor.transfers.map(({ clientId }) => clientId)).toEqual([
+        open?.id,
+      ])
+      expect(trader.state?.cashMoves?.open).toBeNull()
+    }
+  )
 
   it("happens once when the process ended in between and another one goes on", async () => {
     const desk = await setUp("real")
