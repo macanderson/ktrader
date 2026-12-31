@@ -616,7 +616,7 @@ const capital = (words: string): string =>
 /** Kalshi's page on which a person moves cash between the parts of the account. */
 export const MOVE_CASH_URL = "https://kalshi.com/account/exchange-indexes"
 
-/** Why the bot trades with less than the account holds: Kalshi keeps the rest where the bot cannot use it. With what comes of that. Null when it is less than a cent. */
+/** How much of the predictions balance the bot can't trade with yet, and what comes of that. The balance itself is always shown whole (`predictionsBalance`). Null when it is less than a cent. */
 export function elsewhereWords({
   cashElsewhere = 0,
   movesCash = false,
@@ -624,12 +624,15 @@ export function elsewhereWords({
 }: Pick<BotStatusDetails, "cashElsewhere" | "movesCash" | "cashStuck">):
   string | null {
   if (cashElsewhere < DOLLAR / 100) return null
-  const words = `Another ${dollars(cashElsewhere)} is in your Kalshi predictions account, in a part that does not pay for these contracts.`
-  return movesCash && cashStuck === undefined
-    ? `${words} The bot is moving it.`
-    : [words, "The bot can't use it there.", cashStuck]
-        .filter(Boolean)
-        .join(" ")
+  const part = `${dollars(cashElsewhere)} of your balance`
+  if (movesCash && cashStuck === undefined)
+    return `The bot is getting ${part} ready for its contracts.`
+  return [
+    `The bot can't use ${part} yet: Kalshi keeps it ready for other contracts.`,
+    cashStuck,
+  ]
+    .filter(Boolean)
+    .join(" ")
 }
 
 /** What could not be read of the bot's two documents, and what that means. */

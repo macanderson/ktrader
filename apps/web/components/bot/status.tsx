@@ -1,6 +1,10 @@
 "use client"
 
-import { accountValue } from "@ktrader/core/money"
+import {
+  predictionsBalance,
+  predictionsCash,
+  sharedCapital,
+} from "@ktrader/core/predictions-balance"
 import { Badge } from "@ktrader/ui/components/badge"
 import { CroppedMark } from "@ktrader/ui/kit/brand"
 import { directionOf } from "@ktrader/ui/kit/direction"
@@ -12,6 +16,7 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { BotActions, type SendCommand } from "@/app/bot/actions"
 import type { BotReading } from "@/app/bot/api"
 import { CashElsewhere } from "@/app/bot/cash-elsewhere"
+import { worthOf } from "@/app/bot/money"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import {
   headline,
@@ -71,9 +76,11 @@ export function Status({
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
   const { limits } = status
-  const { capital } = status
   // The bot's books hold its part of the account alone (`bots/capital.ts` in the core).
-  const sharesOut = capital && capital.of < capital.whole ? capital : null
+  const isPart = sharedCapital(status) !== null
+  const balance = predictionsBalance(status)
+  const cash = predictionsCash(status)
+  const value = isPart ? worthOf(reported) : balance
   return (
     <section
       aria-label="Bot status"
@@ -138,12 +145,14 @@ export function Status({
         />
         <StatTile
           size="compact"
-          label={sharesOut ? "Its share" : "Account"}
-          value={dollars(accountValue(status.cash, status.positions))}
+          label={isPart ? "Its share" : "Account"}
+          value={value === null ? "–" : dollars(value)}
           note={aside(
-            sharesOut
-              ? `Of ${dollars(sharesOut.all)} at Kalshi`
-              : `${dollars(status.cash)} in cash`
+            balance === null || cash === null
+              ? "Not known yet"
+              : isPart
+                ? `Of ${dollars(balance)} at Kalshi`
+                : `${dollars(cash)} in cash`
           )}
         />
       </StatRow>

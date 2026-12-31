@@ -20,6 +20,7 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { ruleInWords } from "@ktrader/core/rules/describe"
+import { predictionsBalance } from "@ktrader/core/predictions-balance"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, MarketKind } from "@ktrader/core"
 import { canMoveCash } from "@ktrader/core/bot"
@@ -488,6 +489,9 @@ export function plainReading(
       isSilent:
         reading.silentAfter !== null && reading.now > reading.silentAfter,
       run: status.runId,
+      /** All predictions cash and what is open at cost. This is the balance to tell the owner. */
+      balanceDollars: inDollars(predictionsBalance(status)),
+      /** What of it an order can spend right now. */
       cashDollars: inDollars(status.cash),
       cashOutOfReach: elsewhereWords(status),
       kalshiAccounts: status.accounts
@@ -497,6 +501,7 @@ export function plainReading(
             usable:
               status.accounts.usable?.map((one) => ({
                 subaccount: one.subaccount,
+                balanceDollars: inDollars(one.cash + one.cashElsewhere),
                 cashDollars: inDollars(one.cash),
                 cashElsewhereDollars: inDollars(one.cashElsewhere),
               })) ?? null,

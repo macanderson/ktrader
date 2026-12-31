@@ -20,7 +20,7 @@ describe("the cash in other parts of the Kalshi account", () => {
       { ...THERE, movesCash: true, cashStuck },
     ]) {
       const page = shown(status)
-      expect(page).toContain("Another $25.00")
+      expect(page).toContain("$25.00 of your balance")
       expect(page).toContain(`href="${MOVE_CASH_URL}"`)
     }
     expect(shown({ ...THERE, movesCash: true, cashStuck })).toContain(cashStuck)
@@ -28,7 +28,7 @@ describe("the cash in other parts of the Kalshi account", () => {
 
   it("asks nothing of a person while the bot is moving it", () => {
     const page = shown({ ...THERE, movesCash: true })
-    expect(page).toContain("The bot is moving it.")
+    expect(page).toContain("The bot is getting $25.00 of your balance ready")
     expect(page).not.toContain("href")
   })
 
