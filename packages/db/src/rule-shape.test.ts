@@ -25,7 +25,6 @@ import { stopBot, readBotControl, setBotPlan } from "./bot"
 import { readBotState, replaceBotState } from "./bot-state"
 import { ensureSchema } from "./client"
 import {
-  findLockedTrial,
   getRun,
   listRules,
   listRuns,
@@ -194,9 +193,6 @@ describe("the rules in the database", () => {
     ])
     // The trials are compared with the saved rules, so they need the same shape.
     expect((await listTrials(db, owner)).rows[0]?.rule).toEqual(upgraded)
-    expect(
-      (await findLockedTrial(db, owner, look.datasetId, ruleHash))?.rule
-    ).toEqual(upgraded)
     const [kept] = await db
       .select({ rule: savedRules.rule, ruleHash: savedRules.ruleHash })
       .from(savedRules)

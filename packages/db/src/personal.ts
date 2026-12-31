@@ -277,27 +277,6 @@ export async function countTried(
   return row?.rules ?? 0
 }
 
-/** The look at the locked weeks this rule has already had. Null when it still has it. */
-export async function findLockedTrial(
-  db: Db,
-  { userId }: Viewer,
-  datasetId: string,
-  ruleHash: string
-): Promise<TrialRecord | null> {
-  const [row] = await db
-    .select(omit(getTableColumns(trials), "accountId"))
-    .from(trials)
-    .where(
-      and(
-        eq(trials.userId, userId),
-        eq(trials.datasetId, datasetId),
-        eq(trials.ruleHash, ruleHash),
-        eq(trials.locked, true)
-      )
-    )
-  return row ? inShapeOfToday(row) : null
-}
-
 export async function listTrials(
   db: Db,
   { userId }: Viewer,
@@ -837,27 +816,6 @@ export async function saveAlerts(
       .onConflictDoNothing()
 }
 
-export async function listAlerts(
-  db: Db,
-  { userId }: Viewer,
-  { cursor, limit }: PageRequest = {}
-): Promise<Page<Alert>> {
-  const size = pageSize(limit)
-  const rows = await db
-    .select({ alert: alerts.alert })
-    .from(alerts)
-    .where(
-      and(eq(alerts.userId, userId), olderThan(alerts.ts, alerts.id, cursor))
-    )
-    .orderBy(...newestFirst(alerts.ts, alerts.id))
-    .limit(size + 1)
-  return toPage(
-    rows.map(({ alert }) => alert),
-    size,
-    (alert) => alert
-  )
-}
-
 // Connected keys
 
 export interface ApiCredential {
@@ -890,15 +848,4 @@ export async function saveCredential(
       target: [apiCredentials.userId, apiCredentials.vaultEntry],
       set: omit(incoming(apiCredentials), "createdTs"),
     })
-}
-
-export async function listCredentials(
-  db: Db,
-  { userId }: Viewer
-): Promise<ApiCredential[]> {
-  return db
-    .select(omit(getTableColumns(apiCredentials), "userId", "accountId"))
-    .from(apiCredentials)
-    .where(eq(apiCredentials.userId, userId))
-    .orderBy(asc(apiCredentials.vaultEntry))
 }

@@ -117,7 +117,6 @@ export {
 } from "./journal"
 export {
   type JournalEntry,
-  listNews,
   listPredictions,
   listSettledPicks,
   listTierDays,
@@ -143,10 +142,7 @@ export {
   commitRule,
   countTried,
   deleteRule,
-  findLockedTrial,
   getRun,
-  listAlerts,
-  listCredentials,
   listEquity,
   listFills,
   listLegTallies,

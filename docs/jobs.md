@@ -773,13 +773,13 @@ quarter of an hour, the data does not change faster.
 
 Readers that existed before and that the jobs keep fresh:
 
-| Reader                                                                                       | For                 | Returns                                  |
-| -------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------------- |
-| `readLearned(store)` in `@ktrader/live/trust`                                                | Now, Lab            | What the engine needs, by series         |
-| `readTrust(store, series)`                                                                   | Lab                 | `TrustState` with the last 100 nights    |
-| `readStrategies(store, viewer, series)`                                                      | Strategies          | `StrategiesRecord`: each version's days  |
-| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                                       | Backtest            | A dataset, a shard, whether it is locked |
-| `listPredictions`, `listTierDays`, `listWhaleOrders`, `listNews`, `sumTiers` (`@ktrader/db`) | Journal, Flow, News | Pages of rows from Neon                  |
+| Reader                                                                           | For           | Returns                                  |
+| -------------------------------------------------------------------------------- | ------------- | ---------------------------------------- |
+| `readLearned(store)` in `@ktrader/live/trust`                                    | Now, Lab      | What the engine needs, by series         |
+| `readTrust(store, series)`                                                       | Lab           | `TrustState` with the last 100 nights    |
+| `readStrategies(store, viewer, series)`                                          | Strategies    | `StrategiesRecord`: each version's days  |
+| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                           | Backtest      | A dataset, a shard, whether it is locked |
+| `listPredictions`, `listTierDays`, `listWhaleOrders`, `sumTiers` (`@ktrader/db`) | Journal, Flow | Pages of rows from Neon                  |
 
 Notes for whoever wires a page:
 
@@ -811,8 +811,8 @@ Notes for whoever wires a page:
   are left out (`packages/db/src/left-out.ts`). `sealedSeries(now)` in
   `jobs/seal.ts` is what to pass: the rows are then never read. The readers above
   do it by themselves, going by the `now` they are given.
-- **Backtest.** The trials of a rule are personal: `listTrials`, `countTried` and
-  `findLockedTrial` in `@ktrader/db`.
+- **Backtest.** The trials of a rule are personal: `listTrials` and `countTried` in
+  `@ktrader/db`.
 - **Bot.** `readBotStatus`, `readBotControl` and `listEquity` in `@ktrader/db`. No
   job writes them.
 

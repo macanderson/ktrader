@@ -18,7 +18,6 @@ import {
   SCORED_SECONDS_LEFT,
 } from "./journal"
 import {
-  listNews,
   listPredictions,
   listSettledPicks,
   listTierDays,
@@ -29,7 +28,6 @@ import {
 import type { Page } from "./paging"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
-  newsItem,
   NOW,
   outcome,
   prediction,
@@ -421,7 +419,7 @@ describe("listTierDays", () => {
   })
 })
 
-describe("listWhaleOrders and listNews", () => {
+describe("listWhaleOrders", () => {
   const orders = Array.from({ length: 7 }, (_, i) =>
     whaleOrder({
       id: `print-${i}`,
@@ -432,23 +430,13 @@ describe("listWhaleOrders and listNews", () => {
       msToClose: 2 - i,
     })
   )
-  const news = Array.from({ length: 5 }, (_, i) =>
-    newsItem({
-      id: `news-${i}`,
-      ts: NOW + Math.floor(i / 2) * MINUTE,
-      topics: i === 0 ? [] : ["network", "politics"],
-    })
-  )
-  beforeAll(() => save({ whaleOrders: orders, news }))
+  beforeAll(() => save({ whaleOrders: orders }))
 
   it("page through everything, newest first, exactly as recorded", async () => {
     const found = await all((cursor) =>
       listWhaleOrders(db, { limit: 2, cursor })
     )
     expect(found.flat()).toEqual(orders.toReversed())
-    expect(
-      (await all((cursor) => listNews(db, { limit: 2, cursor }))).flat()
-    ).toEqual(news.toReversed())
   })
 
   it("can be limited to one contract", async () => {

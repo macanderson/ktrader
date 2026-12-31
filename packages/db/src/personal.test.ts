@@ -128,8 +128,6 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   readSettings: (who) => personal.readSettings(db, who),
   listRules: (who) => personal.listRules(db, who),
   countTried: (who) => personal.countTried(db, who, "windows"),
-  findLockedTrial: (who, n) =>
-    personal.findLockedTrial(db, who, "windows", hashOf(n)),
   listTrials: (who) => personal.listTrials(db, who),
   listRuns: (who) => personal.listRuns(db, who),
   listNewestRuns: (who) => personal.listNewestRuns(db, who),
@@ -145,8 +143,6 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
     ),
   listEquity: (who) => personal.listEquity(db, who, "run-1"),
   listDeletedRuns: (who) => personal.listDeletedRuns(db, who),
-  listAlerts: (who) => personal.listAlerts(db, who),
-  listCredentials: (who) => personal.listCredentials(db, who),
 }
 
 describe("every function", () => {
@@ -238,8 +234,6 @@ describe("every function", () => {
       expect(one, name).not.toMatch(/person 2|"second"/)
       expect(two, name).not.toMatch(/person 1|"first"/)
     }
-    // Knowing the hash of somebody else's rule does not help.
-    expect(await reads.findLockedTrial?.(first, 2)).toBe(null)
     expect(await personal.countTried(db, first, "windows")).toBe(1)
     expect(await personal.countTried(db, second, "windows")).toBe(2)
   })
@@ -404,9 +398,6 @@ describe("trials", () => {
   it("allow one look at the locked weeks per rule and dataset", async () => {
     const locked = { locked: true }
     expect((await record("a", 1)).recorded).toBe(true)
-    expect(
-      await personal.findLockedTrial(db, first, "windows", hashOf(1))
-    ).toBe(null)
     expect((await record("b", 1, locked)).recorded).toBe(true)
     expect((await record("c", 1, locked)).recorded).toBe(false)
     // Sending the first one again is not a second look.
@@ -416,9 +407,10 @@ describe("trials", () => {
       (await record("e", 1, { ...locked, datasetId: "hourly" })).recorded
     ).toBe(true)
     expect((await record("f", 1)).recorded).toBe(true)
-    expect(
-      (await personal.findLockedTrial(db, first, "windows", hashOf(1)))?.id
-    ).toBe("b")
+    const { rows } = await personal.listTrials(db, first)
+    expect(rows.flatMap(({ id, locked }) => (locked ? id : [])).sort()).toEqual(
+      ["b", "d", "e"]
+    )
   })
 
   it("are not mixed up with somebody else's trial of the same name", async () => {
@@ -958,18 +950,18 @@ describe("the bot's history", () => {
 })
 
 describe("alerts", () => {
-  it("are kept once and listed page by page", async () => {
+  it("are kept once", async () => {
     const list = Array.from({ length: 5 }, (_, i) =>
       alert(`a${i}`, NOW + Math.floor(i / 2), "Test")
     )
     await personal.saveAlerts(db, first, list.slice(0, 3))
     await personal.saveAlerts(db, first, [...list, ...list])
     await personal.saveAlerts(db, first, [])
-    expect(
-      await all((cursor) =>
-        personal.listAlerts(db, first, { limit: 2, cursor })
-      )
-    ).toEqual(list.toReversed())
+    const kept = await db
+      .select({ alert: schema.alerts.alert })
+      .from(schema.alerts)
+      .orderBy(schema.alerts.id)
+    expect(kept.map((row) => row.alert)).toEqual(list)
   })
 })
 
@@ -982,6 +974,17 @@ describe("connected keys", () => {
     checkedTs: null,
   }
 
+  const noted = () =>
+    db
+      .select({
+        vaultEntry: schema.apiCredentials.vaultEntry,
+        exchange: schema.apiCredentials.exchange,
+        permission: schema.apiCredentials.permission,
+        createdTs: schema.apiCredentials.createdTs,
+        checkedTs: schema.apiCredentials.checkedTs,
+      })
+      .from(schema.apiCredentials)
+
   it("are noted with what they may do and when that was last checked", async () => {
     await personal.saveCredential(db, first, credential)
     const checked = {
@@ -990,7 +993,7 @@ describe("connected keys", () => {
       checkedTs: NOW + 9,
     } as const
     await personal.saveCredential(db, first, { ...checked, createdTs: NOW + 9 })
-    expect(await personal.listCredentials(db, first)).toEqual([checked])
+    expect(await noted()).toEqual([checked])
   })
 
   it("never include the key", async () => {
@@ -1006,6 +1009,6 @@ describe("connected keys", () => {
       await expect(
         personal.saveCredential(db, first, { ...credential, vaultEntry })
       ).rejects.toThrow("not the name of a vault entry")
-    expect(await personal.listCredentials(db, first)).toEqual([])
+    expect(await noted()).toEqual([])
   })
 })
