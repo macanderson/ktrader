@@ -1,7 +1,11 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
-  "globalDependencies": ["tsconfig.json", "turbo.json"],
+  "globalDependencies": [
+    "tsconfig.json",
+    "turbo.json",
+    "scripts/tests-stay-here.mjs"
+  ],
   "globalEnv": ["NODE_ENV"],
   "globalPassThroughEnv": [
     "AGENT_*",
