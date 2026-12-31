@@ -1,13 +1,13 @@
 /**
  * Holds `SCORING` (`../scores.ts`) to its word: while it stays the same, the same days
  * give the same results, to the last cent. The job tests the whole catalog and sets of it
- * on five weeks of made-up days, and `testing/scores-<SCORING>.txt` says what it wrote: first
- * without a look at an order book, and then with looks at thin ones, which cut many orders.
+ * on five weeks of made-up days, and `testing/scores-<SCORING>.txt` says what it wrote.
+ * `scores-<SCORING>-books.txt` is the same with looks at thin order books, which cut many orders.
  *
  * When this fails, the replay, the account, the odds or the scores give other results than
  * before. If that was not meant, undo it. If it was, raise `SCORING`, so that the job tests
  * every strategy again, and `SET_SCORING` for the sets: when only their
- * lines differ, that one alone. Then write the new file, in `packages/live`:
+ * lines differ, that one alone. Then write the new files, in `packages/live`:
  *
  *     npx vitest run src/jobs/score-golden.test.ts -u
  *
@@ -168,7 +168,7 @@ const writeBooks = (store: DocumentStore): Promise<void> =>
   )
 
 /** What the job writes, a line for each strategy on each dataset, and for each set. */
-async function linesOf(store: DocumentStore): Promise<string[]> {
+async function wordsIn(store: DocumentStore): Promise<string> {
   await publishDays(store)
   const run = (
     what: Pick<ScoreStrategiesRequest, "catalog" | "datasets" | "sets">
@@ -198,16 +198,19 @@ async function linesOf(store: DocumentStore): Promise<string[]> {
     const line = sets[keyOfSet(set)]
     if (line) lines.push(`${set.name}: ${wordsOf(line)}`)
   }
-  return lines
+  return `${lines.join("\n")}\n`
 }
 
 it("gives the same days the same results as before while SCORING is the same", async () => {
-  const deep = await linesOf(blobLike())
+  await expect(await wordsIn(blobLike())).toMatchFileSnapshot(
+    `./testing/scores-${SCORING}.txt`
+  )
+})
+
+it("does the same where order books offer too little", async () => {
   const store = blobLike()
   await writeBooks(store)
-  const thin = await linesOf(store)
-  expect(thin).toHaveLength(deep.length)
-  await expect(
-    [...deep, "", "With looks at thin order books:", ...thin, ""].join("\n")
-  ).toMatchFileSnapshot(`./testing/scores-${SCORING}.txt`)
+  await expect(await wordsIn(store)).toMatchFileSnapshot(
+    `./testing/scores-${SCORING}-books.txt`
+  )
 })
