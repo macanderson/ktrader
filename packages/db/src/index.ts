@@ -170,7 +170,7 @@ export {
 } from "./payouts"
 export {
   type DeletedRun,
-  deletePaperRun,
+  deleteWholeRun,
   listDeletedRuns,
   withoutDeleted,
   withoutRuns,

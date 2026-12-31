@@ -478,7 +478,7 @@ describe("the tables", () => {
     const parts = ["bot_equity", "bot_fills", "bot_orders", "bot_runs"]
     for (const table of parts)
       expect(await code(`delete from ktrader.${table}`), table).toBe("23001")
-    // Only a delete of the whole run on paper, which is written down.
+    // Only a delete of the whole run, which is written down.
     await test.postgres.exec(
       `insert into ktrader.deleted_runs values ('a', 'owner', 'run', ${TS}, null, ${TS})`
     )
