@@ -34,6 +34,7 @@ const keptWith = (changes: Partial<KeptUnderlying>): KeptUnderlying => ({
   to: "2026-12-29",
   open: {},
   again: {},
+  failed: {},
   empty: [],
   seconds: wayBack("2026-12-14"),
   minutes: wayBack("2026-12-14"),

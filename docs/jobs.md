@@ -637,6 +637,9 @@ keeps them. This job saves them, so that a later study of such contracts has the
 - **A chart that is missing** is asked for once more a day later. After that its event stands
   under `without` in its day and is never asked for again. One that the code cannot read is
   asked for every day, until the code can: the report names it in `problem`.
+- **An event that Kalshi has an error for** is asked for again after 20 minutes, and then once a
+  day until it has a chart. Its day stays open meanwhile, and the job goes on with the other
+  events. After two errors in a row it goes on with another day, and three in a row end the run.
 - **Charts that nobody can read later.** The seconds of the Nasdaq 100 (`isLiveOnly`) are
   drawn for the hour before the request, up to the close. The job asks for them every half
   hour while the market is open, and once more after the close (`liveSeconds`), which brings
@@ -648,8 +651,8 @@ keeps them. This job saves them, so that a later study of such contracts has the
   a bot gets what it learns that much later: nothing else of this job reaches a bot. All older
   charts are the way back, tens of thousands of requests in the first weeks. It waits in
   nobody's way: it reads for a minute at a time, only while nobody else has the lease or waits
-  for it, and leaves it free for a minute before each turn. Three answers in a row that fail
-  end the run. When Kalshi asks for fewer requests, nothing is read for ten minutes.
+  for it, and leaves it free for a minute before each turn. When Kalshi asks for fewer
+  requests, nothing is read for ten minutes.
 - **Who reads them.** `readUnderlyingValues` gives the values that were known between two
   moments and nothing later. They are for the owner's studies: no page, no customer and no bot
   gets them (`.github/checks/bot-imports.test.mjs`), and no model is trained on them ("Source

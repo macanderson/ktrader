@@ -94,6 +94,7 @@ const keptWith = (
           to: "2026-12-28",
           open: {},
           again: {},
+          failed: {},
           empty: [],
           seconds: back,
           minutes: back,

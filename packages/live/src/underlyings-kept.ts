@@ -42,6 +42,8 @@ export interface KeptUnderlying extends Record<Draws, WayBack> {
   open: Record<string, number>
   /** The events that had no chart when they were asked for, each with the moment from which they are asked for again. */
   again: Record<string, number>
+  /** The events for which Kalshi answered with an error, each with the moment from which they are asked for again. Whether they have a chart is not known, so their days stay open. */
+  failed: Record<string, number>
   /** The finished days without a value although their market was open. */
   empty: string[]
   /** When the oldest and the newest saved value became known. Null while there is none. */
@@ -69,6 +71,7 @@ const isKept = shape<UnderlyingsKept>({
       to: isId,
       open: recordOf(isMoment),
       again: recordOf(isMoment),
+      failed: recordOf(isMoment),
       empty: listOf(isId),
       seconds: isWayBack,
       minutes: isWayBack,

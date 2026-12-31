@@ -11,7 +11,8 @@
  *
  * A chart with values is asked for once. One that is missing is asked for a second time a
  * day later and then noted in its day, so that a market that was closed after all is left
- * alone.
+ * alone. One that Kalshi has an error for is asked for once a day for as long as that lasts,
+ * and holds up nothing else.
  *
  * Its parts: the limits; `runUnderlyingValues`; `beginDays` and `nextOf`, which say what
  * comes next; `Reading`, which goes through a day; `weighDay`, which says where the way
@@ -72,13 +73,17 @@ const BACK_TURN_MS = 60 * SECOND
 const BACK_PAUSE_MS = MINUTE
 /** How often the way back looks whether the lease is free. */
 const LOOK_AGAIN_MS = 10 * SECOND
-/** When to ask a second time for a chart that was missing, and for one that Kalshi could not answer for. */
+/** When to ask a second time for a chart that was missing. */
 const MISSING_AGAIN_MS = DAY
+/** When to ask again after Kalshi answered with an error: soon the first time, and then once a day, because it can be that one event. */
 const FAILED_AGAIN_MS = 20 * MINUTE
+const STILL_FAILED_AGAIN_MS = DAY
 /** After so many trading days in a row without a chart there are no older ones. A week has one chart, so there it takes two. */
 const LAST_MISSED_DAYS = 5
 const LAST_MISSED_WEEKS = 2
-/** After so many failures in a row, each of another underlying or day, it is Kalshi. */
+/** After so many failures in a row the rest of the day is left for later, so that the next one is asked about another day. */
+const MOST_DAY_FAILURES = 2
+/** After so many in a row it is Kalshi. */
 const MOST_FAILURES = 3
 /** How long to leave Kalshi alone after it asked for fewer requests, on top of the patience of `bulkRest`. */
 const PAUSE_MS = 10 * MINUTE
@@ -234,6 +239,7 @@ function beginDays(
     to: dayNameOf(today),
     open: { [dayNameOf(today)]: 0 },
     again: {},
+    failed: {},
     empty: [],
     seconds: wayBack(),
     minutes: wayBack(),
@@ -373,6 +379,7 @@ class Reading {
     const missing = { seconds: 0, minutes: 0 }
     const waiting = { seconds: 0, minutes: 0 }
     let nextTs = Infinity
+    let failures = 0
     for (const event of all) {
       const { ticker, draws, readyTs, goneTs } = event
       // Kalshi has none from then, or the way back comes there later.
@@ -381,20 +388,30 @@ class Reading {
       else if (saved.without.includes(ticker)) missing[draws]++
       else if (goneTs <= clock.now()) {
         delete own.again[ticker]
+        delete own.failed[ticker]
         missing[draws]++
       } else {
-        let dueTs = own.again[ticker] ?? readyTs
+        let dueTs = own.failed[ticker] ?? own.again[ticker] ?? readyTs
         if (dueTs > clock.now()) {
-          if (own.again[ticker] === undefined) waiting[draws]++
-          else missing[draws]++
+          const isMissing = own.again[ticker] !== undefined
+          if (isMissing && own.failed[ticker] === undefined) missing[draws]++
+          else waiting[draws]++
         } else {
           if (this.isOver()) return 0
           const outcome = await this.readChart(row, own, event)
-          if (outcome === "failed")
-            return this.signal.aborted ? 0 : clock.now() + FAILED_AGAIN_MS
-          if (outcome === "found") found[draws]++
-          else missing[draws]++
-          dueTs = own.again[ticker] ?? Infinity
+          if (outcome === "failed") {
+            if (this.signal.aborted) return 0
+            if (this.state.pausedUntil > clock.now())
+              return this.state.pausedUntil
+            if (++failures >= MOST_DAY_FAILURES)
+              return clock.now() + FAILED_AGAIN_MS
+            waiting[draws]++
+          } else {
+            failures = 0
+            if (outcome === "found") found[draws]++
+            else missing[draws]++
+          }
+          dueTs = own.failed[ticker] ?? own.again[ticker] ?? Infinity
         }
         nextTs = Math.min(nextTs, dueTs)
       }
@@ -432,16 +449,23 @@ class Reading {
         throw new WireError(`Kalshi drew ${chart.id} instead of ${row.id}`)
     } catch (error) {
       const status = error instanceof KalshiError ? error.status : null
-      if (status === 429) this.state.pausedUntil = clock.now() + PAUSE_MS
       if (status !== 404 && !this.signal.aborted)
         this.did.problem ??= `${ticker}: ${sentenceOf(error)}`
       isUnreadable = error instanceof WireError
       if (status !== 404 && !isUnreadable) {
         this.failures++
+        if (status === 429) this.state.pausedUntil = clock.now() + PAUSE_MS
+        else if (!this.signal.aborted) {
+          // What is soon gone cannot wait for a day.
+          const isSoon = own.failed[ticker] === undefined || goneTs !== Infinity
+          own.failed[ticker] =
+            askedTs + (isSoon ? FAILED_AGAIN_MS : STILL_FAILED_AGAIN_MS)
+        }
         return "failed"
       }
     }
     this.failures = 0
+    delete own.failed[ticker]
 
     const { closingMs = 0, tradingHours } = row
     const everyMs = chart?.everyMs ?? 0

@@ -560,6 +560,70 @@ describe("what Kalshi does not have or refuses", () => {
     expect((await day("INX", utc(12, 29)))?.seconds).toHaveLength(1)
   })
 
+  it("reads the rest of the day when Kalshi has an error for one event, and asks for that one until it has a chart", async () => {
+    const broken = "KXGOLD15M-26DEC291000"
+    const instead = (ticker: string) =>
+      ticker === broken ? new KalshiError("internal", 500, null) : undefined
+    const at = async (ms: number, charts: Partial<FakeChartsRequest>) => {
+      vi.setSystemTime(NOW + ms)
+      const { report, asked } = await run(charts, { rows: [GOLD] })
+      return { report, times: asked.filter((one) => one === broken).length }
+    }
+    const first = await at(0, { instead })
+    expect(first.report.failed).toBeUndefined()
+    expect(first.report.did.problem).toContain(broken)
+    expect((await day("GOLD", utc(12, 29)))?.events).toHaveLength(16)
+
+    // It is asked for soon, then once a day, and no other run fails because of it.
+    expect((await at(30 * MINUTE, { instead })).times).toBe(1)
+    for (let hours = 1; hours < 24; hours++) {
+      const { report, times } = await at(hours * HOUR, { instead })
+      expect(times).toBe(0)
+      expect(report.failed).toBeUndefined()
+    }
+    expect((await at(25 * HOUR, { instead })).times).toBe(1)
+
+    // Its hour is a hole, and the day stays open for as long.
+    vi.setSystemTime(NOW + 4 * DAY)
+    await run({ instead }, { rows: [GOLD] })
+    const saved = await day("GOLD", utc(12, 29))
+    // Around the hole, and after the break at 5 PM in New York.
+    expect(saved?.seconds.map(({ values }) => values.length / 3_600)).toEqual([
+      14, 7, 1,
+    ])
+    expect(saved?.without).toEqual([])
+    expect((await kept("GOLD"))?.open).toHaveProperty("2026-12-29")
+
+    expect((await at(6 * DAY, {})).times).toBe(1)
+    expect((await day("GOLD", utc(12, 29)))?.events).toContain(broken)
+    expect((await kept("GOLD"))?.failed).toEqual({})
+    expect((await kept("GOLD"))?.open).not.toHaveProperty("2026-12-29")
+  })
+
+  it("leaves a day after two failures in a row and goes on with it later, past the events that fail", async () => {
+    const broken = [
+      "KXGOLD15M-26DEC291100",
+      "KXGOLD15M-26DEC291000",
+      "KXGOLD15M-26DEC290900",
+    ]
+    const instead = (ticker: string) =>
+      broken.includes(ticker)
+        ? new KalshiError("internal", 500, null)
+        : undefined
+    const { report } = await run({ instead }, { rows: [GOLD] })
+    expect(report.failed).toBeUndefined()
+    // Noon alone came of this day, and the day before is whole.
+    expect((await day("GOLD", utc(12, 29)))?.events).toHaveLength(1)
+    expect((await day("GOLD", utc(12, 28)))?.seconds.length).toBeGreaterThan(0)
+    for (const minutes of [30, 60, 90]) {
+      vi.setSystemTime(NOW + minutes * MINUTE)
+      await run({ instead }, { rows: [GOLD] })
+    }
+    const events = (await day("GOLD", utc(12, 29)))?.events ?? []
+    expect(events).toContain("KXGOLD15M-26DEC290800")
+    expect(events.filter((ticker) => broken.includes(ticker))).toEqual([])
+  })
+
   it("leaves a damaged document alone and says which", async () => {
     const name = "underlyings/GOLD/2026-12-29.json.gz"
     await store.write(name, "no archive")
