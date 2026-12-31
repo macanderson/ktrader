@@ -1,13 +1,16 @@
 /** The readers of what is written down: the journal, the lab, the watch, strategies, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
+import { isProven } from "@ktrader/core/strategy/proven"
 import type { RecentEdge } from "@ktrader/core/strategy/recent"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
+  askedContracts,
   readAccounts,
   readActivity,
   readBot,
   readHistory,
+  readRecord,
 } from "../../app/api/bot/service"
 import { readAccount } from "../../app/api/settings/service"
 import type { BooksReading } from "../../app/bot/api"
@@ -19,7 +22,7 @@ import {
   KIND_WORDS,
 } from "../../app/bot/books-words"
 import { readSetupTests } from "../../app/bot/setup-tests"
-import type { BotSide } from "../../app/bot/side"
+import { type BotSide, sideOf } from "../../app/bot/side"
 import { commandWords, logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
@@ -30,6 +33,8 @@ import {
 } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
+import { standingWords } from "../../app/strategies/standing-words"
+import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 import { missingSettings } from "../../lib/setup"
 
 import { readAgent, showAgent } from "../agent/provider"
@@ -45,17 +50,18 @@ import {
   inDollars,
   inPercent,
   plainMoney,
+  plainChoice,
   plainOrder,
-  plainOrderStats,
   plainReading,
   plainRule,
   plainRun,
+  plainSums,
   plainStats,
   plainTrade,
-  plainTradeStats,
 } from "./plain"
 import { readChanges } from "./store"
 import { plainSpeed, plainTiming, signalTiming } from "./timings"
+import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
 const MOST_LINES = 40
@@ -74,11 +80,39 @@ const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
   recent: plainRecent(recent),
 })
 
+const plainTrack = (track: NamedTrack) => ({
+  bot: track.side,
+  strategy: track.title,
+  series: track.series,
+  assetClass: track.facts.class.name,
+  asset: track.facts.asset.name,
+  contracts: track.facts.kind.name,
+  firstDay: track.from,
+  newestDay: track.through,
+  ...plainStats(track.live),
+  test: track.test && {
+    trades: track.test.trades,
+    days: track.test.days,
+    centsAContractAfterFees: inCents(track.test.net),
+    plusOrMinusCents: inCents(track.test.margin),
+  },
+  against: {
+    result: track.comparison.kind,
+    centsAContractMoreThanTheTest:
+      "difference" in track.comparison
+        ? inCents(track.comparison.difference)
+        : null,
+    madeDollars: track.against && inDollars(track.against.made),
+    promisedDollars: track.against && inDollars(track.against.promised),
+  },
+})
+
 const plainStrategy = (row: StrategyRow) => ({
   ref: row.ref,
   name: row.name,
   note: row.note,
   rule: plainRule(row.rule),
+  isOffered: row.isOffered,
   assignedTo: row.assigned,
   tradedNowBy: row.trading,
   coins: row.coins.map(({ series, name, followed, traded }) => ({
@@ -95,9 +129,11 @@ const plainStrategy = (row: StrategyRow) => ({
     tradedWithRealMoney: traded.real && plainTraded(traded.real),
   })),
   stakesNow: row.stakes,
-  nightlyTests: row.nightly.map(({ series, market, line }) => ({
+  nightlyTests: row.nightly.map(({ series, market, line, standing }) => ({
     series,
     coin: market,
+    passesTheBar: isProven(standing),
+    why: standingWords(standing),
     ...(line === null
       ? { none: "No night has tested it yet" }
       : {
@@ -166,12 +202,16 @@ const plainProposal = ({ side, from, to, coins, command }: Proposal) => ({
     command.kind === "assign"
       ? {
           capability: "bot_assign_strategy",
-          input: { side, strategy: command.strategy, onPlan: command.onPlan },
+          input: {
+            bot: side,
+            strategy: command.strategy,
+            onPlan: command.onPlan,
+          },
         }
       : {
           capability: "bot_assign_strategies",
           input: {
-            side,
+            bot: side,
             onPlan: command.onPlan,
             strategies: command.legs.map(({ id, strategy, markets }) => ({
               id,
@@ -194,7 +234,9 @@ export const recordReaders: Pick<
   | "lab_read"
   | "watch_read"
   | "strategies_list"
+  | "strategies_record"
   | "strategy_read"
+  | "trading_overview"
   | "accounts_read"
   | "bot_status"
   | "bot_history"
@@ -281,12 +323,28 @@ export const recordReaders: Pick<
     })
   },
 
+  async strategies_record({ money }, { tools }) {
+    const { tracks, problem } = await readTracks(await tools.bot("paper"))
+    return yes({
+      strategies: (tracks ?? [])
+        .filter(({ side }) => money === undefined || side === money)
+        .map(plainTrack),
+      problem,
+    })
+  },
+
   async strategy_read({ strategy }, { tools }) {
     const rule = await ruleOf(strategy, await tools.bot("paper"))
     return rule === null
       ? no(404, "no_such_strategy", "There is no strategy with this name.")
       : yes({ ref: strategy, inWords: plainRule(rule), rule })
   },
+
+  trading_overview: async ({ contract }, { tools }) =>
+    readOverview(
+      { paper: await tools.bot("paper"), real: await tools.bot("real") },
+      contract
+    ),
 
   async accounts_read(_, { tools }) {
     const answer = await readAccounts(
@@ -307,16 +365,21 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_status({ side, timings }, { tools }) {
-    const bot = await tools.bot(side)
-    const [answer, setupTests] = await Promise.all([
+  async bot_status({ bot: id, timings, ...asked }, { tools }) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
+    const listed = await tools.listedBot(id)
+    if (!listed.ok) return listed
+    const bot = listed.value
+    const [answer, setupTests, record] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
+      readRecord(bot, choice.value),
     ])
     if (!answer.ok) return answer
     const { status } = answer.value
     return yes({
-      ...plainReading(answer.value, setupTests),
+      ...plainReading(answer.value, setupTests, record, choice.value),
       ...(timings && {
         timings: {
           speed: status?.speed ? plainSpeed(status.speed) : null,
@@ -326,13 +389,21 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_history({ side, run, before, beforeLine, check }, { tools }) {
-    const answer = await readHistory(await tools.bot(side), {
+  async bot_history(
+    { bot, run, before, beforeLine, check, ...asked },
+    { tools }
+  ) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readHistory(listed.value, {
       run,
       before,
       beforeLine,
       check,
       most: MOST_LINES,
+      choice: choice.value,
     })
     if (!answer.ok) return answer
     const {
@@ -362,16 +433,12 @@ export const recordReaders: Pick<
         record?.state === "ready"
           ? {
               mode: record.mode,
-              isCut: record.isCut,
+              ...plainChoice(choice.value, record),
               allRuns: {
-                trades: plainTradeStats(record.all.trades),
-                orders: plainOrderStats(record.all.orders),
+                ...plainSums(record.all),
                 newest: record.all.recent.slice(0, MOST_LINES).map(plainTrade),
               },
-              newestRun: record.run && {
-                trades: plainTradeStats(record.run.trades),
-                orders: plainOrderStats(record.run.orders),
-              },
+              newestRun: record.run && plainSums(record.run),
               runs: record.runs.map((one) => ({
                 id: one.id,
                 started: at(one.startedTs),
@@ -386,7 +453,9 @@ export const recordReaders: Pick<
             }
           : record,
       checkedAgainstKalshi:
-        books?.state === "ready" ? plainBooks(books, side) : books,
+        books?.state === "ready"
+          ? plainBooks(books, sideOf(listed.value.viewer))
+          : books,
       signals:
         log.state === "ready"
           ? log.entries.map((entry) => {
@@ -419,8 +488,10 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_activity({ side, most }, { tools }) {
-    const answer = await readActivity(await tools.bot(side))
+  async bot_activity({ bot, most }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readActivity(listed.value)
     if (!answer.ok) return answer
     const { state, lines } = answer.value
     return yes({

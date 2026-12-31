@@ -3,20 +3,27 @@
  * Kalshi's prices, coin by coin, how its nightly tests and its backtests came out, what the two bots made
  * with it, and which bot it is assigned to. A store that is missing or does not
  * answer leaves its part out and says so in `problems`.
+ *
+ * The page lists the strategies that are offered (`OFFERED_VERSIONS`), and one that is
+ * not only while a bot trades it or will at its next start.
  */
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
-import { growsFrom, rulesOf } from "@ktrader/core/plan-legs"
-import { summarizeDays } from "@ktrader/core/sim/stats"
 import {
-  bodyHash,
+  EVERY_SERIES,
+  growsFrom,
+  legsOf,
+  rulesOf,
+} from "@ktrader/core/plan-legs"
+import { type DayTally, summarizeDays } from "@ktrader/core/sim/stats"
+import {
   type CatalogVersion,
-  findVersion,
   STRATEGIES,
   versionName,
 } from "@ktrader/core/strategy/catalog"
 import { liveByPart, type LivePart } from "@ktrader/core/strategy/compare"
+import type { Standing } from "@ktrader/core/strategy/proven"
 import {
   type RecentEdge,
   recentEdges,
@@ -28,7 +35,7 @@ import {
   type RunsOfStrategy,
   tradesADay,
 } from "@ktrader/core/strategy/results"
-import { legRuns } from "@ktrader/core/strategy/run-legs"
+import { legRuns, type LegTally } from "@ktrader/core/strategy/run-legs"
 import {
   listLegTallies,
   listRules,
@@ -39,21 +46,29 @@ import {
 } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import { DATASETS } from "@ktrader/live/jobs/history"
-import { readScores, type StrategyScore } from "@ktrader/live/scores"
+import {
+  readScores,
+  readSetScores,
+  type StrategyScore,
+} from "@ktrader/live/scores"
+import { standingsFrom } from "@ktrader/live/standings"
 import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
-import { type BotTools, MOST_TRADES, readBot } from "../api/bot/service"
+import { type BotTools, readBot } from "../api/bot/service"
 import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
-import type { BotReading } from "../bot/api"
+import type { BotReading, SetupTests } from "../bot/api"
+import { readSetupTests } from "../bot/setup-tests"
 import { readRecord } from "../../lib/backtest/server/record"
 import { logError } from "../../server/log"
 import { marketName } from "./markets"
-import { NEWEST_TRIALS, type StrategyRef } from "./names"
+import { hashOf, NEWEST_TRIALS, type StrategyRef } from "./names"
 import { type Proposal, proposalsFor } from "./proposals"
+import { type NamedTrack, readTracks } from "./tracks"
 
 /** What one contract at a time would have made on Kalshi's prices, followed day by day. */
 export interface Followed {
@@ -92,6 +107,8 @@ export interface NightlyTest {
   market: string
   /** Null while no night has tested it. */
   line: NightlyLine | null
+  /** Whether it passes the bar there, against every other strategy that the nights tested. */
+  standing: Standing
 }
 
 export type NightlyLine = { ts: number } & (
@@ -128,6 +145,10 @@ export interface OnCoin {
 
 export interface StrategyRow {
   ref: StrategyRef
+  /** "Learned odds 2: every minute", or the name of a rule of your own. */
+  title: string
+  /** False for a version that nobody can pick any more. It is listed while a bot trades it. */
+  isOffered: boolean
   /** Null for a rule that was only ever traded and never given a name. */
   name: string | null
   note: string | null
@@ -141,6 +162,8 @@ export interface StrategyRow {
   assigned: BotSide[]
   /** The bots whose run under way trades it. */
   trading: BotSide[]
+  /** The same for each contract type: where each bot trades it, or will from its next start on. */
+  duty: { side: BotSide; series: string; isRunning: boolean }[]
   /** Where the stakes of its parts that grow are now and where they began, a line each. */
   stakes: string[]
 }
@@ -176,18 +199,23 @@ const DAY = 86_400_000
 /** The runs of a bot with one strategy, and what they made on each series. */
 interface Runs extends RunsOfStrategy {
   traded: Map<string, Traded>
+  /** Its trades on each series, day by day. */
+  days: Map<string, DayTally[]>
 }
 
 interface FromDatabase {
   saved: { id: string; name: string; rule: Rule }[]
   backtests: Map<string, Backtested>
   runs: Record<BotSide, Runs[]>
+  /** Every fill of each bot, also those of a run whose strategy nobody can name. */
+  fills: Record<BotSide, LegTally[]>
 }
 
 const NOTHING: FromDatabase = {
   saved: [],
   backtests: new Map(),
   runs: { paper: [], real: [] },
+  fills: { paper: [], real: [] },
 }
 
 async function readDatabase(
@@ -200,20 +228,24 @@ async function readDatabase(
     logError("reading what markets paid", error)
     return undefined
   })
-  const runsOf = async (side: BotSide): Promise<Runs[]> => {
+  const runsOf = async (
+    side: BotSide
+  ): Promise<{ runs: Runs[]; fills: LegTally[] }> => {
     const modes = MODES_OF[side]
     const [{ rows }, filled] = await Promise.all([
-      listRuns(db, viewer, { limit: NEWEST, modes }),
+      // The two bots from before the list, as on every page: `side` is the id of each.
+      listRuns(db, viewer, { limit: NEWEST, modes, botId: side }),
       Promise.all(
         modes.map((mode) =>
-          listLegTallies(db, viewer, mode, MOST_TRADES, noted)
+          listLegTallies(db, viewer, mode, { botId: side, noted })
         )
       ),
     ])
+    const fills = filled.flat()
     // Every trade stands under the strategy that made it, also in a run of several.
-    const { runs, tallies } = legRuns(rows, filled.flat())
+    const { runs, tallies } = legRuns(rows, fills)
     const parts = liveByPart(runs, tallies, seriesOf)
-    return runsByStrategy(runs, tallies).map((one) => {
+    const byStrategy = runsByStrategy(runs, tallies).map((one) => {
       const on = rows
         .filter(({ plan }) => hashesOf(plan).includes(one.hash))
         .reduce(
@@ -232,11 +264,14 @@ async function readDatabase(
           recent: recentEdges(days, now),
         },
       ]
+      const there = Array.from(parts.get(one.hash) ?? [])
       return {
         ...one,
-        traded: new Map(Array.from(parts.get(one.hash) ?? [], traded)),
+        traded: new Map(there.map(traded)),
+        days: new Map(there.map(([series, { days }]) => [series, days])),
       }
     })
+    return { runs: byStrategy, fills }
   }
   const [saved, trials, paper, real] = await Promise.all([
     listRules(db, viewer),
@@ -267,7 +302,12 @@ async function readDatabase(
           }
     )
   }
-  return { saved, backtests, runs: { paper, real } }
+  return {
+    saved,
+    backtests,
+    runs: { paper: paper.runs, real: real.runs },
+    fills: { paper: paper.fills, real: real.fills },
+  }
 }
 
 /** The same backtests with what only the record of runs in file storage knows. */
@@ -303,15 +343,6 @@ async function withRecord(
       ]
     })
   )
-}
-
-/** Null for a rule from long ago that this version cannot read. */
-function hashOf(rule: Rule): string | null {
-  try {
-    return bodyHash(rule)
-  } catch {
-    return null
-  }
 }
 
 /** Every strategy of a plan, the first one first. */
@@ -376,21 +407,34 @@ interface NightlyDataset {
   lines: Record<string, StrategyScore>
 }
 
-/** In the order of `DATASETS`: Bitcoin's two first. */
+interface Nightly {
+  /** In the order of `DATASETS`: Bitcoin's two first. */
+  datasets: readonly NightlyDataset[]
+  standing: (hash: string, series: string) => Standing
+}
+const NO_NIGHTLY: Nightly = {
+  datasets: [],
+  standing: () => ({ kind: "no_score" }),
+}
+
 async function readNightly(
   { store }: Pick<BotTools, "store">,
   viewer: Viewer
-): Promise<NightlyDataset[]> {
-  const found = await Promise.all(
-    DATASETS.map(async ({ id, series }) => {
-      const [manifest, record] = await Promise.all([
-        loadDataset(store, id),
-        readScores(store, viewer, id),
-      ])
-      return manifest ? { series, lines: record?.strategies ?? {} } : null
-    })
-  )
-  return found.filter((one) => one !== null)
+): Promise<Nightly> {
+  const [found, sets] = await Promise.all([
+    Promise.all(
+      DATASETS.map(async ({ id, series }) => {
+        const [manifest, record] = await Promise.all([
+          loadDataset(store, id),
+          readScores(store, viewer, id),
+        ])
+        return manifest ? { series, lines: record?.strategies ?? {} } : null
+      })
+    ),
+    readSetScores(store, viewer),
+  ])
+  const datasets = found.filter((one) => one !== null)
+  return { datasets, standing: standingsFrom(datasets, sets) }
 }
 
 const nightlyLine = (score: StrategyScore | undefined): NightlyLine | null => {
@@ -408,7 +452,8 @@ const nightlyLine = (score: StrategyScore | undefined): NightlyLine | null => {
 
 const nightlyOf = (
   { hash, rule }: CatalogVersion,
-  datasets: readonly NightlyDataset[]
+  datasets: readonly NightlyDataset[],
+  standing: Nightly["standing"]
 ): NightlyTest[] =>
   datasets
     .filter(({ series }) => seriesOfMarket(rule.market).includes(series))
@@ -416,6 +461,7 @@ const nightlyOf = (
       series,
       market: marketName(series, rule),
       line: nightlyLine(lines[hash]),
+      standing: standing(hash, series),
     }))
 
 /** Bitcoin's series first, then the others in the order they are followed in. A series that is not followed comes last. */
@@ -427,16 +473,65 @@ const inOrder = (series: readonly string[]): string[] => {
   return [...new Set(series)].sort((a, b) => place(a) - place(b))
 }
 
+/** The plan of the next start of a bot, or of the run it is on. Null while nobody can tell. */
+const assignedPlan = (reading: BotReading | null): BotPlan | null =>
+  reading === null ||
+  reading.lost?.includes("plan") ||
+  reading.controlProblem === "damaged" ||
+  reading.controlProblem === "unreachable"
+    ? null
+    : (reading.control.plan ?? defaultPlan())
+
 /** What the next start of a bot trades, or the run it is on: one strategy, or a set of them. Null while nobody can tell. */
 function assignedHashes(reading: BotReading | null): (string | null)[] | null {
-  if (
-    reading === null ||
-    reading.lost?.includes("plan") ||
-    reading.controlProblem === "damaged" ||
-    reading.controlProblem === "unreachable"
+  const plan = assignedPlan(reading)
+  return plan && hashesOf(plan)
+}
+
+/** One strategy on one series that a bot trades, or will from its next start on. */
+export interface OnDuty {
+  /** `bodyHash` of its rule. */
+  hash: string
+  series: string
+  /** Whether the run under way trades it. */
+  isRunning: boolean
+}
+
+/** Everything that a bot trades or will trade, in the order of its plan. A strategy that only the run under way has comes last. */
+function onDutyOf(reading: BotReading | null): OnDuty[] {
+  const plan = assignedPlan(reading)
+  const status = runningStatus(reading)
+  const planned = (plan ? legsOf(plan, DEFAULT_SERIES) : []).flatMap(
+    ({ rule, markets }) => {
+      const hash = hashOf(rule)
+      return hash === null
+        ? []
+        : // Nobody can say which contracts a rule for all of them buys.
+          markets.flatMap(({ series }) =>
+            series === EVERY_SERIES ? [] : [{ hash, series }]
+          )
+    }
   )
-    return null
-  return hashesOf(reading.control.plan ?? defaultPlan())
+  const legs = status?.legs?.flatMap(({ strategy, markets }) =>
+    markets.map(({ series }) => ({ hash: strategy, series }))
+  )
+  // A run of one rule names its strategy, and an older bot not even that. It trades what is assigned then.
+  const running =
+    legs ??
+    (status === null
+      ? []
+      : planned.filter(
+          ({ hash }) => !status.strategy || status.strategy === hash
+        ))
+  const isSame = (a: { hash: string; series: string }, b: typeof a): boolean =>
+    a.hash === b.hash && a.series === b.series
+  const all = [...planned, ...running]
+  return all
+    .filter((one, at) => all.findIndex((other) => isSame(one, other)) === at)
+    .map((one) => ({
+      ...one,
+      isRunning: running.some((other) => isSame(one, other)),
+    }))
 }
 
 /** A bot that nobody chose a strategy for has none to keep: its first start would take the default one. */
@@ -496,23 +591,41 @@ export interface StrategyResult {
   problems: string[]
 }
 
-interface Everything extends StrategiesRead {
+export interface Everything extends StrategiesRead {
   /** Every row by the `bodyHash` of its rule. A rule that is listed twice has its first row here. */
   byHash: Map<string, StrategyRow>
   /** What each bot trades, or will from its next start on. */
   assigned: Record<BotSide, (string | null)[] | null>
+  /** The same, contract type by contract type. */
+  onDuty: Record<BotSide, OnDuty[]>
+  /** Every fill of each bot. */
+  fills: Record<BotSide, LegTally[]>
+  /** What a bot traded with a strategy on a series, day by day. */
+  daysOf: (side: BotSide, hash: string, series: string) => readonly DayTally[]
+  /** What each bot says. Null when it may not be read. */
+  readings: Record<BotSide, BotReading | null>
+  /** The moment that all of this is about. */
+  now: number
 }
 
-const titleOf = ({ ref, name }: StrategyRow): string => {
-  const version = ref.startsWith("version:")
-    ? findVersion(ref.slice("version:".length))
-    : null
-  return version ? versionName(version) : (name ?? "A rule of your own")
+/** Everything on the Strategies page. */
+export interface StrategiesPage extends StrategiesRead {
+  /** The stored record of what the bots made beside what the tests had promised. Null when it could not be read. */
+  tracks: NamedTrack[] | null
+  /** What the nights made of our setups. Null when that could not be read. */
+  setupTests: SetupTests | null
+  /** What each bot says, for the setups that it can take. */
+  readings: Record<BotSide, BotReading | null>
 }
 
 export async function readStrategiesPage(
   bots: Record<BotSide, BotTools>
-): Promise<StrategiesRead> {
+): Promise<StrategiesPage> {
+  const [everything, { tracks, problem }, setupTests] = await Promise.all([
+    readEverything(bots),
+    readTracks(bots.paper),
+    readSetupTests(bots.paper),
+  ])
   const {
     strategies,
     own,
@@ -522,7 +635,8 @@ export async function readStrategiesPage(
     testedTs,
     proposals,
     problems,
-  } = await readEverything(bots)
+    readings,
+  } = everything
   return {
     strategies,
     own,
@@ -531,7 +645,8 @@ export async function readStrategiesPage(
     canAdd,
     testedTs,
     proposals,
-    problems,
+    problems: problem === null ? problems : [...problems, problem],
+    ...{ tracks, setupTests, readings },
   }
 }
 
@@ -552,7 +667,7 @@ export async function readStrategyResults(
     const row = hash === null ? undefined : byHash.get(hash)
     return row
       ? {
-          title: titleOf(row),
+          title: row.title,
           row,
           paperRunEnds,
           strategiesOn,
@@ -563,8 +678,8 @@ export async function readStrategyResults(
   })
 }
 
-/** `real` and `paper` are the tools of the two bots of one owner. */
-async function readEverything(
+/** What the pages take their parts from. `real` and `paper` are the tools of the two bots of one owner. */
+export async function readEverything(
   bots: Record<BotSide, BotTools>
 ): Promise<Everything> {
   const problems: string[] = []
@@ -590,10 +705,10 @@ async function readEverything(
         )
       ),
       readNightly(bots.paper, bots.paper.viewer).catch(
-        missing<NightlyDataset[]>(
+        missing<Nightly>(
           STORAGE_PROBLEM,
           "reading the nightly tests of the strategies",
-          []
+          NO_NIGHTLY
         )
       ),
       readBot(bots.paper),
@@ -611,6 +726,10 @@ async function readEverything(
     paper: tradedHashes(readings.paper),
     real: tradedHashes(readings.real),
   }
+  const onDuty = {
+    paper: onDutyOf(readings.paper),
+    real: onDutyOf(readings.real),
+  }
   if (assigned.paper === null || assigned.real === null)
     problems.push(COMMANDS_PROBLEM)
   const backtests = await withRecord(bots.paper, found.backtests).catch(
@@ -619,7 +738,8 @@ async function readEverything(
 
   const rowOf = (
     hash: string | null,
-    base: Pick<StrategyRow, "ref" | "name" | "note" | "rule">
+    base: Pick<StrategyRow, "ref" | "name" | "note" | "rule"> &
+      Partial<Pick<StrategyRow, "title" | "isOffered">>
   ): StrategyRow => {
     const tests =
       (hash !== null && followed.get(hash)) || new Map<string, Followed>()
@@ -631,6 +751,8 @@ async function readEverything(
         (side) => hash !== null && hashes[side]?.includes(hash)
       )
     return {
+      title: base.name ?? "A rule of your own",
+      isOffered: true,
       ...base,
       coins: inOrder([
         ...tests.keys(),
@@ -649,6 +771,11 @@ async function readEverything(
       backtested: (hash !== null && backtests.get(hash)) || null,
       assigned: sidesOf(assigned),
       trading: sidesOf(trading),
+      duty: (["real", "paper"] as const).flatMap((side) =>
+        onDuty[side]
+          .filter((one) => one.hash === hash)
+          .map(({ series, isRunning }) => ({ side, series, isRunning }))
+      ),
       stakes: stakeLines(hash, base.rule, readings),
     }
   }
@@ -661,18 +788,26 @@ async function readEverything(
     id,
     name,
     note,
-    rows: versions.map((version: CatalogVersion) =>
-      listed(version.hash, {
-        ...rowOf(version.hash, {
-          ref: `version:${version.id}`,
-          name: version.name,
-          note: version.note,
-          rule: version.rule,
-        }),
-        nightly: nightlyOf(version, nightly),
-      })
-    ),
-  }))
+    // Every version has its row in `byHash`: a run of long ago finds its strategy there.
+    rows: versions
+      .map((version) =>
+        listed(version.hash, {
+          ...rowOf(version.hash, {
+            ref: `version:${version.id}`,
+            title: versionName(version),
+            isOffered: version.retired !== true,
+            name: version.name,
+            note: version.note,
+            rule: version.rule,
+          }),
+          nightly: nightlyOf(version, nightly.datasets, nightly.standing),
+        })
+      )
+      .filter(
+        ({ isOffered, assigned, trading }) =>
+          isOffered || assigned.length > 0 || trading.length > 0
+      ),
+  })).filter(({ rows }) => rows.length > 0)
   const own = found.saved.map(({ id, name, rule }) => {
     const hash = hashOf(rule)
     return listed(
@@ -706,7 +841,7 @@ async function readEverything(
       paper: canAddTo(readings.paper),
       real: canAddTo(readings.real),
     },
-    testedTs: nightly
+    testedTs: nightly.datasets
       .flatMap(({ lines }) => Object.values(lines))
       .reduce<number | null>(
         (newest, { testedTs }) => Math.max(testedTs, newest ?? 0),
@@ -724,5 +859,11 @@ async function readEverything(
     problems: [...new Set(problems)],
     byHash,
     assigned,
+    onDuty,
+    fills: found.fills,
+    daysOf: (side, hash, series) =>
+      found.runs[side].find((one) => one.hash === hash)?.days.get(series) ?? [],
+    readings,
+    now,
   }
 }

@@ -12,7 +12,8 @@ const isRefusal = (answer: unknown): answer is Refusal =>
   "reason" in answer &&
   typeof answer.reason === "string"
 
-async function askServer<T>(
+/** Asks one address of the server. Never rejects. */
+export async function askServer<T>(
   send: typeof fetch,
   path: string,
   init: RequestInit

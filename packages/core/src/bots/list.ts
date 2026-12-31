@@ -11,8 +11,8 @@
  * the list trades the one series that it names. The old one trades what no other has.
  *
  * SHARES. The bots with real money share all of the capital: their shares always add up
- * to `WHOLE_SHARE`. Whoever changes one goes through `withShare`, `withShares`, `addBot`
- * or `putAway`, which keep the sum. What a bot may use right now is `partInForce` of the
+ * to `WHOLE_SHARE`. Whoever changes one goes through `withShares`, `addBot` or `putAway`,
+ * which keep the sum. What a bot may use right now is `partInForce` of the
  * capital, in `capital.ts`.
  */
 import type { BotSide } from "../bot"
@@ -96,9 +96,9 @@ const setShares = (
 function rescaled(
   bots: BotList,
   total: number,
-  except: string | null = null
+  except: readonly string[] = []
 ): BotList {
-  const others = withRealMoney(bots).filter(({ id }) => id !== except)
+  const others = withRealMoney(bots).filter(({ id }) => !except.includes(id))
   if (others.length === 0) return bots
   const shares = proportional(
     others.map(({ share }) => share ?? 0),
@@ -113,43 +113,38 @@ function rescaled(
 const isShare = (share: number): boolean =>
   Number.isInteger(share) && share >= 0 && share <= WHOLE_SHARE
 
-/** Gives one bot this share. The others keep their proportions in what is left. A bot that is alone has all of it. */
-export function withShare(bots: BotList, id: string, share: number): BotList {
-  if (!isShare(share)) throw new RangeError(`${share} is no share.`)
-  const sharing = withRealMoney(bots)
-  if (!sharing.some((bot) => bot.id === id))
-    throw new Error(`${id} is no bot with real money that is in use.`)
-  const own = sharing.length === 1 ? WHOLE_SHARE : share
-  return rescaled(setShares(bots, new Map([[id, own]])), WHOLE_SHARE - own, id)
-}
-
-/** Why these are no shares for the bots with real money, as one sentence for the owner. Null when they are. */
+/**
+ * Why these are no shares for the bots with real money, as one sentence for the owner. Null
+ * when they are. A bot that `shares` leaves out gets a part of what is left.
+ */
 export function sharesProblem(
   bots: BotList,
   shares: Readonly<Record<string, number>>
 ): string | null {
   const sharing = withRealMoney(bots)
-  const names = new Set(sharing.map(({ id }) => id))
-  const missing = sharing.find(({ id }) => shares[id] === undefined)
-  if (missing) return `Give ${missing.name} a share too.`
-  if (Object.keys(shares).some((id) => !names.has(id)))
+  if (Object.keys(shares).some((id) => !sharing.some((bot) => bot.id === id)))
     return "One of these bots is no longer there. Load the page again."
   const given = Object.values(shares)
   if (!given.every(isShare)) return "Each share is a number from 0 to 100."
   const sum = given.reduce((all, one) => all + one, 0)
-  return sum === WHOLE_SHARE
-    ? null
-    : `The shares add up to ${sum / 100}%. Together they have to be 100%.`
+  const isWhole = given.length === sharing.length
+  if (isWhole ? sum === WHOLE_SHARE : sum <= WHOLE_SHARE) return null
+  return `The shares add up to ${sum / 100}%. Together they have to be 100%.`
 }
 
-/** Gives every bot with real money its share at once. Ask `sharesProblem` first. */
+/**
+ * Gives these bots their shares at once. The others keep their proportions in what is
+ * left. Ask `sharesProblem` first.
+ */
 export function withShares(
   bots: BotList,
   shares: Readonly<Record<string, number>>
 ): BotList {
   const problem = sharesProblem(bots, shares)
   if (problem !== null) throw new Error(problem)
-  return setShares(bots, new Map(Object.entries(shares)))
+  const given = Object.entries(shares)
+  const left = given.reduce((rest, [, share]) => rest - share, WHOLE_SHARE)
+  return rescaled(setShares(bots, new Map(given)), left, Object.keys(shares))
 }
 
 /** Who has a series already, of the bots with real money. The old bot has what its plan trades and what it still holds: `traded` says that. */
@@ -169,28 +164,35 @@ const holderOf = (
  * Why a bot may not trade these series, as one sentence for the owner. Null when it
  * may. Paper bots may trade everything, as each has an account of its own.
  *
- * @param traded By bot: the series that its plan names and those that it still holds something on.
+ * @param traded By bot: the series that it trades and those that it still holds something on.
+ * @param wordsFor What people call a series.
  */
 export function seriesProblem(
   bots: BotList,
   bot: Pick<ListedBot, "id" | "side" | "series" | "name">,
   series: readonly string[],
-  traded: Readonly<Record<string, readonly string[]>>
+  traded: Readonly<Record<string, readonly string[]>>,
+  wordsFor: (series: string) => string = (one) => one
 ): string | null {
   if (bot.side === "paper") return null
   const other =
     bot.series === null ? undefined : series.find((one) => one !== bot.series)
   if (other !== undefined)
-    return `${bot.name} trades ${bot.series ?? ""} only. Make another bot for ${other}.`
+    return `${bot.name} trades ${wordsFor(bot.series ?? "")} only. Make another bot for ${wordsFor(other)}.`
   for (const one of series) {
     const holder = holderOf(bots, one, traded, bot.id)
-    if (holder)
-      return `${holder.name} already trades ${one} with real money. Kalshi keeps one position for each market, so only one bot can. Take ${one} off ${holder.name} first, or choose another contract type.`
+    if (holder) {
+      const free =
+        holder.series === null
+          ? `Stop ${holder.name} or take ${wordsFor(one)} off it`
+          : `Put ${holder.name} away`
+      return `${holder.name} already trades ${wordsFor(one)} with real money. Kalshi keeps one position for each market, so only one bot can. ${free} first, or choose another contract type.`
+    }
   }
   return null
 }
 
-/** Puts a new bot on the list. With real money it gets `share`, and the others keep their proportions in what is left. */
+/** Puts a new bot on the list. With real money it gets `share`, or all when it is alone, and the others keep their proportions in what is left. */
 export function addBot(
   bots: BotList,
   bot: Omit<ListedBot, "archivedTs">
@@ -198,7 +200,11 @@ export function addBot(
   if (bots.some(({ id }) => id === bot.id))
     throw new Error(`There is a bot ${bot.id} already.`)
   const more = [...bots, { ...bot, archivedTs: null }]
-  return bot.side === "real" ? withShare(more, bot.id, bot.share ?? 0) : more
+  if (bot.side === "paper") return more
+  const isAlone = withRealMoney(bots).length === 0
+  return withShares(more, {
+    [bot.id]: isAlone ? WHOLE_SHARE : (bot.share ?? 0),
+  })
 }
 
 /** Whether a bot was there before the list. The server's scripts and older versions of the bot count on these two, so they stay on it. */

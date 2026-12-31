@@ -12,10 +12,11 @@ import {
   eachDollars,
   plainDollars,
   rangeEach,
+  signedDollars,
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
-import type { StrategiesRead, StrategyRow } from "@/app/strategies/load"
+import type { StrategyRow } from "@/app/strategies/load"
 import { nameInSentence } from "@/app/strategies/markets"
 import type { Proposal } from "@/app/strategies/proposals"
 
@@ -28,8 +29,6 @@ const counted = (count: number, one: string): string =>
 export interface RecentLine {
   /** Tells the line from all the others. */
   key: string
-  /** "Learned odds 12: bids first". Lines of one strategy and coin share it. */
-  name: string
   coin: string
   /** Null for the test. */
   bot: BotSide | null
@@ -42,30 +41,25 @@ export type RecentGroup = RecentLine[]
 const hasTrades = (recent: readonly RecentEdge[]): boolean =>
   recent.some(({ stats }) => stats.trades > 0)
 
-function groupsOfRow(row: StrategyRow, name: string): RecentGroup[] {
-  return row.coins.flatMap(({ series, name: coin, followed, traded }) => {
+const NONE: readonly RecentEdge[] = []
+
+function groupsOf({
+  ref,
+  coins,
+}: Pick<StrategyRow, "ref" | "coins">): RecentGroup[] {
+  return coins.flatMap(({ series, name: coin, followed, traded }) => {
     if (!followed || !hasTrades(followed.recent)) return []
-    const lines: RecentLine[] = [
-      {
-        key: `${row.ref} ${series} test`,
-        name,
-        coin,
-        bot: null,
-        recent: followed.recent,
-      },
+    const line = (bot: BotSide | null, recent = NONE): RecentLine[] =>
+      hasTrades(recent)
+        ? [{ key: `${ref} ${series} ${bot ?? "test"}`, coin, bot, recent }]
+        : []
+    return [
+      [
+        ...line(null, followed.recent),
+        ...line("real", traded.real?.recent),
+        ...line("paper", traded.paper?.recent),
+      ],
     ]
-    for (const bot of ["real", "paper"] as const) {
-      const recent = traded[bot]?.recent
-      if (recent && hasTrades(recent))
-        lines.push({
-          key: `${row.ref} ${series} ${bot}`,
-          name,
-          coin,
-          bot,
-          recent,
-        })
-    }
-    return [lines]
   })
 }
 
@@ -81,35 +75,16 @@ const sureEdge = ([test]: RecentGroup): number => {
 }
 
 /**
- * Every strategy on every coin that its test traded in the last 90 days, the surest edge
- * of the last 28 days first. Among equals the order of the page stays.
+ * A strategy on every coin that its test traded in the last 90 days, the surest edge of
+ * the last 28 days first. Among equals the order of the row stays.
  */
-export function recentGroups({
-  strategies,
-  own,
-}: Pick<StrategiesRead, "strategies" | "own">): RecentGroup[] {
-  const groups = [
-    ...strategies.flatMap(({ name, rows }) =>
-      rows.flatMap((row, at) =>
-        groupsOfRow(row, `${name} ${at + 1}: ${row.name ?? ""}`)
-      )
-    ),
-    ...own.flatMap((row) =>
-      groupsOfRow(row, row.name ?? "A rule that a bot traded")
-    ),
-  ]
-  return groups
-    .map((group, at) => ({ group, at, sure: sureEdge(group) }))
-    .sort((a, b) => b.sure - a.sure || a.at - b.at)
+export const recentGroups = (
+  row: Pick<StrategyRow, "ref" | "coins">
+): RecentGroup[] =>
+  groupsOf(row)
+    .map((group) => ({ group, sure: sureEdge(group) }))
+    .sort((a, b) => b.sure - a.sure)
     .map(({ group }) => group)
-}
-
-/** How many strategies the table shows before someone asks for all of them. */
-const FIRST_GROUPS = 10
-
-/** What the table shows at first: the surest ones, and every one that a bot bought with. */
-export const firstGroups = (groups: readonly RecentGroup[]): RecentGroup[] =>
-  groups.filter((group, at) => at < FIRST_GROUPS || group.length > 1)
 
 /** Whose numbers a line holds. */
 export const whoseWords = (bot: BotSide | null): string =>
@@ -161,6 +136,16 @@ export function proposalWords({ from, coins }: Proposal): string[] {
     ].join(" ")
   })
 }
+
+/** Both versions beside each other on each coin, in a few words: what `proposalWords` explains. */
+export const proposalSums = ({ coins }: Proposal): string[] =>
+  coins.flatMap((coin) => {
+    const days = PROPOSAL_DAYS.bar
+    const [to, from] = [edgeOf(coin.to, days), edgeOf(coin.from, days)]
+    return to && from
+      ? `${coin.name}, last ${days} days: ${signedDollars(to.pnl)} against ${signedDollars(from.pnl)}`
+      : []
+  })
 
 /** What the button of a proposal says. */
 export const moveWords = (side: BotSide): string =>

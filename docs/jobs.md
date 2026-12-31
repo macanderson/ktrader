@@ -16,6 +16,7 @@ only check the secret, call the job, log one line and answer with its report.
 | `/api/cron/repair`     | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
 | `/api/cron/books`      | at 18 past every hour | 800 s | Compares each finished day of all bots with Kalshi       |
 | `/api/cron/scores`     | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
+| `/api/cron/track`      | at 31 past every hour | 120 s | Writes down how each strategy does against its test      |
 | `/api/cron/watch`      | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
 | `/api/cron/candidates` | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
 
@@ -57,6 +58,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   | nights           | something went wrong before a single night was learned                                           |
   | repair           | the database or the store did not answer                                                         |
   | books            | the books with real money, those on paper or the cash could not be compared                      |
+  | track            | the database or the store did not answer                                                         |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
   stays `200`. So does the answer of a job that has nothing to work with because
@@ -123,7 +125,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
    for a series and `advanceStrategies` for its strategies, which use the prices that
    were just read. It does so for every series of `PAST_SERIES` (`bars.ts`):
    `KXBTC15M`, `KXBTCD`, and the up-or-down series of every other coin in the list of
-   coins (`packages/kalshi/src/coin-rows.ts`). It goes round after round until
+   coins (`packages/kalshi/src/series-rows.ts`). It goes round after round until
    nothing is new or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
 
@@ -213,7 +215,7 @@ is in the server's environment only, never in the repository.
 
 `runHistory` in `jobs/history.ts`. It builds the datasets a backtest can run on:
 Bitcoin's two, and one for the up-or-down series of every other coin in the list of
-coins (`packages/kalshi/src/coin-rows.ts`). A coin that is added there gets its
+coins (`packages/kalshi/src/series-rows.ts`). A coin that is added there gets its
 dataset by itself. A day on which a price is never made (`tradingHours` of its row) is
 passed over: it is neither empty nor missing.
 
@@ -346,7 +348,7 @@ watched all along.
 `runScoreStrategies` in `jobs/score-strategies.ts`. It runs the Backtest page's own test
 for every strategy of the catalog on every dataset, with the account that the page opens
 with, so that each one has its numbers and its K scores. After them it tests every set of
-strategies that the card "Our best setup" starts in one account (`jobs/score-sets.ts`). It
+strategies that a setup of the Strategies page starts in one account (`jobs/score-sets.ts`). It
 asks Kalshi for nothing, and it changes nothing that a bot reads. The top of
 `score-strategies.ts` says which days are tested and why only the newest ones of a very
 large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.
@@ -367,6 +369,30 @@ sentence that says why, in place of numbers.
   its card shows the scores of that.
 - **`SET_SCORING`** is for the sets what `SCORING` is for the strategies: raise it when the
   same days would give a set other results than before.
+
+## The track job
+
+`runTrack` in `jobs/track.ts` writes down how each strategy does with paper and with real
+money, beside what its test had promised. `../track.ts` has the document, one for each
+month, and `@ktrader/core/strategy/track` says what a line is and adds lines up
+(`tracksOf`). There is one line for each bot, strategy, series and New York day with a
+trade.
+
+- **What the bot made** is worked out again from the database at every run. So a result that
+  came late, and a run on paper that was deleted, are right an hour later. A reader does not
+  wait for that: it gives `readTrack` the runs that were deleted.
+- **What the test had shown** is by the days before the line's own day, so it knows nothing
+  of that day or later. It is written once and stays, also when the strategy is tested again
+  with other numbers. A line gets it only once the test has been through every day before it:
+  results come up to hours after the close, and a version that is new in the catalog makes
+  every version on its series read weeks again.
+- **The K Profit Score** is only in lines that were written on their own day. The scores of
+  earlier nights are not kept, so nobody could say later what they were.
+- **Every fill** is read each time, added up by the database for each run, strategy and market.
+- It is about the two bots from before the list of bots. Another paper bot can trade the same
+  strategy on the same market at the same time, and one line would count both trades as one.
+
+No bot reads these documents, and the job changes nothing that a bot wrote.
 
 ## The watch job
 
@@ -646,7 +672,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, books, candidates, nights, repair, scores, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, books, candidates, nights, repair, scores, track, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -707,6 +733,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/<series>.json`         | minute            | What every strategy version made. Read it with `readStrategies`                                                                      |
 | `strategies/<userId>/scores/<id>.json`      | scores            | What each version made on the saved days of a dataset (`ScoresRecord`)                                                               |
 | `strategies/<userId>/scores/sets.json`      | scores            | What each set of strategies made in one account (`SetScoresRecord`)                                                                  |
+| `strategies/<userId>/track/<month>.json`    | track             | `TrackMonth`: `{ lines }`, a `TrackLine` for each bot, strategy, series and day with a trade. Read it with `readTrack`               |
 | `news/latest.json`                          | news              | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                               |
 | `jobs/news.json`                            | news              | What the poller remembers between runs                                                                                               |
 | `news/days/<yyyy-mm-dd>.json`               | news              | `NewsDay`: `{ readings: { ts, events }[] }`, what the calendar said of the day and from when. Never removed                          |

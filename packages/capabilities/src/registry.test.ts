@@ -15,6 +15,10 @@ const CHANGES = [
   "bot_move",
   "bot_clear_order",
   "bot_run_delete",
+  "bot_create",
+  "bot_rename",
+  "bot_shares_set",
+  "bot_put_away",
   "own_price_save",
   "settings_save",
   "agent_settings_save",
@@ -23,6 +27,9 @@ const CHANGES = [
   "rule_delete",
   "backtest_look",
   "candidate_write",
+  "coding_start",
+  "coding_send",
+  "coding_stop",
 ]
 
 it("knows what changes something", () => {

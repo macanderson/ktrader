@@ -18,7 +18,13 @@ import {
   panel,
   shot,
 } from "./news-flow.support"
-import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
+import {
+  accessibilityProblems,
+  explained,
+  openPractice,
+  SCHEMES,
+  test,
+} from "./support"
 
 test.describe("News with nothing connected", () => {
   test("says what is missing and what to do", async ({ page }, info) => {
@@ -190,7 +196,10 @@ test.describe("Flow with a history", () => {
     await expect(rows).toHaveCount(5)
     for (const [i, name] of ["Mega", "Whale", "Mid", "Retail"].entries())
       await expect(rows.nth(i + 1)).toContainText(name)
-    await expect(sizes).toContainText("Markets that finished since Nov 10")
+    await expect(sizes).toContainText("Since Nov 10")
+    expect(await explained(sizes, "By order size")).toContain(
+      "What each order size did in finished markets."
+    )
 
     // Up and down are never colour alone: every amount made or lost has a sign.
     for (const made of await sizes.locator("tbody td:last-child").all())

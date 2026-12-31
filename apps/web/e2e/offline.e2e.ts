@@ -6,7 +6,7 @@ test("without a connection a page says so, and shows no old price", async ({
   page,
   context,
 }) => {
-  await page.goto("/levels?practice")
+  await page.goto("/flow?practice")
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready
   })

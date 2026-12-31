@@ -86,8 +86,8 @@ development reads too. That folder is git-ignored.
 
 ### Trading along by hand
 
-The status bar says on every page whether the bot's rule would buy the open
-contract, which side and at what price (`docs/architecture.md`, "The status bar").
+On the page of Bitcoin's 15-minute contract the status bar says whether the bot's rule would
+buy the open one, which side and at what price (`docs/architecture.md`, "The status bar").
 To do what the bot does: look at the end of each minute, buy when it says so, at that
 price or less, and hold to the result. A high chance alone is no reason to buy. A side
 that wins 9 times in 10 loses money at 92¢.
@@ -142,7 +142,37 @@ database name their bot. The runs of `real` and `paper` have their ids as before
 that reads the TypeScript files needs three times the memory.
 
 A process from before the list does not know it and runs the two old bots only. `listed` in
-the status says that a process reads it.
+the status says that a process reads it. Until one does, no bot can be made: nobody would
+run it.
+
+**What can be done to the list**: make a bot, rename it, share out the capital, put a bot
+away. `changeBots` in `apps/web/app/api/bots/changes.ts` does each, for `POST /api/bots` and
+for the capabilities `bot_create`, `bot_rename`, `bot_shares_set` and `bot_put_away`. Every
+change is a line of `bot/<user id>/list-changes/<year>-<month>.json` before it is made
+(`list-log.ts` there). What a bot then trades goes through its own commands, as for the two
+old ones. Every address about one bot takes `?bot=<id>`.
+
+### What a run made, and whether that is what the tests found
+
+`GET /api/bots/run` and `bot_ledger` answer both for one run of one bot. `GET /api/bots` and
+`bots_list` do for the newest run of each, and `GET /api/strategies/runs` and
+`strategy_runs` for every run that one strategy took part in.
+
+- **The ledger** (`packages/core/src/records/run-ledger.ts`): one trade is one strategy on
+  one side of one contract. It has what was bought, what was sold or that it was held to
+  the close, the fees, the profit, and the edge at the trade: what a contract was worth by
+  the bot's odds minus what it cost with its fee. The edge comes from the signal log. A
+  strategy that goes by the price alone has none.
+- **Trades against the tests** (`againstTest` in
+  `packages/core/src/strategy/against-test.ts`): how many the run found, how many the tests
+  of the same strategies on the same contracts would have found in that time, and how far
+  that number can be off by chance. Only days of the test from before the run count, so a
+  test that is made again later changes nothing.
+- **Profit against the tests**: what one contract made beside what it made in the tests,
+  with the same words as everywhere (`compareWithTest`).
+
+Both are worked out from the nightly tests (`readVersionTests` in
+`packages/live/src/version-tests.ts`), for each strategy of the run and for all of it.
 
 ## The documents
 
@@ -164,6 +194,7 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
 | `commands/<year>-<month>.json` | the Bot page  | The list of commands: who told the bot what, and the outcome         |
 | `bots.json`                    | the Bot page  | The list of bots, and which commands are new. One for all of them    |
+| `list-changes/<month>.json`    | the Bot page  | What was done to the list, and the outcome. One for all of them      |
 | `own-trades.json`              | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
 | `books-check.json`             | the books job | What the comparison with Kalshi found. No bot ever reads it          |
 
@@ -203,8 +234,8 @@ and raises its `revision`.
 | `readBotControl(store, owner)`                                 | The commands as the bot reads them. A missing or damaged document reads as off                                                                                                        |
 | `readBotStatus(store, owner)`                                  | The bot's last status. Null when it never wrote one                                                                                                                                   |
 
-The card "Our best setup" on the Bot page (`apps/web/app/bot/best-setup.tsx`) offers each bot the
-setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
+The Strategies page has the list "Setups" (`apps/web/components/strategies/setups.tsx`, one card each in
+`apps/web/app/bot/best-setup.tsx`). It offers each bot the setups of `BEST_SETUPS` in `packages/core/src/strategy/catalog.ts`. Each shows the K
 scores of its nightly test (`docs/jobs.md`, "The scores job") and the days of prices that they come
 from, and names a strategy that is in the test only from a later day on. A bot with an older engine
 gets the scores of the versions that it would trade. The highest K Profit Score stands first, and
@@ -223,12 +254,12 @@ Each setup has one button, which sends the strategies that the card shows (`comm
   owner's settings are others.
 
 `planOfSetup` takes of each strategy the first version that the bot's engine can trade (`bestFor`).
-The card leaves out a setup that this bot cannot trade, and says that a newer bot trades it. Once the
-bot has one of the setups, the card is under the tab "Setup" and marks that one. To offer another
+The list leaves out a setup that this bot cannot trade, and says that a newer bot trades it. It marks
+the setup that the bot has. To offer another
 setup, add it to the list. To offer a better version, put its id first in the `versions` of its
 strategy.
 
-**"Change strategies"** under "Setup" (`apps/web/app/bot/plan-editor.tsx`) edits all that a bot
+**"Change strategies"** under "Settings" (`apps/web/app/bot/plan-editor.tsx`) edits all that a bot
 trades: a line for each strategy with its rule, its coin, its share of the stake in percent, and
 whether that share grows. `editOf` in `plan-set.ts` turns the plan into lines, and `parseEdit`
 turns the lines into the legs of the command `assign_set`.
@@ -254,11 +285,12 @@ bot stops in every case.
 
 ### Which strategy a bot trades
 
-The page **Strategies** lists every strategy version of the catalog
-(`packages/core/src/strategy/catalog.ts`), the owner's saved rules, and any other rule
-that a bot has traded or was given. Each has the same block of results as on the Bot page
-and the Backtest page. A button assigns it to the real-money bot or to the paper bot.
-`docs/strategies.md` says what the block shows and how the results are worked out.
+The page **Strategies** lists the strategy versions that pass the bar ("The bar" in
+`docs/strategies.md`), each under the asset classes that it is proven on, the best one first.
+A version that does not pass is there only while a bot trades it or will. The owner's saved
+rules, and any other rule that a bot has traded or was given, have a list of their own.
+A row opens to its results, and a button in it assigns the strategy to the real-money bot or to
+the paper bot. `docs/strategies.md` says how the results are worked out.
 
 - A bot that is on ends the run of the old strategy and starts one for the new strategy
   at its next look, within seconds. What it holds stays in its account.
@@ -320,7 +352,7 @@ fee, and the strategy puts it at 85%. Half of the Kelly stake is then 10.28% of 
 | $100    | $10.28    | 12.66 contracts    | $10.27    |
 | $10,000 | $1,027.54 | 1,266.69 contracts | $1,027.54 |
 
-The Setup tab shows the same example with the owner's own settings, for the account as it
+The Settings tab shows the same example with the owner's own settings, for the account as it
 is now and for ten and a hundred times that (`exampleTrade`). It goes through the same
 limits and the same check of the cash as a real order, and it names the limit that cut it.
 
@@ -639,33 +671,39 @@ end of its own. The plan, the money and the limits are in
 The switch beside the title picks one of the two bots, real money or paper, and
 everything on the page is about that one. The status and its numbers stay at the top.
 Below it one of three tabs is open. The address keeps the bot and the tab
-(`?side=paper&tab=history`), and changing the bot keeps the tab.
+(`?side=paper&tab=history`, and `tab=setup` for Settings), and changing the bot keeps the
+tab.
 
-| Tab     | Holds                                                                                                                                                        |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Live    | The contract that trades now: the call, what is held, what waits, every decision so far, looks and buys, how fast it is                                      |
-| History | What is over: the trade record, every run, the paper runs that ended, profit, orders, the signal log, the live log, commands                                 |
-| Setup   | What the owner decides: the paper run, the trading settings with the next trade they make, the strategy, the measured edge, the limits, how far each stop is |
+| Tab      | Holds                                                                                                                                                        |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Now      | What is open now, then every strategy that it trades, by asset class, each with its edge against its test                                                    |
+| History  | What is over: the trade record, every run, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands |
+| Settings | What the owner decides: the paper run, the trading settings with the next trade they make, the measured edge, the strategy, how far each stop is, the limits |
 
-**The strategy comes first on the Live tab.** `BotStrategy` in
-`apps/web/components/strategy-results` has a panel for every strategy that this bot
-trades. A panel names the version and shows its test beside what the bots made with it,
-coin by coin, with links to its backtest and to the Strategies page. The page asks
-`GET /api/strategies/results` again every five minutes.
+The page is about what the bot does. How good a strategy is, which others there are and what the
+last days propose is on the Strategies page, and a contract type has a page of its own.
 
-**A bot that trades several strategies shows one of them at a time.** The Live tab opens
-with a card for each strategy on each of its coins (`partsNow` in
-`apps/web/app/bot/live.ts`): what it did on the contract that trades now. The card that is
-pressed is the one that the call and the decisions below are about. This browser reads the
-prices of Bitcoin's 15-minute windows alone. For another coin, and for the hourly levels, the
-page shows the numbers that the bot saw at its last turn, with their time.
+**Better or worse than its test.** The card at the top has one verdict for each asset class that
+the bot trades, and "What it trades" one for each strategy on each contract type (`Traded` in
+`apps/web/components/bot/traded.tsx`). `compareWithTest` in
+`packages/core/src/strategy/compare.ts` gives it: the bot's average for a contract after fees,
+against the average of the test on the same series. Below it stands the money: what the trades
+made, and what the test would have made with as many contracts. `compareTogether` adds the
+strategies of an asset class up. With too few trades to tell, it says how many it takes, and
+without a test on that series it says that there is nothing to compare.
+
+**A row opens to every decision.** The row that is open is the strategy that the call and the
+decisions in it are about (`LiveViewProvider` in `components/bot/live-view.tsx`). This browser
+reads the prices of Bitcoin's 15-minute windows alone. For every other contract type the row
+shows the numbers that the bot saw at its last turn, with their time (`partsNow` in
+`apps/web/app/bot/live.ts`).
 
 **A ladder rule has an hour there in place of a contract** (`windowOf` in the same file): its
 last quarter, with a box for every look. Each box names the level that was the best one at
-that look. The numbers of the card are about the level that the bot bought, and before a buy
+that look. The numbers of the row are about the level that the bot bought, and before a buy
 about the one that it looked at last.
 
-**Two answers stand side by side on the Live tab.** The big words follow the
+**Two answers stand side by side in an open row.** The big words follow the
 bot's rule on the prices that this browser reads, a few times a second
 (`readingNow` in `packages/core/src/sim/turn-reading.ts`). They say "Buy" only
 while the rule buys and the price is no older than two seconds. The sentence below
@@ -716,7 +754,7 @@ the age of the index. `bot_history` has the same beside each signal, with the pr
 the run and `olderLine` to older lines of the log, until both are null.
 
 **Prices of another contract are never mixed in.** Practice prices carry another
-ticker, so on `?practice` the Live tab says that it has no live prices.
+ticker, so on `?practice` an open row says that it has no live prices.
 
 **The alert** is a choice of this device (`botAlerts` in the settings). It plays a
 sound at every new buy of the bot that the page shows, and shows a notification while the owner looks
@@ -724,8 +762,8 @@ elsewhere. A buy is known by its strategy, contract and turn (`createBuyWatch`),
 one contract in the same minute are two alerts. The page has to stay open. `apps/web/worker/beat.worker.ts` keeps it asking
 while it is hidden, because a browser slows down the timers of a hidden page.
 
-**The owner's own price** is a note beside the bot's trade. The form is on the Live
-tab once the bot has bought, and the list of newest trades compares the two. Nothing
+**The owner's own price** is a note beside the bot's trade. The form is in the open row
+once the bot has bought, and the list of newest trades compares the two. Nothing
 is sent to an exchange.
 
 ## The trade record
@@ -733,9 +771,9 @@ is sent to an exchange.
 The Bot page shows wins, losses, streaks, money traded and what became of the
 orders, for every run in the bot's mode or for the newest one. One trade is one
 contract market, however many orders and runs went into it. The database adds up
-the fills of each market (`listTradeTallies`) and joins the result from the
-journal. `packages/core/src/records/bot-trades.ts` works out every figure from
-that, after fees. A trade without a result counts as waiting and is in no other
+the fills of each strategy of a run on each market (`listLegTallies`) and joins the
+result from the journal. `packages/core/src/records/bot-trades.ts` works out every
+figure from that, after fees. A trade without a result counts as waiting and is in no other
 figure. What a market paid that was settled between yes and no is not in the journal,
 which scores odds against the side that was right. The minute job notes it in
 `journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
@@ -744,8 +782,19 @@ before migration `0011_market_payouts` is applied and after it. A merge to `main
 the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
 losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
 markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
-run that is chosen there. The newest 5,000 lines are read, one for
-each market of a run.
+run that is chosen there. Every line is read, one for each strategy of a run on each market.
+
+**One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
+contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
+same. Orders, record, curve, signals and noted prices are then about those contracts alone,
+and `record.every` has the sums of all beside them. `orders.runs` is always about whole runs, with
+the profit and fees that the bot booked for all their contracts. What the chosen ones made in each
+run is in `record.runs`. `record.all.parts` has a row for each strategy
+on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
+strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
+together, so the curve of a choice is made of its results (`listTradeTallies` of that run and
+`records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
+lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
 
 **Checked against Kalshi.** A job of the web app compares every finished day with Kalshi
 ("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the

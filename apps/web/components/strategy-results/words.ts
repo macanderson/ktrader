@@ -4,7 +4,8 @@
  * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
-import { byKProfit, type KScores, type RunMoney } from "@ktrader/core/account"
+import { type KScores, type RunMoney } from "@ktrader/core/account"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -24,12 +25,7 @@ import {
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
-import type {
-  NightlyTest,
-  OnCoin,
-  StrategiesRead,
-  StrategyRow,
-} from "@/app/strategies/load"
+import type { NightlyTest, OnCoin, StrategyRow } from "@/app/strategies/load"
 import { nameInSentence } from "@/app/strategies/markets"
 
 export const BOT_NAMES: Record<BotSide, string> = {
@@ -52,9 +48,19 @@ export function kScoreWords({
   profitable,
   dead,
   fall,
-}: KScores): { profit: string; safety: string; warning: string | null } {
+}: KScores): {
+  /** What each score is read from, in a few words. */
+  short: { profit: string; safety: string }
+  profit: string
+  safety: string
+  warning: string | null
+} {
   const of100 = (share: number): number => Math.round(share * 100)
   return {
+    short: {
+      profit: `${became(start, middle)} in ${counted(days, "day")}`,
+      safety: `${of100(profitable)} of 100 replays made money`,
+    },
     profit: `In the middle of ${paths.toLocaleString("en-US")} replays, ${became(start, middle)} in ${counted(days, "day")}.`,
     safety: `${of100(profitable)} of 100 replays ended above ${plainDollars(start)}. ${of100(dead)} of 100 died. A typical one fell ${percent(fall)} from its high on the way.`,
     // One sentence at most: what speaks most against a low score.
@@ -436,33 +442,18 @@ export function tradingWords({
   return `${now.charAt(0).toUpperCase()}${now.slice(1)} ${trading.length > 1 ? "trade" : "trades"} it now.${waiting.length > 0 ? ` It ${told}` : ""}`
 }
 
-/** The Backtest page with this rule loaded. Null for a rule that the page cannot find by a name. */
+const VERSION = "version:"
+
+/** The Backtest page with this rule loaded. Null for a rule that the page does not offer by a name. */
 export const testAddress = (ref: StrategyRow["ref"]): string | null =>
-  /^(?:version|saved):/.test(ref)
+  ref.startsWith("saved:") ||
+  (ref.startsWith(VERSION) &&
+    findVersion(ref.slice(VERSION.length))?.retired !== true)
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
 
-/** One strategy on one coin in the table "Every strategy, best first". */
-export interface RankedLine {
-  /** Tells the line from all the others. */
-  key: string
-  /** Lines of one strategy share it, and stand together. */
-  ref: StrategyRow["ref"]
-  name: string
-  /** The coin of the test. Null when nothing tested it, or its data names none. */
-  coin: string | null
-  /** Null when nothing scored it. */
-  scored: { scores: KScores; became: string } | null
-  /** How many days the test had. Null when nothing tested it. */
-  days: number | null
-  /** Why it has no scores, where it has none. */
-  unscored: string
-  /** Whether no nightly test stands behind the line, so your newest backtest does. */
-  isBacktest: boolean
-}
-
 /** What a test without scores lacks. */
-const lacks = (account: RunMoney | null): string => {
+export const lacks = (account: RunMoney | null): string => {
   if (account === null) return "Not tested yet"
   return account.kScores === null ? "Too few days to score" : "Not scored yet"
 }
@@ -502,88 +493,4 @@ export function scoredFromWords({
 }): string {
   const day = dayWithin(through - from)
   return `These scores come from ${counted(days, "day")} of prices, ${day(from)} to ${day(through)}.`
-}
-
-function lineOf(
-  { ref }: StrategyRow,
-  name: string,
-  coin: string | null,
-  test: DatedTest | null,
-  problem: string | null = null
-): RankedLine {
-  const account = test?.account ?? null
-  const scores = account?.kScores ?? null
-  return {
-    key: `${ref} ${coin ?? ""}`,
-    ref,
-    name,
-    coin,
-    scored: scores && {
-      scores,
-      became: became(scores.start, scores.middle),
-    },
-    days: account && Math.round(account.days),
-    unscored: account === null && problem !== null ? problem : lacks(account),
-    isBacktest: test?.kind === "backtest",
-  }
-}
-
-/**
- * A line for every series with saved days that the strategy trades. The night's test
- * stands there, so that every line goes by the same money. A line without one falls
- * back to your newest backtest of that coin.
- */
-function linesOfRow(row: StrategyRow, name: string): RankedLine[] {
-  const own = mine(row.backtested)
-  if (row.nightly.length === 0)
-    return [lineOf(row, name, own?.market ?? null, own)]
-  return row.nightly.map(({ series, market, line }) => {
-    const [night] = nightTests([{ series, market, line }])
-    return lineOf(
-      row,
-      name,
-      market,
-      night ?? (own?.series === series ? own : null),
-      line !== null && "problem" in line ? line.problem : null
-    )
-  })
-}
-
-/** Every strategy of the page, whatever its tests say, in the order of the page. */
-export const rankedLines = ({
-  strategies,
-  own,
-}: Pick<StrategiesRead, "strategies" | "own">): RankedLine[] => [
-  ...strategies.flatMap(({ name, rows }) =>
-    rows.flatMap((row, at) =>
-      linesOfRow(row, `${name} ${at + 1}: ${row.name ?? ""}`)
-    )
-  ),
-  ...own.flatMap((row) =>
-    linesOfRow(row, row.name ?? "A rule that a bot traded")
-  ),
-]
-
-export type ScoreName = "profit" | "safety"
-
-/**
- * The lines of one strategy stand together, its best coin first. The strategies
- * stand by their best coin: the higher score first, and among equals the order of
- * `byKProfit`. What has no scores stands at the end, in the order of the page.
- */
-export function bestFirst(
-  lines: readonly RankedLine[],
-  by: ScoreName
-): RankedLine[] {
-  const compare = (a?: RankedLine, b?: RankedLine): number => {
-    const [one, two] = [a?.scored?.scores, b?.scored?.scores]
-    if (!one || !two) return Number(!one) - Number(!two)
-    return two[by] - one[by] || byKProfit(one, two)
-  }
-  const groups = new Map<string, RankedLine[]>()
-  for (const line of lines)
-    groups.set(line.ref, [...(groups.get(line.ref) ?? []), line])
-  return Array.from(groups.values(), (group) => group.sort(compare))
-    .sort((a, b) => compare(a[0], b[0]))
-    .flat()
 }

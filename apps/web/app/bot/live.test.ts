@@ -755,7 +755,7 @@ describe("a bot that trades whole hours", () => {
       "Hourly levels of 3 PM, traded 2:45 – 3:00 PM. YES wins at $50,000 or above"
     )
     expect(botWords(view)).toBe(
-      "At 2:47 PM the bot called YES on 3 PM above $50,000: buy 25 at 99¢ or better."
+      "At 2:47 PM the bot called YES on Bitcoin, 3 PM above $50,000: buy 25 at 99¢ or better."
     )
     expect(minuteWords(view)).toEqual({
       title: "Every decision on this hour",
@@ -797,7 +797,7 @@ describe("a bot that trades whole hours", () => {
       ["hour", "bought at 2:47 PM for 99¢"],
     ])
     expect(calledWords(view)).toBe(
-      "3 PM above $50,000, called at 2:47 PM, and 1 more"
+      "Bitcoin, 3 PM above $50,000, called at 2:47 PM, and 1 more"
     )
     const [, hourly] = buysNow(reading, null, now)
     expect(hourly && buyNews(hourly)).toEqual({
@@ -805,7 +805,7 @@ describe("a bot that trades whole hours", () => {
       leg: "hour",
       side: "yes",
       title: "The bot called YES",
-      detail: "3 PM above $50,000: buy 25 at 99¢ or better.",
+      detail: "Bitcoin, 3 PM above $50,000: buy 25 at 99¢ or better.",
     })
   })
 
@@ -841,7 +841,7 @@ describe("telling of new buys", () => {
       leg: null,
       side: "yes",
       title: "The bot called UP",
-      detail: "2:15 – 2:30 PM: buy 100 at 55¢ or better.",
+      detail: "Bitcoin, 2:15 – 2:30 PM: buy 100 at 55¢ or better.",
     })
   })
 

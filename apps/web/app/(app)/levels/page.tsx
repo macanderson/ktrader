@@ -1,10 +1,10 @@
-import type { Metadata } from "next"
+import { BITCOIN_HOURLY } from "@ktrader/kalshi/coins"
+import { factsOf } from "@ktrader/kalshi/contract-kinds"
+import { redirect } from "next/navigation"
 
-import { Setup } from "@/components/setup"
-import { LevelsView } from "@/components/views/levels"
+import { contractPath } from "@/app/trading/contracts"
 
-export const metadata: Metadata = { title: "Levels" }
-
+/** An address that home screens and bookmarks still have: the levels are the page of their contract type now. */
 export default function LevelsPage() {
-  return <LevelsView setup={<Setup only={["prices"]} />} />
+  redirect(contractPath(factsOf(BITCOIN_HOURLY[0])))
 }

@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
-import { accessibilityProblems, seen, test } from "./support"
+import { accessibilityProblems, explained, seen, test } from "./support"
 
 /**
  * The Journal and the Lab on stored records. The records are made up and
@@ -42,7 +42,7 @@ const RESULT = /^(UP|DOWN|YES|NO)\b/
 const resultsIn = (table: Locator): Promise<string[]> =>
   table.locator("tbody tr > :last-child").allInnerTexts()
 
-const HELD = "Held back until Dec 28, 2026."
+const HELD = "Some days are held back until Dec 28, 2026"
 const WHICH = "15-minute windows from Dec 6, 2026 are set aside"
 const MADE_UP = "These records are made up for a test."
 
@@ -60,7 +60,9 @@ test.describe("Journal", () => {
     const main = await open(page, "/journal")
     await expect(main).toContainText(MADE_UP)
     await expect(main).toContainText(HELD)
-    await expect(main).toContainText(WHICH)
+    expect(await explained(main, "the days that are held back")).toContain(
+      WHICH
+    )
 
     // The score counts the 151 contracts that are not sealed.
     const record = main.getByRole("region", { name: /Kalshi's price$/ })
@@ -70,7 +72,7 @@ test.describe("Journal", () => {
     await expect(picks).toContainText(
       "Too little to go on: 49 contracts over 1 day."
     )
-    await expect(picks).toContainText("Nobody traded this.")
+    await expect(picks).toContainText("Nobody traded this")
     await expect(
       picks.getByRole("table", { name: "Picks by confidence" })
     ).toContainText("Not proven")
@@ -95,7 +97,7 @@ test.describe("Journal", () => {
     await ask(context, "opened")
     const main = await open(page, "/journal")
     await expect(main).toContainText(MADE_UP)
-    await expect(main).not.toContainText("Held back")
+    await expect(main).not.toContainText(/held back/i)
     const results = await resultsIn(
       main.getByRole("table", { name: /predictions/i })
     )
@@ -123,7 +125,9 @@ test.describe("Journal", () => {
 
     await which.getByRole("button", { name: "Calls", exact: true }).click()
     await expect(page).toHaveURL(/\/journal\?show=calls$/)
-    await expect(main).toContainText("Only the times ktrader said buy.")
+    expect(await explained(main, "Latest predictions")).toContain(
+      "Only the times ktrader said buy."
+    )
     const calls = await list
       .locator("tbody tr > :nth-last-child(2)")
       .allInnerTexts()
@@ -145,7 +149,7 @@ test.describe("Journal", () => {
     const main = await open(page, "/journal")
     await expect(main).toContainText("No predictions yet")
     await expect(main).toContainText("Connect file storage")
-    await expect(main).not.toContainText("Held back until")
+    await expect(main).not.toContainText(/held back until/i)
     await expect(main).not.toContainText(MADE_UP)
     await looksRight(page, "journal-empty")
   })
@@ -179,7 +183,9 @@ test.describe("Lab", () => {
     const main = await open(page, "/lab")
     await expect(main).toContainText(MADE_UP)
     await expect(main).toContainText(HELD)
-    await expect(main).toContainText(WHICH)
+    expect(await explained(main, "the days that are held back")).toContain(
+      WHICH
+    )
 
     const windows = main.getByRole("region", { name: "15-minute windows" })
     await expect(windows).toContainText("As it stood on Dec 5, 2026")
@@ -206,8 +212,7 @@ test.describe("Lab", () => {
   }) => {
     await ask(context, "opened")
     const main = await open(page, "/lab")
-    await expect(main).not.toContainText("Held back")
-    await expect(main).not.toContainText("held back")
+    await expect(main).not.toContainText(/held back/i)
     for (const name of ["15-minute windows", "Hourly levels"])
       await expect(main.getByRole("region", { name })).toContainText(
         "As it stood on Jan 16, 2027, after 45 nights."

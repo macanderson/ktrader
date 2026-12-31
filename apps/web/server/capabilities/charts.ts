@@ -27,7 +27,7 @@ import {
 import { BITCOIN, coinOf } from "@ktrader/kalshi/coins"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
 
-import { readHistory } from "../../app/api/bot/service"
+import { type BotTools, readHistory } from "../../app/api/bot/service"
 import type { Answer } from "../http"
 
 import { type Context, no, yes } from "./handler"
@@ -94,7 +94,13 @@ export function huesOf(
   })
 }
 
-const RUN_WORDS = { real: "with real money", paper: "on paper" } as const
+/** "Profit on paper", or "Profit of Bitcoin hourly". */
+const ofBot = ({ name, viewer }: BotTools): string =>
+  name !== undefined
+    ? `of ${name}`
+    : viewer.side === "real"
+      ? "with real money"
+      : "on paper"
 const ODDS = {
   ktrader_odds: { label: "ktrader's odds", of: "model" },
   kalshi_odds: { label: "Kalshi's odds", of: "market" },
@@ -193,8 +199,10 @@ export async function buildChart(
     return entries.map(({ prediction }) => prediction).reverse()
   })
   const equity = once(async (key: string) => {
-    const [side, run] = JSON.parse(key) as ["real" | "paper", string | null]
-    const answer = await readHistory(await tools.bot(side), {
+    const [bot, run] = JSON.parse(key) as [string, string | null]
+    const found = await tools.listedBot(bot)
+    if (!found.ok) throw new Missing(found.refusal.error)
+    const answer = await readHistory(found.value, {
       check: false,
       run,
       before: null,
@@ -209,8 +217,9 @@ export async function buildChart(
       )
     if (run !== null && orders.runId !== run)
       throw new Missing(`There is no run called ${run} among the newest runs.`)
-    sources.add(`Profit: the bot's own books ${RUN_WORDS[side]}, after fees.`)
-    return orders.equity
+    const words = ofBot(found.value)
+    sources.add(`Profit: the bot's own books ${words}, after fees.`)
+    return { books: orders.equity, words }
   })
 
   /** One value for each bar, without those before the chart begins. */
@@ -358,7 +367,9 @@ export async function buildChart(
       }
       case "bot_profit":
       case "bot_daily_profit": {
-        const books = await equity(JSON.stringify([one.side, one.run ?? null]))
+        const { books, words } = await equity(
+          JSON.stringify([one.bot, one.run ?? null])
+        )
         const total = books.map(({ ts, pnl }) => ({
           ts,
           value: inDollars(pnl),
@@ -366,14 +377,14 @@ export async function buildChart(
         return one.data === "bot_profit"
           ? [
               {
-                label: one.label ?? `Profit ${RUN_WORDS[one.side]}`,
+                label: one.label ?? `Profit ${words}`,
                 style: "area",
                 points: thinned(total),
               },
             ]
           : [
               {
-                label: one.label ?? `Profit a day ${RUN_WORDS[one.side]}`,
+                label: one.label ?? `Profit a day ${words}`,
                 style: "columns",
                 points: dailyChanges(total, newYorkDayStart),
               },

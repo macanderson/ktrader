@@ -53,16 +53,33 @@ type EffortChoice = Effort | typeof NOT_SENT
 
 const DAY = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" })
 
-function keyHint({ state, savedTs }: KeyShown): string {
+/** What is known about the key, below its field. What to do with the field stands behind the icon. */
+function keyWords({ state, savedTs }: KeyShown): {
+  hint: string
+  fact?: string
+  error?: string
+} {
   switch (state) {
     case "saved":
-      return `A key is saved${savedTs === null ? "" : ` since ${DAY.format(savedTs)}`}. Enter another one to replace it.`
+      return {
+        fact: `A key is saved${savedTs === null ? "" : ` since ${DAY.format(savedTs)}`}`,
+        hint: "Enter another one to replace it.",
+      }
     case "environment":
-      return "This server brings a key along. One that you enter here is used in its place."
+      return {
+        fact: "This server brings a key along",
+        hint: "One that you enter here is used in its place.",
+      }
     case "unreadable":
-      return "The saved key can no longer be opened, because a secret of this server has changed. Enter it again."
+      return {
+        error:
+          "The saved key can no longer be opened, because a secret of this server has changed. Enter it again.",
+        hint: "It is encrypted before it is saved, and it is never shown again.",
+      }
     case "none":
-      return "It is encrypted before it is saved, and it is never shown again."
+      return {
+        hint: "It is encrypted before it is saved, and it is never shown again.",
+      }
   }
 }
 
@@ -237,7 +254,9 @@ function ProviderForm({
       <TextField
         label="API key"
         type="password"
-        hint={keyHint(saved.key)}
+        {...keyWords(saved.key)}
+        // What is typed takes the place of a key that cannot be opened.
+        {...(draft.key !== "" && { error: null })}
         placeholder={saved.key.state === "saved" ? "••••••••••••" : ""}
         value={draft.key}
         disabled={isBusy}
@@ -363,11 +382,8 @@ function EffortField({ draft, shown, isBusy, change }: PartProps) {
   return (
     <SelectField
       label="Effort"
-      hint={
-        known?.length === 0
-          ? "This model takes none, so none is sent."
-          : "How long it thinks. More costs more."
-      }
+      hint="How long it thinks. More costs more."
+      fact={known?.length === 0 && "This model takes none"}
       choices={choices}
       value={draft.effort ?? NOT_SENT}
       disabled={isBusy || known?.length === 0}

@@ -44,7 +44,7 @@ import { BookOpenIcon, CheckIcon, XIcon } from "lucide-react"
 import { DataTable } from "@/components/data-table"
 import { HeldBackNote, Problems } from "@/components/held-back"
 import { PageHeader } from "@/components/page-header"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import {
   type HeldBack,
   heldBackWords,
@@ -93,8 +93,10 @@ export interface JournalData {
 
 /** How the list of predictions was put together, in the page's words and controls. */
 export interface JournalList {
-  /** Above the table: which predictions these are, and where they come from. */
-  note?: string
+  /** Which predictions these are, and where they come from. */
+  explain?: string
+  /** When the newest one was written. */
+  fact?: string
   /** At the end of the heading: which predictions to show. */
   action?: React.ReactNode
   /** Under the table: the way to older predictions. */
@@ -167,14 +169,10 @@ export function JournalView({
           {picks !== undefined && <Picks picks={picks} notEnough={notEnough} />}
           <Panel
             title="Latest predictions"
-            description="Newest first"
+            explain={list.explain}
+            fact={list.fact}
             action={list.action}
           >
-            {list.note && (
-              <p className="mb-3 max-w-[70ch] text-ui text-muted-foreground">
-                {list.note}
-              </p>
-            )}
             {entries.length > 0 ? (
               <Predictions entries={entries} />
             ) : (
@@ -192,7 +190,7 @@ export function JournalView({
         <div className="grid min-w-0 content-start gap-10">
           <Panel
             title="Do the odds mean what they say?"
-            description="Of the times ktrader said 70%, about 70% should happen"
+            explain="Of the times ktrader said 70%, about 70% should happen. On the line, the odds are exactly right. Below it they are too confident of YES, above it not confident enough."
           >
             {bins.length > 0 ? (
               <CalibrationChart bins={bins} />
@@ -208,7 +206,7 @@ export function JournalView({
           </Panel>
           <Panel
             title="Who was right, by order size"
-            description="Profit after fees if every order was held to the result"
+            explain="Profit after fees if every order was held to the result."
           >
             {tiers.length > 0 ? (
               <Tiers tiers={tiers} />
@@ -242,7 +240,7 @@ function TrackRecord({ score }: { score: ScoreLine }) {
   return (
     <Panel
       title={VERSUS_WORDS[verdict]}
-      description="Kalshi's price is hard to beat. Until ktrader does, its own odds count for little."
+      explain="Kalshi's price is hard to beat. Until ktrader does, its own odds count for little."
     >
       <StatRow>
         <StatTile
@@ -253,15 +251,16 @@ function TrackRecord({ score }: { score: ScoreLine }) {
         <StatTile
           label="Error"
           value={decimal(score.logLoss, 3)}
-          note="Log loss. Lower is better"
+          explain="The average log loss of its odds. Lower is better."
         />
         <StatTile
           label="Against Kalshi"
           value={signedDecimal(score.versusMarket, 4)}
+          explain="The error of ktrader's odds minus the error of Kalshi's price. Below zero, ktrader is better. The range below holds the true difference with 95% certainty. Two days are needed to tell skill from luck."
           note={
             verdict === "early"
-              ? "Two days are needed to tell skill from luck"
-              : `95% sure: ${signedDecimal(score.versusMarket - score.margin, 4)} to ${signedDecimal(score.versusMarket + score.margin, 4)}. Below zero is better`
+              ? "Too early to tell"
+              : `${signedDecimal(score.versusMarket - score.margin, 4)} to ${signedDecimal(score.versusMarket + score.margin, 4)}`
           }
         />
       </StatRow>
@@ -269,9 +268,13 @@ function TrackRecord({ score }: { score: ScoreLine }) {
   )
 }
 
-/** Said out loud wherever the numbers are: nobody bought anything. */
-const PICKS_NOTE =
-  "Nobody traded this. It is worked out afterwards from the prices saved each minute: one contract at the full price the pick named, bought when a later minute had it on offer for that or less, and held to the result. How many were on offer is not known. Being right often is not the same as making money, because the likely side also costs more."
+/** How the numbers of the picks came about. That nobody bought anything also stands on the page itself. */
+const ABOUT_PICKS = [
+  "15-minute contracts of the last 30 days, one pick of each, made with five minutes left.",
+  "Nobody traded this. It is worked out afterwards from the prices saved each minute: one contract at the full price the pick named, bought when a later minute had it on offer for that or less, and held to the result. How many were on offer is not known.",
+  "Being right often is not the same as making money, because the likely side also costs more.",
+  "The ranges hold the true value with 95% certainty. One day alone has no such range.",
+]
 
 function Picks({
   picks,
@@ -284,7 +287,10 @@ function Picks({
   return (
     <Panel
       title="How the picks turned out"
-      description="15-minute contracts of the last 30 days, one pick of each, made with five minutes left"
+      details={ABOUT_PICKS.map((text) => (
+        <p key={text}>{text}</p>
+      ))}
+      fact="The last 30 days. Nobody traded this"
     >
       {picks ? (
         <>
@@ -293,9 +299,6 @@ function Picks({
           </p>
           <PickNumbers line={picks.all} />
           <PickLines lines={picks.lines} />
-          <p className="mt-4 max-w-[70ch] text-ui text-muted-foreground">
-            {PICKS_NOTE}
-          </p>
         </>
       ) : (
         <EmptyState
@@ -328,11 +331,10 @@ function PickNumbers({ line }: { line: PickLine }) {
       <StatTile
         label="Right"
         value={percent(line.right)}
-        note={
-          range
-            ? `95% sure: ${range}. The odds said ${percent(line.expected)}`
-            : `One day has no margin of error. The odds said ${percent(line.expected)}`
-        }
+        note={[
+          ...(range ? [range] : []),
+          `the odds said ${percent(line.expected)}`,
+        ].join(", ")}
       />
       <StatTile
         label="Contracts"
@@ -350,10 +352,9 @@ function PickNumbers({ line }: { line: PickLine }) {
         note={
           buying.made === null
             ? "Nothing was on offer at the price"
-            : made
-              ? `One contract, after the fee. 95% sure: ${made}`
-              : "After the fee. One day has no margin of error"
+            : (made ?? undefined)
         }
+        explain="One contract, after the fee."
       />
     </StatRow>
   )
@@ -571,7 +572,7 @@ export function JournalHeader() {
   return (
     <PageHeader
       title="Journal"
-      description="Every prediction, written down before the result was known."
+      explain="Every prediction, written down before the result was known and never changed."
     />
   )
 }

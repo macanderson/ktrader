@@ -1,7 +1,7 @@
 /**
  * The strategies of a setup (`BEST_SETUPS` of the catalog), each with the series that it
  * trades: the catalog names coins, and this finds the contracts that the rule is for. The
- * card "Our best setup" starts a bot with them and the scores job tests them, so both take
+ * Strategies page starts a bot with them and the scores job tests them, so both take
  * them from here. Safe in the browser.
  */
 import type { BotStatusDetails, Rule, RuleMarket } from "@ktrader/core"
@@ -60,7 +60,7 @@ export function partsOfSetup(
 /**
  * Whether a strategy is among our best: a setup of `BEST_SETUPS` that this bot's engine
  * can trade has this very rule on this very series. The size of the rule does not count.
- * An agent gives the bot with real money nothing else (`bot-runs.ts` in the web app).
+ * An agent gives the bot with real money nothing else (`our-best.ts` in the web app).
  */
 export function isOurBest(
   rule: Rule,

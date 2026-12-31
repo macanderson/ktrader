@@ -21,9 +21,9 @@ import { momentWords } from "@/app/bot/words"
 import { DataTable } from "@/components/data-table"
 
 const ABOUT: Record<BotSide, string> = {
-  real: "What ktrader booked and what each run made, beside the account at Kalshi. A day is compared a few hours after it ends",
+  real: "What ktrader booked and what each run made, beside the account at Kalshi. All bots with real money share it, so a day is about all of them. It is compared a few hours after it ends.",
   paper:
-    "The results in the trade record and what each run made, beside the results that Kalshi published. A day is compared a few hours after it ends",
+    "The results in the trade record and what each run made, beside the results that Kalshi published. A day is about all paper bots. It is compared a few hours after it ends.",
 }
 
 /** A sign and words, so that nothing hangs on the colour. */
@@ -53,7 +53,7 @@ export function BooksPanel({
   failed: string | null
 }) {
   return (
-    <Panel title="Checked against Kalshi" description={ABOUT[side]}>
+    <Panel title="Checked against Kalshi" explain={ABOUT[side]}>
       {books?.state === "ready" ? (
         <Found books={books} side={side} />
       ) : books?.state === "unreachable" || failed !== null ? (

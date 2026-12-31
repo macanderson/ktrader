@@ -2,11 +2,13 @@ import { booksAgreement } from "@ktrader/core/records/books-check"
 import type { BooksDay } from "@ktrader/core/records/books-check"
 import { CONTRACT, DOLLAR } from "@ktrader/core/units"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import type { BooksReading } from "@/app/bot/api"
 
 import { BooksPanel } from "./bot-books"
+
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
 type Ready = Extract<BooksReading, { state: "ready" }>
 
