@@ -75,7 +75,8 @@ export interface ExperimentWish extends ExperimentIdentity {
  *   read them first. This is what makes an agent look before it repeats something.
  */
 export type ExperimentClash =
-  | { kind: "tested_already" | "id_taken"; experiment: Experiment }
+  | { kind: "tested_already"; experiment: Experiment }
+  | { kind: "id_taken"; experiment: Experiment }
   | { kind: "unseen"; experiments: Experiment[] }
 
 async function clashOf(

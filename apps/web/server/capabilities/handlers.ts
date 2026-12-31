@@ -7,6 +7,8 @@ import { candidateReaders } from "./candidates-read"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
 import { codingChanges, codingReaders } from "./coding"
+import { experimentChanges } from "./experiments"
+import { experimentReaders } from "./experiments-read"
 import type { Changes, Readers } from "./handler"
 import { marketReaders } from "./market"
 import { recordReaders } from "./records"
@@ -20,6 +22,7 @@ export const READERS: Readers = {
   ...strategyReaders,
   ...backtestReaders,
   ...candidateReaders,
+  ...experimentReaders,
   ...codingReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
@@ -31,6 +34,7 @@ export const READERS: Readers = {
 export const CHANGES: Changes = {
   ...changes,
   ...candidateChanges,
+  ...experimentChanges,
   ...codingChanges,
   ...botListChanges,
 }
