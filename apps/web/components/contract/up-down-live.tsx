@@ -31,7 +31,7 @@ import { PriceChart } from "@/components/price-chart"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import { flowNotice } from "@/lib/flow-notice"
 import { useProblem } from "@/lib/live"
-import { offTitle } from "@/lib/live/problem-words"
+import { offTitle, PROBLEM_WORDS } from "@/lib/live/problem-words"
 
 const LATEST_ALERTS = 8
 
@@ -47,15 +47,20 @@ const SIGNALS_ROOM = "lg:min-h-[34rem] lg:@min-[22rem]/panel:min-h-[41rem]"
  */
 export function UpDownLive({ setup }: { setup?: React.ReactNode }) {
   const live = useLive()
+  const problem = useProblem()
   const now = useClock()
   if (live.state === "connecting") return <UpDownSkeleton />
   const desk = live.state === "ready" ? live.desk : null
   const flow = desk?.current?.flow
   const flowFrom = desk?.current?.flowFrom ?? null
-  const notice = flowNotice(desk?.current ?? null, {
-    isConnected: desk !== null,
-    isWindowOpen: now !== null && currentWindow(now) !== null,
-  })
+  const notice = desk
+    ? flowNotice(desk.current, {
+        isWindowOpen: now !== null && currentWindow(now) !== null,
+      })
+    : {
+        title: offTitle(problem),
+        description: PROBLEM_WORDS[problem ?? "broken"].detail,
+      }
   return (
     <>
       {desk && <EventStrip event={desk.nextEvent} now={now} />}
