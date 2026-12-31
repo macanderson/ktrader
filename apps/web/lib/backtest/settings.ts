@@ -4,6 +4,7 @@
  */
 import type { AccountSettings, Reaction, Rule } from "@ktrader/core"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core"
+import { DAYS_OF_A_BACKTEST } from "@ktrader/capabilities/backtest-days"
 import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { withBankroll } from "@ktrader/core/rules/size"
@@ -87,11 +88,11 @@ export function ruleChoices(
 }
 
 const days = (dataset: DatasetView): Pick<Settings, "firstDay" | "lastDay"> => {
-  const open = openDays(dataset)
+  const open = openDays(dataset).slice(-DAYS_OF_A_BACKTEST)
   return { firstDay: open[0]?.day ?? "", lastDay: open.at(-1)?.day ?? "" }
 }
 
-/** The form as it opens: the first rule for this data, on all of its open days. */
+/** The form as it opens: the first rule for this data, on its newest open days. */
 export function settingsFor(
   dataset: DatasetView,
   rules: readonly SavedRuleView[],
@@ -234,7 +235,7 @@ export function lockSteps(
   const days = lockedDays(dataset).length
   if (!rule) return { days, tested: false, committed: null, look: null }
   // The names that the server goes by: worked out from the rules, because an older record holds other hashes.
-  const missing = missingIn(dataset.days)
+  const missing = dataset.ignored ?? missingIn(dataset.days)
   const here = backtestHash(rule, missing)
   // A commitment is for the bot too, and the bot can tell rules apart that are one rule here.
   const everywhere = tradeHash(rule)

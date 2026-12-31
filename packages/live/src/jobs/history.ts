@@ -234,6 +234,8 @@ export interface HistoryDid {
   nightly: Record<string, number>
   /** Saved days that got the strikes of the 15-minute windows, by dataset. */
   strikes: Record<string, number>
+  /** Datasets that could not be read in this run. `earlier-datasets.ts` leaves them alone. */
+  unread: string[]
   /**
    * What went wrong. A dataset that could not be read waits for the next run, and
    * the others go on without it: the sentence then names the dataset.
@@ -256,6 +258,7 @@ export async function runHistory(
     relocked: [],
     nightly: {},
     strikes: {},
+    unread: [],
     problem: null,
   }
   const done = (left: string | null = null) =>
@@ -539,6 +542,7 @@ export async function runHistory(
   }
   if (failed.size > 0) {
     did.state = "behind"
+    did.unread = [...failed.keys()]
     // What ended the whole run says more than what one dataset lacked.
     did.problem ??= problemOf(failed, hasWorked)
   }

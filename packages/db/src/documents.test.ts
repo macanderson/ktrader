@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { unpackBars } from "./bars"
 import { type DocumentStore, memoryStore } from "./blob"
 import {
+  addToEarlierDataset,
   isLocked,
   jsonDocument,
   listDatasets,
   loadDataset,
+  loadEarlierDataset,
   publishDataset,
   readShard,
   saveShard,
@@ -74,6 +76,48 @@ describe("datasets", () => {
     bars(`D${n}-A`, NOW + n * DAY),
     bars(`D${n}-B`, NOW + n * DAY + 900_000),
   ]
+
+  it("take earlier days from two writers at once, and keep the first of a day", async () => {
+    const isSameDay = (a: { to: number }, b: { to: number }) =>
+      Math.floor(a.to / DAY) === Math.floor(b.to / DAY)
+    const add = async (n: number, only?: number) =>
+      addToEarlierDataset(
+        store,
+        about,
+        [await saveShard(store, "windows", day(n).slice(only))],
+        [],
+        isSameDay
+      )
+    await Promise.all([add(-1), add(-3), add(-2)])
+    await add(-2, 1)
+    await addToEarlierDataset(
+      store,
+      about,
+      [],
+      [{ from: NOW - 5 * DAY, to: NOW - 4 * DAY, missingEvents: 96 }],
+      isSameDay
+    )
+    const earlier = await loadEarlierDataset(store, "windows")
+    expect(earlier?.shards.map(({ markets }) => markets)).toEqual([2, 2, 2])
+    expect(earlier?.info).toMatchObject({ from: NOW - 3 * DAY, markets: 6 })
+    expect(earlier?.emptyDays).toHaveLength(1)
+    // They are no part of the dataset itself.
+    expect(await listDatasets(store)).toEqual([])
+    expect(await loadDataset(store, "windows")).toBe(null)
+  })
+
+  it("begin their earlier days with an empty one too, and never write over damaged ones", async () => {
+    const empty = { from: NOW - DAY, to: NOW, missingEvents: 96 }
+    const add = () =>
+      addToEarlierDataset(store, about, [], [empty], () => false)
+    await add()
+    expect(await loadEarlierDataset(store, "windows")).toMatchObject({
+      info: { from: empty.from, to: empty.to, markets: 0 },
+      emptyDays: [empty],
+    })
+    await store.write("datasets/earlier/windows.json", "{}")
+    await expect(add()).rejects.toThrow("cannot be read")
+  })
 
   it("are complete once published, and not visible before", async () => {
     const shards = [

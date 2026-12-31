@@ -22,6 +22,7 @@ import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
+import { DAYS_OF_A_BACKTEST } from "./backtest-days"
 import {
   capability,
   type CapabilityContract,
@@ -232,9 +233,6 @@ const followsEdge = z.strictObject({
     .optional()
     .describe("Days until a result counts half."),
 })
-
-/** How many of the newest open days `backtest_run` reads when nobody says which. */
-export const DAYS_OF_A_BACKTEST = 30
 
 const asJob = z
   .boolean()
@@ -535,7 +533,7 @@ export const CAPABILITIES = {
   backtest_setup: capability({
     title: "Read what backtests can use",
     description:
-      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules.",
+      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules. A test can cover all days from firstOpenDay to lastOpenDay. beginsWithTheSeries says whether there are older ones to come.",
     needs: "backtest",
     effect: "read",
     input: nothing,
@@ -560,7 +558,7 @@ export const CAPABILITIES = {
         .max(365)
         .optional()
         .describe(
-          `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out.`
+          `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out. For all of them give the firstOpenDay of backtest_setup as firstDay.`
         ),
       asJob,
     }),
