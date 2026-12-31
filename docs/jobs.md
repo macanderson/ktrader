@@ -115,11 +115,13 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   more than its four tries (`BULK_PATIENCE`), about two minutes. An outage lasts longer than
   that, so it has no more than the four. When a part of a day still fails, its other requests are
   called off (`createBarsLoader`), so that the next one to read does not stand in line behind them.
-- **Neon.** Four jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
+- **Neon.** Five jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, while Neon is still awake, and the books job two minutes later. The track job reads the bots' runs
-  and trades at minute 31 of every hour, a minute after the copy of the half hour. The shepherd
-  can read it too while it is awake, through the capabilities.
+  and trades at minute 31 of every hour, a minute after the copy of the half hour. The scores job
+  reads which runs were deleted (`book-offers.ts`), at minutes 27 and 57, but only when a test is
+  due. Those are the minutes right before a copy. The shepherd can read it too while it is awake,
+  through the capabilities.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
   `packages/live/src/bars.ts`. Kalshi's weekly maintenance takes two. Learning waits
   that long for a market that Kalshi lists without a result, and one hour for one
