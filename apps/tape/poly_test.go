@@ -1,0 +1,631 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// Every id, question and price in this file is made up: the repository is public.
+const (
+	conditionA = "0xaaaa000000000000000000000000000000000000000000000000000000000001"
+	conditionB = "0xbbbb000000000000000000000000000000000000000000000000000000000002"
+	stranger   = "0xdddd000000000000000000000000000000000000000000000000000000000009"
+	assetA1    = "1000000000000000000000000000000000000000000000000000000000000000000000000000001"
+	assetA2    = "1000000000000000000000000000000000000000000000000000000000000000000000000000002"
+	assetB1    = "2000000000000000000000000000000000000000000000000000000000000000000000000000001"
+)
+
+// polymarket is a stand-in for the market channel: it hands each connection to `talk`.
+func polymarket(t *testing.T, talk func(ctx context.Context, conn *websocket.Conn, visit int)) string {
+	t.Helper()
+	var visits atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		talk(r.Context(), conn, int(visits.Add(1)))
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func polySay(ctx context.Context, conn *websocket.Conn, texts ...string) {
+	for _, text := range texts {
+		_ = conn.Write(ctx, websocket.MessageText, []byte(text))
+	}
+}
+
+func onTape(tape []string, part string) bool {
+	return slices.ContainsFunc(tape, func(line string) bool { return strings.Contains(line, part) })
+}
+
+// hear gives the next command of the recorder. It answers each PING as Polymarket does and leaves it out.
+func hear(ctx context.Context, conn *websocket.Conn) (string, bool) {
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return "", false
+		}
+		if string(data) != "PING" {
+			return string(data), true
+		}
+		polySay(ctx, conn, "PONG")
+	}
+}
+
+// answerPings keeps a connection alive until it ends, and gives every other command to `each`.
+func answerPings(ctx context.Context, conn *websocket.Conn, each func(command string)) {
+	for {
+		command, ok := hear(ctx, conn)
+		if !ok {
+			return
+		}
+		if each != nil {
+			each(command)
+		}
+	}
+}
+
+func testLine(url string) *polyLine {
+	l := newPolyLine("poly-00", url)
+	l.pause, l.ping, l.settling = time.Millisecond, 20*time.Millisecond, 0
+	return l
+}
+
+// listenPoly runs a line until `enough` says so and gives what went on the tape, without the times.
+func listenPoly(t *testing.T, l *polyLine, enough func(tape []string) bool) []string {
+	t.Helper()
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	go l.run(ctx)
+	var tape []string
+	for f := range l.frames {
+		tape = append(tape, string(f.data))
+		if enough(tape) {
+			stop()
+		}
+	}
+	if !enough(tape) {
+		t.Fatalf("the tape never had what the test waits for: %v", tape)
+	}
+	return tape
+}
+
+func commandOf(t *testing.T, text string) polyCommand {
+	t.Helper()
+	var c polyCommand
+	if err := json.Unmarshal([]byte(text), &c); err != nil {
+		t.Fatalf("%q is no command: %v", text, err)
+	}
+	return c
+}
+
+func TestEveryEventOfPolymarketIsKeptAsItCame(t *testing.T) {
+	events := []string{
+		`[{"market":"` + conditionA + `","asset_id":"` + assetA1 + `","timestamp":"1798761600000","hash":"","bids":[{"price":"0.41","size":"30.5"}],"asks":[{"price":"0.44","size":"12"}],"event_type":"book","epoch":"e-1","seq":7,"a_field_of_tomorrow":{"kept":true}}]`,
+		`{"market":"` + conditionA + `","price_changes":[{"asset_id":"` + assetA1 + `","price":"0.42","size":"200","side":"BUY","hash":"","best_bid":"0.42","best_ask":"0.44"}],"timestamp":"1798761600100","event_type":"price_change"}`,
+		`{"asset_id":"` + assetA1 + `","event_type":"last_trade_price","fee_rate_bps":"0","market":"` + conditionA + `","price":"0.44","side":"BUY","size":"12","timestamp":"1798761600200"}`,
+		`{"event_type":"tick_size_change","asset_id":"` + assetA1 + `","market":"` + conditionA + `","old_tick_size":"0.01","new_tick_size":"0.001","timestamp":"1798761600300"}`,
+		`{"event_type":"best_bid_ask","market":"` + conditionA + `","asset_id":"` + assetA1 + `","best_bid":"0.42","best_ask":"0.45","spread":"0.03","timestamp":"1798761600400"}`,
+		`{"event_type":"new_market","id":"1","question":"A made-up question?","market":"` + conditionA + `","slug":"made-up","assets_ids":["` + assetA1 + `","` + assetA2 + `"],"outcomes":["Up","Down"],"timestamp":"1798761600500"}`,
+		`{"event_type":"market_resolved","id":"1","market":"` + conditionA + `","assets_ids":["` + assetA1 + `","` + assetA2 + `"],"winning_asset_id":"` + assetA1 + `","winning_outcome":"Up","timestamp":"1798761600600"}`,
+		`{"event_type":"an_event_of_tomorrow","market":"` + conditionA + `"}`,
+		`[]`,
+	}
+	first := make(chan string, 1)
+	pings := make(chan struct{}, 1)
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		first <- string(data)
+		// The stand-in waits for a PING, so the tape is only whole when the recorder sends them.
+		for {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			if string(data) == "PING" {
+				break
+			}
+		}
+		pings <- struct{}{}
+		polySay(ctx, conn, "PONG")
+		polySay(ctx, conn, events...)
+		answerPings(ctx, conn, nil)
+	})
+	l := testLine(url)
+	l.follow(conditionA, []string{assetA1, assetA2})
+	tape := listenPoly(t, l, func(tape []string) bool { return slices.Contains(tape, `[]`) })
+
+	for _, event := range events {
+		if !slices.Contains(tape, event) {
+			t.Fatalf("%s is not on the tape as it came: %v", event, tape)
+		}
+	}
+	want := `{"assets_ids":["` + assetA1 + `","` + assetA2 + `"],"type":"market","custom_feature_enabled":true}`
+	if got := <-first; got != want {
+		t.Fatalf("the first command is\n%s, want\n%s", got, want)
+	}
+	<-pings
+	for _, line := range tape {
+		if line == "PONG" || strings.Contains(line, "\n") {
+			t.Fatalf("%q is on the tape", line)
+		}
+	}
+	if !onTape(tape, `"event":"connected"`) || !onTape(tape, `"event":"subscribe"`) {
+		t.Fatalf("the tape does not say what the recorder did: %v", tape)
+	}
+}
+
+func TestAMarketWithoutATwinLeavesNothingOnTheTape(t *testing.T) {
+	theirs := `{"event_type":"new_market","id":"9","question":"A question that has no twin?","market":"` + stranger + `","assets_ids":["9"],"outcomes":["Yes","No"]}`
+	theirEnd := `{"event_type":"market_resolved","id":"9","market":"` + stranger + `","assets_ids":["9"],"winning_asset_id":"9","winning_outcome":"Yes"}`
+	ours := `{"event_type":"market_resolved","id":"1","market":"` + conditionA + `","assets_ids":["` + assetA1 + `"],"winning_asset_id":"` + assetA1 + `","winning_outcome":"Up"}`
+	book := `{"event_type":"book","market":"` + conditionA + `","asset_id":"` + assetA1 + `","bids":[],"asks":[],"timestamp":"1","hash":""}`
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		polySay(ctx, conn, theirs, theirEnd, "["+theirs+","+book+","+theirEnd+"]", "["+theirs+"]", ours)
+		answerPings(ctx, conn, nil)
+	})
+	var over []string
+	l := testLine(url)
+	l.over = func(condition string) { over = append(over, condition) }
+	l.follow(conditionA, []string{assetA1})
+	tape := listenPoly(t, l, func(tape []string) bool { return slices.Contains(tape, ours) })
+
+	if onTape(tape, stranger) || onTape(tape, "no twin") {
+		t.Fatalf("a market without a twin is on the tape: %v", tape)
+	}
+	if !slices.Contains(tape, "["+book+"]") {
+		t.Fatalf("the book that came with it is lost: %v", tape)
+	}
+	if got := l.skipped.Load(); got != 5 {
+		t.Fatalf("%d events count as left out, want 5", got)
+	}
+	if !slices.Equal(over, []string{conditionA}) {
+		t.Fatalf("the end of the market was passed on as %v", over)
+	}
+}
+
+func TestItComesBackAfterABreakAndAsksForEverythingAgain(t *testing.T) {
+	asked := make(chan string, 8)
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, visit int) {
+		command, ok := hear(ctx, conn)
+		if !ok {
+			return
+		}
+		asked <- command
+		switch visit {
+		case 1: // hangs up at once
+		case 2: // takes the command and says nothing more, not even PONG
+			<-ctx.Done()
+		default:
+			polySay(ctx, conn, `{"event_type":"best_bid_ask","market":"`+conditionA+`","asset_id":"`+assetA1+`"}`)
+			answerPings(ctx, conn, nil)
+		}
+	})
+	l := testLine(url)
+	l.silence = 200 * time.Millisecond
+	l.follow(conditionA, []string{assetA1})
+	tape := listenPoly(t, l, func(tape []string) bool { return onTape(tape, "best_bid_ask") })
+
+	breaks := 0
+	for _, line := range tape {
+		if strings.Contains(line, `"event":"disconnected"`) {
+			breaks++
+		}
+	}
+	if breaks != 2 {
+		t.Fatalf("%d breaks on the tape, want 2: %v", breaks, tape)
+	}
+	for visit := 1; visit <= 3; visit++ {
+		if c := commandOf(t, <-asked); c.Type != "market" || !c.Custom || !slices.Equal(c.Assets, []string{assetA1}) {
+			t.Fatalf("connection %d began with %+v", visit, c)
+		}
+	}
+}
+
+func TestARefusalOfPolymarketShowsOnTheHealthPage(t *testing.T) {
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		if _, ok := hear(ctx, conn); !ok {
+			return
+		}
+		polySay(ctx, conn, "INVALID OPERATION")
+		answerPings(ctx, conn, nil)
+	})
+	l := testLine(url)
+	l.settling = time.Hour
+	l.follow(conditionA, []string{assetA1})
+	tape := listenPoly(t, l, func(tape []string) bool { return onTape(tape, `"event":"disconnected"`) })
+
+	if !onTape(tape, `"event":"refused"`) || !onTape(tape, "INVALID OPERATION") {
+		t.Fatalf("the refusal is not on the tape: %v", tape)
+	}
+	now := time.Now()
+	h := lookAtPoly(now, now, []*polyLine{l}, matchState{rows: 1, read: now}, now, 0, 0)
+	if h.OK || !strings.Contains(strings.Join(h.Problems, " "), "INVALID OPERATION") {
+		t.Fatalf("the page says %+v", h)
+	}
+}
+
+func TestAnAnswerThatChangesNothingIsNoRefusal(t *testing.T) {
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		polySay(ctx, conn, "NO NEW ASSETS", `{"event_type":"best_bid_ask","market":"`+conditionA+`","asset_id":"`+assetA1+`"}`)
+		answerPings(ctx, conn, nil)
+	})
+	l := testLine(url)
+	l.follow(conditionA, []string{assetA1})
+	tape := listenPoly(t, l, func(tape []string) bool { return onTape(tape, "best_bid_ask") })
+	if onTape(tape, "disconnected") || !onTape(tape, `"text":"NO NEW ASSETS"`) {
+		t.Fatalf("the tape says %v", tape)
+	}
+}
+
+func TestEveryFullHourEachBookIsAskedForInFull(t *testing.T) {
+	asked := make(chan polyCommand, 8)
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		answerPings(ctx, conn, func(command string) { asked <- commandOf(t, command) })
+	})
+	l := testLine(url)
+	l.untilWhole = func() time.Duration { return 50 * time.Millisecond }
+	l.follow(conditionA, []string{assetA1})
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	go l.run(ctx)
+	go func() {
+		for range l.frames {
+		}
+	}()
+	if c := <-asked; c.Type != "market" {
+		t.Fatalf("it began with %+v", c)
+	}
+	// Polymarket sends a book only for an asset that it does not send yet.
+	if c := <-asked; c.Operation != "unsubscribe" || !slices.Equal(c.Assets, []string{assetA1}) {
+		t.Fatalf("at the full hour it said %+v", c)
+	}
+	if c := <-asked; c.Operation != "subscribe" || !c.Custom || !slices.Equal(c.Assets, []string{assetA1}) {
+		t.Fatalf("then it said %+v", c)
+	}
+}
+
+func TestManyAssetsAreAskedForInBatches(t *testing.T) {
+	var assets []string
+	for i := range polyBatch + 5 {
+		assets = append(assets, "7"+strings.Repeat("0", 5)+string(rune('a'+i%26))+strings.Repeat("1", i/26))
+	}
+	asked := make(chan polyCommand, 8)
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		answerPings(ctx, conn, func(command string) { asked <- commandOf(t, command) })
+	})
+	l := testLine(url)
+	l.follow(conditionA, assets)
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	go l.run(ctx)
+	go func() {
+		for range l.frames {
+		}
+	}()
+	first, second := <-asked, <-asked
+	if first.Type != "market" || len(first.Assets) != polyBatch {
+		t.Fatalf("the first command has %d assets and type %q", len(first.Assets), first.Type)
+	}
+	if second.Operation != "subscribe" || len(second.Assets) != 5 {
+		t.Fatalf("the second command has %d assets and operation %q", len(second.Assets), second.Operation)
+	}
+}
+
+// recording is a hub whose lines talk to a stand-in, with everything they put on the tape.
+type recording struct {
+	hub *polyHub
+	mu  sync.Mutex
+	// By stream.
+	tape map[string][]string
+}
+
+func recordWith(t *testing.T, url string, perLine int) *recording {
+	t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	r := &recording{tape: map[string][]string{}}
+	r.hub = newPolyHub(perLine, func(l *polyLine) {
+		l.url, l.pause, l.ping, l.settling = url, time.Millisecond, 20*time.Millisecond, 0
+		go l.run(ctx)
+		go func() {
+			for f := range l.frames {
+				r.mu.Lock()
+				r.tape[l.name] = append(r.tape[l.name], string(f.data))
+				r.mu.Unlock()
+			}
+		}()
+	})
+	return r
+}
+
+func (r *recording) has(stream, part string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return onTape(r.tape[stream], part)
+}
+
+// until waits for the event itself, never for a time.
+func untilIt(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for begun := time.Now(); !done(); time.Sleep(2 * time.Millisecond) {
+		if time.Since(begun) > 20*time.Second {
+			t.Fatalf("it never happened: %s", what)
+		}
+	}
+}
+
+func twin(condition, asset string, to int64) matchRow {
+	return matchRow{Condition: condition, Asset: asset, Kind: "same", To: to}
+}
+
+func TestAListThatChangesIsFollowed(t *testing.T) {
+	var mu sync.Mutex
+	var asked []polyCommand
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		answerPings(ctx, conn, func(command string) {
+			mu.Lock()
+			asked = append(asked, commandOf(t, command))
+			mu.Unlock()
+		})
+	})
+	said := func(operation, asset string) func() bool {
+		return func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.ContainsFunc(asked, func(c polyCommand) bool {
+				return (c.Operation == operation || operation == "first" && c.Type == "market") && slices.Contains(c.Assets, asset)
+			})
+		}
+	}
+	r := recordWith(t, url, 200)
+	now := time.UnixMilli(1_798_761_600_000)
+	later := now.UnixMilli() + 60_000
+
+	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0), twin(conditionA, assetA2, later)}, true, now)
+	untilIt(t, "the first market is asked for", said("first", assetA2))
+
+	// A market comes: the connection that is there takes it.
+	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0), twin(conditionA, assetA2, later), twin(conditionB, assetB1, 0)}, true, now)
+	untilIt(t, "the new market is asked for", said("subscribe", assetB1))
+	if n := len(r.hub.all()); n != 1 {
+		t.Fatalf("%d connections for three assets", n)
+	}
+
+	// A list that was cut short takes nothing out.
+	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0)}, false, now)
+	// A market leaves the list, and the match of an asset ends.
+	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0), twin(conditionA, assetA2, later)}, true, now.Add(2*time.Minute))
+	untilIt(t, "the market that left is given up", said("unsubscribe", assetB1))
+	untilIt(t, "the asset whose match ended is given up", said("unsubscribe", assetA2))
+	if said("unsubscribe", assetA1)() {
+		t.Fatal("the market that stays was given up")
+	}
+	if !r.has("poly-00", `"event":"unsubscribe"`) {
+		t.Fatal("the tape does not say what was given up")
+	}
+}
+
+func TestAMarketThatWasResolvedIsGivenUpAfterAWhileAndNotAskedForAgain(t *testing.T) {
+	var mu sync.Mutex
+	var asked []polyCommand
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		go polySay(ctx, conn, `{"event_type":"market_resolved","id":"1","market":"`+conditionA+`","assets_ids":["`+assetA1+`"],"winning_asset_id":"`+assetA1+`","winning_outcome":"Up"}`)
+		answerPings(ctx, conn, func(command string) {
+			mu.Lock()
+			asked = append(asked, commandOf(t, command))
+			mu.Unlock()
+		})
+	})
+	r := recordWith(t, url, 200)
+	rows := []matchRow{twin(conditionA, assetA1, 0), twin(conditionB, assetB1, 0)}
+	now := time.UnixMilli(1_798_761_600_000)
+	r.hub.apply(rows, true, now)
+	untilIt(t, "the end of the market is on the tape", func() bool { return r.has("poly-00", "market_resolved") })
+	untilIt(t, "the hub knows of it", func() bool { return r.hub.isOver(conditionA) })
+
+	// What Polymarket still says about it right after the end is kept.
+	r.hub.apply(rows, true, time.Now().Add(polyLinger/2))
+	if got := r.hub.all()[0].size(); got != 2 {
+		t.Fatalf("%d assets right after the end, want 2", got)
+	}
+	r.hub.apply(rows, true, time.Now().Add(2*polyLinger))
+	untilIt(t, "the resolved market is given up", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.ContainsFunc(asked, func(c polyCommand) bool { return c.Operation == "unsubscribe" && slices.Contains(c.Assets, assetA1) })
+	})
+	r.hub.apply(rows, true, time.Now().Add(3*polyLinger))
+	if got := r.hub.all()[0].size(); got != 1 {
+		t.Fatalf("%d assets after the end, want 1", got)
+	}
+}
+
+func TestAFullConnectionGetsAnotherOne(t *testing.T) {
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) { answerPings(ctx, conn, nil) })
+	r := recordWith(t, url, 2)
+	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0), twin(conditionA, assetA2, 0), twin(conditionB, assetB1, 0)}, true, time.Now())
+	lines := r.hub.all()
+	if len(lines) != 2 || lines[0].name != "poly-00" || lines[1].name != "poly-01" {
+		t.Fatalf("three assets with room for two make %d connections", len(lines))
+	}
+	// Both assets of a market are on one connection: one frame can name both.
+	if lines[0].size() != 2 || lines[1].size() != 1 {
+		t.Fatalf("the connections hold %d and %d assets", lines[0].size(), lines[1].size())
+	}
+	untilIt(t, "both are connected", func() bool { return r.has("poly-00", "connected") && r.has("poly-01", "connected") })
+}
+
+func TestAMatchedMarketIsOnTheTapeWithinAMinuteOfItsOpening(t *testing.T) {
+	book := func(asset string) string {
+		return `[{"event_type":"book","market":"` + conditionB + `","asset_id":"` + asset + `","bids":[],"asks":[],"timestamp":"1","hash":""}]`
+	}
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		answerPings(ctx, conn, func(command string) {
+			if c := commandOf(t, command); c.Operation != "unsubscribe" {
+				for _, asset := range c.Assets {
+					polySay(ctx, conn, book(asset))
+				}
+			}
+		})
+	})
+	list := filepath.Join(t.TempDir(), "match.jsonl")
+	write := func(lines ...string) {
+		// As the matcher has to write it: whole, under another name, then renamed.
+		if err := os.WriteFile(list+".new", []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(list+".new", list); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := `{"condition_id":"` + conditionA + `","asset_id":"` + assetA1 + `","kalshi_ticker":"KXMADEUP-1","kind":"same","differs":"","why":"rule","checked_by":"rules","from_ts":1798761600000,"to_ts":0}`
+	write(first)
+	r := recordWith(t, url, 200)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go r.hub.keep(ctx, list, time.Millisecond)
+	untilIt(t, "the first market is on the tape", func() bool { return r.has("poly-00", assetA1+`","bids"`) })
+
+	write(first, `{"condition_id":"`+conditionB+`","asset_id":"`+assetB1+`","kalshi_ticker":"KXMADEUP-2","kind":"near","differs":"settles on another index","from_ts":1798761600000}`)
+	untilIt(t, "the market that opened is on the tape", func() bool { return r.has("poly-00", assetB1+`","bids"`) })
+	if state := r.hub.state(); state.problem != "" || state.rows != 2 || state.markets != 2 || state.assets != 2 {
+		t.Fatalf("the hub says %+v", state)
+	}
+
+	// The test above waits for the event. The minute holds by these two: how often the list is
+	// read, and how long a market that needs a connection of its own waits for the dial at most.
+	// While Polymarket turns connections down no time holds, and the health page says so.
+	if worst := matchEvery + polyDial; worst >= time.Minute {
+		t.Fatalf("a market can take %s to be asked for", worst)
+	}
+}
+
+func TestOnlyTwinsOfTheListAreFollowed(t *testing.T) {
+	now := time.UnixMilli(1_798_761_600_000)
+	rows, whole, problem := parseMatch([]byte(strings.Join([]string{
+		`{"condition_id":"` + conditionA + `","asset_id":"` + assetA1 + `","kalshi_ticker":"KXMADEUP-1","kind":"same"}`,
+		``,
+		`{"condition_id":"` + conditionB + `","asset_id":"` + assetB1 + `","kalshi_ticker":"KXMADEUP-2","kind":"no"}`,
+		`{"condition_id":"` + conditionB + `","asset_id":"` + assetA2 + `","kalshi_ticker":"KXMADEUP-2","kind":"near","to_ts":` + "1798761500000" + `}`,
+	}, "\n")))
+	if !whole || problem != "" || len(rows) != 3 {
+		t.Fatalf("%d rows, whole %t, %q", len(rows), whole, problem)
+	}
+	var live []string
+	for _, r := range rows {
+		if r.live(now) {
+			live = append(live, r.Asset)
+		}
+	}
+	if !slices.Equal(live, []string{assetA1}) {
+		t.Fatalf("followed: %v", live)
+	}
+}
+
+func TestAMatchListThatCannotBeReadTakesNothingOut(t *testing.T) {
+	good := `{"condition_id":"` + conditionA + `","asset_id":"` + assetA1 + `","kalshi_ticker":"KXMADEUP-1","kind":"same"}`
+	for name, text := range map[string]string{
+		"a line that is cut":       good + "\n" + `{"condition_id":"` + conditionB,
+		"a row without an asset":   good + "\n" + `{"condition_id":"` + conditionB + `","kind":"same"}`,
+		"an end in seconds":        good + "\n" + `{"condition_id":"` + conditionB + `","asset_id":"` + assetB1 + `","kind":"same","to_ts":1798761600}`,
+		"an empty list":            "\n",
+		"a kind that nobody knows": good + "\n" + `{"condition_id":"` + conditionB + `","asset_id":"` + assetB1 + `","kind":"maybe"}`,
+	} {
+		rows, whole, problem := parseMatch([]byte(text))
+		if whole || problem == "" {
+			t.Errorf("%s counts as a whole list", name)
+		}
+		if name != "an empty list" && (len(rows) != 1 || rows[0].Asset != assetA1) {
+			t.Errorf("%s: the rows that can be read are %v", name, rows)
+		}
+	}
+
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) { answerPings(ctx, conn, nil) })
+	r := recordWith(t, url, 200)
+	list := filepath.Join(t.TempDir(), "match.jsonl")
+	if err := os.WriteFile(list, []byte(good+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go r.hub.keep(ctx, list, time.Millisecond)
+	untilIt(t, "the market is followed", func() bool { return r.hub.state().assets == 1 })
+	if err := os.Remove(list); err != nil {
+		t.Fatal(err)
+	}
+	untilIt(t, "the hub says that the list is gone", func() bool { return r.hub.state().problem != "" })
+	if state := r.hub.state(); state.assets != 1 {
+		t.Fatalf("a list that is gone took the market out: %+v", state)
+	}
+	now := time.Now()
+	if h := lookAtPoly(now, now.Add(-time.Hour), r.hub.all(), r.hub.state(), now, 0, 0); h.OK {
+		t.Fatal("the list is gone and the page says ok")
+	}
+}
+
+func TestThePageOfPolymarketSaysWhatIsWrong(t *testing.T) {
+	now := time.Now()
+	started := now.Add(-time.Hour)
+	well := matchState{rows: 2, markets: 1, assets: 2, read: now}
+	idle := newPolyLine("poly-01", "")
+	if h := lookAtPoly(now, started, []*polyLine{idle}, well, now, 0, 0); !h.OK {
+		t.Fatalf("a connection with nothing to ask for is a problem: %v", h.Problems)
+	}
+	busy := newPolyLine("poly-00", "")
+	busy.follow(conditionA, []string{assetA1})
+	for name, h := range map[string]polyHealth{
+		"a connection that is down":           lookAtPoly(now, started, []*polyLine{busy}, well, now, 0, 0),
+		"a list of twins that names nothing":  lookAtPoly(now, started, nil, matchState{read: now}, now, 0, 0),
+		"a list of twins that was never read": lookAtPoly(now, started, nil, matchState{rows: 2}, now, 0, 0),
+		"a list of events that does not come": lookAtPoly(now, started, nil, well, now.Add(-3*polyListEvery-time.Minute), 0, 0),
+		"a bucket that takes nothing":         lookAtPoly(now, started, nil, well, now, 3, now.Add(-11*time.Minute).UnixNano()),
+	} {
+		if h.OK {
+			t.Errorf("%s and the page says ok", name)
+		}
+	}
+	if h := lookAtPoly(now, started, nil, well, now, 3, now.UnixNano()); !h.OK || h.Markets != 1 || h.Assets != 2 {
+		t.Fatalf("the page says %+v", h)
+	}
+}
+
+func TestPolymarketSettingsNeedNoKey(t *testing.T) {
+	env := map[string]string{"TAPE_BUCKET": "b", "AWS_REGION": "r", "TAPE_DIR": "/d", "TAPE_POLY_MATCH": "/d/match.jsonl"}
+	s, err := readPolySettings(func(name string) string { return env[name] })
+	if err != nil || s.perLine != 200 || s.port != 8788 || s.match != "/d/match.jsonl" {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	env["TAPE_POLY_ASSETS"], env["TAPE_HEALTH_PORT"] = "350", "8790"
+	if s, err = readPolySettings(func(name string) string { return env[name] }); err != nil || s.perLine != 350 || s.port != 8790 {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	env["TAPE_POLY_ASSETS"] = "0"
+	if _, err := readPolySettings(func(name string) string { return env[name] }); err == nil {
+		t.Fatal("no asset on a connection and no complaint")
+	}
+	delete(env, "TAPE_POLY_ASSETS")
+	delete(env, "TAPE_POLY_MATCH")
+	if _, err := readPolySettings(func(name string) string { return env[name] }); err == nil || !strings.Contains(err.Error(), "TAPE_POLY_MATCH") {
+		t.Fatalf("no list of twins and the complaint is %v", err)
+	}
+}
