@@ -3,6 +3,10 @@ import { knowsList, type Micros } from "@ktrader/core"
 import { isOldBot, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
 import { accountValue } from "@ktrader/core/money"
 import {
+  predictionsBalance,
+  sharedCapital,
+} from "@ktrader/core/predictions-balance"
+import {
   can,
   listNewestRuns,
   ownerOfBot,
@@ -84,28 +88,38 @@ function lineOf(
     account:
       status === null
         ? null
-        : (status.worth ?? accountValue(status.cash, status.positions)),
+        : sharedCapital(status)
+          ? (status.worth ?? accountValue(status.cash, status.positions))
+          : predictionsBalance(status),
     run,
   }
 }
 
 /**
- * The capital of every account that the bots trade in, added up. The bots in one account
+ * The predictions balance of every account that the bots trade in, added up. The bots in one account
  * all report the same capital, so of each account the newest report counts alone. A bot
  * that names no account comes from before they could be picked: they were all in one.
+ * Null when one of them is not known: a sum without it would be too small.
  */
 function capitalOf(statuses: readonly BotReading["status"][]): Micros | null {
-  const newest = new Map<number, { ts: number; all: Micros }>()
+  const newest = new Map<number, { ts: number; all: Micros | null }>()
   for (const status of statuses) {
     if (!status?.capital) continue
     const account = status.accounts?.used ?? 0
-    const { heartbeatTs: ts, capital } = status
+    const { heartbeatTs: ts, capital, cashElsewhere = 0 } = status
+    const isKnown = predictionsBalance(status) !== null
     if (ts > (newest.get(account)?.ts ?? -Infinity))
-      newest.set(account, { ts, all: capital.all })
+      newest.set(account, {
+        ts,
+        all: isKnown ? capital.all + cashElsewhere : null,
+      })
   }
   return newest.size === 0
     ? null
-    : [...newest.values()].reduce((sum, { all }) => sum + all, 0)
+    : [...newest.values()].reduce<Micros | null>(
+        (sum, { all }) => (sum === null || all === null ? null : sum + all),
+        0
+      )
 }
 
 /** `tools` may be those of any bot: this is about all of them. */

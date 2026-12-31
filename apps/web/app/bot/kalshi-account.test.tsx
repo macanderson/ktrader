@@ -116,22 +116,18 @@ describe("the choice of the account at Kalshi", () => {
     expect(page).toContain("Trade in this account")
   })
 
-  it("names apart what lies where the bot can't use it, and says so", () => {
+  it("counts all predictions cash of an account, and says what the bot can't use of it", () => {
     // Money that a person moved into the subaccount, and not yet to the exchange with the crypto markets.
     const empty = { subaccount: 3, cash: 0, cashElsewhere: 100_000_000 }
     // Less than a cent is not worth a word.
-    const crumbs = { ...MAIN, cashElsewhere: 9_900 }
+    const crumbs = { ...MAIN, cashElsewhere: 4_900 }
     const shown = reading({ usable: [crumbs, empty] })
     expect(accountPick(shown)).toMatchObject({
       choices: [
         { subaccount: 0, label: "Main account: $500.00 in cash" },
-        {
-          subaccount: 3,
-          label:
-            "Subaccount 3: $0.00 in cash, and $100.00 in other parts of your predictions account",
-        },
+        { subaccount: 3, label: "Subaccount 3: $100.00 in cash" },
       ],
-      note: "The next start trades with the cash of the account that you pick. The bot can only trade with what is in the part that pays for its contracts.",
+      note: "The next start trades with the cash of the account that you pick. The bot can't use $100.00 in subaccount 3 yet: Kalshi keeps it ready for other contracts.",
     })
   })
 

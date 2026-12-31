@@ -142,9 +142,10 @@ test.describe("Setups", () => {
     const main = await openReal(page)
     const status = panel(main, "Bot status")
     await expect(status).toContainText("Nothing trades now.")
-    // Kalshi keeps some of the cash where the bot cannot use it.
+    // The account is all predictions cash, also what the bot can't use yet.
+    await expect(status).toContainText("Account$437.38$437.38 in cash")
     await expect(status).toContainText(
-      "Another $25.00 is in your Kalshi predictions account, in a part that does not pay for these contracts. The bot can't use it there. The bot moves it once it trades."
+      "The bot can't use $25.00 of your balance yet: Kalshi keeps it ready for other contracts. The bot moves it once it trades."
     )
     await expect(
       status.getByRole("link", { name: "Move it on Kalshi" })

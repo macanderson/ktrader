@@ -1,4 +1,9 @@
-import { type BotControl, type BotStatus, DEFAULT_LIMITS } from "@ktrader/core"
+import {
+  type BotControl,
+  type BotStatus,
+  type BotStatusDetails,
+  DEFAULT_LIMITS,
+} from "@ktrader/core"
 import { DEFAULT_EDGE } from "@ktrader/core/edge-track"
 import {
   DEFAULT_MONEY,
@@ -35,6 +40,7 @@ import {
   settingsNow,
   sizingSentence,
   sizingWords,
+  worthLabel,
   worthOf,
 } from "./money"
 
@@ -744,6 +750,27 @@ describe("what the account behind the page is worth", () => {
         control: { ...control, mode: "live" },
       })
     ).toBe(worth)
+  })
+
+  it("is called the account only when it is all of the predictions balance", () => {
+    const label = (more: Partial<BotStatusDetails>) =>
+      worthLabel({
+        side: "real",
+        status: { ...status, ...more },
+        control: { ...control, mode: "live" },
+      })
+    const accounts = { used: 0, usable: null, isBound: false }
+    const cashElsewhere = 20 * DOLLAR
+    expect(label({})).toBe("The account now")
+    expect(label({ cashElsewhere, worth: 67_750_000 })).toBe("The account now")
+    expect(label({ cashElsewhere })).toBe("What the bot can use now")
+    expect(label({ accounts })).toBe("What the bot can use now")
+    expect(label({ capital: { all: 100 * DOLLAR, of: 1, whole: 2 } })).toBe(
+      "Its share now"
+    )
+    expect(worthLabel({ side: "real", status: null, control })).toBe(
+      "An account of"
+    )
   })
 
   it("is what a paper account starts with while the bot has said nothing", () => {
