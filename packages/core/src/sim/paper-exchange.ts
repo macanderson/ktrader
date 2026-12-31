@@ -6,6 +6,8 @@
  *
  * - An order that trades at once gets the size on offer at the prices on offer, and
  *   pays the fee. What it took stays gone for as long as that price is in the book.
+ *   Some markets come without a book, only with their best prices. There nothing is
+ *   offered or known to wait behind the best price.
  * - A waiting order joins the end of the queue. It fills once the size ahead of it
  *   has traded, or when somebody trades or offers through its price.
  * - Orders and cancels arrive after a delay and meet the book as it is by then.
@@ -73,6 +75,11 @@ interface Market {
   spec: MarketSpec
   /** What others offer on each side, best price first. Null until there is a picture. */
   levels: Record<BookSide, BookLevel[]> | null
+  /**
+   * A whole book has come on this connection. Without one only the best prices are
+   * news, so a level that was best before cannot be said to be there still.
+   */
+  hasBook: boolean
   /** The time of that picture. */
   seenTs: number
   /** Contracts that we took from a price that is still shown. */
@@ -316,20 +323,32 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
 
   /* The market */
 
-  /** A new picture of the book. An older one than the last is ignored. */
+  /**
+   * A new picture of the book, or only of its best prices. An older one than the
+   * last is ignored.
+   */
   function show(
     ticker: string,
     seenTs: number,
+    isBook: boolean,
     next: (last: Record<BookSide, BookLevel[]>) => Record<BookSide, BookLevel[]>
   ): void {
     const market = markets.get(ticker)
     if (!market || seenTs < market.seenTs) return
     market.seenTs = seenTs
-    market.levels = next(market.levels ?? { bid: [], ask: [] })
+    market.hasBook ||= isBook
+    // Without a book the levels of the last picture are not added to the new one.
+    const last = market.hasBook ? market.levels : null
+    market.levels = next(last ?? { bid: [], ask: [] })
     for (const book of ["bid", "ask"] as const) {
       const shown = new Set(market.levels[book].map(({ price }) => price))
-      for (const price of market.taken[book].keys())
-        if (!shown.has(price)) market.taken[book].delete(price)
+      const best = market.levels[book][0]?.price
+      for (const price of market.taken[book].keys()) {
+        // Behind a best price alone, what was taken may still be there when it is the best again.
+        const isHidden =
+          !market.hasBook && best !== undefined && isBetter(book, best, price)
+        if (!shown.has(price) && !isHidden) market.taken[book].delete(price)
+      }
     }
     for (const book of ["bid", "ask"] as const)
       for (const own of inLine(ticker, book)) meetBook(own, market)
@@ -363,6 +382,7 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
         markets.set(spec.ticker, {
           spec,
           levels: null,
+          hasBook: false,
           seenTs: -Infinity,
           taken: { bid: new Map(), ask: new Map() },
         })
@@ -394,6 +414,7 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
         // A new connection. What was seen before it is out of date.
         for (const market of markets.values()) {
           market.levels = null
+          market.hasBook = false
           market.seenTs = -Infinity
         }
         return
@@ -401,11 +422,11 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
         return follow(event.markets)
       case "book": {
         const { ticker, ts, bids, asks } = event.book
-        return show(ticker, ts, () => ({ bid: bids, ask: asks }))
+        return show(ticker, ts, true, () => ({ bid: bids, ask: asks }))
       }
       case "quotes":
         for (const { ticker, ts, bid, bidQty, ask, askQty } of event.quotes)
-          show(ticker, ts, (last) => ({
+          show(ticker, ts, false, (last) => ({
             bid: withBest(last.bid, "bid", bid, bidQty),
             ask: withBest(last.ask, "ask", ask, askQty),
           }))
@@ -488,7 +509,7 @@ const without = (
     qty: Math.max(0, qty - (taken.get(price) ?? 0)),
   }))
 
-/** The known levels with the best one replaced. Better ones are gone, worse ones stay as they were last seen. */
+/** The levels of a book with the best one replaced. Better ones are gone, worse ones stay as they were last seen. */
 const withBest = (
   levels: readonly BookLevel[],
   book: BookSide,

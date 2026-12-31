@@ -10,15 +10,15 @@ Settings, Rules, Rulesets, New branch ruleset. Target: the default branch. Turn 
 - **Require a pull request before merging**, with 0 approvals. Nobody can approve their own.
 - **Require status checks to pass**, with these seven names:
 
-| Check                           | What it proves                                                                           |
-| ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `Lint, type-check, test, build` | Lint with the import rules, types, unit tests, build, and the rules in `.github/checks/` |
-| `Browser tests`                 | All parts of the browser tests passed, on the production build                           |
-| `The AWS templates`             | Both servers' templates are valid. Each server reads only the keys of what runs on it    |
-| `New dependencies`              | A pull request adds no package with a known serious hole                                 |
-| `No secrets`                    | The new commits hold no key                                                              |
-| `The recorder's image`          | The image builds, starts, refuses to run without a key, and is replaced when it fails    |
-| `The bot's image`               | The same for the bot, and its sign of life                                               |
+| Check                           | What it proves                                                                                                 |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `Lint, type-check, test, build` | Lint with the import rules, types, unit tests, those of `research/`, build, and the rules in `.github/checks/` |
+| `Browser tests`                 | All parts of the browser tests passed, on the production build                                                 |
+| `The AWS templates`             | Both servers' templates are valid. Each server reads only the keys of what runs on it                          |
+| `New dependencies`              | A pull request adds no package with a known serious hole                                                       |
+| `No secrets`                    | The new commits hold no key                                                                                    |
+| `The recorder's image`          | The image builds, starts, refuses to run without a key, and is replaced when it fails                          |
+| `The bot's image`               | The same for the bot, and its sign of life                                                                     |
 
 - **Require branches to be up to date before merging**. Two pull requests can each be green
   and break `main` together. With this on, the second one is tested again with the first in it.

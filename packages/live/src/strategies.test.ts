@@ -10,7 +10,11 @@ import { replayRun } from "@ktrader/core/sim/backtest"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { summarizeDays, tallyDays } from "@ktrader/core/sim/stats"
-import { bodyHash, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import {
+  bodyHash,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import { playWindow } from "@ktrader/core/strategy/window"
 import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { DocumentStore, Viewer } from "@ktrader/db"
@@ -21,7 +25,12 @@ import { describe, expect, it } from "vitest"
 import type { BarsLoader } from "./bars"
 import { keepNewsDays } from "./news-days"
 import type { FollowedVersion } from "./strategies"
-import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
+import {
+  advanceStrategies,
+  documentOf,
+  readStrategies,
+  seriesOfMarket,
+} from "./strategies"
 import { newsAt } from "./testing/calendar"
 import { fakePast, windowAt } from "./testing/fake-past"
 import { advanceTrust, beginNightlyTrust, readTrust } from "./trust"
@@ -131,6 +140,40 @@ describe("advanceStrategies", () => {
     expect(up?.net).toBeGreaterThan(1_500)
     expect(up?.net).toBeGreaterThan(up?.margin ?? Infinity)
     expect(down?.net).toBeLessThan(-1_500)
+  })
+
+  it("follows no version that one price a minute cannot answer", async () => {
+    const versions = ["follow-bitcoin@1", "both-sides@1", "big-orders@1"].map(
+      (id) => {
+        const version = findVersion(id)
+        if (!version) throw new Error(`The catalog lost ${id}.`)
+        return version
+      }
+    )
+    const store = memoryStore()
+    await catchUp(store, fakePast().load, NOW, [UP, ...versions])
+    expect((await read(store))?.versions.map(({ hash }) => hash)).toEqual([
+      UP.hash,
+    ])
+
+    // What an older version of the code saved of them is not shown either.
+    const document = documentOf(ME, "KXBTC15M")
+    const { value, etag } = await document.load(store)
+    if (!value) throw new Error("Nothing was saved.")
+    await document.replace(
+      store,
+      {
+        ...value,
+        versions: [
+          ...value.versions,
+          ...versions.map(({ hash }) => ({ hash, from: CLOSE, days: [] })),
+        ],
+      },
+      etag
+    )
+    expect((await read(store))?.versions.map(({ hash }) => hash)).toEqual([
+      UP.hash,
+    ])
   })
 
   it("counts what a replay of the same windows does, with the trust of each night", async () => {

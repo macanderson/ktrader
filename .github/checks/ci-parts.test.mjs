@@ -125,12 +125,38 @@ describe("the parts of CI", () => {
   })
 })
 
+// The Python in research/ is no workspace, so turbo and the parts know nothing of it.
+describe("the research programs", () => {
+  it("have every test file run by pytest, on every pull request", () => {
+    const run = job("research")
+    assert.match(run, /\spytest research$/m)
+    assert.doesNotMatch(run, /^ {4}if:/m)
+    const withTests = execFileSync(
+      "git",
+      ["grep", "-lE", "^\\s*(async )?def test_", "--", "research"],
+      { cwd: ROOT, encoding: "utf8" }
+    )
+      .trim()
+      .split("\n")
+    assert.ok(withTests.length >= 3)
+    assert.deepEqual(
+      // `pytest research` finds them by these names alone.
+      withTests.filter((file) => !/\/test_[^/]*\.py$|_test\.py$/.test(file)),
+      [],
+      "Name these test_*.py, or nothing runs their tests."
+    )
+  })
+})
+
 describe("the last job", () => {
   const last = job("check")
 
-  it("waits for the parts and the build, under the name that main requires", () => {
+  it("waits for the parts, the build and the research tests, under the name that main requires", () => {
     assert.match(last, /^ {4}name: Lint, type-check, test, build$/m)
-    assert.match(last, /^ {4}needs: \[part, build\]\n {4}if: always\(\)$/m)
+    assert.match(
+      last,
+      /^ {4}needs: \[part, build, research\]\n {4}if: always\(\)$/m
+    )
     // An image goes to its server only when this job is green.
     assert.match(job("release"), /^ {6}- check$/m)
   })
@@ -169,13 +195,14 @@ describe("the last job", () => {
 
   it("is green only when all of them are", () => {
     const [, command = ""] = /^ {6}- run: (.+)$/m.exec(last) ?? []
-    const isGreen = (PARTS, BUILD) =>
-      spawnSync("bash", ["-ec", command], { env: { PARTS, BUILD } }).status ===
-      0
-    assert.ok(isGreen("success", "success"))
+    const isGreen = (PARTS, BUILD, RESEARCH) =>
+      spawnSync("bash", ["-ec", command], { env: { PARTS, BUILD, RESEARCH } })
+        .status === 0
+    assert.ok(isGreen("success", "success", "success"))
     for (const result of ["failure", "cancelled", "skipped", ""]) {
-      assert.equal(isGreen(result, "success"), false, `parts: ${result}`)
-      assert.equal(isGreen("success", result), false, `build: ${result}`)
+      assert.equal(isGreen(result, "success", "success"), false, result)
+      assert.equal(isGreen("success", result, "success"), false, result)
+      assert.equal(isGreen("success", "success", result), false, result)
     }
   })
 })

@@ -38,7 +38,7 @@ flowchart LR
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
 | `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
-| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent (types only)            |
+| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                         |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
@@ -98,12 +98,13 @@ its live call shows.
 
 **The index.** These contracts settle on a 60-second average of the CF Benchmarks
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
-use the median of several exchanges (`estimate`), and the page says so. When the
-official index says nothing for more than two seconds, the estimate stands in until it
-is back. Odds need a reading that is at most two seconds old, so on the page they go on
-without a break (`live/coin-price.ts`). The hub that the server and the bot read makes its
-first estimate only after three seconds without the index (`estimateIndex` in
-`packages/live/src/hub.ts`), so their odds pause for one to two seconds. The odds also rest on how much the coin moved in each
+use the median of several exchanges (`estimate`), and the page says so. Odds need a reading
+that is at most two seconds old. So when the newest official one is older, because the
+index says nothing or because its readings arrive late, the estimate stands in until a
+young one is back (`live/coin-price.ts`). The page's worker makes an estimate all the
+time, and the hub that the server and the bot read makes one once a second while it
+is needed (`estimateIndex` in `packages/live/src/hub.ts`), so their odds can pause for up to
+a second. The odds also rest on how much the coin moved in each
 minute that has ended. A minute ends with the reading that is dated exactly on it, and
 it is in the odds as soon as that reading arrives. `minuteTs` of a view says which
 minute was the last one, and `waitForMinute` (`live/minute-wait.ts`) says how long a
@@ -421,10 +422,14 @@ can be compared by it.
 numbers of a run do not say by themselves. It replays the same rule on the same markets, so
 it is no new try.
 
-- **Luck.** Every trade that was held to the result is settled again as a fair bet at the
+- **Luck.** Every entry, held to its market's result, is settled again as a fair bet at the
   price it paid, a thousand times. Such a run loses its fees on average and nothing else.
-  The check says how many of those runs the real one beat. Trades that ended at the same
-  moment share one draw. Results are never swapped between markets: a 5¢ contract would
+  The check says how many of those runs the same entries beat at the real results. A trade
+  that got out or sold early is read as held too, with every fee it paid (`heldToResult`): a stop leaves mostly
+  winners to be held and a target mostly losers, so what is left is no fair bet. So the
+  check does not test the exits. For a rule with such trades it does not hold while the
+  rule made no money, and stays open where it made money with entries that did not beat
+  luck. Trades of the same close share one draw. Results are never swapped between markets: a 5¢ contract would
   then win half the time, and any rule that buys the cheap side would win. How many runs
   a result has to beat depends on the tries on the same data (`luckBar`): the one chance
   in twenty of being wrong is shared out over all of them, as it is for the bar of the
@@ -553,11 +558,15 @@ The strategies and their versions are a list in the code
 still tested each night, but it is no longer listed or offered. A result belongs to the rule that made it, whatever the size
 (`bodyHash`), so backtests and runs of any size count for the same version.
 
-`advanceStrategies` in `packages/live/src/strategies.ts` follows every version on Kalshi's
+`advanceStrategies` in `packages/live/src/strategies.ts` follows the versions on Kalshi's
 real prices with the other jobs. Each finished event is replayed with the backtester's own
 code (`playEvent`), one contract a trade, whether or not a bot trades it. All of it can be
 worked out again from Kalshi's past prices, so losing the document costs a few minutes and
 nothing else. A version that is new in the list gets the last 45 days too.
+
+The saved prices are one a minute. A version that they cannot answer (`savedDaysProblem`
+in `packages/core/src/sim/backtest.ts`) is not followed: the replay would trade it on
+another signal than the bot's. The page then says why it has no test.
 
 All price levels of an hour settle on one number, so an hour counts as one result however
 many levels a rule traded. The hour that ends at 5 PM in New York is left out, because its

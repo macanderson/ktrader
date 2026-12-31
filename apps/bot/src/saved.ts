@@ -118,9 +118,10 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   shares: Shares
   /**
    * By market: what a person holds there by hand, so the account's position less
-   * what the shares add up to. Below zero for the other side. With it the shares
-   * still fit the account after a restart. Without it they would be thrown away,
-   * and the bot would take a person's contracts for its own and sell them.
+   * what the shares add up to. Below zero for the other side, and zero once a
+   * person holds nothing there any more. With it the shares still fit the account
+   * after a restart. Without it they would be thrown away, and the bot would take
+   * a person's contracts for its own and sell them.
    */
   byHand: Readonly<Record<string, Qty>>
   /** What the losses are measured against once money was paid in or taken out. Null while the account alone says it. */
@@ -263,11 +264,11 @@ function sharesOf(
   { shares: value, byHand: noted }: Pick<Partial<Unread>, "shares" | "byHand">
 ): Pick<Books, "shares" | "byHand"> {
   const saved = isRecord(value) ? (value as Shares) : {}
+  // Zero is kept: the person holds nothing there any more, and the cost in the account is still the exchange's (`ownOfBooked`).
   const theirs = Object.fromEntries(
     Object.entries(isRecord(noted) ? noted : {}).filter(
       (one): one is [string, number] =>
         Number.isSafeInteger(one[1]) &&
-        one[1] !== 0 &&
         !account.results[one[0]] &&
         markets[one[0]] !== undefined
     )
