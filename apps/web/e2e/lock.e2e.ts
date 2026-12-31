@@ -295,10 +295,9 @@ test.describe("locked with a key", () => {
     await page.goto("/bot?practice=1")
     await signIn(page)
     await page.waitForURL("**/bot?practice=1")
+    // The page has read the bot once.
     await expect(
-      seen(page.getByRole("main")).getByRole("button", {
-        name: "All trades",
-      })
+      seen(page.getByRole("main")).getByRole("region", { name: "Bot status" })
     ).toBeVisible()
     // The session ends: it ran out, or the owner signed out in another tab.
     await context.clearCookies({ name: SESSION })

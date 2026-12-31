@@ -94,6 +94,8 @@ async function openRow(main: Locator, title: string): Promise<Locator> {
   await expect(panel(seen(page.getByRole("main")), "The rule")).toBeVisible()
   const opened = seen(page.getByRole("main"))
   await expect(opened.getByRole("status")).toHaveCount(0)
+  // Next sends the title of a page after its content.
+  await expect(page).toHaveTitle(/\S/)
   return opened
 }
 
