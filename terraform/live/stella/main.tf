@@ -32,7 +32,7 @@ locals {
   parameters = "/ktrader/stella"
   # The version of apps/stella that runs: a commit on GitHub. The machine takes a new one by
   # itself within five minutes, and the sessions go on (apps/stella/deploy/update.sh).
-  commit = "e972111879f1ad8a49425846a8c96e6c0cb7750f"
+  commit = "c8b4a2832bce1255ec4fbfe93b597f73dc267e45"
   # Two parts of the machine have to be in one zone: the disk cannot leave it.
   zone = "us-east-2a"
 }
