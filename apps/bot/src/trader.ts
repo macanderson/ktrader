@@ -1380,12 +1380,13 @@ export class Trader {
           : `The process ${abandoned.holder} has not renewed its lease for ${Math.round(this.timing.leaseMs / 1_000)} seconds, although the lease names a later end. This process takes over.`
       )
     this.leaseSeen = null
-    this.peeked = null
     const decided = await this.decisionsBefore()
     // From here on nothing waits, so that nobody sees half of the change.
     // What had no answer when the last process ended may have been sent or not.
     const { books, lost } = booksOf(answer.saved)
     this.saved = { ...books, ledger: recoverLedger(books.ledger) }
+    // Not before the wait above: a bot that looks meanwhile would have the desk drop these series.
+    this.peeked = null
     this.sent.takeOver(this.saved.ledger, now)
     for (const id of books.groups) this.ownGroups.add(id)
     this.etag = answer.etag
