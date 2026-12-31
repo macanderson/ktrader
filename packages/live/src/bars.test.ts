@@ -15,7 +15,6 @@ import {
   eventsIn,
   goOnFrom,
   nextBars,
-  openBefore,
   PAST_SERIES,
   RESULT_WAIT_MS,
   startFor,
@@ -33,6 +32,8 @@ import { hourSpecs, windowSpec } from "./testing/specs"
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const WINDOW = 15 * MINUTE
+/** How long after a close its result comes. */
+const SETTLES_AFTER = 5_000
 /** A Monday, 10 AM in New York. */
 const CLOSE = Date.UTC(2026, 11, 28, 15)
 
@@ -59,6 +60,7 @@ interface FakeOptions {
   /** One minute of one contract. Undefined when Kalshi has none. */
   candleAt?: (ticker: string, endTs: number) => Candle | undefined
   change?: (spec: MarketSpec) => Partial<MarketRow>
+  /** Each market is only where its result puts it: in the archive before this, else in the live list. */
   archivedBefore?: number
   missingCharts?: boolean
   /** When the timetable has no event, so that Kalshi knows no chart. */
@@ -125,6 +127,11 @@ function kalshi({
       return Promise.resolve(
         specs
           .filter((spec) => !closeTs || spec.eventTicker === eventTicker)
+          .filter(
+            (spec) =>
+              spec.closeTs + SETTLES_AFTER < archivedBefore ===
+              (archive ?? false)
+          )
           .map(settled)
       )
     },
@@ -343,8 +350,45 @@ describe("createBarsLoader", () => {
       { count: 25, archive: true },
       { count: 25, archive: false },
       { count: 21, archive: false },
+      // The windows of the second piece that settled at the cutoff or later.
+      { count: 3, archive: false },
     ])
     expect(bars.every(({ odds }) => odds[7] !== 0)).toBe(true)
+  })
+
+  it("finds the last window of a day that settled after the archive's end, with its own candles", async () => {
+    const { rest, asked } = kalshi({ archivedBefore: CLOSE })
+    const candles: [number, boolean | undefined][] = []
+    const bars = await createBarsLoader({
+      ...rest,
+      candles: (tickers, period, signal) => {
+        candles.push([tickers.length, period.archive])
+        return rest.candles(tickers, period, signal)
+      },
+    })({ series: "KXBTC15M", from: CLOSE - 2 * WINDOW, to: CLOSE })
+    expect(bars.map(({ closeTs }) => closeTs)).toEqual([
+      CLOSE - 2 * WINDOW,
+      CLOSE - WINDOW,
+      CLOSE,
+    ])
+    expect(asked).toEqual([
+      { count: 3, archive: true },
+      { count: 1, archive: false },
+    ])
+    expect(candles).toEqual([
+      [2, true],
+      [1, false],
+    ])
+  })
+
+  it("finds an hour that settled after the archive's end", async () => {
+    const { rest } = kalshi({ archivedBefore: CLOSE })
+    const bars = await createBarsLoader(rest)({
+      series: "KXBTCD",
+      from: CLOSE,
+      to: CLOSE,
+    })
+    expect(bars).toHaveLength(5)
   })
 
   it("fails when the index does not load, so that no hole is kept for good", async () => {
@@ -637,17 +681,5 @@ describe("goOnFrom", () => {
   it("begins outside Kalshi's archive, and leaves it when it has grown over a long pause", async () => {
     expect(await from(null)).toBe(archiveEnd + DAY)
     expect(await from(CLOSE - 44 * DAY)).toBe(archiveEnd + DAY)
-  })
-})
-
-describe("openBefore", () => {
-  it("steps back a window or an hour, and over the hour that ends at 5 PM in New York", () => {
-    const at = (hour: number, minute = 0) =>
-      Date.UTC(2026, 11, 28, hour, minute)
-    expect(openBefore("KXBTC15M", at(22))).toBe(at(21, 45))
-    expect(openBefore("KXBTCD", at(18))).toBe(at(17))
-    // 5 PM in New York is 22:00 UTC. The levels of that hour trade for a whole day.
-    expect(openBefore("KXBTCD", at(22))).toBe(at(20))
-    expect(openBefore("KXBTCD", at(23))).toBe(at(22))
   })
 })
