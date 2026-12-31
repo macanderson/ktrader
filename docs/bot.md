@@ -58,11 +58,12 @@ from the browser. The web app writes `control.json`, and the bot reads it.
 All of them are read from the bot's own environment at start. A setting that is
 wrong stops the start with exit code 78 and a list of what to fix. With
 `NODE_ENV=production`, as in the image for the server, the bot also refuses to
-start without the Blob store or without a Kalshi key.
+start without a store that it shares with the web app or without a Kalshi key.
 
 | Setting                                               | Default | Meaning                                                             |
 | ----------------------------------------------------- | ------- | ------------------------------------------------------------------- |
-| `BLOB_READ_WRITE_TOKEN`                               | none    | The web app's Blob store. Needed in production                      |
+| `BLOB_READ_WRITE_TOKEN`                               | none    | The web app's Blob store. Needed in production without a bucket     |
+| `DOCUMENTS_BUCKET`, `AWS_REGION`                      | none    | The web app's S3 bucket. It wins over the Blob store                |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | none    | Live prices through the socket, and real trades                     |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | none    | Another key for real trades. It is used in place of the one above   |
 | `KALSHI_TRADE_SUBACCOUNT`                             | none    | 0 to 63. The Kalshi subaccount that real money trades in            |
@@ -80,7 +81,7 @@ is a mistake, and a mistake never switches something on. One process reads the p
 of one exchange. With `BOT_ALLOW_DEMO=true` it therefore trades neither on paper nor
 with real money.
 
-Without `BLOB_READ_WRITE_TOKEN`, a process on a developer's computer keeps its
+Without `BLOB_READ_WRITE_TOKEN` and `DOCUMENTS_BUCKET`, a process on a developer's computer keeps its
 documents in `data/documents/` of the repository, which the web app in
 development reads too. That folder is git-ignored.
 

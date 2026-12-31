@@ -22,6 +22,7 @@
     "KALSHI_*",
     "DATABASE_URL",
     "BLOB_*",
+    "DOCUMENTS_BUCKET",
     "CRON_SECRET",
     "OWNER_ACCESS_KEY",
     "OWNER_LOCK",

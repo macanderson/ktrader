@@ -12,6 +12,9 @@ catalogs:
     '@aws-sdk/client-kms':
       specifier: 3.1197.0
       version: 3.1197.0
+    '@aws-sdk/client-s3':
+      specifier: ^3.1197.0
+      version: 3.1197.0
     '@better-auth/passkey':
       specifier: 1.7.32
       version: 1.7.32
@@ -218,7 +221,7 @@ importers:
   apps/recorder:
     dependencies:
       '@aws-sdk/client-s3':
-        specifier: ^3.1197.0
+        specifier: 'catalog:'
         version: 3.1197.0
       '@ktrader/core':
         specifier: workspace:*
@@ -589,6 +592,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@aws-sdk/client-s3':
+        specifier: 'catalog:'
+        version: 3.1197.0
       '@ktrader/core':
         specifier: workspace:*
         version: link:../core

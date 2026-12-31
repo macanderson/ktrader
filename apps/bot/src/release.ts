@@ -32,12 +32,12 @@ import {
   changeBotRelease,
   type DocumentStore,
   getViewer,
-  openDocuments,
   readBotRelease,
   readBotState,
   readBotStatus,
 } from "@ktrader/db"
 
+import { openLastingDocuments } from "./lasting-documents"
 import { reasonOf } from "./log"
 
 /** What the server's script knows. It cannot say which strategies this version has. */
@@ -177,9 +177,7 @@ export async function trades(
 }
 
 async function run([command = "", id = "", why = ""]: string[]): Promise<void> {
-  const store = openDocuments(process.env)
-  if (store.kind === "memory")
-    throw new Error("BLOB_READ_WRITE_TOKEN is not set.")
+  const store = openLastingDocuments(process.env)
   switch (command) {
     case "look": {
       const facts = JSON.parse(await text(process.stdin)) as ServerFacts

@@ -30,7 +30,7 @@ flowchart LR
 | `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
 | `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
 | `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
-| `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
+| `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                          |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
 | `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                       |
@@ -838,6 +838,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
+| `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store            |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
@@ -854,6 +855,15 @@ without it. For the rest, the page shows what is missing and what it would add.
 Vercel sets `DATABASE_URL` and `BLOB_STORE_ID` itself when a store is connected, and
 the Blob library then signs in with the deployment's own identity. The storage code
 must accept either Blob setting.
+
+`DOCUMENTS_BUCKET` keeps the documents in a private S3 bucket (`packages/db/src/blob.ts`,
+`packages/db/src/s3-documents.ts`). It wins over both Blob settings, and set wrongly it is
+an error and never the Blob store. Web app and bot must name the same store, or neither
+sees what the other wrote. The bucket is a general purpose one, in the region
+`AWS_REGION`. The machine's role signs in and no key is a setting: it needs
+`s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`
+on what is in it. Without `s3:ListBucket` S3 answers 403 for a document that does not
+exist, which reads as a failure and not as "none".
 
 On Vercel the database (`ktrader-journal`), the private Blob store (`ktrader-state`) and `CRON_SECRET` are connected
 for production only, so a preview can never write the bot's commands. A new `OWNER_ACCESS_KEY` can come from

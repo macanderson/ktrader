@@ -211,7 +211,9 @@ start it again and again.
 ### The two copies
 
 A folder is a mounted disk. `blob` is the project's private Blob store, the
-same one the web app uses (`packages/db/src/blob.ts`). Put the two copies in
+same one the web app uses (`packages/db/src/blob.ts`). When the web app keeps its
+documents in an S3 bucket (`DOCUMENTS_BUCKET`), it reads the health report there:
+set `RECORDER_HEALTH_STORE` to `s3:` and that bucket, without a folder. Put the two copies in
 two different places: two disks that do not fail together, or one disk and the
 Blob store. The recorder refuses two settings that name the same place.
 

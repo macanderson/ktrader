@@ -390,6 +390,12 @@ jobs:
           refuses BOT_SHIFT_MINUTES
           echo "BOT_SHIFT_MINUTES=60" > bot.env
           refuses BLOB_READ_WRITE_TOKEN
+          cp bot.env blob.env
+          echo "DOCUMENTS_BUCKET=not-a-real-bucket" >> bot.env
+          refuses AWS_REGION
+          echo "AWS_REGION=us-east-2" >> bot.env
+          refuses KALSHI_PRIVATE_KEY
+          mv blob.env bot.env
           echo "BLOB_READ_WRITE_TOKEN=not-a-real-token" >> bot.env
           refuses KALSHI_PRIVATE_KEY
       # The check that the server runs once a minute, in the same image. Without a

@@ -61,6 +61,7 @@ import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
 import { inputNews, learnedNews, seriesLearned, seriesOnNight } from "./inputs"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
+import { openLastingDocuments } from "./lasting-documents"
 import { isOrderOf, legsOfRun } from "./legs"
 import {
   calmly,
@@ -270,11 +271,9 @@ export async function runBot(
   const run = async (): Promise<number> => {
     const config = readConfig(env)
     const { switches } = config
-    const shared = clients.openDocuments(env)
-    if (shared.kind === "memory")
-      throw new ConfigError(
-        "The bot has nowhere to keep its books and to read its commands from. Set BLOB_READ_WRITE_TOKEN to the token of the web app's Blob store."
-      )
+    const shared = openLastingDocuments(env, (settings) =>
+      clients.openDocuments(settings)
+    )
     const viewer = await getViewer()
     botId = viewer.userId
     const tradeKey = await findTradeKey(env, viewer)

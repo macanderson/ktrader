@@ -176,7 +176,7 @@ export interface CommandEntry {
 }
 
 /** Where the commands and the status are kept. `memory` forgets them, and no bot can read it. */
-export type Storage = "blob" | "folder" | "memory"
+export type Storage = "s3" | "blob" | "folder" | "memory"
 
 /** The bot as it stands: its commands and its last status. Read again every few seconds. */
 export interface BotReading {

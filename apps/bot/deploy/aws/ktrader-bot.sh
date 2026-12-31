@@ -47,10 +47,14 @@ one_line() {
 
 # Called by systemd before every start.
 secrets() {
-  local file=/run/ktrader/bot-$1.env id key trade_id trade_key trade_subaccount token database
+  local file=/run/ktrader/bot-$1.env id key trade_id trade_key trade_subaccount bucket token="" database
   id=$(parameter KALSHI_API_KEY_ID)
   key=$(parameter KALSHI_PRIVATE_KEY)
-  token=$(parameter BLOB_READ_WRITE_TOKEN)
+  # The S3 bucket of the web app's documents, in the region of this server. With it the
+  # token stays out of the file: a version that knows no bucket then refuses to start,
+  # where with the token it would trade by the old books in the Blob store.
+  bucket=$(optional_parameter DOCUMENTS_BUCKET)
+  if [[ -z $bucket ]]; then token=$(parameter BLOB_READ_WRITE_TOKEN); fi
   database=$(parameter DATABASE_URL)
   key=$(one_line "$key")
   # Another key for real orders, for whoever wants one.
@@ -68,7 +72,12 @@ secrets() {
     echo "KALSHI_TRADE_API_KEY_ID=$trade_id"
     echo "KALSHI_TRADE_PRIVATE_KEY=$trade_key"
     echo "KALSHI_TRADE_SUBACCOUNT=$trade_subaccount"
-    echo "BLOB_READ_WRITE_TOKEN=$token"
+    if [[ -n $bucket ]]; then
+      echo "DOCUMENTS_BUCKET=$bucket"
+      echo "AWS_REGION=$REGION"
+    else
+      echo "BLOB_READ_WRITE_TOKEN=$token"
+    fi
     # In quotes, because a "#" would start a comment.
     echo "DATABASE_URL='$database'"
   } >"$file"
