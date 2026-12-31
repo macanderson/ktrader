@@ -232,7 +232,7 @@ Everywhere in the app a score has the colour of a traffic light, with a word bes
 in `apps/web/components/strategies/confirm.tsx`): it lists all that the bot would trade then, asset class
 by asset class, with both scores beside each strategy on each contract type. Every place where a person
 picks a strategy opens it: the page of a version, "Setups", a proposal, the Backtest page and
-"Change strategies" on the Bot page and "New bot" on the Bots page. "Move both bots" has the same list in its own window. A new place
+"Change strategies" on the Bot page, and "New bot" and "Make paper bots" on the Bots page. "Move both bots" has the same list in its own window. A new place
 where strategies are picked opens it too (the owner's decision of 31 December 2026). It informs: its button
 always works.
 
@@ -397,7 +397,8 @@ name of a strategy leads there (`versionPath`):
   its bot. `GET /api/strategies/runs`, for agents `strategy_runs`.
 - **Its tests**: the next section.
 
-"New bot with it" opens the form for a new bot with this version chosen.
+"New bot with it" opens the form for a new bot with this version chosen. Every version has a paper bot of
+its own: "Many bots" in `docs/bot.md`.
 
 ## The results of a strategy
 

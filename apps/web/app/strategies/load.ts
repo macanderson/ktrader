@@ -64,6 +64,7 @@ import { type BotTools, readBot } from "../api/bot/service"
 import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading, SetupTests } from "../bot/api"
+import { isPlanUnknown } from "../bot/reading"
 import { readSetupTests } from "../bot/setup-tests"
 import type { RunView } from "../../lib/backtest/api"
 import { readRecord } from "../../lib/backtest/server/record"
@@ -522,10 +523,7 @@ const inOrder = (series: readonly string[]): string[] => {
 
 /** The plan of the next start of a bot, or of the run it is on. Null while nobody can tell. */
 const assignedPlan = (reading: BotReading | null): BotPlan | null =>
-  reading === null ||
-  reading.lost?.includes("plan") ||
-  reading.controlProblem === "damaged" ||
-  reading.controlProblem === "unreachable"
+  reading === null || isPlanUnknown(reading)
     ? null
     : (reading.control.plan ?? defaultPlan())
 
