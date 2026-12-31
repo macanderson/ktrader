@@ -3,15 +3,25 @@ package past
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
-// One day of made-up trades, walked into a folder.
+// The list of the made-up day's markets: every market of madeUp, and one that never trades.
+var dayMarkets = []string{"KXMADEUP-A", "KXMADEUP-B", "KXMADEUP-C", "KXBTC15M-MADEUP", "KXFAKE-26-X", "KXFAKE-26-Y", "KXOTHER-1", "KXOTHER-2", "KXOTHER-3", "KXQUIET-1"}
+
+// One day of made-up trades, walked into a folder that holds the list of the day's markets.
 func walkedDay(t *testing.T, change func(*standIn)) (*standIn, Folder, time.Time) {
+	return walkedDayWith(t, dayMarkets, true, change)
+}
+
+// walkedDayWith is the same day with another list, or with none.
+func walkedDayWith(t *testing.T, list []string, listed bool, change func(*standIn)) (*standIn, Folder, time.Time) {
 	from, to := date(t, "2026-11-03T00:00:00Z"), date(t, "2026-11-04T00:00:00Z")
 	s := newStandIn(t, date(t, "2026-11-03T14:20:00Z"), madeUp(5, 4000, from.Add(-2*time.Hour), to.Add(2*time.Hour)))
 	s.archived["KXOTHER-3"] = true
@@ -19,6 +29,11 @@ func walkedDay(t *testing.T, change func(*standIn)) (*standIn, Folder, time.Time
 		change(s)
 	}
 	walk, _, folder := newWalk(t, s, to.Add(10*day), from, to)
+	if listed {
+		if _, err := PutMarkets(context.Background(), folder, t.TempDir(), from, strings.NewReader(strings.Join(list, "\n"))); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := walk.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +66,218 @@ func TestADayWhoseTradesAddUpToKalshisVolumePasses(t *testing.T) {
 	}
 	if block == 0 {
 		t.Fatal("the made-up day has no block trade: the test proves nothing")
+	}
+	if result.NoList || result.Listed != len(dayMarkets) || len(result.NotListed) != 0 {
+		t.Errorf("the list had %d markets, the check says %d (no list: %v, traded and not on it: %v)", len(dayMarkets), result.Listed, result.NoList, result.NotListed)
+	}
+	// The market that the list names and that never traded was asked for, and costs the day nothing.
+	if !slices.ContainsFunc(s.asked, func(asked string) bool { return strings.Contains(asked, "KXQUIET-1") }) {
+		t.Error("the market that only the list names was not asked for candles")
+	}
+}
+
+// Both sums of the check came from the markets with a stored trade, so a market whose trades
+// are all missing was in neither and the day passed. The list of the day's markets comes from
+// Kalshi's lists of markets instead, and its candles show the volume that no trade explains.
+func TestAMarketWhoseTradesAreAllMissingFailsTheDayThatHasAListOfItsMarkets(t *testing.T) {
+	var gone Count
+	_, folder, from := walkedDay(t, func(s *standIn) {
+		gone = hide(s, date(t, "2026-11-03T00:00:00Z"), "KXOTHER-2", 1)
+	})
+	result, err := Check(context.Background(), folder, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gone == 0 || result.OK() || result.Markets != 8 || result.Difference != gone || len(result.Apart) != 1 || result.Apart[0] != (Apart{"KXOTHER-2", 0, gone}) {
+		t.Errorf("all %s contracts of one market hidden: ok=%v, %d markets with a trade, apart %s in %v", gone, result.OK(), result.Markets, result.Difference, result.Apart)
+	}
+	var out bytes.Buffer
+	result.Print(&out)
+	if !strings.Contains(out.String(), "NOT OK") || !strings.Contains(out.String(), "KXOTHER-2: trades 0, volume "+gone.String()) {
+		t.Errorf("printed:\n%s", out.String())
+	}
+}
+
+// Without the list the check cannot see such a market, so it must not say that the day is whole.
+func TestADayWithoutAListOfItsMarketsDoesNotPass(t *testing.T) {
+	for _, hidden := range []float64{0, 1} {
+		_, folder, from := walkedDayWith(t, nil, false, func(s *standIn) {
+			if hidden > 0 {
+				hide(s, date(t, "2026-11-03T00:00:00Z"), "KXOTHER-2", hidden)
+			}
+		})
+		result, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		result.Print(&out)
+		if result.OK() || !result.NoList || !strings.Contains(out.String(), "no list of the day's markets") || !strings.Contains(out.String(), "NOT OK") {
+			t.Errorf("hidden %v: ok=%v, no list=%v, printed:\n%s", hidden, result.OK(), result.NoList, out.String())
+		}
+	}
+}
+
+// A list that lacks a market with a stored trade is not the whole list: it may lack others too.
+func TestATradedMarketThatTheListLacksFailsTheDay(t *testing.T) {
+	list := slices.DeleteFunc(slices.Clone(dayMarkets), func(ticker string) bool { return ticker == "KXMADEUP-C" })
+	_, folder, from := walkedDayWith(t, list, true, nil)
+	result, err := Check(context.Background(), folder, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	result.Print(&out)
+	// Its candles were asked all the same: the trades name it.
+	if result.OK() || result.Difference != 0 || !slices.Equal(result.NotListed, []string{"KXMADEUP-C"}) || !strings.Contains(out.String(), "KXMADEUP-C") {
+		t.Errorf("ok=%v, apart %s, not on the list %v, printed:\n%s", result.OK(), result.Difference, result.NotListed, out.String())
+	}
+}
+
+// An empty list is a list: no market could trade. One that does all the same is not on it.
+func TestAListIsOneTickerALineAndRefusesWhatIsNoTicker(t *testing.T) {
+	folder := Folder(t.TempDir())
+	day0 := date(t, "2026-11-03T00:00:00Z")
+	n, err := PutMarkets(context.Background(), folder, t.TempDir(), day0, strings.NewReader("KXMADEUP-B\n\n  KXMADEUP-A \r\nKXMADEUP-B\n"))
+	if err != nil || n != 2 {
+		t.Fatalf("%d markets, %v", n, err)
+	}
+	tickers, listed, err := marketsOf(context.Background(), folder, day0)
+	if err != nil || !listed || !slices.Equal(tickers, []string{"KXMADEUP-A", "KXMADEUP-B"}) {
+		t.Errorf("read %v, listed %v, %v", tickers, listed, err)
+	}
+	if _, listed, err := marketsOf(context.Background(), folder, day0.Add(day)); listed || err != nil {
+		t.Errorf("a day without a list: listed %v, %v", listed, err)
+	}
+	if n, err := PutMarkets(context.Background(), folder, t.TempDir(), day0.Add(day), strings.NewReader("")); n != 0 || err != nil {
+		t.Errorf("an empty list: %d, %v", n, err)
+	}
+	if tickers, listed, err := marketsOf(context.Background(), folder, day0.Add(day)); !listed || len(tickers) != 0 || err != nil {
+		t.Errorf("an empty list read back: %v, listed %v, %v", tickers, listed, err)
+	}
+	for _, bad := range []string{"KXMADEUP-A,KXMADEUP-B", "two words", `"KXMADEUP-A"`} {
+		if _, err := PutMarkets(context.Background(), folder, t.TempDir(), day0, strings.NewReader(bad)); err == nil {
+			t.Errorf("%q was taken as a ticker", bad)
+		}
+	}
+}
+
+// madeDay stores a day by hand: its first hour holds these trades and candles, as Kalshi's
+// objects, and every other hour is empty. The list of the day's markets named `listed` markets.
+func madeDay(t *testing.T, trades []string, candles [][2]string, more ...string) (Folder, time.Time) {
+	t.Helper()
+	from := date(t, "2026-11-03T00:00:00Z")
+	folder := Folder(t.TempDir())
+	at := from.Add(26 * time.Hour)
+	for hour := range 24 {
+		start := from.Add(time.Duration(hour) * time.Hour)
+		for _, stream := range []string{TradeStream, CandleStream} {
+			file, err := newRawFile(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := map[string]any{"stream": stream, "start": start.Unix(), "end": start.Add(time.Hour).Unix(), "rows": 0}
+			if hour == 0 && stream == TradeStream {
+				for _, msg := range trades {
+					if err := file.frame(at, TradeType, "/markets/trades", 0, "", []byte(msg)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for _, line := range more {
+					if err := file.line(at, []byte(line)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				fields["rows"] = len(trades)
+			}
+			if hour == 0 && stream == CandleStream {
+				for _, candle := range candles {
+					if err := file.frame(at, CandleType, "/markets/candlesticks", 0, `,"ticker":"`+candle[0]+`"`, []byte(candle[1])); err != nil {
+						t.Fatal(err)
+					}
+				}
+				fields["rows"], fields["markets"], fields["listed"] = len(candles), len(trades), 1
+				fields["without_candles"], fields["not_listed"] = []string{}, []string{}
+			}
+			if err := firstError(file.note(at, "window", fields), file.finish(), folder.Put(context.Background(), Key(stream, start), file.path)); err != nil {
+				t.Fatal(err)
+			}
+			file.drop()
+		}
+	}
+	return folder, from
+}
+
+const madeTrade = `{"trade_id":"made-up-1","ticker":"KXMADEUP-A","count_fp":%s,"yes_price_dollars":"0.5600","no_price_dollars":"0.4400","created_time":"2026-11-03T00:15:30.5Z","is_block_trade":%s}`
+
+func madeCandle(volume string) [2]string {
+	return [2]string{"KXMADEUP-A", `{"end_period_ts":1793665020,` + volume + `}`}
+}
+
+// `past check` left out every line whose JSON did not fit its struct, without a word: a block
+// flag as text took the whole trade with it, and the day's sums were printed over what was left.
+func TestATradeWithAFieldInAnotherFormStillCounts(t *testing.T) {
+	folder, from := madeDay(t, []string{fmt.Sprintf(madeTrade, `"7.00"`, `"no"`)}, [][2]string{madeCandle(`"volume_fp":"7.00"`)})
+	result, err := Check(context.Background(), folder, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK() || result.Trades != 1 || result.Markets != 1 || result.Traded != 7*countScale || result.Volume != 7*countScale || result.Block != 0 || result.Uncounted != 0 {
+		t.Errorf("%+v", result)
+	}
+}
+
+// What the columns of `trades` and `candles_1m` cannot hold is in neither sum, in SQL and here.
+// Such a day does not pass, and the check says how many lines its sums lack.
+// What a line looks like that the sums lack, and what the check has to say about its day.
+type lackingDay struct {
+	trade  string
+	candle [2]string
+	more   []string
+	// Trades without a count, candles without a volume, lines of no kind.
+	uncounted, unmeasured, odd int
+	traded, volume             Count
+	says                       string
+}
+
+var lackingDays = map[string]lackingDay{
+	"a count that is a number, and a candle with both names of its volume": {
+		fmt.Sprintf(madeTrade, `7.00`, `false`), madeCandle(`"volume":9,"volume_fp":"9.00"`), nil,
+		1, 0, 0, 0, 9 * countScale, "1 trades without a count",
+	},
+	"a count with one decimal": {
+		fmt.Sprintf(madeTrade, `"7.5"`, `false`), madeCandle(`"volume_fp":"7.50"`), nil,
+		1, 0, 0, 0, 7_500_000, "1 trades without a count",
+	},
+	"a volume that is a number": {
+		fmt.Sprintf(madeTrade, `"7.00"`, `false`), madeCandle(`"volume_fp":7.00`), nil,
+		0, 1, 0, 7 * countScale, 0, "1 candles without a volume",
+	},
+	"a candle without a volume": {
+		fmt.Sprintf(madeTrade, `"7.00"`, `false`), madeCandle(`"open_interest_fp":"1.00"`), nil,
+		0, 1, 0, 7 * countScale, 0, "1 candles without a volume",
+	},
+	"a line of a type that no table takes, and a trade that is no object": {
+		fmt.Sprintf(madeTrade, `"7.00"`, `false`), madeCandle(`"volume":"7.00"`),
+		[]string{`{"type":"trade_of_tomorrow","from":"/markets/trades","sent_ms":0,"msg":{"count_fp":"3.00"}}`, `{"type":"trade","from":"/markets/trades","sent_ms":0,"msg":"no object"}`},
+		0, 0, 2, 7 * countScale, 7 * countScale, "2 lines that are no trade, candle or note",
+	},
+}
+
+func TestALineThatTheSumsLackFailsTheDayAndIsCounted(t *testing.T) {
+	for name, c := range lackingDays {
+		folder, from := madeDay(t, []string{c.trade}, [][2]string{c.candle}, c.more...)
+		result, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		var out bytes.Buffer
+		result.Print(&out)
+		if result.Uncounted != c.uncounted || result.Unmeasured != c.unmeasured || result.Odd != c.odd || result.Traded != c.traded || result.Volume != c.volume ||
+			result.Trades != 1 || result.OK() || !strings.Contains(out.String(), c.says) || !strings.Contains(out.String(), "NOT OK") {
+			t.Errorf("%s: %+v, printed:\n%s", name, result, out.String())
+		}
 	}
 }
 

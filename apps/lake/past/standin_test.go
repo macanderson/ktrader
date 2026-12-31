@@ -44,6 +44,9 @@ type standIn struct {
 	trades []fakeTrade
 	// Trades that the trade endpoints leave out, though the candles count them.
 	hidden map[string]bool
+	// Kalshi files these trades under another time than their `created_time`: `min_ts` and
+	// `max_ts` are compared with this one.
+	filedAt map[string]time.Time
 	// Markets whose candles are in the archive, and markets that have none anywhere.
 	archived, nowhere map[string]bool
 	// Answers for the next requests, before anything else is looked at.
@@ -149,6 +152,9 @@ func (s *standIn) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			least, most := time.Unix(number("min_ts"), 0), time.Unix(number("max_ts"), 0)
 			at := trade.at
+			if filed, other := s.filedAt[trade.id]; other {
+				at = filed
+			}
 			if !s.exact {
 				at = at.Truncate(time.Second)
 			}
@@ -308,8 +314,13 @@ type storedLine struct {
 	Event  string          `json:"event"`
 	Msg    json.RawMessage `json:"msg"`
 	// Of a note.
-	Rows    int64    `json:"rows"`
-	Without []string `json:"without_candles"`
+	Rows      int64    `json:"rows"`
+	Without   []string `json:"without_candles"`
+	Edge      int64    `json:"edge"`
+	Outside   int64    `json:"outside"`
+	Markets   *int     `json:"markets"`
+	Listed    *int     `json:"listed"`
+	NotListed []string `json:"not_listed"`
 }
 
 // stored reads every raw file of a folder: key to its lines, in the file's order.

@@ -21,6 +21,7 @@ const KalshiURL = "https://external-api-read.kalshi.com/trade-api/v2"
 // seen to cost 50 (research/README.md).
 const (
 	usualCost   = 10
+	batchCost   = usualCost
 	archiveCost = 50
 )
 
