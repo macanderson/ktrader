@@ -727,7 +727,7 @@ export const CAPABILITIES = {
   bots_list: capability({
     title: "List the bots",
     description:
-      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. bot_ledger has every number of that run. Of the bots that were put away the newest are here. Any number of bots can run at the same time. Also the newest changes of this list and who made each.",
+      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. bot_ledger has every number of that run. Of the bots that were put away the newest are here. Any number of bots can run at the same time. Also the newest changes of this list and who made each. Every strategy version has a paper bot of its own: versionsWithoutPaperBot names those that have none, each with the call that makes its bot (toCarryOut), and versionsLeftOut says how many more there are: they come once these are made. Null there means that nobody can tell right now, or that no bot can be made: whyNoNewBot says why. One whose bot was stopped or put away is not named.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,
@@ -922,6 +922,22 @@ export const CAPABILITIES = {
       from: newYorkDay("The first day of the period."),
       to: newYorkDay("The last day of the period."),
       ...contracts,
+    }),
+  }),
+  bot_delays: capability({
+    title: "Read how fast a bot's orders were",
+    description:
+      "For each day, how long a bot's orders took, in milliseconds: the middle and the slowest tenth. indexToOrder goes from the second of the index reading behind the odds until the order left. ofThatTheBot is the part from when the bot heard that reading. orderToAnswer goes on until the exchange had answered, which is when what filled at once was filled. A day is one in New York, by the moment the order left. A day without orders is left out, and so is an order of a version of the bot that did not write its times down. Orders of a deleted run are not in it. bot_history has the same for each order, and bot_status with timings has every step of the last 24 hours.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      days: z
+        .int()
+        .min(1)
+        .max(90)
+        .default(7)
+        .describe("How many days, today included."),
     }),
   }),
   bot_activity: capability({
@@ -1206,7 +1222,7 @@ export const CAPABILITIES = {
   coding_list: capability({
     title: "List the coding sessions",
     description:
-      'Every coding session on Stella\'s server, newest first: its state, branch, model, cost, and its pull request with CI and deploy. "lacks" says what the server still needs before a session can work.',
+      'Every coding session on Stella\'s server, newest first: its state, branch, model, cost, and its pull request with CI and deploy. "isCostReported" is false when part of the cost is a cautious guess. "lacks" says what the server still needs before a session can work.',
     needs: "signed_in",
     effect: "read",
     input: nothing,

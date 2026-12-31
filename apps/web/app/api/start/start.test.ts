@@ -92,6 +92,7 @@ describe("createStart", () => {
         DATABASE_URL: false,
         BLOB_STORE_ID: false,
         BLOB_READ_WRITE_TOKEN: false,
+        DOCUMENTS_BUCKET: false,
         CRON_SECRET: false,
       },
       sources: [

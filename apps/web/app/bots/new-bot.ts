@@ -109,6 +109,15 @@ export const emptyForm = (
     others
   )
 
+/** The name, or the name with a number behind it when another bot has it. */
+export function freeName(name: string, bots: BotList): string {
+  const taken = new Set(bots.map((bot) => bot.name.toLowerCase()))
+  for (let turn = 1; ; turn++) {
+    const one = turn === 1 ? name : `${name}, ${turn}`
+    if (!taken.has(one.toLowerCase())) return one
+  }
+}
+
 /** What the bot will be called: what was typed, or "Learned odds 13 on Bitcoin" with a number behind it when that is taken. */
 export function nameOf(form: NewBotForm, others: Others): string {
   if (form.name !== null) return form.name
@@ -118,12 +127,7 @@ export function nameOf(form: NewBotForm, others: Others): string {
   const [asset = ""] = labelOf(newContracts(form, others), form.series).split(
     ","
   )
-  const name = `${version} on ${asset}`
-  const taken = new Set(others.bots.map(({ name }) => name.toLowerCase()))
-  for (let turn = 1; ; turn++) {
-    const one = turn === 1 ? name : `${name}, ${turn}`
-    if (!taken.has(one.toLowerCase())) return one
-  }
+  return freeName(`${version} on ${asset}`, others.bots)
 }
 
 export type ReadForm =

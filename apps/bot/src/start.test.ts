@@ -12,6 +12,7 @@ import {
   activityOf,
   changeBotControl,
   memoryStore,
+  openDocuments,
   readBotState,
   readBotStatus,
   readSignals,
@@ -219,7 +220,7 @@ describe("the start", () => {
       {
         readMinutes(_now, coin) {
           coins.push(coin?.id)
-          return Promise.resolve({ closes: [] })
+          return Promise.resolve({ closes: [], statuses: [] })
         },
       }
     )
@@ -338,6 +339,91 @@ describe("the start", () => {
     expect(bot.events()).toContain("lease_taken")
   })
 
+  it("says when a coin's last hours came too short for odds because a source failed", async () => {
+    const failed = {
+      id: "bitstamp-history",
+      label: "Bitstamp price history",
+      okTs: null,
+      error: "No answer",
+    }
+    let minutes = 0
+    const bot = processWith(
+      {},
+      {
+        readMinutes: (now) =>
+          Promise.resolve({
+            closes: Array.from({ length: minutes }, (_, i) => ({
+              ts: now - (minutes - 1 - i) * 60_000,
+              close: 60_000 + (i % 2),
+            })),
+            statuses: [failed],
+          }),
+      }
+    )
+    const told = (): [string, string][] =>
+      bot.lines.flatMap(({ event, message }) =>
+        message.startsWith("Bitcoin's last hours") ? [[event, message]] : []
+      )
+    await bot.run(1_000)
+    expect(told()).toEqual([
+      ["inputs_failed", expect.stringContaining("Bitstamp price history")],
+    ])
+    // A day of minutes is enough, whatever one source says.
+    minutes = 1_500
+    await bot.run(120_000)
+    expect(told().map(([event]) => event)).toEqual([
+      "inputs_failed",
+      "inputs_read",
+    ])
+  })
+
+  it("goes by the news dates it has read while the calendar cannot be read, and says so", async () => {
+    const store = sharedStore()
+    const write = async (body: string): Promise<void> => {
+      await store.write("news/latest.json", new TextEncoder().encode(body))
+    }
+    const calendar = (events: unknown[]): Promise<void> =>
+      write(JSON.stringify({ ts: START, events, items: [], sources: [] }))
+    await calendar([
+      {
+        id: "cpi",
+        ts: START,
+        title: "Consumer Price Index",
+        source: "BLS",
+        url: null,
+        impact: 3,
+        topic: "inflation",
+        quietFrom: START - 60_000,
+        quietTo: START + 3_600_000,
+        exact: true,
+      },
+    ])
+    const bot = processWith({}, {}, { store })
+    const told = (): string[] =>
+      bot.lines.flatMap(({ event, message }) =>
+        message.startsWith("The news calendar") ? [event] : []
+      )
+    await bot.settle()
+    const rule = ruleWith({ filters: { skipNews: true } })
+    await bot.arm({
+      plan: { kind: "rule", rule, counted: false, checksum: null },
+    })
+    await bot.run(10_000)
+    expect((await bot.state())?.ledger).toEqual({})
+    expect(told()).toEqual([])
+
+    await write("not a calendar")
+    await bot.run(70_000)
+    expect((await bot.state())?.ledger).toEqual({})
+    expect(told()).toEqual(["inputs_failed"])
+
+    // A calendar that can be read counts again, also one with no dates.
+    await calendar([])
+    await bot.run(70_000)
+    expect((await bot.state())?.ledger).not.toEqual({})
+    expect(told()).toEqual(["inputs_failed", "inputs_read"])
+  })
+
   it("says when the learning of what it trades has stopped, and trades on", async () => {
     const bot = await trading({})
     await leaveLearning(bot.store, bot.now())
@@ -369,7 +455,7 @@ describe("the start", () => {
     }))
     const bot = processWith(
       {},
-      { readMinutes: () => Promise.resolve({ closes }) }
+      { readMinutes: () => Promise.resolve({ closes, statuses: [] }) }
     )
     bot.index.price = 2_970
     const rule = ruleWith({
@@ -751,6 +837,16 @@ describe("a refusal to start", () => {
     expect(bot.hubs).toEqual([])
   })
 
+  it("does not go on with the Blob store when the bucket is set wrongly", async () => {
+    const { bot, words } = await refused(
+      { BLOB_READ_WRITE_TOKEN: "a-token", DOCUMENTS_BUCKET: "my-bucket" },
+      { openDocuments }
+    )
+    expect(bot.code).toBe(EXIT.wrongSettings)
+    expect(words).toContain("AWS_REGION is not")
+    expect(bot.hubs).toEqual([])
+  })
+
   it.each([
     [{}, "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY"],
     [
@@ -810,8 +906,8 @@ describe("the shutdown", () => {
 
   it("never takes the lease when it is told to stop while it still starts", async () => {
     let answer: () => void = () => undefined
-    const slow = new Promise<{ closes: [] }>((done) => {
-      answer = () => done({ closes: [] })
+    const slow = new Promise<{ closes: []; statuses: [] }>((done) => {
+      answer = () => done({ closes: [], statuses: [] })
     })
     const bot = processWith({}, { readMinutes: () => slow })
     await bot.settle()
@@ -991,6 +1087,20 @@ describe("a process that a service starts in the place of the last one", () => {
       () => hasSent(one),
       () => one.run(LOOK_MS)
     )
+  })
+
+  it("hears the coin of the run while it still waits for the lease", async () => {
+    const store = sharedStore()
+    const one = processWith({}, {}, { store })
+    await one.arm({ plan: onEther(ruleWith()) })
+    await one.run(10_000)
+    expect(one.followed()).toEqual([BITCOIN, ETHER])
+
+    const two = processWith({}, {}, { store })
+    await two.run(10_000)
+    expect(two.events()).toContain("lease_waiting")
+    expect(two.events()).not.toContain("lease_taken")
+    expect(two.followed()).toEqual([BITCOIN, ETHER])
   })
 })
 

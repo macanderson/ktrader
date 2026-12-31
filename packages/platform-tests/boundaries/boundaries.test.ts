@@ -178,7 +178,11 @@ describe("every package.json", () => {
   })
 
   it("is the same list that the lint of each workspace reads", () => {
-    const linted = Object.entries(LINTED).map(([name, row]) =>
+    // The private package lints with these rules as well. It is no workspace of this repository.
+    const here = Object.entries(LINTED).filter(
+      ([name]) => !name.startsWith(PRIVATE_SCOPE)
+    )
+    const linted = here.map(([name, row]) =>
       APPS.includes(name)
         ? // The web app's files that import the recorder are in EXCEPTIONS there.
           [`apps/${name}`, name === "web" ? [...row, "recorder"] : row]
@@ -192,6 +196,18 @@ describe("every package.json", () => {
         ])
       )
     expect(sorted(linted)).toEqual(sorted(Object.entries(MAY_IMPORT)))
+  })
+
+  it("leaves the private package what a contract type needs, and no more", () => {
+    const rows = Object.entries(LINTED).filter(([name]) =>
+      name.startsWith(PRIVATE_SCOPE)
+    )
+    expect(rows).toEqual([
+      [
+        `${PRIVATE_SCOPE}ktrader-contracts`,
+        ["core", "contracts", "kalshi", "feeds"],
+      ],
+    ])
   })
 
   it.each(workspaces)("%s depends only on what it may import", (path) => {
