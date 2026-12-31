@@ -52,6 +52,7 @@ import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
 import { POST as postDeleteStrategy } from "./strategies/delete/route"
+import { POST as postRestoreStrategy } from "./strategies/restore/route"
 import { GET as getResults } from "./strategies/results/route"
 import { GET as getVersionRuns } from "./strategies/runs/route"
 import { GET as getStream } from "./stream/route"
@@ -191,7 +192,14 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     "POST /api/strategies/delete",
     () =>
       postDeleteStrategy(
-        post("/api/strategies/delete", { id: "rule-1" }, SAME_SITE)
+        post("/api/strategies/delete", { strategies: ["rule-1"] }, SAME_SITE)
+      ),
+  ],
+  [
+    "POST /api/strategies/restore",
+    () =>
+      postRestoreStrategy(
+        post("/api/strategies/restore", { strategies: ["rule-1"] }, SAME_SITE)
       ),
   ],
   ["GET /api/trading", () => getTrading(get("/api/trading"))],
