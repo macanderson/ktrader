@@ -36,6 +36,7 @@ import {
 import type { GapCause } from "./format"
 import { reasonOf, sentence } from "./log"
 import type { Log } from "./log"
+import { syncFile } from "./stores"
 
 const pack = promisify(gzip)
 
@@ -673,6 +674,8 @@ function lineOf(
 async function writeAtomic(path: string, body: string | Uint8Array) {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(`${path}.tmp`, body)
+  // Without this a power cut can leave an empty file under the final name.
+  await syncFile(`${path}.tmp`)
   await rename(`${path}.tmp`, path)
 }
 
