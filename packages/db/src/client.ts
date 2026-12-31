@@ -203,6 +203,7 @@ const hashOf = ({ sql: text }: Migration): string =>
  * there, `payouts.ts` keeps that in the document store.
  * 0012 lets a person delete a run on paper. Until it is there nothing was deleted.
  * 0013 makes the list of the days that left the journal for files. Until it is there none did.
+ * 0014 lets a run on an exchange that has ended be deleted. Until it is there the database refuses it.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -213,6 +214,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0011_market_payouts",
   "0012_deleted_runs",
   "0013_packed_days",
+  "0014_delete_ended_exchange_runs",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

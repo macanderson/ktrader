@@ -8,8 +8,10 @@ months are worth far more than a few contiguous days.
 Design
   * Population: every settled KXBTC15M market in ``kxbtc15m_markets.parquet`` that
     closed in one of the two periods below and traded at all.
-  * Two strata, interleaved one for one: ``recent`` (the last 40 days, the regime
-    the app trades in) and ``older`` (1 April 2026 up to the recent period).
+  * Two strata, interleaved one for one: ``recent`` (after ``RECENT_START``, 17
+    November 2026) and ``older`` (1 April 2026 up to ``RECENT_START``). Both stop at
+    the weeks held back for a test (``END``, from ``sealed.py``), so ``recent`` is not
+    the newest days.
   * Within a stratum the order is a fixed random permutation (seeded), so the set
     of markets on disk is a simple random sample *wherever the run is stopped*.
     Never sort the queue by size, date or outcome: that would break this property.
@@ -20,7 +22,7 @@ Output (git-ignored): ``data/kalshi/trades_sample/KXBTC15M/<ticker>.parquet`` wi
 ``created_time, yes_price, count, taker_yes`` and ``_ledger.jsonl`` with one line per
 market in the order it was drawn.
 
-Usage: uv run --with httpx --with pandas --with pyarrow \
+Usage: uv run --with httpx --with pandas --with pyarrow --with scipy \
          python research/fetch/trade_sample.py --max-minutes 115
 """
 
@@ -42,6 +44,7 @@ import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kalshi_trades as kt  # noqa: E402
+from sealed import SEALED  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MARKETS = ROOT / "data/kalshi/kxbtc15m_markets.parquet"
@@ -49,7 +52,7 @@ OUT = ROOT / "data/kalshi/trades_sample/KXBTC15M"
 SEED = 20261227
 RECENT_START = pd.Timestamp("2026-11-17T00:00:00Z")
 OLDER_START = pd.Timestamp("2026-04-01T00:00:00Z")
-END = pd.Timestamp("2026-12-27T00:00:00Z")
+END = SEALED["KXBTC15M"]
 
 SCHEMA = pa.schema(
     [
@@ -108,7 +111,7 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     ledger_path = OUT / "_ledger.jsonl"
     done = {json.loads(line)["ticker"] for line in ledger_path.read_text().splitlines()} if ledger_path.exists() else set()
-    queue = draw_order(pd.read_parquet(MARKETS))
+    queue = draw_order(pd.read_parquet(MARKETS, filters=[("close_time", "<=", END)]))
     todo = queue[~queue["ticker"].isin(done)]
     log.info("queue %d markets (%s), %d done", len(queue), queue["stratum"].value_counts().to_dict(), len(done))
 

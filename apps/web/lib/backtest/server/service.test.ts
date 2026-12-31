@@ -8,7 +8,7 @@ import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import {
   commitRule,
-  deletePaperRun,
+  deleteWholeRun,
   listTrials,
   loadDataset,
   memoryStore,
@@ -278,7 +278,7 @@ describe("an open run", () => {
       expect(await offered()).toEqual({
         KXSAMPLE15M: [...sizes(500), ...sizes(200)],
       })
-      expect(await deletePaperRun(own.db, owner, "gone")).toBe(true)
+      expect(await deleteWholeRun(own.db, owner, "gone")).toBe(true)
       expect(await offered()).toEqual({ KXSAMPLE15M: sizes(200) })
       // Nobody can say then which runs were deleted, so no look counts.
       const database = () => Promise.reject(new Error("asleep"))

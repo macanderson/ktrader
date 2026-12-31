@@ -27,6 +27,11 @@ resource "aws_route_table" "public" {
     gateway_id = aws_internet_gateway.main.id
   }
   tags = { Name = "ktrader-public" }
+  # terraform/live/data/bot.tf adds the way to the bot's network. Without this line an apply here would
+  # take it away, and the bot would lose the database. A change of the route above needs it gone for once.
+  lifecycle {
+    ignore_changes = [route]
+  }
 }
 
 resource "aws_route_table_association" "public" {

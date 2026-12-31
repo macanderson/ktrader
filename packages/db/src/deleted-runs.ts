@@ -1,7 +1,10 @@
 /**
- * Deleting a run of the bot on paper: all of it, or nothing. There is no way to change or
- * remove a part of a run, and none to delete one with real money. The database holds to
- * both, whoever asks: `migrations/0012_deleted_runs.sql`.
+ * Deleting a run of the bot: all of it, or nothing. There is no way to change or remove a
+ * part of a run. A run on paper can go at any time that its bot is not in the middle of
+ * it. A run on an exchange, with real money or on the demo exchange, can go once it has
+ * ended (the owner's decision of 31 December 2026, "Run data" in `AGENTS.md`): Kalshi
+ * keeps its own record of every order. The database holds to all of it, whoever asks:
+ * `migrations/0012_deleted_runs.sql` and `0014_delete_ended_exchange_runs.sql`.
  *
  * What goes for good: the run, its orders, its fills and its profit curve. What stays is a
  * row that says there was such a run and when it was deleted, and its lines in the signal
@@ -11,7 +14,7 @@
  * each paper account had shown, and `withoutDeleted` is the same for that list.
  */
 import type { SignalEntry } from "@ktrader/core"
-import { botOfRun } from "@ktrader/core/bots/run-id"
+import { botOfRun, isMoneyRunId } from "@ktrader/core/bots/run-id"
 import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
 import { and, desc, eq } from "drizzle-orm"
 
@@ -27,23 +30,27 @@ export interface DeletedRun {
 }
 
 /**
- * Deletes a whole run on paper. False when there is no such run on paper. The caller sees
- * to it that the bot is not in the middle of it.
+ * Deletes a whole run. False when there is no such run, or when it is on an exchange and
+ * has not ended. The caller sees to it that the bot is not in the middle of a run on paper.
  */
-export async function deletePaperRun(
+export async function deleteWholeRun(
   db: Db,
   { userId }: Viewer,
   runId: string
 ): Promise<boolean> {
   const find = async () => {
     const [run] = await db
-      .select({ mode: botRuns.mode, startedTs: botRuns.startedTs })
+      .select({
+        mode: botRuns.mode,
+        startedTs: botRuns.startedTs,
+        endedTs: botRuns.endedTs,
+      })
       .from(botRuns)
       .where(and(eq(botRuns.userId, userId), eq(botRuns.id, runId)))
     return run
   }
   const run = await find()
-  if (run?.mode !== "paper") return false
+  if (!run || (run.mode !== "paper" && run.endedTs === null)) return false
   // The database fills in the account and the times, and takes the run with it.
   const { startedTs } = run
   try {
@@ -120,8 +127,12 @@ export function withoutDeleted(
   // Oldest first: until the old account has ended, a run that starts is still of that one.
   const spoiled = new Set(
     deleted
-      // Only a run on paper can be deleted.
-      .filter(({ runId }) => botOfRun({ id: runId, mode: "paper" }) === botId)
+      // A run with real money was of no paper account.
+      .filter(
+        ({ runId }) =>
+          !isMoneyRunId(runId) &&
+          botOfRun({ id: runId, mode: "paper" }) === botId
+      )
       .map(({ startedTs }) =>
         ended.find(
           (one) => startedTs >= one.openedTs && startedTs < one.endedTs
