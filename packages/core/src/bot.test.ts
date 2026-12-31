@@ -689,9 +689,22 @@ describe("what a signal cost", () => {
       filledQty: 300,
       paid: (4_300 * 2 + 4_400) / 3,
       paidWithFee: (4_300 * 2 + 4_400) / 3 + 200,
+      // These fees are far above the usual ones, and rounding takes 101 of a fill at most.
+      rounding: (2 * 101) / 300,
       after: { 60000: 4_500, 180000: 4_800, 300000: null },
       gain3m: 4_800 - ((4_300 * 2 + 4_400) / 3 + 200),
     })
+  })
+
+  it("tells what rounding took from what the market charges", () => {
+    // Two hundredths of a contract at 99¢, each a fill of its own: a cent for each contract where the fee is 0.0693¢.
+    const [cost] = signalCosts([
+      entry(1, signal("yes", "a")),
+      entry(2, fill(1, 9_900, 1, 100)),
+      entry(3, fill(1, 9_900, 1, 100)),
+    ])
+    expect(cost).toMatchObject({ paid: 9_900, paidWithFee: 10_000 })
+    expect(cost?.rounding).toBeCloseTo(100 - 6.93, 9)
   })
 
   it("reads a buy of NO in the price of NO", () => {

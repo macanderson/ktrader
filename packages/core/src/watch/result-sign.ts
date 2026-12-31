@@ -126,10 +126,18 @@ function readResults(
 ): RoundRead | null {
   // The first ones: which orders come first is known before the later ones, so the
   // choice is fair. A round with more orders than places would otherwise be refused.
+  // The fee counts without its rounding: that belongs to the size of an order and not to the
+  // edge, and on the smallest orders it is larger than the edge, so the sign would ring on it.
   const bought = signals
     .flatMap(({ line, cost }) =>
-      cost?.paid != null && cost.paidWithFee !== null
-        ? [{ line, paid: cost.paid, withFee: cost.paidWithFee }]
+      cost?.paid != null && cost.paidWithFee !== null && cost.rounding !== null
+        ? [
+            {
+              line,
+              paid: cost.paid,
+              withFee: cost.paidWithFee - cost.rounding,
+            },
+          ]
         : []
     )
     .slice(0, places)
