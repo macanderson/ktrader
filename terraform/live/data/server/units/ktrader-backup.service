@@ -1,0 +1,10 @@
+[Unit]
+Description=A backup of the database to S3
+After=postgresql@18-main.service
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/usr/local/bin/ktrader-backup
+Nice=10
+TimeoutStartSec=6h

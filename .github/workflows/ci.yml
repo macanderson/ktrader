@@ -341,7 +341,10 @@ jobs:
           tf live/platform init -backend=false -input=false -lockfile=readonly
           tf live/platform validate
           tf live/platform test
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh .github/checks/tape-*.sh
+          tf live/data init -backend=false -input=false -lockfile=readonly
+          tf live/data validate
+          tf live/data test
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh terraform/live/data/server/*.sh .github/checks/tape-*.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
 
