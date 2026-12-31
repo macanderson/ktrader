@@ -634,9 +634,7 @@ export async function runBot(
       const open = openShared(own, bot, crew, switches, tell)
       return (...about) => {
         const venue = open(...about)
-        const { gateway } = venue
-        const place = gateway.place.bind(gateway)
-        gateway.place = (request) => orderTimes.time(request, place)
+        orderTimes.follow(venue.gateway)
         return journal === null
           ? venue
           : guarded(venue, {
@@ -688,6 +686,7 @@ export async function runBot(
           bot.side === "paper" && {
             hasNewCommands: (revision) => crew.hasNewCommands(bot.id, revision),
           }),
+        orderClock: orderTimes,
         learnerOutOfMemoryTs: () => crew.learnerOutOfMemoryTs,
         clockGapMs: () => clock.gapMs(),
         pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),

@@ -157,6 +157,7 @@ import type {
 import type { Tails } from "@ktrader/core/pricing/fair-value"
 import { numbersOf, onNight } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
+import { coinOf } from "@ktrader/core/pricing/volatility-coins"
 import {
   countSpeed,
   latenessOf,
@@ -346,6 +347,8 @@ import {
   usefulRuns,
 } from "./saved"
 import type { Books, Comeback, RunRow, TradedRun } from "./saved"
+import { lineTimes, timesTaken } from "./order-times"
+import type { OrderClock } from "./order-times"
 import { SentDates } from "./sent-dates"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
 import { TurnTracer } from "./turn-trace"
@@ -520,6 +523,8 @@ export interface TraderOptions {
   cashPeers?: (account: number) => CashPeers
   /** Whether the commands changed since the revision that was read. While they did not, they are read once in `quietControlMs`. Left out, they are read every time. */
   hasNewCommands?: (revision: number) => boolean
+  /** When each order left, and which index reading it rests on. Left out, no line and no count says it. */
+  orderClock?: OrderClock
   /** When the process that learns in place of the web app ran out of memory, for the status alone: `Crew.learnerOutOfMemoryTs`. */
   learnerOutOfMemoryTs?: () => number | null
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
@@ -2274,6 +2279,9 @@ export class Trader {
     this.remember(look, after)
     if (!isOver(after) || (before && isOver(before))) return
     this.countEnd(look, after)
+    const moments = this.options.orderClock?.momentsOf(after.clientId) ?? null
+    if (moments !== null)
+      draft.speed = countSpeed(draft.speed, now, timesTaken(moments))
     if (after.status === "rejected" && isShortOfCash(after.error))
       this.ranShort(look, after)
     // A whole number of contracts is refused for something else, and sent again it would be refused again.
@@ -2296,6 +2304,7 @@ export class Trader {
     const { watching } = draft.signals
     const watched = watching.find((one) => one.clientId === after.clientId)
     if (!watched || watched.isOver) return
+    const times = lineTimes(moments)
     this.line(look, {
       kind: "order",
       ts: now,
@@ -2304,6 +2313,7 @@ export class Trader {
       status: after.status,
       filledQty: after.filledQty,
       error: after.error,
+      ...(times && { times }),
     })
     draft.signals = {
       ...draft.signals,
@@ -4113,6 +4123,11 @@ export class Trader {
         const order = ledger[request.clientId]?.order
         if (order) this.remember(look, order)
         if (request.reduceOnly) this.unsold.delete(ticker)
+        this.options.orderClock?.decided(
+          request.clientId,
+          coinOf(spec),
+          view.indexTs
+        )
         look.sends.push(request)
       }
       // A turn that was given back after a refusal for lack of money is counted already.

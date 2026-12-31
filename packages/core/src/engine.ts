@@ -43,6 +43,11 @@ export interface MarketView {
    */
   indexDelayMs?: number | null
   /**
+   * The moment that the index reading in the odds describes, by the clock that ages are
+   * measured with. Null and left out like the delay.
+   */
+  indexTs?: number | null
+  /**
    * From the end of the newest minute in the forecast to that reading. At a look right
    * after a minute has ended, near zero means that this minute is in the forecast, and
    * near 59 seconds that it is missing. Null and left out like the delay.

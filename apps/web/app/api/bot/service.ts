@@ -378,7 +378,7 @@ async function readCheck(
 }
 
 /** None while the database does not answer. */
-async function readDeleted({
+export async function readDeleted({
   openDb,
   viewer,
 }: BotTools): Promise<DeletedRun[]> {
