@@ -1,5 +1,6 @@
 import {
   type BotAccounts,
+  type BotPlan,
   type BotStatus,
   DEFAULT_EDGE,
   DEFAULT_LIMITS,
@@ -59,7 +60,17 @@ import { describe, expect, it } from "vitest"
 import type { BotCommand, BotHistory, BotReading } from "../../bot/api"
 import { setupWords } from "../../bot/setup-words"
 import { LIMIT_FIELDS } from "../../bot/limits"
-import { keptRef, planKey, type SetLeg } from "../../bot/plan-set"
+import {
+  addLeg,
+  editOf,
+  keptRef,
+  madeFor,
+  parseEdit,
+  planKey,
+  type SetLeg,
+  withPercent,
+  withStrategy,
+} from "../../bot/plan-set"
 import { lostOrders } from "../../bot/reading"
 import { planOfSetup } from "../../bot/setups"
 import type { BotOwner } from "../../bot/side"
@@ -252,6 +263,9 @@ const STUCK: BotStatus = {
   note: `It cannot be found out what became of an order on ${LOST.ticker}.`,
   openOrders: [LOST],
 }
+
+/** What the server sent, as a browser has it. */
+const onPage = <T>(sent: T): T => JSON.parse(JSON.stringify(sent)) as T
 
 /** What the answer said, or the test fails with why it said no. */
 function valueOf<T>(
@@ -1191,7 +1205,7 @@ describe("a command", () => {
       expect(await sendCommand(tools, late)).toMatchObject({
         ok: false,
         status: 409,
-        refusal: { reason: "plan_changed" },
+        refusal: { reason: "plan_changed", planNow: after },
       })
     expect(await planNow()).toEqual(after)
     // A check that cannot be read is not left out.
@@ -1217,6 +1231,88 @@ describe("a command", () => {
       })
     )
   })
+
+  it("lets the editor of an older page undo nothing, shows the plan of now, and keeps what was entered", async () => {
+    const tools = bench(REAL)
+    await writeBotStatus(tools.store, REAL, { ...REAL_BOT, sets: true })
+    const planNow = async () => valueOf(await readBot(tools)).control.plan
+    // A rule that no version of the catalog names, so the editor names it by the plan.
+    const own = { ...FAVORITES, cooldown: 120 }
+    await setBotPlan(tools.store, REAL, NOW, {
+      mode: "live",
+      plan: planFor(own),
+      flattenOnStop: false,
+    })
+    // The page as the browser has it, with a second strategy at 30% typed into the editor.
+    const opened = onPage(await planNow())
+    const typed = addLeg(editOf(opened), opened).map((leg, index) =>
+      index === 0
+        ? withStrategy(leg, "version:learned-odds@2", opened)
+        : withPercent(leg, 0, 30)
+    )
+    const pressed = (plan: BotPlan | null): BotCommand => {
+      const read = parseEdit(typed, plan)
+      if (!read.ok) throw new Error(read.problem ?? "A share is wrong.")
+      return madeFor({ kind: "assign_set", legs: read.legs }, plan)
+    }
+    // Another device drops the rule that the second line names.
+    valueOf(await sendCommand(tools, ASSIGN))
+    const newer = await planNow()
+    const refused = onPage(await sendCommand(tools, pressed(opened)))
+    expect(refused).toMatchObject({
+      status: 409,
+      refusal: { reason: "plan_changed", planNow: newer },
+    })
+    expect(await planNow()).toEqual(newer)
+    // The editor stands on the plan of now. What it cannot assign any more it says itself.
+    const shown = refused.ok ? null : (refused.refusal.planNow ?? null)
+    expect(parseEdit(typed, shown)).toMatchObject({
+      ok: false,
+      problem: expect.stringContaining("Strategy 2 names a rule") as string,
+    })
+    typed[1] = withStrategy(typed[1]!, "version:learned-odds@2", shown)
+    const { reading } = valueOf(await sendCommand(tools, pressed(shown)))
+    expect(reading.control.plan).toMatchObject({
+      kind: "set",
+      legs: [
+        { markets: [{ series: "KXBTC15M", share: 1 }] },
+        { markets: [{ series: "KXETH15M", share: 0.3 }] },
+      ],
+    })
+  })
+
+  it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
+    "lets the setup %s of an older page undo nothing with real money",
+    async (_, setup) => {
+      const tools = bench(REAL)
+      await writeBotStatus(tools.store, REAL, {
+        ...{ ...REAL_BOT, shares: true, engine: ENGINE_VERSION },
+        ...{ sets: true, grows: true },
+      })
+      const planNow = async () => valueOf(await readBot(tools)).control.plan
+      const command = setupWords(
+        onPage(valueOf(await readBot(tools))),
+        NOW,
+        {},
+        [setup]
+      )?.choices[0]?.command
+      if (!command) throw new Error("The card does not offer it.")
+      valueOf(await sendCommand(tools, ASSIGN))
+      const newer = await planNow()
+      expect(await sendCommand(tools, command)).toMatchObject({
+        status: 409,
+        refusal: { reason: "plan_changed", planNow: newer },
+      })
+      expect(await planNow()).toEqual(newer)
+      // The next press was made with that plan in sight.
+      valueOf(await sendCommand(tools, madeFor(command, newer)))
+      expect(await planNow()).toEqual(
+        planOfSetup(setup, {
+          ...{ engine: ENGINE_VERSION, sets: true, grows: true },
+        })?.plan
+      )
+    }
+  )
 
   it("assigns a part that grows only to a bot that knows the field", async () => {
     const legs: SetLeg[] = [

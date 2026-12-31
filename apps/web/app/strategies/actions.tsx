@@ -22,8 +22,9 @@ import * as React from "react"
 import { NotNow, Problem } from "@/app/bot/actions"
 import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
+import { planKey } from "@/app/bot/plan-set"
 import { type BotSide, botPath } from "@/app/bot/side"
-import { doneWords } from "@/app/bot/store"
+import { doneWords, planNowOf, type Sent } from "@/app/bot/store"
 import {
   moveWords,
   proposalTitle,
@@ -34,6 +35,7 @@ import { BOT_NAMES } from "@/components/strategy-results/words"
 import {
   ConfirmStrategies,
   type StrategiesAsk,
+  TradesNow,
 } from "@/components/strategies/confirm"
 
 import type { StrategiesRead, StrategyRow } from "./load"
@@ -44,20 +46,11 @@ import type { Proposal } from "./proposals"
 const OFFLINE =
   "The server did not answer. Check the connection, then try again."
 
-/** How a request ended, in words for the person. */
-interface Ended {
-  ok: boolean
-  text: string
-}
-
-const assign = (side: BotSide, strategy: StrategyRef): Promise<Ended> =>
-  sendTo(side, { kind: "assign", strategy })
-
 /** Gives a bot a command from this page, and says how it went. Never rejects. */
 export async function sendTo(
   side: BotSide,
   command: BotCommand
-): Promise<Ended> {
+): Promise<Sent> {
   const reply = await createApi((...asked) => fetch(...asked), side).command(
     command
   )
@@ -65,6 +58,7 @@ export async function sendTo(
   return {
     ok: false,
     text: reply.refusal === "offline" ? OFFLINE : reply.refusal.error,
+    ...planNowOf(reply.refusal),
   }
 }
 
@@ -72,7 +66,7 @@ export async function sendTo(
 export async function changeListed(
   change: "delete" | "restore",
   strategies: readonly StrategyRef[]
-): Promise<Ended> {
+): Promise<Sent> {
   try {
     const response = await fetch(`/api/strategies/${change}`, {
       method: "POST",
@@ -87,21 +81,24 @@ export async function changeListed(
   }
 }
 
-/** Runs one request at a time and reads the page again after one that worked. With `next`, that page takes its place. */
+/**
+ * Runs one request at a time and reads the page again after one that worked, and after one
+ * that was refused because the page is out of date. With `next`, that page takes its place.
+ */
 export function useRequest(onDone?: () => void, next?: Route) {
   const router = useRouter()
   const [busy, setBusy] = React.useState<string | null>(null)
-  const [ended, setEnded] = React.useState<Ended | null>(null)
+  const [ended, setEnded] = React.useState<Sent | null>(null)
   const [isReading, startReading] = React.useTransition()
-  async function run(name: string, work: () => Promise<Ended>): Promise<Ended> {
+  async function run(name: string, work: () => Promise<Sent>): Promise<Sent> {
     setBusy(name)
     setEnded(null)
     const answer = await work()
     setBusy(null)
     setEnded(answer)
-    if (answer.ok) {
+    if (answer.ok || answer.planNow !== undefined) {
       startReading(() => {
-        if (next !== undefined) router.push(next)
+        if (answer.ok && next !== undefined) router.push(next)
         router.refresh()
       })
       onDone?.()
@@ -113,6 +110,13 @@ export function useRequest(onDone?: () => void, next?: Route) {
 
 /** What `asksFirst` goes by. */
 type Before = Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">
+
+/** What "Assign" was pressed for. */
+interface Asked extends Pick<Sent, "planNow"> {
+  side: BotSide
+  /** The plan that the page showed at the press, or the one of the last refusal. */
+  onPlan: string
+}
 
 /** What is asked before a strategy goes to a bot, above the list of what the bot trades then. */
 interface Asks extends Pick<StrategiesAsk, "title" | "yes"> {
@@ -163,6 +167,7 @@ export function AssignButtons({
   paperRunEnds,
   strategiesOn,
   canAdd,
+  onPlan,
   onAssigned,
 }: {
   row: Pick<
@@ -171,12 +176,14 @@ export function AssignButtons({
   >
   /** For a page that asked for the strategy itself: it has to ask again. */
   onAssigned?: () => void
-} & Before) {
+} & Before &
+  Pick<StrategiesRead, "onPlan">) {
   const { busy, ended, isReading, run, forget } = useRequest(onAssigned)
   const [isAsking, setAsking] = React.useState(false)
   // It stays when the dialog closes, so that the words do not go before the dialog does.
-  const [asked, setAsked] = React.useState<BotSide | null>(null)
-  const asks = asked && asksFirst(asked, { paperRunEnds, strategiesOn, canAdd })
+  const [asked, setAsked] = React.useState<Asked | null>(null)
+  const asks =
+    asked && asksFirst(asked.side, { paperRunEnds, strategiesOn, canAdd })
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2.5">
@@ -194,7 +201,7 @@ export function AssignButtons({
               aria-label={`Assign to the ${BOT_NAMES[side]}: ${row.title}`}
               onClick={() => {
                 forget()
-                setAsked(side)
+                setAsked({ side, onPlan: onPlan[side] })
                 setAsking(true)
               }}
               className="touch-target"
@@ -227,18 +234,28 @@ export function AssignButtons({
         isOpen={isAsking}
         isBusy={busy !== null}
         problem={ended?.ok === false ? ended.text : null}
+        planNow={asked?.planNow}
         close={() => setAsking(false)}
         onYes={() => {
           if (asked === null) return
-          void run(asked, () => assign(asked, row.ref)).then(({ ok }) => {
+          const { side } = asked
+          void run(side, () =>
+            sendTo(side, {
+              kind: "assign",
+              strategy: row.ref,
+              onPlan: asked.onPlan,
+            })
+          ).then(({ ok, planNow }) => {
             if (ok) setAsking(false)
+            else if (planNow !== undefined)
+              setAsked({ side, onPlan: planKey(planNow), planNow })
           })
         }}
         other={
           asked !== null &&
           asks?.canAdd === true && (
             <Link
-              href={botPath(asked, "setup")}
+              href={botPath(asked.side, "setup")}
               className={cn(
                 buttonVariants({ variant: "outline" }),
                 "touch-target"
@@ -268,7 +285,7 @@ export function Proposals({
   // It stays when the dialog closes, as `asked` above.
   const [asked, setAsked] = React.useState<Proposal | null>(null)
   const [isAsking, setAsking] = React.useState(false)
-  const move = ({ key, side, command }: Proposal): Promise<Ended> =>
+  const move = ({ key, side, command }: Proposal): Promise<Sent> =>
     run(key, () => sendTo(side, command))
   const runEnds = asked?.side === "paper" ? paperRunEnds : null
   return (
@@ -284,6 +301,7 @@ export function Proposals({
       >
         {ended?.text}
       </p>
+      {ended?.planNow !== undefined && <TradesNow plan={ended.planNow} />}
       <ul className="grid gap-5">
         {proposals.map((proposal) => {
           const { key, side } = proposal
@@ -358,8 +376,9 @@ export function Proposals({
         close={() => setAsking(false)}
         onYes={() => {
           if (asked !== null)
-            void move(asked).then(({ ok }) => {
-              if (ok) setAsking(false)
+            void move(asked).then(({ ok, planNow }) => {
+              // A proposal fits one plan only. The page reads those for the plan of now.
+              if (ok || planNow !== undefined) setAsking(false)
             })
         }}
       />

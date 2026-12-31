@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
 import { percent } from "@ktrader/ui/lib/format"
+import * as React from "react"
 
 import { NotNow, Problem, Words } from "@/app/bot/actions"
 import {
@@ -96,6 +97,34 @@ export function PickedStrategies({
   )
 }
 
+/** What a bot trades now, after a change was refused because its page did not know of that plan. */
+export function TradesNow({ plan }: { plan: BotPlan | null }) {
+  const id = React.useId()
+  return (
+    <section
+      aria-labelledby={id}
+      className="grid gap-1.5 rounded-xl border bg-card p-4 text-ui"
+    >
+      <h3 id={id} className="font-medium">
+        What the bot trades now
+      </h3>
+      {plan === null ? (
+        <p>Nothing is assigned to it.</p>
+      ) : (
+        <ul className="grid list-disc gap-1 pl-5">
+          {pickedOf(plan, {})
+            .flatMap(({ lines }) => lines)
+            .map(({ key, strategy, contracts, share }) => (
+              <li key={key}>
+                {contracts}: {strategy}, {percent(share)} of the stake
+              </li>
+            ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 /** What is asked before a plan goes to a bot. */
 export interface StrategiesAsk {
   title: string
@@ -117,6 +146,7 @@ export function ConfirmStrategies({
   isOpen,
   isBusy,
   problem,
+  planNow,
   close,
   onYes,
   other,
@@ -127,6 +157,8 @@ export function ConfirmStrategies({
   isBusy: boolean
   /** Why the command did not work, as a sentence. */
   problem: string | null
+  /** `Sent.planNow` of the last press. It stands above what the bot would trade then. */
+  planNow?: BotPlan | null | undefined
   close: () => void
   onYes: () => void
   /** Another way to go on, between the two buttons. */
@@ -152,6 +184,7 @@ export function ConfirmStrategies({
             tabIndex={0}
             className="grid min-h-0 content-start gap-4 overflow-y-auto rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
+            {planNow !== undefined && <TradesNow plan={planNow} />}
             {ask.together && (
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-xl border bg-card p-4">
                 <p className="font-medium">All of them in one account</p>

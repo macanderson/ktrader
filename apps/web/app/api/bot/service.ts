@@ -231,8 +231,13 @@ export const yes = <T>(value: T): Answer<T> => ({ ok: true, value })
 export const no = (
   status: number,
   reason: RefusalReason,
-  error: string
-): Answer<never> => ({ ok: false, status, refusal: { reason, error } })
+  error: string,
+  more: Pick<Refusal, "planNow"> = {}
+): Answer<never> => ({
+  ok: false,
+  status,
+  refusal: { reason, error, ...more },
+})
 
 export const NOT_ALLOWED = no(
   403,
@@ -1028,20 +1033,23 @@ export const takesRiskAway = (kind: unknown): boolean =>
 export class Refused extends Error {
   constructor(
     readonly reason: RefusalReason,
-    readonly problem: string
+    readonly problem: string,
+    /** What else the refusal says (`Refusal`). */
+    readonly more: Pick<Refusal, "planNow"> = {}
   ) {
     super(problem)
   }
 }
 
-/** Refuses a change that was made for another plan than the one that it would replace. */
+/** Refuses a change that was made for another plan than the one that it would replace, and says which one the bot has now. */
 const onlyOn =
   (onPlan: string | undefined) =>
-  ({ plan }: BotControl): void => {
+  ({ plan }: Pick<BotControl, "plan">): void => {
     if (onPlan !== undefined && planKey(plan) !== onPlan)
       throw new Refused(
         "plan_changed",
-        "The strategies of this bot have changed since this was proposed, so nothing was moved. Load the page again to see what fits now."
+        "The strategies of this bot have changed since this was prepared, so nothing was changed. Look at what the bot trades now, then decide again.",
+        { planNow: plan }
       )
   }
 
@@ -1363,6 +1371,8 @@ async function carryOut(
     }
     case "assign_set": {
       const { plan: held } = await controlNow(store, viewer)
+      // First of all: a rule that only the older plan held would be missed as one that is gone.
+      onlyOn(command.onPlan)({ plan: held })
       const plan = await planNamed(command.legs, held, tools)
       mustKnowPlan(await spokesmanOf(tools), plan)
       await mustHaveSeries(tools, plan)
@@ -1486,7 +1496,8 @@ export async function sendCommand(
       refusal = no(
         error.reason === "not_allowed" ? 403 : 409,
         error.reason,
-        error.problem
+        error.problem,
+        error.more
       )
     } else {
       logError(`carrying out the command "${command.kind}"`, error)

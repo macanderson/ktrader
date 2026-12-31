@@ -468,8 +468,8 @@ still tested on the past, or after the nightly job has failed for days.
 - **A proposal moves no bot.** It is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made
-  for (`onPlan`), and the server refuses it once the bot has another one, so an old page never
-  undoes a later change. During a paper run the page asks first. Agents read the same proposals in
+  for, so an old page never undoes a later change ("Which strategy a bot trades" in
+  `docs/bot.md`). During a paper run the page asks first. Agents read the same proposals in
   `strategies_list`. An agent, the shepherd among them, may carry one out by itself, as an act of its own
   that is written down (`docs/agent.md`).
 

@@ -14,7 +14,7 @@ import { cn } from "@ktrader/ui/lib/utils"
 import * as React from "react"
 
 import { scoresHere, type ScoreBook } from "@/app/strategies/picked"
-import { ConfirmStrategies } from "@/components/strategies/confirm"
+import { ConfirmStrategies, TradesNow } from "@/components/strategies/confirm"
 import { KScorePair } from "@/components/strategy-results/k-scores"
 
 import { NotNow, Problem, type SendCommand, useSend, Words } from "./actions"
@@ -23,8 +23,10 @@ import {
   coinChoices,
   editOf,
   type EditLeg,
+  madeFor,
   parseEdit,
   ruleNamed,
+  type SetLeg,
   strategyChoices,
   withGrows,
   withPercent,
@@ -45,11 +47,13 @@ interface Draft {
   next: number
   /** Whether "assign" was pressed, so that what is wrong shows. */
   isChecked: boolean
+  /** Whether `plan` is one that the bot got from elsewhere while the editor was open. */
+  isNewer: boolean
 }
 
 const draftOf = (plan: BotPlan | null): Draft => {
   const rows = editOf(plan).map((leg, key) => ({ key, leg }))
-  return { plan, rows, next: rows.length, isChecked: false }
+  return { plan, rows, next: rows.length, isChecked: false, isNewer: false }
 }
 
 /**
@@ -102,6 +106,15 @@ export function ChangeStrategies({
             row.key === key ? { ...row, leg: to(row.leg) } : row
           ),
         }
+    )
+  }
+  const assign = async (legs: SetLeg[], on: BotPlan | null): Promise<void> => {
+    const { planNow } = await send(madeFor({ kind: "assign_set", legs }, on))
+    if (planNow === undefined) return
+    // Back to what was entered, which now stands against the plan of now.
+    setAsking(false)
+    setDraft(
+      (was) => was && { ...was, plan: planNow, isChecked: true, isNewer: true }
     )
   }
   return (
@@ -270,6 +283,12 @@ export function ChangeStrategies({
               </Button>
             </div>
           </form>
+          {draft?.isNewer === true && (
+            <>
+              <Problem problem={problem} />
+              <TradesNow plan={draft.plan} />
+            </>
+          )}
           <Problem problem={wrong?.problem ?? null} />
           <DialogFooter>
             <NotNow />
@@ -300,8 +319,7 @@ export function ChangeStrategies({
             problem={problem}
             close={() => setAsking(false)}
             onYes={() => {
-              if (parsed.ok)
-                void send({ kind: "assign_set", legs: parsed.legs })
+              if (parsed.ok) void assign(parsed.legs, draft?.plan ?? null)
             }}
           />
         </DialogContent>

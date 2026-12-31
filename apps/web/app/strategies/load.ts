@@ -60,6 +60,7 @@ import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
 import { type BotTools, readBot } from "../api/bot/service"
+import { planKey } from "../bot/plan-set"
 import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading, SetupTests } from "../bot/api"
@@ -196,6 +197,8 @@ export interface StrategiesRead {
   strategiesOn: Record<BotSide, number>
   /** True for a bot that was given a strategy and can trade another one beside it. */
   canAdd: Record<BotSide, boolean>
+  /** Names the plan that each bot was read with (`planKey`): what "Assign" replaces. A bot that nobody can read has the name of none, so the server refuses the press if it has one. */
+  onPlan: Record<BotSide, string>
   /** What the owner deleted and can put back, the newest first. */
   deleted: DeletedRow[]
   /** When the newest nightly test ran. Null while none has. */
@@ -626,13 +629,13 @@ function stakeLines(
 }
 
 /** One strategy where it does not stand under its name, with what its page and its buttons need. */
-export interface StrategyResult {
+export interface StrategyResult extends Pick<
+  StrategiesRead,
+  "paperRunEnds" | "strategiesOn" | "canAdd" | "onPlan"
+> {
   /** "Learned odds 2: every minute". */
   title: string
   row: StrategyRow
-  paperRunEnds: string | null
-  strategiesOn: Record<BotSide, number>
-  canAdd: Record<BotSide, boolean>
   problems: string[]
 }
 
@@ -681,6 +684,7 @@ export async function readStrategiesPage(
     paperRunEnds,
     strategiesOn,
     canAdd,
+    onPlan,
     deleted,
     testedTs,
     proposals,
@@ -694,6 +698,7 @@ export async function readStrategiesPage(
     paperRunEnds,
     strategiesOn,
     canAdd,
+    onPlan,
     deleted,
     testedTs,
     proposals,
@@ -711,8 +716,15 @@ export async function readStrategyResults(
   bots: Record<BotSide, BotTools>,
   which: { hash: string } | { bot: BotSide }
 ): Promise<(StrategyResult | null)[]> {
-  const { byHash, assigned, paperRunEnds, strategiesOn, canAdd, problems } =
-    await readEverything(bots)
+  const {
+    byHash,
+    assigned,
+    paperRunEnds,
+    strategiesOn,
+    canAdd,
+    onPlan,
+    problems,
+  } = await readEverything(bots)
   const hashes = "bot" in which ? (assigned[which.bot] ?? [null]) : [which.hash]
   // One rule on two coins is one strategy.
   return [...new Set(hashes)].map((hash) => {
@@ -724,6 +736,7 @@ export async function readStrategyResults(
           paperRunEnds,
           strategiesOn,
           canAdd,
+          onPlan,
           problems,
         }
       : null
@@ -907,6 +920,10 @@ export async function readEverything(
     canAdd: {
       paper: canAddTo(readings.paper),
       real: canAddTo(readings.real),
+    },
+    onPlan: {
+      paper: planKey(readings.paper?.control.plan ?? null),
+      real: planKey(readings.real?.control.plan ?? null),
     },
     deleted: gone
       .flatMap(({ hash, name, deletedTs, wasSaved }) => {

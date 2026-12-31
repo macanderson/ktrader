@@ -908,6 +908,45 @@ describe("a bot that trades several strategies at once", () => {
     expect(await refsWith("trading")).toEqual(both)
   })
 
+  it("lets Assign on an older page undo nothing, and says what the bot trades now", async () => {
+    const store = blobStore()
+    const tools = toolsFor("late", store, () => Promise.resolve(null))
+    const planOf = async (side: BotSide) => {
+      const read = await readBot(tools[side])
+      if (!read.ok) throw new Error(read.refusal.error)
+      return read.value.control.plan
+    }
+    const pageOf = async () => {
+      const which = { hash: bodyHash(FAVORITES) }
+      const [read] = await readStrategyResults(tools, which)
+      if (!read) throw new Error("The strategy is not listed.")
+      return read
+    }
+    for (const side of ["real", "paper"] as const) {
+      const page = await pageOf()
+      const press = (onPlan: string) =>
+        sendCommand(tools[side], {
+          ...{ kind: "assign", strategy: page.row.ref, onPlan },
+        })
+      const { viewer } = tools[side]
+      await assignSet(store, viewer, NOW, LEGS)
+      const newer = await planOf(side)
+      expect(await press(page.onPlan[side])).toMatchObject({
+        status: 409,
+        refusal: { reason: "plan_changed", planNow: newer },
+      })
+      expect(await planOf(side)).toEqual(newer)
+      // The page as it is read now names the plan of now.
+      expect(await press((await pageOf()).onPlan[side])).toMatchObject({
+        ok: true,
+      })
+      expect(await planOf(side)).toEqual(planFor(FAVORITES))
+    }
+    expect((await readStrategiesPage(tools)).onPlan.real).toBe(
+      (await pageOf()).onPlan.real
+    )
+  })
+
   it("proposes a better version of a strategy on duty, and moves the bot only by the press", async () => {
     const store = blobStore()
     const { db } = test

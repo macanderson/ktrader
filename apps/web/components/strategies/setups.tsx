@@ -62,7 +62,7 @@ export function Setups({
           scores={scores}
           onCommand={async (command) => {
             const sent = await sendTo(side, command)
-            if (sent.ok) router.refresh()
+            if (sent.ok || sent.planNow !== undefined) router.refresh()
             return sent
           }}
         />

@@ -29,6 +29,7 @@ import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import { marketName } from "../strategies/markets"
 
+import type { BotCommand } from "./api"
 import { legName } from "./plan-words"
 
 /** One strategy of a plan, as the page names it to the server. */
@@ -53,6 +54,15 @@ export const planKey = (plan: BotPlan | null): string =>
     : plan.kind === "set"
       ? `set-${legsKey(plan.legs)}`
       : `rule-${ruleChecksum(plan.rule)}`
+
+/**
+ * The same change, made for this plan. For the press after a refusal with `planNow`: the
+ * person has seen by then what the change replaces.
+ */
+export const madeFor = <T extends BotCommand>(
+  command: T,
+  plan: BotPlan | null
+): T & { onPlan: string } => ({ ...command, onPlan: planKey(plan) })
 
 const KEPT = "plan:"
 const VERSION = "version:"

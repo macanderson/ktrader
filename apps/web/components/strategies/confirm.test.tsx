@@ -5,7 +5,7 @@ import { expect, it } from "vitest"
 
 import { scoreBook } from "@/app/strategies/picked"
 
-import { PickedStrategies } from "./confirm"
+import { PickedStrategies, TradesNow } from "./confirm"
 
 const { rule } = findVersion("learned-odds@12")!
 const account = { kScores: { profit: 84, safety: 20 } }
@@ -36,4 +36,13 @@ it("prints both scores beside the strategy, each in its colour and with a word f
 it("says when there are no scores, and when they are not there yet", () => {
   expect(text(drawn({}))).toContain("No scores yet")
   expect(text(drawn(null))).toContain("Not read yet")
+})
+
+it("says what the bot trades now once a change was refused for it", () => {
+  const now = (plan: Parameters<typeof TradesNow>[0]["plan"]) =>
+    text(renderToStaticMarkup(<TradesNow plan={plan} />))
+  expect(now(planFor(rule))).toMatch(
+    /What the bot trades now Bitcoin, 15-minute up or down: Learned odds 12.*, 100% of the stake/
+  )
+  expect(now(null)).toContain("Nothing is assigned to it.")
 })

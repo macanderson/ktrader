@@ -6,7 +6,7 @@
  * the bot said: every reading carries the server's time, and the page counts
  * on from the moment the reading arrived.
  */
-import { accountName, knowsOpenEnds } from "@ktrader/core"
+import { accountName, type BotPlan, knowsOpenEnds } from "@ktrader/core"
 import { botsPositions } from "@ktrader/core/bot"
 
 import type {
@@ -72,6 +72,8 @@ export interface DeskState {
 export interface Sent {
   ok: boolean
   text: string
+  /** `Refusal.planNow`: what the bot trades now, when that is why nothing was done. */
+  planNow?: BotPlan | null
 }
 
 export interface Desk {
@@ -110,6 +112,14 @@ const OFFLINE = "The server did not answer. Check your connection."
 /** Why the server said no, for the page that asked. */
 export const refusalWords = (refusal: Refusal | "offline"): string =>
   refusal === "offline" ? OFFLINE : refusal.error
+
+/** What the bot trades now, when the server refused a change because that is not what its page knew. */
+export const planNowOf = (
+  refusal: Refusal | "offline"
+): Pick<Sent, "planNow"> =>
+  refusal === "offline" || refusal.planNow === undefined
+    ? {}
+    : { planNow: refusal.planNow }
 
 /** What a command did, for the page that gave it. */
 export const doneWords = (
@@ -395,7 +405,12 @@ export function createDesk({
     },
     async send(command) {
       const reply = await api.command(command)
-      if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
+      if (!reply.ok)
+        return {
+          ok: false,
+          text: refusalWords(reply.refusal),
+          ...planNowOf(reply.refusal),
+        }
       const { value } = reply
       changes += 1
       set({

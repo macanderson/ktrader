@@ -473,6 +473,8 @@ export type RefusalReason =
 export interface Refusal {
   reason: RefusalReason
   error: string
+  /** What the bot trades now. Only with `plan_changed`, and null for a bot that was assigned nothing. */
+  planNow?: BotPlan | null
 }
 
 /** What comes back after a command: how it ended, and the bot as it stands now. */
