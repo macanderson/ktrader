@@ -858,7 +858,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, how often it looked and every reason it bought nothing, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1287,6 +1287,14 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  underlying_values_list: capability({
+    title: "List the saved prices of the underlyings",
+    description:
+      "For which days the prices are saved that Kalshi settles its currency, index, yield, metal and oil contracts on. For each of them: who makes the price, whether it is kept by the second or by the minute, the first and the last day that was read, the days in between that may still get prices, the days on which its market was open and Kalshi had none, when its oldest and its newest saved price were known, and whether older days are still being read. Days are in UTC, and a day on which the market is closed counts as saved. It gives no prices. The scheduled job underlying-values saves them, and system_health says when one is missing or too old.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
   kalshi_check: capability({
     title: "Check the connection to Kalshi",
     description:
@@ -1316,6 +1324,7 @@ export const CAPABILITIES = {
         "watch",
         "candidates",
         "shepherd",
+        "underlying-values",
       ]),
     }),
   }),

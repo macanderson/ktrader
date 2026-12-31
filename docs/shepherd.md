@@ -222,7 +222,8 @@ Rules that every use of the watch keeps:
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
   A gap sign keeps the count in its state. `/api/jobs/health` names one whose newest three days in a row had no
   reading (`gapSignUnreadDays` in `packages/live/src/gap-signs.ts`): that does not pass by itself. A day with
-  too few days of its kind does, because it joins the window.
+  too few days of its kind does, because it joins the window. A day on which the price of the series is not
+  made is not refused and is none of those three: its outcome is `closed` (`IsClosedDay` in `day-sign.ts`).
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". "In doubt" is the detector
 read with a run length `DOUBT_TIMES_SHORTER` times shorter (`isInDoubt` in `e-detector.ts`), so chance crosses

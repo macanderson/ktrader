@@ -166,12 +166,16 @@ export interface DatasetShard {
   missingEvents?: number
 }
 
-/** A day that was given up because nothing at all came back for it. It has no shard. */
+/**
+ * A day without a market. It has no shard. Either it was given up because nothing at all
+ * came back for it, or the price of the contracts is not made on it, as on a weekend:
+ * `missingEvents` is 0 then.
+ */
 export interface EmptyDay {
   /** Epoch ms of its first and its last midnight. */
   from: number
   to: number
-  /** All events that closed on it. */
+  /** All events that close on it. */
   missingEvents: number
 }
 

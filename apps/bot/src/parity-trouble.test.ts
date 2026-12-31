@@ -103,7 +103,14 @@ describe("prices", () => {
         (feed) => pricesLate(feed, 3 * SECOND)
       )
       expect(costOf(both)).toEqual({ ...NOTHING, lost: 84 })
-      expect(both.bot.counts.old_price).toBe(84)
+      // The 13 turns of each window. In 72 of them the backtest buys nothing, and the bot cannot know that.
+      // Too early and too late is a turn at any price.
+      const windows = 12
+      expect(both.bot.counts).toEqual({
+        early: windows,
+        old_price: windows * 13,
+        late: windows,
+      })
     },
     LONG
   )

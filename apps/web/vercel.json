@@ -14,7 +14,8 @@
     { "path": "/api/cron/track", "schedule": "31 * * * *" },
     { "path": "/api/cron/watch", "schedule": "4,34 * * * *" },
     { "path": "/api/cron/candidates", "schedule": "19,49 * * * *" },
-    { "path": "/api/cron/shepherd", "schedule": "9,24,39,54 * * * *" }
+    { "path": "/api/cron/shepherd", "schedule": "9,24,39,54 * * * *" },
+    { "path": "/api/cron/underlying-values", "schedule": "26,56 * * * *" }
   ],
   "functions": {
     "app/api/stream/route.ts": {
@@ -43,6 +44,7 @@
     "app/api/cron/track/route.ts": { "maxDuration": 120 },
     "app/api/cron/watch/route.ts": { "maxDuration": 800 },
     "app/api/cron/candidates/route.ts": { "maxDuration": 800 },
-    "app/api/cron/shepherd/route.ts": { "maxDuration": 800 }
+    "app/api/cron/shepherd/route.ts": { "maxDuration": 800 },
+    "app/api/cron/underlying-values/route.ts": { "maxDuration": 800 }
   }
 }

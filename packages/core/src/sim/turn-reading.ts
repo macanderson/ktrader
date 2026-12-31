@@ -168,12 +168,15 @@ export function turnReading(
   }
 }
 
-/** A turn in which nothing was judged. */
+/** Why the rule itself buys nothing. */
+export type RuledOut = Exclude<Turn["why"], null>
+
+/** A turn in which nothing was judged. With a `RuledOut` the rule would have bought nothing either. */
 export const emptyTurn = (
   spec: MarketSpec,
   turn: number,
   ts: number,
-  why: "paused" | "missed"
+  why: RuledOut | "paused" | "missed"
 ): TurnReading => ({
   ...nameOf(spec),
   turn,
