@@ -5,12 +5,17 @@
  *
  * Kalshi does not say for how long it keeps a chart. So every run first reads what is new
  * for each underlying, the newest day first, and then goes back day by day until Kalshi
- * has no more. A chart with values is asked for once. One that is missing is asked for a
- * second time a day later and then noted in its day, so that a market that was closed
- * after all is left alone.
+ * has no more. For what is new it waits its turn like the other jobs that read Kalshi's
+ * past. The way back is months of charts, and learning must not wait for them: it reads
+ * only while nobody else wants to, a minute at a time.
+ *
+ * A chart with values is asked for once. One that is missing is asked for a second time a
+ * day later and then noted in its day, so that a market that was closed after all is left
+ * alone.
  *
  * Its parts: the limits; `runUnderlyingValues`; `beginDays` and `nextOf`, which say what
- * comes next; `Reading`, which goes through a day.
+ * comes next; `Reading`, which goes through a day; `weighDay`, which says where the way
+ * back ends.
  */
 import { tradingStretches } from "@ktrader/core/trading-hours"
 import { KalshiError } from "@ktrader/kalshi/rest"
@@ -34,17 +39,23 @@ import {
   saveUnderlyingDay,
   withUnderlyingValues,
 } from "../underlying-values"
-import type { UnderlyingDay } from "../underlying-values"
+import type { DrawnChart, UnderlyingDay } from "../underlying-values"
 import {
-  hasAllOf,
+  DRAWS,
+  drawsOf,
   readUnderlyingsKept,
   saveUnderlyingsKept,
 } from "../underlyings-kept"
-import type { KeptUnderlying, UnderlyingsKept } from "../underlyings-kept"
+import type {
+  Draws,
+  KeptUnderlying,
+  UnderlyingsKept,
+  WayBack,
+} from "../underlyings-kept"
 import { sentenceOf } from "./learn"
-import { KALSHI_LEASE, waitForLease } from "./lease"
+import { KALSHI_LEASE, takeLease, waitForLease } from "./lease"
 import type { Lease } from "./lease"
-import { abortAt, reportOf } from "./report"
+import { abortAt, reportOf, sleep } from "./report"
 import type { JobReport, JobTools } from "./report"
 
 const SECOND = 1_000
@@ -52,17 +63,22 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-/** Two and a half minutes at the pace of the jobs (`BULK_PACE`). An hour of trading brings about 25 new charts: the rest goes back in time. */
+/** Two and a half minutes at the pace of the jobs (`BULK_PACE`). An hour of trading brings about 40 new charts: the rest goes back in time. */
 const MOST_REQUESTS = 300
-/** Nobody else reads Kalshi's past meanwhile, and a job that waits for its turn gives up after five minutes. */
+/** For what is new. Nobody else reads Kalshi's past meanwhile, and a job that waits for its turn gives up after five minutes. */
 const TURN_MS = 240 * SECOND
+/** A turn of the way back is this short, because learning may want to begin meanwhile. */
+const BACK_TURN_MS = 60 * SECOND
+/** Before each turn of the way back nobody has the lease for this long: learning asks for it once a minute. */
+const BACK_PAUSE_MS = MINUTE
+/** How often the way back looks whether the lease is free. */
+const LOOK_AGAIN_MS = 10 * SECOND
 /** When to ask a second time for a chart that was missing, and for one that Kalshi could not answer for. */
 const MISSING_AGAIN_MS = DAY
 const FAILED_AGAIN_MS = 20 * MINUTE
-/** A chart that is missing so long after its close is not asked for a second time. */
-const SETTLED_MS = 7 * DAY
-/** After so many trading days in a row without a chart there are no older ones. */
+/** After so many trading days in a row without a chart there are no older ones. A week has one chart, so there it takes two. */
 const LAST_MISSED_DAYS = 5
+const LAST_MISSED_WEEKS = 2
 /** After so many failures in a row, each of another underlying or day, it is Kalshi. */
 const MOST_FAILURES = 3
 /** How long to leave Kalshi alone after it asked for fewer requests, on top of the patience of `bulkRest`. */
@@ -71,7 +87,6 @@ const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 
 const EVENT_CHART = "/live_data/events/{event_ticker}"
-const DRAWS = ["seconds", "minutes"] as const
 
 export interface UnderlyingValuesRequest extends JobTools {
   rest: Pick<KalshiRest, "read">
@@ -90,6 +105,9 @@ export interface UnderlyingValuesDid {
   /** What went wrong first, in plain words. The run went on when it could. */
   problem: string | null
 }
+
+/** `new`: today and yesterday. `old`: the way back, and every older day that is open. */
+type Part = "new" | "old"
 
 export async function runUnderlyingValues(
   request: UnderlyingValuesRequest
@@ -117,51 +135,83 @@ export async function runUnderlyingValues(
   /** What was kept, with the days that began since. */
   const load = async (): Promise<UnderlyingsKept> => {
     const state = await readUnderlyingsKept(store)
-    for (const { id } of rows) beginDays(state, id, dayStartOf(startedTs))
+    for (const row of rows) beginDays(state, row, dayStartOf(startedTs))
     return state
   }
   const endTs = request.deadline - END_MARGIN_MS
+  const until = endTs + LEASE_MARGIN_MS
   const { signal, cancel } = abortAt(clock, endTs, request.signal)
-  let lease: Lease | null = null
+  const hasTimeFor = (ms: number): boolean =>
+    !signal.aborted && endTs - clock.now() >= ms
+  /** The lease, as soon as nobody has it or waits for it. Null when there is no time for a turn after that. */
+  const leaseNobodyWants = async (): Promise<Lease | null> => {
+    while (hasTimeFor(BACK_TURN_MS)) {
+      const lease = await takeLease(store, KALSHI_LEASE, clock.now(), until)
+      if (lease) return lease
+      await sleep(clock, LOOK_AGAIN_MS)
+    }
+    return null
+  }
+
   try {
-    const known = await load()
-    if (known.pausedUntil > startedTs) {
+    const reading = new Reading(request, await load(), did, signal)
+    if (reading.state.pausedUntil > startedTs) {
       did.state = "paused"
       return done("Kalshi asked for fewer requests. A later run carries on.")
     }
-    if (!nextOf(known, rows, startedTs)) return done()
-    lease = await waitForLease({
-      store,
-      job: KALSHI_LEASE,
-      clock,
-      until: endTs + LEASE_MARGIN_MS,
-      signal,
-    })
-    if (!lease) {
-      did.state = "busy"
-      return done(
-        "Another job is reading Kalshi's past right now. The next run tries again."
-      )
-    }
-    // Whoever had the lease until now may have been another run of this job.
-    const state = await load()
-    const reading = new Reading(request, state, did, signal)
-    try {
-      let next = nextOf(state, rows, clock.now())
-      while (next && !reading.isOver()) {
-        await reading.goThrough(next)
-        next = nextOf(state, rows, clock.now())
+    const next = (part: Part): Next | null =>
+      nextOf(reading.state, rows, clock.now(), part)
+    /** Reads for as long as the turn lasts, and gives the lease back. */
+    const takeTurn = async (
+      lease: Lease,
+      part: Part,
+      ms: number
+    ): Promise<void> => {
+      try {
+        // Whoever had the lease until now may have been another run of this job.
+        reading.begin(await load(), ms)
+        try {
+          for (let day = next(part); day && !reading.isOver(); day = next(part))
+            await reading.goThrough(day)
+        } finally {
+          await saveUnderlyingsKept(store, reading.state)
+        }
+      } finally {
+        await lease.release().catch(() => undefined)
       }
-      if (next) did.state = "behind"
-    } finally {
-      await saveUnderlyingsKept(store, state)
     }
+
+    let pause = 0
+    if (next("new")) {
+      const job = KALSHI_LEASE
+      const lease = await waitForLease({ store, job, clock, until, signal })
+      if (!lease) {
+        did.state = "busy"
+        return done(
+          "Another job is reading Kalshi's past right now. The next run tries again."
+        )
+      }
+      await takeTurn(lease, "new", TURN_MS)
+      pause = BACK_PAUSE_MS
+    }
+    while (
+      !reading.isRunOver() &&
+      !next("new") &&
+      next("old") &&
+      hasTimeFor(pause + BACK_TURN_MS)
+    ) {
+      await sleep(clock, pause)
+      const lease = await leaseNobodyWants()
+      if (!lease) break
+      await takeTurn(lease, "old", BACK_TURN_MS)
+      pause = BACK_PAUSE_MS
+    }
+    if (next("new") ?? next("old")) did.state = "behind"
   } catch (error) {
     did.state = "behind"
     did.problem ??= sentenceOf(error)
   } finally {
     cancel()
-    await lease?.release().catch(() => undefined)
   }
   return done(
     did.state === "behind"
@@ -171,15 +221,23 @@ export async function runUnderlyingValues(
 }
 
 /** Opens every day of an underlying that began since the last run, and today for a new one. */
-function beginDays(state: UnderlyingsKept, id: string, today: number): void {
-  const own = (state.kept[id] ??= {
+function beginDays(
+  state: UnderlyingsKept,
+  row: UnderlyingChart,
+  today: number
+): void {
+  const wayBack = (): WayBack => ({
     from: dayNameOf(today),
+    missed: [],
+    isOver: false,
+  })
+  const own = (state.kept[row.id] ??= {
     to: dayNameOf(today),
     open: { [dayNameOf(today)]: 0 },
     again: {},
     empty: [],
-    missed: { seconds: [], minutes: [] },
-    ends: { seconds: null, minutes: null },
+    seconds: wayBack(),
+    minutes: wayBack(),
     firstTs: null,
     newestTs: null,
   })
@@ -187,6 +245,9 @@ function beginDays(state: UnderlyingsKept, id: string, today: number): void {
     own.to = dayNameOf(Date.parse(own.to) + DAY)
     own.open[own.to] = 0
   }
+  // A series that the row gets later then goes back from the day on which it came.
+  for (const draws of DRAWS)
+    if (!drawsOf(row).includes(draws)) own[draws] = wayBack()
 }
 
 /** One day of one underlying. */
@@ -197,21 +258,31 @@ interface Next {
   day: number
 }
 
-/** The newest day of all that can be asked for now. When there is none, the next one back in time. Null when there is nothing left. */
+/**
+ * The newest day of all that can be asked for now. In the way back, when there is none, the
+ * next one that nobody went through yet. Null when nothing of that part is left.
+ */
 function nextOf(
   { kept }: UnderlyingsKept,
   rows: readonly UnderlyingChart[],
-  now: number
+  now: number,
+  part: Part
 ): Next | null {
+  const yesterday = dayStartOf(now) - DAY
   const due: Next[] = []
   const older: Next[] = []
   for (const row of rows) {
     const own = kept[row.id]
     if (!own) continue
-    for (const [day, ts] of Object.entries(own.open))
-      if (ts <= now) due.push({ row, own, day: Date.parse(day) })
-    if (!hasAllOf(row, own))
-      older.push({ row, own, day: Date.parse(own.from) - DAY })
+    for (const [name, ts] of Object.entries(own.open)) {
+      const day = Date.parse(name)
+      if (ts <= now && day >= yesterday === (part === "new"))
+        due.push({ row, own, day })
+    }
+    if (part === "old")
+      for (const draws of drawsOf(row))
+        if (!own[draws].isOver)
+          older.push({ row, own, day: Date.parse(own[draws].from) - DAY })
   }
   // The first of equals: the order of the rows decides.
   const newest = (days: readonly Next[]): Next | null =>
@@ -219,29 +290,37 @@ function nextOf(
   return newest(due) ?? newest(older)
 }
 
-/** A run that has the lease. It changes `state` and `did` as it goes. */
+/** What a run reads, one turn after the other. It changes `state` and `did` as it goes. */
 class Reading {
-  private readonly turnEnds: number
+  private turnEnds = 0
   private failures = 0
   /** The documents that the day in work needs, by the day's first midnight. Null: it is damaged. */
   private readonly days = new Map<number, UnderlyingDay | null>()
   /** The charts that came for them, in the order in which they came. Empty for a day that changed without one. */
-  private readonly added = new Map<number, ChartValues[]>()
+  private readonly added = new Map<number, DrawnChart[]>()
 
   constructor(
     private readonly request: UnderlyingValuesRequest,
-    private readonly state: UnderlyingsKept,
+    public state: UnderlyingsKept,
     private readonly did: UnderlyingValuesDid,
     private readonly signal: AbortSignal
-  ) {
-    this.turnEnds = request.clock.now() + TURN_MS
+  ) {}
+
+  /** A turn begins, with what other runs have saved since the last one. */
+  begin(state: UnderlyingsKept, turnMs: number): void {
+    this.state = state
+    this.turnEnds = this.request.clock.now() + turnMs
   }
 
   isOver(): boolean {
+    return this.isRunOver() || this.request.clock.now() >= this.turnEnds
+  }
+
+  /** Whether another turn would not get any further either. */
+  isRunOver(): boolean {
     const { clock, mostRequests = MOST_REQUESTS } = this.request
     return (
       this.signal.aborted ||
-      clock.now() >= this.turnEnds ||
       this.did.requests >= mostRequests ||
       this.failures >= MOST_FAILURES ||
       this.state.pausedUntil > clock.now()
@@ -251,7 +330,11 @@ class Reading {
   /** Asks for every chart of a day that is due, saves what came, and writes down when to look at the day again. */
   async goThrough({ row, own, day }: Next): Promise<void> {
     const name = dayNameOf(day)
-    if (day < Date.parse(own.from)) own.from = name
+    for (const draws of drawsOf(row)) {
+      const back = own[draws]
+      // One that is further back is open for the other charts, or for a second question.
+      if (!back.isOver && day === Date.parse(back.from) - DAY) back.from = name
+    }
     // Stands when the run breaks off in here: the next one then goes on with this day.
     own.open[name] = 0
     this.days.clear()
@@ -292,11 +375,15 @@ class Reading {
     const waiting = { seconds: 0, minutes: 0 }
     let nextTs = Infinity
     for (const event of all) {
-      const { ticker, draws, readyTs } = event
-      if (name < (own.ends[draws] ?? "")) continue
+      const { ticker, draws, readyTs, goneTs } = event
+      // Kalshi has none from then, or the way back comes there later.
+      if (name < own[draws].from) continue
       if (saved.events.includes(ticker)) found[draws]++
       else if (saved.without.includes(ticker)) missing[draws]++
-      else {
+      else if (goneTs <= clock.now()) {
+        delete own.again[ticker]
+        missing[draws]++
+      } else {
         let dueTs = own.again[ticker] ?? readyTs
         if (dueTs > clock.now()) {
           if (own.again[ticker] === undefined) waiting[draws]++
@@ -314,15 +401,13 @@ class Reading {
       }
     }
 
-    if (name === own.from)
-      for (const draws of DRAWS) {
-        if (found[draws] > 0) own.missed[draws] = []
-        else if (missing[draws] > 0 && waiting[draws] === 0) {
-          const missed = new Set([...own.missed[draws], name])
-          own.missed[draws] = [...missed]
-          if (missed.size >= LAST_MISSED_DAYS) own.ends[draws] ??= name
-        }
-      }
+    for (const draws of drawsOf(row)) {
+      if (found[draws] === 0 && (missing[draws] === 0 || waiting[draws] > 0))
+        continue
+      const isWeekly = draws === "minutes" && row.minutes.isWeekly
+      const most = LAST_MISSED_DAYS * (isWeekly ? LAST_MISSED_WEEKS : 1)
+      weighDay(own[draws], name, found[draws] > 0, most)
+    }
     return nextTs
   }
 
@@ -333,7 +418,7 @@ class Reading {
     event: ChartEvent
   ): Promise<"found" | "missing" | "failed"> {
     const { rest, clock } = this.request
-    const { ticker, draws, fromTs, closeTs } = event
+    const { ticker, fromTs, closeTs, goneTs } = event
     const askedTs = clock.now()
     this.did.requests++
     let chart: ChartValues | null = null
@@ -370,16 +455,14 @@ class Reading {
     )
     // Of a ticker that it does not know Kalshi draws another time of that day.
     const isFound = points.some(({ ts }) => ts >= fromTs && ts < closeTs)
-    // One that this code cannot read is asked for every day, until the code can.
-    const isFinal =
-      isFound ||
-      (!isUnreadable &&
-        (own.again[ticker] !== undefined ||
-          askedTs > closeTs + SETTLED_MS ||
-          (row.isLiveOnly === true && draws === "seconds")))
+    // One that this code cannot read is asked for every day, until the code can. One that
+    // is soon gone is asked for in every run until then: what it shows is there only now.
+    const isKept = goneTs === Infinity
+    const isSecondTime = own.again[ticker] !== undefined
     delete own.again[ticker]
-    if (!isFinal) {
-      own.again[ticker] = askedTs + MISSING_AGAIN_MS
+    if (!isFound && (isUnreadable || !isSecondTime || !isKept)) {
+      own.again[ticker] =
+        askedTs + (isKept ? MISSING_AGAIN_MS : FAILED_AGAIN_MS)
       return "missing"
     }
     if (isFound) this.did.charts++
@@ -394,7 +477,8 @@ class Reading {
       const charts = this.added.get(start) ?? []
       if (isFound && chart)
         charts.push({
-          ...chart,
+          event: ticker,
+          everyMs,
           points: points.filter(({ ts }) => dayStartOf(ts) === start),
         })
       this.added.set(start, charts)
@@ -438,5 +522,28 @@ class Reading {
       own.firstTs = Math.min(own.firstTs ?? Infinity, known[0])
       own.newestTs = Math.max(own.newestTs ?? 0, known[1])
     }
+  }
+}
+
+/**
+ * Notes for the way back with one kind of chart whether a day that was gone through had
+ * one. `most` trading days in a row without a chart are its end. Such a day counts from the
+ * first time on, so that the job does not go through months of nothing meanwhile. When its
+ * chart is there a day later, Kalshi had only failed to say so: what is older is asked for
+ * after all.
+ */
+function weighDay(
+  back: WayBack,
+  name: string,
+  hasChart: boolean,
+  most: number
+): void {
+  if (hasChart) {
+    const older = back.missed.filter((day) => day < name)
+    if (older.length < back.missed.length) back.isOver = false
+    back.missed = older
+  } else if (name === back.from && !back.isOver) {
+    back.missed = [...new Set([...back.missed, name])]
+    back.isOver = back.missed.length >= most
   }
 }

@@ -40,9 +40,16 @@ export interface UnderlyingChart extends Pick<Coin, "name" | "source"> {
    * and a chart that repeats itself is then saved as if it were the market.
    */
   tradingHours: Timetable
-  /** Its 15-minute series: each chart draws one value a second for the hour up to the close. Null: Kalshi has no such charts. */
+  /**
+   * Its 15-minute series: each chart draws one value a second for the hour up to the close,
+   * also where no contract is listed in the series. Null: Kalshi answers 404 for its tickers.
+   */
   seconds: string | null
-  /** The charts of seconds show the hour before the request, and nothing once the market has closed. So what nobody reads by then is gone. */
+  /**
+   * The charts of seconds show the hour before the request, whatever event is asked for. So
+   * the last part before the close can be read for almost an hour after it, and a second
+   * that nobody asked for within an hour is gone.
+   */
   isLiveOnly?: true
   minutes: MinuteCharts
   /** For how long after the market closes its closing value is still worked out. Contracts on the close settle on it. */
@@ -250,7 +257,7 @@ const currency = (
   tradingHours: Timetable = CURRENCIES
 ): UnderlyingChart => priced(id, name, tradingHours, seconds, minutes)
 
-/** What is saved first when time is short: those with 15-minute contracts, then the others. */
+/** What is saved first when time is short: those with 15-minute contracts, then the others. Many of these have charts by the second all the same. */
 export const UNDERLYING_CHARTS: readonly UnderlyingChart[] = [
   {
     id: "INX",
@@ -430,7 +437,7 @@ export const UNDERLYING_CHARTS: readonly UnderlyingChart[] = [
   currency(
     "USDCNH",
     "US dollar in offshore yuan",
-    null,
+    "KXUSDCNH15M",
     daily("KXUSDCNHAD-{yy}{MON}{dd}"),
     CURRENCIES_WITH_BREAK
   ),
@@ -438,53 +445,53 @@ export const UNDERLYING_CHARTS: readonly UnderlyingChart[] = [
   currency(
     "USDCNY",
     "US dollar in onshore yuan",
-    null,
+    "KXUSDCNY15M",
     daily("KXUSDCNYAD-{yy}{MON}{dd}", 690),
     SHANGHAI
   ),
   currency(
     "USDCZK",
     "US dollar in Czech koruna",
-    null,
+    "KXUSDCZK15M",
     daily("KXUSDCZKAD-{yy}{MON}{dd}")
   ),
   currency(
     "USDHKD",
     "US dollar in Hong Kong dollars",
-    null,
+    "KXUSDHKD15M",
     daily("KXUSDHKDAD-{yy}{MON}{dd}")
   ),
   currency(
     "USDHUF",
     "US dollar in Hungarian forints",
-    null,
+    "KXUSDHUF15M",
     daily("KXUSDHUFAD-{yy}{MON}{dd}")
   ),
   currency(
     "USDIDR",
     "US dollar in Indonesian rupiah",
-    null,
+    "KXUSDIDR15M",
     daily("KXUSDIDRAD-{yy}{MON}{dd}"),
     CURRENCIES_WITH_BREAK
   ),
   currency(
     "USDINR",
     "US dollar in Indian rupees",
-    null,
+    "KXUSDINR15M",
     daily("KXUSDINRAD-{yy}{MON}{dd}"),
     CURRENCIES_WITH_BREAK
   ),
   currency(
     "USDKRW",
     "US dollar in South Korean won",
-    null,
+    "KXUSDKRW15M",
     daily("KXUSDKRWAD-{yy}{MON}{dd}"),
     CURRENCIES_WITH_BREAK
   ),
   currency(
     "USDMYR",
     "US dollar in Malaysian ringgit",
-    null,
+    "KXUSDMYR15M",
     daily("KXUSDMYRAD-{yy}{MON}{dd}")
   ),
   currency(
@@ -496,14 +503,14 @@ export const UNDERLYING_CHARTS: readonly UnderlyingChart[] = [
   currency(
     "USDPHP",
     "US dollar in Philippine pesos",
-    null,
+    "KXUSDPHP15M",
     daily("KXUSDPHPAD-{yy}{MON}{dd}"),
     CURRENCIES_WITH_BREAK
   ),
   currency(
     "USDPLN",
     "US dollar in Polish zloty",
-    null,
+    "KXUSDPLN15M",
     daily("KXUSDPLNAD-{yy}{MON}{dd}")
   ),
   currency(
@@ -515,33 +522,33 @@ export const UNDERLYING_CHARTS: readonly UnderlyingChart[] = [
   currency(
     "USDSGD",
     "US dollar in Singapore dollars",
-    null,
+    "KXUSDSGD15M",
     daily("KXUSDSGDAD-{yy}{MON}{dd}")
   ),
   currency(
     "USDTHB",
     "US dollar in Thai baht",
-    null,
+    "KXUSDTHB15M",
     daily("KXUSDTHBAD-{yy}{MON}{dd}")
   ),
   currency(
     "USDTRY",
     "US dollar in Turkish lira",
-    null,
+    "KXUSDTRY15M",
     daily("KXUSDTRYAD-{yy}{MON}{dd}"),
     CURRENCIES_WITH_BREAK
   ),
   currency(
     "USDTWD",
     "US dollar in Taiwan dollars",
-    null,
+    "KXUSDTWD15M",
     daily("KXUSDTWDAD-{yy}{MON}{dd}"),
     CURRENCIES_WITH_BREAK
   ),
   currency(
     "USDZAR",
     "US dollar in South African rand",
-    null,
+    "KXUSDZAR15M",
     daily("KXUSDZARAD-{yy}{MON}{dd}"),
     CURRENCIES_WITH_BREAK
   ),

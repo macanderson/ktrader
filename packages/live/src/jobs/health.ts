@@ -413,15 +413,21 @@ export async function jobsHealth({
     UNDERLYING_CHARTS,
     now
   )
-  if (unsaved.length > 0)
+  const never = unsaved.filter(({ newestTs }) => newestTs === null)
+  if (never.length > 0)
     markLate(
       "underlying-values",
-      `The newest saved prices are too old while the market is open: ${unsaved
-        .map(
-          ({ row, newestTs }) =>
-            `${row.name} (${newestTs === null ? "none yet" : when(newestTs)})`
-        )
-        .join(", ")}.`
+      never.length === UNDERLYING_CHARTS.length
+        ? "No price of the underlyings is saved yet."
+        : `No price is saved yet of ${never.map(({ row }) => row.name).join(", ")}.`
+    )
+  const tooOld = unsaved.flatMap(({ row, newestTs }) =>
+    newestTs === null ? [] : [`${row.name} (${when(newestTs)})`]
+  )
+  if (tooOld.length > 0)
+    markLate(
+      "underlying-values",
+      `The newest saved prices are too old while the market is open: ${tooOld.join(", ")}.`
     )
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)

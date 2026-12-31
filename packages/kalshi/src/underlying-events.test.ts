@@ -38,6 +38,24 @@ describe("the table", () => {
     expect(new Set(series).size).toBe(series.length)
   })
 
+  it("has a series of seconds for each one but those whose tickers Kalshi does not know", () => {
+    // It lists no contract in many of these series and draws their charts all the same.
+    // Each was asked for one: these seven answered 404.
+    const without = UNDERLYING_CHARTS.filter(({ seconds }) => seconds === null)
+    expect(without.map(({ id }) => id)).toEqual([
+      "US7Y",
+      "TTF",
+      "NZDUSD",
+      "USDBRL",
+      "USDCHF",
+      "USDNOK",
+      "USDSEK",
+    ])
+    expect(tickers("USDSGD", utc(12, 29), "seconds")).toContain(
+      "KXUSDSGD15M-26DEC291200"
+    )
+  })
+
   it("has no coin: their index is kept elsewhere", () => {
     for (const { id } of COINS) expect(underlyingChartOf(id)).toBeNull()
   })
@@ -67,18 +85,30 @@ describe("the events of a day", () => {
       }
   })
 
-  it("asks twice an hour for charts that only show the hour before the request, and before the market closes", () => {
+  it("asks twice an hour for charts that show the hour before the request, and once more after the close", () => {
     const day = tickers("NDQ", utc(12, 29), "seconds")
-    expect(day).toHaveLength(13)
-    expect(day.slice(0, 2)).toEqual([
+    expect(day).toHaveLength(14)
+    expect(day.slice(0, 3)).toEqual([
+      "KXNDQ15M-26DEC291615",
       "KXNDQ15M-26DEC291600",
       "KXNDQ15M-26DEC291530",
     ])
     expect(day.at(-1)).toBe("KXNDQ15M-26DEC291000")
-    const last = chartEventsOf(rowOf("NDQ"), utc(12, 29)).find(
-      ({ ticker }) => ticker === day[0]
+    const whenOf = (wanted: string) =>
+      chartEventsOf(rowOf("NDQ"), utc(12, 29))
+        .filter(({ ticker }) => ticker === wanted)
+        .map(({ readyTs, goneTs }) => [readyTs, goneTs])
+    // The jobs run at 26 and 56 past.
+    expect(whenOf("KXNDQ15M-26DEC291600")).toEqual([
+      [utc(12, 29, 20, 50), utc(12, 29, 22)],
+    ])
+    expect(whenOf("KXNDQ15M-26DEC291615")).toEqual([
+      [utc(12, 29, 21, 21), utc(12, 29, 22, 15)],
+    ])
+    // Stocks close at 1 PM on Christmas Eve.
+    expect(tickers("NDQ", utc(12, 24), "seconds")[0]).toBe(
+      "KXNDQ15M-26DEC241315"
     )
-    expect(last?.readyTs).toBe(utc(12, 29, 20, 50))
   })
 
   it("ends with the last contracts of a day that is cut short", () => {
@@ -130,6 +160,7 @@ describe("the events of a day", () => {
       fromTs: utc(8, 10, 21),
       closeTs: utc(8, 11, 21),
       readyTs: utc(8, 11, 21, 6),
+      goneTs: Infinity,
     })
   })
 

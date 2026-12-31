@@ -2,7 +2,7 @@
  * Charts as Kalshi draws them of the events of an underlying, with made-up prices. For
  * the tests of `jobs/underlying-values.ts` and of whoever reads what it saved.
  */
-import { isTrading } from "@ktrader/core/trading-hours"
+import { tradingStretches } from "@ktrader/core/trading-hours"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
@@ -12,7 +12,8 @@ import type { ChartEvent } from "@ktrader/kalshi/underlying-events"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
-const DAY = 24 * 60 * MINUTE
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 
 /** The price in the second that begins at `ts`: another one every second. */
 export const priceAt = (ts: number): number => 100 + ((ts / SECOND) % 977) / 100
@@ -29,6 +30,8 @@ export interface FakeChartsRequest {
   since: number
   /** What it says to an event instead of a chart. Undefined: it draws the chart. */
   instead?: (ticker: string) => unknown
+  /** Whether it draws another price for an event, as it did for some weeks in the daily charts of metals. */
+  isAnother?: (ticker: string) => boolean
 }
 
 const eventOf = (
@@ -49,11 +52,35 @@ const eventOf = (
   return null
 }
 
+/** The moments of which a chart has a value, from the first to the last. */
+const everyFrom = (from: number, to: number, everyMs: number): number[] => {
+  const first = Math.ceil(from / everyMs) * everyMs
+  const count = Math.max(0, Math.ceil((to - first) / everyMs))
+  return Array.from({ length: count }, (_, i) => first + i * everyMs)
+}
+
+/**
+ * A chart that shows the hour before the request, whatever event of the day is asked for
+ * (`isLiveOnly`). It goes up to the close. After that it also has the closing value, which
+ * comes a second later and is still there when the rest has gone.
+ */
+function liveTimes(row: UnderlyingChart, event: ChartEvent, now: number) {
+  const day = Math.floor(event.closeTs / DAY) * DAY
+  const stretches = tradingStretches(row.tradingHours, day, day + DAY)
+  const close = stretches.at(-1)?.[1] ?? day
+  const closing = close + SECOND
+  return [
+    ...everyFrom(now - HOUR, Math.min(now, close), SECOND),
+    ...(closing < now ? [closing] : []),
+  ]
+}
+
 /** Draws every event in full up to now, also in hours without trading, and answers 404 to a ticker it does not know. */
 export function fakeCharts({
   now,
   since,
   instead,
+  isAnother,
 }: FakeChartsRequest): FakeCharts {
   const asked: string[] = []
   return {
@@ -71,19 +98,14 @@ export function fakeCharts({
           return Promise.reject(new KalshiError("not found", 404, "not_found"))
         const { row, event } = found
         const everyMs = event.draws === "seconds" ? SECOND : MINUTE
-        const length = event.closeTs - event.fromTs
-        // A chart that only shows the hour before the request is empty once the market has closed.
-        const isLive = row.isLiveOnly && everyMs === SECOND
-        const isEmpty = isLive && !isTrading(row.tradingHours, now())
-        const to = isLive ? now() : event.closeTs
-        const from = isEmpty ? to : Math.max(to - length, since)
-        const timeseries: { t: number; v: number }[] = []
-        for (
-          let t = Math.ceil(from / everyMs) * everyMs;
-          t < Math.min(to, now());
-          t += everyMs
-        )
-          timeseries.push({ t, v: priceAt(t + everyMs - SECOND) })
+        const times =
+          row.isLiveOnly && everyMs === SECOND
+            ? liveTimes(row, event, now())
+            : everyFrom(event.fromTs, Math.min(event.closeTs, now()), everyMs)
+        const apart = isAnother?.(ticker) ? 0.05 : 0
+        const timeseries = times
+          .filter((t) => t >= since)
+          .map((t) => ({ t, v: priceAt(t + everyMs - SECOND) + apart }))
         return Promise.resolve({
           live_data: {
             type: "commodity",

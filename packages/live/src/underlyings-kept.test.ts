@@ -1,14 +1,19 @@
 import type { UnderlyingChart } from "@ktrader/kalshi/underlying-charts"
-import { underlyingChartOf } from "@ktrader/kalshi/underlying-charts"
+import {
+  UNDERLYING_CHARTS,
+  underlyingChartOf,
+} from "@ktrader/kalshi/underlying-charts"
 import { describe, expect, it } from "vitest"
 
 import { blobLike } from "./jobs/testing/market"
 import {
+  firstDayOf,
+  hasAllOf,
   lateUnderlyings,
   readUnderlyingsKept,
   saveUnderlyingsKept,
 } from "./underlyings-kept"
-import type { KeptUnderlying } from "./underlyings-kept"
+import type { KeptUnderlying, WayBack } from "./underlyings-kept"
 
 const HOUR = 3_600_000
 const utc = (month: number, day: number, hour = 0, minute = 0): number =>
@@ -20,14 +25,18 @@ const rowOf = (id: string): UnderlyingChart => {
   return row
 }
 
+const wayBack = (from: string, isOver = false): WayBack => ({
+  from,
+  missed: isOver ? [from] : [],
+  isOver,
+})
 const keptWith = (changes: Partial<KeptUnderlying>): KeptUnderlying => ({
-  from: "2026-12-14",
   to: "2026-12-29",
   open: {},
   again: {},
   empty: [],
-  missed: { seconds: [], minutes: [] },
-  ends: { seconds: null, minutes: null },
+  seconds: wayBack("2026-12-14"),
+  minutes: wayBack("2026-12-14"),
   firstTs: utc(12, 14),
   newestTs: utc(12, 29),
   ...changes,
@@ -42,6 +51,39 @@ it("comes back as it was saved, and is empty before", async () => {
   }
   await saveUnderlyingsKept(store, state)
   expect(await readUnderlyingsKept(store)).toEqual(state)
+})
+
+describe("how far it has come", () => {
+  const GOLD = rowOf("GOLD")
+
+  it("goes by the older one of the two kinds of charts", () => {
+    const own = keptWith({
+      seconds: wayBack("2026-10-01"),
+      minutes: wayBack("2026-08-03"),
+    })
+    expect(firstDayOf(GOLD, own)).toBe("2026-08-03")
+  })
+
+  it("has all once both are over and the days without a chart were asked for a second time", () => {
+    const over = keptWith({
+      seconds: wayBack("2026-10-01", true),
+      minutes: wayBack("2026-08-03", true),
+    })
+    expect(hasAllOf(GOLD, over)).toBe(true)
+    expect(hasAllOf(GOLD, { ...over, open: { "2026-10-01": 5 } })).toBe(false)
+    expect(hasAllOf(GOLD, { ...over, seconds: wayBack("2026-10-01") })).toBe(
+      false
+    )
+  })
+
+  it("does not wait for seconds that Kalshi does not draw", () => {
+    const own = keptWith({
+      seconds: wayBack("2026-12-29"),
+      minutes: wayBack("2026-08-03", true),
+    })
+    expect(hasAllOf(rowOf("USDCHF"), own)).toBe(true)
+    expect(firstDayOf(rowOf("USDCHF"), own)).toBe("2026-08-03")
+  })
 })
 
 describe("lateUnderlyings", () => {
@@ -78,15 +120,22 @@ describe("lateUnderlyings", () => {
     expect(isLate("USDSEK", utc(12, 24, 21), { newestTs: friday })).toBe(false)
   })
 
-  it("names one of which nothing ever came, once it was gone through", () => {
+  it("names one of which nothing is saved, also when it was never reached", () => {
     const now = utc(12, 29, 20)
     const nothing = { newestTs: null, firstTs: null }
     expect(isLate("GOLD", now, nothing)).toBe(true)
     expect(isLate("GOLD", now, { ...nothing, open: { "2026-12-29": 0 } })).toBe(
-      false
+      true
     )
+  })
+
+  it("names every one while the job has saved no state, as when it never got its turn", () => {
     expect(
-      lateUnderlyings({ pausedUntil: 0, kept: {} }, [rowOf("GOLD")], now)
-    ).toEqual([])
+      lateUnderlyings(
+        { pausedUntil: 0, kept: {} },
+        UNDERLYING_CHARTS,
+        utc(12, 29, 20)
+      )
+    ).toEqual(UNDERLYING_CHARTS.map((row) => ({ row, newestTs: null })))
   })
 })

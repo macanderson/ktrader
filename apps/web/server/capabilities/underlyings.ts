@@ -4,7 +4,11 @@
  * (`@ktrader/live/underlying-values`).
  */
 import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
-import { hasAllOf, readUnderlyingsKept } from "@ktrader/live/underlyings-kept"
+import {
+  firstDayOf,
+  hasAllOf,
+  readUnderlyingsKept,
+} from "@ktrader/live/underlyings-kept"
 
 import { type Readers, yes } from "./handler"
 import { at } from "./plain"
@@ -21,7 +25,7 @@ export const underlyingReaders: Pick<Readers, "underlying_values_list"> = {
           source: row.source,
           every: row.seconds === null ? "minute" : "second",
           // All null and empty before the first run has come to it.
-          firstDay: own?.from ?? null,
+          firstDay: own ? firstDayOf(row, own) : null,
           lastDay: own?.to ?? null,
           openDays: Object.keys(own?.open ?? {}).sort(),
           daysWithoutPrices: own?.empty ?? [],

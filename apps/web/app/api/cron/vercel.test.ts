@@ -130,8 +130,9 @@ describe("vercel.json", () => {
     for (const minute of [19, 49]) expect(others).not.toContain(minute)
   })
 
-  it("saves the prices of the underlyings twice an hour, the second time just before the full hour", () => {
-    // Some charts show the hour before the request and nothing once the market has closed, which is at 4 PM in New York.
+  it("saves the prices of the underlyings twice an hour, half an hour apart", () => {
+    // Some charts only show the hour before the request. So every second is in the charts of
+    // two runs, the last ones before the close at 4 PM in New York in those of 3:56 and 4:26.
     const underlyings = settings.crons.find(({ path }) =>
       path.endsWith("/underlying-values")
     )

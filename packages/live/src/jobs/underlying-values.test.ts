@@ -3,8 +3,9 @@
  *
  * 1. a day: what is saved, closed time, a chart that still grows
  * 2. catching up: the newest first, back to the first day, stopping and going on
- * 3. what Kalshi does not have or refuses
- * 4. taking turns, no file storage
+ * 3. charts of the hour before the request
+ * 4. what Kalshi does not have or refuses
+ * 5. taking turns, no file storage
  */
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
@@ -17,8 +18,9 @@ import { systemClock } from "../clock"
 import { fakeCharts, priceAt } from "../testing/underlying-charts"
 import type { FakeChartsRequest } from "../testing/underlying-charts"
 import { readUnderlyingDay, readUnderlyingValues } from "../underlying-values"
-import { readUnderlyingsKept } from "../underlyings-kept"
+import { hasAllOf, readUnderlyingsKept } from "../underlyings-kept"
 import { KALSHI_LEASE, takeLease } from "./lease"
+import { sleep } from "./report"
 import { blobLike, finish } from "./testing/market"
 import { runUnderlyingValues } from "./underlying-values"
 import type { UnderlyingValuesRequest } from "./underlying-values"
@@ -37,19 +39,12 @@ const rowOf = (id: string): UnderlyingChart => {
   if (!row) throw new Error(`No row ${id}`)
   return row
 }
-const [GOLD, INDEX, NASDAQ, FRANC, KRONA] = [
-  "GOLD",
-  "INX",
-  "NDQ",
-  "USDCHF",
-  "USDSEK",
-].map(rowOf) as [
-  UnderlyingChart,
-  UnderlyingChart,
-  UnderlyingChart,
-  UnderlyingChart,
-  UnderlyingChart,
-]
+const GOLD = rowOf("GOLD")
+const INDEX = rowOf("INX")
+const NASDAQ = rowOf("NDQ")
+const SINGAPORE = rowOf("USDSGD")
+const FRANC = rowOf("USDCHF")
+const KRONA = rowOf("USDSEK")
 
 let store: DocumentStore
 beforeEach(() => {
@@ -77,7 +72,8 @@ async function run(
       deadline: Date.now() + 800 * SECOND,
       rest,
       ...request,
-    })
+    }),
+    800
   )
   return { report, asked }
 }
@@ -101,13 +97,22 @@ describe("a day", () => {
     expect(saved?.events.at(-1)).toBe("KXGOLD15M-26DEC291200")
   })
 
-  it("is saved in minutes where there are no 15-minute contracts, once the day has closed", async () => {
+  it("is saved in seconds where Kalshi lists no 15-minute contract and draws them all the same", async () => {
+    await run({}, { rows: [SINGAPORE] })
+    const saved = await day("USDSGD", utc(12, 29))
+    expect(saved?.events.at(-1)).toBe("KXUSDSGD15M-26DEC291200")
+    expect(saved?.seconds).toMatchObject([{ values: { length: 17 * 3_600 } }])
+  })
+
+  it("is saved in minutes where Kalshi draws no seconds, once the day has closed", async () => {
     await run({}, { rows: [FRANC] })
     expect((await day("USDCHF", utc(12, 29)))?.events ?? []).toEqual([])
     const monday = await day("USDCHF", utc(12, 28))
     expect(monday?.events).toEqual(["KXUSDCHFAD-26DEC28"])
     expect(monday?.seconds).toEqual([])
-    expect(monday?.minutes[0]?.values).toHaveLength(22 * 60)
+    expect(monday?.minutes).toMatchObject([
+      { event: "KXUSDCHFAD-26DEC28", runs: [{ values: { length: 22 * 60 } }] },
+    ])
 
     // 5 PM in New York has passed.
     vi.setSystemTime(utc(12, 29, 22, 8))
@@ -131,7 +136,37 @@ describe("a day", () => {
       utc(12, 29, 23),
     ])
     expect(saved?.seconds[0]?.values).toHaveLength(22 * 3_600)
-    expect(saved?.minutes).toEqual([])
+    expect(saved?.minutes).toMatchObject([
+      { event: "KXGOLDD-26DEC2917", runs: [{ values: { length: 22 * 60 } }] },
+    ])
+  })
+
+  it("keeps a second price that Kalshi drew of the same minutes, and does not mix the two", async () => {
+    vi.setSystemTime(utc(12, 30, 0, 8))
+    const isDaily = (ticker: string) => ticker === "KXGOLDD-26DEC2917"
+    await run(
+      {
+        isAnother: isDaily,
+        // One hour has no seconds.
+        instead: (ticker) =>
+          ticker === "KXGOLD15M-26DEC291200"
+            ? new KalshiError("not found", 404, "not_found")
+            : undefined,
+      },
+      { rows: [GOLD] }
+    )
+    const { values, others, gaps } = await readUnderlyingValues(
+      store,
+      "GOLD",
+      utc(12, 29, 1),
+      utc(12, 29, 22)
+    )
+    expect(
+      values.every(({ ts, value }) => value === priceAt(ts - SECOND))
+    ).toBe(true)
+    expect(values.every(({ everyMs }) => everyMs === SECOND)).toBe(true)
+    expect(others).toHaveLength(21 * 60 + 1)
+    expect(gaps).toEqual([[utc(12, 29, 16), utc(12, 29, 17)]])
   })
 
   it("holds the closing value of an index, which is worked out after the close", async () => {
@@ -159,7 +194,13 @@ describe("a day", () => {
       { rows: [INDEX] }
     )
     expect((await day("INX", utc(12, 29)))?.minutes).toEqual([
-      { from: late, values: [2] },
+      {
+        event: "KXINX-26DEC29H1600",
+        runs: [
+          { from: utc(12, 29, 20, 59), values: [1] },
+          { from: late, values: [2] },
+        ],
+      },
     ])
   })
 
@@ -201,11 +242,69 @@ describe("catching up", () => {
     expect(own?.firstTs).toBe(utc(12, 23, 12) + SECOND)
     expect(own?.newestTs).toBe(utc(12, 29, 17))
     // Five days of trading without a chart, and that is the end. A Saturday has none to miss.
-    expect(own?.missed.seconds.toSorted()).toEqual(
+    expect(own?.seconds).toEqual({
+      from: "2026-12-17",
+      missed: expect.any(Array) as string[],
+      isOver: true,
+    })
+    expect(own?.seconds.missed.toSorted()).toEqual(
       [17, 18, 20, 21, 22].map((date) => `2026-12-${date.toString()}`)
     )
-    expect(own?.ends.seconds).toBe("2026-12-17")
-    expect(own?.empty).toContain("2026-12-18")
+    // Each of them is asked for once more a day later, and only then it is sure.
+    expect(own && hasAllOf(GOLD, own)).toBe(false)
+    vi.setSystemTime(NOW + DAY + HOUR)
+    await run({ since: utc(12, 23, 12) }, { rows: [GOLD] })
+    const later = await kept("GOLD")
+    expect(later?.seconds).toEqual(own?.seconds)
+    expect(later && hasAllOf(GOLD, later)).toBe(true)
+    expect(later?.empty).toContain("2026-12-18")
+  })
+
+  it.each([
+    ["at once", 0],
+    ["on its way back", 350],
+  ])(
+    "goes on back when Kalshi only says for a while that it has nothing: %s",
+    async (_, before) => {
+      const since = utc(12, 2)
+      if (before > 0)
+        await run({ since }, { rows: [GOLD], mostRequests: before })
+      vi.setSystemTime(NOW + 10 * MINUTE)
+      const nothing = { since: NOW + DAY }
+      await run(nothing, { rows: [GOLD], mostRequests: 2_000 })
+      const stopped = await kept("GOLD")
+      expect(stopped?.seconds.isOver).toBe(true)
+      expect(stopped && hasAllOf(GOLD, stopped)).toBe(false)
+
+      for (const days of [1, 2]) {
+        vi.setSystemTime(NOW + days * DAY + HOUR)
+        await run({ since }, { rows: [GOLD], mostRequests: 2_000 })
+      }
+      const { gaps } = await readUnderlyingValues(store, "GOLD", since, NOW)
+      expect(gaps).toEqual([])
+      const own = await kept("GOLD")
+      expect(own?.firstTs).toBe(since + SECOND)
+      expect(own?.seconds).toMatchObject({ from: "2026-11-26", isOver: true })
+      expect(own && hasAllOf(GOLD, own)).toBe(true)
+    }
+  )
+
+  it("does not take one missing chart of a week for the end", async () => {
+    vi.setSystemTime(utc(12, 19, 12))
+    const { asked } = await run(
+      {
+        since: utc(11, 29, 22),
+        instead: (ticker) =>
+          ticker === "KXUSDSEKAW-26DEC11"
+            ? new KalshiError("not found", 404, "not_found")
+            : undefined,
+      },
+      { rows: [KRONA] }
+    )
+    expect(asked).toContain("KXUSDSEKAW-26DEC04")
+    expect((await day("USDSEK", utc(12, 1)))?.events).toEqual([
+      "KXUSDSEKAW-26DEC04",
+    ])
   })
 
   it("asks for nothing twice, and a second run changes nothing", async () => {
@@ -278,6 +377,75 @@ describe("catching up", () => {
   })
 })
 
+describe("charts of the hour before the request", () => {
+  const NASDAQ_DAY = "KXNASDAQ100-26DEC29H1600"
+  /** Runs at these minutes from noon in New York on. */
+  const runsAt = async (
+    minutes: readonly number[],
+    charts: Partial<FakeChartsRequest> = {}
+  ) => {
+    let asked: string[] = []
+    for (const minute of minutes) {
+      vi.setSystemTime(utc(12, 29, 17, minute))
+      ;({ asked } = await run(charts, { rows: [NASDAQ] }))
+    }
+    return asked
+  }
+  const seconds = async () => (await day("NDQ", utc(12, 29)))?.seconds
+
+  it("bring every second up to the close, and the closing value after it", async () => {
+    // At 26 and 56 past, as it is scheduled. The market closes at 21:00 UTC.
+    const asked = await runsAt([206, 236, 266])
+    expect(asked).toEqual(["KXNDQ15M-26DEC291615", NASDAQ_DAY])
+    const [last, closing] = (await seconds())?.slice(-2) ?? []
+    expect(last).toMatchObject({
+      from: utc(12, 29, 19, 26),
+      values: { length: 94 * 60 },
+    })
+    expect(closing).toEqual({
+      from: utc(12, 29, 21) + SECOND,
+      values: [priceAt(utc(12, 29, 21) + SECOND)],
+    })
+    // Nothing is left to ask for.
+    expect(await runsAt([296])).toEqual([])
+  })
+
+  it.each([
+    ["fails", new KalshiError("unavailable", 503, null)],
+    ["finds nothing", new KalshiError("not found", 404, "not_found")],
+  ])("are asked for again when the run after the close %s", async (_, why) => {
+    await runsAt([206, 236])
+    await runsAt([266], {
+      instead: (ticker) => (ticker.startsWith("KXNDQ15M") ? why : undefined),
+    })
+    expect(await runsAt([296])).toContain("KXNDQ15M-26DEC291615")
+    expect((await seconds())?.at(-2)).toMatchObject({
+      from: utc(12, 29, 19, 26),
+      values: { length: 94 * 60 },
+    })
+  })
+
+  it("stay whole when a run comes later than the one before", async () => {
+    await runsAt([8, 42, 74, 106])
+    expect(await seconds()).toHaveLength(1)
+  })
+
+  it("are not asked for when they show none of their time any more", async () => {
+    // Those that closed from 11:30 on are left, and the ones that closed at 10 and 11 are gone.
+    expect(await runsAt([8])).toEqual(
+      expect.arrayContaining(["KXNDQ15M-26DEC291200", "KXNDQ15M-26DEC291130"])
+    )
+    store = blobLike()
+    const asked = await runsAt([8])
+    expect(asked.filter((ticker) => /15M/.test(ticker))).toEqual([
+      "KXNDQ15M-26DEC291200",
+      "KXNDQ15M-26DEC291130",
+    ])
+    // Of the days before there is nothing at all by the second.
+    expect((await kept("NDQ"))?.seconds.isOver).toBe(true)
+  })
+})
+
 describe("what Kalshi does not have or refuses", () => {
   const isGold = "KXGOLD15M-26DEC291200"
   const missing = new KalshiError("not found", 404, "not_found")
@@ -297,9 +465,14 @@ describe("what Kalshi does not have or refuses", () => {
     expect(await count(50)).toBe(0)
     expect(await count(100)).toBe(0)
     // The chart of the day's minutes has filled the hole meanwhile.
-    expect((await day("GOLD", utc(12, 29)))?.minutes).toEqual([
-      expect.objectContaining({ from: utc(12, 29, 16) }),
-    ])
+    const { values, gaps } = await readUnderlyingValues(
+      store,
+      "GOLD",
+      utc(12, 29, 16),
+      utc(12, 29, 18)
+    )
+    expect(values.filter(({ everyMs }) => everyMs === MINUTE)).toHaveLength(60)
+    expect(gaps).toEqual([])
   })
 
   it("keeps what is saved when a chart comes back empty", async () => {
@@ -356,42 +529,6 @@ describe("what Kalshi does not have or refuses", () => {
     expect((await day("GOLD", utc(12, 29)))?.events).toContain(isGold)
   })
 
-  it("asks only once for a chart of seconds that nobody can draw any more", async () => {
-    vi.setSystemTime(utc(12, 29, 21, 8))
-    const first = await run({}, { rows: [NASDAQ] })
-    expect((await day("NDQ", utc(12, 29)))?.without).toContain(
-      "KXNDQ15M-26DEC291200"
-    )
-    vi.setSystemTime(utc(12, 30, 22, 8))
-    const second = await run({}, { rows: [NASDAQ] })
-    expect(first.asked).toContain("KXNDQ15M-26DEC291200")
-    expect(second.asked).not.toContain("KXNDQ15M-26DEC291200")
-  })
-
-  it("asks before the close for seconds that are gone after it", async () => {
-    vi.setSystemTime(utc(12, 29, 20, 56))
-    await run({}, { rows: [NASDAQ] })
-    const before = await day("NDQ", utc(12, 29))
-    expect(before?.events).toContain("KXNDQ15M-26DEC291600")
-    expect(before?.seconds[0]?.values).toHaveLength(3_600)
-    // The day's chart brings the last four minutes.
-    vi.setSystemTime(utc(12, 29, 21, 26))
-    const { asked } = await run({}, { rows: [NASDAQ] })
-    expect(asked).toEqual(["KXNASDAQ100-26DEC29H1600"])
-    expect((await day("NDQ", utc(12, 29)))?.minutes.at(-1)).toMatchObject({
-      from: utc(12, 29, 20, 56),
-      values: { length: 4 },
-    })
-  })
-
-  it("keeps the seconds of the Nasdaq whole when a run comes later than the one before", async () => {
-    for (const minutes of [0, 34, 66, 60 + 38]) {
-      vi.setSystemTime(NOW + minutes * MINUTE)
-      await run({}, { rows: [NASDAQ] })
-    }
-    expect((await day("NDQ", utc(12, 29)))?.seconds).toHaveLength(1)
-  })
-
   it("leaves Kalshi alone for a while after it asked for fewer requests", async () => {
     const { report, asked } = await run(
       { instead: () => new KalshiError("too many requests", 429, null) },
@@ -436,6 +573,76 @@ describe("what Kalshi does not have or refuses", () => {
 })
 
 describe("taking turns", () => {
+  /** Kalshi answers a request after this long. */
+  const slow = (ms: number, charts: Partial<FakeChartsRequest> = {}) => {
+    const { rest, asked } = fakeCharts({
+      now: () => Date.now(),
+      since: utc(12, 1),
+      ...charts,
+    })
+    return {
+      asked,
+      rest: {
+        read: async (...call: Parameters<typeof rest.read>) => {
+          await sleep(systemClock, ms)
+          return rest.read(...call)
+        },
+      },
+    }
+  }
+
+  it("gives the lease back after four minutes, also with new charts left", async () => {
+    const { rest, asked } = slow(10 * SECOND)
+    const { report } = await run({}, { rows: [GOLD, SINGAPORE], rest })
+    // An hour and more of charts is due, and one is begun just before the time is up.
+    expect(asked).toHaveLength(24)
+    expect(report.tookMs).toBe(240 * SECOND)
+    expect(report.did.state).toBe("behind")
+    expect(
+      await takeLease(store, KALSHI_LEASE, Date.now(), Date.now() + MINUTE)
+    ).not.toBeNull()
+  })
+
+  it("lets a job that asks once a minute read in between while it goes back in time", async () => {
+    await run({}, { rows: [GOLD], mostRequests: 17 })
+    vi.setSystemTime(NOW + 10 * MINUTE)
+    let [inARow, most, turns] = [0, 0, 0]
+    /** As learning does: it leaves when the lease is taken, and comes back a minute later. */
+    const learn = async (): Promise<void> => {
+      const now = Date.now()
+      const lease = await takeLease(store, KALSHI_LEASE, now, now + MINUTE)
+      inARow = lease ? 0 : inARow + 1
+      most = Math.max(most, inARow)
+      if (!lease) return
+      turns++
+      await sleep(systemClock, 20 * SECOND)
+      await lease.release()
+    }
+    const timer = setInterval(() => void learn(), MINUTE)
+    // Half a minute into the run, so that it meets a turn in its middle.
+    await vi.advanceTimersByTimeAsync(MINUTE / 2)
+    const { rest, asked } = slow(SECOND / 2)
+    await run({}, { rows: [GOLD], rest, mostRequests: 1_000 })
+    clearInterval(timer)
+    expect(asked.length).toBeGreaterThan(100)
+    expect(turns).toBeGreaterThan(3)
+    expect(most).toBe(1)
+  })
+
+  it("holds nobody up for the days that are long past", async () => {
+    await run({}, { rows: [GOLD], mostRequests: 17 })
+    vi.setSystemTime(NOW + 10 * MINUTE)
+    await takeLease(store, KALSHI_LEASE, Date.now(), Date.now() + HOUR)
+    const { report, asked } = await run({}, { rows: [GOLD] })
+    expect(asked).toEqual([])
+    expect(report.did.state).toBe("behind")
+    // Whoever waits writes it into the lease, and then nobody else may take it.
+    const { body } = (await store.read("jobs/leases/kalshi.json"))!
+    expect(JSON.parse(Buffer.from(body).toString())).toMatchObject({
+      wantedUntil: 0,
+    })
+  })
+
   it("reads nothing while another job reads Kalshi's past", async () => {
     await takeLease(store, KALSHI_LEASE, NOW, NOW + 20 * MINUTE)
     const { report, asked } = await run({}, { rows: [GOLD] })

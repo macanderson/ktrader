@@ -56,25 +56,34 @@ it("tells which days of an underlying are saved, and none of its prices", async 
     now: () => Date.now(),
     since: Date.UTC(2026, 11, 24),
   })
-  await finish(
-    runUnderlyingValues({
-      store: tools.store,
-      clock: systemClock,
-      deadline: NOW + 800_000,
-      rest,
-      rows: [gold],
-    })
-  )
-  expect(await told("GOLD")).toEqual({
+  const run = () =>
+    finish(
+      runUnderlyingValues({
+        store: tools.store,
+        clock: systemClock,
+        deadline: Date.now() + 800_000,
+        rest,
+        rows: [gold],
+      }),
+      800
+    )
+  await run()
+  const known = {
     id: "GOLD",
     name: "Gold",
     source: "pyth",
     every: "second",
     firstDay: "2026-12-17",
+    oldestPrice: "2026-12-24T00:00:01.000Z",
+  }
+  expect(await told("GOLD")).toEqual({
+    ...known,
     lastDay: "2026-12-28",
-    // Those of the last seven days whose missing charts are asked for once more tomorrow,
-    // Sunday evening, which is also in the chart of Monday, and Monday, which goes on.
+    // Those whose missing charts are asked for once more tomorrow, Sunday evening, which is
+    // also in the chart of Monday, and Monday, which goes on.
     openDays: [
+      "2026-12-17",
+      "2026-12-18",
       "2026-12-20",
       "2026-12-21",
       "2026-12-22",
@@ -82,12 +91,28 @@ it("tells which days of an underlying are saved, and none of its prices", async 
       "2026-12-27",
       "2026-12-28",
     ],
-    daysWithoutPrices: ["2026-12-17", "2026-12-18"],
-    oldestPrice: "2026-12-24T00:00:01.000Z",
+    daysWithoutPrices: [],
     newestPrice: "2026-12-28T19:00:00.000Z",
-    isGoingBack: false,
+    // Only when they are missing tomorrow as well are there no older days.
+    isGoingBack: true,
   })
   expect(forModel("underlying_values_list", await list())).not.toContain(
     "Cut off here"
   )
+
+  vi.setSystemTime(NOW + 25 * 3_600_000)
+  await run()
+  expect(await told("GOLD")).toMatchObject({
+    ...known,
+    lastDay: "2026-12-29",
+    daysWithoutPrices: [
+      "2026-12-17",
+      "2026-12-18",
+      "2026-12-20",
+      "2026-12-21",
+      "2026-12-22",
+      "2026-12-23",
+    ],
+    isGoingBack: false,
+  })
 })

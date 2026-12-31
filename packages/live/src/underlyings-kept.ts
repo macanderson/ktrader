@@ -7,6 +7,7 @@ import { tradingMs } from "@ktrader/core/trading-hours"
 import type { DocumentStore } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
 import {
+  isBoolean,
   isId,
   isMoment,
   listOf,
@@ -19,21 +20,30 @@ import type { UnderlyingChart } from "@ktrader/kalshi/underlying-charts"
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 
-/** Days are in UTC, as "2026-12-29". */
-export interface KeptUnderlying {
-  /** The job went through every day from this one to `to`. */
+/** The two kinds of charts. The job goes back in time with each of them for itself. */
+export const DRAWS = ["seconds", "minutes"] as const
+export type Draws = (typeof DRAWS)[number]
+
+/** How far back the job has come with one kind of chart. */
+export interface WayBack {
+  /** The oldest day whose charts were asked for. */
   from: string
+  /** The oldest trading days in a row for which there was no chart. */
+  missed: string[]
+  /** They are so many that Kalshi has no older ones. It is taken back when one of them has a chart after all. */
+  isOver: boolean
+}
+
+/** Days are in UTC, as "2026-12-29". */
+export interface KeptUnderlying extends Record<Draws, WayBack> {
+  /** The newest day that the job went through. */
   to: string
-  /** The days among them that may still get values, each with the moment from which Kalshi can be asked. 0: not gone through to the end yet. */
+  /** The days up to it that may still get values, each with the moment from which Kalshi can be asked. 0: not gone through to the end yet. */
   open: Record<string, number>
-  /** The events that had no chart when they were asked for, each with the moment from which they are asked for a second and last time. */
+  /** The events that had no chart when they were asked for, each with the moment from which they are asked for again. */
   again: Record<string, number>
   /** The finished days without a value although their market was open. */
   empty: string[]
-  /** The oldest trading days in a row for which there was no chart. */
-  missed: Record<"seconds" | "minutes", string[]>
-  /** The oldest day whose charts are asked for. Null while Kalshi may have older ones. */
-  ends: Record<"seconds" | "minutes", string | null>
   /** When the oldest and the newest saved value became known. Null while there is none. */
   firstTs: number | null
   newestTs: number | null
@@ -47,17 +57,21 @@ export interface UnderlyingsKept {
   kept: Record<string, KeptUnderlying>
 }
 
+const isWayBack = shape<WayBack>({
+  from: isId,
+  missed: listOf(isId),
+  isOver: isBoolean,
+})
 const isKept = shape<UnderlyingsKept>({
   pausedUntil: isMoment,
   kept: recordOf(
     shape<KeptUnderlying>({
-      from: isId,
       to: isId,
       open: recordOf(isMoment),
       again: recordOf(isMoment),
       empty: listOf(isId),
-      missed: shape({ seconds: listOf(isId), minutes: listOf(isId) }),
-      ends: shape({ seconds: orNull(isId), minutes: orNull(isId) }),
+      seconds: isWayBack,
+      minutes: isWayBack,
       firstTs: orNull(isMoment),
       newestTs: orNull(isMoment),
     })
@@ -79,12 +93,27 @@ export const saveUnderlyingsKept = (
   kept: UnderlyingsKept
 ): Promise<void> => keptDocument.save(store, kept)
 
-/** Whether Kalshi has no older values of an underlying than those that were asked for. */
-export const hasAllOf = (
-  { seconds }: UnderlyingChart,
-  { ends }: KeptUnderlying
-): boolean =>
-  (seconds === null || ends.seconds !== null) && ends.minutes !== null
+/** The kinds of charts that Kalshi draws of an underlying. */
+export const drawsOf = ({ seconds }: UnderlyingChart): readonly Draws[] =>
+  seconds === null ? ["minutes"] : DRAWS
+
+/** The oldest day that the job went through. */
+export const firstDayOf = (row: UnderlyingChart, own: KeptUnderlying): string =>
+  drawsOf(row).reduce(
+    (first, draws) => (own[draws].from < first ? own[draws].from : first),
+    own.to
+  )
+
+/**
+ * Whether Kalshi has no older values of an underlying than those that were asked for. Not
+ * so while a day at the end of the way back is still open: its charts are asked for once
+ * more, and when one is there, the job goes on back from it.
+ */
+export const hasAllOf = (row: UnderlyingChart, own: KeptUnderlying): boolean =>
+  drawsOf(row).every(
+    (draws) =>
+      own[draws].isOver && own[draws].missed.every((day) => !(day in own.open))
+  )
 
 /** How much trading time may pass before the newest value of an underlying is too old. */
 const LATE_AFTER_MS = 5 * HOUR
@@ -92,8 +121,9 @@ const LATE_AFTER_MS = 5 * HOUR
 /**
  * The underlyings whose newest value is too old while their market is open: only time in
  * which it trades counts. Where charts draw minutes alone, a chart comes when it is whole,
- * so what one of them covers is allowed on top. One that is new and was not gone through
- * yet is not among them.
+ * so what one of them covers is allowed on top. One without a value is late from the first
+ * day on, also when the job never had its turn and saved no state: nothing else says so,
+ * because a run that finds Kalshi taken by another job counts as a good one.
  */
 export function lateUnderlyings(
   { kept }: UnderlyingsKept,
@@ -101,17 +131,13 @@ export function lateUnderlyings(
   now: number
 ): { row: UnderlyingChart; newestTs: number | null }[] {
   return rows.flatMap((row) => {
-    const own = kept[row.id]
-    if (!own) return []
-    const { newestTs, from, open } = own
-    if (newestTs === null && Object.values(open).includes(0)) return []
+    const newestTs = kept[row.id]?.newestTs ?? null
     const covered =
       row.seconds === null
         ? tradingMs(row.tradingHours, now - row.minutes.spanMs, now)
         : 0
-    const since = newestTs ?? Date.parse(from)
     // Far back enough for any of them, and no need to count the years of a stopped job.
-    const start = Math.max(since, now - 30 * DAY)
+    const start = Math.max(newestTs ?? 0, now - 30 * DAY)
     return tradingMs(row.tradingHours, start, now) > LATE_AFTER_MS + covered
       ? [{ row, newestTs }]
       : []
