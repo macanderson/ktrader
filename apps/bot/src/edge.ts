@@ -21,8 +21,8 @@
  * at the price the rule saw, held to the result. So a strategy that cannot trade
  * goes on showing whether its edge arrives, and its stakes can come back.
  *
- * A run on paper can be deleted, and then nothing counts it any more. So on paper
- * each tally also keeps what each run added to it, and `takeOutRuns` takes it out.
+ * A run can be deleted whole, and then nothing counts it any more. So each tally
+ * also keeps what each run added to it, and `takeOutRuns` takes it out.
  */
 import type {
   EdgeTally,
@@ -87,9 +87,9 @@ export interface EdgeBooks {
   /** By strategy and kind of money: the tally of its settled trades. */
   tallies: Record<string, EdgeTally>
   /**
-   * By tally and then by run, on paper alone: the part of the tally that the run
-   * brought. The parts fade with the tally. A tally can hold more than its parts:
-   * what an older version of the bot summed, and parts that faded to nothing.
+   * By tally and then by run: the part of the tally that the run brought. The
+   * parts fade with the tally. A tally can hold more than its parts: what an
+   * older version of the bot summed, and parts that faded to nothing.
    */
   byRun?: Record<string, Record<string, EdgeTally>>
   /** By our own order id, for every order that opens: its tally, and the edge the rule expected of one contract when it was sent. Null when the rule had no odds for it. Kept as long as the order. */
@@ -316,8 +316,6 @@ export function settleEdge(
     trade: SettledTrade
   ): void => {
     tallies[key] = addTrade(tallies[key] ?? NO_TALLY, trade, halfLifeDays)
-    // Only a run on paper can be deleted.
-    if (!key.startsWith("paper:")) return
     byRun[key] = partsWith(byRun[key] ?? {}, runId, trade, halfLifeDays)
   }
   /** The strategies that bought there with a rule that does not buy in turns. */

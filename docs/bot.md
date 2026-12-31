@@ -902,7 +902,7 @@ the bot a new account. The bot's own documents, such as its account and its live
 memory and no record of runs.
 
 The measured edge, which sizes the stakes ("Money and trade size"), drops the run all the
-same: on paper every tally keeps what each run added to it (`apps/bot/src/edge.ts`). The bot
+same: every tally keeps what each run added to it (`apps/bot/src/edge.ts`). The bot
 reads which runs were deleted whenever it saves its history, which it does at the start of a
 run and then at least every 15 minutes while the run is on. What an older version of the bot
 summed without the run stays in the tally and fades.

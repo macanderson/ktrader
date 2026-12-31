@@ -480,7 +480,7 @@ describe("what is no longer needed", () => {
   })
 })
 
-describe("a run on paper that was deleted", () => {
+describe("a run that was deleted", () => {
   const HALF_LIFE = DEFAULT_EDGE.halfLifeDays
   const LATER = NOW + 10 * 86_400_000
   /** The run buys ten contracts, of which the rule expected 3 cents each, and has its result. */
@@ -533,10 +533,10 @@ describe("a run on paper that was deleted", () => {
     expect(takeOutRuns(books, ["r1"]).tallies).toEqual({})
   })
 
-  it("is told apart on paper alone, as no other run can be deleted", () => {
+  it("is taken out of a tally of real money as well", () => {
     const books = trade(NO_EDGE, "m1", "no", NOW, { key: "live:rule-a" })
     expect(books.tallies["live:rule-a"]).toBeDefined()
-    expect(books.byRun).toBeUndefined()
+    expect(takeOutRuns(books, ["m1"]).tallies).toEqual({})
   })
 
   it("is still found after the books were saved and read again", () => {
