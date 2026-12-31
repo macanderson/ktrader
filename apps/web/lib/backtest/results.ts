@@ -275,7 +275,10 @@ export function moneyMeaning(
   }
   // Without an account, one contract at a time is all that is known.
   if (!account || account.trades === 0) {
-    const each = `On average it made ${perContract(all.net)}`
+    const each =
+      all.net < 0
+        ? `On average it lost ${perContract(-all.net)}`
+        : `On average it made ${perContract(all.net)}`
     switch (verdict) {
       case "loses":
         return `On average it lost ${perContract(-all.net)} after fees.`

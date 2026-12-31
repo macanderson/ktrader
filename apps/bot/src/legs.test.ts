@@ -962,6 +962,10 @@ describe("what each strategy holds", () => {
     )
     // Everything there is the strategy's.
     expect(of(held(CONTRACT, 500_000))).toEqual(held(0, 0))
+    // Also when the exchange paid another price for it than the strategy did, on either side.
+    expect(of(held(CONTRACT, 600_000))).toEqual(held(0, 0))
+    const no = { "BTC15-1": { "r1-a": held(-CONTRACT, 300_000) } }
+    expect(of(held(-CONTRACT, 600_000), no)).toEqual(held(0, 0))
     // No strategy traded there, so all of it counts.
     expect(of(held(2 * CONTRACT, 900_000), {})).toEqual(
       held(2 * CONTRACT, 900_000)

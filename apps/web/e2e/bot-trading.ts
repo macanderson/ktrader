@@ -134,11 +134,15 @@ const SIZE: Record<BotSide, number> = {
   real: 2 * CONTRACT,
 }
 
-/** The market of a past trade: every one closes at a quarter past noon or later, a quarter of an hour apart. */
+/**
+ * The market of a past trade, closed before the time of the scene, 2:22 PM in New York: up-or-down
+ * ones from a quarter past noon, a quarter of an hour apart, hourly ones from 11 AM.
+ */
 function pastMarket(series: string, day: number, trade: number) {
   const noon = Math.floor((BOT_SAMPLE_NOW - 18 * HOUR) / DAY) * DAY + 17 * HOUR
+  const first = isUpDown(series) ? noon + 15 * MINUTE : noon - HOUR
   const closeTs =
-    noon - day * DAY + (trade + 1) * (isUpDown(series) ? 15 * MINUTE : HOUR)
+    first - day * DAY + trade * (isUpDown(series) ? 15 * MINUTE : HOUR)
   const ticker = formatMarket({
     series,
     closeTs,
@@ -367,5 +371,5 @@ export const TRADING_ORDER: Order = {
   ...{ filledQty: 0, avgPrice: null, fees: 0, error: null },
   createdTs: BOT_SAMPLE_NOW - 4_000,
   updatedTs: BOT_SAMPLE_NOW - 2_000,
-  reason: "Ethereum",
+  reason: "The combined odds beat the price by 2.2¢ after the fee",
 }

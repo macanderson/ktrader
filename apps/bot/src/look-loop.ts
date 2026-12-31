@@ -56,7 +56,13 @@ export function lookLoop(options: LookLoopOptions): LookLoop {
         hurry = null
         if (clock.now() < started + LOOK_GAP_MS) at(started + LOOK_GAP_MS)
         // After everything that arrived together with this event.
-        else setImmediate(go)
+        else {
+          const soon = setImmediate(go)
+          // The timer can end this pause first. Left alone, this would then end the haste of the next one.
+          cancels.push(() => {
+            clearImmediate(soon)
+          })
+        }
       }
       if (isWanted) hurry()
     })

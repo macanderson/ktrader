@@ -80,6 +80,8 @@
         "!$TURBO_ROOT$/apps/web/**/node_modules/**",
         "!$TURBO_ROOT$/apps/web/.turbo/**",
         "!$TURBO_ROOT$/apps/web/**/.next/**",
+        "!$TURBO_ROOT$/apps/web/test-results/**",
+        "!$TURBO_ROOT$/apps/web/playwright-report/**",
         "!$TURBO_ROOT$/apps/web/next-env.d.ts"
       ]
     },
@@ -93,7 +95,8 @@
         "!$TURBO_ROOT$/apps/cli/.turbo/**",
         "$TURBO_ROOT$/packages/**",
         "!$TURBO_ROOT$/packages/*/node_modules/**",
-        "!$TURBO_ROOT$/packages/*/.turbo/**"
+        "!$TURBO_ROOT$/packages/*/.turbo/**",
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
       ]
     },
     "@ktrader/eslint-config#test": {
@@ -111,6 +114,11 @@
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "bot#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
     }
   }
 }

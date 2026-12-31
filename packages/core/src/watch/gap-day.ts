@@ -30,8 +30,9 @@
  * day that the sign scores: `gapDayCuts` takes them from the days that only fill the
  * sign's past, and they never change after that.
  *
- * In the order a job uses it: `gapDaysOf` measures the days, `gapDayCuts` fixes the
- * kinds once, `gapSignDays` gives the days that `addSignDay` takes.
+ * A job measures the days with `gapDaysOf` and gives each to `addGapDay` in gap-sign.ts,
+ * which holds the order of the rest: it fixes the kinds once with `gapDayCuts` and reads
+ * each day with `gapDayReading`.
  *
  * What the caller owes: the markets of one series, each one once, whole days, and one
  * `numbers` for a sign from its first day to its last. The
@@ -44,7 +45,7 @@ import type { MarketBars } from "../backtest"
 import { learningGaps } from "../learning/trust"
 import { marketsWith } from "../pricing/nightly"
 import type { Numbers } from "../pricing/nightly"
-import type { DayReading, SignDay } from "./day-sign"
+import type { DayReading } from "./day-sign"
 
 const DAY_MS = 86_400_000
 /** The last day that a date can hold. A place beyond it is a time passed by mistake. */
@@ -246,20 +247,3 @@ export function gapDaysOf(
     days.push({ place, day: gapDayOf(byPlace.get(place) ?? [], numbers) })
   return days
 }
-
-/**
- * The days from `fromPlace` to `toPlace`, ready for `addSignDay`. A day that cannot be
- * read is there without a reading, so once its past is filled the sign counts it as
- * refused, and a feed that broke shows.
- */
-export const gapSignDays = (
-  markets: readonly MarketBars[],
-  numbers: Numbers,
-  rule: GapDayRule,
-  fromPlace: number,
-  toPlace: number
-): SignDay[] =>
-  gapDaysOf(markets, numbers, fromPlace, toPlace).map(({ place, day }) => ({
-    place,
-    reading: gapDayReading(day, rule),
-  }))

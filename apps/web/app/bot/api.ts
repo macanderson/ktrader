@@ -147,8 +147,6 @@ export type BotCommand =
    */
   | { kind: "move"; commit: string; strategies: StrategyPicks }
 
-export type CommandKind = BotCommand["kind"]
-
 /**
  * A command in the list. An older list also has some that are no longer given: the
  * contracts in every buy, the permission taken back, and the end of the paper run.

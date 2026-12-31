@@ -188,6 +188,40 @@ describe("the recorder's settings", () => {
 })
 
 describe("settings that are wrong", () => {
+  it("are refused when both copies would go to one place that is written in two ways", () => {
+    const same = "name the same place"
+    for (const [first, second] of [
+      ["folder:/mnt/a", "folder:/mnt/a/"],
+      ["folder:/mnt/a//", "folder:/mnt/./a"],
+      ["s3:my-bucket", "s3:my-bucket/"],
+      ["s3:my-bucket/hours/", "s3:my-bucket/hours"],
+    ])
+      expect(
+        problemsOf({
+          RECORDER_PRIMARY: first,
+          RECORDER_SECOND_COPY: second,
+          AWS_REGION: "us-east-2",
+        })
+      ).toContain(same)
+    const apart = readConfig(
+      env({
+        RECORDER_PRIMARY: "s3:my-bucket/one",
+        RECORDER_SECOND_COPY: "s3:my-bucket/two",
+        AWS_REGION: "us-east-2",
+      })
+    )
+    expect(apart.second?.label).toBe("S3 bucket my-bucket, folder two")
+  })
+
+  it("do not include a slash at the end of a folder: its files are listed by their names", async () => {
+    const folder = tempFolder()
+    const { primary } = readConfig(
+      env({ RECORDER_PRIMARY: `folder:${folder}/` })
+    )
+    await primary.put("recordings/a.json", new Uint8Array([1]))
+    expect(await primary.list("recordings/")).toEqual(["recordings/a.json"])
+  })
+
   it("are all listed at once, each with what to set", () => {
     const message = problemsOf({
       KALSHI_API_KEY_ID: undefined,

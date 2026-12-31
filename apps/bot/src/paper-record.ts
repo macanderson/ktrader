@@ -1,6 +1,7 @@
 /** Counts what the paper run has shown, market by market, as the bot books the results. */
 import type { PaperRecord } from "@ktrader/core/go-live/paper-record"
 import { countMarket } from "@ktrader/core/go-live/paper-record"
+import { isSaleOrder } from "@ktrader/core/risk/order-machine"
 
 import type { Books } from "./saved"
 
@@ -22,8 +23,10 @@ export function recordWith(
   const position = account.positions[ticker]
   if (paperRecord === null || mode !== "paper" || !position) return paperRecord
   const bought = Object.values(ledger).filter(
-    ({ order }) =>
-      order.ticker === ticker && order.filledQty > 0 && !order.reduceOnly
+    (tracked) =>
+      tracked.order.ticker === ticker &&
+      tracked.order.filledQty > 0 &&
+      !isSaleOrder(tracked)
   )
   return countMarket(paperRecord, {
     ts: now,

@@ -241,7 +241,7 @@ const RULE_LINE =
   "flex items-center max-sm:order-last max-sm:min-h-8 max-sm:basis-full"
 
 /** Nothing while no contract is open. The chip says that already. */
-function RuleInBar({ signal }: { signal: Accounts["signal"] | null }) {
+export function RuleInBar({ signal }: { signal: Accounts["signal"] | null }) {
   const desk = useHeldDesk(CALL_EVERY_MS)
   // The line is there from the start, so that the page below does not move.
   if (desk === null) return <div className={RULE_LINE} />

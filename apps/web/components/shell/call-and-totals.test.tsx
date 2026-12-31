@@ -2,8 +2,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 import type { AccountTotal } from "@/app/bot/api"
+import { fixedSource, type Live, LiveSourceContext } from "@/lib/live"
 
-import { Elsewhere, Total } from "./call-and-totals"
+import { Elsewhere, RuleInBar, Total } from "./call-and-totals"
 
 vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
@@ -48,4 +49,18 @@ describe("an account in the bar", () => {
       expect(partOf({ ...ACCOUNT, elsewhere })).toBe("")
     expect(partOf({ ...ACCOUNT, total: null, elsewhere: 300_000_000 })).toBe("")
   })
+})
+
+it("says nothing about an open contract before it has heard of one", () => {
+  for (const live of [
+    { state: "connecting" },
+    { state: "off", problem: "broken" },
+  ] satisfies Live[])
+    expect(
+      wordsOf(
+        <LiveSourceContext value={fixedSource(live)}>
+          <RuleInBar signal={null} />
+        </LiveSourceContext>
+      )
+    ).toBe("")
 })

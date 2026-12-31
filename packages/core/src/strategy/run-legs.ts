@@ -6,6 +6,7 @@
  */
 import type { BotPlan } from "../bot"
 import { legsOf } from "../plan-legs"
+import { joinClosed } from "../records/bot-trades"
 import type { TradeTally } from "../records/bot-trades"
 import type { StrategyRun } from "./results"
 
@@ -45,6 +46,8 @@ const SALES = [
   },
 ] as const
 
+const NONE = { yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 }
+
 /**
  * What `holders` made on a market once a sale of all they hold is shared out among
  * them: to each in turn up to what it holds, at the price of the sale and with its
@@ -65,6 +68,11 @@ function soldFor(sale: RunTally, holders: readonly RunTally[]): RunTally[] {
       const fees = shareOf(left.fees, part, left.qty)
       one[qty] += part
       one[value] += paid
+      one.closed = joinClosed(one.closed, {
+        ...NONE,
+        [qty]: part,
+        [value]: paid,
+      })
       one.fees += fees
       one.ts = Math.max(one.ts, sale.ts)
       left.qty -= part

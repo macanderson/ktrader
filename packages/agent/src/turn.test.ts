@@ -248,6 +248,30 @@ it("cancels at Stella when the owner stops it", async () => {
   expect(engine.cancelled).toBe(1)
 })
 
+it("ends only after a tool that had begun, also when the owner stops it", async () => {
+  const stop = new AbortController()
+  let finish = (): void => undefined
+  let isOver = false
+  const run = turn(
+    fakeOpenAi(() => callsStatus),
+    {
+      signal: stop.signal,
+      callTool: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ok: true, text: "" })
+          stop.abort()
+        }),
+    }
+  )
+  const end = run.end.catch(() => undefined).then(() => (isOver = true))
+  await expect.poll(() => engine.cancelled).toBe(1)
+  // Everything that the turn itself still does after the cancel is done by then.
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(isOver).toBe(false)
+  finish()
+  await end
+})
+
 it("does not wait for a Stella that hangs to let a turn go", async () => {
   const stop = new AbortController()
   const purse = openPurse(0.5)

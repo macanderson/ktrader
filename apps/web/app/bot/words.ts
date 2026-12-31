@@ -40,6 +40,7 @@ import { PAPER_RUN, paperRunStart } from "@ktrader/core/go-live/paper-run"
 import {
   DEFAULT_MONEY,
   edgeFollowing,
+  hasSmallestTrade,
   moneyWarnings,
 } from "@ktrader/core/money"
 import { contractsText } from "@ktrader/core/orders"
@@ -312,7 +313,7 @@ export function edgeWords({
         value: orders,
         note: "Older ones count less",
       },
-      stakeFigure(edge),
+      stakeFigure(edge, hasSmallestTrade(money)),
     ],
     line: edge.sentence,
     about: setting,
@@ -320,7 +321,10 @@ export function edgeWords({
 }
 
 /** What the measured edge does to a stake right now, as a figure. Both ends are said as they are, not as a rounded percent. */
-function stakeFigure({ follows, share }: EdgeStatus): Figure {
+function stakeFigure(
+  { follows, share }: EdgeStatus,
+  hasLeast: boolean
+): Figure {
   const label = "Stakes are at"
   if (!follows)
     return {
@@ -328,9 +332,13 @@ function stakeFigure({ follows, share }: EdgeStatus): Figure {
       value: "100%",
       note: "They do not follow the measured edge",
     }
-  // With none of the edge the bot still buys a hundredth of a contract on a signal: it never stops measuring.
+  // With none of the edge the bot still buys on a signal, a hundredth of a contract or the smallest trade: it never stops measuring.
   if (share <= 0)
-    return { label, value: "0.01 contracts", note: "On each signal" }
+    return {
+      label,
+      value: hasLeast ? "Your smallest trade" : "0.01 contracts",
+      note: "On each signal",
+    }
   return {
     label,
     value: share >= 1 ? "100%" : sharePercent(share),
@@ -417,6 +425,9 @@ export const NO_MOVES_THERE =
 
 export const NO_SUCH_BOT =
   "There is no bot with this id. Look at the list of your bots."
+
+export const PUT_AWAY_BOT =
+  "This bot was put away, so it does not trade any more. Make a new bot."
 
 /** The same for any bot but the two from before there was a list. */
 export const OLD_FOR_LIST =
@@ -650,7 +661,7 @@ export function readingProblems({
       controlProblem === "damaged"
         ? lostWords(
             lost,
-            "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing."
+            "The bot's commands in file storage are damaged. A bot that is running goes on with the last ones it read, until you stop it."
           )
         : lostWords(lost)
     )

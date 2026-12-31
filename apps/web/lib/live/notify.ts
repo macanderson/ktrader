@@ -165,7 +165,7 @@ export const browserBanner: Banner = {
     if (notificationAccess() === "unsupported") return false
     if ((await Notification.requestPermission()) !== "granted") return false
     return display("Notifications are on", {
-      body: "Calls and scheduled events show up here while you look elsewhere.",
+      body: "The alerts you turned on show up here while you look elsewhere.",
       tag: "welcome",
     })
   },

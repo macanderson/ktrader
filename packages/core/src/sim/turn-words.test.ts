@@ -44,6 +44,23 @@ const told = (
   return turnWords(rule, view, turn, judgeTurn(rule, view, turn))
 }
 
+it("writes a needed edge with a second decimal where the rule has one", () => {
+  const edge = (minEdge: number, maxEdge?: number): Rule => ({
+    ...EDGE,
+    entry: {
+      kind: "edge",
+      minEdge,
+      odds: "model",
+      ...(maxEdge && { maxEdge }),
+    },
+  })
+  const needs = (rule: Rule) => told(rule, { model: 0.9 }).split("needs ")[1]
+  expect(needs(edge(0.25))).toBe("0.25¢.")
+  expect(needs(edge(0.25, 1.75))).toBe("0.25¢ or more, and less than 1.75¢.")
+  expect(needs(edge(0.3))).toBe("0.3¢.")
+  expect(needs(edge(2))).toBe("2.0¢.")
+})
+
 describe("why a turn ended without an order", () => {
   const reading = (
     rule: Rule,

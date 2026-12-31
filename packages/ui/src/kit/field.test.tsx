@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import {
   Field,
   NumberField,
+  numberOf,
   SelectField,
   SwitchField,
   TextField,
@@ -83,6 +84,27 @@ describe("NumberField", () => {
       <NumberField label="Stop" value={null} onChange={nothing} />
     )
     expect(attribute(tag(empty, "input"), "value")).toBe("")
+  })
+
+  it("tells an empty field from one that holds no number", () => {
+    for (const empty of ["", "  "]) expect(numberOf(empty)).toBeNull()
+    for (const wrong of ["abc", "1,5", "1,00", "1,0000", ",100", "1e999", "-"])
+      expect(numberOf(wrong)).toBeNaN()
+  })
+
+  it("reads a number with or without commas between the thousands", () => {
+    expect(numberOf("1.")).toBe(1)
+    expect(numberOf(" 2.5 ")).toBe(2.5)
+    expect(numberOf("1,000")).toBe(1_000)
+    expect(numberOf("12,500.50")).toBe(12_500.5)
+    expect(numberOf("-1,000,000")).toBe(-1_000_000)
+  })
+
+  it("shows nothing for a value that is no number when nobody typed here yet", () => {
+    const markup = renderToStaticMarkup(
+      <NumberField label="Stop" value={Number.NaN} onChange={nothing} />
+    )
+    expect(attribute(tag(markup, "input"), "value")).toBe("")
   })
 
   it("has a label that names its input", () => {

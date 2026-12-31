@@ -1,9 +1,11 @@
 /** The list of bots by the way that programs take: what an agent can make, what it is refused, and what it reads of a run. */
 import { planFor } from "@ktrader/core"
+import { addBot, putAway } from "@ktrader/core/bots/list"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import { BEST_SETUPS, findVersion } from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import {
+  changeBotList,
   ownerOfBot,
   readBotControl,
   readBotList,
@@ -27,7 +29,7 @@ import {
   testTools,
 } from "../testing/tools"
 
-import { type Asker, invoke } from "./invoke"
+import { type Asker, forModel, invoke } from "./invoke"
 
 const HOUR = 3_600_000
 
@@ -99,6 +101,23 @@ describe("an agent", () => {
       (await readBotControl(tools.store, of)).control.enabled
     expect(await enabled(owner)).toBe(false)
     expect(await enabled(ownerOfBot(OWNER, first))).toBe(true)
+  })
+
+  it("reads each of our best setups as an input for the bot that it asked about", async () => {
+    await ask("bot_create", { ...PAPER, name: "Second paper" })
+    await ask("bot_create", real("Second real"))
+    for (const name of ["Second paper", "Second real"]) {
+      const id = await idOf(name)
+      const read = (await ask("bot_status", { bot: id })) as {
+        bestSetups: { setups: Record<string, unknown>[] } | null
+      }
+      const inputs = (read.bestSetups?.setups ?? []).map((setup) =>
+        Object.entries(setup).filter(([key]) => key.startsWith("inputOf"))
+      )
+      expect(inputs.length, name).toBeGreaterThan(0)
+      for (const input of inputs)
+        expect(input, name).toMatchObject([[expect.any(String), { bot: id }]])
+    }
   })
 
   it("gives a bot with real money a contract type and a share, and the others keep the rest", async () => {
@@ -254,6 +273,21 @@ describe("an agent", () => {
     expect(listed).toHaveLength(2)
   })
 
+  it("cannot start or change a bot that was put away, and still reads it", async () => {
+    await ask("bot_create", PAPER)
+    const bot = await idOf("Above 98")
+    await ask("bot_put_away", { bot })
+    const other = { bot, strategy: "version:above-98@1" }
+    for (const [name, input] of [
+      ["bot_start", { bot, minutes: null }],
+      ["bot_assign_strategy", other],
+      ["bot_start_over", other],
+    ] as const)
+      expect((await refusal(name, input)).error, name).toMatch(/was put away/)
+    expect(await ask("bot_status", { bot })).toMatchObject({ id: bot })
+    await ask("bot_stop", { bot })
+  })
+
   it("is told of a bot that is not on the list", async () => {
     for (const name of ["bot_status", "bot_start", "bot_ledger"])
       expect((await refusal(name, { bot: "b00000" })).reason, name).toBe(
@@ -303,5 +337,64 @@ it("reads the ledger of a run: what was bought, and that it was held to the clos
     strategy: "version:above-98@1",
   })
   expect(runs).toMatchObject([{ run: id, botName: "Paper" }])
+  await database.close()
+})
+
+it("tells a model of 60 bots at once, each with its newest run, and of the newest that were put away", async () => {
+  const database = await openTestDatabase()
+  await ensureSchema(database.db)
+  const withDatabase = testTools(OWNER, () => Promise.resolve(database.db))
+  asker = { ...asker, tools: withDatabase }
+  const rule = findVersion("learned-odds@1")?.rule
+  if (!rule) throw new Error("The catalog has no learned-odds@1.")
+  // 58 in use beside the first two, and 25 that were put away, the last one last.
+  const made = Array.from({ length: 83 }, (_, index) => ({
+    id: `b${String(index).padStart(5, "0")}`,
+    name: `Learned odds on every coin, number ${index}`,
+  }))
+  const away = made.slice(58)
+  await changeBotList(withDatabase.store, OWNER, (bots) =>
+    away.reduce(
+      (list, { id }, index) => putAway(list, id, NOW + index),
+      made.reduce(
+        (list, bot) =>
+          addBot(list, {
+            ...{ ...bot, side: "paper", series: null, share: null },
+            ...{ version: null, createdTs: NOW - 5 * HOUR },
+          }),
+        bots
+      )
+    )
+  )
+  for (const bot of made) {
+    const id = newRunId(false, NOW - 5 * HOUR, bot.id)
+    await saveBotHistory(database.db, OWNER, {
+      run: run({ id, plan: planFor(rule), startedTs: NOW - 5 * HOUR }),
+      orders: [],
+      fills: [],
+    })
+  }
+  const answer = await invoke("bots_list", {}, asker)
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  const text = forModel("bots_list", answer.value)
+  expect(text).not.toMatch(/Cut off here/)
+  const read = JSON.parse(text) as {
+    bots: { bot: string; newestRun: { run: string } | null }[]
+    putAway: { bot: string }[]
+    putAwayLeftOut: number
+  }
+  expect(read.bots).toHaveLength(60)
+  expect(read.bots.filter(({ newestRun }) => newestRun !== null)).toHaveLength(
+    58
+  )
+  expect(read.putAway.map(({ bot }) => bot)).toEqual(
+    away
+      .map(({ id }) => id)
+      .toReversed()
+      .slice(0, 10)
+  )
+  expect(read.putAwayLeftOut).toBe(15)
+  // These bots never traded. One that did takes about 100 letters more, and that has to fit as well.
+  expect(text.length + 100 * read.bots.length).toBeLessThan(40_000)
   await database.close()
 })

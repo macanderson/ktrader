@@ -166,6 +166,32 @@ describe("the profit against the tests", () => {
     expect(kindOf(2)).toBe("in_line")
   })
 
+  it("is no surer about two strategies than about one, because their contracts move together", () => {
+    // Good days and bad ones in the test.
+    const days = Array.from({ length: 10 }, (_, at) =>
+      day(11 + at, 10, at % 2 === 0 ? 8 : -4)
+    )
+    const uneven = (leg: string | null) => {
+      const one = part(undefined, { leg })
+      return { ...one, test: one.test && { ...one.test, days } }
+    }
+    const made = Array.from({ length: 160 }, (_, at) => trade(at, 2))
+    const marginOf = (parts: TestedPart[], over: LedgerTrade[]) => {
+      const { profit } = against(parts, over, 8)
+      return "margin" in profit ? profit.margin : null
+    }
+    const alone = marginOf([uneven(null)], made)
+    expect(alone).toBeGreaterThan(100)
+    const halves = made.map((one, at) => ({
+      ...one,
+      leg: at % 2 === 0 ? "a" : "b",
+    }))
+    expect(marginOf([uneven("a"), uneven("b")], halves)).toBeCloseTo(
+      alone ?? 0,
+      6
+    )
+  })
+
   it("leaves out what is open, and says when there is nothing to compare", () => {
     expect(against([part()], [trade(0, null)])).toMatchObject({
       profit: { kind: "no_trades" },

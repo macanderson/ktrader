@@ -5,12 +5,7 @@
  * Kalshi does. Where the documentation is silent it takes the harder case.
  * Server only.
  */
-import {
-  constants,
-  createPublicKey,
-  generateKeyPairSync,
-  verify,
-} from "node:crypto"
+import { createPublicKey, generateKeyPairSync, verify } from "node:crypto"
 import type { KeyObject } from "node:crypto"
 import { createServer } from "node:http"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -478,12 +473,9 @@ export class MockExchange {
       return "authentication_error"
     const signed = Buffer.from(ts + method + path)
     const bytes = Buffer.from(signature, "base64")
-    const padding = constants.RSA_PKCS1_PSS_PADDING
-    const good =
-      this.publicKey.asymmetricKeyType === "ed25519"
-        ? verify(null, signed, this.publicKey, bytes)
-        : verify("sha256", signed, { key: this.publicKey, padding }, bytes)
-    return good ? null : "authentication_error"
+    return verify(null, signed, this.publicKey, bytes)
+      ? null
+      : "authentication_error"
   }
 
   /** The subaccount that a request is about. A locked key means its own, and Kalshi turns it away when it names another. */
@@ -514,8 +506,6 @@ export class MockExchange {
     const account = (of: number | null = own) => floor.account(lagMs, of)
 
     switch (call) {
-      case "GET /exchange/status":
-        return ok(this.statusRow())
       case "GET /exchange/user_data_timestamp":
         return ok({
           as_of_time: new Date(this.now() - this.lagMs).toISOString(),
@@ -834,24 +824,6 @@ export class MockExchange {
       )
       .map(orderRow)
       .reverse()
-  }
-
-  private statusRow(): Row {
-    const { paused } = this.floor
-    const active = {
-      exchange_active: paused !== "exchange",
-      trading_active: paused === null,
-    }
-    return {
-      exchange_active: true,
-      trading_active: true,
-      exchange_index_statuses: this.floor.exchanges().map((shard) => ({
-        exchange_index: shard,
-        exchange_active: true,
-        trading_active: true,
-        ...(shard !== MAIN_EXCHANGE && active),
-      })),
-    }
   }
 
   private seriesRow(ticker: string): Row {

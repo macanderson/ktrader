@@ -9,7 +9,9 @@ profile `ktrader`, or keys in the environment. Each folder of `live/` has a stat
 
 State lives in a bucket of the account, with S3's own lock. GitHub has
 no access to AWS: CI checks the format and the schema, and plans the files against a
-made-up AWS (`tests/`).
+made-up AWS (`tests/` in each of these folders).
+
+The files of `live/platform`:
 
 | File                | Holds                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------ |
@@ -36,11 +38,12 @@ terraform/run.sh apply -target='aws_instance.tape["a"]' -target=aws_vpc_endpoint
   -target='aws_cloudwatch_metric_alarm.tape_incomplete["a"]' \
   -target=aws_s3_bucket_public_access_block.tape -target=aws_s3_bucket_versioning.tape \
   -target=aws_s3_bucket_lifecycle_configuration.tape
-aws ssm start-session --target <instance id>    # then: curl -s 127.0.0.1:8788/health
+aws --profile ktrader --region us-east-2 ssm start-session --target <instance id>
+# there: curl -s 127.0.0.1:8788/health
 terraform/run.sh apply
 ```
 
-**Change a recorder:** edit `nodes` in `tape.tf`. `commit` is a commit on GitHub that
+**Change a recorder:** edit `nodes` in `live/platform/tape.tf`. `commit` is a commit on GitHub that
 holds the `apps/tape` to run. A new `commit` or `type` replaces or restarts that machine,
 so apply one node at a time with `-target='aws_instance.tape["a"]'`, and wait until
 `/health` is ok before the next. The other one keeps recording meanwhile.
@@ -61,9 +64,18 @@ there is time, but no third one.
    terraform/run.sh apply -replace='aws_instance.tape["a"]' -target='aws_instance.tape["a"]'
    ```
 
-`-incomplete` means that Kalshi refuses a channel or many markets. The rest is recorded.
-`curl -s 127.0.0.1:8788/health` names them under `missing`. Switch a channel that this key
-may not read off in `tape.sh.tpl` (settings in `apps/tape/README.md`).
+`-incomplete` means that a recorder does not get everything, or soon will not. The rest is
+recorded. `curl -s 127.0.0.1:8788/health` names what it is under `missing`:
+
+- Kalshi refuses a channel: switch one that this key may not read off.
+- A connection is nearly full: set a higher `TAPE_BOOK_CONNECTIONS`, before Kalshi turns
+  markets down.
+- Kalshi refuses many markets, or a stream of the perpetual futures had nothing for three
+  minutes: read `journalctl -u ktrader-tape -n 100`.
+
+The settings are in `apps/tape/README.md`, and their place is `live/platform/tape.sh.tpl`. Both
+machines are made from that file, and a change makes them anew. So apply it one node at a
+time too, as under "Change a recorder".
 
 To try an alarm, stop only the sign of life for seven minutes:
 `sudo systemctl stop ktrader-tape-heartbeat.timer`, and later the same with `start`.
@@ -78,7 +90,7 @@ the day you start.
 | Two machines, `c8g.2xlarge`         | About $464                      |
 | Two disks, 100 GB `gp3` each        | About $16                       |
 | Two public IPv4 addresses           | About $7                        |
-| About 400,000 files, sent and moved | About $10                       |
+| About 720,000 files, sent and moved | About $18                       |
 | Four alarms and what they read      | At most about $2                |
 | To keep a TB                        | $23 in its first month, then $4 |
 

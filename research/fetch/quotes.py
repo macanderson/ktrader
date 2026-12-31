@@ -24,7 +24,7 @@ import pandas as pd
 
 import kalshi_api
 import tapes
-from kalshi_15m import candle_row, rows_to_frame
+from kalshi_15m import atomic_write_parquet, candle_row, rows_to_frame
 
 OUT = tapes.ROOT / "data/kalshi/quotes"
 BATCH = 200
@@ -81,7 +81,7 @@ def main() -> None:
             batch = list(todo.iloc[i : i + BATCH].itertuples())
             answers = [candles(client, w) for w in batch]
             number = 1 + max((int(p.stem[5:]) for p in OUT.glob("part-*.parquet")), default=0)
-            rows_to_frame([row for one in answers for row in one]).to_parquet(OUT / f"part-{number:05d}.parquet", index=False)
+            atomic_write_parquet(rows_to_frame([row for one in answers for row in one]), OUT / f"part-{number:05d}.parquet")
             with ledger.open("a") as f:
                 f.writelines(json.dumps({"ticker": w.ticker, "n": len(one)}) + "\n" for w, one in zip(batch, answers))
             empty = sum(not one for one in answers)

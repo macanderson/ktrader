@@ -11,7 +11,6 @@ catalog:
   zod: ^4.6.7
   ws: ^8.23.4
   "@types/ws": ^8.18.2
-  https-proxy-agent: ^9.1.1
   drizzle-orm: ^0.45.4
 
   # The platform for customers. Exact versions: these handle sign-in, money and keys.

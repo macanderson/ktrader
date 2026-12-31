@@ -76,8 +76,10 @@ export interface Sent {
 export interface Desk {
   get(): DeskState
   subscribe(listener: () => void): () => void
-  /** Begins to ask. Returns what ends it. */
+  /** Begins to ask, and asks at once when the page comes back. Returns what ends it. */
   start(): () => void
+  /** Shows what the server read for this page when it is newer than what is shown. */
+  take(reading: BotReading): void
   send(command: BotCommand): Promise<Sent>
   /** Asks at once when the bot is deciding right now, also while nobody looks at the page. */
   watch(): void
@@ -167,12 +169,17 @@ export const doneWords = (
     : `${what} This could not be written to the list of commands.`
 }
 
-/** A page of orders on top of what is already listed: the newest word on each order, and no order twice. */
+/**
+ * A page of orders on top of what is already listed: the newest word on each order, and no
+ * order twice. Where the two do not meet, orders are missing between them, so the list
+ * starts again from the page, whose own cursor leads on to those.
+ */
 function mergeOrders(shown: OrderHistory, fresh: OrderHistory): OrderHistory {
   if (shown.state !== "ready" || fresh.state !== "ready") return fresh
   if (shown.runId !== fresh.runId) return fresh
   const ids = new Set(fresh.orders.map(({ clientId }) => clientId))
   const older = shown.orders.filter(({ clientId }) => !ids.has(clientId))
+  if (fresh.older !== null && older.length === shown.orders.length) return fresh
   // Pages that were added by hand stay, and so does the place where they end.
   const hadMore = shown.orders.length > fresh.orders.length
   return {
@@ -239,10 +246,16 @@ export function createDesk({
   }
 
   let isAsking = false
-  let isReadingHistory = false
+  /** Ends with the read of the history that is under way. Null while there is none. */
+  let historyRead: Promise<void> | null = null
   /** When the history was last asked for, and how the bot stood then. */
   let historyAt = -Infinity
-  let historyBooks = ""
+  /** Null when it has to be read again, however the bot stands. */
+  let historyBooks: string | null = null
+  /** How often this page has changed something. An answer that was asked for before the last time may not know of it. */
+  let changes = 0
+  /** Runs that were deleted here. They never come back. */
+  const deleted = new Set<string>()
   let isStopped = true
 
   /** Without file storage there is nothing to read, and nothing changes until the next deployment. */
@@ -259,25 +272,51 @@ export function createDesk({
   const shownRun = (): string | null =>
     state.history?.orders.state === "ready" ? state.history.orders.runId : null
 
-  /** Reads the history and keeps what the answer does not replace. */
-  async function readHistory(ask: HistoryAsk): Promise<boolean> {
-    if (isReadingHistory) return false
-    isReadingHistory = true
+  const withoutDeleted = (
+    record: BotHistory["record"]
+  ): BotHistory["record"] =>
+    record?.state === "ready"
+      ? { ...record, runs: record.runs.filter(({ id }) => !deleted.has(id)) }
+      : record
+
+  /**
+   * Reads the history once the read that is under way has ended. What a person asked for
+   * comes here, so that it is never dropped. `asks` is called when it is its turn.
+   */
+  async function readHistory(asks: () => HistoryAsk): Promise<void> {
+    while (historyRead) await historyRead
+    historyRead = loadHistory(asks())
+    await historyRead
+  }
+
+  /** The same for what the page asks by itself: it has another chance soon. */
+  const readHistoryIfFree = async (ask: HistoryAsk): Promise<void> => {
+    if (historyRead === null) await readHistory(() => ask)
+  }
+
+  /** Keeps what the answer does not replace. */
+  async function loadHistory(ask: HistoryAsk): Promise<void> {
     historyAt = now()
     historyBooks = booksOf(state.reading)
+    const before = changes
     if (ask.check) busy({ check: true })
     const reply = await api.history(ask)
-    isReadingHistory = false
+    historyRead = null
     if (ask.check) busy({ check: false })
     if (!reply.ok) {
       set({ historyProblem: refusalWords(reply.refusal) })
-      return false
+      return
     }
     const { value } = reply
     const shown = state.history
+    const isOutdated = changes !== before
+    if (isOutdated) historyBooks = null
     set({
       history: {
         ...value,
+        ...(isOutdated &&
+          shown && { commands: shown.commands, own: shown.own }),
+        record: withoutDeleted(value.record),
         orders:
           shown && ask.run === shownRun()
             ? mergeOrders(shown.orders, value.orders)
@@ -286,15 +325,16 @@ export function createDesk({
       historyProblem: null,
       check: value.check ?? state.check,
     })
-    return true
   }
 
   async function ask(): Promise<void> {
     if (isAsking || isStopped || !hasStorage()) return
     isAsking = true
+    const before = changes
     const reply = await api.reading()
     isAsking = false
-    if (isStopped) return
+    // A command that was answered in the meantime brought a newer reading.
+    if (isStopped || changes !== before) return
     if (!reply.ok) {
       set({
         readingProblem: `The bot's status could not be read again just now, so what is shown may be out of date. ${refusalWords(reply.refusal)}`,
@@ -308,7 +348,7 @@ export function createDesk({
     const isLate =
       age >= RESULT_EVERY_MS && waitsForResult(state.history, reply.value.now)
     if (((isNew || isFailed) && age >= HISTORY_EVERY_MS) || isLate)
-      await readHistory({
+      await readHistoryIfFree({
         // The first reading of the history comes with the check.
         check: state.check === null,
         run: shownRun(),
@@ -326,8 +366,9 @@ export function createDesk({
     },
     start() {
       isStopped = false
+      const isBack = state.heardAt !== null
       // What the server rendered has been on the way for a moment already. From here on the page counts.
-      if (state.heardAt === null) set({ heardAt: now() })
+      if (!isBack) set({ heardAt: now() })
       const askIfSeen = (): void => {
         if (isSeen()) void ask()
       }
@@ -337,7 +378,9 @@ export function createDesk({
       }, ASK_AT_TURN_MS)
       const forget = onSeen(askIfSeen)
       if (hasStorage() && state.history === null)
-        void readHistory({ check: true, run: null, before: null })
+        void readHistoryIfFree({ check: true, run: null, before: null })
+      // Next.js keeps a page that was left and shows it again as it was.
+      if (isBack) askIfSeen()
       return () => {
         isStopped = true
         end(timer)
@@ -345,10 +388,15 @@ export function createDesk({
         forget()
       }
     },
+    take(reading) {
+      if (reading.now <= state.reading.now) return
+      set({ reading, heardAt: now(), readingProblem: null })
+    },
     async send(command) {
       const reply = await api.command(command)
       if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
       const { value } = reply
+      changes += 1
       set({
         reading: value.reading,
         heardAt: now(),
@@ -366,6 +414,7 @@ export function createDesk({
     async ownPrice(price) {
       const reply = await api.ownPrice(price)
       if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
+      changes += 1
       const { history } = state
       if (history) set({ history: { ...history, own: reply.value } })
       return {
@@ -379,35 +428,33 @@ export function createDesk({
     async deleteRun(runId) {
       const reply = await api.deleteRun(runId)
       if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
-      const shown = shownRun()
       // It leaves the list at once, also when the history is being read just now.
+      deleted.add(runId)
+      changes += 1
       const { history } = state
-      if (history?.record?.state === "ready")
-        set({
-          history: {
-            ...history,
-            record: {
-              ...history.record,
-              runs: history.record.runs.filter(({ id }) => id !== runId),
-            },
-          },
-        })
-      await readHistory({
-        check: false,
-        run: shown === runId ? null : shown,
-        before: null,
+      if (history)
+        set({ history: { ...history, record: withoutDeleted(history.record) } })
+      // Not waited for: a check from the first line that is under way can take long.
+      void readHistory(() => {
+        const shown = shownRun()
+        return {
+          check: false,
+          run: shown === runId ? null : shown,
+          before: null,
+        }
       })
       return { ok: true, text: "The run is deleted." }
     },
     async checkLog(from = "checkpoint") {
       if (state.busy.check) return
       const check = from === "start" ? "all" : true
-      await readHistory({ check, run: shownRun(), before: null })
+      busy({ check: true })
+      await readHistory(() => ({ check, run: shownRun(), before: null }))
     },
     async showRun(runId) {
       if (state.busy.run) return
       busy({ run: true })
-      await readHistory({ check: false, run: runId, before: null })
+      await readHistory(() => ({ check: false, run: runId, before: null }))
       busy({ run: false })
     },
     async showOlder() {
@@ -424,7 +471,11 @@ export function createDesk({
       if (reply.ok && current && reply.value.orders.state === "ready") {
         const page = reply.value.orders
         const listed = current.orders
-        if (listed.state === "ready" && listed.runId === page.runId) {
+        // The list may have started again from its newest page in the meantime.
+        const ends =
+          listed.state === "ready" &&
+          listed.orders.at(-1)?.clientId === shown.orders.at(-1)?.clientId
+        if (ends && listed.runId === page.runId) {
           const ids = new Set(listed.orders.map(({ clientId }) => clientId))
           set({
             history: {

@@ -297,14 +297,17 @@ export const sharePercent = (share: number): string => {
  *
  * @param follows Whether the stakes follow the share: the owner's setting, and only for a stake by the edge.
  * @param from The same as `readEdge` took for this reading. Below 1 the sentence says where the stake is and where it began.
+ * @param hasLeast Whether the owner set a smallest trade (`hasSmallestTrade`). A stake of nothing is raised to it.
  */
 export function edgeSentence(
   reading: EdgeReading,
   follows: boolean,
-  from = 1
+  from = 1,
+  hasLeast = false
 ): string {
   const { share, measured, orders } = reading
-  if (follows && from < 1) return grownSentence(share, orders, from)
+  const least = hasLeast ? "your smallest trade" : "a hundredth of a contract"
+  if (follows && from < 1) return grownSentence(share, orders, from, least)
   if (!(orders > 0))
     return follows
       ? "No trade of this strategy has settled yet, so stakes are at 100%."
@@ -318,17 +321,22 @@ export function edgeSentence(
   if (!follows) return `${found}. Stakes do not follow it.`
   if (measured >= 1) return `${found}, so stakes are at 100%.`
   if (share <= 0)
-    return `${found}, so the bot buys a hundredth of a contract on a signal until they do.`
+    return `${found}, so the bot buys ${least} on a signal until they do.`
   return `${found}, so stakes are at ${sharePercent(share)}.`
 }
 
 /** `edgeSentence` for a part that grows, while the stakes follow. */
-function grownSentence(share: number, orders: number, from: number): string {
+function grownSentence(
+  share: number,
+  orders: number,
+  from: number,
+  least: string
+): string {
   const began = sharePercent(from)
   if (!(orders > 0))
     return `No trade of this strategy has settled yet, so stakes are at ${began} of a whole stake.`
   if (share <= 0)
-    return `Its stakes fell to nothing. They began at ${began}. The bot buys a hundredth of a contract on a signal until its trades earn them back.`
+    return `Its stakes fell to nothing. They began at ${began}. The bot buys ${least} on a signal until its trades earn them back.`
   const now =
     share >= 1 ? "a whole stake" : `${sharePercent(share)} of a whole stake`
   return `Its stakes are at ${now}. They began at ${began}.`
