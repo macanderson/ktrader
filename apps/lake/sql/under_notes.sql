@@ -22,7 +22,8 @@ SELECT
     '{}' AS extra,
     multiIf(
         unreadable, 'lake: unreadable',
-        under_key(body, 'type') = 'tape' AND event_name != '', event_name,
+        -- A whole book of the recorder that is here has a shape that no row of under_orders can give back.
+        under_key(body, 'type') = 'tape' AND event_name NOT IN ('', 'book'), event_name,
         startsWith(event_name, 'bts:'), event_name,
         channel IN ('heartbeat', 'status'), channel,
         under_key(body, 'method') IN ('subscribe', 'unsubscribe') AND JSONHas(body, 'success'), under_key(body, 'method'),

@@ -45,9 +45,9 @@ FROM
         CAST(NULL AS Nullable(UInt64)) AS buy_order_id,
         CAST(NULL AS Nullable(UInt64)) AS sell_order_id,
         under_extra(
-            under_left(e, map('symbol', pair != '', 'side', side IS NOT NULL, 'price', price IS NOT NULL, 'qty', qty IS NOT NULL,
+            under_left_exact(e, q, map('symbol', pair != '', 'side', side IS NOT NULL, 'price', price IS NOT NULL, 'qty', qty IS NOT NULL,
                 'ord_type', order_type IS NOT NULL, 'trade_id', trade_id IS NOT NULL, 'timestamp', ts_us != 0)),
-            under_left(body, map('channel', 1, 'type', 1, 'data', 1)), '') AS extra
+            under_left_exact(body, quoted, map('channel', 1, 'type', 1, 'data', 1)), '') AS extra
     FROM under_frames
     ARRAY JOIN JSONExtractArrayRaw(body, 'data') AS e, JSONExtractArrayRaw(quoted, 'data') AS q, arrayEnumerate(JSONExtractArrayRaw(body, 'data')) AS i
     WHERE shape = 'kraken_trades'

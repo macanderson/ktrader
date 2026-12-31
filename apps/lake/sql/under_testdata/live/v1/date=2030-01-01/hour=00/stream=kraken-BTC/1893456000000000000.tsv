@@ -1,0 +1,30 @@
+1893456000000000001	{"event":"connected","type":"tape"}
+
+1893456000000000002	{"channel":"status","type":"update","data":[{"version":"2.0.10","system":"online","api_version":"v2","connection_id":123456789012345678,"upcoming_maintenance":[],"emergency":[]}]}
+
+1893456000000000003	{"method":"subscribe","result":{"channel":"trade","snapshot":true,"symbol":"BTC/USD"},"success":true,"time_in":"2030-01-01T00:00:00.093740Z","time_out":"2030-01-01T00:00:00.093770Z"}
+
+1893456000000000004	{"channel":"trade","type":"snapshot","data":[{"symbol":"BTC/USD","side":"buy","price":50000.1,"qty":0.00019603,"ord_type":"limit","trade_id":7001,"timestamp":"2029-12-31T23:59:58.864985Z"},{"symbol":"BTC/USD","side":"sell","price":50000.0,"qty":0.40814493,"ord_type":"market","trade_id":7002,"timestamp":"2029-12-31T23:59:59.585209Z"}]}
+
+1893456000000000005	{"method":"subscribe","result":{"channel":"book","depth":1000,"snapshot":true,"symbol":"BTC/USD"},"success":true,"time_in":"2030-01-01T00:00:00.094100Z","time_out":"2030-01-01T00:00:00.094200Z"}
+
+1893456000000000006	{"channel":"book","type":"snapshot","data":[{"symbol":"BTC/USD","bids":[{"price":50000.0,"qty":0.43140694},{"price":49999.9,"qty":0.00010000},{"price":49999.0,"qty":12.5}],"asks":[{"price":50000.1,"qty":1.08925980},{"price":50000.2,"qty":0.34379033},{"price":50001.0,"qty":3}],"checksum":2439117997}]}
+
+1893456001000000001	{"channel":"heartbeat"}
+
+1893456001000000002	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","side":"buy","price":50000.1,"qty":0.00031578,"ord_type":"market","trade_id":7003,"timestamp":"2030-01-01T00:00:01.180694Z"}]}
+
+1893456001000000003	{"channel":"book","type":"update","data":[{"symbol":"BTC/USD","bids":[],"asks":[{"price":50000.1,"qty":1.08894402}],"checksum":4017982283,"timestamp":"2030-01-01T00:00:01.180694Z"}]}
+
+1893456002000000001	{"channel":"book","type":"update","data":[{"symbol":"BTC/USD","bids":[{"price":50000.0,"qty":0.00000000},{"price":49998.5,"qty":0.75}],"asks":[],"checksum":77,"timestamp":"2030-01-01T00:00:02.000001Z"}]}
+
+1893456002000000002	{"channel":"book","type":"update","data":[{"symbol":"BTC/USD","bids":[],"asks":[],"checksum":1,"timestamp":"2030-01-01T00:00:02.500000Z"}]}
+
+1893456003000000001	{"method":"unsubscribe","result":{"channel":"book","depth":1000,"symbol":"BTC/USD"},"success":true,"time_in":"2030-01-01T00:00:03.000100Z","time_out":"2030-01-01T00:00:03.000200Z"}
+
+1893456003000000002	{"error":"Currency pair not supported","method":"subscribe","success":false,"symbol":"NOPE/USD","time_in":"2030-01-01T00:00:03.100100Z","time_out":"2030-01-01T00:00:03.100200Z"}
+
+1893456004000000001	{"again_after_ms":1000,"event":"disconnected","type":"tape","why":"made up: the line broke"}
+
+1893456005000000001	{"event":"stopped","type":"tape"}
+

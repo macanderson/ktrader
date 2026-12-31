@@ -1,0 +1,34 @@
+1893456300000000001	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","side":"buy","price":12345678901234567890.123456789012345678,"qty":0.000000000000000001,"ord_type":"limit","trade_id":7100,"timestamp":"2030-01-01T00:05:00.000001Z","new_in_trade":{"a":[1,2]}}],"new_in_frame":"x"}
+
+1893456300000000002	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","side":null,"price":"50000.1","qty":1e-7,"ord_type":7,"trade_id":"7101","timestamp":"2030-01-01T00:05:00Z"},{"symbol":"","side":"sell","price":0.1234567890123456789,"qty":-1,"ord_type":"market","trade_id":-5,"timestamp":"2030-02-30T00:05:00.000000Z"}]}
+
+1893456301000000001	{"channel":"book","type":"update","data":[{"symbol":"BTC/USD","bids":[{"price":49999.5,"qty":1.5,"orders":3},7,{"price":"49999.4","qty":2}],"asks":[{"price":50000.5,"price":50000.6,"qty":1},{"qty":4},{}],"checksum":-1,"timestamp":"2030-01-01T00:05:01.000000Z","depth":10}]}
+
+1893456301000000002	{"channel":"book","type":"snapshot","data":[{"symbol":"BTC/USD","bids":[{"price":49999.5,"qty":1}],"asks":[],"checksum":5},{"symbol":"ETH/USD","bids":[],"asks":[{"price":1600.25,"qty":2}],"checksum":6}]}
+
+1893456302000000001	{"channel":"book","type":"update","data":[{"symbol":"BTC/USD","bids":[],"checksum":9}]}
+
+1893456302000000002	{"channel":"trade","type":"update","data":[]}
+
+1893456302000000003	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","price":1.5,"_frame":1}]}
+
+1893456302000000004	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","price":1.5,"memo":"a,5,b"}]}
+
+1893456302000000005	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","price":1.5},"x"]}
+
+1893456302000000006	{"channel":"ohlc","type":"update","data":[{"symbol":"BTC/USD","open":1.5,"close":1.25}]}
+
+1893456302000000007	{"channel":"trade","type":"correction","data":[{"symbol":"BTC/USD","trade_id":7001}]}
+
+1893456303000000001	{"channel":"heartbeat","channel":"twice"}
+
+1893456303000000002	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","pri
+
+{"channel":"heartbeat"}
+
+no time	{"channel":"heartbeat"}
+
+1893456303000000003	[1,2]
+
+1893456303000000004	
+

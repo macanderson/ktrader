@@ -22,7 +22,8 @@
 -- `extra` is a JSON object: the left-over fields of the object that the row stands for by their names, the fields
 --   around it under `_frame`, and under `_level` what is left of the row's price level. `{}` when there are none, and
 --   that is so for every frame as the docs of the three sources describe it. Anything else is news: somebody looks.
---   A number in `extra` has gone through a float (15 digits are safe). A `body` is the frame's own text.
+--   A number in `extra` has gone through a float (15 digits are safe), except the fields of Kraken's own objects,
+--   which keep the digits that came. A `body` is the frame's own text.
 -- A line that no table can give back goes to `notes` whole: `lake: unreadable` when it is not `<ns>\t<JSON object>`
 --   or has a name twice, `lake: unknown type` when no table knows its kind or its shape.
 -- Sort under_* by (stream, recv_ns, src_line, part, level), poly_* by (asset_id, recv_ns, src_line, part).
@@ -45,8 +46,9 @@ CREATE OR REPLACE FUNCTION under_int AS (o, name) -> if(JSONType(o, name) = 'Int
 CREATE OR REPLACE FUNCTION under_bool AS (o, name) ->
     CAST(if(JSONType(o, name) = 'Bool', JSONExtractBool(o, name), NULL) AS Nullable(Bool));
 
+-- No leading zeros and no `-0`: the column could not say that they were there.
 CREATE OR REPLACE FUNCTION under_decimal AS (digits) ->
-    if(match(digits, '^-?[0-9]{1,20}(\\.[0-9]{1,18})?$'), toDecimal128OrNull(digits, 18), NULL);
+    if(match(digits, '^-?(0|[1-9][0-9]{0,19})(\\.[0-9]{1,18})?$') AND NOT match(digits, '^-0(\\.0+)?$'), toDecimal128OrNull(digits, 18), NULL);
 
 -- A number that the source writes as text: Bitstamp's `price_str`, every price of Polymarket.
 CREATE OR REPLACE FUNCTION under_text_decimal AS (o, name) ->
@@ -83,7 +85,15 @@ CREATE OR REPLACE FUNCTION under_bitstamp_micros AS (o, seconds_name) ->
 CREATE OR REPLACE FUNCTION under_left AS (o, taken) ->
     arrayStringConcat(arrayMap(f -> concat(toJSONString(f.1), ':', f.2), arrayFilter(f -> NOT taken[f.1], JSONExtractKeysAndValuesRaw(o))), ',');
 
--- `own` and `frame` come from under_left. `level` is '' or the JSON that is left of a price level.
+-- The same for an object of Kraken, with the same object out of `quoted` as `q`: a number among its fields is
+-- written with the digits that came. Only a number deeper inside, in a list or an object, goes through a float.
+CREATE OR REPLACE FUNCTION under_left_exact AS (o, q, taken) ->
+    arrayStringConcat(arrayMap(
+        f -> concat(toJSONString(f.1), ':',
+            if(JSONType(o, f.1) IN ('Int64', 'UInt64', 'Double') AND JSONType(q, f.1) = 'String', JSONExtractString(q, f.1), f.2)),
+        arrayFilter(f -> NOT taken[f.1], JSONExtractKeysAndValuesRaw(o))), ',');
+
+-- `own` and `frame` come from under_left or under_left_exact. `level` is '' or the JSON that is left of a price level.
 CREATE OR REPLACE FUNCTION under_extra AS (own, frame, level) ->
     concat('{', arrayStringConcat(arrayFilter(x -> x != '', [
         own, if(frame = '', '', concat('"_frame":{', frame, '}')), if(level = '', '', concat('"_level":', level))]), ','), '}');

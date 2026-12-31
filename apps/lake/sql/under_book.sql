@@ -42,15 +42,15 @@ FROM
         kind,
         under_uint(e, 'checksum') AS checksum,
         under_extra(
-            under_left(e, map('bids', 1, 'asks', 1, 'symbol', pair != '', 'checksum', checksum IS NOT NULL, 'timestamp', ts_us != 0)),
-            under_left(body, map('channel', 1, 'type', 1, 'data', 1)),
+            under_left_exact(e, q, map('bids', 1, 'asks', 1, 'symbol', pair != '', 'checksum', checksum IS NOT NULL, 'timestamp', ts_us != 0)),
+            under_left_exact(body, quoted, map('channel', 1, 'type', 1, 'data', 1)),
             multiIf(level = 0, '', NOT under_plain(l.3), l.3,
                 price IS NOT NULL AND qty IS NOT NULL AND JSONLength(l.3) = 2, '',
-                concat('{', under_left(l.3, map('price', price IS NOT NULL, 'qty', qty IS NOT NULL)), '}'))) AS extra
+                concat('{', under_left_exact(l.3, l.4, map('price', price IS NOT NULL, 'qty', qty IS NOT NULL)), '}'))) AS extra
     FROM
     (
         SELECT
-            recv_ns, node, src_key, src_line, stream, body, e, toUInt32(i) AS part,
+            recv_ns, node, src_key, src_line, stream, body, quoted, e, q, toUInt32(i) AS part,
             under_key(body, 'type') AS kind,
             arrayConcat(
                 arrayMap((x, y, n) -> ('bid', n, x, y), JSONExtractArrayRaw(e, 'bids'), JSONExtractArrayRaw(q, 'bids'), arrayEnumerate(JSONExtractArrayRaw(e, 'bids'))),
