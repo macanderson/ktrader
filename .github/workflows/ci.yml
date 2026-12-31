@@ -347,6 +347,33 @@ jobs:
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
 
+  lake-past:
+    name: The walk through Kalshi's past trades and candles
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # The tests of apps/lake/past/sql run in a real ClickHouse of this version.
+      CLICKHOUSE_VERSION: 26.12.13.5
+      CLICKHOUSE_SHA512: b2667c708fda384fe01ca5def8c2a8f42820dc09a2aa1d57ea968fe5baac2e149597bc03bb8bc6f1ee48a1f1a72b145f01aa15d91b3eafa83daa3b5703dd388b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: ClickHouse, from its official packages
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/clickhouse.tgz" \
+            "https://packages.clickhouse.com/tgz/stable/clickhouse-common-static-$CLICKHOUSE_VERSION-amd64.tgz"
+          echo "$CLICKHOUSE_SHA512  $RUNNER_TEMP/clickhouse.tgz" | sha512sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/clickhouse.tgz" --directory "$RUNNER_TEMP"
+          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$CLICKHOUSE_VERSION/usr/bin/clickhouse" >> "$GITHUB_ENV"
+      # go.mod names the version of Go, and the installed one fetches it.
+      - name: Formatted, vetted, tested
+        working-directory: apps/lake/past
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+          go mod verify
+          go vet ./...
+          go test -race ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/past
+
   bot-image:
     name: The bot's image
     # The server in AWS has the same processor.
@@ -448,6 +475,7 @@ jobs:
       - secrets
       - recorder-image
       - tape
+      - lake-past
       - bot-image
       - engine-image
       - stream-image

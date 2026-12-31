@@ -160,7 +160,7 @@ func TestItNeverSpendsMoreThanItsTokens(t *testing.T) {
 
 func TestARefusalIsWaitedOutAndNothingIsLost(t *testing.T) {
 	s, from, to := twoDays(t)
-	s.refuse = []refusal{{429, "7"}, {429, ""}, {429, ""}, {500, ""}, {502, ""}}
+	s.refuse = []refusal{{status: 429, retryAfter: "7"}, {status: 429}, {status: 429}, {status: 500}, {status: 502}}
 	walk, clock, folder := newWalk(t, s, to.Add(30*day), from, to)
 	if err := walk.Run(context.Background()); err != nil {
 		t.Fatal(err)
@@ -184,9 +184,32 @@ func TestARefusalIsWaitedOutAndNothingIsLost(t *testing.T) {
 	}
 }
 
+// Kalshi says with a refusal when the address has its tokens again: at most three seconds.
+// Other programs on the address spend the same tokens, so a walk that doubled its wait
+// instead stood still for a minute at a time in the trial.
+func TestARefusalThatSaysWhenTheTokensAreBackIsWaitedOutForThatLong(t *testing.T) {
+	s, from, to := twoDays(t)
+	s.refuse = []refusal{{status: 429, reset: "2.945"}, {status: 429, reset: "0.5"}, {status: 429, reset: "2.945"}, {status: 429}}
+	walk, clock, _ := newWalk(t, s, to.Add(30*day), from, to)
+	if err := walk.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var waits []time.Duration
+	for _, d := range clock.slept {
+		if d >= 500*time.Millisecond {
+			waits = append(waits, d)
+		}
+	}
+	// The last refusal names no time: the doubling wait, which the three before did not move.
+	want := []time.Duration{2945 * time.Millisecond, 500 * time.Millisecond, 2945 * time.Millisecond, time.Second}
+	if !slices.Equal(waits[:min(len(waits), 4)], want) {
+		t.Errorf("waited %v, want %v", waits, want)
+	}
+}
+
 func TestAnAnswerThatWaitingCannotMendStopsTheWalkWithoutItsBody(t *testing.T) {
 	s, from, to := twoDays(t)
-	s.refuse = []refusal{{400, ""}}
+	s.refuse = []refusal{{status: 400}}
 	walk, _, folder := newWalk(t, s, to.Add(30*day), from, to)
 	err := walk.Run(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "400") || strings.Contains(err.Error(), "made up") {

@@ -28,6 +28,8 @@ type fakeTrade struct {
 type refusal struct {
 	status     int
 	retryAfter string
+	// Kalshi's `X-RateLimit-Reset`: seconds until the address has all its tokens again.
+	reset string
 }
 
 type standIn struct {
@@ -111,6 +113,9 @@ func (s *standIn) serve(w http.ResponseWriter, r *http.Request) {
 		s.refuse = s.refuse[1:]
 		if answer.retryAfter != "" {
 			w.Header().Set("Retry-After", answer.retryAfter)
+		}
+		if answer.reset != "" {
+			w.Header().Set("X-RateLimit-Reset", answer.reset)
 		}
 		w.WriteHeader(answer.status)
 		fmt.Fprint(w, `{"error":{"code":"made_up","message":"made up"}}`)

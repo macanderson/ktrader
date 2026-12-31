@@ -1,0 +1,156 @@
+# past: every trade and one-minute candle that Kalshi still gives
+
+A Go process that walks through Kalshi's public REST API, oldest first: every trade of every
+market, hour by hour, and behind it the one-minute candles of each market that traded, day by
+day. It stores each object unchanged below `rest/v1/`, and `sql/` turns the lines into rows of
+`trades` and `candles_1m`. It needs no key, places no order and holds no market logic.
+`walk.go` maps the files. A module of its own, so that it builds without the rest of `apps/lake`.
+
+The tape (`apps/tape`) has every trade from 30 December 2026 on. This is what came before.
+Order books of the past are not here: Kalshi does not publish them.
+
+Prove it: `go test ./...` in this folder, with `clickhouse` in PATH or named in `CLICKHOUSE`
+(the version of `apps/lake/sql/clickhouse-version.txt`). Without it the tests of `sql/` are
+skipped, and with `CI` set they fail instead.
+
+## What is asked
+
+| For                 | Request                                                                           | Costs  |
+| ------------------- | --------------------------------------------------------------------------------- | ------ |
+| The first day       | `GET /historical/trades?max_ts=<midnight>&limit=1`, about eleven times, by halves | 10     |
+| Where the archive ends | `GET /historical/cutoff`, again every ten minutes                              | 10     |
+| An hour of trades   | `GET /historical/trades` or `GET /markets/trades` with `min_ts`, `max_ts`, `limit=1000`, page by page | 10 a page |
+| A day of candles, young | `GET /markets/candlesticks`, 6 markets at once                                | 10     |
+| A day of candles, old | `GET /historical/markets/{ticker}/candlesticks`, one market                     | 50     |
+
+- **Trades.** An hour before Kalshi's cutoff is in the archive, one after it on the live
+  endpoint. Within seven days of the cutoff both are asked and a trade counts once, by
+  `trade_id`: Kalshi copies before it deletes and moves the cutoff without notice.
+- **The edges of an hour.** `min_ts` and `max_ts` are whole seconds and both count. Kalshi does
+  not say whether a trade at 12:59:59.7 is "at or before 12:59:59". So an hour is asked up to
+  and with 13:00:00, and what is not in [12:00, 13:00) by `created_time` is left for its own hour.
+- **Candles.** For each UTC day that is at most `PAST_CANDLE_DAYS` old, once its 24 hours of
+  trades are stored: the markets with a trade on that day, read from those files. Nothing in a
+  trade says whether its market is archived. A day up to 40 days old asks the batch first and
+  the archive for what the batch lacked; an older day the other way round. The batch was seen
+  to reach back 45 to 57 days (`research/README.md`). A market without a candle in either is
+  named in the day's note.
+- **The pace.** One request at a time, never more than `PAST_TOKENS` a second, with a bucket
+  of one second. When an answer names its cost in `X-RateLimit-Cost`, that number counts from
+  then on. A refusal (429) is asked again after `Retry-After`, or after the seconds of
+  `X-RateLimit-Reset`, which is when the address has all its tokens again. Without both, and
+  after an error of Kalshi's (5xx) or a broken line, the wait doubles from 1 second to a
+  minute, for as long as it takes. Any other answer stops the walk with its status, and
+  systemd starts it again.
+- Kalshi's allowance belongs to the address, also for requests without a key: 600 tokens and
+  200 more a second, seen in `X-RateLimit-Limit` on 31 December 2026. Everything else on the
+  address spends the same tokens.
+
+## Format
+
+`rest/v1/date=<UTC>/hour=<UTC>/stream=<s>/<start of the hour in ns>.tsv.zst`: one file for
+each hour of `past-trades` and of `past-candles`. Date and hour are those of the trades and
+candles inside, not of the download. One line is `<receive time in ns>\t<JSON>`, as on the
+tape and as `apps/lake/reference` writes below `rest/v1/`.
+
+- A trade is `{"type":"trade","from":<path>,"sent_ms":<ms>,"msg":<object>}`. `msg` is the
+  object as Kalshi sent it, byte for byte, and stands last so that it can be cut out. `from`
+  is the path that gave it, `sent_ms` the `Date` header of the answer.
+- A candle is the same with `"type":"candle"` and `"ticker":<market>` before `msg`: Kalshi
+  names the market beside the list, not in the candle. It stands in the hour in which its
+  minute starts. `end_period_ts` is the end of the minute.
+- The last line of every file is the walk's own: `{"type":"tape","event":"window",...}` with
+  `stream`, `start`, `end`, `rows`. For trades also `pages`, `sources`, `cutoff` and
+  `unreadable` (trades without a `trade_id` or a time, kept as they came). For the first hour
+  of a day of candles also `markets` and `without_candles`.
+- A file is whole or not there: it reaches the store only when its hour is done. An hour
+  without a trade has a file with the note alone. So "the file is there" means "the hour was
+  asked", and the same hour asked again replaces the file.
+- `rest/v1/_state/past-<name>.json` remembers the walk: `trades_next` (the next hour),
+  `candles_next` (the next day), `trades` and `candles` (lines so far), `updated`. It is
+  written after the files of each step. Killed anywhere, a new start asks the last hour or day
+  again and ends with the same files.
+
+## Tables
+
+Run `sql/past_frames.sql` first, over
+`raw_lines (src_key String, src_line UInt32, node String, line String)` as `apps/lake/sql`
+describes it. Then each file is one `SELECT` without `;`, to stand in brackets.
+
+| File                | Gives rows of                                   | From lines                          |
+| ------------------- | ----------------------------------------------- | ----------------------------------- |
+| `past_trades.sql`   | `trades`, columns and types of `apps/lake/sql/trades.sql` | `trade` in `past-trades`  |
+| `past_candles.sql`  | `candles_1m`                                    | `candle` in `past-candles`          |
+| `past_notes.sql`    | `notes`                                         | every other line of the two streams |
+| `have_trades.sql`   | `trades`, from the Parquet files of `research/fetch/kalshi_trades.py` | a view `have` |
+| `check_day.sql`     | one row: a day's trades against Kalshi's volume | the tables `trades` and `candles_1m` |
+
+- Every non-empty line is one row of one table.
+- A column holds a field only when it gives the field back exactly: a price is text with four
+  decimals, a count text with two. Otherwise the column is NULL and the field is whole in
+  `extra`, with every field that has no column. `extra._frame.from` is the path.
+- `created_time` of a trade is always in `extra`: `ts_ms` cuts it to milliseconds.
+- `candles_1m` is not in the fixed contract of the all-data spec yet. Its columns:
+  `ticker, end_ts, bid_open, bid_low, bid_high, bid_close, ask_open, ask_low, ask_high,
+  ask_close, price_open, price_low, price_high, price_close, price_mean, price_previous,
+  volume, open_interest`, beside the common ones. `ts_ms` is the start of the minute.
+- The tape has the same trades from 30 December 2026 on. Join by `trade_id`.
+
+## The check
+
+`past check <UTC day>` reads the 48 files of a day and compares, market by market, the
+contracts in the trades with the volume in Kalshi's candles. The differences are added up,
+whichever way they point, and the day passes when they are at most 0.1% of the volume and
+no hour lacks a file. It ends with 1 otherwise and names the markets. `sql/check_day.sql` says
+the same from the tables, and a test holds the two together.
+
+A day older than `PAST_CANDLE_DAYS` has no candles and cannot be checked this way.
+
+## What was there before
+
+- `data/kalshi/trades` of `macanderson/ktrader-data`: trades of single Bitcoin series as
+  Parquet with floating point. `sql/have_trades.sql` makes exact rows of them (`node = 'data'`)
+  for the time until the walk has reached their days. Copy the files to the lake's bucket
+  first. Where a trade is there from both, take `node = 'rest'`.
+- Everything else under `data/` (quotes, ladders, the index, candles of three series) and the
+  market bucket's Parquet of Kraken's trades have no SQL here. Kraken's history stays where
+  `ktrader-data#230` keeps it: ClickHouse reads Parquet in place.
+
+## Kept shut
+
+The files hold the trades and candles of the Bitcoin markets that are held back for the
+sealed-weeks test, the 15-minute and 5-minute ones from 6 December 2026 among them, and no
+seal stops a reader of the raw files. The loader sends rows of a sealed market to
+`v1-sealed/`: the list of what is sealed is the lake's, not this folder's. `have_trades.sql`
+does not know it either, and files of `KXBTC15M` can hold such days: run it only through the
+loader. This program logs counts and tickers and never a price, and so does the check.
+No study may read those rows before the test has run (due 17 January 2027,
+`notes/specs/SEALED-WEEKS-PLAN.md` in `macanderson/ktrader-data`).
+
+## Settings
+
+| Name                         | Default  | Meaning                                                                       |
+| ---------------------------- | -------- | ----------------------------------------------------------------------------- |
+| `PAST_BUCKET`, `AWS_REGION`  | required | Where files go, below `rest/v1/`. Or `PAST_FOLDER`, a folder for a trial      |
+| `PAST_DIR`                   | required | Folder for files until the store has them                                     |
+| `PAST_NAME`                  | `all`    | Names the walk's document. Two walks with two names can run side by side      |
+| `PAST_FROM`, `PAST_TO`       | none     | UTC days like `2026-11-01`. Without `PAST_FROM`: the oldest day with a trade. Without `PAST_TO`: for ever. They count only for a walk that has no document yet |
+| `PAST_TOKENS`                | 100      | Kalshi's tokens a second, of the 200 that the address has                     |
+| `PAST_CANDLE_DAYS`           | 730      | Candles for days that are at most this old. 0: no candles                     |
+| `KALSHI_API_URL`             | Kalshi's | The host for reads                                                            |
+
+`past run` goes on until it is stopped, or until `PAST_TO`. `past status` prints the walk's
+document. Wrong settings end the process with code 78, and systemd leaves it stopped.
+
+One month for the check, beside the long walk:
+`PAST_NAME=2026-11 PAST_FROM=2026-11-01 PAST_TO=2026-12-01 past run`, then `past check` for each day.
+
+## Limits it lives with
+
+- An hour is taken an hour after it ended, so the walk never asks for the running hour. A
+  trade that Kalshi adds to an older hour later is missed, and the tape has the present anyway.
+- A busy hour of late 2026 has several hundred thousand trades: several hundred pages, one
+  file, and one `trade_id` of each in memory until the hour is done.
+- Candles are asked only for markets with a trade on that day. A market that was quoted all
+  day and never traded has no candle here.
+- Recordings are Kalshi's data. They never go into this repository or to a customer.

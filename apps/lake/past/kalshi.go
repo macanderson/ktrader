@@ -116,6 +116,8 @@ func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, u
 		var status int
 		var sent int64
 		wait := pause
+		// With a refusal Kalshi names the seconds until the address has all its tokens again.
+		var tokensBack time.Duration
 		res, err := k.HTTP.Do(req)
 		if err == nil {
 			body, err = io.ReadAll(res.Body)
@@ -127,6 +129,8 @@ func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, u
 			k.learn(kind, planned, res.Header)
 			if seconds, bad := strconv.ParseFloat(res.Header.Get("Retry-After"), 64); bad == nil && seconds > 0 {
 				wait = max(wait, time.Duration(seconds*float64(time.Second)))
+			} else if seconds, bad := strconv.ParseFloat(res.Header.Get("X-RateLimit-Reset"), 64); bad == nil && seconds > 0 && seconds <= 60 {
+				tokensBack = time.Duration(seconds * float64(time.Second))
 			}
 		}
 		switch {
@@ -142,6 +146,15 @@ func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, u
 			k.mu.Lock()
 			k.Refused++
 			k.mu.Unlock()
+			if tokensBack > 0 {
+				// Other programs on the address spend the same tokens. Doubling the wait would
+				// leave the walk standing for a minute where three seconds are enough.
+				k.Log("%s: too fast for Kalshi, waiting %s for the tokens", path, tokensBack)
+				if !k.Sleep(ctx, tokensBack) {
+					return nil, 0, ctx.Err()
+				}
+				continue
+			}
 			k.Log("%s: too fast for Kalshi, waiting %s", path, wait)
 		case status >= 500:
 			k.Log("%s: Kalshi answered %d, waiting %s", path, status, wait)
