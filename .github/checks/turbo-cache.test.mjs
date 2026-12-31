@@ -92,9 +92,17 @@ function readsOutside(file, code, folder, paths = there) {
 }
 
 /** What turbo would run for the tests, and the files that it counts: for each task, and for all. */
-const { tasks, globalCacheInputs } = JSON.parse(
-  said("pnpm", ["exec", "turbo", "run", "test", "--dry=json"])
-)
+/** A picture of a browser test, as a run of them leaves it. Git ignores it, so turbo may not count it either. */
+const PICTURE = join(ROOT, "apps/web/test-results/turbo-cache-check.png")
+mkdirSync(dirname(PICTURE), { recursive: true })
+writeFileSync(PICTURE, "")
+let plan
+try {
+  plan = said("pnpm", ["exec", "turbo", "run", "test", "--dry=json"])
+} finally {
+  rmSync(PICTURE)
+}
+const { tasks, globalCacheInputs } = JSON.parse(plan)
 const forAll = Object.keys(globalCacheInputs.files)
 
 /**
