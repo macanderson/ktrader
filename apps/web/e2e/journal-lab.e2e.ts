@@ -140,7 +140,9 @@ test.describe("Journal", () => {
     const first = await list.getByRole("row").nth(1).innerText()
     await main.getByRole("link", { name: "Older" }).click()
     await expect(page).toHaveURL(/\/journal\?show=all&before=/)
-    await expect(list.getByRole("row").nth(1)).not.toHaveText(first)
+    await expect(list.getByRole("row").nth(1)).not.toHaveText(first, {
+      useInnerText: true,
+    })
     await main.getByRole("link", { name: "Newest" }).click()
     await expect(page).toHaveURL(/\/journal\?show=all$/)
   })
