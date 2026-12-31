@@ -166,20 +166,20 @@ export const wordsOf = (page: Page): Promise<string> =>
  * another, and in the middle of that the checker would measure a colour that is
  * there for a few frames only. Without the fade it measures the colours that stay.
  *
+ * A dialog fades in with an animation, which that does not stop, so this waits for its
+ * end. An animation that repeats for ever has no end and is not waited for.
+ *
  * After a click on a link, Next sends the title of the new page after its content. The
  * checker would find a page without a title in between, so this waits for one.
  */
 export async function accessibilityProblems(page: Page): Promise<string[]> {
   await expect(page).toHaveTitle(/\S/)
-  const still = await page.evaluateHandle(() => {
+  const still = await page.evaluateHandle(async () => {
     const sheet = new CSSStyleSheet()
     sheet.replaceSync("*, ::before, ::after { transition: none !important }")
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
-    return sheet
-  })
-  // A dialog that fades in is an animation and no transition: half of it on the page has too little contrast.
-  await page.evaluate(() =>
-    Promise.allSettled(
+    // One that is taken away while it runs rejects. Then there is nothing to wait for.
+    await Promise.allSettled(
       document
         .getAnimations()
         .filter(
@@ -189,7 +189,8 @@ export async function accessibilityProblems(page: Page): Promise<string[]> {
         )
         .map(({ finished }) => finished)
     )
-  )
+    return sheet
+  })
   const { violations } = await new AxeBuilder({ page }).analyze()
   await still.evaluate((sheet) => {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
