@@ -15,11 +15,14 @@ export interface Where {
   /** The path of the address, such as "/api/bot". Never what follows the question mark. */
   route: string
   method: string
-  /** Vercel's name for the request. Null outside Vercel. */
+  /** The name that Vercel, or AWS's load balancer, gave the request. Null without either. */
   requestId: string | null
 }
 
-const REQUEST_ID = "x-vercel-id"
+/** Vercel's header, then the load balancer's. A request that Vercel passes on has both. */
+const REQUEST_IDS = ["x-vercel-id", "x-amzn-trace-id"]
+/** A visitor can send either header to a server that nothing stands in front of. */
+const LONGEST_REQUEST_ID = 200
 /** Longer messages are cut. Nobody reads a whole query in a log. */
 const LONGEST_MESSAGE = 1_000
 /** An error can name another as its cause, and that one the next. */
@@ -35,7 +38,9 @@ export const pathOf = (address: string): string =>
   address.split(/[?#]/, 1)[0] ?? ""
 
 export const requestIdOf = (headers: Pick<Headers, "get">): string | null =>
-  headers.get(REQUEST_ID)
+  REQUEST_IDS.map((name) => headers.get(name))
+    .find((id) => id !== null)
+    ?.slice(0, LONGEST_REQUEST_ID) ?? null
 
 export const whereOf = (request: Request): Where => ({
   route: new URL(request.url).pathname,

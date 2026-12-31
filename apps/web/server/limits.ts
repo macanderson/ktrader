@@ -4,10 +4,13 @@
  * only.
  */
 import { createHash } from "node:crypto"
+import { isIP } from "node:net"
 
 import { updateDocument, jsonDocument } from "@ktrader/db/documents"
 import type { DocumentStore } from "@ktrader/db"
 import { isMoment, isText, listOf, shape } from "@ktrader/db/check"
+
+import { forwardedAddress } from "./forwarded"
 
 export type Taken =
   | { ok: true }
@@ -171,17 +174,38 @@ function blockOf(address: string): string {
     .join(":")
 }
 
+/** One entry of `x-forwarded-for`. A load balancer can be set to add the port. */
+function addressIn(entry: string): string | null {
+  const text = entry.trim()
+  if (isIP(text) !== 0) return text
+  const [, v6, v4] = /^(?:\[(.+)\]|([\d.]+)):\d+$/.exec(text) ?? []
+  const address = v6 ?? v4 ?? ""
+  return isIP(address) === 0 ? null : address
+}
+
 /**
- * The network address a request comes from. Only Vercel's own word counts: it
- * overwrites what a visitor sends in these headers. Anywhere else a visitor
- * could write anything there, so all requests count as one address.
+ * The network address a request comes from, from the one who cannot be fooled:
+ *
+ * - On Vercel, Vercel: it overwrites what a visitor sends in these headers.
+ * - On our server, Vercel again when it passes a request on and proves it: `forwarded.ts`.
+ * - Otherwise AWS's load balancer, once `KTRADER_BALANCER` is `on`: it adds the address
+ *   that it saw at the end of `x-forwarded-for`. What stands before that, a visitor can
+ *   have written. Set it only where every request comes through the balancer.
+ * - Anywhere else a visitor could write anything there, so all requests count as one.
  */
 export function networkAddressOf(
   headers: Headers,
-  onVercel = Boolean(process.env.VERCEL)
+  onVercel = Boolean(process.env.VERCEL),
+  env: Readonly<Record<string, string | undefined>> = process.env
 ): string {
-  if (!onVercel) return "here"
-  const said =
-    headers.get("x-real-ip") ?? headers.get("x-forwarded-for")?.split(",")[0]
-  return blockOf(said?.trim() || "unknown")
+  if (onVercel) {
+    const said =
+      headers.get("x-real-ip") ?? headers.get("x-forwarded-for")?.split(",")[0]
+    return blockOf(said?.trim() || "unknown")
+  }
+  const passedOn = forwardedAddress(headers, env)
+  if (passedOn !== null) return blockOf(passedOn)
+  if (env.KTRADER_BALANCER !== "on") return "here"
+  const last = headers.get("x-forwarded-for")?.split(",").at(-1) ?? ""
+  return blockOf(addressIn(last) ?? "unknown")
 }

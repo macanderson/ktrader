@@ -7,10 +7,11 @@
 /**
  * Settings whose values nobody may see. A key, a token, a secret and a password are known
  * by the end of the name, so a new one is hidden although nobody adds it here. By the
- * start: addresses that are secret or hold a password, and all that a service brings along.
+ * start: addresses that are secret or hold a password, the bucket, whose name holds the number of
+ * the AWS account, and all that a service brings along.
  */
 const SECRET_NAMES =
-  /_(KEY|TOKEN|SECRET|PASSWORD)$|^(DATABASE_URL|DATABASE_OWNER_URL$|POSTGRES_|PG|BLOB_|KALSHI_|RECORDER_NOTIFY_URL$|STRIPE_|VAULT_|VALKEY_|AWS_SE(CRET|SSION)|((BETTER_)?AUTH|STREAM)_(?!URL$))/
+  /_(KEY|TOKEN|SECRET|PASSWORD)$|^(DATABASE_URL|DATABASE_OWNER_URL$|DOCUMENTS_BUCKET$|POSTGRES_|PG|BLOB_|KALSHI_|RECORDER_NOTIFY_URL$|STRIPE_|VAULT_|VALKEY_|AWS_SE(CRET|SSION)|((BETTER_)?AUTH|STREAM)_(?!URL$))/
 /** Shorter values are not secrets, and would be found in ordinary words. */
 const SHORTEST_SECRET = 8
 

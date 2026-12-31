@@ -35,7 +35,11 @@ const SETTINGS: Setting[] = [
     "storage",
     "File storage",
     "Remembers what ktrader has learned, holds the data for backtests and passes your commands to the bot.",
-    [["BLOB_STORE_ID"], ["BLOB_READ_WRITE_TOKEN"]]
+    [
+      ["BLOB_STORE_ID"],
+      ["BLOB_READ_WRITE_TOKEN"],
+      ["DOCUMENTS_BUCKET", "AWS_REGION"],
+    ]
   ),
   setting(
     "jobs",

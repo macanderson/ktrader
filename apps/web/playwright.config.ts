@@ -2,13 +2,19 @@ import { defineConfig, devices } from "@playwright/test"
 
 import {
   addressOf,
+  ALONE_PORT,
   BARE_PORT,
+  FRONTEND_DIR,
+  FRONTEND_PORT,
   LOCKED_PORT,
   MADE_UP_KEY,
+  MADE_UP_TOKEN,
   NO_KEY_PORT,
   NO_LOCK,
+  NOBODY,
   NOT_ON_VERCEL,
   PORT,
+  withoutTheShell,
 } from "./e2e/servers"
 
 /**
@@ -20,18 +26,24 @@ import {
  *
  * The tests always build and start their own servers, so they never run
  * against another build. If the port is taken, set E2E_PORT to a free one. The
- * three servers for the owner lock take the next three ports, or
- * E2E_LOCKED_PORT, E2E_NO_KEY_PORT and E2E_BARE_PORT.
+ * other five take the next five ports, or the ones that `e2e/servers.ts` names.
  */
 const next = "node_modules/.bin/next"
 
-/** What all four servers have in common. They start one after the other. */
+/** What all servers have in common. They start one after the other. */
 const server = (port: number, env: Record<string, string>) => ({
   url: addressOf(port),
   timeout: 240_000,
   reuseExistingServer: false,
-  env,
+  env: { ...withoutTheShell(process.env), ...env },
 })
+
+/** All that a frontend has: the key, and no place to keep or read anything. */
+const FRONTEND = {
+  E2E_FRONTEND_DIR: FRONTEND_DIR,
+  OWNER_ACCESS_KEY: MADE_UP_KEY,
+  ...NOT_ON_VERCEL,
+}
 
 export default defineConfig({
   testDir: "./e2e",
@@ -77,9 +89,11 @@ export default defineConfig({
       ...server(LOCKED_PORT, {
         KTRADER_SAMPLE_RECORDS: "1",
         OWNER_ACCESS_KEY: MADE_UP_KEY,
+        AGENT_ACCESS_TOKEN: MADE_UP_TOKEN,
         VERCEL: "",
       }),
-      command: `${next} start -p ${LOCKED_PORT}`,
+      // Longer than the frontend holds its connections. Otherwise one ends while a request is on its way.
+      command: `${next} start -p ${LOCKED_PORT} --keepAliveTimeout 75000`,
     },
     {
       // As on Vercel when the key was forgotten: locked for everybody.
@@ -94,6 +108,18 @@ export default defineConfig({
         ...NOT_ON_VERCEL,
       }),
       command: `${next} start -p ${BARE_PORT}`,
+    },
+    {
+      // A frontend in front of the locked server: see `e2e/frontend.e2e.ts`.
+      ...server(FRONTEND_PORT, {
+        ...FRONTEND,
+        BACKEND_URL: addressOf(LOCKED_PORT),
+      }),
+      command: `${next} build && ${next} start -p ${FRONTEND_PORT}`,
+    },
+    {
+      ...server(ALONE_PORT, { ...FRONTEND, BACKEND_URL: NOBODY }),
+      command: `${next} start -p ${ALONE_PORT}`,
     },
   ],
 })

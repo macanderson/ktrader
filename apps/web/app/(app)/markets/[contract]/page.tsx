@@ -1,11 +1,9 @@
-import { can } from "@ktrader/db"
 import { SERIES_FACTS, type SeriesFacts } from "@ktrader/kalshi/contract-kinds"
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { botTools } from "@/app/api/bot/tools"
 import { SampleNote } from "@/app/journal/sample-note"
 import {
   contractId,
@@ -13,11 +11,12 @@ import {
   contractWith,
   hasLiveOdds,
 } from "@/app/trading/contracts"
-import { readContract } from "@/app/trading/load"
 import { ContractLive } from "@/components/contract/live"
 import { ContractSwitch } from "@/components/contract/switch"
+import { NoAnswer } from "@/components/no-answer"
 import { Setup } from "@/components/setup"
 import { ContractSkeleton, ContractView } from "@/components/views/contract"
+import { pageReading } from "@/server/pages/ask"
 
 type Props = PageProps<"/markets/[contract]">
 
@@ -77,15 +76,23 @@ async function WithBots({
   live: React.ReactNode
 }) {
   await connection()
-  const [paper, real] = [await botTools("paper"), await botTools("real")]
-  if (!can(paper.viewer, "practice_bot")) return live
-  const first = await readContract({ paper, real }, facts)
+  const read = await pageReading("contract", contractId(facts))
+  // The prices come from somewhere else, so they stay.
+  if (!read.ok)
+    return (
+      <>
+        {live}
+        <NoAnswer />
+      </>
+    )
+  if (!read.value) return live
+  const { sample, found } = read.value
   // Nobody has a contract type that is in no list and that no bot traded.
-  if (!first) notFound()
+  if (!found) notFound()
   return (
     <>
-      <SampleNote sample={paper.sample} />
-      <ContractView facts={facts} live={live} first={first} />
+      <SampleNote sample={sample} />
+      <ContractView facts={facts} live={live} first={found} />
     </>
   )
 }

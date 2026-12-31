@@ -50,6 +50,18 @@ run "the_jobs_never_run_on_two_machines" {
   }
 }
 
+run "a_job_started_by_hand_reaches_the_machine_of_the_jobs" {
+  command = plan
+  assert {
+    condition = (
+      strcontains(aws_instance.backend["b"].user_data, "KTRADER_ADDRESS=http://jobs.ktrader.internal:3000\n") &&
+      !strcontains(aws_instance.backend["a"].user_data, "KTRADER_ADDRESS") &&
+      aws_vpc_security_group_ingress_rule.each_other.cidr_ipv4 == null
+    )
+    error_message = "The machine without jobs has to ask the one with them, and only the two may ask each other."
+  }
+}
+
 run "a_machine_reads_no_key_but_its_own_and_destroys_no_document" {
   command = plan
   assert {

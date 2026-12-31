@@ -50,6 +50,9 @@ beforeEach(() => {
   vi.stubEnv("OWNER_LOCK", "")
   vi.stubEnv("NODE_ENV", "test")
   vi.stubEnv("OWNER_ACCESS_KEY", MADE_UP_KEY)
+  // Wrong keys are counted in the store. A shell can name the live one, and no test may reach it.
+  vi.stubEnv("BLOB_STORE_ID", undefined)
+  vi.stubEnv("BLOB_READ_WRITE_TOKEN", undefined)
   cookies.mockReset()
   carry(null)
 })
