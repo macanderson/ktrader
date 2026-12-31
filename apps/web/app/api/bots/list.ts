@@ -1,7 +1,11 @@
 /** The list of the owner's bots: how each one is, and what its newest run made. Only reads. */
-import { knowsList } from "@ktrader/core"
+import { knowsList, type Micros } from "@ktrader/core"
 import { isOldBot, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
 import { accountValue } from "@ktrader/core/money"
+import {
+  predictionsBalance,
+  sharedCapital,
+} from "@ktrader/core/predictions-balance"
 import {
   can,
   listNewestRuns,
@@ -17,7 +21,7 @@ import { readingOf } from "../../bot/reading"
 import { OLD_FOR_LIST, strategyNow } from "../../bot/words"
 import type { BotLine, BotsView, RunLine } from "../../bots/api"
 import { botWord } from "../../bots/words"
-import type { Answer, BotTools } from "../bot/service"
+import { type Answer, type BotTools, seriesHeld } from "../bot/service"
 import { DATABASE_DOWN, NO_DATABASE, NOT_ALLOWED, runLines } from "./runs"
 
 const LIST_DOWN =
@@ -84,9 +88,38 @@ function lineOf(
     account:
       status === null
         ? null
-        : (status.worth ?? accountValue(status.cash, status.positions)),
+        : reading.side === "paper" || sharedCapital(status)
+          ? (status.worth ?? accountValue(status.cash, status.positions))
+          : predictionsBalance(status),
     run,
   }
+}
+
+/**
+ * The predictions balance of every account that the bots trade in, added up. The bots in one account
+ * all report the same capital, so of each account the newest report counts alone. A bot
+ * that names no account comes from before they could be picked: they were all in one.
+ * Null when one of them is not known: a sum without it would be too small.
+ */
+function capitalOf(statuses: readonly BotReading["status"][]): Micros | null {
+  const newest = new Map<number, { ts: number; all: Micros | null }>()
+  for (const status of statuses) {
+    if (!status?.capital) continue
+    const account = status.accounts?.used ?? 0
+    const { heartbeatTs: ts, capital, cashElsewhere = 0 } = status
+    const isKnown = predictionsBalance(status) !== null
+    if (ts > (newest.get(account)?.ts ?? -Infinity))
+      newest.set(account, {
+        ts,
+        all: isKnown ? capital.all + cashElsewhere : null,
+      })
+  }
+  return newest.size === 0
+    ? null
+    : [...newest.values()].reduce<Micros | null>(
+        (sum, { all }) => (sum === null || all === null ? null : sum + all),
+        0
+      )
 }
 
 /** `tools` may be those of any bot: this is about all of them. */
@@ -107,10 +140,6 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
       .map(async (bot) => ({ bot, reading: await readOne(tools, bot) }))
   )
   const old = bots.find(({ bot }) => bot.id === "paper")?.reading.status ?? null
-  const sharing = bots.flatMap(({ reading: { status } }) =>
-    status?.capital ? [status] : []
-  )
-  const newest = sharing.sort((a, b) => b.heartbeatTs - a.heartbeatTs)[0]
   const line = ({ bot, reading }: (typeof bots)[number]) =>
     lineOf(bot, reading, runs.get(bot.id) ?? null)
   return {
@@ -124,7 +153,14 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
       away: all
         .filter(({ archivedTs }) => archivedTs !== null)
         .map((bot) => ({ bot, run: runs.get(bot.id) ?? null })),
-      capital: newest?.capital?.all ?? null,
+      capital: capitalOf(bots.map(({ reading }) => reading.status)),
+      taken: bots.flatMap(({ bot, reading: { control, status } }) =>
+        bot.side === "paper"
+          ? []
+          : bot.series === null
+            ? seriesHeld(control, status)
+            : [bot.series]
+      ),
       noNewBot:
         list === null ? LIST_DOWN : knowsList(old) ? null : OLD_FOR_LIST,
       problem,

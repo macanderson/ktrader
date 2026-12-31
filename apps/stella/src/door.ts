@@ -93,6 +93,7 @@ async function answer(
     return
   }
   if (token) admit(token(), request)
+  else keepPagesOut(request)
   if (engine && url.pathname.startsWith("/v1/")) {
     pass(engine, request, response, tools.silenceMs ?? SILENCE_MS)
     return
@@ -157,6 +158,18 @@ function admit(token: string | null, request: IncomingMessage): void {
   const given = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1]
   if (!given || !timingSafeEqual(hashOf(given), hashOf(token)))
     throw new Refusal(401, "The token is missing or wrong.")
+}
+
+/**
+ * The door without a token is for programs of this machine. A page in a session's browser could
+ * reach it too: with a request to another site, or with a name of its own for 127.0.0.1.
+ */
+function keepPagesOut({ headers }: IncomingMessage): void {
+  if (
+    headers.origin !== undefined ||
+    !/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(headers.host ?? "")
+  )
+    throw new Refusal(403, "This door is not for web pages.")
 }
 
 async function bodyOf(request: IncomingMessage): Promise<unknown> {

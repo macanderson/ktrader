@@ -11,6 +11,7 @@ import {
 import { BEST_SETUPS } from "@ktrader/core/strategy/catalog"
 import {
   changeBotControl,
+  changeBotRelease,
   readBotControl,
   startPaperRun,
   stopBot,
@@ -45,8 +46,6 @@ const NEWEST = {
   sets: true,
   grows: true,
 }
-/** What such a bot is offered. The one for old bots is left out. */
-const OFFERED = BEST_SETUPS.filter(({ forOldBots }) => !forOldBots)
 const STRATEGY = "version:learned-odds@5"
 const SET = [
   { strategy: STRATEGY, markets: [{ series: "KXBTC15M" }] },
@@ -225,9 +224,9 @@ describe("several strategies", () => {
       }
     }
     expect(bestSetups.setups.map(({ name }) => name)).toEqual(
-      OFFERED.map(({ name }) => name)
+      BEST_SETUPS.map(({ name }) => name)
     )
-    for (const [index, setup] of OFFERED.entries()) {
+    for (const [index, setup] of BEST_SETUPS.entries()) {
       const { said, stored } = await card(
         "bot_start_over",
         bestSetups.setups[index]?.inputOfBotStartOver ?? {}
@@ -264,9 +263,9 @@ describe("several strategies", () => {
       }
     }
     expect(bestSetups.setups).toMatchObject(
-      OFFERED.map(({ name }) => ({ name, botHasIt: null }))
+      BEST_SETUPS.map(({ name }) => ({ name, botHasIt: null }))
     )
-    for (const [index, setup] of OFFERED.entries()) {
+    for (const [index, setup] of BEST_SETUPS.entries()) {
       const {
         inputOfBotAssignStrategy: one,
         inputOfBotAssignStrategies: several,
@@ -322,10 +321,10 @@ describe("several strategies", () => {
       }
       return bestSetups.setups.map(({ name, kScores }) => ({ name, kScores }))
     }
-    const [seven, five, both] = OFFERED.map(({ name }) => name)
+    const [seven, five, both, alone] = BEST_SETUPS.map(({ name }) => name)
     const none = { none: "K scores: not tested yet." }
     expect(await scoresOf()).toEqual(
-      [seven, five, both].map((name) => ({ name, kScores: none }))
+      [seven, five, both, alone].map((name) => ({ name, kScores: none }))
     )
     await writeSetupTests(tools.store, OWNER)
     const testedOn =
@@ -338,6 +337,7 @@ describe("several strategies", () => {
       { name: five, kScores: { ...scored(40, 60), testedOn: later } },
       { name: seven, kScores: { ...scored(35, 55), testedOn: later } },
       { name: both, kScores: { ...scored(30, 70), testedOn } },
+      { name: alone, kScores: { ...scored(20, 80), testedOn } },
     ])
   })
 
@@ -431,11 +431,6 @@ it("starts over with a new account, until the owner stops it", async () => {
 describe("the bot with real money", () => {
   const BEST = "version:learned-odds@12"
   const OTHER = "version:learned-odds@1"
-  const REFUSED = {
-    ok: false,
-    status: 403,
-    refusal: { reason: "not_our_best" },
-  }
   const on = (strategy: string, series = "KXBTC15M") => ({
     strategy,
     markets: [{ series }],
@@ -446,45 +441,56 @@ describe("the bot with real money", () => {
     writeBotStatus(tools.store, REAL, { ...botStatus("live"), ...NEWEST })
   )
 
-  it("takes from an agent only our best strategies, by every way in", async () => {
-    const before = await control(REAL)
+  it("takes any strategy from an agent, by every way in", async () => {
     const one = { bot: "real", strategy: OTHER }
-    expect(await invoke("bot_assign_strategy", one, asker)).toMatchObject(
-      REFUSED
-    )
-    expect(await assign("real", on(BEST), on(OTHER))).toMatchObject(REFUSED)
-    for (const real of ["learned-odds@1", "nothing@1"])
-      expect(
-        await invoke("bot_move", { commit: "b".repeat(40), real }, asker)
-      ).toMatchObject(REFUSED)
-    expect(await control(REAL)).toEqual(before)
-
-    expect((await assign("real", on(BEST))).ok).toBe(true)
+    expect((await invoke("bot_assign_strategy", one, asker)).ok).toBe(true)
+    expect((await assign("real", on(BEST), on(OTHER))).ok).toBe(true)
+    expect((await assign("real", on(OTHER, "KXETH15M"))).ok).toBe(true)
+    const { plan } = await control(REAL)
+    expect(plan).toMatchObject({
+      kind: "set",
+      legs: [{ markets: [{ series: "KXETH15M" }] }],
+    })
   })
 
-  it("takes a good rule only on the contracts where it is one of the best", async () => {
-    // The rule for smaller edges was tested with Bitcoin alone.
-    const smaller = "version:learned-odds@13"
-    expect((await assign("real", on(smaller))).ok).toBe(true)
-    expect(await assign("real", on(smaller, "KXETH15M"))).toMatchObject(REFUSED)
+  it("goes back with the other bot only to a version that reads its settings", async () => {
+    const [BEFORE, CURRENT] = ["a".repeat(40), "b".repeat(40)]
+    const release = {
+      checkedTs: NOW,
+      current: { commit: CURRENT, ts: NOW - 1_000 },
+      ready: null,
+      previous: { commit: BEFORE, ts: NOW - 2_000 },
+      strategies: {},
+      settings: { [CURRENT]: ["moveCash"] },
+      move: null,
+      problem: null,
+    }
+    await changeBotRelease(tools.store, OWNER, () => release)
+    const money = (moveCash?: false) =>
+      changeBotControl(tools.store, REAL, NOW - 500, () => ({
+        money: { ...REAL_MONEY, ...(moveCash === false && { moveCash }) },
+      }))
+    await money(false)
+    const documents = async () => (await tools.store.list("", null)).documents
+    const before = await documents()
+    const answer = await invoke("bot_move", { commit: BEFORE }, asker)
+    expect(answer).toMatchObject({ ok: false, status: 409 })
+    expect(!answer.ok && answer.refusal.error).toContain("would not trade")
+    // It is refused before anything is asked of the server or written down.
+    expect(await documents()).toEqual(before)
+    await money()
+    expect((await invoke("bot_move", { commit: BEFORE }, asker)).ok).toBe(true)
+    // Settings that nobody can read hold up no move: the way back may be what helps.
+    await changeBotRelease(tools.store, OWNER, () => release)
+    await tools.store.write("bot/owner/real/control.json", "{")
+    expect((await readBotControl(tools.store, REAL)).problem).toBe("damaged")
+    expect((await invoke("bot_move", { commit: BEFORE }, asker)).ok).toBe(true)
   })
 
-  it("does not start with the strategy it falls back on when a better one is there", async () => {
+  it("starts with the strategy it falls back on", async () => {
     const start = { bot: "real", minutes: null }
-    expect(await invoke("bot_start", start, asker)).toMatchObject(REFUSED)
-    expect((await assign("real", on(BEST))).ok).toBe(true)
     expect((await invoke("bot_start", start, asker)).ok).toBe(true)
-  })
-
-  it("keeps and starts what the owner chose, whatever it is", async () => {
-    // As the Strategies page stores it.
-    expect((await assign("paper", on(OTHER))).ok).toBe(true)
-    const { plan } = await control(PAPER)
-    await changeBotControl(tools.store, REAL, NOW - 500, () => ({ plan }))
-
-    expect((await invoke("bot_start", { bot: "real" }, asker)).ok).toBe(true)
-    expect((await assign("real", on(OTHER), on(BEST))).ok).toBe(true)
-    expect(await assign("real", on(OTHER, "KXETH15M"))).toMatchObject(REFUSED)
+    expect(await control(REAL)).toMatchObject({ enabled: true })
   })
 })
 

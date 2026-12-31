@@ -12,7 +12,7 @@
 import type { Rule } from "@ktrader/core"
 import { legsOf } from "@ktrader/core/plan-legs"
 import { parseRule } from "@ktrader/core/rules/schema"
-import { bodyHash, findVersion } from "@ktrader/core/strategy/catalog"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import { runAndLeg } from "@ktrader/core/strategy/run-legs"
 import type { Db, Viewer } from "@ktrader/db"
 import { getRun, listRules, listTrials } from "@ktrader/db"
@@ -64,13 +64,4 @@ async function findRule(
   // The name of a run alone is its first strategy.
   const legs = legsOf(run.plan, {})
   return legs.find((one) => leg === null || one.id === leg)?.rule ?? null
-}
-
-/** Null for a rule from long ago that this version cannot read. */
-export function hashOf(rule: Rule): string | null {
-  try {
-    return bodyHash(rule)
-  } catch {
-    return null
-  }
 }

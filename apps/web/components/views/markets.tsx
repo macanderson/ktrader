@@ -48,7 +48,7 @@ export function MarketsView({ first }: { first: Trading }) {
 export function MarketList({
   contracts,
 }: {
-  contracts: readonly Pick<ContractTrading, "facts" | "sides" | "proven">[]
+  contracts: readonly Pick<ContractTrading, "facts" | "sides" | "strategies">[]
 }) {
   const [picked, setPicked] = React.useState<string>(ALL)
   const classes = byClass(contracts, ({ facts }) => facts).filter(
@@ -96,7 +96,7 @@ export function MarketList({
   )
 }
 
-type Listed = Pick<ContractTrading, "facts" | "sides" | "proven">
+type Listed = Pick<ContractTrading, "facts" | "sides" | "strategies">
 
 function byAsset(
   members: readonly Listed[]
@@ -114,13 +114,17 @@ function byAsset(
   return [...assets.values()]
 }
 
-const provenWords = (count: number): string =>
+const testedWords = (count: number): string =>
   count === 0
-    ? "No proven strategy yet"
-    : `${count} proven ${count === 1 ? "strategy" : "strategies"}`
+    ? "No strategy tested yet"
+    : `${count} ${count === 1 ? "strategy" : "strategies"} tested`
 
 /** One contract type of an asset: what it asks, who trades it, and whether anything is worth buying this second. */
-function Kind({ contract: { facts, sides, proven } }: { contract: Listed }) {
+function Kind({
+  contract: { facts, sides, strategies },
+}: {
+  contract: Listed
+}) {
   const trading = SIDES.filter(({ value }) => sides[value].duty === "running")
   return (
     <li className="relative flex min-h-13 items-center gap-3 px-4 py-2 hover:bg-muted/50">
@@ -141,7 +145,7 @@ function Kind({ contract: { facts, sides, proven } }: { contract: Listed }) {
               <span className="sr-only"> trades it now</span>
             </span>
           ))}
-          <span>{provenWords(proven.length)}</span>
+          <span>{testedWords(strategies)}</span>
         </p>
       </div>
       <Buys series={facts.series} />

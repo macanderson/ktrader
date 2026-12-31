@@ -132,6 +132,8 @@ export interface BacktestSetup {
   problems: string[]
   datasets: DatasetView[]
   rules: SavedRuleView[]
+  /** The strategies that the owner deleted, by `bodyHash`. The form offers none of them. */
+  gone: string[]
 }
 
 export type StartRequest =

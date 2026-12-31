@@ -13,6 +13,8 @@ export interface Poll<T> {
   subscribe(listener: () => void): () => void
   /** Begins to ask. Returns what ends it. */
   start(): () => void
+  /** Asks now, for whoever knows that the answer is another one. */
+  again(): void
 }
 
 export function createPoll<T>({
@@ -35,6 +37,8 @@ export function createPoll<T>({
   let state: PollState<T> = { value: first, problem: null }
   let isFirst = first !== null
   let isAsking = false
+  /** An answer that is on its way can be from before the change. */
+  let isDue = false
   let isStopped = true
   const listeners = new Set<() => void>()
 
@@ -45,6 +49,10 @@ export function createPoll<T>({
     isAsking = false
     // It may have been stopped while the answer was on its way.
     if (listeners.size === 0) return
+    if (isDue) {
+      isDue = false
+      return read()
+    }
     state = reply.ok
       ? { value: reply.value, problem: null }
       : {
@@ -65,13 +73,17 @@ export function createPoll<T>({
         listeners.delete(listener)
       }
     },
+    again() {
+      if (isAsking) isDue = true
+      else void read()
+    },
     start() {
       isStopped = false
-      const again = (): void => void read()
-      if (!isFirst) again()
+      const ask = (): void => void read()
+      if (!isFirst) ask()
       isFirst = false
-      const timer = setInterval(again, everyMs)
-      const forget = onSeen(again)
+      const timer = setInterval(ask, everyMs)
+      const forget = onSeen(ask)
       return () => {
         isStopped = true
         clearInterval(timer)

@@ -1,5 +1,6 @@
 /** All bots of the owner: the list, making and putting away, the shares of the capital, and what their runs made. */
 import type { InputOf } from "@ktrader/capabilities/registry"
+import { accountName } from "@ktrader/core"
 import {
   inUse,
   isOldBot,
@@ -31,12 +32,13 @@ import {
   type Readers,
   yes,
 } from "./handler"
-import { notOurBest } from "./our-best"
 import { at, inDollars } from "./plain"
-import { plainBot, plainLedger, plainLine } from "./plain-runs"
+import { plainBot, plainLedger, plainLine, plainNewest } from "./plain-runs"
 
 /** Enough to see who made a bot, put one away or set the shares last. */
 const NEWEST_CHANGES = 5
+/** Bots that were put away pile up for ever, so `bots_list` tells the newest of them. */
+const NEWEST_AWAY = 10
 
 export const botListReaders: Pick<
   Readers,
@@ -57,12 +59,16 @@ export const botListReaders: Pick<
       problem,
       newestChanges: plainListChanges(listChanges),
       bots: bots.map(plainBot),
-      putAway: away.map(({ bot, run }) => ({
-        bot: bot.id,
-        name: bot.name,
-        money: bot.side,
-        newestRun: run && plainLine(run),
-      })),
+      putAway: away
+        .toSorted((a, b) => (b.bot.archivedTs ?? 0) - (a.bot.archivedTs ?? 0))
+        .slice(0, NEWEST_AWAY)
+        .map(({ bot, run }) => ({
+          bot: bot.id,
+          name: bot.name,
+          money: bot.side,
+          newestRun: run && plainNewest(run),
+        })),
+      putAwayLeftOut: Math.max(0, away.length - NEWEST_AWAY),
     })
   },
 
@@ -93,22 +99,22 @@ const share = (percent: number): number => Math.round(percent * 100)
 
 type Create = Extract<BotListChange, { kind: "create" }>
 
-/** The change that the page would send for the same bot, once an agent may make it. */
+/** The change that the page would send for the same bot. */
 async function creationOf(
   input: InputOf<"bot_create">,
   tools: BotTools
 ): Promise<Answer<Create>> {
   const { name, money: side, series, sharePercent, strategies, starts } = input
+  const { subaccount } = input
   const old = ownerOfBot(tools.viewer, { id: side, side })
   const status = await readBotStatus(tools.store, old)
   const wanted = await planOfWanted(strategies, null, status, tools)
   if (!wanted.ok) return wanted
-  const { legs, plan: trades } = wanted.value
-  const refused = side === "real" ? notOurBest(trades, null, status) : null
-  if (refused) return refused
+  const { legs } = wanted.value
   return yes({
     ...{ kind: "create", name: name.trim(), side, series, legs, starts },
     share: sharePercent === null ? null : share(sharePercent),
+    ...(subaccount !== null && { subaccount }),
   })
 }
 
@@ -149,7 +155,7 @@ export const botListChanges: Pick<
       if (!creation.ok) return creation
       const { name, side, series, share: part, starts } = creation.value
       try {
-        const trades = await planOfNewBot(tools, creation.value)
+        const { trades, account } = await planOfNewBot(tools, creation.value)
         return plan(
           `Make the bot "${name}"${starts ? " and start it. It then buys and sells by itself" : ""}.`,
           money(side),
@@ -159,6 +165,9 @@ export const botListChanges: Pick<
                 detail("Contract type", marketName(series)),
                 detail("Share of the capital", shareWords(part)),
               ]),
+          ...(account === null
+            ? []
+            : [detail("Account at Kalshi", accountName(account))]),
           ...planDetails(trades)
         )
       } catch (error) {

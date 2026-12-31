@@ -3,15 +3,30 @@
  * was asked. Nothing here reads or writes.
  */
 import type { RiskLimits } from "@ktrader/core"
-import { knowsMoney, knowsShares, usesMoney } from "@ktrader/core"
+import {
+  knowsMoney,
+  knowsMoveCash,
+  knowsShares,
+  usesMoney,
+} from "@ktrader/core"
 import type { EdgeFollowing } from "@ktrader/core/edge-track"
 import type { MoneyShares } from "@ktrader/core/money"
 import { edgeFollowing } from "@ktrader/core/money"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotCommand, BotReading } from "../../app/bot/api"
 import { isLossShare, LIMIT_FIELDS, limitProblem } from "../../app/bot/limits"
-import { moneyProblem, needsShares, settingsNow } from "../../app/bot/money"
-import { OLD_FOR_SHARES } from "../../app/bot/words"
+import {
+  hasMoveCash,
+  moneyProblem,
+  needsMoveCash,
+  needsShares,
+  settingsNow,
+} from "../../app/bot/money"
+import {
+  NO_MOVES_THERE,
+  OLD_FOR_MOVE_CASH,
+  OLD_FOR_SHARES,
+} from "../../app/bot/words"
 import type { Answer } from "../http"
 import { sizingOf } from "./backtests"
 import { type Changes, no, yes } from "./handler"
@@ -146,6 +161,9 @@ export function nextMoney(
   const edge = followsEdge
     ? { ...edgeFollowing(now.money), ...followsEdge }
     : now.money.edge
+  const moves = input.movesCash ?? now.money.moveCash ?? true
+  if (input.movesCash !== undefined && side === "paper")
+    return no(400, "bad_money", "Only the bot with real money moves cash.")
   const next = {
     bankroll:
       side === "real"
@@ -158,11 +176,19 @@ export function nextMoney(
     maxTrade,
     ...(Object.keys(shares).length > 0 && { shares }),
     ...(edge && { edge }),
+    ...(!moves && { moveCash: false }),
   }
   const problem = moneyProblem(next, side === "paper")
   if (problem !== null) return no(400, "bad_money", problem)
   if (needsShares(next) && !knowsShares(reading.status))
     return no(409, "old_bot", OLD_FOR_SHARES)
+  if (
+    (needsMoveCash(next) || input.movesCash !== undefined) &&
+    !knowsMoveCash(reading.status)
+  )
+    return no(409, "old_bot", OLD_FOR_MOVE_CASH)
+  if (input.movesCash !== undefined && !hasMoveCash(reading.status, now.money))
+    return no(400, "bad_money", NO_MOVES_THERE)
   return yes({ kind: "money", money: next, limits, newAccount })
 }
 

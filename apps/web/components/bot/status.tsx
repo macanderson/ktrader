@@ -1,7 +1,10 @@
 "use client"
 
-import { runPnl } from "@ktrader/core/bot"
-import { accountValue } from "@ktrader/core/money"
+import {
+  predictionsBalance,
+  predictionsCash,
+  sharedCapital,
+} from "@ktrader/core/predictions-balance"
 import { Badge } from "@ktrader/ui/components/badge"
 import { CroppedMark } from "@ktrader/ui/kit/brand"
 import { directionOf } from "@ktrader/ui/kit/direction"
@@ -12,14 +15,13 @@ import { ago, dollars } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { BotActions, type SendCommand } from "@/app/bot/actions"
 import type { BotReading } from "@/app/bot/api"
+import { CashElsewhere } from "@/app/bot/cash-elsewhere"
+import { worthOf } from "@/app/bot/money"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import {
-  elsewhereWords,
   headline,
   MODE_WORDS,
-  MOVE_CASH_URL,
   type Reported,
-  runFeesWords,
   updateCommand,
 } from "@/app/bot/words"
 
@@ -27,13 +29,10 @@ export function Status({
   reading,
   now,
   onCommand,
-  edge,
 }: {
   reading: BotReading
   now: number
   onCommand: SendCommand
-  /** Whether its trades are better or worse than their tests, in a line. */
-  edge?: React.ReactNode
 }) {
   const { status, control } = reading
   if (!status)
@@ -77,7 +76,11 @@ export function Status({
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
   const { limits } = status
-  const elsewhere = elsewhereWords(status)
+  // The bot's books hold its part of the account alone (`bots/capital.ts` in the core).
+  const isPart = sharedCapital(status) !== null
+  const balance = predictionsBalance(status)
+  const cash = predictionsCash(status)
+  const value = isPart ? worthOf(reported) : balance
   return (
     <section
       aria-label="Bot status"
@@ -119,8 +122,10 @@ export function Status({
           ))}
         </div>
       )}
-      <StatRow className="grid-cols-2 gap-y-3 border-t pt-3.5 sm:grid-cols-4">
+      {/* What the run made is in its own tab. One row on a phone, so that it is seen without scrolling. */}
+      <StatRow className="grid-cols-3 gap-x-3 border-t pt-3.5 sm:gap-x-5">
         <StatTile
+          size="compact"
           label="Today"
           value={signedPaidDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
@@ -130,12 +135,7 @@ export function Status({
           }
         />
         <StatTile
-          label="This run"
-          value={signedPaidDollars(runPnl(status))}
-          direction={directionOf(runPnl(status))}
-          note={aside(runFeesWords(status))}
-        />
-        <StatTile
+          size="compact"
           label="At risk"
           value={paidDollars(status.atRisk)}
           note={
@@ -144,26 +144,19 @@ export function Status({
           }
         />
         <StatTile
-          label="Account"
-          value={dollars(accountValue(status.cash, status.positions))}
-          note={aside(`${dollars(status.cash)} in cash`)}
+          size="compact"
+          label={isPart ? "Its share" : "Account"}
+          value={value === null ? "–" : dollars(value)}
+          note={aside(
+            balance === null || cash === null
+              ? "Not known yet"
+              : isPart
+                ? `Of ${dollars(balance)} at Kalshi`
+                : `${dollars(cash)} in cash`
+          )}
         />
       </StatRow>
-      {edge}
-      {elsewhere !== null && (
-        <p className="border-t pt-4 text-ui text-soft">
-          {elsewhere}{" "}
-          <a
-            href={MOVE_CASH_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium underline underline-offset-4 hover:text-foreground"
-          >
-            Move it on Kalshi
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
-        </p>
-      )}
+      <CashElsewhere status={status} />
     </section>
   )
 }

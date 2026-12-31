@@ -156,6 +156,7 @@ describe("readSetup", () => {
       problems: [],
       datasets: [],
       rules: [],
+      gone: [],
     })
   })
 

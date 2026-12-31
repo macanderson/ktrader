@@ -17,7 +17,6 @@ import { tickerName } from "@/lib/records"
 import { FEED_EVERY_MS, linesFor, type Shown } from "./activity-feed"
 import type { BotActivity } from "./api"
 import { readActivity } from "./client"
-import type { BotSide } from "./side"
 
 const FILTERS: { value: Shown; label: string }[] = [
   { value: "all", label: "All" },
@@ -27,7 +26,7 @@ const FILTERS: { value: Shown; label: string }[] = [
 ]
 
 /** What the bot sees and decides, as it happens. It asks the server only while it is open. */
-export function LiveLog({ side }: { side: BotSide }) {
+export function LiveLog({ bot }: { bot: string }) {
   const [isOpen, setIsOpen] = React.useState(true)
   return (
     <Panel
@@ -46,15 +45,15 @@ export function LiveLog({ side }: { side: BotSide }) {
         </Button>
       }
     >
-      {isOpen && <Feed side={side} />}
+      {isOpen && <Feed bot={bot} />}
     </Panel>
   )
 }
 
-function Feed({ side }: { side: BotSide }) {
+function Feed({ bot }: { bot: string }) {
   const [feed] = React.useState(() =>
     createPoll({
-      ask: () => readActivity(ownerFetch, side),
+      ask: () => readActivity(ownerFetch, bot),
       everyMs: FEED_EVERY_MS,
       ...pageSeen,
     })

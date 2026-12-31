@@ -34,12 +34,14 @@ export function openCheckouts({
   origin?: (repository: string) => string
 }): Checkouts {
   const folder = (id: string): string => path.join(dir, "trees", id)
+  /** No whole checkout: one that is being made or deleted. */
+  const halfOf = (id: string): string => `${folder(id)}.half`
   return {
     folder,
     async prepare({ id, repository, branch, base }) {
       const tree = folder(id)
       if (existsSync(tree)) return
-      const half = `${tree}.half`
+      const half = halfOf(id)
       const git = (...args: string[]) =>
         run("git", args, { env: env(), timeoutMs: CLONE_MS })
       await run("rm", ["-rf", half])
@@ -65,7 +67,12 @@ export function openCheckouts({
       await run("mv", [half, tree])
     },
     async remove(id) {
-      if (existsSync(folder(id))) await run("rm", ["-rf", folder(id)])
+      const half = halfOf(id)
+      if (existsSync(half)) await run("rm", ["-rf", half])
+      if (!existsSync(folder(id))) return
+      // Out of its place first, so that one that was cut off here is not taken for a whole one.
+      await run("mv", [folder(id), half])
+      await run("rm", ["-rf", half])
     },
   }
 }

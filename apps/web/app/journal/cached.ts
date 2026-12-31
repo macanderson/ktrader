@@ -6,6 +6,7 @@
  * `quarter` is the start of that quarter of an hour and names the answer, so a
  * new one is read as soon as the next begins. A read that fails is not kept.
  */
+import type { ContractChoice } from "@ktrader/kalshi/contract-choice"
 import type { JournalPage, Scores } from "@ktrader/live/jobs/readers"
 import { cacheLife } from "next/cache"
 
@@ -20,12 +21,14 @@ export async function cachedJournal(
   sample: string | null,
   quarter: number,
   show: Show,
-  before: string | null
+  before: string | null,
+  choice: ContractChoice
 ): Promise<JournalPage | null> {
   "use cache"
   const page = await journalFromDatabase(await openSources(sample), quarter, {
     show,
     before,
+    choice,
   })
   // A page that lacks its list is a read that failed in part.
   if (page?.oldDaysMissing) cacheLife("seconds")

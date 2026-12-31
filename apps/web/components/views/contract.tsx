@@ -3,6 +3,7 @@
 import { upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { SeriesFacts } from "@ktrader/kalshi/contract-kinds"
 import { Badge } from "@ktrader/ui/components/badge"
+import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { DIRECTION_TEXT, directionOf } from "@ktrader/ui/kit/direction"
 import { EdgeVerdict } from "@ktrader/ui/kit/edge-verdict"
@@ -20,15 +21,15 @@ import {
 import { cn } from "@ktrader/ui/lib/utils"
 import { ChevronRightIcon } from "lucide-react"
 import Link from "next/link"
+import * as React from "react"
 
-import { type BotSide, SIDES, sidePath } from "@/app/bot/side"
+import { type BotSide, SIDES, botPath } from "@/app/bot/side"
 import { contractId } from "@/app/trading/contracts"
 import type { OneContract } from "@/app/trading/load"
 import {
   type ContractSide,
   type ContractTrade,
   isOnDuty,
-  strategiesOn,
   type StrategyHere,
   type TradedLine,
 } from "@/app/trading/model"
@@ -54,7 +55,7 @@ export function ContractView({
     `/api/trading?contract=${contractId(facts)}`,
     first
   )
-  const { contract, bots, trades, problems } = value
+  const { contract, bots, strategies, trades, problems } = value
   return (
     <div className="grid gap-8">
       <Problems
@@ -63,7 +64,7 @@ export function ContractView({
       <BotsHere sides={contract.sides} bots={bots} />
       {live}
       <div className="grid items-start gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
-        <Strategies rows={strategiesOn(contract)} />
+        <Strategies rows={strategies} />
         <Trades trades={trades} />
       </div>
     </div>
@@ -86,7 +87,7 @@ function BotsHere({
       {SIDES.map(({ value: side, label }) => (
         <li key={side} className="relative min-w-0 px-4 py-2.5">
           <Link
-            href={sidePath(side)}
+            href={botPath(side)}
             className="flex items-center gap-1.5 text-ui font-medium after:absolute after:inset-0 hover:underline"
           >
             {isOnDuty(sides[side]) && <FeedDot state={bots[side].dot} />}
@@ -186,8 +187,12 @@ const DUTY_WORDS: Record<TradedLine["duty"], string> = {
   past: "stopped",
 }
 
+/** So many strategies stand there until somebody asks for all of them. */
+const FIRST = 5
+
 /** The strategies of one contract type under each other: the test, then what each bot really got. */
 function Strategies({ rows }: { rows: StrategyHere[] }) {
+  const [isAll, setAll] = React.useState(false)
   return (
     <Panel
       title="Strategies here"
@@ -197,45 +202,54 @@ function Strategies({ rows }: { rows: StrategyHere[] }) {
       {rows.length === 0 ? (
         <EmptyState
           size="small"
-          title="No proven strategy yet"
-          description="The nights test every strategy on the contracts that they have saved days of. One that passes shows up here."
+          title="No strategy yet"
+          description="The nights test every strategy on the contracts that they have saved days of. They show up here then."
         />
       ) : (
         <ul className="divide-y border-y">
-          {rows.map(({ hash, title, test, proven, sides }) => (
-            <li
-              key={hash}
-              className="grid gap-x-8 gap-y-2 py-3 md:grid-cols-[minmax(0,1fr)_18rem] md:items-center"
-            >
-              <div className="min-w-0">
-                <h3 className="font-medium text-pretty">{title}</h3>
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                  {proven && (
-                    <Badge variant="outline">
-                      {proven.scores
-                        ? `K Profit Score ${proven.scores.profit}`
-                        : "Proven"}
-                    </Badge>
-                  )}
-                  {SIDES.flatMap(({ value, label }) => {
-                    const line = sides[value]
-                    return line ? [`${label}: ${DUTY_WORDS[line.duty]}`] : []
-                  }).join(" · ")}
-                </p>
-              </div>
-              <dl className="grid grid-cols-3 gap-3">
-                <Average label="Test" of={test?.stats} />
-                {SIDES.map(({ value }) => (
-                  <Average
-                    key={value}
-                    label={SIDE_LABEL[value]}
-                    of={sides[value]?.live}
-                  />
-                ))}
-              </dl>
-            </li>
-          ))}
+          {rows
+            .slice(0, isAll ? undefined : FIRST)
+            .map(({ hash, title, test, scores, sides }) => (
+              <li
+                key={hash}
+                className="grid gap-x-8 gap-y-2 py-3 md:grid-cols-[minmax(0,1fr)_18rem] md:items-center"
+              >
+                <div className="min-w-0">
+                  <h3 className="font-medium text-pretty">{title}</h3>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    {scores && (
+                      <Badge variant="outline">
+                        K Profit Score {scores.profit}
+                      </Badge>
+                    )}
+                    {SIDES.flatMap(({ value, label }) => {
+                      const line = sides[value]
+                      return line ? [`${label}: ${DUTY_WORDS[line.duty]}`] : []
+                    }).join(" · ")}
+                  </p>
+                </div>
+                <dl className="grid grid-cols-3 gap-3">
+                  <Average label="Test" of={test?.stats} />
+                  {SIDES.map(({ value }) => (
+                    <Average
+                      key={value}
+                      label={SIDE_LABEL[value]}
+                      of={sides[value]?.live}
+                    />
+                  ))}
+                </dl>
+              </li>
+            ))}
         </ul>
+      )}
+      {!isAll && rows.length > FIRST && (
+        <Button
+          variant="ghost"
+          onClick={() => setAll(true)}
+          className="mt-2 touch-target"
+        >
+          Show all {rows.length}
+        </Button>
       )}
     </Panel>
   )

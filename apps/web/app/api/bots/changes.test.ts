@@ -1,18 +1,21 @@
 /** What can be done to the list of bots, and what is refused before anything is written. */
+import { type BotAccounts } from "@ktrader/core"
 import { WHOLE_SHARE } from "@ktrader/core/bots/list"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import {
   ownerOfBot,
   readBotControl,
   readBotList,
+  setKalshiAccount,
   writeBotStatus,
 } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
 import type { BotListChange } from "../../bots/api"
-import type { BotTools } from "../bot/service"
+import { type BotTools, sendCommand } from "../bot/service"
 import { changeBots } from "./changes"
+import { readBots } from "./list"
 import { type ListLogEntry, listLogName, readListChanges } from "./list-log"
 
 const leg = (series: string, share = 1) => ({
@@ -105,6 +108,84 @@ describe("a new bot", () => {
     )
   })
 
+  describe("with real money, where the program knows the accounts at Kalshi", () => {
+    const REAL = ownerOfBot(OWNER, { id: "real", side: "real" })
+    const at = (subaccount: number) => ({
+      ...{ subaccount, cash: 500_000_000, cashElsewhere: 0 },
+    })
+    const withAccounts = async (accounts: Partial<BotAccounts> = {}) => {
+      const tools = await bench()
+      await writeBotStatus(tools.store, REAL, {
+        ...{ ...botStatus("live"), engine: ENGINE_VERSION, listed: true },
+        ...{ grows: true, sets: true, shares: true },
+        accounts: {
+          used: 0,
+          usable: [at(0), at(3)],
+          isBound: false,
+          ...accounts,
+        },
+      })
+      return tools
+    }
+    const madeIn = async (tools: BotTools, change: BotListChange) => {
+      const { bot, problem } = await changed(tools, change)
+      expect(problem).toBe(null)
+      const control = await controlOf(tools, bot ?? { id: "", side: "real" })
+      expect(control).toMatchObject({ enabled: true, mode: "live" })
+      return control.subaccount
+    }
+
+    it("trades in the account that the owner picked, also before the bot there has followed", async () => {
+      const tools = await withAccounts({ isBound: true })
+      await setKalshiAccount(tools.store, REAL, NOW, 3)
+      expect(await madeIn(tools, ETHER)).toBe(3)
+    })
+
+    it("trades in the account of the first bot when nobody picked one", async () => {
+      expect(await madeIn(await withAccounts({ used: 3 }), ETHER)).toBe(3)
+    })
+
+    it("trades in the account that was asked for, and the first bot stays where it is", async () => {
+      const tools = await withAccounts({ isBound: true })
+      expect(await madeIn(tools, { ...ETHER, subaccount: 3 })).toBe(3)
+      const first = await controlOf(tools, { id: "real", side: "real" })
+      expect(first.subaccount).toBe(undefined)
+      expect((await logOf(tools))[0]?.[0]).toContain("in subaccount 3")
+    })
+
+    it("is not made for an account that the key can't use", async () => {
+      const tools = await withAccounts()
+      const [, reason, error] = await refusal(tools, {
+        ...ETHER,
+        subaccount: 9,
+      })
+      expect([reason, error]).toEqual([
+        "bad_account",
+        expect.stringContaining("can't use subaccount 9"),
+      ])
+      expect(await listOf(tools)).toHaveLength(2)
+    })
+
+    it("leaves a paper bot without one", async () => {
+      const tools = await withAccounts({ used: 3 })
+      const { bot } = await changed(tools, PAPER)
+      const control = await controlOf(tools, bot ?? { id: "", side: "paper" })
+      expect(control.subaccount).toBe(undefined)
+      const asked = { ...PAPER, name: "Two", subaccount: 3 }
+      expect((await refusal(tools, asked))[2]).toContain("no account at Kalshi")
+    })
+  })
+
+  it("gets no account from a program that would take it for damaged, and is not made when one was asked for", async () => {
+    const tools = await bench()
+    const asked = await refusal(tools, { ...ETHER, subaccount: 3 })
+    expect(asked[1]).toBe("old_bot")
+    const { bot } = await changed(tools, ETHER)
+    const control = await controlOf(tools, bot ?? { id: "", side: "real" })
+    expect(control).toMatchObject({ enabled: true })
+    expect(control.subaccount).toBe(undefined)
+  })
+
   it("stays off when nobody asked for its start", async () => {
     const tools = await bench()
     const { bot } = await changed(tools, { ...ETHER, starts: false })
@@ -120,6 +201,27 @@ describe("a new bot", () => {
     expect(again[1]).toBe("series_taken")
     expect(again[2]).toContain("Ether already trades Ethereum with real money")
     expect(await listOf(tools)).toHaveLength(3)
+  })
+
+  it("is told which contract types are taken: those of each bot with real money, and of the first one while it is on", async () => {
+    const tools = await bench()
+    const taken = async () => {
+      const answer = await readBots(tools)
+      return answer.ok ? answer.value.taken : null
+    }
+    expect(await taken()).toEqual([])
+    await changed(tools, PAPER)
+    await changed(tools, ETHER)
+    expect(await taken()).toEqual(["KXETH15M"])
+    const viewer = ownerOfBot(OWNER, { id: "real", side: "real" })
+    for (const command of [
+      { kind: "assign_set", legs: [leg("KXSOL15M")] },
+      { kind: "arm", forMs: null },
+    ])
+      expect(await sendCommand({ ...tools, viewer }, command)).toMatchObject({
+        ok: true,
+      })
+    expect(await taken()).toEqual(["KXSOL15M", "KXETH15M"])
   })
 
   it("is refused for strategies on another contract type than its own", async () => {

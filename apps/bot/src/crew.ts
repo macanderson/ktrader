@@ -19,12 +19,15 @@ import type { SavedBotList } from "@ktrader/db"
 
 import type { LearnedNames } from "./self-learning"
 
-/** What one bot with real money says of itself. */
-interface Word {
+/** What one bot with real money says of itself: `wordOf` in `shared-capital.ts`. */
+export interface Word {
   isOn: boolean
   series: readonly string[]
   /** The number of its account at Kalshi. */
   account: number
+  /** Where it trades and whether it may bring cash there, for `cashPeers`. */
+  shard?: number
+  bringsCash?: boolean
   /** What was learned that it trades by. Left out, nobody learns it in place of the web app. */
   learned?: LearnedNames
 }
@@ -82,9 +85,9 @@ export class Crew {
   }
 
   /** A bot of this thread says how it is. Passed on when it is news. */
-  say(id: string, { isOn, series, account, learned }: Word): void {
+  say(id: string, { series, ...rest }: Word): void {
     this.own.add(id)
-    const word = { isOn, series: [...series].sort(), account, learned }
+    const word = { ...rest, series: [...series].sort() }
     const before = this.words.get(id)
     if (JSON.stringify(before) === JSON.stringify(word)) return
     this.words.set(id, word)
@@ -106,14 +109,11 @@ export class Crew {
         this.saved = news.list
         this.tell()
         return
-      case "word":
-        this.words.set(news.id, {
-          isOn: news.isOn,
-          series: news.series,
-          account: news.account,
-          learned: news.learned,
-        })
+      case "word": {
+        const { kind: _, id, ...word } = news
+        this.words.set(id, word)
         return
+      }
       case "leave":
         this.isLeaving = true
         this.tell()
@@ -130,15 +130,21 @@ export class Crew {
   /** What each bot with real money has of the capital, and what it trades there. */
   claims(): CapitalClaim[] {
     return withRealMoney(this.saved?.bots ?? []).map((bot) => {
-      const word = this.words.get(bot.id)
-      const series = new Set(word?.series ?? [])
+      const {
+        isOn = true,
+        series: said = [],
+        // Not a matter of capital: `learned()` has it.
+        learned: _,
+        ...place
+      } = this.words.get(bot.id) ?? {}
+      const series = new Set(said)
       if (bot.series !== null) series.add(bot.series)
       return {
         id: bot.id,
         share: bot.share ?? 0,
-        isOn: word?.isOn ?? true,
+        isOn,
         series: [...series],
-        ...(word && { account: word.account }),
+        ...place,
       }
     })
   }

@@ -1,31 +1,29 @@
 import type { KScores } from "@ktrader/core/account"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
-import type { Standing } from "@ktrader/core/strategy/proven"
-import { DOLLAR } from "@ktrader/core/units"
+import type { TrendKind } from "@ktrader/core/strategy/trend"
+import { CENT, DOLLAR } from "@ktrader/core/units"
 import { EVERY_CONTRACT } from "@ktrader/kalshi/contract-choice"
 import { describe, expect, it } from "vitest"
 
-import type { NightlyTest, StrategyRow } from "@/app/strategies/load"
+import type { NightlyTest, OnCoin, StrategyRow } from "@/app/strategies/load"
 
-import { seriesOnShelves, shelvesOf } from "./shelf"
+import { type Order, seriesOnShelves, shelvesOf } from "./shelf"
 
 const START = 100 * DOLLAR
-const PASSES: Standing = { kind: "alone", setups: [] }
-const BEHIND: Standing = { kind: "behind", best: 50, bestHash: "best" }
 
 /** What a night made of a strategy. Null as a score where it could not be scored. */
 const night = (
   series: string,
   profit: number | null,
-  standing: Standing = PASSES,
   more: Partial<KScores> = {}
 ): NightlyTest => ({
-  ...{ series, market: series, standing },
+  ...{ series, market: series },
   line:
     profit === null
       ? { ts: 1, problem: "No day of this data has the odds." }
       : ({
           ts: 1,
+          stats: { trades: 0 },
           account: {
             days: 60,
             kScores: {
@@ -42,11 +40,12 @@ const night = (
 const row = (
   ref: string,
   nightly: NightlyTest[] = [],
-  duty: StrategyRow["duty"] = []
+  duty: StrategyRow["duty"] = [],
+  coins: OnCoin[] = []
 ): StrategyRow =>
   ({
     ...{ ref: `version:${ref}`, title: ref, rule: EVERY_MINUTE },
-    ...{ nightly, duty, coins: [], assigned: [], trading: [] },
+    ...{ nightly, duty, coins, assigned: [], trading: [] },
   }) as unknown as StrategyRow
 
 /** The names of each shelf with the contracts of each strategy. */
@@ -59,7 +58,7 @@ const seen = (rows: StrategyRow[], choice = EVERY_CONTRACT) =>
     ]),
   ])
 
-describe("the strategies on offer by asset class", () => {
+describe("the strategies by asset class", () => {
   it("puts the best one first, and the best contract of each one first", () => {
     const rows = [
       row("low", [night("KXBTC15M", 20)]),
@@ -81,9 +80,7 @@ describe("the strategies on offer by asset class", () => {
 
   it("puts the one that made more first where both have the highest score there is", () => {
     const made = (name: string, middle: number, safety: number) =>
-      row(name, [
-        night("KXBTC15M", 100, PASSES, { middle: middle * DOLLAR, safety }),
-      ])
+      row(name, [night("KXBTC15M", 100, { middle: middle * DOLLAR, safety })])
     const [shelf] = seen([made("much", 20_000, 60), made("more", 90_000, 30)])
     expect(shelf?.[1]).toEqual([
       ["more", "Bitcoin"],
@@ -91,27 +88,68 @@ describe("the strategies on offer by asset class", () => {
     ])
   })
 
-  it("names only the contracts that a strategy passes the bar on", () => {
-    const some = row("some", [
-      night("KXBTC15M", 40),
-      night("KXETH15M", 45, BEHIND),
-    ])
-    expect(seen([some])[0]?.[1]).toEqual([["some", "Bitcoin"]])
-    // One that passes nowhere says how it did everywhere.
-    const nowhere = row("nowhere", [
-      night("KXBTC15M", 10, BEHIND),
-      night("KXETH15M", null, { kind: "no_score" }),
-    ])
-    const [shelf] = shelvesOf([nowhere], EVERY_CONTRACT)
+  it("names every contract that a strategy is tested on, and says why one has no score", () => {
+    const [shelf] = shelvesOf(
+      [row("some", [night("KXBTC15M", 40), night("KXETH15M", null)])],
+      EVERY_CONTRACT
+    )
     expect(
       shelf?.rows[0]?.lines.map(({ scores, unscored }) => [
         scores?.profit ?? null,
         unscored,
       ])
     ).toEqual([
-      [10, expect.any(String)],
+      [40, expect.any(String)],
       [null, "No day of this data has the odds."],
     ])
+  })
+
+  it("sorts by what a contract made and by the trend too, with the unsure ones last", () => {
+    const one = (
+      title: string,
+      profit: number,
+      cents: number,
+      [kind, difference]: [TrendKind, number],
+      trades = 200
+    ): StrategyRow => {
+      const scored = night("KXBTC15M", profit)
+      const followed = {
+        weeks: [],
+        trend: { kind, difference: difference * CENT, margin: 2 * CENT },
+      } as unknown as OnCoin["followed"]
+      return row(
+        title,
+        [
+          {
+            ...scored,
+            line: {
+              ...scored.line,
+              stats: { trades, days: 20, net: cents * CENT, margin: CENT },
+            } as unknown as NightlyTest["line"],
+          },
+        ],
+        [],
+        [
+          {
+            ...{ series: "KXBTC15M", name: "Bitcoin", followed },
+            traded: { paper: null, real: null },
+          },
+        ]
+      )
+    }
+    const rows = [
+      one("surest", 52, 0.3, ["steady", 0.1]),
+      one("most each", 30, 7, ["fading", -5]),
+      one("better", 20, 2, ["improving", 6]),
+      one("rare", 10, 40, ["too_early", 90], 3),
+    ]
+    const by = (order: Order) =>
+      shelvesOf(rows, EVERY_CONTRACT, order)[0]?.rows.map(
+        ({ row: { title } }) => title
+      )
+    expect(by("score")).toEqual(["surest", "most each", "better", "rare"])
+    expect(by("each")).toEqual(["most each", "better", "surest", "rare"])
+    expect(by("trend")).toEqual(["better", "surest", "most each", "rare"])
   })
 
   it("splits a strategy that trades two asset classes, each with its own scores", () => {
@@ -132,7 +170,7 @@ describe("the strategies on offer by asset class", () => {
   it("puts a strategy on every contract that a bot trades it on, and names the bot only there", () => {
     const traded = row(
       "traded",
-      [night("KXBTC15M", 40), night("KXETH15M", 10, BEHIND)],
+      [night("KXBTC15M", 40), night("KXETH15M", 10)],
       [
         { side: "real", series: "KXETH15M", isRunning: false },
         { side: "paper", series: "KXETH15M", isRunning: true },
@@ -168,7 +206,7 @@ describe("the strategies on offer by asset class", () => {
         [{ side: "paper", isRunning: true }],
       ],
     ])
-    // On Bitcoin alone it is only on offer.
+    // No bot trades it on Bitcoin.
     const [bitcoin] = shelvesOf([traded], { ...EVERY_CONTRACT, asset: ["BTC"] })
     expect(bitcoin?.rows[0]?.bots).toEqual([])
   })

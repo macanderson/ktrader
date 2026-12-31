@@ -444,6 +444,10 @@ export class MockExchange {
       const wrong = this.checkSignature(request, url.pathname)
       if (wrong) return refusal(401, wrong)
     }
+    // Kalshi wants JSON in every PUT, also where there is nothing to say.
+    const type = request.headers["content-type"]
+    if (request.method === "PUT" && !type?.startsWith("application/json"))
+      return refusal(400, "invalid_content_type")
     try {
       return this.route(call, url.searchParams, body ?? {})
     } catch (error) {
@@ -569,12 +573,12 @@ export class MockExchange {
             .subaccounts()
             .filter((subaccount) => named === null || subaccount === named)
             .flatMap((subaccount) => {
-              const { money: lies, ts } = account(subaccount)
+              const { money: lies, changed } = account(subaccount)
               return [...lies].map(([shard, amount]) => ({
                 subaccount_number: subaccount,
                 exchange_index: shard,
                 balance: money(amount).slice(0, -2),
-                updated_ts: Math.floor(ts / 1_000),
+                updated_ts: Math.floor((changed.get(shard) ?? 0) / 1_000),
               }))
             }),
         })

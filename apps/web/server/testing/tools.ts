@@ -1,4 +1,4 @@
-/** `Tools` for a test: storage in this process, a clock that stands and made-up prices. */
+/** `Tools` for a test: storage in this process, a clock that only a wait moves, made-up prices. */
 import {
   type BotStatus,
   DEFAULT_LIMITS,
@@ -75,6 +75,11 @@ export function testTools(
         })),
         statuses: [],
       }),
+    arxiv: () => Promise.reject(new Error("A test reached for the network.")),
+    wait: (ms) => {
+      clock.now += ms
+      return Promise.resolve()
+    },
     checks: {
       jobs: () => Promise.resolve(Response.json({ ok: true })),
       recorder: () => Promise.resolve(Response.json({ ok: true })),

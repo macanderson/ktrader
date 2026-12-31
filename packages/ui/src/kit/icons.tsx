@@ -123,3 +123,17 @@ export function LabIcon(props: React.SVGProps<SVGSVGElement>) {
     </Frame>
   )
 }
+
+/** A shepherd's crook. */
+export function ShepherdIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <Frame {...props}>
+      <path d="M8 22V3h10v8h-5V7.500" />
+      <path
+        fill="currentColor"
+        stroke="none"
+        d="M12.200 20.500L16.200 15.500h2.800L15 20.500Z"
+      />
+    </Frame>
+  )
+}

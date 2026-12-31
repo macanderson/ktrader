@@ -365,12 +365,17 @@ function newsOfBot(id, { status, before, startedTs, ...facts }, memory, now) {
 
   // Kalshi keeps the cash of an account apart for each of its exchanges.
   const elsewhere = status.cashElsewhere ?? 0
+  // A newer bot moves it by itself, and says when it does not. An older one never does.
+  const isMoving = status.movesCash === true && status.cashStuck === undefined
   next.isStranded =
-    isOn && elsewhere >= CENT && (status.worth ?? status.cash) < CENT
+    isOn &&
+    !isMoving &&
+    elsewhere >= CENT &&
+    (status.worth ?? status.cash) < CENT
   if (next.isStranded && !memory.isStranded)
     say(`stranded-${now}`, "has no money where it trades", [
       `The contracts of ${name.replace("The", "the")} are in a part of your Kalshi account that has no money in it. $${(elsewhere / DOLLAR).toFixed(2)} lies in another part, where the bot cannot use it.`,
-      `The bot moves no money, so it buys nothing until you move it: ${MOVE_CASH}. After that it goes on by itself.`,
+      `${status.cashStuck ?? "This version of the bot moves no money."} It buys nothing until the money is there. You can move it yourself: ${MOVE_CASH}. After that the bot goes on by itself.`,
     ])
   return { memory: next, messages }
 }

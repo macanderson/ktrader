@@ -9,9 +9,11 @@ import {
   MOVE_ASK_MS,
   MOVE_MS,
   moveProblem,
+  type LateSetting,
   newStrategies,
   RELEASE_NEWS_MS,
   type ReleaseFacts,
+  settingsInUse,
   withMove,
 } from "./release"
 
@@ -34,7 +36,11 @@ const facts = (changes: Partial<ReleaseFacts> = {}): ReleaseFacts => ({
   current: NOW_ON,
   ready: readyOf(NEW),
   previous: null,
-  own: { commit: NEW.commit, strategies: ["one@1", "one@2"] },
+  own: {
+    commit: NEW.commit,
+    strategies: ["one@1", "one@2"],
+    settings: ["moveCash"],
+  },
   problem: null,
   ...changes,
 })
@@ -46,7 +52,7 @@ function saved(): BotRelease {
     facts({
       ready: null,
       previous: OLD,
-      own: { commit: NOW_ON.commit, strategies: ["one@1"] },
+      own: { commit: NOW_ON.commit, strategies: ["one@1"], settings: [] },
     }),
     NOW - 30 * MINUTE
   ).release
@@ -75,18 +81,20 @@ describe("a look of the server", () => {
   it("remembers what each version knows, and forgets versions that are gone", () => {
     const release = saved()
     expect(newStrategies(release, NEW.commit)).toEqual(["one@2"])
+    expect(release.settings).toEqual({
+      [NOW_ON.commit]: [],
+      [NEW.commit]: ["moveCash"],
+    })
     const gone = afterLook(
       release,
       facts({
         ready: readyOf(NEWER),
-        own: { commit: NEWER.commit, strategies: ["one@1"] },
+        own: { commit: NEWER.commit, strategies: ["one@1"], settings: [] },
       }),
       NOW
     ).release
-    expect(Object.keys(gone.strategies).sort()).toEqual([
-      NOW_ON.commit,
-      NEWER.commit,
-    ])
+    for (const said of [gone.strategies, gone.settings ?? {}])
+      expect(Object.keys(said).sort()).toEqual([NOW_ON.commit, NEWER.commit])
   })
 
   it("offers no strategy as new while the one that trades has not said what it knows", () => {
@@ -206,8 +214,15 @@ describe("what the owner may ask for", () => {
   const problem = (
     release: BotRelease | null,
     commit = NEW.commit,
-    paper: string | null = null
-  ) => moveProblem(release, { commit, strategies: { paper, real: null } }, NOW)
+    paper: string | null = null,
+    inUse: LateSetting[] = []
+  ) =>
+    moveProblem(
+      release,
+      { commit, strategies: { paper, real: null } },
+      NOW,
+      inUse
+    )
 
   it("is the version that is ready, with a strategy it knows", () => {
     expect(problem(saved())).toBeNull()
@@ -219,6 +234,26 @@ describe("what the owner may ask for", () => {
     const release = { ...saved(), previous: OLD }
     expect(problem(release, OLD.commit)).toBeNull()
     expect(problem(release, OLD.commit, "one@1")).toContain("Go back first")
+  })
+
+  it("is the version before only once that one reads every setting that is in use", () => {
+    const inUse = settingsInUse({ moveCash: false })
+    expect(inUse).toEqual(["moveCash"])
+    expect(settingsInUse({})).toEqual([])
+    expect(settingsInUse(null)).toEqual([])
+    const back = (settings?: Record<string, string[]>) =>
+      problem(
+        { ...saved(), previous: OLD, ...(settings && { settings }) },
+        OLD.commit,
+        null,
+        inUse
+      )
+    // From before versions said it, or from before the setting.
+    expect(back()).toContain("then go back")
+    expect(back({ [OLD.commit]: [] })).toContain("then go back")
+    expect(back({ [OLD.commit]: ["moveCash"] })).toBeNull()
+    // A newer version reads it.
+    expect(problem(saved(), NEW.commit, null, inUse)).toBeNull()
   })
 
   it("is nothing else", () => {

@@ -1,5 +1,10 @@
 import { execFile } from "node:child_process"
-import { createServer, type RequestListener, type Server } from "node:http"
+import {
+  createServer,
+  request,
+  type RequestListener,
+  type Server,
+} from "node:http"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
 
@@ -68,6 +73,28 @@ it("lets nobody in without the token", async () => {
   expect((await fetch(`${early}/sessions`, { headers: RIGHT })).status).toBe(
     503
   )
+})
+
+it("keeps web pages out of the door that asks for no token", async () => {
+  const { inner, sessions } = await doors()
+  const ask = (headers: Record<string, string>, method = "GET") =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const asked = request(
+        { host: "127.0.0.1", port: inner, path: "/sessions", method, headers },
+        (answer) => {
+          answer.resume()
+          resolve(answer.statusCode)
+        }
+      )
+      asked.on("error", reject)
+      asked.end(method === "POST" ? JSON.stringify(ASKED) : undefined)
+    })
+  const page = { origin: "https://a.page", "content-type": "text/plain" }
+  expect(await ask(page, "POST")).toBe(403)
+  // A page can give its own name the address 127.0.0.1.
+  expect(await ask({ host: `a.page:${inner}` })).toBe(403)
+  expect(sessions.list().sessions).toEqual([])
+  expect(await ask({})).toBe(200)
 })
 
 it("serves the client that the web app uses", async () => {

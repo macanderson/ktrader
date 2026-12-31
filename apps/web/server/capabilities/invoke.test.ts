@@ -361,6 +361,8 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   job_run: [{ job: "news" }, null],
   rule_commit: [{ name: "Mine", rule: defaultPlan().rule }, null],
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
+  strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
+  strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {
@@ -406,6 +408,7 @@ describe("every capability", () => {
     bot_status: { bot: "real" },
     bot_history: { bot: "paper" },
     bot_activity: { bot: "paper" },
+    bot_report: { bot: "paper" },
     bot_ledger: { bot: "paper" },
     strategy_runs: { strategy: "version:above-98@1" },
     journal_read: {},
@@ -417,6 +420,7 @@ describe("every capability", () => {
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
     backtest_result: { run: "gone" },
     coding_read: { id: "abcd1234" },
+    arxiv_search: { search: "all:odds" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",

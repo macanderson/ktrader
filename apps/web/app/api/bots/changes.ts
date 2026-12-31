@@ -6,7 +6,14 @@
  */
 import { createHash } from "node:crypto"
 
-import { type BotPlan, knowsList } from "@ktrader/core"
+import {
+  type BotPlan,
+  type BotStatus,
+  type BotStatusDetails,
+  isSubaccount,
+  knowsAccounts,
+  knowsList,
+} from "@ktrader/core"
 import {
   addBot,
   BOT_ID_LENGTH,
@@ -24,6 +31,7 @@ import {
   can,
   changeBotList,
   ownerOfBot,
+  readBotControl,
   readBotList,
   readBotStatus,
 } from "@ktrader/db"
@@ -33,6 +41,7 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { isObject } from "../../../server/http"
 import { logError } from "../../../server/log"
 import type { RefusalReason } from "../../bot/api"
+import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { isSetLegs, onlyLegs } from "../../bot/plan-set"
 import { NO_SUCH_BOT, OLD_FOR_LIST } from "../../bot/words"
 import type { BotListChange, ListAnswer } from "../../bots/api"
@@ -79,6 +88,7 @@ const isShares = (value: unknown): value is Readonly<Record<string, number>> =>
 function parseChange(body: unknown): BotListChange | null {
   if (!isObject(body)) return null
   const { kind, bot, shares, name, side, series, share, legs, starts } = body
+  const { subaccount } = body
   switch (kind) {
     case "rename":
       return typeof bot === "string" && typeof name === "string"
@@ -93,11 +103,13 @@ function parseChange(body: unknown): BotListChange | null {
         (side === "real" || side === "paper") &&
         (series === null || typeof series === "string") &&
         (share === null || typeof share === "number") &&
+        (subaccount === undefined || isSubaccount(subaccount)) &&
         isSetLegs(legs) &&
         typeof starts === "boolean"
         ? {
             ...{ kind, name: name.trim(), side, series, share },
             ...{ legs: onlyLegs(legs), starts },
+            ...(subaccount !== undefined && { subaccount }),
           }
         : null
     default:
@@ -125,9 +137,11 @@ function createProblem(bots: BotList, change: Create): string | null {
   if (problem !== null) return problem
   if (change.legs.length === 0) return "Choose a strategy for the bot."
   if (change.side === "paper")
-    return change.series === null && change.share === null
+    return change.series === null &&
+      change.share === null &&
+      change.subaccount === undefined
       ? null
-      : "A paper bot has an account of its own, so it takes no share and no contract type."
+      : "A paper bot has an account of its own, so it takes no share, no contract type and no account at Kalshi."
   if (change.series === null || !BOT_SERIES.includes(change.series))
     return "Choose the contract type that the bot trades."
   const share = change.share ?? 0
@@ -163,11 +177,54 @@ const toolsOf = (
   viewer: ownerOfBot(tools.viewer, { id, side }),
 })
 
-/** What the new bot would trade. Writes nothing. Throws `Refused` when the bot cannot be made. */
+/**
+ * The account at Kalshi of a new bot with real money: the one that was asked for, or else
+ * the one that the owner picked for the bot `real`. Without it the new bot would trade in
+ * the account that the server names, there alone and so with all of the cash. Null on paper,
+ * and for a program that trades in that account whatever anybody picks.
+ *
+ * @param status That of the bot `real`.
+ */
+async function accountOfNew(
+  { store, viewer }: BotTools,
+  { side, subaccount: asked }: Create,
+  status: (BotStatus & BotStatusDetails) | null
+): Promise<number | null> {
+  if (side === "paper") return null
+  if (!knowsAccounts(status)) {
+    if (asked === undefined) return null
+    const no = withoutAccounts({ status, statusUnreachable: false })
+    throw new Refused(no.reason, no.error)
+  }
+  const { accounts } = status
+  const pickedForReal = async (): Promise<number> => {
+    const real = ownerOfBot(viewer, { id: "real", side })
+    const { control, problem } = await readBotControl(store, real, (error) =>
+      logError("reading the account of the bot with real money", error)
+    )
+    // The commands may name another account than the status, so nobody may guess here.
+    if (problem === "unreachable")
+      throw new Error("The commands could not be read.")
+    return control.subaccount ?? accounts.used
+  }
+  const account = asked ?? (await pickedForReal())
+  // What the bot `real` holds binds that bot alone.
+  const problem = accountProblem({ ...accounts, isBound: false }, account)
+  if (problem !== null) throw new Refused("bad_account", problem)
+  return account
+}
+
+export interface NewBot {
+  trades: BotPlan
+  /** The number of its account at Kalshi. Null when nobody picks one: see `accountOfNew`. */
+  account: number | null
+}
+
+/** What the new bot would trade, and where. Writes nothing. Throws `Refused` when the bot cannot be made. */
 export async function planOfNewBot(
   tools: BotTools,
   change: Create
-): Promise<BotPlan> {
+): Promise<NewBot> {
   const { store, viewer, now } = tools
   const { side } = change
   const [status, list] = await Promise.all([
@@ -178,15 +235,16 @@ export async function planOfNewBot(
   const bots = list?.bots ?? []
   const problem = createProblem(bots, change)
   if (problem !== null) throw new Refused("bad_bot", problem)
-  const plan = await planNamed(change.legs, null, tools)
-  mustKnowPlan(status, plan)
+  const account = await accountOfNew(tools, change, status)
+  const trades = await planNamed(change.legs, null, tools)
+  mustKnowPlan(status, trades)
   const id = freeId(bots, tools.newId())
   await mustHaveSeries(
     toolsOf(tools, change, id),
-    plan,
+    trades,
     addBot(bots, listedAs(change, id, now()))
   )
-  return plan
+  return { trades, account }
 }
 
 /** Puts the bot on the list and gives it its strategies. A bot that is on the list and could not start is said so, and stays. */
@@ -197,7 +255,7 @@ async function create(
 ): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const { name, side, legs, starts } = change
-  await planOfNewBot(tools, change)
+  const { account } = await planOfNewBot(tools, change)
   const random = tools.newId()
   let made = ""
   const bots = await changeBotList(store, viewer, (newest) => {
@@ -213,6 +271,10 @@ async function create(
       ? [[{ kind: "start_over", legs }], "start"]
       : [
           [
+            // Before the start: a bot that is on trades wherever it is at that moment.
+            ...(account === null
+              ? []
+              : [{ kind: "kalshi_account", subaccount: account }]),
             { kind: "assign_set", legs },
             ...(starts ? [{ kind: "arm", forMs: null }] : []),
           ],

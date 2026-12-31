@@ -316,6 +316,59 @@ describe("packOldestDay", () => {
     expect(await calls(closed())).toEqual(before)
   })
 
+  it("opens the files of ten old days at most for a page of chosen series, and the next page goes on there", async () => {
+    const about = (day: number, series: string) =>
+      prediction({
+        ticker: `${series}-${day}`,
+        eventTicker: `${series}-${day}`,
+        seriesTicker: series,
+        ts: day,
+        closeTs: day + 9 * MINUTE,
+      })
+    const earlier = Array.from({ length: 25 }, (_, n) => FIRST - (n + 1) * DAY)
+    await save({
+      predictions: [
+        ...earlier.map((day) => about(day, "HOURS")),
+        about(earlier.at(-1)!, "RARE"),
+      ],
+    })
+    const lists = (from: DocumentStore) =>
+      Promise.all(
+        [["RARE"], ["HOURS"], ["RARE", "HOURS"]].map(async (series) =>
+          (
+            await all((cursor) =>
+              listPredictions(db, from, { cursor, limit: 7, series })
+            )
+          ).flat()
+        )
+      )
+    const before = await lists(store)
+    expect(before.map((rows) => rows.length)).toEqual([1, 50, 51])
+    while ((await packOldestDay(db, store, END + 9 * DAY)) !== null);
+    expect(await listPackedDays(db)).toHaveLength(31)
+    expect(await lists(store)).toEqual(before)
+
+    const opened: string[] = []
+    const watched: DocumentStore = {
+      ...store,
+      read: (name) => {
+        opened.push(name)
+        return store.read(name)
+      },
+    }
+    const series = ["RARE"]
+    const first = await listPredictions(db, watched, { series })
+    expect(first.rows).toEqual([])
+    expect(first.next).not.toBeNull()
+    expect(opened).toHaveLength(10)
+    // Whoever says how far back it goes gets all of it at once.
+    const { rows, next } = await listPredictions(db, store, {
+      series,
+      from: earlier.at(-1)!,
+    })
+    expect([rows.length, next]).toEqual([1, null])
+  })
+
   it("keeps the order of rows of the same moment, wherever a page ends", async () => {
     const ts = FIRST + HOUR
     const at = (tickers: string) =>

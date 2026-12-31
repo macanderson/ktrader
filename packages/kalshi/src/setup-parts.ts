@@ -4,13 +4,11 @@
  * Strategies page starts a bot with them and the scores job tests them, so both take
  * them from here. Safe in the browser.
  */
-import type { BotStatusDetails, Rule, RuleMarket } from "@ktrader/core"
+import type { BotStatusDetails, RuleMarket } from "@ktrader/core"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import {
-  BEST_SETUPS,
   type BestChoice,
   bestFor,
-  bodyHash,
   setKey,
   type StrategySetup,
 } from "@ktrader/core/strategy/catalog"
@@ -55,24 +53,6 @@ export function partsOfSetup(
     parts.push({ ...best, coin, market })
   }
   return parts
-}
-
-/**
- * Whether a strategy is among our best: a setup of `BEST_SETUPS` that this bot's engine
- * can trade has this very rule on this very series. The size of the rule does not count.
- * An agent gives the bot with real money nothing else (`our-best.ts` in the web app).
- */
-export function isOurBest(
-  rule: Rule,
-  series: string,
-  status: Pick<BotStatusDetails, "engine"> | null
-): boolean {
-  const hash = bodyHash(rule)
-  return BEST_SETUPS.some((setup) =>
-    partsOfSetup(setup, status)?.some(
-      ({ version, market }) => version.hash === hash && market.series === series
-    )
-  )
 }
 
 /** The name under which the test of a setup is kept (`setKey`). */

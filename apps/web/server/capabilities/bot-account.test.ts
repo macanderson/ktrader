@@ -46,8 +46,18 @@ it("lets an agent move the bot with real money to another account at once", asyn
             used: 0,
             told: null,
             usable: [
-              { subaccount: 0, cashDollars: 500, cashElsewhereDollars: 0 },
-              { subaccount: 3, cashDollars: 100, cashElsewhereDollars: 40 },
+              {
+                subaccount: 0,
+                balanceDollars: 500,
+                cashDollars: 500,
+                cashElsewhereDollars: 0,
+              },
+              {
+                subaccount: 3,
+                balanceDollars: 140,
+                cashDollars: 100,
+                cashElsewhereDollars: 40,
+              },
             ],
             hasSomethingOpen: false,
           },

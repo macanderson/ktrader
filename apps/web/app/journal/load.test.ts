@@ -1,3 +1,4 @@
+import { choiceOf, EVERY_CONTRACT } from "@ktrader/kalshi/contract-choice"
 import {
   type Db,
   type DocumentStore,
@@ -149,6 +150,37 @@ describe("the list of predictions", () => {
     expect(older.data?.score).toEqual(all.data?.score)
   })
 
+  it("is about the chosen contracts alone, and the parts add up to the whole", async () => {
+    const whole = await readJournal(opened, NEWEST)
+    expect(whole.series.toSorted()).toEqual(["KXBTC15M", "KXBTCD"])
+    const parts = await Promise.all(
+      [
+        ["KXBTC15M", "updown-15"],
+        ["KXBTCD", "above-60"],
+      ].map(async ([series, kind]) => {
+        const read = await readJournal(opened, journalRequest({ kind }))
+        const entries = entriesOf(read)
+        expect(entries.length).toBeGreaterThan(0)
+        for (const { prediction } of entries)
+          expect(prediction.ticker.split("-")[0]).toBe(series)
+        // The other one can still be chosen.
+        expect(read.series.toSorted()).toEqual(whole.series.toSorted())
+        return read
+      })
+    )
+    const count = (read: JournalRead) => read.data?.score?.n ?? 0
+    expect(count(whole)).toBeGreaterThan(0)
+    expect(parts.map(count).reduce((sum, n) => sum + n)).toBe(count(whole))
+    expect(parts.map(counted).reduce((sum, n) => sum + n)).toBe(counted(whole))
+  })
+
+  it("stays a page, with its choice, when no chosen contract has a prediction", async () => {
+    const read = await readJournal(opened, journalRequest({ asset: "EURUSD" }))
+    expect(entriesOf(read)).toEqual([])
+    expect(read.data?.score).toBeNull()
+    expect(read.series).toContain("KXBTC15M")
+  })
+
   it("says at once what a contract paid that was settled between yes and no", async () => {
     const before = entriesOf(await readJournal(opened, NEWEST))
     const { prediction } = before.find(({ outcome }) => outcome === null) ?? {}
@@ -188,6 +220,7 @@ describe("the list of predictions", () => {
     expect(journalRequest({ show: "all", before: "abc" })).toEqual({
       show: "all",
       before: "abc",
+      choice: EVERY_CONTRACT,
     })
   })
 
@@ -199,6 +232,15 @@ describe("the list of predictions", () => {
     expect(journalRequest(Object.fromEntries(address.searchParams))).toEqual({
       show: "all",
       before: "a b",
+      choice: EVERY_CONTRACT,
+    })
+    const hourly = choiceOf({ kind: "above-60" })
+    const narrowed = journalPath("calls", null, hourly)
+    expect(narrowed).toBe("/journal?show=calls&kind=above-60")
+    expect(journalRequest({ show: "calls", kind: "above-60" })).toEqual({
+      show: "calls",
+      before: null,
+      choice: hourly,
     })
   })
 })
@@ -215,6 +257,7 @@ describe("a journal that cannot be read", () => {
     )
     expect(read).toEqual({
       data: null,
+      series: [],
       held: expect.anything() as unknown,
       problems: [],
       older: null,

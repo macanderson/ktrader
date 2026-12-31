@@ -1,6 +1,6 @@
 "use client"
 
-import type { BotPlan } from "@ktrader/core"
+import type { BotPlan, Rule } from "@ktrader/core"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Dialog,
@@ -13,6 +13,10 @@ import { NumberField, SelectField, SwitchField } from "@ktrader/ui/kit/field"
 import { cn } from "@ktrader/ui/lib/utils"
 import * as React from "react"
 
+import { scoresHere, type ScoreBook } from "@/app/strategies/picked"
+import { ConfirmStrategies } from "@/components/strategies/confirm"
+import { KScorePair } from "@/components/strategy-results/k-scores"
+
 import { NotNow, Problem, type SendCommand, useSend, Words } from "./actions"
 import {
   addLeg,
@@ -20,6 +24,7 @@ import {
   editOf,
   type EditLeg,
   parseEdit,
+  ruleNamed,
   strategyChoices,
   withGrows,
   withPercent,
@@ -50,22 +55,31 @@ const draftOf = (plan: BotPlan | null): Draft => {
 /**
  * Changes what the bot trades: a list of strategies, each with its rule, its
  * coin and its share of the stake. One button opens a dialog that says what the
- * change will do, and only its button there gives the command.
+ * change will do. Its button there asks once more, with every strategy and its K scores,
+ * and only that gives the command.
  */
 export function ChangeStrategies({
   plan,
+  gone,
   lines,
+  scores,
   onCommand,
 }: {
   /** The plan as the bot's commands hold it. */
   plan: BotPlan | null
+  /** The strategies that the owner deleted, by `bodyHash`. They are no choice. */
+  gone: readonly string[]
   /** What the change will do, a paragraph each. */
   lines: readonly string[]
+  /** Null until they have been read. */
+  scores: ScoreBook | null
   onCommand: SendCommand
 }) {
   const [draft, setDraft] = React.useState<Draft | null>(null)
   const [done, setDone] = React.useState<string | null>(null)
+  const [isAsking, setAsking] = React.useState(false)
   const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
+    setAsking(false)
     setDraft(null)
     setDone(sent.text)
   })
@@ -74,6 +88,8 @@ export function ChangeStrategies({
     rows.map(({ leg }) => leg),
     draft?.plan ?? null
   )
+  const assigns =
+    rows.length === 1 ? "Assign this strategy" : "Assign these strategies"
   // What is wrong shows once "assign" was pressed, and then follows what is typed.
   const wrong = draft?.isChecked === true && !parsed.ok ? parsed : null
   const change = (key: number, to: (leg: EditLeg) => EditLeg): void => {
@@ -118,7 +134,7 @@ export function ChangeStrategies({
           if (!next && !isSending) setDraft(null)
         }}
       >
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto data-nested-dialog-open:opacity-0 sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Change strategies</DialogTitle>
             <Words lines={lines} />
@@ -129,8 +145,9 @@ export function ChangeStrategies({
             onSubmit={(event) => {
               event.preventDefault()
               setDraft((was) => was && { ...was, isChecked: true })
-              if (parsed.ok)
-                void send({ kind: "assign_set", legs: parsed.legs })
+              if (!parsed.ok) return
+              forget()
+              setAsking(true)
             }}
             className="grid gap-4"
           >
@@ -165,7 +182,11 @@ export function ChangeStrategies({
                   <SelectField
                     label="Rule"
                     value={leg.strategy}
-                    choices={strategyChoices(draft?.plan ?? null, leg.strategy)}
+                    choices={strategyChoices(
+                      draft?.plan ?? null,
+                      leg.strategy,
+                      gone
+                    )}
                     onChange={(strategy) =>
                       change(key, (was) =>
                         withStrategy(was, strategy, draft?.plan ?? null)
@@ -198,6 +219,11 @@ export function ChangeStrategies({
                         onChange={(percent) =>
                           change(key, (was) => withPercent(was, line, percent))
                         }
+                      />
+                      <ScoresHere
+                        rule={ruleNamed(leg.strategy, draft?.plan ?? null)}
+                        series={market.series}
+                        scores={scores}
                       />
                       {/* A whole stake or more has nothing to grow to. */}
                       {market.percent !== null && market.percent < 100 && (
@@ -245,7 +271,6 @@ export function ChangeStrategies({
             </div>
           </form>
           <Problem problem={wrong?.problem ?? null} />
-          <Problem problem={problem} />
           <DialogFooter>
             <NotNow />
             <Button
@@ -254,15 +279,57 @@ export function ChangeStrategies({
               disabled={isSending}
               className="touch-target"
             >
-              {isSending
-                ? "Assigning"
-                : rows.length === 1
-                  ? "Assign this strategy"
-                  : "Assign these strategies"}
+              {assigns}
             </Button>
           </DialogFooter>
+          <ConfirmStrategies
+            ask={
+              parsed.ok
+                ? {
+                    title: "Trade these strategies?",
+                    lines: ["This is all that the bot trades then."],
+                    plan: parsed.plan,
+                    scores,
+                    yes: assigns,
+                    sending: "Assigning",
+                  }
+                : null
+            }
+            isOpen={isAsking}
+            isBusy={isSending}
+            problem={problem}
+            close={() => setAsking(false)}
+            onYes={() => {
+              if (parsed.ok)
+                void send({ kind: "assign_set", legs: parsed.legs })
+            }}
+          />
         </DialogContent>
       </Dialog>
     </>
+  )
+}
+
+/** The K scores of the chosen rule on the chosen contracts. They follow every choice. */
+export function ScoresHere({
+  rule,
+  series,
+  scores,
+}: {
+  rule: Rule | null
+  series: string
+  scores: ScoreBook | null
+}) {
+  return (
+    <div className="sm:col-span-2">
+      <KScorePair
+        scores={
+          rule === null || scores === null
+            ? null
+            : scoresHere(scores, rule, series)
+        }
+        unscored={scores === null ? "Scores not read yet" : "No scores yet"}
+      />
+    </div>
   )
 }
