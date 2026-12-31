@@ -21,7 +21,7 @@ export function barOf(pathname: string): Bar {
   if (isCurrent("/flow", pathname))
     return { hasPrice: true, hasCall: true, hasTotals: true }
   // These two pages say what an account is worth themselves.
-  const hasTotals = pathname !== "/" && !isCurrent("/bot", pathname)
+  const hasTotals = pathname !== "/" && !isCurrent("/bots", pathname)
   const facts = contractWith(/^\/markets\/([^/]+)$/.exec(pathname)?.[1] ?? "")
   return {
     hasPrice: facts !== null && hasLiveOdds(facts),

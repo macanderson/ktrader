@@ -9,7 +9,7 @@ import {
   openAt as openBot,
   openRow as openTraded,
   panel,
-  traded,
+  show,
 } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
 import { explained, seen, test } from "./support"
@@ -78,9 +78,9 @@ const LEARNED_13 =
 const NEW_ONE = "Favorites above 98¢ 2: once a window, bid just below the offer"
 const HOURLY = "Hourly levels above 98¢ 1: once an hour"
 
-/** The button of a line, inside `place`: its name goes on with the contracts and the scores. */
+/** The link of a line, inside `place`: its name goes on with the contracts and the scores. */
 const pressOf = (place: Locator | Page, title: string): Locator =>
-  place.getByRole("button", {
+  place.getByRole("link", {
     name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
   })
 
@@ -88,12 +88,25 @@ const pressOf = (place: Locator | Page, title: string): Locator =>
 const row = (main: Locator, title: string): Locator =>
   main.getByRole("listitem").filter({ has: pressOf(main.page(), title) })
 
-/** Opens a line to everything about its strategy. */
+/** Presses a line, which leads to the page of its strategy, and gives what is on that. */
 async function openRow(main: Locator, title: string): Promise<Locator> {
-  const found = row(main, title)
-  await pressOf(found, title).click()
-  await expect(found.getByRole("button", { name: "The rule" })).toBeVisible()
-  return found
+  const page = main.page()
+  await pressOf(row(main, title), title).click()
+  await expect(panel(seen(page.getByRole("main")), "The rule")).toBeVisible()
+  const opened = seen(page.getByRole("main"))
+  await expect(opened.getByRole("status")).toHaveCount(0)
+  // Next sends the title of a page after its content.
+  await expect(page).toHaveTitle(/\S/)
+  return opened
+}
+
+/** From the page of a strategy back to the list. */
+async function backToAll(page: Page): Promise<Locator> {
+  await seen(page.getByRole("main"))
+    .getByRole("link", { name: "All strategies" })
+    .click()
+  await expect(page).toHaveURL(/\/strategies$/)
+  return settled(page)
 }
 
 /** The titles of an asset class in their order. */
@@ -102,7 +115,7 @@ const order = (main: Locator, name = "Crypto"): Promise<string[]> =>
     .getByRole("listitem")
     .evaluateAll((lines) =>
       lines.map(
-        (line) => line.querySelector("button span span span")?.textContent ?? ""
+        (line) => line.querySelector("a span span span")?.textContent ?? ""
       )
     )
 
@@ -151,8 +164,8 @@ test.describe("Strategies", () => {
     await expect(line).toContainText(
       /Improving|Getting worse|No clear change|Too early/
     )
-    await openRow(main, LEARNED_5)
-    const chart = line.getByRole("region", { name: /^Is it improving/ })
+    const opened = await openRow(main, LEARNED_5)
+    const chart = opened.getByRole("region", { name: /^Is it improving/ })
     await expect(chart).toContainText("in the last 4 weeks")
     // The arrow keys read out one week after the other.
     const weeks = chart.getByRole("slider")
@@ -168,12 +181,11 @@ test.describe("Strategies", () => {
     ).toHaveCount(1)
     await looksRight(page, "strategies-trend")
     await expectNoSidewaysScroll(page)
-    // Closed again, so that only the strategies are items of the list.
-    await pressOf(line, LEARNED_5).click()
-    const sort = main.getByRole("group", { name: "Sort by" })
+    const all = await backToAll(page)
+    const sort = all.getByRole("group", { name: "Sort by" })
     for (const name of await sort.getByRole("button").allTextContents()) {
       await sort.getByRole("button", { name }).click()
-      expect(await order(main)).toHaveLength(STRATEGY_VERSIONS.length)
+      expect(await order(all)).toHaveLength(STRATEGY_VERSIONS.length)
     }
   })
 
@@ -181,16 +193,26 @@ test.describe("Strategies", () => {
     page,
     context,
   }) => {
-    const main = await open(page, context)
-    const undo = page.getByRole("button", { name: "Undo" })
-    // One from its details. The bots that have it keep it.
-    const held = await openRow(main, LEARNED_5)
+    // One from its page. The bots that have it keep it.
+    const held = await openRow(await open(page, context), LEARNED_5)
     await held.getByRole("button", { name: `Delete ${LEARNED_5}` }).click()
-    await expect(row(main, LEARNED_5)).toHaveCount(0)
     await expect(
       page.getByText(/^Deleted Learned odds 5.* keep it\.$/)
     ).toBeVisible()
-    await undo.click()
+    await expect(
+      held.getByRole("button", { name: `Put back ${LEARNED_5}` })
+    ).toBeVisible()
+    // Nobody makes a new bot with a deleted one.
+    await expect(
+      held.getByRole("link", { name: "New bot with it" })
+    ).toHaveCount(0)
+    await expect(row(await backToAll(page), LEARNED_5)).toHaveCount(0)
+    await page.goBack()
+    await held.getByRole("button", { name: `Put back ${LEARNED_5}` }).click()
+    await expect(
+      held.getByRole("link", { name: "New bot with it" })
+    ).toHaveCount(1)
+    const main = await backToAll(page)
     await expect(row(main, LEARNED_5)).toHaveCount(1)
     // Several from the list.
     await main.getByRole("button", { name: "Select" }).click()
@@ -236,7 +258,7 @@ test.describe("Strategies", () => {
     await expect(page).toHaveURL(/\/strategies$/)
   })
 
-  test("opens to what a strategy made in its tests and with each bot", async ({
+  test("leads to what a strategy made in its tests and with bots", async ({
     page,
     context,
   }) => {
@@ -248,21 +270,24 @@ test.describe("Strategies", () => {
     await expect(held).toContainText("Assigned to the paper bot")
     await expect(held).toContainText("on each contract after fees")
     await expect(held).toContainText("1 trade on 1 day so far")
+    await expect(page).toHaveURL(/\/strategies\/learned-odds@5$/)
     // Every line names its coin: the test on each one, and the bot where it traded.
     for (const coin of ["Bitcoin", "Ethereum", "Solana", "XRP"])
       await expect(
         held.getByRole("rowheader", { name: `${coin} test`, exact: true })
       ).toHaveCount(1)
     await expect(
-      held.getByRole("rowheader", { name: "Bitcoin paper bot" })
+      held.getByRole("rowheader", { name: "Bitcoin on paper" })
     ).toHaveCount(1)
     await expect(held).toContainText("its test on Bitcoin made")
-    await expect(held).toContainText("Too few trades on Bitcoin to compare")
+    await expect(held).toContainText(
+      "Too few paper trades on Bitcoin to compare"
+    )
     await reachedByKeyboard(
       held.getByRole("group", { name: "Results of Learned odds 5" })
     )
     // Money is in dollars, and a range is said in words.
-    await expect(main).not.toContainText("±")
+    await expect(held).not.toContainText("±")
     await held
       .getByRole("button", { name: "The last 7, 28, and 90 days" })
       .click()
@@ -274,26 +299,27 @@ test.describe("Strategies", () => {
         recent.getByRole("columnheader", { name: `Last ${days} days` })
       ).toHaveCount(1)
     await expect(
-      recent.getByRole("row").filter({ hasText: "Paper bot" })
+      recent.getByRole("row").filter({ hasText: "Paper" })
     ).toHaveCount(1)
-    await held.getByRole("button", { name: "The rule" }).click()
     await expect(
       held.getByRole("term").filter({ hasText: "Buys" })
     ).toHaveCount(1)
+    await looksRight(page, "strategy-version")
+    await expectNoSidewaysScroll(page)
     // New in the list: nothing is known about it yet, and it can be assigned all the same.
-    const fresh = await openRow(main, NEW_ONE)
+    const fresh = await openRow(await backToAll(page), NEW_ONE)
     await expect(fresh).toContainText("No test of the last weeks yet.")
     await expect(
       fresh.getByRole("button", { name: /^Assign to the real-money bot/ })
     ).toBeEnabled()
     // The scores of a night with what they mean in money.
-    const scored = await openRow(main, LEARNED_12)
+    const scored = await openRow(await backToAll(page), LEARNED_12)
     await expect(scored).toContainText("$100 became $210 in 90 days")
     await expect(scored.getByRole("link", { name: "Test it" })).toHaveAttribute(
       "href",
       "/backtest?rule=version%3Alearned-odds%4012"
     )
-    await looksRight(page, "strategies-open")
+    await looksRight(page, "strategy-scored")
     await expectNoSidewaysScroll(page)
   })
 
@@ -371,12 +397,13 @@ test.describe("Strategies", () => {
       "is assigned. The next start trades it."
     )
     await expect(favorites).toContainText("Assigned to the real-money bot")
-    await expect(favorites).toContainText("Real money has it, not running")
-    // The paper bot keeps its own.
-    await expect(row(main, LEARNED_5)).toContainText(
-      "Paper has it, not running"
+    const all = await backToAll(page)
+    await expect(row(all, LEARNED_12)).toContainText(
+      "Real money has it, not running"
     )
-    await expect(row(main, LEARNED_5)).not.toContainText("Real money has it")
+    // The paper bot keeps its own.
+    await expect(row(all, LEARNED_5)).toContainText("Paper has it, not running")
+    await expect(row(all, LEARNED_5)).not.toContainText("Real money has it")
     const settings = await openBot(page, "/bot?tab=setup")
     const strategy = panel(settings, "Strategy")
     await expect(strategy).toContainText("Learned odds 12")
@@ -390,50 +417,50 @@ test.describe("Strategies", () => {
   }) => {
     await ask(context, "strategies", true)
     const bot = await openBot(page, "/bot?side=paper")
-    const line = traded(bot, "Bitcoin 15-minute")
-    await expect(line).toContainText(LEARNED_5)
-    await expect(line).toContainText("Too early to tell")
-    await expect(line).toContainText(/Bot \+[\d.]+¢ 1 trade/)
-    await expect(line).toContainText(/Test \+[\d.]+¢ [\d,]+ trades/)
-    // The same for the asset class, with how long it takes to tell more.
-    await expect(panel(bot, "What it trades")).toContainText(
-      "It takes 30 trades on 5 days to tell more."
+    const against = panel(bot, "Against the tests")
+    await expect(against).toContainText(/Trades found.*\d×2 of [\d.]+ expected/)
+    await expect(against).toContainText("Too early to tell")
+    await expect(against).toContainText(/[+−][\d.]+¢ in the tests/)
+    await expect(against).toContainText(
+      "It takes 30 trades on 5 days to tell luck from a difference."
     )
     await looksRight(page, "bot-strategy")
-    await panel(bot, "What it trades")
-      .getByRole("link", { name: "Strategies" })
-      .click()
-    await expect(page).toHaveURL(/\/strategies$/)
+    // What the strategy is stands on its own page, one press away.
+    await show(bot, "Settings")
+    await panel(bot, "Strategy").getByRole("link", { name: LEARNED_5 }).click()
+    await expect(page).toHaveURL(/\/strategies\/learned-odds@5$/)
   })
 
   test("shows each strategy of a bot that trades two at once with its own trades", async ({
     page,
     context,
   }) => {
-    const main = await open(page, context, "several")
+    let main = await open(page, context, "several")
     const paperOn = (place: Locator, coin: string): Locator =>
-      place.getByRole("rowheader", { name: `${coin} paper bot` })
+      place.getByRole("rowheader", { name: `${coin} on paper` })
     // What the one bought on Bitcoin and the other on Ethereum stays apart.
     for (const [title, coin, other] of [
       [LEARNED_5, "Bitcoin", "Ethereum"],
       [LEARNED_2, "Ethereum", "Bitcoin"],
     ] as const) {
+      // The line names every coin of its tests, and its page the one that the bot trades.
+      await expect(pressOf(main, title)).toContainText(coin)
       const held = await openRow(main, title)
-      // The line names every coin of its tests, and its details the one that the bot trades.
-      await expect(pressOf(held, title)).toContainText(coin)
       await expect(held).toContainText("Assigned to the paper bot")
       await expect(paperOn(held, coin)).toHaveCount(1)
       await expect(paperOn(held, other)).toHaveCount(0)
+      main = await backToAll(page)
     }
     await looksRight(page, "strategies-several")
     const bot = await openBot(page, "/bot?side=paper")
-    for (const [name, title] of [
-      ["Bitcoin 15-minute", LEARNED_5],
-      ["Ethereum 15-minute", LEARNED_2],
+    const parts = panel(bot, "By strategy").getByRole("row")
+    for (const [coin, title] of [
+      ["Bitcoin", LEARNED_5],
+      ["Ethereum", LEARNED_2],
     ] as const) {
-      const line = traded(bot, name)
-      await expect(line).toContainText(title)
-      await expect(line).toContainText(/Bot \+[\d.]+¢ 1 trade/)
+      const line = parts.filter({ hasText: title })
+      await expect(line).toContainText(coin)
+      await expect(line).toContainText(/1 of [\d.]+/)
     }
     await looksRight(page, "bot-several")
   })
@@ -445,8 +472,8 @@ test.describe("Strategies", () => {
     const main = await open(page, context, "hours")
     const HOURS = "Bitcoin (hourly levels, last 15 minutes)"
     expect((await order(main))[0]).toBe(HOURLY)
+    await expect(row(main, HOURLY)).toContainText("Paper trades it")
     const hours = await openRow(main, HOURLY)
-    await expect(hours).toContainText("Paper trades it")
     await expect(hours).toContainText("Assigned to the paper bot")
     await expect(
       hours.getByRole("rowheader", { name: `${HOURS} test`, exact: true })
@@ -458,10 +485,13 @@ test.describe("Strategies", () => {
       "/backtest?rule=version%3Aladder-above-98%401"
     )
     await looksRight(page, "strategies-hours")
-    const bot = await openBot(page, "/bot?side=paper")
+    const bot = await openBot(page, "/bot?side=paper&tab=live")
     const line = await openTraded(bot, "Bitcoin Hourly levels")
-    await expect(line).toContainText(HOURLY)
-    await expect(line).toContainText(/Test [+−]?[\d.]+¢ 630 trades/)
+    await expect(line).toContainText("YES called at 2:47 PM")
+    await show(bot, "Settings")
+    await expect(
+      panel(bot, "Strategies").getByRole("link", { name: HOURLY })
+    ).toHaveAttribute("href", "/strategies/ladder-above-98@1")
   })
 
   test("asks before another strategy ends the paper run", async ({
@@ -516,19 +546,20 @@ test.describe("Strategies", () => {
     context,
   }) => {
     const main = await open(page, context)
-    const assign = async (name: string): Promise<void> =>
-      (await openRow(main, name))
+    const assign = async (from: Locator, name: string): Promise<void> =>
+      (await openRow(from, name))
         .getByRole("button", { name: `Assign to the real-money bot: ${name}` })
         .click()
-    const has = (name: string): Locator =>
-      row(main, name).getByText("Real money has it, not running")
+    const its = seen(page.getByRole("main")).getByText(
+      "Assigned to the real-money bot"
+    )
     const dialog = page.getByRole("dialog")
     // Nobody chose a strategy for this bot yet, so there is none to lose.
-    await assign(LEARNED_12)
+    await assign(main, LEARNED_12)
     await dialog.getByRole("button", { name: "Trade this strategy" }).click()
     await expect(dialog).toBeHidden()
-    await expect(has(LEARNED_12)).toHaveCount(1)
-    await assign(LEARNED_10)
+    await expect(its.first()).toBeVisible()
+    await assign(await backToAll(page), LEARNED_10)
     await expect(dialog).toContainText(
       "The real-money bot has a strategy already. This one takes its place."
     )
@@ -538,6 +569,10 @@ test.describe("Strategies", () => {
     await looksRight(page, "strategies-in-place-of-one")
     await dialog.getByRole("button", { name: "Trade only this one" }).click()
     await expect(dialog).toBeHidden()
+    await expect(its.first()).toBeVisible()
+    const all = await backToAll(page)
+    const has = (name: string): Locator =>
+      row(all, name).getByText("Real money has it, not running")
     await expect(has(LEARNED_10)).toHaveCount(1)
     await expect(has(LEARNED_12)).toHaveCount(0)
   })
@@ -576,7 +611,9 @@ test.describe("Strategies", () => {
       .getByRole("dialog")
       .getByRole("button", { name: "Delete the strategy" })
       .click()
-    await expect(row(main, "My patient one")).toHaveCount(0)
+    // Its page is gone, so the list comes next.
+    await expect(page).toHaveURL(/\/strategies$/)
+    await expect(row(await settled(page), "My patient one")).toHaveCount(0)
     await page.reload()
     await expect(row(await settled(page), "My patient one")).toHaveCount(0)
   })

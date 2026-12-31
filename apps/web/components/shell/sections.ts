@@ -23,7 +23,7 @@ export interface Section {
 export const SECTIONS: Section[] = [
   { href: "/", label: "Home", icon: HomeIcon },
   { href: "/markets", label: "Markets", icon: MarketsIcon },
-  { href: "/bot", label: "Bot", icon: BotIcon },
+  { href: "/bots", label: "Bots", icon: BotIcon },
   { href: "/strategies", label: "Strategies", icon: StrategiesIcon },
   { href: "/backtest", label: "Backtest", icon: BacktestIcon },
   { href: "/journal", label: "Journal", icon: JournalIcon },
@@ -33,14 +33,16 @@ export const SECTIONS: Section[] = [
   { href: "/lab", label: "Lab", icon: LabIcon },
 ]
 
-const ON_TABS = new Set(["/", "/markets", "/bot", "/strategies"])
+const ON_TABS = new Set(["/", "/markets", "/bots", "/strategies"])
 
 /** A phone has room for four of them. The rest sit behind "More". */
 export const TAB_SECTIONS = SECTIONS.filter(({ href }) => ON_TABS.has(href))
 export const MORE_SECTIONS = SECTIONS.filter(({ href }) => !ON_TABS.has(href))
 
-/** True for the page itself and everything under it. */
+/** True for the page itself and everything under it. The page of one bot, `/bot`, counts as under `/bots`. */
 export const isCurrent = (href: string, pathname: string): boolean =>
   href === "/"
     ? pathname === "/"
-    : pathname === href || pathname.startsWith(`${href}/`)
+    : pathname === href ||
+      pathname.startsWith(`${href}/`) ||
+      (href === "/bots" && isCurrent("/bot", pathname))

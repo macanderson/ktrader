@@ -102,6 +102,8 @@ export interface BotsView {
   away: { bot: ListedBot; run: RunLine | null }[]
   /** The capital of every account at Kalshi that the bots with real money trade in, added up. Null when none of them has said. */
   capital: Micros | null
+  /** The series that a bot with real money trades or holds something on. No other one may trade them with real money: `seriesProblem` in the core says why. */
+  taken: string[]
   /** Why no bot can be made right now, as a sentence. Null when one can. */
   noNewBot: string | null
   /** Why there are no runs here, as a sentence. Null when they were read. */

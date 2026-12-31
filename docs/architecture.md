@@ -505,7 +505,8 @@ A version for up-or-down contracts is followed on the series of every coin, each
 itself, and the results of each series are a document of their own.
 
 `readStrategies` in `apps/web/app/strategies/load.ts` puts these results next to the
-backtests and to what the two bots made. A bot's trades on a series are held against the
+backtests and to what the bots made. All bots with real money count together there, and so do
+all on paper. A bot's trades on a series are held against the
 test on the same series (`liveByPart` in `packages/core/src/strategy/compare.ts`), never
 against another one's. A backtest counts for the coin whose prices it ran with. The
 Strategies page shows all of it and assigns a version to a bot, and `docs/bot.md` says what
@@ -681,13 +682,15 @@ The app is laid out by asset class (crypto, stock indexes), then by contract typ
 contract type its place in every list and a page of its own. No page
 names a series, except for the live odds that only Bitcoin's contracts have (`hasLiveOdds`).
 
-| Page                  | Answers                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------ |
-| `/`                   | What both accounts are worth and made, and every market that the bots are on               |
-| `/markets`            | Which contract types there are, and who trades each                                        |
-| `/markets/<contract>` | One contract type: both bots, the live odds, each strategy against its test, newest trades |
-| `/bot`                | One bot now: what it holds, and whether its edge is better or worse than its test promised |
-| `/strategies`         | What can be traded, best first in each asset class, and the record of paper and real money |
+| Page                    | Answers                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `/`                     | What both accounts are worth and made, and every market that the bots are on               |
+| `/markets`              | Which contract types there are, and who trades each                                        |
+| `/markets/<contract>`   | One contract type: both bots, the live odds, each strategy against its test, newest trades |
+| `/bots`                 | Every bot: its share of the capital, its trades and its profit against the tests           |
+| `/bot`                  | One bot: the profit and loss of its run against the tests, what it does now, its settings  |
+| `/strategies`           | What can be traded, best first in each asset class, and the record of paper and real money |
+| `/strategies/<version>` | One version: every run it took part in, its tests, and its rule                            |
 
 `contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as
 `/markets/btc-updown-15`. `/levels` leads to the page that took its place.

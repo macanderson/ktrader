@@ -14,6 +14,7 @@ import {
 import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 import { CheckIcon } from "lucide-react"
+import type { Route } from "next"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import * as React from "react"
@@ -21,7 +22,7 @@ import * as React from "react"
 import { NotNow, Problem } from "@/app/bot/actions"
 import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
-import { type BotSide, sidePath } from "@/app/bot/side"
+import { type BotSide, botPath } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
 import {
   moveWords,
@@ -86,8 +87,8 @@ export async function changeListed(
   }
 }
 
-/** Runs one request at a time and reads the page again after one that worked. */
-export function useRequest(onDone?: () => void) {
+/** Runs one request at a time and reads the page again after one that worked. With `next`, that page takes its place. */
+export function useRequest(onDone?: () => void, next?: Route) {
   const router = useRouter()
   const [busy, setBusy] = React.useState<string | null>(null)
   const [ended, setEnded] = React.useState<Ended | null>(null)
@@ -99,7 +100,10 @@ export function useRequest(onDone?: () => void) {
     setBusy(null)
     setEnded(answer)
     if (answer.ok) {
-      startReading(() => router.refresh())
+      startReading(() => {
+        if (next !== undefined) router.push(next)
+        router.refresh()
+      })
       onDone?.()
     }
     return answer
@@ -234,7 +238,7 @@ export function AssignButtons({
           asked !== null &&
           asks?.canAdd === true && (
             <Link
-              href={sidePath(asked, "setup")}
+              href={botPath(asked, "setup")}
               className={cn(
                 buttonVariants({ variant: "outline" }),
                 "touch-target"
@@ -363,9 +367,9 @@ export function Proposals({
   )
 }
 
-/** Deletes a saved rule after asking once: unlike every other strategy, nobody can put it back. */
+/** Deletes a saved rule after asking once: unlike every other strategy, nobody can put it back. It stands on the page of that rule, which is gone then. */
 export function DeleteSaved({ id, name }: { id: string; name: string }) {
-  const { busy, ended, run, forget } = useRequest()
+  const { busy, ended, run, forget } = useRequest(undefined, "/strategies")
   const [isOpen, setOpen] = React.useState(false)
   return (
     <>
