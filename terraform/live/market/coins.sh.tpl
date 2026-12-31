@@ -26,7 +26,10 @@ StartLimitIntervalSec=0
 
 [Service]
 User=ktrader-coins
-Environment=TAPE_BUCKET=${bucket} AWS_REGION=${region} TAPE_COINS=${coins}
+Environment=TAPE_BUCKET=${bucket} AWS_REGION=${region}
+Environment=TAPE_KRAKEN_PAIRS=${kraken_pairs}
+Environment=TAPE_BITSTAMP_PAIRS=${bitstamp_pairs}
+Environment=TAPE_KRAKEN_TOKEN_CONNECTIONS=${kraken_token_connections}
 Environment=TAPE_DIR=/var/lib/ktrader-coins/files
 ExecStart=/usr/local/bin/ktrader-tape coins
 Restart=always
