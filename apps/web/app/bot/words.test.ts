@@ -1092,7 +1092,7 @@ describe("what could not be read", () => {
     expect(readingProblems(reading())).toEqual([])
   })
 
-  it("says that damaged commands read as off", () => {
+  it("says that a running bot goes on with its last commands when they are damaged", () => {
     expect(
       readingProblems({
         controlProblem: "damaged",
@@ -1100,7 +1100,7 @@ describe("what could not be read", () => {
         statusUnreachable: false,
       })
     ).toEqual([
-      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. The strategy, the trade size and the limits that you chose are lost. Assign a strategy on the Strategies page and save the trading settings again. Then start the bot.",
+      "The bot's commands in file storage are damaged. A bot that is running goes on with the last ones it read, until you stop it. The strategy, the trade size and the limits that you chose are lost. Assign a strategy on the Strategies page and save the trading settings again. Then start the bot.",
     ])
   })
 

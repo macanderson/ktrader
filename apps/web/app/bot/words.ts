@@ -648,7 +648,7 @@ export function readingProblems({
       controlProblem === "damaged"
         ? lostWords(
             lost,
-            "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing."
+            "The bot's commands in file storage are damaged. A bot that is running goes on with the last ones it read, until you stop it."
           )
         : lostWords(lost)
     )
