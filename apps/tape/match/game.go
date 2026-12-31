@@ -60,11 +60,11 @@ var polyLeagues = func() map[string]bool {
 var (
 	// kalshiShort reads the event's sub title "LEE vs EVE (Jan 1)".
 	kalshiShort = regexp.MustCompile(`^(\S+) vs (\S+) \(`)
-	// kalshiDay reads the day from the event ticker: "…-27JAN04ATLPHI" and "…-27JAN031600LICESC".
+	// kalshiDay reads the day from the event ticker: "…-27JAN04NOREAS" and, with a time, "…-27JAN041600NOREAS".
 	kalshiDay = regexp.MustCompile(`-(\d{2})([A-Z]{3})(\d{2})`)
-	// kalshiSpread reads "Cleveland wins by over 37.5 points" and "Leeds United wins by more than 2.5 goals?".
+	// kalshiSpread reads "Easton wins by over 4.5 points" and "Easton wins by more than 2.5 goals?".
 	kalshiSpread = regexp.MustCompile(`^(?:Will the )?(.+?) wins? by (?:more than|over) [0-9.]+ \w+\??$`)
-	// polyGame reads the market's slug "nba-phi-phx-2026-12-30" with what follows the day.
+	// polyGame reads the market's slug "nba-nor-eas-2027-01-04" with what follows the day.
 	polyGame = regexp.MustCompile(`^([a-z0-9]+)-([a-z0-9]+)-([a-z0-9]+)-(\d{4}-\d{2}-\d{2})(?:-(.+))?$`)
 )
 
@@ -233,7 +233,7 @@ func sameFixture(a, b fixture) (bOf [2]int, ok bool) {
 	return [2]int{0, 1}, true
 }
 
-// sameName holds when every word of the shorter name is in the longer one: "Leeds United" and "Leeds United FC".
+// sameName holds when every word of the shorter name is in the longer one: "Harbour Town" and "Harbour Town FC".
 // A single short word like "LA" is not enough.
 func sameName(a, b string) bool {
 	short, long := words(a), words(b)

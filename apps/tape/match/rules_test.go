@@ -163,6 +163,21 @@ func TestGamePairsLeagueDayTeamsAndBet(t *testing.T) {
 	}
 }
 
+func TestTwoGamesOfTheSameTeamsOnOneDayAreNotGuessed(t *testing.T) {
+	early := gameKalshi("Game", "EAS", "Easton", "Easton wins", "structured", "")
+	late := early
+	late.EventTicker, late.Ticker = "KXG-27JAN041900NOREAS", "KXG-27JAN041900NOREAS-EAS"
+	poly := Poly{ConditionID: "0xm", Slug: "nba-nor-eas-2027-01-04", EventTitle: "Owls vs. Tigers", Question: "Owls vs. Tigers", Tags: []string{"sports"}, SportsType: "moneyline",
+		Outcomes: []string{"Owls", "Tigers"}, Assets: []string{"0xm-owls", "0xm-tigers"}, End: at("2027-01-05T01:00:00Z")}
+	if rows := run(t, []Poly{poly}, []Kalshi{early}).Rows; len(rows) != 1 {
+		t.Fatalf("one game: rows %v", sides(rows))
+	}
+	result := run(t, []Poly{poly}, []Kalshi{early, late})
+	if len(result.Rows) != 0 || len(result.Waiting) != 0 {
+		t.Fatalf("rows %v: which of the two games the token means is not known", sides(result.Rows))
+	}
+}
+
 func TestGameWithADrawPairsEachYesAndNo(t *testing.T) {
 	soccer := func(suffix, yes string) Kalshi {
 		return Kalshi{

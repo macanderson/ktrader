@@ -2,6 +2,7 @@ package match
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -89,7 +90,7 @@ func TestANoAndTheJudgesOwnBlockGiveNoRowAndAreStoredToo(t *testing.T) {
 	}
 }
 
-func TestAWrongAnswerIsAnErrorAndIsNotStored(t *testing.T) {
+func TestAWrongAnswerIsNotStoredAndThePairWaits(t *testing.T) {
 	polys, kalshis := ipoPair()
 	for name, verdict := range map[string]Verdict{
 		"an unknown kind":              {Kind: "maybe"},
@@ -97,12 +98,63 @@ func TestAWrongAnswerIsAnErrorAndIsNotStored(t *testing.T) {
 		"an outcome that is not there": {Kind: "same", YesOutcome: 2},
 	} {
 		answers, _ := OpenAnswers(filepath.Join(t.TempDir(), "answers.jsonl"))
-		if _, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: &fixedJudge{verdict: verdict}}); err == nil {
-			t.Fatalf("%s has to be an error", name)
+		result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: &fixedJudge{verdict: verdict}})
+		if err != nil || len(result.Rows) != 0 || result.Failed != 1 || result.Asked != 0 || len(result.Waiting) != 1 {
+			t.Fatalf("%s: %d rows, %d failed, %d asked, %d wait, error %v", name, len(result.Rows), result.Failed, result.Asked, len(result.Waiting), err)
 		}
 		if _, known := answers.Get(Pair{Poly: polys[0], Kalshi: kalshis[0]}); known {
 			t.Fatalf("%s was stored and would never be asked for again", name)
 		}
+	}
+}
+
+// failingJudge fails on the pairs it is told to, and says `same` to the others.
+type failingJudge struct {
+	fails func(n int) bool
+	asked int
+}
+
+func (j *failingJudge) Judge(_ context.Context, _ Pair) (Verdict, error) {
+	j.asked++
+	if j.fails(j.asked) {
+		return Verdict{}, errors.New("the stand-in is down")
+	}
+	return Verdict{Kind: "same", YesOutcome: 0, By: "model:stand-in"}, nil
+}
+
+func manyPairs(n int) ([]Poly, []Kalshi) {
+	var polys []Poly
+	var kalshis []Kalshi
+	for i := range n {
+		question := fmt.Sprintf("Will Quillco open store number %d before July 2027?", 100+i)
+		polys = append(polys, yesNoPoly(fmt.Sprintf("0x%02d", i), fmt.Sprintf("quillco-%d", i), question, "2027-07-01T04:00:00Z"))
+		kalshis = append(kalshis, Kalshi{Ticker: fmt.Sprintf("KXQ-%02d", i), EventTitle: question, Title: question, Close: at("2027-07-01T03:59:00Z")})
+	}
+	return polys, kalshis
+}
+
+func TestOnePairTheJudgeCannotAnswerDoesNotHoldUpTheOthers(t *testing.T) {
+	polys, kalshis := manyPairs(8)
+	judge := &failingJudge{fails: func(n int) bool { return n == 2 }}
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Judge: judge})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Failed != 1 || len(result.Waiting) != 1 || result.Asked != judge.asked-1 || len(result.Rows) != 2*result.Asked {
+		t.Fatalf("%d failed, %d wait, %d asked of %d, %d rows", result.Failed, len(result.Waiting), result.Asked, judge.asked, len(result.Rows))
+	}
+}
+
+func TestAJudgeThatKeepsFailingEndsTheRun(t *testing.T) {
+	polys, kalshis := manyPairs(12)
+	judge := &failingJudge{fails: func(n int) bool { return n > 1 }}
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Judge: judge})
+	if err == nil || !strings.Contains(err.Error(), "5 times in a row") || judge.asked != 1+judgeGivesUpAfter {
+		t.Fatalf("error %v after %d questions", err, judge.asked)
+	}
+	// What was found before is kept.
+	if len(result.Rows) != 2 || result.Asked != 1 {
+		t.Fatalf("%d rows, %d asked", len(result.Rows), result.Asked)
 	}
 }
 

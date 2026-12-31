@@ -30,7 +30,7 @@ func words(text string) []string {
 	return out
 }
 
-// hundredths reads a decimal like "37,999.99" or "-4.5" as a count of hundredths. Prices of strikes and
+// hundredths reads a decimal like "20,999.99" or "-4.5" as a count of hundredths. Prices of strikes and
 // lines are compared exactly, never as floating point.
 func hundredths(text string) (int64, bool) {
 	text = strings.ReplaceAll(strings.TrimSpace(text), ",", "")

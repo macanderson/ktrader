@@ -10,14 +10,14 @@ import (
 // Price levels: a coin, a moment and a price that it is above.
 //
 // Near, not same. Kalshi asks whether the 60-second average of CF Benchmarks' real-time index before the moment is
-// above a strike like 37999.99, so at least 38000.00. Polymarket asks whether the close of Binance's one-minute
+// above a strike like 20999.99, so at least 21000.00. Polymarket asks whether the close of Binance's one-minute
 // candle at the moment is higher than 38000. Ranges ("between") have other widths on the two venues and are left
 // to the candidates.
 
 // kalshiLevel reads "Bitcoin price on Dec 31, 2026?" and "Ethereum price at Dec 31, 2026 at 5pm EST?".
 var kalshiLevel = regexp.MustCompile(`^(.+?) price (?:on|at) .+\?$`)
 
-// polyLevel reads "Will the price of Bitcoin be above $40,000 on January 1?".
+// polyLevel reads "Will the price of Bitcoin be above $21,000 on January 2?".
 var polyLevel = regexp.MustCompile(`^Will the price of (.+?) be above \$([0-9][0-9,.]*) on .+\?$`)
 
 var level = rule{

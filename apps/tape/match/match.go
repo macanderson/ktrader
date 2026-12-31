@@ -68,14 +68,14 @@ type Kalshi struct {
 	Rules       string
 	// StrikeType is greater, greater_or_equal, less, less_or_equal, between, structured or custom.
 	StrikeType string
-	// Floor and Cap are the strikes as Kalshi writes them, like "37999.99". Empty without one.
+	// Floor and Cap are the strikes as Kalshi writes them, like "20999.99". Empty without one.
 	Floor string
 	Cap   string
 	// City is `custom_strike.City` of a weather market.
 	City  string
 	Open  time.Time
 	Close time.Time
-	// Volume and Volume24h count contracts, as Kalshi writes them ("52014.93"). They are no prices.
+	// Volume and Volume24h count contracts, as Kalshi writes them ("793.50"). They are no prices.
 	Volume    string
 	Volume24h string
 }
@@ -143,11 +143,17 @@ type Result struct {
 	Rows []Row
 	// Blocked counts Polymarket markets that never.go kept out.
 	Blocked int
+	// Failed counts candidates on which the judge gave an error or an answer that Verdict.Valid refuses.
+	// They are in Waiting and are asked again in the next run.
+	Failed int
 	// Waiting are candidates that nobody has judged yet.
 	Waiting []Pair
 	// Asked counts the questions this run put to the judge.
 	Asked int
 }
+
+// judgeGivesUpAfter failures in a row end a run: the provider is down or the key is wrong, and the rest would fail too.
+const judgeGivesUpAfter = 5
 
 // Run finds every twin. The same input gives the same rows in the same order.
 func Run(ctx context.Context, in Input) (Result, error) {
@@ -170,8 +176,10 @@ func Run(ctx context.Context, in Input) (Result, error) {
 	rows, rest := byRules(polys, kalshis)
 	out.Rows = rows
 
+	failedInARow := 0
 	for _, pair := range Candidates(rest, kalshis) {
 		if err := ctx.Err(); err != nil {
+			sortRows(out.Rows)
 			return out, err
 		}
 		verdict, known := in.Answers.Get(pair)
@@ -181,15 +189,24 @@ func Run(ctx context.Context, in Input) (Result, error) {
 				continue
 			}
 			var err error
-			if verdict, err = in.Judge.Judge(ctx, pair); err != nil {
-				return out, err
+			if verdict, err = in.Judge.Judge(ctx, pair); err == nil {
+				// A wrong answer is not stored: stored once, it would never be asked for again.
+				err = verdict.Valid(len(pair.Poly.Outcomes))
 			}
+			if err != nil {
+				// One pair that the judge cannot answer must not hold up the others on every run. It waits.
+				out.Waiting = append(out.Waiting, pair)
+				out.Failed++
+				if failedInARow++; failedInARow >= judgeGivesUpAfter {
+					sortRows(out.Rows)
+					return out, fmt.Errorf("the judge failed %d times in a row, the last time on %s: %w", failedInARow, pair.Key(), err)
+				}
+				continue
+			}
+			failedInARow = 0
 			out.Asked++
-			// A wrong answer is not stored: stored once, it would never be asked for again.
-			if err := verdict.Valid(len(pair.Poly.Outcomes)); err != nil {
-				return out, fmt.Errorf("the judge's answer on %s: %w", pair.Key(), err)
-			}
 			if err := in.Answers.Put(pair, verdict); err != nil {
+				sortRows(out.Rows)
 				return out, err
 			}
 		}
@@ -220,11 +237,22 @@ func byRules(polys []Poly, kalshis []Kalshi) (rows []Row, rest []Poly) {
 				continue
 			}
 			claimed[i] = true
+			var found []Row
+			twins := map[string]int{}
 			for _, at := range buckets[bucket] {
 				k := kalshis[at]
 				sides, why := r.pair(p, k)
 				for _, s := range sides {
-					rows = append(rows, rowOf(p, k, s, r.kind, r.differs(p, k), why, "rule:"+r.family, r.family))
+					row := rowOf(p, k, s, r.kind, r.differs(p, k), why, "rule:"+r.family, r.family)
+					found = append(found, row)
+					twins[row.AssetID]++
+				}
+			}
+			// A token has one twin. Two mean that the rule cannot tell two Kalshi markets apart, like the two
+			// games of a doubleheader, and a guess is worse than no row.
+			for _, row := range found {
+				if twins[row.AssetID] == 1 {
+					rows = append(rows, row)
 				}
 			}
 		}

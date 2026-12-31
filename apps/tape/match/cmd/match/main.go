@@ -134,7 +134,7 @@ func run(ctx context.Context, args []string) error {
 		fmt.Printf("pairs, %s: %d\n", name, len(pairs[name]))
 	}
 	fmt.Printf("rows: %d, tokens to record: %d\n", len(result.Rows), len(match.AssetIDs(result.Rows)))
-	fmt.Printf("candidates: %d asked now, %d wait for a judge (waiting.jsonl)\n", result.Asked, len(result.Waiting))
+	fmt.Printf("candidates: %d asked now, %d wait for a judge (waiting.jsonl), of them %d that the judge could not answer\n", result.Asked, len(result.Waiting), result.Failed)
 
 	shut := map[string]bool{}
 	for _, series := range strings.Split(*leaveOut, ",") {

@@ -17,7 +17,7 @@ import (
 // kalshiUpDown reads "ETH price up in next 15 mins?".
 var kalshiUpDown = regexp.MustCompile(`^([A-Za-z0-9]+) price up in next (\d+) mins?\?$`)
 
-// polyUpDown reads the slug "eth-updown-15m-1798752600": coin, length, start in seconds since 1970.
+// polyUpDown reads the slug "eth-updown-15m-1800000000": coin, length, start in seconds since 1970.
 var polyUpDown = regexp.MustCompile(`^([a-z0-9]+)-updown-(\d+)(m|h)-(\d{9,11})$`)
 
 var updown = rule{
