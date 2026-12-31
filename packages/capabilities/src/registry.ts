@@ -25,11 +25,8 @@ import {
   type Listed,
   listed,
 } from "./capability"
-import { chartInput, coin } from "./chart"
+import { bot, chartInput, coin } from "./chart"
 
-const side = z
-  .enum(["real", "paper"])
-  .describe("Which bot: the one with real money or the one on paper.")
 const ticker = z.string().min(1).max(60).describe("A market ticker.")
 const nothing = z.strictObject({})
 const ids = (what: string) =>
@@ -278,6 +275,11 @@ const testDays = {
     ),
 }
 
+const botName = z
+  .string()
+  .min(1)
+  .max(40)
+  .describe("What the bot is called. No other bot has the same name.")
 const onPlan = z
   .string()
   .regex(/^[\w-]{1,100}$/)
@@ -569,6 +571,119 @@ export const CAPABILITIES = {
   }),
 
   /* The bots */
+  bots_list: capability({
+    title: "List the bots",
+    description:
+      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. Any number of bots can run at the same time.",
+    needs: "practice_bot",
+    effect: "read",
+    input: nothing,
+  }),
+  bot_ledger: capability({
+    title: "Read the profit and loss of a run",
+    description:
+      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      run: z
+        .string()
+        .max(120)
+        .nullable()
+        .default(null)
+        .describe("Null for the newest."),
+      most: z
+        .int()
+        .min(0)
+        .max(1_000)
+        .default(50)
+        .describe(
+          "How many trades, the newest first. The totals are about all."
+        ),
+    }),
+  }),
+  strategy_runs: capability({
+    title: "Read the runs of a strategy",
+    description:
+      "Every run that a strategy took part in, whichever bot it was: what its own trades made there, and how that compares with its tests.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({ strategy }),
+  }),
+  bot_create: capability({
+    title: "Make a bot",
+    description:
+      "Makes one more bot. On paper it gets a paper account of its own, and there can be as many as you like. With real money it trades one contract type that no other bot trades with real money, and uses its share of the capital: the others keep their proportions in what is left, so that all of the capital is always in use. With real money only our best strategies.",
+    needs: "practice_bot",
+    effect: "power",
+    input: z
+      .strictObject({
+        name: botName,
+        money: z.enum(["paper", "real"]),
+        series: z
+          .string()
+          .max(64)
+          .nullable()
+          .default(null)
+          .describe(
+            "With real money: the contract type that it trades, such as KXETH15M. Null on paper."
+          ),
+        sharePercent: z
+          .number()
+          .min(0)
+          .max(100)
+          .nullable()
+          .default(null)
+          .describe(
+            "With real money: its share of the capital. Null on paper."
+          ),
+        strategies,
+        starts: z
+          .boolean()
+          .default(true)
+          .describe("Whether it begins to trade at once."),
+      })
+      .refine(
+        ({ money, series, sharePercent }) =>
+          (money === "real") === (series !== null) &&
+          (money === "real") === (sharePercent !== null),
+        "A bot with real money needs series and sharePercent, and one on paper takes neither."
+      ),
+  }),
+  bot_rename: capability({
+    title: "Give a bot another name",
+    description: "Changes what a bot is called. Nothing else changes.",
+    needs: "practice_bot",
+    effect: "setting",
+    input: z.strictObject({ bot, name: botName }),
+  }),
+  bot_shares_set: capability({
+    title: "Share out the capital",
+    description:
+      "Sets how much of the capital each bot with real money uses. All shares make up 100 percent. A bot that is left out keeps its proportion in what is left. A bot that is off leaves its share to those that are on.",
+    needs: "practice_bot",
+    effect: "setting",
+    input: z.strictObject({
+      shares: z
+        .array(
+          z.strictObject({
+            bot,
+            percent: z.number().min(0).max(100),
+          })
+        )
+        .min(1)
+        .max(100),
+    }),
+  }),
+  bot_put_away: capability({
+    title: "Put a bot away",
+    description:
+      "Stops a bot and takes it off the list of those in use. Its runs stay. Its share of the capital goes to the others. The first two bots cannot be put away.",
+    needs: "practice_bot",
+    effect: "power",
+    input: z.strictObject({ bot }),
+  }),
   accounts_read: capability({
     title: "Read both accounts",
     description:
@@ -584,7 +699,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
-      side,
+      bot,
       timings: z
         .boolean()
         .default(false)
@@ -601,7 +716,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
-      side,
+      bot,
       run: z
         .string()
         .max(120)
@@ -636,7 +751,7 @@ export const CAPABILITIES = {
     description: "The newest lines of what a bot is doing, newest first.",
     needs: "practice_bot",
     effect: "read",
-    input: z.strictObject({ side, most: z.int().min(1).max(200).default(50) }),
+    input: z.strictObject({ bot, most: z.int().min(1).max(200).default(50) }),
   }),
   bot_start: capability({
     title: "Start the bot",
@@ -645,7 +760,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "power",
     input: z.strictObject({
-      side,
+      bot,
       minutes: z
         .int()
         .min(1)
@@ -661,7 +776,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "power",
     input: z.strictObject({
-      side,
+      bot,
       sells: z
         .boolean()
         .optional()
@@ -675,7 +790,7 @@ export const CAPABILITIES = {
     description: "Changes one or more limits of a bot. The others stay.",
     needs: "practice_bot",
     effect: "setting",
-    input: z.strictObject({ side, limits }),
+    input: z.strictObject({ bot, limits }),
   }),
   bot_set_money: capability({
     title: "Change the size of the trades",
@@ -684,7 +799,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "setting",
     input: z.strictObject({
-      side,
+      bot,
       sizing: sizing.optional(),
       minTradeDollars: z.number().min(0).max(1_000_000).optional(),
       maxTradeDollars: z
@@ -724,7 +839,7 @@ export const CAPABILITIES = {
       "Puts a strategy on duty for a bot. With real money only one of our best, which bot_status lists under bestSetups. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    input: z.strictObject({ side, strategy, onPlan }),
+    input: z.strictObject({ bot, strategy, onPlan }),
   }),
   bot_assign_strategies: capability({
     title: "Assign several strategies",
@@ -732,16 +847,17 @@ export const CAPABILITIES = {
       "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. With real money only our best strategies: bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    input: z.strictObject({ side, strategies, onPlan }),
+    input: z.strictObject({ bot, strategies, onPlan }),
   }),
   bot_start_over: capability({
     title: "Start over on paper",
     description:
-      "Starts the bot on paper over: a new paper account, one strategy or several, and the money and limits of a first start. The best setups of the tests are under bestSetups in bot_status for paper, each with the input for this. It ends the run there is.",
+      "Starts a bot on paper over: a new paper account, one strategy or several, and the money and limits of a first start. The best setups of the tests are under bestSetups in bot_status for paper, each with the input for this. It ends the run there is.",
     needs: "practice_bot",
     effect: "power",
     input: z
       .strictObject({
+        bot: bot.default("paper"),
         strategy: strategy.optional(),
         strategies: strategies.optional(),
       })
@@ -758,7 +874,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "record",
     input: z.strictObject({
-      side,
+      bot,
       clientId: z
         .string()
         .min(1)

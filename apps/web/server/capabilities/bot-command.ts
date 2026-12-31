@@ -1,16 +1,18 @@
 /** Reads a bot before a change and gives it the command after the yes, through the service of the Bot page. */
 import type { BotCommand, BotReading } from "../../app/bot/api"
 import { readBot, sendCommand } from "../../app/api/bot/service"
-import type { BotSide } from "../../app/bot/side"
 import type { Answer } from "../http"
+import { botWords } from "./change-words"
 import { type Context, no, yes } from "./handler"
 
 /** The bot as it stands. Refuses while its commands cannot be read: nobody should decide on a guess. */
 export async function readingOf(
-  side: BotSide,
+  bot: string,
   { tools }: Context
 ): Promise<Answer<BotReading>> {
-  const answer = await readBot(await tools.bot(side))
+  const found = await tools.listedBot(bot)
+  if (!found.ok) return found
+  const answer = await readBot(found.value)
   if (!answer.ok) return answer
   const { controlProblem, storage } = answer.value
   if (storage === "memory")
@@ -28,17 +30,21 @@ export async function readingOf(
   return answer
 }
 
+/** @param done What was done, once the bot has a name in it. */
 export async function send(
-  side: BotSide,
+  bot: string,
   command: BotCommand,
   { tools }: Context,
-  done: string
+  done: (name: string) => string
 ): Promise<Answer<string>> {
-  const answer = await sendCommand(await tools.bot(side), command)
+  const found = await tools.listedBot(bot)
+  if (!found.ok) return found
+  const answer = await sendCommand(found.value, command)
   if (!answer.ok) return answer
+  const words = done(botWords(answer.value.reading))
   return yes(
     answer.value.logged
-      ? done
-      : `${done} It could not be written to the list of commands.`
+      ? words
+      : `${words} It could not be written to the list of commands.`
   )
 }

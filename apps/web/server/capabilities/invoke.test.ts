@@ -56,7 +56,7 @@ const noted = async (): Promise<number> =>
 describe("a change", () => {
   it("happens at once, however it is asked for, and is written down", async () => {
     for (const via of ["app", "mcp", "cli", "http"] as const) {
-      const start = { side: "real", minutes: null }
+      const start = { bot: "real", minutes: null }
       expect(await invoke("bot_start", start, { ...asker, via })).toMatchObject(
         {
           ok: true,
@@ -68,7 +68,7 @@ describe("a change", () => {
         }
       )
       expect(await isOn()).toBe(true)
-      const stop = await invoke("bot_stop", { side: "real" }, { ...asker, via })
+      const stop = await invoke("bot_stop", { bot: "real" }, { ...asker, via })
       expect(stop).toMatchObject({ value: { kind: "done" } })
       expect(await isOn()).toBe(false)
     }
@@ -80,7 +80,7 @@ describe("a change", () => {
 
   it("does not happen when it cannot be written down", async () => {
     await tools.store.write("agent/owner/approvals.json", "not json")
-    await expect(invoke("bot_start", { side: "real" }, asker)).rejects.toThrow(
+    await expect(invoke("bot_start", { bot: "real" }, asker)).rejects.toThrow(
       /Repair/
     )
     expect(await isOn()).toBe(false)
@@ -95,7 +95,7 @@ describe("a change", () => {
         ? swap(...sent)
         : Promise.reject(new Error("no answer"))
     )
-    const answer = await invoke("bot_start", { side: "real" }, asker)
+    const answer = await invoke("bot_start", { bot: "real" }, asker)
     expect(answer).toMatchObject({
       ok: false,
       refusal: {
@@ -111,7 +111,7 @@ describe("a change", () => {
     const viewer = { userId: "someone", role: "member" as const }
     const answer = await invoke(
       "bot_start",
-      { side: "real" },
+      { bot: "real" },
       { ...asker, viewer }
     )
     expect(answer.ok).toBe(false)
@@ -170,7 +170,7 @@ describe("a change to what is saved", () => {
 })
 
 it("says on the card what a change is about", async () => {
-  await invoke("bot_start", { side: "real", minutes: null }, asker)
+  await invoke("bot_start", { bot: "real", minutes: null }, asker)
   const [card] = await readApprovals(tools.store, OWNER)
   expect(card?.summary).toContain("real money")
   expect(card?.details.map(({ label }) => label)).toEqual(
@@ -193,8 +193,8 @@ describe("the list of changes", () => {
   }
   const startAndStop = async (times: number): Promise<void> => {
     for (let n = 0; n < times; n++) {
-      await invoke("bot_start", { side: "real", minutes: null }, asker)
-      await invoke("bot_stop", { side: "real" }, asker)
+      await invoke("bot_start", { bot: "real", minutes: null }, asker)
+      await invoke("bot_stop", { bot: "real" }, asker)
     }
   }
 
@@ -232,7 +232,7 @@ describe("the list of changes", () => {
 
   it("stops a bot although the record cannot be written, and says so in the log", async () => {
     await startAndStop(FILED_AT_ONCE - 1)
-    await invoke("bot_start", { side: "real", minutes: null }, asker)
+    await invoke("bot_start", { bot: "real", minutes: null }, asker)
     const loud = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const swap = tools.store.compareAndSwap.bind(tools.store)
     const broken = vi
@@ -242,7 +242,7 @@ describe("the list of changes", () => {
           ? Promise.reject(new Error("no answer"))
           : swap(...sent)
       )
-    expect(await invoke("bot_stop", { side: "real" }, asker)).toMatchObject({
+    expect(await invoke("bot_stop", { bot: "real" }, asker)).toMatchObject({
       ok: true,
     })
     expect(await isOn()).toBe(false)
@@ -261,31 +261,42 @@ describe("the list of changes", () => {
 
 /** One request for each capability that changes something, that this bench can carry out or refuses in words. */
 const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
-  bot_start: [{ side: "paper", minutes: 30 }, null],
-  bot_stop: [{ side: "paper", sells: true }, null],
-  bot_set_limits: [{ side: "paper", limits: { maxOpenOrders: 3 } }, null],
+  bot_start: [{ bot: "paper", minutes: 30 }, null],
+  bot_stop: [{ bot: "paper", sells: true }, null],
+  bot_set_limits: [{ bot: "paper", limits: { maxOpenOrders: 3 } }, null],
   bot_set_money: [
-    { side: "paper", sizing: { kind: "contracts", contracts: 5 } },
+    { bot: "paper", sizing: { kind: "contracts", contracts: 5 } },
     null,
   ],
   bot_start_paper_run: [{}, null],
   bot_start_over: [{ strategy: "saved:none" }, /no strategy/],
-  bot_assign_strategy: [
-    { side: "real", strategy: "saved:none" },
-    /no strategy/,
-  ],
+  bot_assign_strategy: [{ bot: "real", strategy: "saved:none" }, /no strategy/],
   bot_assign_strategies: [
     {
-      side: "real",
+      bot: "real",
       strategies: [
         { strategy: "saved:none", markets: [{ series: "KXBTC15M" }] },
       ],
     },
     /no strategy/,
   ],
-  bot_clear_order: [{ side: "real", clientId: "x" }, /no order that got lost/],
+  bot_clear_order: [{ bot: "real", clientId: "x" }, /no order that got lost/],
   bot_move: [{ commit: "b".repeat(40) }, /./],
   bot_run_delete: [{ runId: "gone" }, /No database/],
+  // The server of this bench runs a program from before the list.
+  bot_create: [
+    {
+      name: "Mine",
+      money: "paper",
+      strategies: [
+        { strategy: "version:above-98@1", markets: [{ series: "KXBTC15M" }] },
+      ],
+    },
+    /older version/,
+  ],
+  bot_rename: [{ bot: "paper", name: "Mine" }, null],
+  bot_shares_set: [{ shares: [{ bot: "real", percent: 100 }] }, null],
+  bot_put_away: [{ bot: "paper" }, /first two bots/],
   own_price_save: [
     { ticker: "KXBTC15M-26DEC281430-30", contract: "yes", cents: 40 },
     null,
@@ -334,9 +345,11 @@ describe("every capability", () => {
   const INPUTS: Partial<Record<CapabilityName, object>> = {
     market_read: { ticker: "KXBTC15M-26DEC281430-30" },
     strategy_read: { strategy: "saved:none" },
-    bot_status: { side: "real" },
-    bot_history: { side: "paper" },
-    bot_activity: { side: "paper" },
+    bot_status: { bot: "real" },
+    bot_history: { bot: "paper" },
+    bot_activity: { bot: "paper" },
+    bot_ledger: { bot: "paper" },
+    strategy_runs: { strategy: "version:above-98@1" },
     journal_read: {},
     chart_draw: {
       title: "Bitcoin",
@@ -430,7 +443,7 @@ describe("a chart", () => {
           {
             series: [
               { data: "coin_price" },
-              { data: "bot_profit", side: "real" },
+              { data: "bot_profit", bot: "real" },
             ],
           },
         ],

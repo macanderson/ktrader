@@ -9,9 +9,12 @@ import { agentProblem, declared } from "./may-call"
 it("lets a program do everything that there is, on paper and with real money", () => {
   for (const name of NAMES)
     for (const via of ["app", "mcp", "cli", "http"] as const)
-      for (const side of ["paper", "real"])
+      for (const side of ["paper", "real"] as const)
         expect(
-          agentProblem(name, { side }, { viewer: OWNER, via }),
+          agentProblem(name, declared(name).onBot ? { ...OWNER, side } : null, {
+            viewer: OWNER,
+            via,
+          }),
           name
         ).toBeNull()
 })

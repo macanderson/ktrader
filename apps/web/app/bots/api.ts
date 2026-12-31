@@ -1,0 +1,137 @@
+/**
+ * What the pages are told about all bots, about one run and about the runs of one
+ * strategy version. The server's side is `api/bots`. Every figure comes from
+ * `@ktrader/core`: `runLedger`, `ledgerTotals` and `againstTest`.
+ */
+import type { Micros, RunMode, StopReason } from "@ktrader/core"
+import type { BotList, ListedBot } from "@ktrader/core/bots/list"
+import type {
+  LedgerTotals,
+  LedgerTrade,
+} from "@ktrader/core/records/run-ledger"
+import type { AgainstTest } from "@ktrader/core/strategy/against-test"
+import type { FeedState } from "@ktrader/ui/lib/contract"
+
+import type { SetLeg } from "../bot/plan-set"
+
+/** What a run made, without its curve. */
+export type RunTotals = Omit<LedgerTotals, "curve">
+
+/** One run in a list: what it made, and how that compares with the tests of what it trades. */
+export interface RunLine {
+  id: string
+  /** The id of its bot on the list. */
+  bot: string
+  mode: RunMode
+  startedTs: number
+  /** Null while it goes on, and for one that was cut off. */
+  endedTs: number | null
+  stopReason: StopReason | null
+  totals: RunTotals
+  /** Null when the tests could not be read. */
+  against: AgainstTest | null
+}
+
+/** One strategy of a run on one series. */
+export interface RunPart {
+  /** Its name in the plan of the run. Null in a run of one rule. */
+  leg: string | null
+  /** `bodyHash` of its rule: the version, when it is one of the catalog. */
+  hash: string
+  strategy: string
+  /** What people call the contracts that it trades. */
+  contracts: string
+  series: string
+  totals: RunTotals
+  /** Null when the tests could not be read. */
+  against: AgainstTest | null
+}
+
+export interface RunLedger {
+  now: number
+  bot: ListedBot
+  /** The newest runs of this bot, newest first. */
+  runs: RunLine[]
+  /** The run that was asked for, or the newest. Null for a bot that never ran. */
+  run:
+    | (RunLine & {
+        /** Newest first. */
+        trades: LedgerTrade[]
+        /** The profit after each trade that is over. */
+        curve: LedgerTotals["curve"]
+        parts: RunPart[]
+        /** False when the signal log did not answer: then no trade says what its edge was. */
+        knowsEdges: boolean
+      })
+    | null
+}
+
+/** The runs that a strategy version took part in, whichever bot it was. `totals` and `against` are about its own trades only. */
+export interface VersionRuns {
+  now: number
+  runs: (RunLine & { botName: string; contracts: string })[]
+}
+
+/** How a bot is, in a word. */
+export interface BotWord {
+  word: string
+  dot: FeedState
+  /** Something wants the owner's attention: `line` says what. */
+  trouble: boolean
+  line: string | null
+}
+
+export interface BotLine {
+  bot: ListedBot
+  state: BotWord
+  /** Whether it may open positions as its commands stand. */
+  isOn: boolean
+  /** What it trades. Null when nothing was assigned to it yet. */
+  strategy: string | null
+  /** What it can trade with right now: its paper account, or its part of the capital. Null when it has not said yet. */
+  account: Micros | null
+  /** The newest run. Null for a bot that never ran, and while the database does not answer. */
+  run: RunLine | null
+}
+
+export interface BotsView {
+  now: number
+  /** The bots in use, those with real money first. */
+  bots: BotLine[]
+  /** Those that were put away, with their last run. */
+  away: { bot: ListedBot; run: RunLine | null }[]
+  /** All of the capital that the bots with real money share. Null when none of them has said. */
+  capital: Micros | null
+  /** Why no bot can be made right now, as a sentence. Null when one can. */
+  noNewBot: string | null
+  /** Why there are no runs here, as a sentence. Null when they were read. */
+  problem: string | null
+}
+
+/** What can be done to the list of bots. */
+export type BotListChange =
+  | {
+      kind: "create"
+      name: string
+      side: ListedBot["side"]
+      /** The one series of a bot with real money. Null on paper. */
+      series: string | null
+      /** Its share of the capital in hundredths of a percent. Null on paper. */
+      share: number | null
+      /** The strategies, as `assign_set` takes them. */
+      legs: SetLeg[]
+      /** Whether it begins to trade at once. */
+      starts: boolean
+    }
+  | { kind: "rename"; bot: string; name: string }
+  /** By bot, in hundredths of a percent. The others keep their proportions in what is left. */
+  | { kind: "shares"; shares: Readonly<Record<string, number>> }
+  | { kind: "put_away"; bot: string }
+
+export interface ListAnswer {
+  bots: BotList
+  /** The bot that this was about. Null for the shares. */
+  bot: ListedBot | null
+  /** Why a bot that was made does not trade yet, as a sentence. Null when all went well. */
+  problem: string | null
+}

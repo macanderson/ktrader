@@ -79,20 +79,12 @@ describe("deleting a run on paper", () => {
     fees: 0,
     ...changes,
   })
-  const agent = (): Asker => {
-    const tools = testTools()
-    const openDb = () => Promise.resolve(database.db)
-    return {
-      viewer: OWNER,
-      tools: {
-        ...tools,
-        openDb,
-        bot: async (side) => ({ ...(await tools.bot(side)), openDb }),
-      },
-      via: "mcp",
-      conversation: null,
-    }
-  }
+  const agent = (): Asker => ({
+    viewer: OWNER,
+    tools: testTools(OWNER, () => Promise.resolve(database.db)),
+    via: "mcp",
+    conversation: null,
+  })
   const save = (id: string, changes: Partial<BotRun> = {}) =>
     saveBotHistory(database.db, OWNER, {
       run: runOf(id, changes),
@@ -219,7 +211,7 @@ describe("deleting a run on paper", () => {
     do {
       const answer = await invoke(
         "bot_history",
-        { side: "paper", run: "many", before },
+        { bot: "paper", run: "many", before },
         agent()
       )
       if (!answer.ok || answer.value.kind !== "done")
@@ -248,7 +240,7 @@ describe("deleting a run on paper", () => {
     do {
       const answer = await invoke(
         "bot_history",
-        { side: "paper", beforeLine },
+        { bot: "paper", beforeLine },
         asker
       )
       if (!answer.ok || answer.value.kind !== "done")

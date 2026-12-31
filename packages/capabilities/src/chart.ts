@@ -5,7 +5,13 @@
  */
 import { z } from "zod"
 
-const side = z.enum(["real", "paper"])
+/** Any bot of `bots_list`. The first two have names, `isBotId` of `@ktrader/core/bots/list` knows the others. */
+export const bot = z
+  .string()
+  .regex(/^(?:real|paper|b[0-9a-z]{5})$/)
+  .describe(
+    'A bot by its id in bots_list. "real" and "paper" are the first bot with real money and the first on paper.'
+  )
 /** The server knows which coins are followed, and names them when it is given another. */
 export const coin = z
   .string()
@@ -74,7 +80,7 @@ const series = z.discriminatedUnion("data", [
   z.strictObject({
     data: z.literal("bot_profit"),
     label,
-    side,
+    bot,
     run: z
       .string()
       .max(120)
@@ -84,7 +90,7 @@ const series = z.discriminatedUnion("data", [
   z.strictObject({
     data: z.literal("bot_daily_profit"),
     label,
-    side,
+    bot,
     run: z.string().max(120).optional(),
   }),
 ])

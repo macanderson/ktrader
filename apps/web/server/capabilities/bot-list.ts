@@ -1,0 +1,243 @@
+/** All bots of the owner: the list, making and putting away, the shares of the capital, and what their runs made. */
+import type { InputOf } from "@ktrader/capabilities/registry"
+import {
+  inUse,
+  isOldBot,
+  sharesProblem,
+  withRealMoney,
+  withShares,
+} from "@ktrader/core/bots/list"
+import { ownerOfBot, readBotList, readBotStatus } from "@ktrader/db"
+
+import type { BotTools } from "../../app/api/bot/service"
+import { Refused } from "../../app/api/bot/service"
+import { changeBots, planOfNewBot } from "../../app/api/bots/changes"
+import { readBots } from "../../app/api/bots/list"
+import { readRunLedger, readVersionRuns } from "../../app/api/bots/runs"
+import type { BotListChange } from "../../app/bots/api"
+import { shareWords } from "../../app/bots/words"
+import { marketName } from "../../app/strategies/markets"
+import type { Answer } from "../http"
+
+import { readingOf } from "./bot-command"
+import { planOfWanted } from "./bot-sets"
+import { botWords, detail, money, plan, planDetails } from "./change-words"
+import { type Changes, no, type Readers, yes } from "./handler"
+import { notOurBest } from "./our-best"
+import { at, inDollars } from "./plain"
+import { plainBot, plainLedger, plainLine } from "./plain-runs"
+
+export const botListReaders: Pick<
+  Readers,
+  "bots_list" | "bot_ledger" | "strategy_runs"
+> = {
+  async bots_list(_, { tools }) {
+    const answer = await readBots(await tools.bot("paper"))
+    if (!answer.ok) return answer
+    const { now, bots, away, capital, noNewBot, problem } = answer.value
+    return yes({
+      time: at(now),
+      capitalDollars: inDollars(capital),
+      whyNoNewBot: noNewBot,
+      problem,
+      bots: bots.map(plainBot),
+      putAway: away.map(({ bot, run }) => ({
+        bot: bot.id,
+        name: bot.name,
+        money: bot.side,
+        newestRun: run && plainLine(run),
+      })),
+    })
+  },
+
+  async bot_ledger({ bot, run, most }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readRunLedger(listed.value, run)
+    return answer.ok ? yes(plainLedger(answer.value, most)) : answer
+  },
+
+  async strategy_runs({ strategy }, { tools }) {
+    const answer = await readVersionRuns(await tools.bot("paper"), strategy)
+    if (!answer.ok) return answer
+    const { now, runs } = answer.value
+    return yes({
+      time: at(now),
+      runs: runs.map(({ botName, contracts, ...line }) => ({
+        botName,
+        trades: contracts,
+        ...plainLine(line),
+      })),
+    })
+  },
+}
+
+/** Percent as the list keeps a share. */
+const share = (percent: number): number => Math.round(percent * 100)
+
+type Create = Extract<BotListChange, { kind: "create" }>
+
+/** The change that the page would send for the same bot, once an agent may make it. */
+async function creationOf(
+  input: InputOf<"bot_create">,
+  tools: BotTools
+): Promise<Answer<Create>> {
+  const { name, money: side, series, sharePercent, strategies, starts } = input
+  const old = ownerOfBot(tools.viewer, { id: side, side })
+  const status = await readBotStatus(tools.store, old)
+  const wanted = await planOfWanted(strategies, null, status, tools)
+  if (!wanted.ok) return wanted
+  const { legs, plan: trades } = wanted.value
+  const refused = side === "real" ? notOurBest(trades, null, status) : null
+  if (refused) return refused
+  return yes({
+    ...{ kind: "create", name: name.trim(), side, series, legs, starts },
+    share: sharePercent === null ? null : share(sharePercent),
+  })
+}
+
+/** Sends a change of the list, and says what came of it. */
+async function change(
+  tools: BotTools,
+  asked: BotListChange,
+  done: string
+): Promise<Answer<string>> {
+  const answer = await changeBots(tools, asked)
+  if (!answer.ok) return answer
+  const { bot, problem } = answer.value
+  if (problem !== null) return yes(problem)
+  return yes(
+    asked.kind === "create" && bot ? `${done} Its id is ${bot.id}.` : done
+  )
+}
+
+const sharesOf = ({
+  shares,
+}: InputOf<"bot_shares_set">): Answer<Record<string, number>> => {
+  const asked = Object.fromEntries(
+    shares.map(({ bot, percent }) => [bot, share(percent)])
+  )
+  return Object.keys(asked).length === shares.length
+    ? yes(asked)
+    : no(400, "bad_bot", "Name each bot once.")
+}
+
+export const botListChanges: Pick<
+  Changes,
+  "bot_create" | "bot_rename" | "bot_shares_set" | "bot_put_away"
+> = {
+  bot_create: {
+    async prepare(input, context) {
+      const tools = await context.tools.bot("paper")
+      const creation = await creationOf(input, tools)
+      if (!creation.ok) return creation
+      const { name, side, series, share: part, starts } = creation.value
+      try {
+        const trades = await planOfNewBot(tools, creation.value)
+        return plan(
+          `Make the bot "${name}"${starts ? " and start it. It then buys and sells by itself" : ""}.`,
+          money(side),
+          ...(series === null || part === null
+            ? []
+            : [
+                detail("Contract type", marketName(series)),
+                detail("Share of the capital", shareWords(part)),
+              ]),
+          ...planDetails(trades)
+        )
+      } catch (error) {
+        if (error instanceof Refused)
+          return no(409, error.reason, error.problem)
+        throw error
+      }
+    },
+    async run(input, context) {
+      const tools = await context.tools.bot("paper")
+      const creation = await creationOf(input, tools)
+      if (!creation.ok) return creation
+      const { name, starts } = creation.value
+      return change(
+        tools,
+        creation.value,
+        `Made the bot "${name}"${starts ? " and started it" : ""}.`
+      )
+    },
+  },
+
+  bot_rename: {
+    async prepare({ bot, name }, context) {
+      const read = await readingOf(bot, context)
+      return read.ok
+        ? plan(`Call ${botWords(read.value)} "${name.trim()}".`)
+        : read
+    },
+    run: async ({ bot, name }, { tools }) =>
+      change(
+        await tools.bot("paper"),
+        { kind: "rename", bot, name },
+        `It is called "${name.trim()}" now.`
+      ),
+  },
+
+  bot_shares_set: {
+    async prepare(input, context) {
+      const asked = sharesOf(input)
+      if (!asked.ok) return asked
+      const { store, viewer } = await context.tools.bot("paper")
+      const list = await readBotList(store, viewer)
+      if (list === null)
+        return no(503, "unreachable", "The list of the bots cannot be read.")
+      const problem = sharesProblem(list.bots, asked.value)
+      if (problem !== null) return no(400, "bad_bot", problem)
+      const before = new Map(list.bots.map((bot) => [bot.id, bot.share ?? 0]))
+      return plan(
+        "Share out the capital of the bots with real money.",
+        money("real"),
+        ...withRealMoney(withShares(list.bots, asked.value)).map((bot) =>
+          detail(
+            bot.name,
+            `From ${shareWords(before.get(bot.id) ?? 0)} to ${shareWords(bot.share ?? 0)}`
+          )
+        )
+      )
+    },
+    async run(input, { tools }) {
+      const asked = sharesOf(input)
+      return asked.ok
+        ? change(
+            await tools.bot("paper"),
+            { kind: "shares", shares: asked.value },
+            "Shared out the capital."
+          )
+        : asked
+    },
+  },
+
+  bot_put_away: {
+    async prepare({ bot }, context) {
+      const read = await readingOf(bot, context)
+      if (!read.ok) return read
+      const words = botWords(read.value)
+      if (isOldBot(bot))
+        return no(
+          409,
+          "bad_bot",
+          `This is one of the first two bots, and they stay on the list. bot_stop stops it.`
+        )
+      const { store, viewer } = await context.tools.bot("paper")
+      const list = await readBotList(store, viewer)
+      if (!inUse(list?.bots ?? []).some(({ id }) => id === bot))
+        return no(409, "bad_bot", "This bot was put away already.")
+      return plan(
+        `Stop ${words} and put it away. Its runs stay.`,
+        money(read.value.side)
+      )
+    },
+    run: async ({ bot }, { tools }) =>
+      change(
+        await tools.bot("paper"),
+        { kind: "put_away", bot },
+        "Stopped it and put it away."
+      ),
+  },
+}
