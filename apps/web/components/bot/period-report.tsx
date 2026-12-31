@@ -15,7 +15,7 @@ import { dayWithin, percent } from "@ktrader/ui/lib/format"
 import { usePathname, useSearchParams } from "next/navigation"
 import * as React from "react"
 
-import { PATHS, type PeriodReport } from "@/app/bot/api"
+import { PATHS, type PeriodAnswer, type PeriodReport } from "@/app/bot/api"
 import { legName } from "@/app/bot/plan-words"
 import {
   askedDays,
@@ -47,7 +47,8 @@ import {
 } from "@/components/views/bot-record"
 import { useLater } from "@/lib/fresh"
 
-const DAY = 86_400_000
+/** Late in a day, and never on the next one: in spring one day has 23 hours. */
+const LATE = 22 * 3_600_000
 
 /** Midnight in New York at the start of a day like "2026-12-30". Noon in UTC is on the same day there. */
 const startOf = (day: string): number =>
@@ -92,18 +93,17 @@ export function PeriodReportPanel({ bot, now }: { bot: string; now: number }) {
           </p>
         </>
       }
-      action={
+    >
+      <div className="grid gap-4">
         <Segmented
           label="Days of the report"
+          className="w-full sm:w-fit"
           value={period.days}
           onChange={(days) => {
             setDays(days, shown)
           }}
           segments={[...REPORT_DAYS]}
         />
-      }
-    >
-      <div className="grid gap-4">
         {period.days === "own" && (
           <OwnDays
             shown={shown}
@@ -193,13 +193,22 @@ function Report({
   isPart: boolean
   onSeries: (series: readonly string[]) => void
 }) {
-  const { value: report, problem } = useLater<PeriodReport>(address)
+  const { value: answer, problem } = useLater<PeriodAnswer>(address)
+  const report = answer?.state === "ready" ? answer : null
   const series = report?.series
   React.useEffect(() => {
     if (series) onSeries(series)
   }, [series, onSeries])
+  if (answer?.state === "no_database")
+    return (
+      <EmptyState
+        size="small"
+        title="The database is not connected"
+        description="The report is counted from the trades in the database. Connect a Neon database to the project on Vercel, give the bot the same one, and deploy again."
+      />
+    )
   if (report === null)
-    return problem === null ? (
+    return answer === null && problem === null ? (
       <div role="status" aria-label="Loading the report">
         <Skeleton className="h-96 rounded-xl" />
       </div>
@@ -207,7 +216,7 @@ function Report({
       <EmptyState
         size="small"
         title="The report could not be read"
-        description={problem}
+        description={problem ?? "Load the page again in a moment."}
       />
     )
   const { trades } = report
@@ -274,7 +283,9 @@ function Numbers({ report }: { report: PeriodReport }) {
             fall &&
             (fall.fromTs === null
               ? `From the start to ${dayOf(fall.toTs)}`
-              : `${dayOf(fall.fromTs)} to ${dayOf(fall.toTs)}`)
+              : dayOf(fall.fromTs) === dayOf(fall.toTs)
+                ? `On ${dayOf(fall.toTs)}`
+                : `${dayOf(fall.fromTs)} to ${dayOf(fall.toTs)}`)
           }
           explain="The most that the profit fell from a high before it reached a new one."
         />
@@ -285,9 +296,9 @@ function Numbers({ report }: { report: PeriodReport }) {
         <EquityChart
           points={[
             { ts: startOf(first.day), pnl: 0 },
-            // The end of each day, which is still that day.
+            // What the profit was at the end of each day.
             ...days.map(({ day, soFar }) => ({
-              ts: startOf(day) + DAY - 1,
+              ts: startOf(day) + LATE,
               pnl: soFar,
             })),
           ]}

@@ -370,6 +370,10 @@ export interface PeriodReport {
   series: string[]
 }
 
+/** What the page is told: a database that is missing or away is no error of the address. */
+export type PeriodAnswer =
+  { state: "no_database" | "unreachable" } | ({ state: "ready" } & PeriodReport)
+
 export type CommandList =
   | { state: "ready"; entries: CommandEntry[] }
   /** A document of the list cannot be read. */
