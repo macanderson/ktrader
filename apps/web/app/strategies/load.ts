@@ -1,7 +1,7 @@
 /**
  * Everything the Strategies page shows: what each strategy would have made on
- * Kalshi's prices, coin by coin, how its nightly tests and its backtests came out, what the two bots made
- * with it, and which bot it is assigned to. A store that is missing or does not
+ * Kalshi's prices, coin by coin, how its nightly tests and its backtests came out, what all bots made with
+ * it on paper and with real money, and which of the two bots from before the list has it. A store that is missing or does not
  * answer leaves its part out and says so in `problems`.
  *
  * The page lists every strategy but those that the owner deleted (`deleted.ts`).
@@ -9,6 +9,7 @@
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
+import { botOfRun } from "@ktrader/core/bots/run-id"
 import {
   EVERY_SERIES,
   growsFrom,
@@ -48,7 +49,7 @@ import {
   loadDataset,
   notedPayouts,
 } from "@ktrader/db"
-import type { Viewer } from "@ktrader/db"
+import type { BotRun, Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { PAST_SERIES } from "@ktrader/live/bars"
@@ -125,7 +126,7 @@ export type NightlyLine = { ts: number } & (
   | { problem: string }
 )
 
-/** What a bot made with a strategy on the contracts of one coin. */
+/** What all bots on paper, or all with real money, made with a strategy on the contracts of one coin. */
 export interface Traded {
   /** Its trades in the numbers of a test: the average for one contract, and how far it can be off. */
   each: BacktestStats
@@ -137,14 +138,14 @@ export interface Traded {
   weeks: TrendWeek[]
 }
 
-/** What a strategy did on the contracts of one coin: its test there, and each bot's trades. */
+/** What a strategy did on the contracts of one coin: its test there, and what bots traded. */
 export interface OnCoin {
   /** Kalshi's ticker of the series: "KXETH15M". */
   series: string
   /** What a person calls its contracts: "Ethereum". `marketName` for the rule. */
   name: string
   followed: Followed | null
-  /** Null for a bot that did not trade it there. */
+  /** Null where no bot on that side traded it. */
   traded: Record<BotSide, Traded | null>
 }
 
@@ -223,8 +224,11 @@ interface Runs extends RunsOfStrategy {
 interface FromDatabase {
   saved: { id: string; name: string; rule: Rule }[]
   backtests: Map<string, Backtested>
+  /** What every bot on a side traded, strategy by strategy. */
   runs: Record<BotSide, Runs[]>
-  /** Every fill of each bot, also those of a run whose strategy nobody can name. */
+  /** The same of the two bots from before the list alone: Home and the market pages are about those. */
+  oldBots: Record<BotSide, Runs[]>
+  /** Every fill of those two, also those of a run whose strategy nobody can name. */
   fills: Record<BotSide, LegTally[]>
 }
 
@@ -232,7 +236,45 @@ const NOTHING: FromDatabase = {
   saved: [],
   backtests: new Map(),
   runs: { paper: [], real: [] },
+  oldBots: { paper: [], real: [] },
   fills: { paper: [], real: [] },
+}
+
+/** What each strategy traded in these runs. Every trade stands under the strategy that made it, also in a run of several. */
+function byStrategyOf(
+  rows: readonly BotRun[],
+  fills: readonly LegTally[],
+  now: number
+): Runs[] {
+  const { runs, tallies } = legRuns(rows, fills)
+  const parts = liveByPart(runs, tallies, seriesOf)
+  return runsByStrategy(runs, tallies).map((one) => {
+    const on = rows
+      .filter(({ plan }) => hashesOf(plan).includes(one.hash))
+      .reduce(
+        (sum, { startedTs, endedTs, updatedTs }) =>
+          sum + Math.max(0, (endedTs ?? updatedTs) - startedTs),
+        0
+      )
+    const traded = ([series, { each, markets, days }]: [string, LivePart]): [
+      string,
+      Traded,
+    ] => [
+      series,
+      {
+        each,
+        tradesADay: on < DAY ? null : tradesADay(markets, 0, on),
+        recent: recentEdges(days, now),
+        weeks: trendWeeks(days, now),
+      },
+    ]
+    const there = Array.from(parts.get(one.hash) ?? [])
+    return {
+      ...one,
+      traded: new Map(there.map(traded)),
+      days: new Map(there.map(([series, { days }]) => [series, days])),
+    }
+  })
 }
 
 async function readDatabase(
@@ -247,49 +289,32 @@ async function readDatabase(
   })
   const runsOf = async (
     side: BotSide
-  ): Promise<{ runs: Runs[]; fills: LegTally[] }> => {
+  ): Promise<{ all: Runs[]; old: Runs[]; fills: LegTally[] }> => {
     const modes = MODES_OF[side]
-    const [{ rows }, filled] = await Promise.all([
-      // The two bots from before the list, as on every page: `side` is the id of each.
+    const [all, old, filled] = await Promise.all([
+      listRuns(db, viewer, { limit: NEWEST, modes }),
+      // `side` is the id of the bot from before the list.
       listRuns(db, viewer, { limit: NEWEST, modes, botId: side }),
       Promise.all(
-        modes.map((mode) =>
-          listLegTallies(db, viewer, mode, { botId: side, noted })
+        modes.map(async (mode) =>
+          (await listLegTallies(db, viewer, mode, { noted })).map((tally) => ({
+            tally,
+            isOld: botOfRun({ id: tally.runId, mode }) === side,
+          }))
         )
       ),
     ])
-    const fills = filled.flat()
-    // Every trade stands under the strategy that made it, also in a run of several.
-    const { runs, tallies } = legRuns(rows, fills)
-    const parts = liveByPart(runs, tallies, seriesOf)
-    const byStrategy = runsByStrategy(runs, tallies).map((one) => {
-      const on = rows
-        .filter(({ plan }) => hashesOf(plan).includes(one.hash))
-        .reduce(
-          (sum, { startedTs, endedTs, updatedTs }) =>
-            sum + Math.max(0, (endedTs ?? updatedTs) - startedTs),
-          0
-        )
-      const traded = ([series, { each, markets, days }]: [string, LivePart]): [
-        string,
-        Traded,
-      ] => [
-        series,
-        {
-          each,
-          tradesADay: on < DAY ? null : tradesADay(markets, 0, on),
-          recent: recentEdges(days, now),
-          weeks: trendWeeks(days, now),
-        },
-      ]
-      const there = Array.from(parts.get(one.hash) ?? [])
-      return {
-        ...one,
-        traded: new Map(there.map(traded)),
-        days: new Map(there.map(([series, { days }]) => [series, days])),
-      }
-    })
-    return { runs: byStrategy, fills }
+    const tallies = filled.flat()
+    const fills = tallies.flatMap(({ tally, isOld }) => (isOld ? [tally] : []))
+    return {
+      all: byStrategyOf(
+        all.rows,
+        tallies.map(({ tally }) => tally),
+        now
+      ),
+      old: byStrategyOf(old.rows, fills, now),
+      fills,
+    }
   }
   const [saved, trials, paper, real] = await Promise.all([
     listRules(db, viewer),
@@ -323,7 +348,8 @@ async function readDatabase(
   return {
     saved,
     backtests,
-    runs: { paper: paper.runs, real: real.runs },
+    runs: { paper: paper.all, real: real.all },
+    oldBots: { paper: paper.old, real: real.old },
     fills: { paper: paper.fills, real: real.fills },
   }
 }
@@ -605,7 +631,7 @@ export interface Everything extends StrategiesRead {
   onDuty: Record<BotSide, OnDuty[]>
   /** Every fill of each bot. */
   fills: Record<BotSide, LegTally[]>
-  /** What a bot traded with a strategy on a series, day by day. */
+  /** What the old bot on that side traded with a strategy on a series, day by day. */
   daysOf: (side: BotSide, hash: string, series: string) => readonly DayTally[]
   /** The `bodyHash` of each strategy that the owner deleted. */
   gone: string[]
@@ -902,7 +928,8 @@ export async function readEverything(
     onDuty,
     fills: found.fills,
     daysOf: (side, hash, series) =>
-      found.runs[side].find((one) => one.hash === hash)?.days.get(series) ?? [],
+      found.oldBots[side].find((one) => one.hash === hash)?.days.get(series) ??
+      [],
     gone: [...goneHashes],
     readings,
     now,

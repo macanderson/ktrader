@@ -1,7 +1,7 @@
 /** The server of the Bot page, as the page reaches it. Nothing here rejects. */
 import { PATHS } from "./api"
 import type { Accounts, BotActivity, OwnTradeList, Refusal } from "./api"
-import { type BotSide, withSide } from "./side"
+import { withBot } from "./side"
 import type { DeskApi, Reply } from "./store"
 
 const isRefusal = (answer: unknown): answer is Refusal =>
@@ -41,17 +41,17 @@ export async function askServer<T>(
 export const readAccounts = (send: typeof fetch): Promise<Reply<Accounts>> =>
   askServer(send, PATHS.accounts, {})
 
-/** The live log of one of the two bots. */
+/** The live log of a bot. */
 export const readActivity = (
   send: typeof fetch,
-  side: BotSide
+  bot: string
 ): Promise<Reply<BotActivity>> =>
-  askServer(send, withSide(PATHS.activity, side), {})
+  askServer(send, withBot(PATHS.activity, bot), {})
 
-/** Everything it asks is about the bot of `side`. `send` is the browser's `fetch`, or a stand-in for it in a test. */
-export function createApi(send: typeof fetch, side: BotSide): DeskApi {
+/** Everything it asks is about this bot of the list. `send` is the browser's `fetch`, or a stand-in for it in a test. */
+export function createApi(send: typeof fetch, bot: string): DeskApi {
   const ask = <T>(path: string, init: RequestInit): Promise<Reply<T>> =>
-    askServer(send, withSide(path, side), init)
+    askServer(send, withBot(path, bot), init)
   const post = <T>(path: string, body: unknown): Promise<Reply<T>> =>
     ask(path, {
       method: "POST",

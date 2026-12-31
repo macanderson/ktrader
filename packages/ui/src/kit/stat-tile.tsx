@@ -12,6 +12,8 @@ const statValue = cva("leading-none display", {
   variants: {
     size: {
       default: "text-2xl",
+      /** Shrinks to its column: three amounts fit side by side on a phone. */
+      compact: "text-[clamp(1rem,15cqi,1.5rem)]",
       large: "text-[clamp(1.75rem,9cqi,2.5rem)]",
     },
   },
@@ -38,7 +40,7 @@ export function StatTile({
   explain?: React.ReactNode
   /** Colours the value and adds the matching mark. The value should carry its own sign as well. */
   direction?: Direction
-  size?: "default" | "large"
+  size?: "default" | "compact" | "large"
   className?: string
 }) {
   return (

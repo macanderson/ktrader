@@ -1,0 +1,51 @@
+/** One trade of a run in words: what was bought, and how it ended. The numbers come from `@ktrader/core/records/run-ledger`. */
+import type { LedgerSide, LedgerTrade } from "@ktrader/core/records/run-ledger"
+import { contractsText } from "@ktrader/core/orders"
+import { cents } from "@ktrader/ui/lib/format"
+
+import { sideOn } from "../../lib/records"
+
+/** "10 at 54¢". */
+export const sideWords = ({ qty, price }: LedgerSide): string =>
+  `${contractsText(qty)} at ${cents(price)}`
+
+/** What became of what was not sold: "Held to the close, won". */
+function heldWords({
+  ticker,
+  side,
+  result,
+  payout,
+  held,
+}: LedgerTrade): string {
+  if (payout === null || result === null)
+    return "Held to the close, no result yet"
+  if (result === side) return "Held to the close, won"
+  return result === "yes" || result === "no"
+    ? `Held to the close, lost: it ended ${sideOn(ticker, result)}`
+    : `Held to the close, which paid ${cents(payout / held)} each`
+}
+
+export interface TradeEnd {
+  /** The sale, when there was one: "10 at 71¢". */
+  sale: string | null
+  /** What was not sold: held to the close, or still open. */
+  rest: string | null
+  /** When it was over: the last sale, or the close. Null while it is open. */
+  ts: number | null
+}
+
+/** How a trade ended: sold, held to the close, one part each, or not yet. */
+export function endOf(trade: LedgerTrade, now: number): TradeEnd {
+  const { sold, held, end, closeTs } = trade
+  const sale = sold && sideWords(sold)
+  if (end === "sold") return { sale, rest: null, ts: sold?.toTs ?? null }
+  // The close comes from the signal log. When that did not answer, a trade with its result is over all the same.
+  const isClosed = end !== "open" || (closeTs !== null && closeTs <= now)
+  const rest = isClosed ? heldWords(trade) : "Still open"
+  const part = `${contractsText(held)} ${rest.charAt(0).toLowerCase()}${rest.slice(1)}`
+  return {
+    sale,
+    rest: sale === null ? rest : part,
+    ts: isClosed ? closeTs : null,
+  }
+}

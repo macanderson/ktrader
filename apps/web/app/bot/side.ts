@@ -20,9 +20,12 @@ export const SIDES: readonly { value: BotSide; label: string }[] = [
   { value: "paper", label: "Paper" },
 ]
 
-/** The bot that the page shows. Real money, unless its address names paper. */
-export const shownSide = (asked: unknown): BotSide =>
-  asked === "paper" ? "paper" : "real"
+/** The id on the list of the bot that the page shows. Real money, unless its address names another one. */
+export const shownBot = ({
+  bot,
+  side,
+}: Readonly<Record<string, unknown>>): string =>
+  typeof bot === "string" ? bot : side === "paper" ? "paper" : "real"
 
 /**
  * The id on the list of the bot that a request to the server is about. The page of the
@@ -32,13 +35,24 @@ export const shownSide = (asked: unknown): BotSide =>
 export const askedBot = (query: URLSearchParams): string =>
   query.get("bot") ?? (query.get("side") === "real" ? "real" : "paper")
 
-/** The page of a bot, with this part of it open. */
-export const sidePath = (side: BotSide, tab: Tab = "live"): Route =>
-  tabAddress("/bot", side === "paper" ? "side=paper" : "", tab) as Route
+/** The page of a bot, with this part of it open. `bot` is its id on the list: `real` and `paper` are the two from before it. */
+export const botPath = (bot: string, tab: Tab = "run"): Route =>
+  tabAddress(
+    "/bot",
+    bot === "real" ? "" : bot === "paper" ? "side=paper" : `bot=${bot}`,
+    tab
+  ) as Route
 
-/** The same for an address of the server, which may have a query already. */
-export const withSide = (path: string, side: BotSide): string =>
-  `${path}${path.includes("?") ? "&" : "?"}side=${side}`
+/** The page of a bot with this run of it shown, in place of the newest. */
+export function runPath(bot: string, run: string): Route {
+  const path = botPath(bot)
+  const query = `run=${encodeURIComponent(run)}`
+  return `${path}${path.includes("?") ? "&" : "?"}${query}` as Route
+}
+
+/** An address of the server for this bot of the list. The address may have a query already. */
+export const withBot = (path: string, bot: string): string =>
+  `${path}${path.includes("?") ? "&" : "?"}bot=${bot}`
 
 /** Whose money the runs of a bot traded. The demo exchange plays with money that is not real. */
 export const MODES_OF: Record<BotSide, readonly RunMode[]> = {

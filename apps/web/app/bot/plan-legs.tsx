@@ -1,13 +1,16 @@
 import type { LegStatus, PlanLeg } from "@ktrader/core/plan-legs"
+import { Explain } from "@ktrader/ui/kit/explain"
+import { bodyHash } from "@ktrader/core/strategy/catalog"
+import Link from "next/link"
 
 import { marketName } from "../strategies/markets"
+import { versionPath } from "../strategies/version-path"
 
-import { legName, madeWords, runningLeg, stakeWords } from "./plan-words"
+import { legName, runningLeg, stakeWords } from "./plan-words"
 
 /**
- * The strategies of a plan that names several, each with its coins and their
- * shares of the stake. Where the bot's run trades a strategy, the list also says
- * what it made since the run started and how much of its edge arrived.
+ * The strategies of a plan, each with its contracts and their shares of the stake. The
+ * name leads to all about the strategy. What it made in the run is on the bot's first tab.
  */
 export function PlanLegs({
   legs,
@@ -21,9 +24,28 @@ export function PlanLegs({
     <ul className="grid gap-3">
       {legs.map(({ id, rule, markets }) => {
         const told = runningLeg({ id, rule }, running)
+        const path = versionPath(bodyHash(rule))
         return (
           <li key={id} className="grid gap-2 rounded-xl border bg-card p-4">
-            <p className="font-medium">{legName(rule)}</p>
+            <div className="flex items-start gap-1">
+              <p className="font-medium text-pretty">
+                {path === null ? (
+                  legName(rule)
+                ) : (
+                  <Link
+                    href={path}
+                    className="underline underline-offset-4 touch-target"
+                  >
+                    {legName(rule)}
+                  </Link>
+                )}
+              </p>
+              {told?.edge && (
+                <Explain about="its measured edge">
+                  {told.edge.sentence}
+                </Explain>
+              )}
+            </div>
             <dl className="divide-y text-ui">
               {markets.map((market) => (
                 <div
@@ -38,22 +60,7 @@ export function PlanLegs({
                   </dd>
                 </div>
               ))}
-              {told && (
-                <div className="flex items-baseline justify-between gap-4 py-1.5">
-                  <dt className="text-muted-foreground">
-                    Since this run began
-                  </dt>
-                  <dd className="figure font-medium">
-                    {madeWords(told.pnl, told.fees)}
-                  </dd>
-                </div>
-              )}
             </dl>
-            {told?.edge && (
-              <p className="text-ui text-muted-foreground">
-                {told.edge.sentence}
-              </p>
-            )}
           </li>
         )
       })}

@@ -3,36 +3,31 @@
 import { NEW_WEEKS, TREND_WEEKS } from "@ktrader/core/strategy/trend"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Checkbox } from "@ktrader/ui/components/checkbox"
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@ktrader/ui/components/collapsible"
 import { DIRECTION_TEXT, directionOf } from "@ktrader/ui/kit/direction"
 import { TrendBars, TrendWord } from "@ktrader/ui/kit/trend"
 import { dayOfYear, signedCents } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { ChevronDownIcon } from "lucide-react"
+import { ChevronRightIcon } from "lucide-react"
+import Link from "next/link"
 
 import type { BotSide } from "@/app/bot/side"
+import { strategyPath } from "@/app/strategies/version-path"
 import {
   KScorePair,
   KScoresInline,
 } from "@/components/strategy-results/k-scores"
 
 import type { Deleting } from "./deleting"
-import { type Assigning, StrategyDetails } from "./details"
 import type { Order, Shelf, ShelfLine, ShelfRow } from "./shelf"
 
 interface Shared {
   order: Order
-  assigning: Assigning
   deleting: Deleting
 }
 
 /**
- * Every strategy, asset class by asset class, in the order that was chosen. A row opens to
- * all that is known about it. While strategies are chosen to delete, a press ticks it instead.
+ * Every strategy, asset class by asset class, in the order that was chosen. A row leads
+ * to all that is known about it. While strategies are chosen to delete, a press ticks it instead.
  */
 export function ShelfList({
   shelves,
@@ -73,12 +68,11 @@ const ROW = "flex w-full items-start gap-3 py-3.5 text-left hover:bg-muted/40"
 function Row({
   each,
   order,
-  assigning,
   deleting,
 }: {
   each: ShelfRow
 } & Shared) {
-  const { row, lines } = each
+  const { row } = each
   const { selected, toggle } = deleting
   if (selected !== null)
     return (
@@ -95,29 +89,19 @@ function Row({
     )
   return (
     <li>
-      <Collapsible>
-        <CollapsibleTrigger className={cn("group", ROW)}>
-          <Line each={each} order={order} />
-          <ChevronDownIcon
-            aria-hidden="true"
-            className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-data-panel-open:rotate-180"
-          />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="pb-4">
-          <StrategyDetails
-            row={row}
-            first={lines[0]?.facts.series}
-            assigning={assigning}
-            deleting={deleting}
-          />
-        </CollapsibleContent>
-      </Collapsible>
+      <Link href={strategyPath(row.ref)} className={ROW}>
+        <Line each={each} order={order} />
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="mt-1 size-4 shrink-0 text-muted-foreground"
+        />
+      </Link>
     </li>
   )
 }
 
 /**
- * What a row says without being opened. Where there is room for less, what one contract
+ * What a row says. Where there is room for less, what one contract
  * made takes the place of the K scores while the list is sorted by it.
  */
 function Line({
@@ -187,7 +171,7 @@ function LineTrend({ line }: { line: ShelfLine | undefined }) {
   )
 }
 
-/** So many contract types stand in a row. The others are in its details. */
+/** So many contract types stand in a row. The others are on its page. */
 const MOST_NAMED = 4
 
 /** The contract types that it is tested on, each with its own scores where there are several. */
