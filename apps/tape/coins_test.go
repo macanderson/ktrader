@@ -564,3 +564,16 @@ func TestAnExchangeNeverSeesMoreNewConnectionsThanItAllows(t *testing.T) {
 		}
 	}
 }
+
+// Seen on Kraken: an `unsubscribe` of `instrument` that does not name the tokens is refused.
+func TestKrakensInstrumentsAreGivenUpAsTheyWereAskedFor(t *testing.T) {
+	s := krakenInstruments()
+	hourly := s.again(nil, nil)
+	want := []string{
+		`{"method":"unsubscribe","params":{"channel":"instrument","include_tokenized_assets":true}}`,
+		`{"method":"subscribe","params":{"channel":"instrument","include_tokenized_assets":true,"snapshot":true}}`,
+	}
+	if !slices.Equal(hourly, want) || !slices.Equal(s.subscribe(nil), want[1:]) {
+		t.Fatalf("Kraken is told %v at the full hour, want %v", hourly, want)
+	}
+}

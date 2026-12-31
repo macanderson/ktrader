@@ -119,11 +119,15 @@ func krakenSource(name string, pairs func() []string) *source {
 // krakenInstruments is what Kraken says of every asset and pair: the steps of price and size, the status,
 // and how much of a share one token is (`multiplier`). Tokens are left out unless they are asked for.
 func krakenInstruments() *source {
-	const all = `{"method":"subscribe","params":{"channel":"instrument","include_tokenized_assets":true,"snapshot":true}}`
+	// Kraken finds the subscription to give up only when `include_tokenized_assets` is named again. Its
+	// documents do not say so. Without it: "Subscription Not Found", and no new `snapshot` at the full hour.
+	const which = `"channel":"instrument","include_tokenized_assets":true`
 	s := newSource("kraken-instrument", krakenURL)
-	s.subscribe = func([]string) []string { return []string{all} }
+	s.subscribe = func([]string) []string {
+		return []string{`{"method":"subscribe","params":{` + which + `,"snapshot":true}}`}
+	}
 	s.again = func(_, _ []string) []string {
-		return []string{`{"method":"unsubscribe","params":{"channel":"instrument"}}`, all}
+		return append([]string{`{"method":"unsubscribe","params":{` + which + `}}`}, s.subscribe(nil)...)
 	}
 	return s
 }
