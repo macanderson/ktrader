@@ -57,11 +57,11 @@ export async function invoke(
   const read = input.safeParse(sent ?? {})
   if (!read.success) return no(400, "bad_input", inputProblems(read.error))
 
-  const refused = agentProblem(
-    name,
-    read.data as Record<string, unknown>,
-    asker
-  )
+  const asked = read.data as { bot?: string }
+  const bot =
+    asked.bot === undefined ? null : await asker.tools.listedBot(asked.bot)
+  if (bot?.ok === false) return bot
+  const refused = agentProblem(name, bot?.value.viewer ?? null, asker)
   if (refused) return refused
 
   // The type of each input belongs to its handler, and the lookup by name loses that.

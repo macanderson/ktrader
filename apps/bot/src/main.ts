@@ -7,6 +7,5 @@
  */
 import { existsSync } from "node:fs"
 
-const bundle = new URL("../dist/process.mjs", import.meta.url)
-if (existsSync(bundle)) await import(bundle.href)
-else await import("./process")
+const isBundled = existsSync(new URL("../bundle/process.mjs", import.meta.url))
+await (isBundled ? import("../bundle/process.mjs") : import("./process"))

@@ -9,9 +9,11 @@ import { paidFor } from "../market"
 import type { Side } from "../market"
 import { mergeTallies, tradeOf } from "../records/bot-trades"
 import type { BotTrade, TradeTally } from "../records/bot-trades"
+import type { LedgerTrade } from "../records/run-ledger"
 import type { Rule } from "../rule"
 import { parseRule } from "../rules/schema"
 import { type DayTally, summarize, tallyDays } from "../sim/stats"
+import type { Micros } from "../units"
 import { bodyHash } from "./catalog"
 
 /** With fewer trades or days than this on either side, the averages say nothing yet. */
@@ -112,6 +114,33 @@ const settledTrades = (tallies: readonly TradeTally[]): BacktestTrade[] =>
 /** The same numbers for a bot's trades as for a test. Trades without a result are left out. */
 export const liveStats = (tallies: readonly TradeTally[]): BacktestStats =>
   summarize(settledTrades(tallies))
+
+/** The same numbers for the trades of a ledger that are over. What was sold early counts with the price of the sale. */
+export const ledgerStats = (trades: readonly LedgerTrade[]): BacktestStats =>
+  summarize(
+    trades
+      .flatMap((trade) =>
+        trade.pnl === null ? [] : [asTestedTrade(trade, trade.pnl)]
+      )
+      .sort((a, b) => a.entryTs - b.entryTs)
+  )
+
+const asTestedTrade = (
+  { ticker, side, bought, sold, payout, closeTs, fees }: LedgerTrade,
+  pnl: Micros
+): BacktestTrade => ({
+  ticker,
+  side,
+  entryTs: bought.fromTs,
+  entryPrice: bought.price,
+  exitTs: closeTs ?? sold?.toTs ?? bought.toTs,
+  exitPrice: ((sold?.value ?? 0) + (payout ?? 0)) / bought.qty,
+  exit: "result",
+  qty: bought.qty,
+  fees,
+  pnl,
+  waited: false,
+})
 
 /** The same trades day by day, by the New York day of their last fill: what `recentEdges` in `recent.ts` takes. */
 export const liveDays = (tallies: readonly TradeTally[]): DayTally[] =>

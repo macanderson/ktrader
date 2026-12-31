@@ -54,7 +54,7 @@ async function say(message: string, answers: Answer[], history: Said[] = []) {
   return { sent, cards, asked: router.asked, end: sent.at(-1) }
 }
 const START: Answer = {
-  calls: [{ name: "bot_start", input: { side: "real", minutes: null } }],
+  calls: [{ name: "bot_start", input: { bot: "real", minutes: null } }],
 }
 const ORDER = "Turn on the live money trade bot"
 
@@ -93,7 +93,7 @@ it("tells the model why the bot with real money does not take a strategy", async
       calls: [
         {
           name: "bot_assign_strategy",
-          input: { side: "real", strategy: "version:learned-odds@1" },
+          input: { bot: "real", strategy: "version:learned-odds@1" },
         },
       ],
     },

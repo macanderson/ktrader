@@ -1065,6 +1065,11 @@ export const knowsSets = (
   status: Pick<BotStatusDetails, "sets"> | null
 ): boolean => status === null || status.sets === true
 
+/** Whether the bot's program runs the bots of the list (`bots/list.ts`). Nobody has to read it while no bot has reported. */
+export const knowsList = (
+  status: Pick<BotStatusDetails, "listed"> | null
+): boolean => status === null || status.listed === true
+
 /** Whether a bot can trade a part that grows. Nobody has to read one while no bot has reported. */
 export const knowsGrowth = (
   status: Pick<BotStatusDetails, "grows"> | null

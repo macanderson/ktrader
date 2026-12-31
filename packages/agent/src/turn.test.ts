@@ -63,7 +63,7 @@ const turn = (
   }
 }
 const callsStatus = {
-  calls: [{ name: "bot_status", input: { side: "paper" } }],
+  calls: [{ name: "bot_status", input: { bot: "paper" } }],
 }
 
 it("calls a tool, answers with what it said and adds up the cost", async () => {
@@ -77,7 +77,7 @@ it("calls a tool, answers with what it said and adds up the cost", async () => {
     costUsd: 0.002,
     models: ["maker/model"],
   })
-  expect(run.called).toEqual([["bot_status", { side: "paper" }]])
+  expect(run.called).toEqual([["bot_status", { bot: "paper" }]])
   expect(run.text()).toBe("The bot is on.")
   expect(router.asked[1]?.messages.at(-1)).toEqual({
     role: "tool",
@@ -190,7 +190,7 @@ it("runs a whole turn with Anthropic, and tells Stella who answers", async () =>
   })
   // Twice 100 tokens read and 10 written.
   expect((await run.end).costUsd).toBeCloseTo(0.0012, 10)
-  expect(run.called).toEqual([["bot_status", { side: "paper" }]])
+  expect(run.called).toEqual([["bot_status", { bot: "paper" }]])
   expect(JSON.stringify(claude.asked[1]?.messages)).toContain("signed 1")
   expect(engine.turns[0]).toMatchObject({
     provider_id: "api.anthropic.com",

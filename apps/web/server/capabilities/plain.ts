@@ -342,9 +342,9 @@ function setupInput(command: SetupChoice["command"]) {
     case "start_over":
       return { inputOfBotStartOver: what }
     case "assign":
-      return { inputOfBotAssignStrategy: { side: "real", ...what } }
+      return { inputOfBotAssignStrategy: { bot: "real", ...what } }
     case "assign_set":
-      return { inputOfBotAssignStrategies: { side: "real", ...what } }
+      return { inputOfBotAssignStrategies: { bot: "real", ...what } }
   }
 }
 
@@ -367,6 +367,8 @@ export function plainReading(
   )
   const best = setupWords(reading, reading.now, setupTests)
   return {
+    id: reading.bot,
+    name: reading.name,
     side: reading.side,
     time: at(reading.now),
     summary: runningWords(reading),

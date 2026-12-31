@@ -1,8 +1,7 @@
-import { askedSide } from "../../../bot/side"
 import { route } from "../../../../server/http"
 
 import { askedContracts, readHistory } from "../service"
-import { botTools } from "../tools"
+import { onAskedBot } from "../tools"
 
 export const maxDuration = 800
 
@@ -22,11 +21,14 @@ export const GET = route(
       kind: query.getAll("kind"),
     })
     if (!choice.ok) return choice
-    return readHistory(await botTools(askedSide(query), viewer), {
-      check: query.get("check") === "all" ? "all" : query.get("check") === "1",
-      run: query.get("run"),
-      before: query.get("before"),
-      choice: choice.value,
-    })
+    return onAskedBot(query, viewer, (tools) =>
+      readHistory(tools, {
+        check:
+          query.get("check") === "all" ? "all" : query.get("check") === "1",
+        run: query.get("run"),
+        before: query.get("before"),
+        choice: choice.value,
+      })
+    )
   }
 )

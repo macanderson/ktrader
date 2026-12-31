@@ -21,12 +21,12 @@ export const newRunId = (
   botId?: string
 ): string => `${isRealMoney ? "m" : "r"}${startedTs.toString(36)}${botId ?? ""}`
 
-/** The id on the list of the bot that a run belongs to. */
+/** The id on the list of the bot that a run belongs to. The bot on paper is also the one that trades on the demo exchange. */
 export function botOfRun(run: { id: string; mode: RunMode }): string {
   const named = run.id.slice(-BOT_ID_LENGTH)
   return run.id.length >= NAMED_RUN_LENGTH && isBotId(named)
     ? named
-    : run.mode === "paper"
-      ? "paper"
-      : "real"
+    : run.mode === "live"
+      ? "real"
+      : "paper"
 }
