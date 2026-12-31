@@ -1,11 +1,13 @@
 /**
  * The daily check of ktrader's books against Kalshi's: what ktrader booked, read from
  * the database, and the outcome, one document beside those of the bot. The profit of the
- * runs is read in `run-books.ts`. The math is in `@ktrader/core/records/books-check`. Only the job `books` writes the document, and no
- * bot reads it.
+ * runs is read in `run-books.ts`. The math is in `@ktrader/core/records/books-check`, and
+ * `BooksCheck` there says what is kept with which bot. Only the job `books` writes the
+ * document, and no bot reads it.
  */
 import { endingAt } from "@ktrader/core"
 import type { RunMode } from "@ktrader/core"
+import type { CapitalPart } from "@ktrader/core/bots/capital"
 import type {
   BooksCheck,
   BooksDay,
@@ -182,6 +184,7 @@ const isCheck = shape<BooksCheck>({
       ts: isMoment,
       booked: isInteger,
       kalshi: isInteger,
+      part: orMissing(shape<CapitalPart>({ of: isInteger, whole: isInteger })),
       offSince: orMissing(isMoment),
     })
   ),
@@ -193,30 +196,50 @@ const documentOf = (owner: BotOwner): JsonDocument<BooksCheck> =>
     isCheck(saved) ? saved : null
   )
 
-/** The oldest day first. Null before the first check, and when the document is damaged: the next run makes it again. */
+/** What is kept with this bot, the oldest day first. Null before the first check, and when the document is damaged: the next run makes it again. */
 export const readBooksCheck = async (
   store: DocumentStore,
   owner: BotOwner
 ): Promise<BooksCheck | null> => (await documentOf(owner).load(store)).value
 
-/** Adds what a run found. A day that was compared again takes the place of what was there. */
+/** What the check found about this bot: the days of all bots with the same kind of money, and the cash of its own. */
+export async function readBooksOf(
+  store: DocumentStore,
+  { botId, ...first }: BotOwner
+): Promise<BooksCheck | null> {
+  const [all, own] = await Promise.all([
+    readBooksCheck(store, first),
+    botId === undefined ? null : readBooksCheck(store, { ...first, botId }),
+  ])
+  if (botId === undefined || (!all && !own)) return all
+  return {
+    days: all?.days ?? [],
+    cash: own?.cash ?? null,
+    problem: all?.problem ?? null,
+  }
+}
+
+/** Adds what a run found. A day that was compared again takes the place of what was there, and what `found` leaves out stays. */
 export const saveBooksCheck = (
   store: DocumentStore,
   owner: BotOwner,
   found: Partial<BooksCheck>
 ): Promise<void> =>
   updateDocument(store, documentOf(owner), (saved) => {
+    const {
+      days: known = [],
+      cash = null,
+      problem = null,
+    }: Partial<BooksCheck> = saved ?? {}
     const days = new Map(
-      [...(saved?.days ?? []), ...(found.days ?? [])].map((day) => [
-        day.day,
-        day,
-      ])
+      [...known, ...(found.days ?? [])].map((day) => [day.day, day])
     )
     return {
+      cash,
+      problem,
+      ...found,
       days: [...days.values()]
         .sort((a, b) => (a.day < b.day ? -1 : 1))
         .slice(-MOST_DAYS),
-      cash: found.cash ?? saved?.cash ?? null,
-      problem: found.problem ?? null,
     }
   })

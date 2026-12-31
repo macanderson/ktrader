@@ -113,4 +113,10 @@ it("says whether the cash is the same, and since when", () => {
   expect(cashWords({ ts: NOW, booked: 5 * DOLLAR, kalshi: 4 * DOLLAR })).toBe(
     "The cash differs. On Dec 30, 3:18 AM the bot counted $5.00 and the account at Kalshi held $4.00."
   )
+  const part = { of: 4_000, whole: 10_000 }
+  expect(
+    cashWords({ ts: NOW, booked: 5 * DOLLAR, kalshi: 4 * DOLLAR, part })
+  ).toBe(
+    "The cash differs. On Dec 30, 3:18 AM the bot counted $5.00 and its part of the account at Kalshi was $4.00."
+  )
 })

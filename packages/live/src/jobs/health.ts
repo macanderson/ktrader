@@ -30,7 +30,7 @@ import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import type { OwnerNews } from "../owner-news"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
-import { booksNews, readBooksChecks } from "./books-news"
+import { booksNews, readBooksFound } from "./books-news"
 import { readCandidatesDue } from "./candidates"
 import { DATASETS, newestDay, newestFullDay } from "./history"
 import { NIGHTLY_COINS } from "./nights"
@@ -436,6 +436,6 @@ export async function jobsHealth({
     jobs,
     journal,
     freshness,
-    news: booksNews(await readBooksChecks(store, viewer), now),
+    news: booksNews(await readBooksFound(store, viewer), now),
   }
 }

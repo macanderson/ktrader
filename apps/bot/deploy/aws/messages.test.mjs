@@ -344,7 +344,7 @@ describe("the health of the jobs and the recorder", () => {
 describe("what the web app has to tell", () => {
   const day = (id) => ({
     ...{ id: `books-real-${id}`, ts: 1 },
-    title: "the books of the bot with real money differ from Kalshi's",
+    title: "the books with real money differ from Kalshi's",
     text: `What ktrader booked on ${id} differs.`,
   })
   const [FIRST, SECOND] = [day("2026-12-26"), day("2026-12-27")]

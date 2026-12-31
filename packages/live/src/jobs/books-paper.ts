@@ -1,4 +1,4 @@
-/** The bot on paper: ktrader's results and the profit of its runs against what Kalshi published. See `books.ts`. */
+/** The bots on paper: ktrader's results and the profit of their runs against what Kalshi published. See `books.ts`. */
 import { compareResults, endedDays } from "@ktrader/core/records/books-check"
 import type { BooksDay, DayRange } from "@ktrader/core/records/books-check"
 import type { BotOwner, Db } from "@ktrader/db"
@@ -8,14 +8,19 @@ import {
   saveBooksCheck,
 } from "@ktrader/db/books-check"
 
-import { AFTER_MS, daysDue, didWith, NEVER, readBooks } from "./books-days"
+import {
+  AFTER_MS,
+  daysDue,
+  didWith,
+  NEVER,
+  OVERDUE_MS,
+  readBooks,
+} from "./books-days"
 import type { BooksRequest, SideDid } from "./books-days"
 import type { PublishedResults } from "./books-published"
 
 /** The most markets of a day that a bot can trade take this long at the pace of the bulk readers. */
 const LONGEST_DAY_MS = 90_000
-/** A day that found no turn for this long is a failure, or nobody would hear that nothing is compared. */
-const OVERDUE_MS = 24 * 60 * 60_000
 
 /** Day by day, so that a run that is cut off keeps what it found. */
 export async function comparePaper(
@@ -31,7 +36,7 @@ export async function comparePaper(
   const due = daysDue(saved, first.startedTs, clock.now())
   const [oldest] = due
   if (!oldest) {
-    if (saved?.problem) await saveBooksCheck(store, owner, {})
+    if (saved?.problem) await saveBooksCheck(store, owner, { problem: null })
     return didWith([])
   }
   const books = await readBooks(request, db, "paper", oldest.from)
@@ -56,11 +61,11 @@ export async function comparePaper(
     let profits = isAsked ? await profitsOf(until) : null
     if (!profits) {
       const isKnown = saved?.days.some((one) => one.day === day) ?? false
-      if (!isKnown && clock.now() - to > OVERDUE_MS)
-        throw new Error(
-          `Other jobs read Kalshi's past all the while, so ${day} still waits for its turn.`
-        )
-      return { ...didWith(done), state: "busy" }
+      return {
+        ...didWith(done),
+        state: "busy",
+        ...(!isKnown && clock.now() - to > OVERDUE_MS && { overdue: day }),
+      }
     }
     // It may have been booked since. Without the time to look, the next run does.
     const isOff = profits.some((one) => one.day === day && one.gap !== null)
@@ -73,7 +78,7 @@ export async function comparePaper(
       clock.now(),
       profits
     )
-    await saveBooksCheck(store, owner, { days })
+    await saveBooksCheck(store, owner, { days, problem: null })
     done.push(...days)
   }
   return didWith(done)

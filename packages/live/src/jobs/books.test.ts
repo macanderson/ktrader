@@ -3,16 +3,20 @@
  *
  * Its parts, in this order: the tools (`books` runs the job, `list`, `buy`, `settle` and
  * `note` make a market with its trade and its result, `saveFills` and `madeBy` what the bot
- * wrote down), then the books of the bot with real money, its cash, the paper bot, many days
- * at once, the account that is read, and what happens without a store or a database.
+ * wrote down), then the books of the bots with real money, the cash of one, the cash of
+ * several that share the account, the paper bot, many days at once, the account that is read,
+ * and what happens without a store or a database.
  * What the owner hears of it: `books-news.test.ts`. The math: `core/src/records`.
  */
 import type { BotStatus, Fill, MarketSpec } from "@ktrader/core"
 import { CONTRACT, DOLLAR, endingOf, PAYOUT_MS } from "@ktrader/core"
+import type { BotStatusDetails } from "@ktrader/core/bot"
+import { addBot } from "@ktrader/core/bots/list"
+import { isCashOff } from "@ktrader/core/records/books-check"
 import type { BooksDifference } from "@ktrader/core/records/books-check"
 import { openAccount as openBooks } from "@ktrader/core/risk/account"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
-import { NO_SIGNALS, saveBotHistory } from "@ktrader/db"
+import { changeBotList, NO_SIGNALS, saveBotHistory } from "@ktrader/db"
 import { readBooksCheck } from "@ktrader/db/books-check"
 import { writeBotStatus } from "@ktrader/db/bot"
 import type { BotSaved } from "@ktrader/db/bot-state"
@@ -21,7 +25,7 @@ import { notePayouts } from "@ktrader/db/payouts"
 import { outcomes, predictions } from "@ktrader/db/schema"
 import { openTestDatabase, startOver } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
-import { followed, outcome, run } from "@ktrader/db/testing/samples"
+import { followed, outcome, RULE, run } from "@ktrader/db/testing/samples"
 import { createBudget } from "@ktrader/kalshi/budget"
 import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
@@ -57,6 +61,8 @@ const AFTER = NOON + 15 * HOUR + 18 * MINUTE
 const SUBACCOUNT = 3
 const ME: Viewer = { userId: "owner", role: "owner" }
 const REAL = { ...ME, side: "real" } as const
+/** A second bot with real money. It is on the list once `addEther` has run, with 40% of the capital. */
+const ETHER = { ...REAL, botId: "b00001" } as const
 
 let test: TestDatabase
 let db: Db
@@ -190,9 +196,14 @@ const madeBy = (
   })
 
 /** A contract on another coin than Bitcoin, as a bot trades them too. */
-const ELSEWHERE = UPDOWN_SERIES.find(
-  ({ coin, minutes }) => coin.id === "ETH" && minutes === 15
-)
+const quarterHourOf = (coinId: string): UpDownSeries => {
+  const found = UPDOWN_SERIES.find(
+    ({ coin, minutes }) => coin.id === coinId && minutes === 15
+  )
+  if (!found) throw new Error(`There is no such series of ${coinId}.`)
+  return found
+}
+const ELSEWHERE = quarterHourOf("ETH")
 /** 10 contracts for $4 that end in yes pay $10. */
 const GAIN = 6 * DOLLAR
 
@@ -238,10 +249,39 @@ const status = (over: Partial<BotStatus>): BotStatus =>
     ...over,
   }) satisfies BotStatus
 
+/** What a bot saved of itself: no trade so far. */
+const saved = (over: Partial<BotSaved> = {}): BotSaved => ({
+  ...{ version: 1, mode: "live", shelved: {}, run: null, ledger: {} },
+  ...{ booked: {}, fills: {}, rules: {}, markets: {}, results: {} },
+  lease: { holder: "s", startedTs: now, endsTs: null, leaseUntil: now },
+  account: openBooks(100 * DOLLAR),
+  signals: { head: NO_SIGNALS, outbox: [], watching: [], refused: {} },
+  unsaved: { orders: [], fills: [] },
+  ...over,
+})
+const saveState = (state: BotSaved) =>
+  store.write("bot/owner/real/state.json", JSON.stringify(state))
+
+const addEther = () =>
+  changeBotList(store, ME, (bots) =>
+    addBot(bots, {
+      ...{ id: ETHER.botId, name: "Ether", side: "real", share: 4_000 },
+      ...{ series: ELSEWHERE.series, version: null, createdTs: NOON },
+    })
+  )
+
+/** A person sells 10 contracts in the subaccount of the bots. */
+const sellByHand = ({ ticker }: MarketSpec) =>
+  exchange.floor.place({
+    ...{ clientId: "by hand", ticker, subaccount: SUBACCOUNT, book: "ask" },
+    ...{ price: 3_900, qty: 10 * CONTRACT, tif: "ioc", postOnly: false },
+    ...{ reduceOnly: false, expiresTs: null, groupId: null },
+  })
+
 const differences = async (): Promise<BooksDifference[]> =>
   (await readBooksCheck(store, REAL))?.days.at(-1)?.differences ?? []
 
-describe("the books of the bot with real money", () => {
+describe("the books of the bots with real money", () => {
   it("agree with the account at Kalshi, and the day says so", async () => {
     const market = list()
     now += MINUTE
@@ -347,16 +387,25 @@ describe("the books of the bot with real money", () => {
     )
   })
 
-  it("lack the fills of a run that the database has not heard of yet", async () => {
-    await saveFills([])
-    const market = list()
-    now += MINUTE
-    const { orderId } = buy(market, "m2-A-1")
-    now = AFTER
-    await writeBotStatus(store, REAL, status({ runId: "m2" }))
-    await books()
-    expect(await differences()).toMatchObject([{ kind: "contracts", orderId }])
-  })
+  it.each([
+    { bot: "the old bot", owner: REAL },
+    { bot: "another one", owner: ETHER },
+  ])(
+    "lack the fills of a run of $bot that the database has not heard of yet",
+    async ({ owner }) => {
+      await saveFills([])
+      await addEther()
+      const market = list()
+      now += MINUTE
+      const { orderId } = buy(market, "m2-A-1")
+      now = AFTER
+      await writeBotStatus(store, owner, status({ runId: "m2" }))
+      await books()
+      expect(await differences()).toMatchObject([
+        { kind: "contracts", orderId },
+      ])
+    }
+  )
 
   it("have a payout that Kalshi never paid", async () => {
     const market = list()
@@ -485,11 +534,7 @@ describe("the books of the bot with real money", () => {
         [market.closeTs + MINUTE, GAIN - fee],
       ])
     )
-    exchange.floor.place({
-      ...{ clientId: "by hand", ticker: market.ticker, subaccount: SUBACCOUNT },
-      ...{ book: "ask", price: 3_900, qty: 10 * CONTRACT, tif: "ioc" },
-      ...{ postOnly: false, reduceOnly: false, expiresTs: null, groupId: null },
-    })
+    sellByHand(market)
     // Nothing was left to pay for, and the bot goes by the result all the same.
     await settle(market)
     for (const rows of [exchange.floor.settlements, []]) {
@@ -501,6 +546,99 @@ describe("the books of the bot with real money", () => {
         { markets: 1, runs: 1, waiting: 0, differences: [] },
       ])
     }
+  })
+
+  it("miss no payout there either when the bot had bought days before, also when Kalshi has archived that", async () => {
+    // Bought on the 5th, sold by hand on the 6th, and it ends on the 8th.
+    const market = { ...list(), closeTs: NOON + 3 * DAY }
+    exchange.floor.addMarket(market)
+    exchange.floor.setBook(market.ticker, {
+      ask: [[4_000, 100 * CONTRACT]],
+      bid: [[3_900, 100 * CONTRACT]],
+    })
+    now += MINUTE
+    await saveFills([fillOf(buy(market, "m1-A-1"))])
+    now = AFTER
+    await books()
+    now = NOON + DAY
+    sellByHand(market)
+    for (const days of [1, 2]) {
+      now = AFTER + days * DAY
+      await books()
+    }
+    await settle(market)
+    exchange.floor.settlements.length = 0
+    exchange.archivedBefore = NOON + 2 * DAY
+    now = AFTER + 3 * DAY
+    await books()
+    expect((await readBooksCheck(store, REAL))?.days.at(-1)).toMatchObject({
+      ...{ day: "2027-01-08", markets: 1, waiting: 0, differences: [] },
+    })
+  })
+
+  describe("while another job reads Kalshi in bulk", () => {
+    /** The bot buys, and Kalshi settles nothing. Only the result can say why. */
+    async function tradeUnpaid(isSold: boolean): Promise<void> {
+      const market = list()
+      now += MINUTE
+      await saveFills([fillOf(buy(market, "m1-A-1"))])
+      if (isSold) sellByHand(market)
+      await settle(market)
+      exchange.floor.settlements.length = 0
+      now = AFTER
+    }
+    const lookWhileBusy = async () => {
+      const lease = await takeLease(store, KALSHI_LEASE, now, now + HOUR)
+      const report = await books()
+      await lease?.release()
+      return report
+    }
+    const day = async () =>
+      (await readBooksCheck(store, REAL))?.days.find((one) => one.day === TODAY)
+
+    it("miss no payout that nobody could ask about, and wait for the next run", async () => {
+      await tradeUnpaid(true)
+      const report = await lookWhileBusy()
+      expect(report.failed).toBeUndefined()
+      expect(report.left).toMatch(/next run tries again/)
+      expect(report.did.real).toEqual({
+        ...{ state: "busy", days: [TODAY], differ: [] },
+      })
+      expect(await day()).toMatchObject({ waiting: 1, differences: [] })
+      now = AFTER + HOUR
+      expect((await books()).did.real?.state).toBe("compared")
+      expect(await day()).toMatchObject({ waiting: 0, differences: [] })
+    })
+
+    it("keep a difference that was found before", async () => {
+      await tradeUnpaid(false)
+      await books()
+      const before = await day()
+      expect(before?.differences).toMatchObject([{ kind: "payout" }])
+      now = AFTER + HOUR
+      expect((await lookWhileBusy()).did.real?.state).toBe("busy")
+      expect(await day()).toEqual(before)
+    })
+
+    it("fail once a day has waited for a day, and the cash is compared all the same", async () => {
+      await tradeUnpaid(true)
+      now = AFTER + DAY
+      await writeBotStatus(
+        store,
+        REAL,
+        // Alive also after the wait for the turn.
+        status({ cash: 1, heartbeatTs: now + HOUR })
+      )
+      const { failed } = await lookWhileBusy()
+      expect(failed).toBe(
+        `The books with real money were not compared. Other jobs read Kalshi's past all the while, so ${TODAY} still waits for its turn.`
+      )
+      const check = await readBooksCheck(store, REAL)
+      expect(check?.problem).toContain(TODAY)
+      expect(check?.cash).toMatchObject({ booked: 1 })
+      await books()
+      expect((await readBooksCheck(store, REAL))?.problem).toBeNull()
+    })
   })
 
   it("leave out what a person traded, there and in another subaccount", async () => {
@@ -567,7 +705,7 @@ describe("the books of the bot with real money", () => {
     now = AFTER
     const report = await books({ account: { problem: "There is no key." } })
     expect(report.failed).toBe(
-      "The books of the bot with real money were not compared. There is no key."
+      "The books with real money were not compared. There is no key."
     )
     expect((await readBooksCheck(store, REAL))?.problem).toBe(
       "There is no key."
@@ -583,7 +721,7 @@ describe("the books of the bot with real money", () => {
   })
 })
 
-describe("the cash of the bot with real money", () => {
+describe("the cash of a bot with real money", () => {
   const cash = async () => (await readBooksCheck(store, REAL))?.cash
 
   it("is compared once a day while the bot trades", async () => {
@@ -634,18 +772,9 @@ describe("the cash of the bot with real money", () => {
         REAL,
         status({ cash: 110 * DOLLAR, heartbeatTs: now + 20 * MINUTE })
       )
-      const state: BotSaved = {
-        ...{ version: 1, mode: "live", shelved: {}, run: null, ledger: {} },
-        ...{ booked: {}, fills: {}, rules: {}, markets: {}, results: {} },
-        lease: { holder: "s", startedTs: now, endsTs: null, leaseUntil: now },
-        account: {
-          ...openBooks(110 * DOLLAR),
-          settled: { M: { ts: now - 2 * MINUTE, qty: 1_000, cost: 0 } },
-        },
-        signals: { head: NO_SIGNALS, outbox: [], watching: [], refused: {} },
-        unsaved: { orders: [], fills: [] },
-      }
-      await store.write("bot/owner/real/state.json", JSON.stringify(state))
+      const settled = { M: { ts: now - 2 * MINUTE, qty: 1_000, cost: 0 } }
+      const account = { ...openBooks(110 * DOLLAR), settled }
+      await saveState(saved({ account }))
     }
 
     it("is no difference when the money comes within the time Kalshi may take", async () => {
@@ -715,6 +844,148 @@ describe("the cash of the bot with real money", () => {
     )
     await books()
     expect(await cash()).toBeNull()
+  })
+})
+
+describe("the cash of several bots that share the account", () => {
+  const cashOf = async (owner: typeof REAL) =>
+    (await readBooksCheck(store, owner))?.cash ?? null
+  /** What a bot says that uses so much of the capital. */
+  const say = (
+    owner: typeof REAL,
+    cash: number,
+    of: number,
+    whole = 10_000,
+    over: Partial<BotStatus> = {}
+  ) => {
+    const said: BotStatus & BotStatusDetails = {
+      ...status({ cash, heartbeatTs: now + 20 * MINUTE, ...over }),
+      ...{ listed: true, capital: { all: 0, of, whole } },
+    }
+    return writeBotStatus(store, owner, said)
+  }
+  beforeEach(async () => {
+    await saveFills([])
+    await addEther()
+    now = AFTER
+  })
+
+  it("is each one's part of it, and no difference", async () => {
+    await say(REAL, 60 * DOLLAR, 6_000)
+    await say(ETHER, 40 * DOLLAR, 4_000)
+    const report = await books()
+    expect(report.failed).toBeUndefined()
+    expect(await cashOf(REAL)).toEqual({
+      ...{ ts: AFTER, booked: 60 * DOLLAR, kalshi: 60 * DOLLAR },
+      part: { of: 6_000, whole: 10_000 },
+    })
+    expect(await cashOf(ETHER)).toMatchObject({
+      ...{ booked: 40 * DOLLAR, kalshi: 40 * DOLLAR },
+      part: { of: 4_000, whole: 10_000 },
+    })
+  })
+
+  it("counts what every bot holds at its cost, and nothing that a person holds elsewhere", async () => {
+    now = NOON
+    const [bitcoin, ether, other] = [
+      list(),
+      list(NOON, ELSEWHERE),
+      list(NOON, quarterHourOf("SOL")),
+    ]
+    now += MINUTE
+    const orders = [
+      buy(bitcoin, "m1-A-1"),
+      buy(ether, "e1-A-1"),
+      buy(other, "by hand"),
+    ]
+    const spent = orders.reduce((sum, { fees }) => sum + fees.taker, 0)
+    // $12 are in contracts, and $8 of them are the bots'.
+    const capital = 96 * DOLLAR - spent
+    const { ticker } = ether
+    const held = {
+      positions: [
+        { ticker, qty: 1_000, cost: 4 * DOLLAR, fees: 0, realized: 0 },
+      ],
+    }
+    // The run of the old bot says what it trades, also before it knows of the fill.
+    const checksum = "r1-0123456789abcdef0123456789ab"
+    const about = { id: "m1", mode: "live", startedTs: NOON - HOUR } as const
+    await saveState(
+      saved({
+        run: {
+          ...{
+            ...about,
+            endedTs: null,
+            stopReason: null,
+            note: "",
+            carried: 0,
+          },
+          ...{ rule: RULE, checksum, counted: false },
+        },
+      })
+    )
+    const part = (of: number) =>
+      Math.round((capital * of) / 10_000) - 4 * DOLLAR
+    await say(REAL, part(6_000), 6_000)
+    await say(ETHER, part(4_000), 4_000, 10_000, held)
+    await books()
+    for (const [owner, of] of [
+      [REAL, 6_000],
+      [ETHER, 4_000],
+    ] as const) {
+      const found = await cashOf(owner)
+      expect(found).toMatchObject({ booked: part(of), part: { of } })
+      expect(isCashOff(found ?? { booked: 0, kalshi: DOLLAR })).toBe(false)
+    }
+  })
+
+  it("is compared of the second one also while the first one is off, and has the fault of its own", async () => {
+    await say(REAL, 1, 6_000, 10_000, { stopReason: "stopped_by_owner" })
+    // It trades alone, so all of the capital is its own, and $1 is missing in its books.
+    await say(ETHER, 99 * DOLLAR, 4_000, 4_000)
+    await books()
+    expect(await cashOf(REAL)).toBeNull()
+    const found = await cashOf(ETHER)
+    expect(found).toEqual({
+      ...{ ts: found?.ts, booked: 99 * DOLLAR, kalshi: 100 * DOLLAR },
+      offSince: found?.ts,
+    })
+  })
+
+  it("is no difference while the part of a bot moves, because another one trades", async () => {
+    await say(REAL, 60 * DOLLAR, 6_000)
+    await say(ETHER, DOLLAR, 4_000)
+    let cash = 100 * DOLLAR
+    meanwhile = () => {
+      cash += DOLLAR
+      exchange.floor.openSubaccount(SUBACCOUNT, cash)
+      return Promise.resolve()
+    }
+    await books()
+    expect(await cashOf(ETHER)).toBeNull()
+    meanwhile = null
+    now = AFTER + HOUR
+    await say(ETHER, 41 * DOLLAR, 4_000)
+    await books()
+    expect((await cashOf(ETHER))?.offSince).toBeDefined()
+  })
+
+  it("is left open for one that has not looked at the account yet", async () => {
+    await writeBotStatus(store, ETHER, {
+      ...status({ cash: 0, heartbeatTs: now + 20 * MINUTE }),
+      listed: true,
+    })
+    await books()
+    expect(await cashOf(ETHER)).toBeNull()
+  })
+
+  it("is not guessed when the list of the bots cannot be read", async () => {
+    await say(REAL, 60 * DOLLAR, 6_000)
+    await store.write("bot/owner/bots.json", "{")
+    expect((await books()).failed).toMatch(
+      /^The cash of the bots with real money was not compared\. The list of the bots cannot be read/
+    )
+    expect(await cashOf(REAL)).toBeNull()
   })
 })
 
@@ -810,6 +1081,57 @@ describe("what the paper bot traded", () => {
       ])
     }
   })
+
+  it.each([
+    { late: GAIN, next: GAIN, gap: null },
+    { late: -4 * DOLLAR, next: GAIN, gap: { booked: 2, kalshi: 12 } },
+    { late: -4 * DOLLAR, next: null, gap: { booked: -4, kalshi: 6 } },
+  ])(
+    "counts what the bot booked on its return after two days: $late, and then $next",
+    async ({ late, next, gap }) => {
+      const minutes = (from: number, until: number, pnl: number) =>
+        Array.from({ length: (until - from) / MINUTE }, (_, index) => ({
+          ts: from + index * MINUTE,
+          pnl,
+        }))
+      const settled = async (market: MarketSpec): Promise<void> => {
+        await note(market)
+        exchange.floor.settle(market.ticker, "yes")
+      }
+      // It buys at noon, and five minutes later nothing is heard of it any more.
+      const first = list()
+      const fills = [onPaper(first, "1", 10)]
+      await saveFills(fills, "paper", minutes(NOON, NOON + 5 * MINUTE, 0))
+      await settled(first)
+      for (const days of [0, 1]) {
+        now = AFTER + days * DAY
+        await books()
+      }
+      // At nine in the morning it books the first result, and later that of another trade.
+      const back = NOON + 45 * HOUR
+      const second = list(back + HOUR)
+      const won = second.closeTs + MINUTE
+      if (next !== null) fills.push(onPaper(second, "2", 10))
+      await saveFills(fills, "paper", [
+        ...minutes(back, won, late),
+        ...minutes(won, NOON + 3 * DAY, late + (next ?? 0)),
+      ])
+      if (next !== null) await settled(second)
+      now = AFTER + 2 * DAY
+      await books()
+      expect((await paper())?.days.at(-1)).toMatchObject({
+        ...{ day: "2027-01-07", runs: 1 },
+        differences: gap
+          ? [
+              {
+                ...{ kind: "profit", ticker: first.ticker },
+                ...{ booked: gap.booked * DOLLAR, kalshi: gap.kalshi * DOLLAR },
+              },
+            ]
+          : [],
+      })
+    }
+  )
 
   it("is compared again, so a result that the bot booked a day later ends the difference", async () => {
     const market = list()

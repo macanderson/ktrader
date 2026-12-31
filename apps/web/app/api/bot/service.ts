@@ -87,7 +87,7 @@ import {
   startPaperRun,
   stopBot,
 } from "@ktrader/db"
-import { readBooksCheck } from "@ktrader/db/books-check"
+import { readBooksOf } from "@ktrader/db/books-check"
 import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
 import { isId, isPrice } from "@ktrader/db/check"
 import { parseMarket } from "@ktrader/kalshi/tickers"
@@ -549,7 +549,7 @@ async function readOwn({ store, viewer }: BotTools): Promise<OwnTradeList> {
 
 async function readBooks({ store, viewer }: BotTools): Promise<BooksReading> {
   try {
-    const check = await readBooksCheck(store, viewer)
+    const check = await readBooksOf(store, viewer)
     const { days, cash, problem } = check ?? NOTHING_COMPARED
     return {
       state: "ready",

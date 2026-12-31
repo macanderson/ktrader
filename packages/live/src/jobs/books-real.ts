@@ -1,17 +1,13 @@
-/** The bot with real money: its days and its cash against the account at Kalshi. See `books.ts`. */
+/** The bots with real money: their days against the account at Kalshi. Their cash: `books-cash.ts`. See `books.ts`. */
 import type { Qty } from "@ktrader/core"
-import {
-  compareAccount,
-  endedDays,
-  isCashOff,
-} from "@ktrader/core/records/books-check"
+import { compareAccount, endedDays } from "@ktrader/core/records/books-check"
 import type {
   OrderBooks,
   PublishedResult,
   Settlement,
 } from "@ktrader/core/records/books-check"
 import type { BotOwner, Db } from "@ktrader/db"
-import { readBotStatus } from "@ktrader/db"
+import { ownerOfBot, readBotStatus } from "@ktrader/db"
 import {
   listBookedOrders,
   listRunStarts,
@@ -21,18 +17,28 @@ import {
 import { isOrderOf } from "@ktrader/db/deleted-runs"
 import {
   readFills,
+  readFillsOn,
   readOrderNames,
   readSettlements,
 } from "@ktrader/kalshi/account-record"
 import type { FillReport } from "@ktrader/kalshi/order-wire"
 
-import { compareCash } from "./books-cash"
-import { AFTER_MS, daysDue, didWith, NEVER, readBooks } from "./books-days"
+import type { AccountToRead } from "./books-account"
+import {
+  AFTER_MS,
+  daysDue,
+  didWith,
+  NEVER,
+  OVERDUE_MS,
+  readBooks,
+  realBots,
+} from "./books-days"
 import type { BooksRequest, SideDid } from "./books-days"
 import type { PublishedResults } from "./books-published"
 
 const DAY = 24 * 60 * 60_000
 
+/** @param owner With whom the days are kept. They are about all bots with real money together, as they trade one account. */
 export async function compareReal(
   request: BooksRequest,
   db: Db,
@@ -48,7 +54,7 @@ export async function compareReal(
   const due = daysDue(saved, first.startedTs, now)
   const [oldest] = due
   if (!oldest) {
-    if (saved?.problem) await saveBooksCheck(store, owner, {})
+    if (saved?.problem) await saveBooksCheck(store, owner, { problem: null })
     return didWith([])
   }
   if ("problem" in account) throw new Error(account.problem)
@@ -69,9 +75,16 @@ export async function compareReal(
     strange.length === 0
       ? []
       : await readOrderNames(rest, { ...range, fromTs: range.fromTs - DAY })
-  // The run that is on may not be in the database yet, when that did not answer.
-  const running = (await readBotStatus(store, owner))?.runId ?? null
-  const runIds = [...runs.map(({ id }) => id), ...(running ? [running] : [])]
+  // A run that is on may not be in the database yet, when that did not answer.
+  const running = await Promise.all(
+    (await realBots(request)).map((bot) =>
+      readBotStatus(store, ownerOfBot(viewer, bot))
+    )
+  )
+  const runIds = [
+    ...runs.map(({ id }) => id),
+    ...running.flatMap((status) => status?.runId ?? []),
+  ]
   const lost = new Set(
     names
       .filter(
@@ -94,9 +107,11 @@ export async function compareReal(
   )
   const settled = new Set(paid.map(({ ticker }) => ticker))
   // Kalshi settles nothing where a person had closed what the bot held. The bot goes by the result all the same.
-  await published.ask(
-    books.heldBefore(now).filter((ticker) => !settled.has(ticker))
-  )
+  const open = books.heldBefore(now).filter((ticker) => !settled.has(ticker))
+  const isAsked = await published.ask(open)
+  const unasked = isAsked
+    ? []
+    : open.filter((ticker) => !published.known.has(ticker))
   const found = compareAccount(
     due.map(({ day }) => day),
     {
@@ -109,13 +124,16 @@ export async function compareReal(
         ),
         settlements: [
           ...settlements,
-          ...soldByHand(
-            fills,
-            [...published.known.values()].filter(
-              ({ ticker }) => !settled.has(ticker)
-            )
-          ),
+          ...(await soldByHand(
+            account,
+            open.flatMap((ticker) => {
+              const one = published.known.get(ticker)
+              return one && one.closeTs >= oldest.from ? [one] : []
+            }),
+            signal
+          )),
         ],
+        unasked: new Set(unasked),
       },
     },
     clock.now(),
@@ -127,23 +145,52 @@ export async function compareReal(
       ])
     )
   )
-  await saveBooksCheck(store, owner, { days: found })
-  return didWith(found)
+  if (isAsked) {
+    await saveBooksCheck(store, owner, { days: found, problem: null })
+    return didWith(found)
+  }
+  /** Which days nobody can judge without those results: the profit of a run needs all that ended before. */
+  const unsureFrom = Math.min(
+    ...unasked.map((ticker) => closes.get(ticker) ?? 0)
+  )
+  const unsure = due.filter(({ to }) => unsureFrom < to + AFTER_MS)
+  const before = new Map((saved?.days ?? []).map((one) => [one.day, one]))
+  // An earlier look at such a day knew at least as much, and what it found must not get lost.
+  const kept = new Set(
+    unsure.flatMap(({ day }) => (before.has(day) ? [day] : []))
+  )
+  const fresh = found.filter(({ day }) => !kept.has(day))
+  await saveBooksCheck(store, owner, { days: fresh, problem: null })
+  const overdue = unsure.find(
+    ({ day, to }) => before.get(day)?.waiting !== 0 && now - to > OVERDUE_MS
+  )
+  return {
+    ...didWith(fresh),
+    state: "busy",
+    ...(overdue && { overdue: overdue.day }),
+  }
 }
 
 /**
  * The markets that Kalshi settled with nothing left in the account, although the bot had
  * not sold: a person did. No payout is missing there, and the bot still goes by the result.
+ * It takes every fill on them to tell, however long before the close the bot had bought.
  */
-function soldByHand(
-  fills: readonly FillReport[],
-  published: readonly PublishedResult[]
-): Settlement[] {
+async function soldByHand(
+  { rest, subaccount }: AccountToRead,
+  unpaid: readonly PublishedResult[],
+  signal?: AbortSignal
+): Promise<Settlement[]> {
+  const ended = unpaid.filter(({ result }) => result !== null)
   const left = new Map<string, Qty>()
-  for (const { ticker, book, qty } of fills)
+  for (const { ticker, book, qty } of await readFillsOn(
+    rest,
+    { subaccount, signal },
+    ended.map(({ ticker }) => ticker)
+  ))
     left.set(ticker, (left.get(ticker) ?? 0) + (book === "bid" ? qty : -qty))
-  return published.flatMap(({ ticker, closeTs, result }) =>
-    result !== null && left.get(ticker) === 0
+  return ended.flatMap(({ ticker, closeTs, result }) =>
+    left.get(ticker) === 0
       ? [{ ticker, ts: closeTs, result, held: null, paid: null }]
       : []
   )
@@ -164,19 +211,4 @@ function ordersOf(fills: readonly FillReport[]): OrderBooks[] {
     })
   }
   return [...orders.values()]
-}
-
-/** Once a day, and every hour while it differs, so that the page says when that is over. */
-export async function compareRealCash(
-  request: BooksRequest,
-  owner: BotOwner
-): Promise<void> {
-  const { store, clock, account } = request
-  const now = clock.now()
-  const known = (await readBooksCheck(store, owner))?.cash ?? null
-  const newestEnd = endedDays(now - 2 * DAY, now - AFTER_MS).at(-1)?.to ?? now
-  if (known && known.ts >= newestEnd && !isCashOff(known)) return
-  if ("problem" in account) throw new Error(account.problem)
-  const cash = await compareCash(request, account, owner, known)
-  if (cash) await saveBooksCheck(store, owner, { cash })
 }

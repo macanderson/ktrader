@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import type { Position } from "../orders"
 import { DOLLAR } from "../units"
-import { allotted, type CapitalClaim, partInForce, seesSeries } from "./capital"
+import {
+  allotted,
+  type CapitalClaim,
+  cashOfPart,
+  partInForce,
+  seesSeries,
+} from "./capital"
 
 const seriesOf = (ticker: string): string => ticker.split("-")[0] ?? ""
 const position = (ticker: string, dollars: number): Position => ({
@@ -97,6 +103,19 @@ describe("the part of the capital that a bot may use", () => {
     expect(allotted(account, TWO, "btc", seriesOf).cash).toBe(
       5_400_000 * DOLLAR
     )
+  })
+
+  it("follows from the part that a bot says it uses, for whoever does not hear all claims", () => {
+    const account = { cash: 800 * DOLLAR, positions: [position("BTC-1", 200)] }
+    const [part, own] = [{ of: 4_000, whole: 10_000 }, new Set(["ETH"])]
+    const cash = (all: string[]) =>
+      cashOfPart(account, part, { own, all: new Set(all) }, seriesOf).cash
+    expect(cash(["BTC", "ETH"])).toBe(
+      allotted(account, TWO, "eth", seriesOf).cash
+    )
+    expect(cash(["BTC", "ETH"])).toBe(400 * DOLLAR)
+    // What nobody claims is no part of the capital.
+    expect(cash(["ETH"])).toBe(320 * DOLLAR)
   })
 
   it("is nothing with a share of nothing", () => {

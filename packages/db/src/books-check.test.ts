@@ -7,6 +7,7 @@ import {
   listBookedOrders,
   listRunStarts,
   readBooksCheck,
+  readBooksOf,
   saveBooksCheck,
 } from "./books-check"
 import { type Db, ensureSchema } from "./client"
@@ -118,7 +119,14 @@ describe("what ktrader booked", () => {
   })
 
   it("is what each run made, with its fills on the markets that were asked for", async () => {
-    const runs = await listRunBooks(db, ME, "live", NOW - 6, ["WON", "OPEN"])
+    const runs = await listRunBooks(db, ME, "live", {
+      ...{ lookedTs: NOW - 6, backMs: 1 },
+      markets: [
+        { ticker: "WON", closeTs: NOW + 5 },
+        { ticker: "OPEN", closeTs: null },
+        { ticker: "OLD", closeTs: NOW - 9 },
+      ],
+    })
     expect(
       runs.map(({ runId, startedTs, fills }) => ({
         ...{ runId, startedTs },
@@ -150,9 +158,27 @@ describe("what ktrader booked", () => {
       ],
       [],
     ])
-    expect(await listRunBooks(db, ME, "live", NOW, [])).toEqual([])
-    expect(await listRunBooks(db, ME, "live", NOW, ["ON PAPER"])).toEqual([])
-    expect(await listRunBooks(db, ME, "live", NOW, ["THEIRS"])).toEqual([])
+    const later = (...tickers: string[]) =>
+      listRunBooks(db, ME, "live", {
+        ...{ lookedTs: NOW + 1, backMs: 1 },
+        markets: tickers.map((ticker) => ({ ticker, closeTs: null })),
+      })
+    expect(await later()).toEqual([])
+    expect(await later("ON PAPER", "THEIRS")).toEqual([])
+    expect(await later("OPEN")).toMatchObject([{ runId: "later" }])
+  })
+
+  it("begins earlier for a run that stood still, with what ended while it did", async () => {
+    // Its last word was five moments before, and it wrote the next one after that.
+    const [first] = await listRunBooks(db, ME, "live", {
+      ...{ lookedTs: NOW, backMs: 1 },
+      markets: [
+        { ticker: "OLD", closeTs: NOW - 5 },
+        { ticker: "WON", closeTs: NOW - 7 },
+      ],
+    })
+    expect(first).toMatchObject({ runId: "first", fills: [{ ticker: "OLD" }] })
+    expect(first?.curve.map(({ ts }) => ts - NOW)).toEqual([-5, 1])
   })
 
   it("begins with the first run of that kind", async () => {
@@ -205,13 +231,34 @@ describe("what the check found", () => {
       cash,
       problem: "Kalshi did not answer.",
     })
-    await saveBooksCheck(store, real, { days: [day("2026-12-28", NOW + 1)] })
+    // The cash says nothing about the days.
+    await saveBooksCheck(store, real, { cash })
+    expect((await readBooksCheck(store, real))?.problem).not.toBeNull()
+    await saveBooksCheck(store, real, {
+      days: [day("2026-12-28", NOW + 1)],
+      problem: null,
+    })
     expect(await readBooksCheck(store, real)).toEqual({
       days: [day("2026-12-27"), day("2026-12-28", NOW + 1)],
       cash,
       problem: null,
     })
     expect(await readBooksCheck(store, ME)).toBeNull()
+  })
+
+  it("is the days of all bots with real money and the cash of its own for each of them", async () => {
+    const store = memoryStore()
+    const real = { ...ME, side: "real" } as const
+    const eth = { ...real, botId: "b00001" }
+    expect(await readBooksOf(store, eth)).toBeNull()
+    const days = [day("2026-12-28")]
+    await saveBooksCheck(store, real, { days, cash, problem: "No answer." })
+    const own = { days, cash: null, problem: "No answer." }
+    expect(await readBooksOf(store, eth)).toEqual(own)
+    const part = { ...cash, kalshi: 400, part: { of: 4_000, whole: 10_000 } }
+    await saveBooksCheck(store, eth, { cash: part })
+    expect(await readBooksOf(store, eth)).toEqual({ ...own, cash: part })
+    expect(await readBooksOf(store, real)).toEqual({ ...own, cash })
   })
 
   it("is nothing when the document is damaged, and is made again", async () => {

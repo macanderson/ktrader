@@ -71,34 +71,52 @@ export interface Allotment {
   part: CapitalPart
 }
 
+/** Which series count: those of one bot, and those of every bot that shares the account. */
+export interface SharedSeries {
+  own: ReadonlySet<string>
+  all: ReadonlySet<string>
+}
+
 /**
- * The cash that a bot may count on right now.
+ * The cash that a bot with this part of the capital may count on.
  *
  * @param account What the exchange shows, read at one moment.
  * @param seriesOf The series of a market.
  */
-export function allotted(
+export function cashOfPart(
   account: { cash: Micros; positions: readonly Position[] },
-  claims: readonly CapitalClaim[],
-  id: string,
+  part: CapitalPart,
+  { own, all }: SharedSeries,
   seriesOf: (ticker: string) => string
 ): Allotment {
   const costOn = (series: ReadonlySet<string>): Micros =>
     account.positions
       .filter(({ ticker }) => series.has(seriesOf(ticker)))
       .reduce((sum, { cost }) => sum + cost, 0)
-  const part = partInForce(claims, id)
-  const own = costOn(
-    new Set(claims.find((claim) => claim.id === id)?.series ?? [])
-  )
-  const all = costOn(new Set(claims.flatMap(({ series }) => series)))
-  const capital = account.cash + all
+  const capital = account.cash + costOn(all)
   // All of the capital is all of the cash, whatever others hold.
   if (part.of === part.whole) return { cash: account.cash, capital, part }
-  const due = partOf(capital, part) - own
+  const due = partOf(capital, part) - costOn(own)
   const cash = Math.max(0, Math.min(account.cash, due))
   return { cash: cash - (cash % CASH_STEP), capital, part }
 }
+
+/** The cash that a bot may count on right now, by what all of them claim. */
+export const allotted = (
+  account: { cash: Micros; positions: readonly Position[] },
+  claims: readonly CapitalClaim[],
+  id: string,
+  seriesOf: (ticker: string) => string
+): Allotment =>
+  cashOfPart(
+    account,
+    partInForce(claims, id),
+    {
+      own: new Set(claims.find((claim) => claim.id === id)?.series ?? []),
+      all: new Set(claims.flatMap(({ series }) => series)),
+    },
+    seriesOf
+  )
 
 /**
  * Whether the positions on a series are this bot's business. A bot with a series of its

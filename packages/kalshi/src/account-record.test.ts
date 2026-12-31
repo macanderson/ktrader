@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   readCash,
   readFills,
+  readFillsOn,
   readOrderNames,
+  readPositions,
   readSettlements,
   settlementFrom,
 } from "./account-record"
@@ -93,6 +95,45 @@ describe("what the account at Kalshi did", () => {
     expect(
       exchange.requests.filter(({ call }) => !call.startsWith("GET "))
     ).toEqual([])
+  })
+})
+
+describe("every fill on some markets", () => {
+  it("is read however old it is, once, and for one subaccount", async () => {
+    const { clock, exchange, rest, market, buy } = await setUp()
+    const old = buy("run-1", 3)
+    clock.ts += 60_000
+    exchange.archivedBefore = clock.ts
+    const recent = buy("run-2", 3)
+    buy("somebody else's", 0)
+    const range = { subaccount: 3 }
+    const fills = await readFillsOn(rest, range, ["ANOTHER", market.ticker])
+    expect(fills.map(({ orderId }) => orderId).sort()).toEqual(
+      [old.orderId, recent.orderId].sort()
+    )
+    expect(await readFills(rest, { ...range, fromTs: 0 })).toHaveLength(1)
+    const asked = exchange.requests.length
+    expect(await readFillsOn(rest, range, [])).toEqual([])
+    expect(exchange.requests).toHaveLength(asked)
+  })
+})
+
+describe("what the account holds", () => {
+  it("is at its cost, on markets that are still open, in one subaccount and on one exchange", async () => {
+    const { clock, floor, rest, market, buy } = await setUp()
+    buy("run-1", 3)
+    const place = { subaccount: 3, shard: market.shard }
+    const { ticker } = market
+    expect(await readPositions(rest, place)).toMatchObject([
+      { ticker, qty: 10 * CONTRACT, cost: 4 * DOLLAR },
+    ])
+    expect(await readPositions(rest, { ...place, subaccount: 0 })).toEqual([])
+    expect(
+      await readPositions(rest, { ...place, shard: market.shard + 1 })
+    ).toEqual([])
+    clock.ts += 60_000
+    floor.settle(ticker, "yes")
+    expect(await readPositions(rest, place)).toEqual([])
   })
 })
 

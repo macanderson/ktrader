@@ -18,6 +18,7 @@
  * Those are the results in ktrader's own journal, which the trade record goes by. What the
  * bot itself went by is in the profit of its run: `compareProfit` in `books-profit.ts`.
  */
+import type { CapitalPart } from "../bots/capital"
 import { paidFor, payoutOf } from "../market"
 import type { Ending } from "../market"
 import { newYorkDay, newYorkDayStart } from "../time"
@@ -134,11 +135,14 @@ export interface BooksDay {
 
 export const MOST_DIFFERENCES = 50
 
-/** The cash at one moment, by the bot and by Kalshi. */
+/** The cash of one bot at one moment, by its books and by Kalshi. */
 export interface CashCheck {
   ts: number
   booked: Micros
+  /** The cash of the account, or with a `part` what that part of the account comes to. */
   kalshi: Micros
+  /** The part of the capital that the bot used, when several bots shared the account (`bots/capital.ts`). Left out when all of it was its own. */
+  part?: CapitalPart
   /** Since when they differ without a check in between that found them equal. Left out while they agree. */
   offSince?: number
 }
@@ -149,7 +153,11 @@ export const isCashOff = ({
 }: Pick<CashCheck, "booked" | "kalshi">): boolean =>
   Math.abs(booked - kalshi) >= BOOKS_CENT
 
-/** Everything that the check found so far, for one bot. */
+/**
+ * Everything that the check found so far. The days are about all bots with real money
+ * together, or all on paper, and are kept with the one that was there before the list of
+ * bots. The cash is about one bot and kept with that one.
+ */
 export interface BooksCheck {
   days: BooksDay[]
   /** Null while it was not compared, and on paper. */
@@ -255,10 +263,16 @@ export interface AccountBooks {
   kalshi: {
     orders: readonly OrderBooks[]
     settlements: readonly Settlement[]
+    /**
+     * Markets that Kalshi names no settlement for and that nobody could ask it about. It
+     * settles nothing where a person closed what the bot held, so without its result
+     * nobody can say whether a payout is missing: such a market waits.
+     */
+    unasked?: ReadonlySet<string>
   }
 }
 
-/** The bot with real money: compares these days with the account at Kalshi. */
+/** The bots with real money: compares these days with the account at Kalshi. */
 export function compareAccount(
   days: readonly string[],
   { booked, kalshi }: AccountBooks,
@@ -321,6 +335,10 @@ export function compareAccount(
     const draft = ts === null ? undefined : drafts.get(newYorkDay(ts))
     if (!draft) continue
     const own = market?.held ?? 0
+    if (!settlement && own !== 0 && kalshi.unasked?.has(ticker)) {
+      draft.waiting.add(ticker)
+      continue
+    }
     const ourPay =
       market && market.result !== null ? payoutFor(own, market.result) : null
     const theirPay = settlement
@@ -389,7 +407,7 @@ function paidToBot(
   return result === null ? null : payoutFor(own, result)
 }
 
-/** The bot on paper: compares the result of every market with what Kalshi published. */
+/** The bots on paper: compares the result of every market with what Kalshi published. */
 export function compareResults(
   days: readonly string[],
   booked: readonly MarketBooks[],

@@ -132,7 +132,7 @@ export function orderWords({ orderId, runId }: BooksDifference): string | null {
   return runId === undefined ? null : `Run ${runId}`
 }
 
-export const cashWords = (cash: CashCheck): string =>
-  isCashOff(cash)
-    ? `The cash differs. On ${momentWords(cash.ts)} the bot counted ${dollars(cash.booked)} and the account at Kalshi held ${dollars(cash.kalshi)}.`
-    : `The cash is the same on both sides: ${dollars(cash.kalshi)} on ${momentWords(cash.ts)}.`
+export const cashWords = ({ ts, booked, kalshi, part }: CashCheck): string =>
+  isCashOff({ booked, kalshi })
+    ? `The cash differs. On ${momentWords(ts)} the bot counted ${dollars(booked)} and ${part ? "its part of the account at Kalshi was" : "the account at Kalshi held"} ${dollars(kalshi)}.`
+    : `The cash is the same on both sides: ${dollars(kalshi)} on ${momentWords(ts)}.`

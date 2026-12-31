@@ -1,5 +1,7 @@
 /** Which days the check of the books compares now, and what ktrader booked for them. See `books.ts`. */
 import type { RunMode } from "@ktrader/core"
+import { OLD_BOTS } from "@ktrader/core/bots/list"
+import type { BotList } from "@ktrader/core/bots/list"
 import { endedDays } from "@ktrader/core/records/books-check"
 import type {
   BooksCheck,
@@ -11,6 +13,7 @@ import type {
 import { compareProfit, heldMarkets } from "@ktrader/core/records/books-profit"
 import type { ProfitCheck } from "@ktrader/core/records/books-profit"
 import type { Db, Viewer } from "@ktrader/db"
+import { readBotList } from "@ktrader/db"
 import { listBookedMarkets } from "@ktrader/db/books-check"
 import { notedMarkets } from "@ktrader/db/payouts"
 import { listRunBooks } from "@ktrader/db/run-books"
@@ -55,7 +58,12 @@ export interface SideDid {
   days: string[]
   /** Those among them on which something differs. */
   differ: string[]
+  /** While `busy`: a day that has waited for its turn for longer than `OVERDUE_MS`. */
+  overdue?: string
 }
+
+/** A day that found no turn for this long is a failure, or nobody would hear that nothing is compared. */
+export const OVERDUE_MS = DAY
 
 export const NEVER: SideDid = { state: "never_traded", days: [], differ: [] }
 
@@ -69,6 +77,15 @@ export const didWith = (days: readonly BooksDay[]): SideDid => ({
 
 const isOpen = ({ differences, waiting }: BooksDay): boolean =>
   differences.length > 0 || waiting > 0
+
+/** Every bot with real money, also those that were put away: what they traded is in the account too. A list that is damaged hides nobody whom everybody knows. */
+export async function realBots({
+  store,
+  viewer,
+}: Pick<BooksRequest, "store" | "viewer">): Promise<BotList> {
+  const { bots } = (await readBotList(store, viewer)) ?? { bots: OLD_BOTS }
+  return bots.filter(({ side }) => side === "real")
+}
 
 /** The days that have to be compared now, oldest first. */
 export function daysDue(
@@ -84,7 +101,7 @@ export function daysDue(
   })
 }
 
-/** What ktrader has for one bot over a stretch of days, and the comparison of its runs. */
+/** What ktrader has for the bots with one kind of money over a stretch of days, and the comparison of their runs. */
 interface Books {
   markets: MarketBooks[]
   /** Markets that a run held to the end and that close before `to`, or nobody knows when. Their results are needed. */
@@ -96,19 +113,18 @@ interface Books {
   ): ProfitCheck[]
 }
 
-/** Reads the books from a day before `from` on, where the look at the day before began. */
+/** Reads the books from a day before `from` on. Those of a run that had stood still by then begin earlier (`listRunBooks`). */
 export async function readBooks(
   { store, viewer }: BooksRequest,
   db: Db,
   mode: RunMode,
   from: number
 ): Promise<Books> {
-  const start = from - DAY
   const booked = await listBookedMarkets(
     db,
     viewer,
     mode,
-    start - OPEN_MARKETS_MS,
+    from - DAY - OPEN_MARKETS_MS,
     await notedMarkets(store)
   )
   const markets = booked.map((one) => ({
@@ -120,10 +136,11 @@ export async function readBooks(
       closeTs === null ? [] : [[ticker, closeTs] as const]
     )
   )
-  const open = markets.flatMap(({ ticker, closeTs }) =>
-    closeTs === null || closeTs >= start ? [ticker] : []
-  )
-  const runs = await listRunBooks(db, viewer, mode, start, open)
+  const runs = await listRunBooks(db, viewer, mode, {
+    lookedTs: from + AFTER_MS,
+    backMs: DAY + AFTER_MS,
+    markets,
+  })
   const held = [...new Set(runs.flatMap(heldMarkets))]
   return {
     markets,

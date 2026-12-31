@@ -2492,6 +2492,15 @@ describe("the history", () => {
       ...{ state: "ready", days: [], cash: null, problem: null },
       agreement: null,
     })
+    // Bots that share the account share its days, and each has the cash of its own.
+    const ether = { ...REAL, botId: "b00001" }
+    const cash = {
+      ...{ ts: NOW, booked: 40, kalshi: 40 },
+      part: { of: 4_000, whole: 10_000 },
+    }
+    await saveBooksCheck(store, ether, { cash })
+    expect(valueOf(await on(ether)).books).toEqual({ ...books, cash })
+    expect(valueOf(await on(REAL)).books).toEqual(books)
   })
 
   it("says so when the check against Kalshi cannot be read, and still reads the rest", async () => {

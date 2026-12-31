@@ -160,6 +160,8 @@ export class MockExchange {
   tellsTime = true
   /** The one subaccount that the key is locked to. Null: it may use them all. */
   lockedTo: number | null = null
+  /** Fills from before this moment are only in the archive. */
+  archivedBefore = Date.UTC(2026, 0, 1)
   /** Channels whose messages all get lost. */
   readonly muted = new Set<string>()
   /** Whether socket messages say when they were sent. Kalshi calls that optional. */
@@ -520,7 +522,7 @@ export class MockExchange {
       case "GET /historical/cutoff":
         return ok({
           market_settled_ts: "2026-01-01T00:00:00Z",
-          trades_created_ts: "2026-01-01T00:00:00Z",
+          trades_created_ts: new Date(this.archivedBefore).toISOString(),
         })
       case "GET /markets":
         return ok(page("markets", this.listMarkets(query), query))
@@ -631,16 +633,19 @@ export class MockExchange {
       }
       case "GET /portfolio/orders":
         return ok(page("orders", this.listOrders(query, named), query))
+      case "GET /historical/fills":
       case "GET /portfolio/fills": {
         const after = Number(query.get("min_ts") ?? 0) * 1_000
-        const ticker = query.get("ticker")
+        const tickers = query.get("ticker")?.split(",") ?? null
+        const isArchive = call === "GET /historical/fills"
         const orderId = query.get("order_id")
         const rows = account(named)
           .fills.filter(
             ({ ts, order }) =>
               ts >= after &&
+              ts < this.archivedBefore === isArchive &&
               (asked === null || order.shard === asked) &&
-              (ticker === null || order.ticker === ticker) &&
+              (tickers === null || tickers.includes(order.ticker)) &&
               (orderId === null || order.orderId === orderId)
           )
           .reverse()

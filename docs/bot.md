@@ -165,7 +165,7 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `commands/<year>-<month>.json` | the Bot page  | The list of commands: who told the bot what, and the outcome         |
 | `bots.json`                    | the Bot page  | The list of bots, and which commands are new. One for all of them    |
 | `own-trades.json`              | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
-| `books-check.json`             | the books job | What the comparison with Kalshi found. The bot never reads it        |
+| `books-check.json`             | the books job | What the comparison with Kalshi found. No bot ever reads it          |
 
 The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it. A command is written there before `control.json` is
@@ -750,6 +750,8 @@ each market of a run.
 **Checked against Kalshi.** A job of the web app compares every finished day with Kalshi
 ("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the
 account, on paper the results that the trade record goes by, and for both what each run made.
+The days are about all bots with real money together, or all on paper. The cash is that of the
+bot itself: its part of the account when it shares that.
 The panel says when that was last done and up to which day both sides agree, and lists both
 sides of every difference of the last 30 days. `bot_history` says the same to an agent, and a
 report of results quotes it. A difference changes nothing in the books and does not stop a bot.

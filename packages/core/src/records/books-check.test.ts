@@ -123,6 +123,21 @@ describe("the account at Kalshi", () => {
     ])
   })
 
+  it("misses no payout on a market that nobody could ask it about, and the day waits for that", () => {
+    const unasked = new Set(["MARKET"])
+    // A person may have sold what the bot held. Only the result says so.
+    expect(compare({}, { settlements: [], unasked })).toMatchObject([
+      { orders: 1, markets: 0, waiting: 1, differences: [] },
+    ])
+    expect(differences({}, { settlements: [] })).toMatchObject([
+      { kind: "payout", kalshi: null },
+    ])
+    // A payout that is there needs no answer.
+    expect(compare({}, { unasked })).toMatchObject([
+      { markets: 1, waiting: 0, differences: [] },
+    ])
+  })
+
   it("has a fill that ktrader lacks, and paid for its contracts as well", () => {
     expect(
       differences(
