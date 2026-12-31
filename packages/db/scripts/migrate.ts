@@ -3,14 +3,18 @@
  * live. Nothing else changes a table. The build on Vercel runs it through
  * migrate-live.ts. README.md in this folder says how to run it by hand.
  *
- *   DATABASE_OWNER_URL=... tsx packages/db/scripts/migrate.ts [--check]
+ *   DATABASE_OWNER_URL=... pnpm --filter @ktrader/db migrate [--check] [--new-database]
  *
- * With `--check` it only compares and says what it would do. Ends with 1 when the
- * database and the code do not agree, or when a migration fails.
+ * With `--check` it only compares and says what it would do. A database that has none of
+ * ktrader's migrations is refused, also with `--check`: a wrong login would else make
+ * ktrader's tables in a database that belongs to something else. `--new-database` says that
+ * this one is new and meant for ktrader. Ends with 1 when it refuses, when the database and
+ * the code do not agree, or when a migration fails.
  */
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
+import { sql } from "drizzle-orm"
 import { Pool } from "pg"
 
 import {
@@ -23,20 +27,38 @@ import {
 } from "../src/client"
 import { type Migration, MIGRATIONS } from "../src/migrations"
 
-/** Applies what is missing, unless `onlyLook`, and tells `say` about it. Returns how many are missing afterwards. */
+/**
+ * Applies what is missing, unless `onlyLook`, and tells `say` about it. Returns how many are
+ * missing afterwards. Throws before anything is changed when the first migration is missing
+ * and `newDatabase` does not allow that.
+ */
 export async function deploy(
   db: Db,
   {
     onlyLook,
+    newDatabase = false,
     say,
     migrations = MIGRATIONS,
   }: {
     onlyLook: boolean
+    newDatabase?: boolean
     say: (line: string) => void
     migrations?: readonly Migration[]
   }
 ): Promise<number> {
+  // The name alone: nothing of the connection string is ever said.
+  const { rows } = (await db.execute(
+    sql`select current_database() as name`
+  )) as { rows: { name: string }[] }
+  const name = String(rows[0]?.name)
+  say(`Database: ${name}`)
   const missing = pendingMigrations(await appliedMigrations(db), migrations)
+  if (!newDatabase && missing.length > 0 && missing[0] === migrations[0])
+    throw new Error(
+      `The database "${name}" has none of ktrader's migrations, so nothing was changed. ` +
+        "If it is a new database for ktrader, run the deploy step by hand with --new-database " +
+        "(packages/db/scripts/README.md). If not, correct the connection string."
+    )
   if (missing.length === 0) {
     say("The database is up to date.")
     return 0
@@ -52,7 +74,7 @@ export async function deploy(
 /** Signs in with `url` and does the deploy step there. */
 export async function runDeploy(
   url: string,
-  { onlyLook }: { onlyLook: boolean }
+  { onlyLook, newDatabase }: { onlyLook: boolean; newDatabase?: boolean }
 ): Promise<number> {
   // No limit on how long a query takes, unlike the app's own pool: reading a large table is allowed here.
   const pool = new Pool({
@@ -64,6 +86,7 @@ export async function runDeploy(
   try {
     return await deploy(onPool(pool), {
       onlyLook,
+      newDatabase,
       say: (line) => process.stdout.write(`${line}\n`),
     })
   } finally {
@@ -71,16 +94,21 @@ export async function runDeploy(
   }
 }
 
-async function main(
+/** The command. `run` is for its test. */
+export async function main(
   args: readonly string[],
-  env: Record<string, string | undefined>
+  env: Record<string, string | undefined>,
+  run: typeof runDeploy = runDeploy
 ): Promise<void> {
   const url = env.DATABASE_OWNER_URL
   if (!url)
     throw new Error(
       "Set DATABASE_OWNER_URL to the connection string of the login that owns the tables."
     )
-  await runDeploy(url, { onlyLook: args.includes("--check") })
+  await run(url, {
+    onlyLook: args.includes("--check"),
+    newDatabase: args.includes("--new-database"),
+  })
 }
 
 /** Drizzle's own message is the whole statement. What Postgres said is underneath. */

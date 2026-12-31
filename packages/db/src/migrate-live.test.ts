@@ -1,6 +1,7 @@
 /** The deploy step as the build on Vercel starts it, and as our own server does. What it does to the tables is tested in migrations.test.ts. */
 import { spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 
 import { describe, expect, it, vi } from "vitest"
@@ -67,6 +68,24 @@ it("never touches a database from a frontend, also when it has a login", () => {
   })
   expect(said).toContain("its backend applies the migrations")
   expect(status).toBe(0)
+})
+
+it("has its scripts inside the type check", () => {
+  const tsc = (flag: string) =>
+    spawnSync(
+      process.execPath,
+      [createRequire(import.meta.url).resolve("typescript/bin/tsc"), flag],
+      { cwd: inPackage("."), encoding: "utf8" }
+    ).stdout
+  // `allowJs` alone lists a .mjs script and reports no type error in it.
+  const { compilerOptions } = JSON.parse(tsc("--showConfig")) as {
+    compilerOptions: { checkJs?: boolean }
+  }
+  expect(compilerOptions.checkJs).toBe(true)
+  const listed = tsc("--listFilesOnly")
+  for (const script of readdirSync(inPackage("scripts")))
+    if (/\.[cm]?[jt]s$/.test(script))
+      expect(listed).toContain(`/packages/db/scripts/${script}`)
 })
 
 it("is nothing that Vercel runs: the backend's server applies the migrations", () => {

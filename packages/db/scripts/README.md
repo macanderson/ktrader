@@ -39,14 +39,20 @@ To run the step by hand, from the root of the repository, on the commit you want
 
 ```bash
 read -rs DATABASE_OWNER_URL && export DATABASE_OWNER_URL
-pnpm --filter bot exec tsx ../../packages/db/scripts/migrate.ts --check
-pnpm --filter bot exec tsx ../../packages/db/scripts/migrate.ts
+pnpm --filter @ktrader/db migrate --check
+pnpm --filter @ktrader/db migrate
 unset DATABASE_OWNER_URL
 ```
 
 The first line waits for the connection string and does not show it: paste it and
 press Enter. `--check` only looks, and lists what is still to apply. The next line
-applies it. Running it twice does no harm.
+applies it. Running it twice does no harm. Both say first which database they are in.
+
+**A database without ktrader's migrations is refused**, by these two lines, by every
+build and by `ktrader-web migrate`, and nothing in it is changed: a wrong connection string would else make ktrader's
+tables in a database that belongs to something else. Only for a database that is new and
+meant for ktrader, add `--new-database` to both lines, once. Never add it to get past a
+refusal that you did not expect: check the connection string.
 
 It stops, and changes nothing, when the two lists do not agree. The message names
 the migration:
