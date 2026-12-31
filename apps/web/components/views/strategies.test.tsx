@@ -1,5 +1,5 @@
 /** Each reason for which nothing is proposed, on the Strategies page and in `strategies_list`, from the same stored documents. */
-import { DEFAULT_LIMITS, planFor, type Rule } from "@ktrader/core"
+import { DEFAULT_LIMITS, type Rule } from "@ktrader/core"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { assignSet, type DocumentStore, writeBotStatus } from "@ktrader/db"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
@@ -28,10 +28,9 @@ const versionOf = (id: string) => {
   if (!found) throw new Error(`No version ${id} in the catalog.`)
   return found
 }
-const [ON_DUTY, BETTER, SMALL, ALONE] = [
+const [ON_DUTY, BETTER, ALONE] = [
   versionOf("learned-odds@4"),
   versionOf("learned-odds@12"),
-  versionOf("learned-odds@13"),
   versionOf("first-to-30@1"),
 ]
 const OWN: Rule = { ...ON_DUTY.rule, cooldown: 123 }
