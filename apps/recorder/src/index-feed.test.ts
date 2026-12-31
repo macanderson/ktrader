@@ -77,9 +77,7 @@ describe("recording the official index", () => {
   it("asks Kalshi for the index of every coin by name", async () => {
     const test = await run()
     await accepted(test)
-    expect(test.subscribed()).toEqual([
-      ["BRTI", "ETHUSD_RTI", "SOLUSD_RTI", "XRPUSD_RTI"],
-    ])
+    expect(test.subscribed()).toEqual([Object.values(INDEX_IDS)])
   })
 
   it("writes every reading with the time of the index, the time Kalshi sent it and the time it arrived", async () => {
@@ -113,16 +111,16 @@ describe("recording the official index", () => {
   it("keeps a reading whose name it does not know, under that name", async () => {
     const test = await run()
     await accepted(test)
-    test.exchange.index(0.31, test.clock.now(), "DOGEUSD_RTI", 2, "BRTI")
+    test.exchange.index(0.31, test.clock.now(), "TONUSD_RTI", 2, "BRTI")
     await until(() => only(test.lines, "index").length === 1, "the reading")
-    expect(only(test.lines, "index")[0]?.coin).toBe("DOGEUSD_RTI")
+    expect(only(test.lines, "index")[0]?.coin).toBe("TONUSD_RTI")
   })
 
   it("starts with a gap for each coin, which ends at that coin's first reading", async () => {
     const lastSeenTs = NOON - 90_000
     const test = await run({ lastSeenTs })
     expect(only(test.lines, "gap")).toEqual(
-      ["BTC", "ETH", "SOL", "XRP"].map((coin): unknown =>
+      Object.keys(INDEX_IDS).map((coin): unknown =>
         expect.objectContaining({
           cause: "restart",
           fromTs: lastSeenTs,
@@ -208,10 +206,27 @@ describe("when the index does not come", () => {
     expect(only(test.lines, "resume")).toHaveLength(1)
   })
 
-  it("goes on with Bitcoin's index alone when Kalshi does not accept the other names, and says so", async () => {
+  it("notes a coin outside the first four that Kalshi sends nothing for, which is no problem", async () => {
+    const test = await run()
+    await accepted(test)
+    test.clock.jump(6_000)
+    for (const [coin, id] of Object.entries(INDEX_IDS))
+      if (coin !== "NEAR") test.exchange.index(1, test.clock.now(), id)
+    await until(() => only(test.lines, "index").length === 8, "the readings")
+    expect(test.feed.status()).toMatchObject({
+      problems: [],
+      notes: [
+        "The official index of NEAR is not arriving. The order books are recorded all the same.",
+      ],
+      lastTs: { NEAR: null },
+    })
+    // The file has it as a gap that stays open.
+    expect(only(test.lines, "resume")).toHaveLength(8)
+  })
+
+  it("goes on with the first four when Kalshi does not accept all names, so that an added coin costs them nothing", async () => {
     const test = await run({
       before: ({ exchange }) => {
-        // No answer to the subscription that names all four.
         exchange.refuseCommand("subscribe", null)
       },
     })
@@ -219,25 +234,47 @@ describe("when the index does not come", () => {
     await new Promise((resolve) => setTimeout(resolve, 30))
     test.clock.jump(21_000)
     await until(() => test.subscribed().length === 2, "the second try")
-    expect(test.subscribed()).toEqual([
-      ["BRTI", "ETHUSD_RTI", "SOLUSD_RTI", "XRPUSD_RTI"],
-      ["BRTI"],
-    ])
+    const first = ["BRTI", "ETHUSD_RTI", "SOLUSD_RTI", "XRPUSD_RTI"]
+    expect(test.subscribed()).toEqual([Object.values(INDEX_IDS), first])
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    for (const id of first) test.exchange.index(1, test.clock.now(), id)
+    await until(() => only(test.lines, "index").length === 4, "the readings")
+    expect(test.feed.status()).toMatchObject({
+      problems: [],
+      notes: [
+        "Kalshi did not accept the index names DOGEUSD_RTI, HYPEUSD_RTI, ZECUSD_RTI, BNBUSD_RTI, NEARUSD_RTI. Set RECORDER_INDEX_IDS to the right names and start again. The order books are recorded all the same.",
+      ],
+    })
+  })
+
+  it("goes on with Bitcoin's index alone when Kalshi does not accept the other names, and says so", async () => {
+    const test = await run({
+      ids: { BTC: "BRTI", ETH: "ETHUSD_RTI" },
+      before: ({ exchange }) => {
+        // No answer to the subscription that names both.
+        exchange.refuseCommand("subscribe", null)
+      },
+    })
+    await until(() => test.subscribed().length === 1, "the first try")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    test.clock.jump(21_000)
+    await until(() => test.subscribed().length === 2, "the second try")
+    expect(test.subscribed()).toEqual([["BRTI", "ETHUSD_RTI"], ["BRTI"]])
     expect(test.logs).toEqual([
-      "Kalshi did not accept the index names BRTI, ETHUSD_RTI, SOLUSD_RTI, XRPUSD_RTI. Going on with BRTI alone.",
-    ])
-    expect(test.feed.status().problems).toEqual([
-      "Kalshi did not accept the index names ETHUSD_RTI, SOLUSD_RTI, XRPUSD_RTI. Only BRTI is recorded. Set RECORDER_INDEX_IDS to the right names and start again.",
+      "Kalshi did not accept the index names BRTI, ETHUSD_RTI. Going on with BRTI alone.",
     ])
     await new Promise((resolve) => setTimeout(resolve, 30))
     test.exchange.index(64_006, test.clock.now())
     await until(() => only(test.lines, "index").length === 1, "the reading")
-    // The other coins stay marked as missing.
+    expect(test.feed.status().problems).toEqual([
+      "Kalshi did not accept the index names ETHUSD_RTI. Set RECORDER_INDEX_IDS to the right names and start again.",
+    ])
+    // The other coin stays marked as missing.
     expect(
       only(test.lines, "gap")
         .map(({ scope }) => scope)
         .sort()
-    ).toEqual(["BTC", "ETH", "SOL", "XRP"])
+    ).toEqual(["BTC", "ETH"])
     expect(only(test.lines, "resume")).toHaveLength(1)
   })
 

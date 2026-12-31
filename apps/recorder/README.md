@@ -29,9 +29,9 @@ The families are the short markets that a bot may trade one day:
 `RECORDER_FAMILIES` replaces the list. "More families" below has those that are
 recorded only when it names them.
 
-The coins are BTC, ETH, SOL and XRP. The other coins have their books and trades
-recorded, but not their index: Kalshi still hands out its past. The prices that
-metals, energy, currencies, stock indexes and yields settle on are not recorded.
+The index is that of BTC, ETH, SOL, XRP, DOGE, HYPE, ZEC, BNB and NEAR, which is
+every coin with a family above. The exchange prices are those of the first four. The
+prices that metals, energy, currencies, stock indexes and yields settle on are not recorded.
 
 All but the coins rest: metals, energy and currencies from early Saturday to late
 Sunday (UTC), most of them for an hour each evening too, stock indexes and yields
@@ -42,8 +42,8 @@ market, a gap ends once Kalshi's list was read, and the nightly line says
 rested. `rests` in `src/families.ts` tells them from the coins, where an empty
 list is a fault at once.
 
-A recorder that runs in shifts on Vercel keeps to the first six families, because
-every stream costs there: see `docs/recorder-on-vercel.md`.
+A recorder that runs in shifts on Vercel keeps to the first six families and the
+index of the first four coins, because everything costs there: see `docs/recorder-on-vercel.md`.
 
 ### More families
 
@@ -583,15 +583,15 @@ is tested against fakes that behave as the documentation and the rest of
 ktrader say. The first live run is the first real test. These are the things
 that could not be checked. Look at each one on the first day.
 
-1. **The index names of the other coins.** Only `BRTI` (Bitcoin) was ever
-   seen on Kalshi's `cfbenchmarks_value` channel. `ETHUSD_RTI`, `SOLUSD_RTI`
-   and `XRPUSD_RTI` are the names CF Benchmarks uses, and a guess for Kalshi.
-   If Kalshi does not accept them within 20 seconds, the recorder goes on with
-   `BRTI` alone and says so in the log and in health. Fix the names with
-   `RECORDER_INDEX_IDS`.
-2. **Several index names in one subscription.** The recorder sends
-   `index_ids` with four names. Whether Kalshi takes more than one is not
-   known. Whether the key may read this channel at all is not known either.
+1. **The index of DOGE, HYPE, ZEC, BNB and NEAR.** The names are from Kalshi's
+   documentation of the `cfbenchmarks_value` channel, which says that an index in its
+   table may not be sent. Those of BTC, ETH, SOL and XRP do arrive. Look at `index` in
+   health: a coin with `null` never came. For these five that is a line under `notes`
+   and `ok` stays true, because their order books are recorded all the same.
+   `RECORDER_INDEX_IDS` replaces the names.
+2. **Nine index names in one subscription.** Four were taken. If Kalshi does not
+   accept nine within 20 seconds, the recorder goes on with the first four, then two,
+   then `BRTI` alone, and says so in the log and in health.
 3. **The series names.** `KXETH15M`, `KXSOL15M`, `KXXRP15M` and
    `KXCRYPTOLEAD15M` were checked against Kalshi's public API
    (`GET /series/<name>`): Kalshi knows each of them as a 15-minute series. Those
