@@ -89,7 +89,10 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 		return nil
 	}
 	query := url.Values{
-		"start_ts": {strconv.FormatInt(start, 10)}, "end_ts": {strconv.FormatInt(end, 10)}, "period_interval": {"1"},
+		// One minute more than the day: Kalshi gives the candle that ends at `start_ts`, and its
+		// documents do not say whether it gives the one that ends at `end_ts`. `write` drops
+		// what belongs to another day.
+		"start_ts": {strconv.FormatInt(start, 10)}, "end_ts": {strconv.FormatInt(end+60, 10)}, "period_interval": {"1"},
 	}
 	live := func(list []string) error {
 		for len(list) > 0 {

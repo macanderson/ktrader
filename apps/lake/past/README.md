@@ -34,7 +34,8 @@ tests of `sql/` are skipped, and with `CI` set they fail instead.
   trade says whether its market is archived. A day up to 40 days old asks the batch first and
   the archive for what the batch lacked; an older day the other way round. The batch was seen
   to reach back 45 to 57 days (`research/README.md`). A market without a candle in either is
-  named in the day's note.
+  named in the day's note. A day is asked with one minute more at its end: Kalshi gives the
+  candle that ends at `start_ts`, and does not say whether it gives the one at `end_ts`.
 - **The pace.** One request at a time, never more than `PAST_TOKENS` a second, with a bucket
   of one second. When an answer names its cost in `X-RateLimit-Cost`, that number counts from
   then on. A refusal (429) is asked again after `Retry-After`, or after the seconds of
@@ -105,6 +106,9 @@ no hour lacks a file. It ends with 1 otherwise and names the markets. `sql/check
 the same from the tables, and a test holds the two together.
 
 A day older than `PAST_CANDLE_DAYS` has no candles and cannot be checked this way.
+
+Kalshi's volume of a minute was the sum of `count_fp` of its trades, to the contract, in each
+of the six busiest markets of one day of 2022 on 31 December 2026. Nothing wider was seen yet.
 
 ## What was there before
 

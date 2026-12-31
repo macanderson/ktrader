@@ -72,6 +72,31 @@ func hide(s *standIn, from time.Time, ticker string, share float64) Count {
 	return gone
 }
 
+// Kalshi gives the candle that ends at `start_ts`, seen on 31 December 2026. Whether it gives
+// the one that ends at `end_ts` its documents do not say, and a day must not hang on it: the
+// last minute of every day would be missing.
+func TestTheLastMinuteOfADayIsThereWhicheverWayKalshiCountsTheEndItWasAskedFor(t *testing.T) {
+	for _, leftOut := range []bool{false, true} {
+		s, folder, from := walkedDay(t, func(s *standIn) { s.candleEndLeftOut = leftOut })
+		var last Count
+		for _, trade := range s.trades {
+			if !trade.at.Before(from.Add(day-time.Minute)) && trade.at.Before(from.Add(day)) {
+				last += trade.count
+			}
+		}
+		if last == 0 {
+			t.Fatal("the made-up day has no trade in its last minute, so this test shows nothing")
+		}
+		result, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.OK() || result.Difference != 0 {
+			t.Errorf("end left out %v: the day is apart by %s", leftOut, result.Difference)
+		}
+	}
+}
+
 func TestADayThatLacksMoreThanOneInAThousandFailsAndNamesTheMarket(t *testing.T) {
 	var gone Count
 	_, folder, from := walkedDay(t, func(s *standIn) {

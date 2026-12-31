@@ -47,8 +47,11 @@ type standIn struct {
 	// Markets whose candles are in the archive, and markets that have none anywhere.
 	archived, nowhere map[string]bool
 	// Answers for the next requests, before anything else is looked at.
-	refuse       []refusal
-	ignoreCursor bool
+	refuse []refusal
+	// Kalshi's documents do not say whether a candle that ends at `end_ts` is given. With this
+	// it is not.
+	candleEndLeftOut bool
+	ignoreCursor     bool
 	// Every price is another one: YES and NO change places, and the quotes of the candles move.
 	otherPrices bool
 	// What an answer says it cost, by path prefix.
@@ -222,7 +225,7 @@ func (s *standIn) candles(ticker string, start, end int64, live bool) []string {
 	}
 	var ends []int64
 	for minute := range volume {
-		if minute >= start && minute <= end {
+		if minute >= start && (minute < end || minute == end && !s.candleEndLeftOut) {
 			ends = append(ends, minute)
 		}
 	}
