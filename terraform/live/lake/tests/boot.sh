@@ -113,6 +113,8 @@ answers() { # Waits until ClickHouse answers, as install.sh does.
 }
 calls=/var/lib/ktrader-lake/aws-calls
 metric="aws cloudwatch put-metric-data --region us-east-2 --namespace ktrader/lake --metric-data"
+# As the user of the units, who has to write the next call into it. The timer may not have run yet.
+forget() { inside runuser -u ktrader-lake -- truncate --size 0 "$calls"; }
 
 wanted=$(sed -n 's/^clickhouse=//p' "$lake/server/install.sh")
 [[ $(ask 'SELECT version()') == "$wanted" ]] || fail "ClickHouse $wanted is pinned, and $(ask 'SELECT version()') answers."
@@ -128,7 +130,7 @@ inside grep -q 'https://ktrader-lake-123456789012.s3.us-east-2.amazonaws.com/' /
 
 # The sign of life and the three numbers, under the names of the alarms in server.tf.
 inside systemctl stop ktrader-lake-heartbeat.timer
-inside truncate --size 0 "$calls"
+forget
 inside systemctl start ktrader-lake-heartbeat.service || fail "The sign of life failed: $(inside journalctl --unit ktrader-lake-heartbeat --lines 5 --no-pager)"
 inside grep -Eqx "$metric MetricName=DiskUsedPercent,Value=[0-9]+" "$calls" || fail "No DiskUsedPercent was sent: $(inside cat "$calls")"
 inside grep -Eqx "$metric MetricName=Heartbeat,Value=1 MetricName=BehindMinutes,Value=[0-9.]+ MetricName=UnknownFields,Value=[0-9.]+" "$calls" ||
@@ -137,7 +139,7 @@ inside grep -Eqx "$metric MetricName=Heartbeat,Value=1 MetricName=BehindMinutes,
 # A program that says less than the alarms need must not look alive.
 inside mv /usr/local/libexec/ktrader-lake /usr/local/libexec/ktrader-lake.real
 inside bash -c 'printf "#!/bin/bash\necho \"{}\"\n" >/usr/local/libexec/ktrader-lake && chmod 0755 /usr/local/libexec/ktrader-lake'
-inside truncate --size 0 "$calls"
+forget
 ! inside systemctl start ktrader-lake-heartbeat.service 2>/dev/null || fail "A lake health without behindMinutes passed as well."
 ! inside grep -q Heartbeat "$calls" || fail "A sign of life was sent for a lake health without numbers."
 grep -q 'the number behindMinutes' <<<"$(inside journalctl --unit ktrader-lake-heartbeat --lines 5 --no-pager)" ||
@@ -146,7 +148,7 @@ inside mv /usr/local/libexec/ktrader-lake.real /usr/local/libexec/ktrader-lake
 
 # ClickHouse gone: the disk is still told, the sign of life is not.
 inside systemctl stop clickhouse-server
-inside truncate --size 0 "$calls"
+forget
 ! inside systemctl start ktrader-lake-heartbeat.service 2>/dev/null || fail "The sign of life went out while ClickHouse was stopped."
 inside grep -q DiskUsedPercent "$calls" || fail "The disk has to be told also when the rest is unwell."
 ! inside grep -q Heartbeat "$calls" || fail "A server without ClickHouse must not look alive."
