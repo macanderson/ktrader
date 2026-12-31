@@ -40,6 +40,7 @@ import { changeWords } from "../../bots/words"
 import {
   type Answer,
   type BotTools,
+  type Giver,
   mustHaveSeries,
   mustKnowPlan,
   NO_FILE_STORAGE,
@@ -189,7 +190,11 @@ export async function planOfNewBot(
 }
 
 /** Puts the bot on the list and gives it its strategies. A bot that is on the list and could not start is said so, and stays. */
-async function create(tools: BotTools, change: Create): Promise<ListAnswer> {
+async function create(
+  tools: BotTools,
+  change: Create,
+  by?: Giver
+): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const { name, side, legs, starts } = change
   await planOfNewBot(tools, change)
@@ -215,7 +220,7 @@ async function create(tools: BotTools, change: Create): Promise<ListAnswer> {
         ]
   let problem: string | null = null
   for (const command of commands) {
-    const answer = await sendCommand(toolsOf(tools, change, made), command)
+    const answer = await sendCommand(toolsOf(tools, change, made), command, by)
     if (answer.ok) continue
     problem = `${name} is on the list and could not ${words}. ${answer.refusal.error}`
     break
@@ -224,7 +229,11 @@ async function create(tools: BotTools, change: Create): Promise<ListAnswer> {
 }
 
 /** Stops the bot for good and takes it off the list of those in use. Its runs stay. */
-async function takeAway(tools: BotTools, id: string): Promise<ListAnswer> {
+async function takeAway(
+  tools: BotTools,
+  id: string,
+  by?: Giver
+): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const list = await readBotList(store, viewer)
   const bot = list?.bots.find((one) => one.id === id)
@@ -238,7 +247,8 @@ async function takeAway(tools: BotTools, id: string): Promise<ListAnswer> {
     const owner = ownerOfBot(viewer, bot)
     const stopped = await sendCommand(
       { ...tools, viewer: owner },
-      { kind: "stop" }
+      { kind: "stop" },
+      by
     )
     if (!stopped.ok)
       throw new Refused(stopped.refusal.reason, stopped.refusal.error)
@@ -275,16 +285,20 @@ async function shareOut(
   return { bots, bot: null, problem: null }
 }
 
-const make = (tools: BotTools, change: BotListChange): Promise<ListAnswer> => {
+const make = (
+  tools: BotTools,
+  change: BotListChange,
+  by?: Giver
+): Promise<ListAnswer> => {
   switch (change.kind) {
     case "create":
-      return create(tools, change)
+      return create(tools, change, by)
     case "rename":
       return rename(tools, change)
     case "shares":
       return shareOut(tools, change)
     case "put_away":
-      return takeAway(tools, change.bot)
+      return takeAway(tools, change.bot, by)
   }
 }
 
@@ -294,10 +308,11 @@ const STATUS: Partial<Record<RefusalReason, number>> = {
   not_allowed: 403,
 }
 
-/** `tools` may be those of any bot: this is about all of them. */
+/** `tools` may be those of any bot: this is about all of them. `by` is who changes it, for every line that this writes. */
 export async function changeBots(
   tools: BotTools,
-  body: unknown
+  body: unknown,
+  by?: Giver
 ): Promise<Answer<ListAnswer>> {
   const { store, viewer } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
@@ -309,6 +324,7 @@ export async function changeBots(
     id: tools.newId(),
     ts: tools.now(),
     userId: viewer.userId,
+    ...(by && { by }),
     what: changeWords(change, list?.bots ?? []),
     outcome: null,
   }
@@ -325,7 +341,7 @@ export async function changeBots(
   let answer: Answer<ListAnswer>
   let outcome: string
   try {
-    const value = await make(tools, change)
+    const value = await make(tools, change, by)
     answer = { ok: true, value }
     outcome = value.problem ?? "Done."
   } catch (error) {

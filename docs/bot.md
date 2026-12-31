@@ -148,9 +148,10 @@ run it.
 **What can be done to the list**: make a bot, rename it, share out the capital, put a bot
 away. `changeBots` in `apps/web/app/api/bots/changes.ts` does each, for `POST /api/bots` and
 for the capabilities `bot_create`, `bot_rename`, `bot_shares_set` and `bot_put_away`. Every
-change is a line of `bot/<user id>/list-changes/<year>-<month>.json` before it is made
-(`list-log.ts` there). What a bot then trades goes through its own commands, as for the two
-old ones. Every address about one bot takes `?bot=<id>`.
+change is a line of `bot/<user id>/list-changes/<year>-<month>.json` before it is made, with
+who made it (`list-log.ts` there), and `bots_list` tells the newest ones. What a bot then
+trades goes through its own commands, as for the two old ones, and they name the same giver.
+Every address about one bot takes `?bot=<id>`.
 
 ### What a run made, and whether that is what the tests found
 
@@ -192,13 +193,14 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/months/*.jsonl.gz`    | the bot      | The signal log of past months, one compressed file for each          |
 | `signals/checkpoints.json`     | a check      | How far the signal log was checked                                   |
 | `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
-| `commands/<year>-<month>.json` | the Bot page | The list of commands: who told the bot what, and the outcome         |
+| `commands/<year>-<month>.json` | the web app  | The list of commands: who told the bot what, and the outcome         |
 | `bots.json`                    | the Bot page | The list of bots, and which commands are new. One for all of them    |
 | `list-changes/<month>.json`    | the Bot page | What was done to the list, and the outcome. One for all of them      |
 | `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
 
-The list of commands is the page's audit log (`apps/web/app/api/bot/audit.ts`).
-The bot never reads it. A command is written there before `control.json` is
+The list of commands is the web app's audit log (`apps/web/app/api/bot/audit.ts`).
+The bot never reads it, and ends its run as `stopped_by_owner` after any stop that it is told, also one by
+an agent: who gave a command stands only here (`by`). A command is written there before `control.json` is
 changed, and what came of it is added afterwards: done, refused or failed. A
 line without an outcome means the answer got lost, so the command may or may
 not have arrived. A stop is carried out even when it cannot be written down, and the
