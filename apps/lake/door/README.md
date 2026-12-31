@@ -52,5 +52,7 @@ test fail. A new kind of table, view or login gets its case there first.
 
 - **Whoever is root on the server** can read every password and every row. Who may be `author` and who `judge` is
   decided by who may read `/etc/ktrader/login/`, so by the rights in AWS of whoever asks.
+- **How many rows there are.** `system.tables` and `EXPLAIN ESTIMATE` tell `author` the size of a held table, of all days
+  together or of one market. They show no row and no value of one.
 - **Rows outside the lake**: a file in a commit, or a source on the web that a study reaches by itself.
 - **What `judge` prints.** It may read held rows, so whatever runs with it gives back numbers and no rows.

@@ -532,6 +532,18 @@ test("a kind of table that no policy is known to hold on stays shut, and the doo
   await boss("DROP TABLE lake.over_others")
 })
 
+test("a held table that has no time of its own is shut for author, and the others are not hurt", async () => {
+  await boss(
+    "CREATE TABLE lake.no_time (extra String) ENGINE = MergeTree ORDER BY extra AS SELECT 'held'"
+  )
+  await applyDoor(HOLD)
+  const { ok, text } = await ask("author", "SELECT count() FROM lake.no_time")
+  assert.ok(!ok, `author got ${text}`)
+  assert.deepEqual(await marks("judge", "lake.no_time"), { held: 1 })
+  assert.notEqual(await marks("author", "lake.quotes"), "refused")
+  await boss("DROP TABLE lake.no_time")
+})
+
 test("a right that somebody added by hand is gone after the door ran", async () => {
   await boss("GRANT SELECT ON lake_sealed.trades TO author")
   await boss("GRANT READ ON S3 TO judge")
