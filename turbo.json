@@ -80,6 +80,7 @@
       "env": ["SIM_SEEDS"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/widget/Tests/summary.json",
         "$TURBO_ROOT$/apps/cli/**",
         "!$TURBO_ROOT$/apps/cli/node_modules/**",
         "!$TURBO_ROOT$/apps/cli/.turbo/**",

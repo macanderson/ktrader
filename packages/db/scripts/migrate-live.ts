@@ -1,7 +1,7 @@
 /**
- * The deploy step on Vercel. It runs before every build (`buildCommand` in
- * apps/web/vercel.json), so a merge to main applies its own migrations. When one
- * fails this ends with 1, the build fails, and the version that is live stays live.
+ * The deploy step of a single deployment on Vercel, for one that puts it before the build in
+ * its `buildCommand`. The owner's ktrader does not: see "On our own server" below. When a
+ * migration fails this ends with 1, the build fails, and the version that is live stays live.
  *
  *   pnpm --filter @ktrader/db migrate-live
  *

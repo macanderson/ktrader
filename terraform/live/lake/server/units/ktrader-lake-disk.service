@@ -1,0 +1,12 @@
+[Unit]
+Description=Mounts the fast disk for ClickHouse, and makes its file system when the disk is empty
+After=local-fs.target
+Before=clickhouse-server.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/ktrader-lake-disk
+
+[Install]
+WantedBy=multi-user.target

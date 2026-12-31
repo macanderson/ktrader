@@ -105,7 +105,7 @@ type Reads = Pick<BotTools, "store" | "viewer" | "now">
  *
  * @param among Every run that can be the later one, also those that nobody asked about.
  */
-async function lastSigns(
+export async function lastSigns(
   { store, viewer, now }: Reads,
   runs: readonly BotRun[],
   among: readonly BotRun[]
@@ -224,7 +224,7 @@ export async function runLines(
 }
 
 /** Runs `work` with the database, or says why that is not possible. */
-async function withDatabase<T>(
+export async function withDatabase<T>(
   { openDb }: Pick<BotTools, "openDb">,
   work: (db: Db) => Promise<Answer<T>>
 ): Promise<Answer<T>> {

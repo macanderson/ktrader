@@ -196,6 +196,8 @@ describe("every route under /api", () => {
       // The owner's own programs get through with their token, and only here.
       if (file.startsWith("capabilities/") || file === "mcp/route.ts")
         return ["program"]
+      // The widgets get through with a token that opens this and nothing else.
+      if (file === "bots/summary/route.ts") return ["widget"]
       return ["api"]
     }
     for (const file of files)
@@ -212,6 +214,7 @@ describe("every route under /api", () => {
         hasSession: false,
         hasJobSecret: false,
         hasAgentToken: false,
+        hasWidgetToken: false,
       })
       const isOpen = file.startsWith("cron/") || IN_AND_OUT.includes(file)
       expect(decision.do, name).toBe(isOpen ? "pass" : "refuse")

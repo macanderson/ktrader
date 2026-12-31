@@ -21,9 +21,13 @@ interface VercelSettings {
     { maxDuration: number; supportsCancellation?: boolean }
   >
 }
-const settings = JSON.parse(
-  readFileSync(inRoot("vercel.json"), "utf8")
-) as VercelSettings
+const read = (name: string): Partial<VercelSettings> =>
+  JSON.parse(readFileSync(inRoot(name), "utf8")) as Partial<VercelSettings>
+/** The jobs are planned in `jobs.json`, which systemd's timers follow. Vercel starts none. */
+const settings = {
+  ...read("vercel.json"),
+  ...read("jobs.json"),
+} as VercelSettings
 
 /** The longest the Pro plan lets a function run, in seconds. */
 const LONGEST = 800
@@ -52,7 +56,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
     import("./underlying-values/route"),
 }
 
-describe("vercel.json", () => {
+describe("vercel.json and jobs.json", () => {
   const jobs = readdirSync(inRoot("app/api/cron"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map(({ name }) => name)
