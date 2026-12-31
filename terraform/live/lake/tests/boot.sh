@@ -1,0 +1,195 @@
+#!/bin/bash
+# A first boot of the lake's server from an empty disk, on a made-up machine: Amazon Linux 2023 with
+# systemd in a container, a file as the fast disk, a stand-in for `aws`, no AWS at all. It runs
+# ../boot.sh.tpl up to ../server/install.sh of this checkout, with the real ClickHouse, and goes on to
+# what a restart, a stop of the machine and a second install do.
+#
+#   bash terraform/live/lake/tests/boot.sh      needs docker, and root or sudo for the disk. About 5 minutes.
+#
+# The program `lake` is apps/lake of this checkout once that has a `health`, and stand-in/ until then.
+# Behind a proxy (a cloud session) HTTPS_PROXY and SSL_CERT_FILE are handed on.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../../../.." && pwd)
+lake=$root/terraform/live/lake
+work=$(mktemp -d)
+name=ktrader-lake-boot-$$
+disk=
+as_root() { if ((EUID == 0)); then "$@"; else sudo "$@"; fi; }
+tidy() {
+  docker rm --force --volumes "$name" >/dev/null 2>&1 || true
+  [[ -z $disk ]] || as_root losetup --detach "$disk" || true
+  rm -rf "$work"
+}
+trap tidy EXIT
+inside() { docker exec "${proxy[@]}" "$name" "$@"; }
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+# What the machine fetches: this folder as it is now, also what is not committed yet, and the program.
+mkdir -p "$work/repo/terraform/live" "$work/repo/apps"
+tar --directory "$root/terraform/live" --exclude .terraform --create lake | tar --directory "$work/repo/terraform/live" --extract
+if grep -qs '^package main' "$root"/apps/lake/*.go && grep -qs '"health"' "$root"/apps/lake/*.go; then
+  program="apps/lake of this checkout"
+  cp -R "$root/apps/lake" "$work/repo/apps/lake"
+else
+  program="the stand-in for apps/lake"
+  cp -R "$lake/tests/stand-in" "$work/repo/apps/lake"
+fi
+git -C "$work/repo" init --quiet
+git -C "$work/repo" add --all
+git -C "$work/repo" -c user.name=boot -c user.email=boot@invalid commit --quiet --message "What the machine installs"
+git -C "$work/repo" config uploadpack.allowAnySHA1InWant true
+commit=$(git -C "$work/repo" rev-parse HEAD)
+
+# The user data as terraform renders it: tests/lake.tftest.hcl looks at the real one.
+sed "s|\${commit}|$commit|; s|\${region}|us-east-2|; s|\${lake}|ktrader-lake-123456789012|; s|\${tape}|ktrader-tape-123456789012|; s|\${market}|ktrader-market-123456789012|" \
+  "$lake/boot.sh.tpl" >"$work/boot.sh"
+! grep -q '\${' "$work/boot.sh" || fail "boot.sh.tpl has a name that this test does not fill in: $(grep -o '\${[a-z_]*}' "$work/boot.sh" | sort -u | xargs)"
+
+# The fast disk: empty, as a new machine has it.
+truncate --size 4G "$work/disk"
+disk=$(as_root losetup --find --show "$work/disk")
+
+# Only what Amazon's image for a server has and the one for containers lacks. The rest is install.sh's work.
+proxy=()
+network=()
+{
+  echo "FROM amazonlinux:2023"
+  if [[ -n ${HTTPS_PROXY:-} ]]; then
+    proxy=(--env "HTTPS_PROXY=$HTTPS_PROXY" --env "https_proxy=$HTTPS_PROXY")
+    network=(--network host)
+    if [[ -n ${SSL_CERT_FILE:-} ]]; then
+      cp "$SSL_CERT_FILE" "$work/proxy.crt"
+      echo "COPY proxy.crt /etc/pki/ca-trust/source/anchors/proxy.crt"
+      echo "RUN update-ca-trust"
+    fi
+  fi
+  echo "RUN dnf install -y -q systemd util-linux e2fsprogs procps-ng iproute tar gzip && dnf clean all"
+  echo 'CMD ["/usr/sbin/init"]'
+} >"$work/Dockerfile"
+docker build --quiet "${network[@]}" --build-arg "HTTPS_PROXY=${HTTPS_PROXY:-}" --build-arg "https_proxy=${HTTPS_PROXY:-}" \
+  --tag ktrader-lake-boot --file "$work/Dockerfile" "$work" >/dev/null
+
+cat >"$work/aws" <<'X'
+#!/bin/bash
+echo "aws $*" >>"$HOME/aws-calls"
+X
+chmod 0755 "$work/aws" "$work/boot.sh"
+printf '[url "file:///repo"]\n\tinsteadOf = https://github.com/macanderson/ktrader.git\n[safe]\n\tdirectory = *\n' >"$work/gitconfig"
+printf '[Service]\nEnvironment=DISK=%s\n' "$disk" >"$work/disk.conf"
+# systemd needs these rights. The container sees the disks of this machine, and server/disk.sh gets the one above by name.
+docker run --detach --name "$name" --privileged --cgroupns=host "${network[@]}" \
+  --volume /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /tmp:exec \
+  --volume "$work/repo:/repo:ro" --volume "$work/boot.sh:/boot.sh:ro" --volume "$work/aws:/usr/local/bin/aws:ro" \
+  --volume "$work/gitconfig:/etc/gitconfig:ro" \
+  --volume "$work/disk.conf:/etc/systemd/system/ktrader-lake-disk.service.d/test.conf:ro" \
+  ktrader-lake-boot >/dev/null
+for _ in {1..60}; do
+  state=$(inside systemctl is-system-running 2>/dev/null || true)
+  [[ $state != running && $state != degraded ]] || break
+  sleep 1
+done
+[[ $state == running || $state == degraded ]] || fail "systemd did not come up in the container: $state"
+
+inside bash /boot.sh >"$work/boot.log" 2>&1 || {
+  tail -n 60 "$work/boot.log" >&2
+  fail "The first boot failed. Its last lines are above."
+}
+[[ $(tail -n 1 "$work/boot.log") == "The lake's server is ready: lake health is ok." ]] ||
+  fail "The first boot has to end with lake health ok. It ended with: $(tail -n 1 "$work/boot.log")"
+
+ask() { inside clickhouse-client --query "$1"; }
+answers() { # Waits until ClickHouse answers, as install.sh does.
+  for _ in {1..60}; do
+    if ask 'SELECT 1' >/dev/null 2>&1; then return; fi
+    sleep 1
+  done
+  fail "ClickHouse does not answer: $(inside journalctl --unit clickhouse-server --lines 20 --no-pager)"
+}
+calls=/var/lib/ktrader-lake/aws-calls
+metric="aws cloudwatch put-metric-data --region us-east-2 --namespace ktrader/lake --metric-data"
+
+wanted=$(sed -n 's/^clickhouse=//p' "$lake/server/install.sh")
+[[ $(ask 'SELECT version()') == "$wanted" ]] || fail "ClickHouse $wanted is pinned, and $(ask 'SELECT version()') answers."
+[[ $(inside findmnt --noheadings --output SOURCE,FSTYPE /var/lib/clickhouse) == "$disk ext4" ]] ||
+  fail "ClickHouse's tables have to lie on the fast disk $disk. There is: $(inside findmnt --noheadings /var/lib/clickhouse)"
+ports=$(inside ss --no-header --listening --tcp --numeric --processes | awk '/clickhouse/ { print $4 }')
+[[ -n $ports ]] || fail "ClickHouse listens nowhere."
+! grep -qv '^127\.0\.0\.1:' <<<"$ports" || fail "ClickHouse may listen on 127.0.0.1 only. It listens on: $(xargs <<<"$ports")"
+inside grep -q 'https://ktrader-lake-123456789012.s3.us-east-2.amazonaws.com/' /etc/clickhouse-server/config.d/ktrader.xml ||
+  fail "ClickHouse's settings do not name the lake's bucket."
+[[ $(inside systemctl is-enabled clickhouse-server ktrader-lake-disk ktrader-lake-heartbeat.timer | sort -u) == enabled ]] ||
+  fail "After a restart of the machine the disk, ClickHouse and the sign of life have to come back by themselves."
+
+# The sign of life and the three numbers, under the names of the alarms in server.tf.
+inside systemctl stop ktrader-lake-heartbeat.timer
+inside truncate --size 0 "$calls"
+inside systemctl start ktrader-lake-heartbeat.service || fail "The sign of life failed: $(inside journalctl --unit ktrader-lake-heartbeat --lines 5 --no-pager)"
+inside grep -Eqx "$metric MetricName=DiskUsedPercent,Value=[0-9]+" "$calls" || fail "No DiskUsedPercent was sent: $(inside cat "$calls")"
+inside grep -Eqx "$metric MetricName=Heartbeat,Value=1 MetricName=BehindMinutes,Value=[0-9.]+ MetricName=UnknownFields,Value=[0-9.]+" "$calls" ||
+  fail "No Heartbeat with BehindMinutes and UnknownFields was sent: $(inside cat "$calls")"
+
+# A program that says less than the alarms need must not look alive.
+inside mv /usr/local/libexec/ktrader-lake /usr/local/libexec/ktrader-lake.real
+inside bash -c 'printf "#!/bin/bash\necho \"{}\"\n" >/usr/local/libexec/ktrader-lake && chmod 0755 /usr/local/libexec/ktrader-lake'
+inside truncate --size 0 "$calls"
+! inside systemctl start ktrader-lake-heartbeat.service 2>/dev/null || fail "A lake health without behindMinutes passed as well."
+! inside grep -q Heartbeat "$calls" || fail "A sign of life was sent for a lake health without numbers."
+inside journalctl --unit ktrader-lake-heartbeat --lines 5 --no-pager | grep -q 'the number behindMinutes' ||
+  fail "The log has to say what lake health must print."
+inside mv /usr/local/libexec/ktrader-lake.real /usr/local/libexec/ktrader-lake
+
+# ClickHouse gone: the disk is still told, the sign of life is not.
+inside systemctl stop clickhouse-server
+inside truncate --size 0 "$calls"
+! inside systemctl start ktrader-lake-heartbeat.service 2>/dev/null || fail "The sign of life went out while ClickHouse was stopped."
+inside grep -q DiskUsedPercent "$calls" || fail "The disk has to be told also when the rest is unwell."
+! inside grep -q Heartbeat "$calls" || fail "A server without ClickHouse must not look alive."
+inside systemctl start clickhouse-server
+answers
+
+# The loader is not started by the boot, and on a disk that was made anew it waits for a word.
+started() { inside systemctl show --property ConditionResult --value ktrader-lake; }
+[[ $(inside systemctl is-active ktrader-lake || true) != active ]] || fail "The first boot must not start the loader."
+inside test -e /var/lib/ktrader-lake-disk/new || fail "A disk that was made anew has to leave its note."
+inside systemctl start ktrader-lake
+[[ $(started) == no ]] || fail "The loader started on a disk that was made anew."
+inside rm /var/lib/ktrader-lake-disk/new
+inside systemctl start ktrader-lake
+[[ $(started) == yes ]] || fail "Without the note the loader has to start."
+inside systemctl stop ktrader-lake
+
+# A second install: tables stay, and ClickHouse is not restarted.
+ask "CREATE TABLE kept (n UInt8) ENGINE = MergeTree ORDER BY n"
+ask "INSERT INTO kept VALUES (7)"
+before=$(inside systemctl show --property MainPID --value clickhouse-server)
+inside bash /opt/ktrader/terraform/live/lake/server/install.sh >"$work/again.log" 2>&1 || {
+  tail -n 40 "$work/again.log" >&2
+  fail "install.sh failed when it ran again."
+}
+[[ $(inside systemctl show --property MainPID --value clickhouse-server) == "$before" ]] || fail "install.sh restarted ClickHouse."
+[[ $(ask "SELECT n FROM kept") == 7 ]] || fail "A second install lost a table."
+
+# A restart of the machine: the disk is mounted again before ClickHouse, with what it held.
+inside systemctl stop ktrader-lake-disk
+[[ $(inside systemctl is-active clickhouse-server || true) != active ]] || fail "ClickHouse has to stop with its disk."
+inside umount /var/lib/clickhouse
+inside systemctl start clickhouse-server
+answers
+[[ $(ask "SELECT n FROM kept") == 7 ]] || fail "A restart lost a table."
+! inside test -e /var/lib/ktrader-lake-disk/new || fail "A disk that kept its files was taken for a new one."
+
+# A stop of the machine empties the disk: a new file system, ClickHouse up, health ok, and the loader waits again.
+inside systemctl stop ktrader-lake-disk
+inside umount /var/lib/clickhouse
+inside wipefs --quiet --all "$disk"
+inside systemctl start clickhouse-server
+answers
+[[ $(ask "EXISTS TABLE kept") == 0 ]] || fail "The disk was not empty after all."
+inside runuser -u ktrader-lake -- lake health >/dev/null || fail "lake health is not ok on a disk that was made anew."
+inside systemctl start ktrader-lake
+[[ $(started) == no ]] || fail "The loader started on an emptied disk without a word."
+
+echo "A first boot from an empty disk ends with lake health ok: ClickHouse $wanted, $program."
