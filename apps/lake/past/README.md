@@ -10,8 +10,8 @@ The tape (`apps/tape`) has every trade from 30 December 2026 on. This is what ca
 Order books of the past are not here: Kalshi does not publish them.
 
 Prove it: `go test ./...` in this folder, with `clickhouse` in PATH or named in `CLICKHOUSE`
-(the version of `apps/lake/sql/clickhouse-version.txt`). Without it the tests of `sql/` are
-skipped, and with `CI` set they fail instead.
+(the version that the job `lake-past` of `.github/workflows/ci.yml` installs). Without it the
+tests of `sql/` are skipped, and with `CI` set they fail instead.
 
 ## What is asked
 
