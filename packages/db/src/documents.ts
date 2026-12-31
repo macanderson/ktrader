@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import {
   type DatasetInfo,
+  type KnownEvent,
   type MarketBars,
   type MarketKind,
   type Rule,
@@ -164,6 +165,12 @@ export interface DatasetShard {
    * it was saved. Missing for a shard from before this was counted: then nobody knows.
    */
   missingEvents?: number
+  /**
+   * The scheduled news of these days, as the bots' calendar had it. No event says that
+   * none was due. Missing when nobody wrote it down for all of these days, as for every
+   * day from before this was saved: then nobody knows.
+   */
+  events?: KnownEvent[]
 }
 
 /**
@@ -188,6 +195,14 @@ export interface DatasetManifest {
   /** Shards only the version before this one had. They go when the next one is published. */
   retired: string[]
 }
+
+export const isKnownEvent = shape<KnownEvent>({
+  id: isId,
+  quietFrom: isMoment,
+  quietTo: isMoment,
+  knownFrom: isMoment,
+  knownTo: orMissing(isMoment),
+})
 
 const isManifest = shape<DatasetManifest>({
   info: shape<DatasetInfo>({
@@ -216,6 +231,7 @@ const isManifest = shape<DatasetManifest>({
       to: isMoment,
       bytes: isInteger,
       missingEvents: orMissing(isCount),
+      events: orMissing(listOf(isKnownEvent)),
     })
   ),
   emptyDays: orMissing(

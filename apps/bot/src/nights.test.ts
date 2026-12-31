@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest"
 
 import { nightNews } from "./nights"
 import { bench, market, OPEN, ruleWith } from "./testing/bench"
+import type { TraderOptions } from "./trader"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -29,10 +30,11 @@ const USUAL = ruleWith({ entry: edge })
 const NIGHTLY = ruleWith({ entry: { ...edge, numbers: "nightly" } })
 
 /** Bitcoin at 48 to 50 cents, and usual odds that would buy it: whatever is not bought is not bought for want of a night. */
-function setup() {
+function setup(options: Partial<TraderOptions> = {}) {
   const desk = bench()
   const trader = desk.trader("a", {
     series: { updown: "KXBTC15M", above: "KXBTCD" },
+    ...options,
   })
   desk.list(bitcoin, ether)
   for (const { ticker } of [bitcoin, ether]) desk.setOdds(ticker, 0.9)
@@ -85,7 +87,7 @@ describe("a strategy that goes by the nightly numbers", () => {
     expect(without.state).toBe("running")
     expect(without.nights).toEqual({ KXBTC15M: null })
     expect(without.problem).toBe(
-      "There are no nightly numbers for Bitcoin yet, and a strategy that goes by them buys nothing without them. Look at the web app's scheduled jobs: the nights job makes them, and the minute job learns how far to trust them."
+      "There are no nightly numbers for Bitcoin yet, and a strategy that goes by them buys nothing without them. The web app's nights job makes them, and its minute job learns how far to trust them. The bot's server does it when they are hours late. Look at the web app's scheduled jobs."
     )
 
     bot.night(TONIGHT)
@@ -146,6 +148,29 @@ describe("a strategy that goes by the nightly numbers", () => {
     expect(night).toMatchObject({ ticker: bitcoin.ticker, nightTs: TONIGHT })
     expect(usual).toMatchObject({ ticker: ether.ticker })
     expect(usual).not.toHaveProperty("nightTs")
+    expect(await bot.desk.checkLog(bot.trader)).toMatchObject({ ok: true })
+  })
+
+  it("writes into the signal log how far the trust in its own odds had learned", async () => {
+    const [byNight, byUsual] = [OPEN - HOUR, OPEN - 2 * HOUR]
+    const bot = setup({
+      learnedThrough: (series, numbers) =>
+        series === bitcoin.seriesTicker && numbers === "nightly"
+          ? byNight
+          : series === ether.seriesTicker && numbers === undefined
+            ? byUsual
+            : undefined,
+    })
+    bot.night(TONIGHT)
+    await bot.desk.arm(USUAL, both())
+    await bot.pass(3_000)
+    const through = (await bot.desk.signals()).flatMap(({ line }) =>
+      line.kind === "signal" ? [[line.leg, line.through]] : []
+    )
+    expect(Object.fromEntries(through)).toEqual({
+      night: byNight,
+      usual: byUsual,
+    })
     expect(await bot.desk.checkLog(bot.trader)).toMatchObject({ ok: true })
   })
 
@@ -220,7 +245,7 @@ describe("the news about the nightly numbers", () => {
   const read = (
     nights: Record<string, number>,
     lessons: Record<string, number>
-  ): NightlyReading => {
+  ): Pick<NightlyReading, "numbers" | "through"> => {
     const each = <A, B>(
       all: Record<string, A>,
       of: (one: A, key: string) => B
@@ -261,7 +286,7 @@ describe("the news about the nightly numbers", () => {
       nightNews(read({ BTC: TONIGHT - ago * DAY }, lessons), [BITCOIN], now)
     expect(day(1, NOW)).toBeNull()
     expect(day(1, TONIGHT + 13 * HOUR)).toBe(
-      "The nightly numbers for Bitcoin are one night old: the newest are of 2026-12-27. The bot trades on with them. Look at the web app's scheduled jobs: the nights job makes new ones."
+      "The nightly numbers for Bitcoin are one night old: the newest are of 2026-12-27. The bot trades on with them. The web app's nights job makes new ones, and the bot's server does it when that job is hours late. Look at the web app's scheduled jobs."
     )
     expect(day(9, NOW)).toContain("are 9 nights old")
   })

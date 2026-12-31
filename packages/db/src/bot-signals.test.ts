@@ -368,6 +368,22 @@ describe("the chain of the signal log", () => {
     expect(isSignalLine({ ...nightly, nightTs: null })).toBe(false)
   })
 
+  it("takes lines with and without how far the trust had learned, and finds a changed one", () => {
+    const through = Date.UTC(2026, 11, 28, 14, 45)
+    const old = signal(1)
+    const learned = { ...signal(2), through }
+    const first = chainSignal(NO_SIGNALS, old)
+    const second = chainSignal(first, learned)
+    const entries = [first, second]
+    expect(checkSignals(entries, headOf(entries)).ok).toBe(true)
+    const later = { ...learned, through: through + 900_000 }
+    expect(
+      checkSignals([first, { ...second, line: later }], headOf(entries))
+    ).toMatchObject({ ok: false, at: 2 })
+    expect(isSignalLine({ ...learned, through: "today" })).toBe(false)
+    expect(isSignalLine({ ...learned, through: null })).toBe(false)
+  })
+
   it("finds a log that was written anew from some line on", () => {
     const entries = chain(8)
     // Everything from line 5 on is replaced by a chain that adds up.

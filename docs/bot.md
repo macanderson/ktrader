@@ -148,7 +148,8 @@ reads its own every five seconds, whatever the list says.
 database name their bot. The runs of `real` and `paper` have their ids as before.
 
 **The image runs one bundled file** (`apps/bot/deploy/bundle.mjs`), because each thread
-that reads the TypeScript files needs three times the memory.
+that reads the TypeScript files needs three times the memory. Only the process that learns in
+place of the web app reads them, in the image too.
 
 A process from before the list does not know it and runs the two old bots only. `listed` in
 the status says that a process reads it. Until one does, no bot can be made: nobody would
@@ -532,41 +533,42 @@ to say what a start would still need. It answers with one sentence.
 
 The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has all of them:
 
-| Field                                                             | Meaning                                                                                                |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `heartbeatTs`                                                     | Last sign of life. Written at least every 30 seconds. Older than a minute: the bot is gone             |
-| `state`                                                           | `off`, `starting`, `running`, `stopping`, `halted`                                                     |
-| `note`                                                            | One plain sentence: what it is doing, or why it stopped                                                |
-| `stopReason`                                                      | Why the last run ended. Null while it runs                                                             |
-| `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine              |
-| `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived               |
-| `turns`                                                           | Its newest decisions as numbers, bought or not. In a set each names its strategy (`leg`)               |
-| `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
-| `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
-| `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500  |
-| `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot          |
-| `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
-| `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
-| `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
-| `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot          |
-| `worth`                                                           | Its cash, what is open at cost, and cash on its way here. Stakes and shares count from it              |
-| `cashElsewhere`                                                   | Cash on Kalshi's other exchanges or on its way from there, which no order here can use yet             |
-| `movesCash`                                                       | With real money: whether the bot can bring that cash here. False in a numbered subaccount              |
-| `cashStuck`                                                       | Why it does not come now, in a sentence or two. Left out while the bot brings it                       |
-| `accounts`                                                        | Real money only: the account at Kalshi in use, those the key may use, and whether something is open    |
-| `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words |
-| `oldSizes`                                                        | True while a run goes on with the sizes of the older bot that started it. Left out otherwise           |
-| `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge          |
-| `grows`                                                           | True for a bot that knows a part of a set that grows                                                   |
-| `paperOpenedTs`                                                   | `openedTs` of the paper account it trades with, 0 when nobody asked for one. Missing from an older bot |
-| `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                                |
-| `openOrders`, `positions`                                         | As the books have them                                                                                 |
-| `rule`                                                            | `{checksum, counted}` of the run. Null before the first run                                            |
-| `strategy`                                                        | `bodyHash` of the rule of the run, which names the strategy version. Missing from an older bot         |
-| `openEnds`                                                        | True for a bot that knows limits that are off and a permission without an end                          |
-| `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                                   |
-| `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                                  |
-| `nights`                                                          | By series, for strategies that go by the nightly numbers: midnight UTC of the night in use. Null: none |
+| Field                                                             | Meaning                                                                                                                      |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `heartbeatTs`                                                     | Last sign of life. Written at least every 30 seconds. Older than a minute: the bot is gone                                   |
+| `state`                                                           | `off`, `starting`, `running`, `stopping`, `halted`                                                                           |
+| `note`                                                            | One plain sentence: what it is doing, or why it stopped                                                                      |
+| `stopReason`                                                      | Why the last run ended. Null while it runs                                                                                   |
+| `problem`                                                         | Why no new position would be opened right now, although the bot may trade. Null when fine                                    |
+| `revision`                                                        | The revision of the commands it has read. Behind the page's: the command has not arrived                                     |
+| `turns`                                                           | Its newest decisions as numbers, bought or not. In a set each names its strategy (`leg`)                                     |
+| `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot                                 |
+| `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                                      |
+| `learnerOutOfMemoryTs`                                            | When memory ran out for the process that learns in place of the web app. Gone once one ends well or the web app learns again |
+| `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500                        |
+| `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot                                |
+| `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                                                    |
+| `limits`                                                          | The limits in force. See "Limits and stops"                                                                                  |
+| `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                                            |
+| `money`                                                           | The money settings in force. Null when the size in the rule trades. Missing from an older bot                                |
+| `worth`                                                           | Its cash, what is open at cost, and cash on its way here. Stakes and shares count from it                                    |
+| `cashElsewhere`                                                   | Cash on Kalshi's other exchanges or on its way from there, which no order here can use yet                                   |
+| `movesCash`                                                       | With real money: whether the bot can bring that cash here. False in a numbered subaccount                                    |
+| `cashStuck`                                                       | Why it does not come now, in a sentence or two. Left out while the bot brings it                                             |
+| `accounts`                                                        | Real money only: the account at Kalshi in use, those the key may use, and whether something is open                          |
+| `edge`                                                            | The measured edge: what the trades made, what the rule expected, the share, and what it does, in words                       |
+| `oldSizes`                                                        | True while a run goes on with the sizes of the older bot that started it. Left out otherwise                                 |
+| `shares`                                                          | True for a bot that knows amounts that are shares of the account and the setting for the edge                                |
+| `grows`                                                           | True for a bot that knows a part of a set that grows                                                                         |
+| `paperOpenedTs`                                                   | `openedTs` of the paper account it trades with, 0 when nobody asked for one. Missing from an older bot                       |
+| `prices`                                                          | Which exchange the prices come from, and when the newest one was quoted                                                      |
+| `openOrders`, `positions`                                         | As the books have them                                                                                                       |
+| `rule`                                                            | `{checksum, counted}` of the run. Null before the first run                                                                  |
+| `strategy`                                                        | `bodyHash` of the rule of the run, which names the strategy version. Missing from an older bot                               |
+| `openEnds`                                                        | True for a bot that knows limits that are off and a permission without an end                                                |
+| `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                                                         |
+| `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                                                        |
+| `nights`                                                          | By series, for strategies that go by the nightly numbers: midnight UTC of the night in use. Null: none                       |
 
 **Strategies that go by the nightly numbers** (`entry.numbers`). Where there is no night
 yet, or nothing was learned from its odds, such a strategy has no odds: it buys nothing,
@@ -575,7 +577,8 @@ night alone (`seriesOnNight` in `apps/bot/src/inputs.ts`). `nights` names the se
 null, and `problem` says so when no strategy of the run can buy. The others go on. When
 the newest night is more than a day and a half old, the bot trades on with it, writes its
 age into its log once an hour, and the server sends a message (`docs/operations.md`). Each
-signal line names its night, `nightTs`.
+signal line names its night, `nightTs`, and until when the trust in its odds had learned,
+`through`. A line of the usual numbers has `through` alone.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
 number for each thing that can come of a turn: bought, or the reason why not. A ladder
@@ -1068,6 +1071,37 @@ On paper, an order that waited ends with the process that placed it, because
 the paper exchange lives inside that process. The next shift sees it as
 canceled and the rule places a new one.
 
+## Learning in place of the web app
+
+What the bots trade by comes from the web app's minute job and nights job (`docs/jobs.md`).
+When that is four hours late, the bot starts a process that learns it with the same
+functions (`runSelfLearning` in `packages/live/src/jobs/self-learning.ts`), only for the
+series and coins that the bots of this server trade. There is one process at a time for all of
+them, because the container has no memory for one a bot: the first thread starts it, and each
+bot with real money tells it what it trades by (`Crew.learned`). So its lines are in the live
+log of the paper bots. A turn takes 400 seconds at most. For up to three minutes of them it
+waits for its turn at Kalshi, and what the datasets hold it learns without one. The next one comes
+two minutes later while there is more to learn, a quarter of an hour later when something
+went wrong or the wait was in vain, and otherwise when something is four hours late again.
+`apps/bot/src/self-learning.ts` decides when, by what that thread reads every minute anyway:
+nothing more is read, and while the jobs work nothing starts.
+
+What the process has learned says so: `standInFrom` in `trust/` and in `jobs/nights.json` is how
+far the web app had come before. The next lesson of a job takes it away. The log of the bot, the
+messages to the owner and `/api/jobs/health` go by that, and not by how the runs of the jobs
+ended: a run that found the work done ends as well as one that did it.
+
+The process (`self-learning-process.ts`) is given the file store's token and no other
+secret. It is last in line for the processor and the first to go when the container's memory
+runs out. The status says so then (`learnerOutOfMemoryTs`), and the server sends a message. What the datasets hold it takes from there. The rest it reads from Kalshi's public API,
+from the bot's address and at the pace of the jobs, a tenth of what Kalshi allows an address.
+It keeps the parts of a day that it has read (`jobs/parts/`), and the history job uses them. Orders are counted by account, so it takes no room from
+them. The bot ends it when a turn takes too long, and it ends with the bot. Whatever happens
+to it, the bot trades on with what was learned last and says so in its log, once an hour at
+most. It takes the lease of the jobs and writes what they would have written, but for
+`standInFrom`: nothing is learned twice, and a version of the bot from before there was such a
+process reads it like the rest.
+
 ## The signal log
 
 Every line is one JSON object: `{seq, prev, hash, line}`. `seq` counts from 1
@@ -1076,15 +1110,15 @@ without gaps. `prev` is the hash of the line before, 64 zeros for the first.
 fixed order. So a line cannot be changed, removed or moved without breaking
 every line after it.
 
-| Line     | Written                                             | Holds                                                                                             |
-| -------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits                             |
-| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, how late the index was, the order |
-| `limits` | when the limits change during a run                 | run id, the limits from here on                                                                   |
-| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                                             |
-| `order`  | when a signal's order is over                       | how it ended and how much filled                                                                  |
-| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                                                   |
-| `stop`   | when a run ends                                     | the reason and a sentence                                                                         |
+| Line     | Written                                             | Holds                                                                                                                              |
+| -------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `run`    | when a run starts                                   | run id, mode, the rule's checksum, whether the run counts, the limits                                                              |
+| `signal` | when the rule wants to buy, before the order leaves | market, side, the rule's reason, the quote, the book, the odds, how far their trust had learned, how late the index was, the order |
+| `limits` | when the limits change during a run                 | run id, the limits from here on                                                                                                    |
+| `fill`   | for every fill of a signal's order                  | price, size, fee, maker or taker, the exchange's time                                                                              |
+| `order`  | when a signal's order is over                       | how it ended and how much filled                                                                                                   |
+| `quote`  | 1, 3 and 5 minutes after a signal                   | the quote at that moment, or why there was none                                                                                    |
+| `stop`   | when a run ends                                     | the reason and a sentence                                                                                                          |
 
 A `fill` line can come after the `order` line of its order, when the exchange tells
 of a trade late. A quote more than five seconds older than its moment is not written
@@ -1322,7 +1356,13 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   what a person holds beside them in `byHand`.
 - **What a person bought stays theirs.** The bot never sells more than its own orders bought.
   The profit of a run, its fees, and the measured edge are about its own contracts at its own
-  prices, also when a person sells them by hand before the result.
+  prices, also when a person sells them by hand before the result. So is all that the app shows
+  as the bot's: today's and the total profit, open trades and the line about a result. The status
+  has `ownPositions` for it beside `positions`, which is what the account holds. Read it with
+  `botsPositions` in `packages/core/src/bot.ts`. A profit made by hand goes to the sum that the
+  books started from and to no day (`withoutHandProfit` in `apps/bot/src/books.ts`).
+- **The size of the account measures nothing.** A percentage of success divides by what the
+  bot's contracts cost (`returnOnPaid`), never by the account.
 - **A stake by the edge** counts everything that the account holds on that market, whoever
   bought it.
 
@@ -1599,6 +1639,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |
 | `activity.test.ts`                | Saving the live log: how often, two processes, a store that fails, nothing secret in a line                       |
+| `*self-learning*.test.ts`         | Learning in place of the web app: when, a week of it, a process that crashes or hangs, orders at the same looks   |
 | `demo.test.ts`                    | The trader through `KalshiGateway` against the mock exchange: lost and late answers, refusals, part fills, drops  |
 | `sim.test.ts`                     | Seeded days behind a bad line, a failing store, deaths and handovers, against the unreliable exchange             |
 | `paper-gateway.test.ts`           | Paper fills are never better than the price on offer                                                              |

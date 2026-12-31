@@ -1,22 +1,16 @@
-import type { CalendarEvent } from "@ktrader/core"
+import type { KnownEvent } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
 import type { DayView } from "./api"
-import { calendarOf, ignoredWords, missingIn } from "./calendar"
+import { ignoredWords, missingIn } from "./calendar"
 
-const event: CalendarEvent = {
+const event: KnownEvent = {
   id: "test",
-  ts: 50,
-  title: "A made-up number",
-  source: "Test",
-  url: null,
-  impact: 3,
-  topic: "inflation",
   quietFrom: 40,
   quietTo: 60,
-  exact: true,
+  knownFrom: 0,
 }
-const day = (from: number, events?: CalendarEvent[]): DayView => ({
+const day = (from: number, events?: KnownEvent[]): DayView => ({
   name: `day-${from}.bin`,
   day: "2026-10-05",
   from,
@@ -28,13 +22,6 @@ const day = (from: number, events?: CalendarEvent[]): DayView => ({
 })
 
 describe("the events of a dataset", () => {
-  it("go to the engine with their days, also when nothing was due", () => {
-    expect(calendarOf([day(0, [event]), day(100, []), day(200)])).toEqual([
-      { from: 0, to: 100, events: [event] },
-      { from: 100, to: 200, events: [] },
-    ])
-  })
-
   it("are missing as soon as one day has none", () => {
     expect(missingIn([day(0, [event]), day(100, [])])).toEqual([])
     expect(missingIn([day(0, [event]), day(100)])).toEqual(["skipNews"])

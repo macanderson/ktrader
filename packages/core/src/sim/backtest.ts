@@ -19,9 +19,9 @@ import type {
   TestMarket,
 } from "../backtest"
 import { learnFrom, trustOn } from "../learning/trust"
-import { isQuiet } from "../live/calendar"
+import { wasQuiet } from "../live/calendar"
 import type { FeeSchedule, PriceBand } from "../market"
-import type { CalendarEvent } from "../news"
+import type { KnownEvent } from "../news"
 import type { PlanMarket } from "../plan-legs"
 import { marketsWith, numbersOf } from "../pricing/nightly"
 import { STANDARD_FEES } from "../risk/account"
@@ -173,7 +173,7 @@ function replayAll(input: BacktestInput): Replayed {
       return {
         ...same,
         trust: trustOn(trusted, market.openTs),
-        isQuiet: (ts) => isQuiet(events, ts),
+        isQuiet: (ts) => wasQuiet(events, ts),
       }
     }
   const settingsOf = settingsOn(nights)
@@ -392,10 +392,10 @@ export function runSetBacktest({
  */
 function newsOf(
   calendar: readonly CalendarDay[]
-): (market: TestMarket) => readonly CalendarEvent[] | null {
+): (market: TestMarket) => readonly KnownEvent[] | null {
   // A quiet time can begin on the day before its event.
   const all = calendar.flatMap(({ events }) => events)
-  const known = new Map<string, readonly CalendarEvent[] | null>()
+  const known = new Map<string, readonly KnownEvent[] | null>()
   return ({ openTs, closeTs }) => {
     const key = `${openTs}-${closeTs}`
     const before = known.get(key)

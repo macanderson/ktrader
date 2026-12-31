@@ -14,15 +14,17 @@ const NOTHING_NEW: Learned = {
 
 /**
  * Leaves what was learned about the contracts of one series from everything that
- * closed by `through`. Bitcoin's 15-minute ones unless another series is named.
+ * closed by `through`. Bitcoin's 15-minute ones unless another series is named. With
+ * `standInFrom` the bot's server has learned it last (`TrustState`).
  */
 export const leaveLearning = (
   store: DocumentStore,
   through: number,
   learned: Learned = NOTHING_NEW,
-  series = "KXBTC15M"
+  series = "KXBTC15M",
+  standInFrom?: number
 ): Promise<unknown> =>
   store.write(
     `trust/${series}.json`,
-    JSON.stringify({ through, learned, nights: [] })
+    JSON.stringify({ through, learned, nights: [], standInFrom })
   )

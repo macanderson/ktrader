@@ -19,7 +19,7 @@ import { fakeCharts, priceAt } from "../testing/underlying-charts"
 import type { FakeChartsRequest } from "../testing/underlying-charts"
 import { readUnderlyingDay, readUnderlyingValues } from "../underlying-values"
 import { hasAllOf, readUnderlyingsKept } from "../underlyings-kept"
-import { KALSHI_LEASE, takeLease } from "./lease"
+import { KALSHI_LEASE, takeLease, waitForLease } from "./lease"
 import { sleep } from "./report"
 import { blobLike, finish } from "./testing/market"
 import { runUnderlyingValues } from "./underlying-values"
@@ -776,6 +776,26 @@ describe("taking turns", () => {
     expect(asked).toEqual([])
     expect(report.did.state).toBe("busy")
     expect(report.failed).toBeUndefined()
+  })
+
+  it("keeps its place in line from one run to the next", async () => {
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 20 * MINUTE)
+    const first = await run({}, { rows: [GOLD] })
+    expect(first.report.did.state).toBe("busy")
+    // Somebody who came after that run waits before the next one begins, and would keep the lease for long.
+    vi.setSystemTime(NOW + 15 * MINUTE)
+    void waitForLease({
+      store,
+      job: KALSHI_LEASE,
+      clock: systemClock,
+      until: NOW + 2 * HOUR,
+      waitUntil: NOW + HOUR,
+      name: "came later",
+    })
+    vi.setSystemTime(NOW + 16 * MINUTE)
+    const second = await run({}, { rows: [GOLD] })
+    expect(second.report.did.state).not.toBe("busy")
+    expect(second.asked.length).toBeGreaterThan(0)
   })
 
   it("gives the lease back", async () => {

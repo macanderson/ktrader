@@ -605,6 +605,23 @@ describe("the bot's status", () => {
     expect(await readBotStatus(store, owner)).toEqual(status)
   })
 
+  it("keeps what the bot's own orders hold, and does without it when it is damaged", async () => {
+    const own = {
+      ...{ ticker: "KXBTC15M-26DEC281430-30", qty: 1, cost: 5_000 },
+      ...{ realized: 0, fees: 0 },
+    }
+    await writeBotStatus(store, owner, { ...status, ownPositions: [own] })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      ownPositions: [own],
+    })
+    await store.write(
+      "bot/owner/status.json",
+      JSON.stringify({ ...status, ownPositions: [{ ...own, qty: "1" }] })
+    )
+    expect(await readBotStatus(store, owner)).toEqual(status)
+  })
+
   it("keeps the bot's newest turns, and does without them when one is damaged", async () => {
     const turn: BotTurn = {
       ...emptyTurn(
@@ -669,6 +686,21 @@ describe("the bot's status", () => {
     })
     for (const clockGapMs of ["2 s", 0.5, null]) {
       await writeBotStatus(store, owner, { ...status, clockGapMs } as never)
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
+  it("keeps when memory ran out for the process that learns, and does without it when it is no time", async () => {
+    const store = memoryStore()
+    const learnerOutOfMemoryTs = Date.UTC(2026, 11, 30)
+    await writeBotStatus(store, owner, { ...status, learnerOutOfMemoryTs })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      learnerOutOfMemoryTs,
+    })
+    for (const damaged of ["today", null]) {
+      const saved = { ...status, learnerOutOfMemoryTs: damaged }
+      await writeBotStatus(store, owner, saved as never)
       expect(await readBotStatus(store, owner)).toEqual(status)
     }
   })

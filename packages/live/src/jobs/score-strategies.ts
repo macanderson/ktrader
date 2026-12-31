@@ -31,6 +31,7 @@ import {
   DEFAULT_ACCOUNT,
   runMoneyOf,
 } from "@ktrader/core/account"
+import { calendarOf } from "@ktrader/core/live/calendar"
 import {
   backtestProblem,
   marketsFor,
@@ -361,13 +362,12 @@ const save = (
 /**
  * The test of one strategy on the markets of one dataset, with the input that the
  * Backtest page builds (`apps/web/lib/backtest/run.ts`): the bot's reaction, the
- * account that it opens with, and this one try. A dataset's days carry no list
- * of news, so there is no calendar.
+ * account that it opens with, this one try, and the news of the days that know theirs.
  */
 function testOn(
   { rule }: ScoredStrategy,
   all: readonly MarketBars[],
-  { info }: DatasetManifest,
+  { info, shards }: DatasetManifest,
   money: AccountSettings
 ) {
   const { markets, problem } = testable(rule, all)
@@ -377,6 +377,7 @@ function testOn(
     reaction: BOT_REACTION,
     dataset: { id: info.id, version: info.version, lockedFrom: Infinity },
     markets,
+    calendar: calendarOf(shards),
     locked: false,
     tried: 1,
     // A size that this data cannot give must not cost the result of a rule that runs without it.

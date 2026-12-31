@@ -10,7 +10,7 @@
  */
 import type { DocumentStore } from "@ktrader/db"
 
-import { KALSHI_LEASE, takeLease } from "../lease"
+import { KALSHI_LEASE, waitForLease } from "../lease"
 import type { JobReport, JobTools } from "../report"
 import { abortAt, reportOf } from "../report"
 import { NO_SECOND_COPY } from "./second"
@@ -24,7 +24,7 @@ const HOUR = 60 * MINUTE
  * stream has millions of lines an hour, and one that is cut off starts over.
  */
 const PACK_MARGIN = 3 * MINUTE
-/** The nightly check reads a day of every family from Kalshi. It is not started with less time than this. */
+/** The nightly check reads a day of every family from Kalshi. It is not started with less time than this, and waits for its turn no longer than that. */
 const NIGHTLY_NEEDS = 5 * MINUTE
 /** And is told to stop this long before the function is cut off. */
 const NIGHTLY_MARGIN = 20 * SECOND
@@ -83,7 +83,8 @@ export interface PackOptions extends JobTools {
   }) => Promise<PackSummary>
   /**
    * Runs the nightly check for the day that is due, unless it ran before.
-   * `turn` is asked before it reads from Kalshi.
+   * `turn` is asked before it reads from Kalshi. It waits for a few minutes at most, and
+   * answers null when the turn did not come.
    */
   nightly: (input: {
     primary: DocumentStore
@@ -188,13 +189,18 @@ export async function runPack(
         waiting: summary.waiting,
         signal: stop.signal,
         // Learning, the datasets and the archive read Kalshi's past in bulk too: one at a time.
+        // While they catch up somebody nearly always reads or waits, and this asks once an
+        // hour. So it stands in line, and keeps its place there until the next run.
         turn: async () => {
-          const lease = await takeLease(
+          const wait = abortAt(clock, deadline - NIGHTLY_NEEDS, stop.signal)
+          const lease = await waitForLease({
             store,
-            KALSHI_LEASE,
-            clock.now(),
-            deadline + LEASE_MARGIN
-          )
+            job: KALSHI_LEASE,
+            name: "nightly-check",
+            clock,
+            until: deadline + LEASE_MARGIN,
+            signal: wait.signal,
+          }).finally(wait.cancel)
           return lease ? () => lease.release() : null
         },
       })

@@ -1,6 +1,6 @@
 import type {
   BacktestResult,
-  CalendarEvent,
+  KnownEvent,
   MarketBars,
   Rule,
 } from "@ktrader/core"
@@ -260,17 +260,11 @@ describe("runTicket", () => {
     const [first, ...others] = days
     if (!first) throw new Error("There is no day.")
     const { from, to } = first
-    const event: CalendarEvent = {
+    const event: KnownEvent = {
       id: "test",
-      ts: from,
-      title: "A made-up number",
-      source: "Test",
-      url: null,
-      impact: 3,
-      topic: "inflation",
       quietFrom: from,
       quietTo: to,
-      exact: true,
+      knownFrom: from,
     }
     const busy = [{ ...first, events: [event] }, ...others]
     const result = resultOf((await run({ ...quiet, days: busy })).posted)

@@ -158,6 +158,17 @@ describe("what the bots trade", () => {
           ...{ ticker: "KXBTC15M-NEXT-1", qty: 100, cost: 500_000 },
           ...{ realized: 0, fees: 0 },
         },
+        // A person bought this one by hand: it counts in the balance and is no trade of the bot.
+        {
+          ...{ ticker: "KXBTC15M-HAND-1", qty: 100, cost: 0 },
+          ...{ realized: 0, fees: 0 },
+        },
+      ],
+      ownPositions: [
+        {
+          ...{ ticker: "KXBTC15M-NEXT-1", qty: 100, cost: 500_000 },
+          ...{ realized: 0, fees: 0 },
+        },
       ],
     })
 

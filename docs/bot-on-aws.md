@@ -122,10 +122,32 @@ sudo ktrader-bot status
 - It says `Took the lease.` and `Prices arrive live from Kalshi.` When
   Kalshi does not accept the key, a line says so instead.
 - What the installation said is in `/var/log/cloud-init-output.log`.
-- Memory: `sudo docker stats --no-stream`. The container may use 768 MB.
+- Memory: `sudo docker stats --no-stream`. See "How much memory it has".
 
 Then start the bot on the Bot page. In a quiet hour, look at the signal log: only
 a few signals should be refused because the price is too old.
+
+## How much memory it has
+
+The container may use 1 GB (`--memory` in `ktrader-bot@.service`). That is enough for twelve
+bots with real money:
+
+| What                                                            | About  |
+| --------------------------------------------------------------- | ------ |
+| The first thread, with all paper bots                           | 100 MB |
+| Each bot with real money, in a thread of its own                | 40 MB  |
+| The process that learns in place of the web app, while it works | 330 MB |
+
+These were measured with stand-ins for Kalshi and the store, so look at `docker stats` when
+bots are added. A `t4g.small` has about 1.85 GB for programs. Its system and the sign of life
+take up to 560 MB of that, so more bots need a larger server first, and then a higher limit
+in the same file. `apps/bot/deploy/aws/memory.test.mjs` holds the sum. A new limit comes with the next
+`ktrader-bot install` or `update`: a container that runs keeps the one that it was started with.
+
+During an update two bots run at once for a minute or two. When memory runs out, the
+process that learns is the first to go, and no bot. The status of every bot then has
+`learnerOutOfMemoryTs`, the live log of the paper bots says "Its process ran out of
+memory", and the server sends a message, once a day at most.
 
 ## On the recorder's server
 
@@ -135,7 +157,7 @@ The keys are the same parameters under `/ktrader/bot/`.
 
 Once, before the bot is installed:
 
-- Add a swap file of 2 GB. During an update two bots run at once, up to 768 MB
+- Add a swap file of 2 GB. During an update two bots run at once, up to 1 GB
   each.
 - Set the server's metadata hop limit to 1, so that the bot's container cannot
   get the server's role: EC2, Instances, Actions, Instance settings, Modify
@@ -299,8 +321,10 @@ messages: the Bot page shows how they are. Each message names the bot.
 | the cash of a bot differs from Kalshi's                       | A bot with real money counts other cash than the account at Kalshi has for it, also while it holds nothing                             | The same place                                                                                      |
 | an edge may have faded                                        | A sign of the watch has rung for a bot or for a series. The message says what it saw. Some come by chance, as often as you chose       | Ask the agent in the app how the watch stands (`watch_read`). The bot trades on until you change it |
 | a sign of the watch is in doubt                               | The same sign, earlier and less sure. Only when you chose that in the settings                                                         | Nothing yet                                                                                         |
-| what the bots have learned is old or gone                     | Nothing was learned for a day and a half about contracts that a bot trades. The bot trades on with the old weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| what the bots have learned is old or gone                     | Neither the web app nor the bot's server has learned for a day and a half. The bots trade on with the last weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the learning is up to date again                              | The learning has caught up                                                                                                             | Nothing                                                                                             |
+| the bot's server learns in place of the web app               | The minute job has learned nothing for a day and a half, or the nights job missed two nights. The server does it. Needs no parameter   | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| the web app learns again                                      | Its jobs have learned by themselves what the server did for them. The nights job shows that after the next midnight UTC                | Nothing                                                                                             |
 | ALARM: ... `NoHeartbeat` ...                                  | From AWS itself: one of these bots has been silent for five minutes, or the server is gone                                             | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | OK: ... `NoHeartbeat` ...                                     | From AWS itself: both show signs of life again                                                                                         | Nothing                                                                                             |
 

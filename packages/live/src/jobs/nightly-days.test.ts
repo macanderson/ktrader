@@ -9,7 +9,9 @@ import type { Clock } from "../clock"
 import { systemClock } from "../clock"
 import type { IndexDay } from "../index-days"
 import { removeIndexDays, saveIndexDay } from "../index-days"
+import { keepNewsDays } from "../news-days"
 import { addNights, readNights, rememberNights } from "../nights"
+import { newsAt } from "../testing/calendar"
 import { windowAt } from "../testing/fake-past"
 import { indexDayOf, nightOf } from "../testing/nights"
 import { readTrust } from "../trust"
@@ -113,8 +115,15 @@ describe("the odds of the nightly numbers in saved days", () => {
   it("are added once when the coin has nights, without asking Kalshi, and the trust begins with them", async () => {
     const store = blobLike()
     const { load, asked } = past()
+    const cpi = newsAt("cpi", utc(11, 19, 14))
+    await keepNewsDays(store, utc(11, 18, 20), [cpi])
     await run(store, load, clockAt(NOW))
-    const { info } = await datasetIn(store)
+    const { info, shards } = await datasetIn(store)
+    const { id, quietFrom, quietTo } = cpi
+    expect(shards.at(-1)).toMatchObject({
+      missingEvents: 0,
+      events: [{ id, quietFrom, quietTo, knownFrom: utc(11, 18, 20) }],
+    })
     const before = await marketsIn(store)
     asked.length = 0
     await saveNights(store)
@@ -129,9 +138,18 @@ describe("the odds of the nightly numbers in saved days", () => {
     expect(asked).toEqual([])
 
     // Everything else is as it was, bit for bit.
-    const { version, bytes } = (await datasetIn(store)).info
+    const changed = await datasetIn(store)
+    const { version, bytes } = changed.info
     expect(version).not.toBe(info.version)
-    expect((await datasetIn(store)).info).toEqual({ ...info, version, bytes })
+    expect(changed.info).toEqual({ ...info, version, bytes })
+    // So is what was written down with each day: the news that was due and how many events it lacks.
+    expect(changed.shards).toEqual(
+      shards.map((shard, at) => {
+        const { name, bytes } = changed.shards[at] ?? shard
+        expect(name).not.toBe(shard.name)
+        return { ...shard, name, bytes }
+      })
+    )
     const after = await marketsIn(store)
     expect([...after.keys()]).toEqual([...before.keys()])
     for (const [to, markets] of after)

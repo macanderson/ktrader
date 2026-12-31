@@ -963,6 +963,8 @@ export interface PingReport {
  * does not know it, and a reader that does not know it leaves it out.
  */
 export interface BotStatusDetails {
+  /** What the bot's own orders hold. `positions` is what the account holds on the bot's markets, so it also has what a person bought there by hand. An older bot leaves this out: read it with `botsPositions`. */
+  ownPositions?: readonly Position[]
   /** When the positions were last compared with the exchange's. Null when they were not yet. */
   positionsCheckedTs?: number | null
   /** Since when no prices have arrived. Null while they do. The reader counts the seconds. */
@@ -997,6 +999,8 @@ export interface BotStatusDetails {
   speed?: SpeedReport
   /** How far Kalshi's clock is ahead of the one of the bot's computer, below zero when it is behind. Only while the two differ by half a second or more. The bot goes by Kalshi's. */
   clockGapMs?: number
+  /** When the process that learns on the bot's server in place of the web app last ended because memory ran out. Only until a later one ends well or the web app learns again. */
+  learnerOutOfMemoryTs?: number
   /** How Kalshi answers the bot's pings. In a quiet market only the answers keep a steady price fresh. */
   pings?: PingReport
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
@@ -1127,6 +1131,14 @@ export const knowsMoveCash = (
 export const canMoveCash = (
   status: Pick<BotStatusDetails, "movesCash"> | null
 ): boolean => status === null || status.movesCash === true
+
+/**
+ * What the bot holds of its own orders. Whatever is shown or counted as a trade of the
+ * bot reads this. What the account is worth reads `positions`.
+ */
+export const botsPositions = (
+  status: (Pick<BotStatus, "positions"> & BotStatusDetails) | null | undefined
+): readonly Position[] => status?.ownPositions ?? status?.positions ?? []
 
 /** Whether a bot can go to the account at Kalshi that was picked. A bot that has not reported has not said which accounts there are. */
 export const knowsAccounts = <T extends Pick<BotStatusDetails, "accounts">>(
@@ -1287,6 +1299,8 @@ export type SignalLine =
       minuteAgeMs?: number
       /** Midnight UTC of the night whose numbers gave these odds. Left out where the rule goes by the usual numbers. */
       nightTs?: number
+      /** Until when the markets had closed from which the trust behind `blended` was learned. Left out where nothing was learned from odds like these, and by an older bot. */
+      through?: number
       /** The order that goes out for it. Null when the limits refused it. */
       order: {
         clientId: string

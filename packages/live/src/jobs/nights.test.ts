@@ -431,6 +431,44 @@ describe("runNights", () => {
     expect(asked).toEqual([])
   })
 
+  it("waits for as long as it was told in place of the web app, and in a line of its own", async () => {
+    vi.useFakeTimers({ now: NOW })
+    const store = await lastNight(ETHER)
+    vi.setSystemTime(NOW)
+    const held = await takeLease(store, KALSHI_LEASE, NOW, NOW + HOUR)
+    const asked: number[] = []
+    const run = () =>
+      runNights({
+        store,
+        clock: systemClock,
+        openIndex: (coin) => (to) => {
+          asked.push(to)
+          return Promise.resolve(dayOf(coin, to))
+        },
+        coins: ETHER,
+        deadline: Date.now() + 800 * SECOND,
+        isStandIn: true,
+        waitUntil: Date.now() + 2 * MINUTE,
+      })
+    const first = run()
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    expect((await first).did.state).toBe("busy")
+    expect(asked).toEqual([])
+
+    // Nobody without a place gets there before it. The nights job, which waits as well, came later.
+    const second = run()
+    await vi.advanceTimersByTimeAsync(SECOND)
+    await held?.release()
+    expect(
+      await takeLease(store, KALSHI_LEASE, Date.now(), Date.now() + MINUTE)
+    ).toBeNull()
+    await vi.advanceTimersByTimeAsync(10 * SECOND)
+    expect((await second).did).toMatchObject({
+      state: "up_to_date",
+      nights: { ETH: 1 },
+    })
+  })
+
   it("says that it needs file storage", async () => {
     const clock = clockAt(NOW)
     const report = await run(memoryStore(), clock, index(clock).openIndex)

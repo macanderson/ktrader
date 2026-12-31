@@ -439,6 +439,16 @@ describe("what is held and what waits", () => {
     expect(holdings.map(({ isOver }) => isOver)).toEqual([false, true])
   })
 
+  it("shows the bot's own contracts, without those that a person bought by hand", () => {
+    const own = { ...position, qty: position.qty / 2, cost: position.cost / 2 }
+    const both = readingWith({ positions: [position], ownPositions: [own] })
+    expect(viewWith({ reading: both }).holdings).toMatchObject([
+      { worth: { qty: Math.abs(own.qty), entry: 3_700 } },
+    ])
+    const byHand = readingWith({ positions: [position], ownPositions: [] })
+    expect(viewWith({ reading: byHand }).holdings).toEqual([])
+  })
+
   it("tells an order that closes from one that opens", () => {
     const openOrders = [waiting]
     const closes = readingWith({ positions: [position], openOrders })

@@ -417,8 +417,19 @@ describe("createBarsLoader", () => {
     for (const missingCharts of [true, false]) {
       const { rest } = kalshi({ missingCharts })
       const waiting: (AbortSignal | undefined)[] = []
+      /** The charts of the index stand in the same line. */
+      const charts: (AbortSignal | undefined)[] = []
       const load = createBarsLoader({
         ...rest,
+        read: (path, call) => {
+          if (missingCharts) return rest.read(path, call)
+          charts.push(call?.signal)
+          return new Promise((_, reject) => {
+            call?.signal?.addEventListener("abort", () => {
+              reject(call.signal?.reason as Error)
+            })
+          })
+        },
         markets: ({ tickers = [] }, signal) => {
           // The first part is refused, unless the index is what fails. The others stand in line.
           if (!missingCharts && waiting.length === 0) {
@@ -440,6 +451,8 @@ describe("createBarsLoader", () => {
       )
       expect(waiting).toHaveLength(4)
       expect(waiting.every((signal) => signal?.aborted)).toBe(true)
+      expect(charts.length > 0).toBe(!missingCharts)
+      expect(charts.every((signal) => signal?.aborted)).toBe(true)
       expect(stop.signal.aborted).toBe(false)
     }
   })
@@ -681,5 +694,40 @@ describe("goOnFrom", () => {
   it("begins outside Kalshi's archive, and leaves it when it has grown over a long pause", async () => {
     expect(await from(null)).toBe(archiveEnd + DAY)
     expect(await from(CLOSE - 44 * DAY)).toBe(archiveEnd + DAY)
+  })
+
+  it("begins with the days that are saved, although Kalshi has them in its archive only", async () => {
+    const start = startFor("KXBTC15M", CLOSE)
+    const midnight = Math.ceil(start / DAY) * DAY
+    /** A dataset that begins at `first` and has the nightly odds from `nightly` on. */
+    const begin = (
+      first: number,
+      through: number | null = null,
+      { nightly = 0, numbers }: { nightly?: number; numbers?: "nightly" } = {}
+    ) => {
+      const isIn: BarsLoader["saved"] = ({ from, to, numbers }) =>
+        Promise.resolve(
+          from > first && (!numbers || from > nightly) ? { bars: [], to } : null
+        )
+      const withDays = Object.assign(fakePast().load, {
+        archiveEnd: () => Promise.resolve(CLOSE - 10 * DAY),
+        saved: isIn,
+      })
+      return goOnFrom(
+        ...([withDays, "KXBTC15M", through, CLOSE, undefined] as const),
+        numbers
+      )
+    }
+    expect(await begin(start - DAY)).toBe(start)
+    expect(await begin(0, CLOSE - 40 * DAY)).toBe(CLOSE - 40 * DAY)
+    // One that was begun a moment ago has whole days only.
+    expect(await begin(midnight)).toBe(midnight)
+    expect(await begin(midnight + DAY)).toBe(CLOSE - 9 * DAY)
+    // The nightly side begins where its odds are saved.
+    const numbers = "nightly"
+    expect(await begin(0, null, { numbers })).toBe(start)
+    expect(await begin(0, null, { numbers, nightly: CLOSE })).toBe(
+      CLOSE - 9 * DAY
+    )
   })
 })

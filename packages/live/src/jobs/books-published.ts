@@ -38,7 +38,7 @@ export function publishedResults(
       if (open.length === 0) return true
       if (!lease && !isBusy) {
         lease = await waitForLease({
-          ...{ store, job: KALSHI_LEASE, clock, signal },
+          ...{ store, job: KALSHI_LEASE, name: "books", clock, signal },
           until: deadline + LEASE_MARGIN_MS,
         })
         isBusy = lease === null

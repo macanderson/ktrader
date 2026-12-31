@@ -479,6 +479,11 @@ export interface TraderOptions {
    */
   engine: Pick<Engine, "view">
   /**
+   * Until when the markets of a series had closed from which the engine's trust in the odds
+   * of these numbers was learned, for the signal log alone. Left out, no line says it.
+   */
+  learnedThrough?: (series: string, numbers?: Numbers) => number | undefined
+  /**
    * Why nothing may be opened on the contracts of a series right now, as one
    * sentence: nobody vouches for the price of its coin. What is held there can
    * still be sold. Null when nothing is in the way. Left out, nothing ever is.
@@ -515,6 +520,8 @@ export interface TraderOptions {
   cashPeers?: (account: number) => CashPeers
   /** Whether the commands changed since the revision that was read. While they did not, they are read once in `quietControlMs`. Left out, they are read every time. */
   hasNewCommands?: (revision: number) => boolean
+  /** When the process that learns in place of the web app ran out of memory, for the status alone: `Crew.learnerOutOfMemoryTs`. */
+  learnerOutOfMemoryTs?: () => number | null
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
   clockGapMs?: () => number
   /** How Kalshi answers the pings of this process, for the status alone. */
@@ -1998,7 +2005,7 @@ export class Trader {
     if (account === before) return
     draft.account = account
     const runId = this.runOf(draft, clientId)
-    if (runId === null) this.credit(look, before, [])
+    if (runId === null) this.credit(look, before, fill.ts, [])
     else {
       const result = before.results[ticker]
       // In a run of several strategies each one is measured by itself.
@@ -2037,7 +2044,7 @@ export class Trader {
           held,
           boughtOn(draft, ticker)
         )
-      this.credit(look, before, [gain], change)
+      this.credit(look, before, fill.ts, [gain], change)
     }
     draft.ledger = noteFill(draft.ledger, fill)
     draft.fills = {
@@ -2092,10 +2099,13 @@ export class Trader {
   /**
    * Shares out what the account has just booked. A run that has ended gets its part
    * in its row. For the run on duty it is noted how much of it is not its own.
+   *
+   * @param ts When the trade or the result was.
    */
   private credit(
     look: Look,
     before: Account,
+    ts: number,
     gains: readonly RunGain[],
     change?: OwnChange
   ): void {
@@ -2103,14 +2113,8 @@ export class Trader {
     // What the account booked and no order of the bot made came from a trade by hand. It is no profit and no loss of the strategy, so no limit counts it.
     if (draft.mode !== "paper") {
       const own = gains.reduce((sum, { pnl }) => sum + pnl, 0)
-      const byHand = totalPnl(draft.account) - totalPnl(before) - own
-      if (byHand !== 0)
-        draft.account = withoutHandProfit(
-          draft.account,
-          before.peak,
-          byHand,
-          now
-        )
+      if (totalPnl(draft.account) - totalPnl(before) !== own)
+        draft.account = withoutHandProfit(draft.account, before, own, ts)
     }
     const { run, account } = draft
     draft.lossBase = followMoney(draft.lossBase, before, account, now, change)
@@ -2553,12 +2557,13 @@ export class Trader {
       )
       const { shares, gains } = shareResult(draft.shares, ticker, result)
       const change = ownChange(draft.shares, shares, ticker)
+      const own = heldByBot(draft.shares, ticker)
       draft.shares = shares
       draft.byHand = without(draft.byHand, new Set([ticker]))
       const parts = partResult(draft.parts, ticker, result)
       draft.parts = parts.parts
       this.creditLegs(look, parts.gains)
-      this.credit(look, before, gains, change)
+      this.credit(look, before, ts, gains, change)
       this.countForRecord(look, ticker)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
@@ -2568,11 +2573,8 @@ export class Trader {
           look,
           "order",
           ticker,
-          settledWords(
-            spec,
-            result,
-            draft.account.settled[ticker] ?? { qty: 0, cost: 0 }
-          ),
+          // The account can hold more or less there: a person trades by hand too.
+          settledWords(spec, result, own),
           "info",
           // One run alone bought there. Otherwise the run on duty tells it.
           gains.length === 1 ? gains[0]?.runId : undefined
@@ -4619,6 +4621,13 @@ export class Trader {
     const book = this.books.get(spec.ticker)
     const isKnown = (odds: number | null): odds is number =>
       odds !== null && odds >= 0 && odds <= 1
+    // Only the blended odds rest on a trust. Odds with other tails have none.
+    const through = isKnown(view.blended)
+      ? this.options.learnedThrough?.(
+          spec.seriesTicker,
+          view.nightTs == null ? undefined : "nightly"
+        )
+      : undefined
     return {
       kind: "signal",
       ts: now,
@@ -4641,6 +4650,7 @@ export class Trader {
       index: view.past.index(0),
       ...lateness(view),
       ...(view.nightTs != null && { nightTs: view.nightTs }),
+      ...(through !== undefined && { through }),
       order: null,
       refused: null,
     }
@@ -5334,6 +5344,7 @@ export class Trader {
   private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const clockGapMs = this.options.clockGapMs?.() ?? 0
+    const learnerOutOfMemoryTs = this.options.learnerOutOfMemoryTs?.() ?? null
     const allotment = this.options.allotment?.() ?? null
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)
@@ -5400,6 +5411,9 @@ export class Trader {
       drawdown: drawdown(account),
       openOrders: orders.map(plain),
       positions: openPositions(account),
+      ownPositions: Object.keys(saved.shares)
+        .map((ticker) => heldByBot(saved.shares, ticker))
+        .filter(({ qty }) => qty !== 0),
       armedUntil: this.control.armedUntil,
       rule: run ? { checksum: run.checksum, counted: run.counted } : null,
       strategy: run ? bodyHash(run.rule) : null,
@@ -5431,6 +5445,7 @@ export class Trader {
       ...(saved.counts && { counts: turnReport(saved.counts, now) }),
       ...(saved.speed && { speed: speedReport(saved.speed, now) }),
       ...(Math.abs(clockGapMs) >= CLOCK_GAP_MS && { clockGapMs }),
+      ...(learnerOutOfMemoryTs !== null && { learnerOutOfMemoryTs }),
       ...(this.options.pings && { pings: this.options.pings() }),
     }
   }

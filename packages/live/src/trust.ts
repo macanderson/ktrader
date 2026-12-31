@@ -36,6 +36,7 @@ import {
   isMoment,
   isNumber,
   listOf,
+  orMissing,
   orNull,
   shape,
 } from "@ktrader/db/check"
@@ -60,6 +61,13 @@ export interface TrustState {
   learned: Learned | null
   /** Oldest first. */
   nights: Night[]
+  /**
+   * How far the web app's job had come when the bot's server began to learn in its place
+   * (`jobs/self-learning.ts`). It lies in this document so that it changes together with
+   * `through`. Missing while the job does it: its next lesson takes it away. `through`
+   * and the notes of the job's runs cannot say who has learned.
+   */
+  standInFrom?: number
 }
 
 /** One for every part of a contract's life. */
@@ -90,6 +98,7 @@ const isState = shape<TrustState>({
       trust: everyPart(shape<PartTrust>({ share: isNumber, error: isAmount })),
     })
   ),
+  standInFrom: orMissing(isMoment),
 })
 
 const folderOf = (numbers: Numbers): string =>
@@ -148,6 +157,8 @@ export interface Learning {
   learned: Record<string, Learned>
   /** By series, the moment up to which it learned from what had closed. */
   through: Record<string, number>
+  /** Only the series that the bot's server learned last: how far the web app had come before (`TrustState`). */
+  standInFrom: Record<string, number>
 }
 
 /** What was learned about these series, and how far each has come. One without a usable document is left out. */
@@ -159,12 +170,14 @@ export async function readLearning(
   const states = await Promise.all(
     wanted.map((series) => readTrust(store, series, numbers))
   )
-  const learning: Learning = { learned: {}, through: {} }
+  const learning: Learning = { learned: {}, through: {}, standInFrom: {} }
   states.forEach((state, index) => {
     const series = wanted[index]
     if (series === undefined || !state?.learned) return
     learning.learned[series] = state.learned
     learning.through[series] = state.through
+    if (state.standInFrom !== undefined)
+      learning.standInFrom[series] = state.standInFrom
   })
   return learning
 }
@@ -180,6 +193,8 @@ export const readLearned = async (
  *
  * The trust in the odds of the nightly numbers only goes on here, once `beginNightlyTrust`
  * has begun it. `now` is then at most the end of the day that the newest night holds for.
+ *
+ * `isStandIn` is for the bot's server alone, which learns in place of the web app.
  */
 export async function advanceTrust(
   store: DocumentStore,
@@ -187,22 +202,26 @@ export async function advanceTrust(
   load: BarsLoader,
   now: number,
   signal?: AbortSignal,
-  numbers?: Numbers
+  numbers?: Numbers,
+  isStandIn = false
 ): Promise<boolean> {
   const document = documentOf(series, numbers)
   const { value, etag } = await document.load(store)
   if (numbers === "nightly" && !value) return false
   const reached = value?.through ?? null
-  const from = await goOnFrom(load, series, reached, now, signal)
-  const next = await nextBars(load, series, from, now, signal)
+  const from = await goOnFrom(load, series, reached, now, signal, numbers)
+  const next = await nextBars(load, series, from, now, signal, numbers)
   if (!next) return false
   const bars = withOddsOf(numbers, next.bars)
   // A market without those odds would teach nothing and never be asked for again.
   if (bars.length < next.bars.length) return false
   const { value: earlier } = await earlierOf(series, numbers).load(store)
+  const state = learnMore(value, earlier, { bars, through: next.through })
+  // Nobody can tell since when the web app has not learned what is lost.
+  const standInFrom = value?.standInFrom ?? value?.through ?? now
   const saved = await document.replace(
     store,
-    learnMore(value, earlier, { bars, through: next.through }),
+    isStandIn ? { ...state, standInFrom } : state,
     etag
   )
   return saved !== null && next.isBehind
@@ -217,12 +236,14 @@ export interface Lessons extends Pick<NextBars, "through"> {
  * Begins the trust in the odds of the nightly numbers with days that are saved, oldest
  * first: reading those weeks from Kalshi again would take hours. It goes as far as the
  * last day with such odds, and `advanceTrust` goes on from there. Says whether it has
- * begun now. It does not where it had, and where no market has such odds.
+ * begun now. It does not where it had, and where no market has such odds. `isStandIn` as
+ * in `advanceTrust`.
  */
 export async function beginNightlyTrust(
   store: DocumentStore,
   series: PastSeries,
-  days: AsyncIterable<Lessons>
+  days: AsyncIterable<Lessons>,
+  isStandIn = false
 ): Promise<boolean> {
   const document = documentOf(series, "nightly")
   const { value, etag } = await document.load(store)
@@ -234,7 +255,9 @@ export async function beginNightlyTrust(
     if (known.length > 0)
       state = learnMore(state, earlier, { bars: known, through })
   }
-  return state !== null && (await document.replace(store, state, etag)) !== null
+  if (!state) return false
+  const begun = isStandIn ? { ...state, standInFrom: state.through } : state
+  return (await document.replace(store, begun, etag)) !== null
 }
 
 /**

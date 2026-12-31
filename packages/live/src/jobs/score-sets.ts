@@ -18,6 +18,7 @@ import {
   DEFAULT_ACCOUNT,
   runMoneyOf,
 } from "@ktrader/core/account"
+import { calendarOf } from "@ktrader/core/live/calendar"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import { backtestProblem, runSetBacktest } from "@ktrader/core/sim/backtest"
@@ -185,7 +186,7 @@ export async function testSet(
 
 /**
  * What the set made, or in plain words why nobody can say. As in the test of one
- * strategy every day counts, and the days carry no list of news.
+ * strategy every day counts, and a day that knows its news has its calendar.
  */
 function resultOf(
   parts: DueSet["parts"],
@@ -195,7 +196,7 @@ function resultOf(
 ) {
   try {
     const { from, to, days, joined, account } = runSetBacktest({
-      parts: parts.map(({ rule, market, manifest: { info } }, at) => {
+      parts: parts.map(({ rule, market, manifest: { info, shards } }, at) => {
         const { series, share, grows } = market
         const { markets = [], problem = null } = found[at] ?? {}
         const cannot = problem ?? backtestProblem(rule, markets, money)
@@ -208,6 +209,7 @@ function resultOf(
           ...(grows && { grows }),
           dataset: { id: info.id, version: info.version, lockedFrom: Infinity },
           markets,
+          calendar: calendarOf(shards),
         }
       }),
       reaction: BOT_REACTION,

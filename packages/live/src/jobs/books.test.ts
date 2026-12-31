@@ -621,6 +621,19 @@ describe("the books of the bots with real money", () => {
       expect(await day()).toMatchObject({ waiting: 0, differences: [] })
     })
 
+    it("come before a job that came later, once their next run is there", async () => {
+      await tradeUnpaid(true)
+      const reader = await takeLease(store, KALSHI_LEASE, now, now + HOUR)
+      expect((await books()).did.real?.state).toBe("busy")
+      now = AFTER + HOUR / 2
+      const later = { name: "archive", forMs: HOUR }
+      const ask = () => takeLease(store, KALSHI_LEASE, now, now + 1, later)
+      expect(await ask()).toBeNull()
+      await reader?.release()
+      now = AFTER + HOUR
+      expect((await books()).did.real?.state).toBe("compared")
+    })
+
     it("keep a difference that was found before", async () => {
       await tradeUnpaid(false)
       await books()

@@ -20,6 +20,7 @@ import {
   shareFill,
   shareResult,
   unbookedPart,
+  withoutHandProfit,
   withUnbooked,
 } from "./books"
 import type { Shares } from "./books"
@@ -317,6 +318,34 @@ describe("the order that sells what is held", () => {
   it("is none when nothing is held or nobody bids", () => {
     expect(flattenRequest("r1", view, { ...position, qty: 0 })).toBe(null)
     expect(flattenRequest("r1", { ...view, bid: null }, position)).toBe(null)
+  })
+})
+
+describe("the books without what a person made by hand", () => {
+  // Midnight in New York is 5:00 UTC in winter.
+  const MIDNIGHT = Date.parse("2026-12-31T05:00:00Z")
+  const BEFORE = MIDNIGHT - 2_000
+  const AFTER = MIDNIGHT + 2_000
+
+  it("has nothing of it on any day, also when the bot hears of it after midnight in New York", () => {
+    const bought = recordFill(openAccount(100 * DOLLAR), {
+      ...{ id: "f1", orderId: "x1", clientId: "one", maker: false },
+      ticker: TICKER,
+      book: "bid",
+      price: 5_000,
+      qty: 10 * CONTRACT,
+      fee: 0,
+      ts: BEFORE - 60_000,
+    })
+    const booked = recordResult(bought, TICKER, "yes", BEFORE)
+    expect(totalPnl(booked)).toBe(5 * DOLLAR)
+    // Four of the ten contracts were the bot's.
+    const books = withoutHandProfit(booked, bought, 2 * DOLLAR, BEFORE)
+    expect(books.cash).toBe(booked.cash)
+    expect(totalPnl(books)).toBe(2 * DOLLAR)
+    expect(pnlOnDay(books, BEFORE)).toBe(2 * DOLLAR)
+    expect(pnlOnDay(books, AFTER)).toBe(0)
+    expect(books.peak).toBe(2 * DOLLAR)
   })
 })
 

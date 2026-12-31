@@ -167,6 +167,7 @@ describe("a test that reads outside its package", () => {
     }))
     const found = problems(without)
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
+      "apps/bot/deploy/aws/memory.test.mjs",
       "apps/bot/vitest.config.mjs",
       "apps/recorder/src/shift/reads-only.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
@@ -183,6 +184,7 @@ describe("a test that reads outside its package", () => {
           (name) =>
             `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
         ),
+        'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
         'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
         'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
         'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',

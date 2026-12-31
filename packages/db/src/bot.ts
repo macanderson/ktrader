@@ -966,9 +966,11 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   if (!isReport(saved)) return null
   const {
     turns,
+    ownPositions,
     counts,
     speed,
     clockGapMs,
+    learnerOutOfMemoryTs,
     pings,
     worth,
     capital,
@@ -990,9 +992,12 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   return {
     ...rest,
     ...(turns !== undefined && listOf(isTurn)(turns) && { turns }),
+    ...(ownPositions !== undefined &&
+      listOf(isPosition)(ownPositions) && { ownPositions }),
     ...(report && { counts: report }),
     ...(measured && { speed: measured }),
     ...(isInteger(clockGapMs) && { clockGapMs }),
+    ...(isMoment(learnerOutOfMemoryTs) && { learnerOutOfMemoryTs }),
     ...(isPingReport(pings) && { pings }),
     ...(isInteger(worth) && { worth }),
     ...(isCapital(capital) && { capital }),

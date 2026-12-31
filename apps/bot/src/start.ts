@@ -47,11 +47,14 @@ import { indexesSent } from "@ktrader/live/health"
 import type { MinuteHistory } from "@ktrader/live/history"
 import type { Hub } from "@ktrader/live/hub"
 import { readNewsDocument } from "@ktrader/live/jobs/news"
+import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { createDesk } from "@ktrader/live/live-desk"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
+import type { NightlyReading } from "@ktrader/live/nightly-numbers"
 import { hubBudget, parseKey } from "@ktrader/live/open-hub"
 import type { OpenHubOptions, ReadKey } from "@ktrader/live/open-hub"
 import { readLearning } from "@ktrader/live/trust"
+import type { Learning } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
 import { kalshiClock } from "./clock"
@@ -79,6 +82,13 @@ import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import { kalshiAccountOf } from "./saved"
 import type { Books } from "./saved"
+import {
+  createSelfLearning,
+  learnedSoFar,
+  namesLearned,
+  standInFromOf,
+} from "./self-learning"
+import type { SelfLearningProcess } from "./self-learning-process"
 import { openShared, wordOf } from "./shared-capital"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
@@ -131,6 +141,8 @@ export interface BotClients {
   passed?: () => number
   /** Where the signals to stop arrive: the process itself. */
   signals: Pick<NodeJS.EventEmitter, "on">
+  /** Starts a process that learns once in place of the web app: see `self-learning.ts`. The first thread calls it for all. Without it no bot of this process ever learns. */
+  startSelfLearning?: (order: SelfLearningOrder) => SelfLearningProcess
   /** Takes one line of the log. Standard output unless told otherwise. */
   write?: (line: string) => void
 }
@@ -461,6 +473,11 @@ export async function runBot(
         settings: { bankroll: DEFAULT_MONEY.bankroll, risk: "standard" },
       },
     })
+    /** How far the trust had learned that the engine has right now. */
+    const learnedThrough: Record<"usual" | "nightly", Learning["through"]> = {
+      usual: {},
+      nightly: {},
+    }
     const learnedProblem = learnedNews()
     const readNightly = createNightlyReader(store)
     const tellOfInputs = {
@@ -488,8 +505,21 @@ export async function runBot(
       coinNews.set(name, known)
       return known
     }
+    // One process at a time for the whole container, whose memory has no room for one beside each thread.
+    const startSelfLearning = isFirst ? clients.startSelfLearning : undefined
+    const selfLearning =
+      startSelfLearning &&
+      createSelfLearning({
+        clock,
+        log,
+        start: startSelfLearning,
+        onMemory: (outOfMemoryTs) => {
+          crew.sayLearner(outOfMemoryTs)
+        },
+      })
     const refresh = async (): Promise<void> => {
       const now = clock.now()
+      const got: { learning?: Learning; nightly?: NightlyReading } = {}
       const read = async (
         tell: (problem: string | null, now: number) => void,
         part: Promise<string | null>
@@ -513,7 +543,9 @@ export async function runBot(
         read(
           tellOfInputs.learned,
           readLearning(store).then((learning) => {
+            got.learning = learning
             desk.update({ learned: learning.learned })
+            learnedThrough.usual = learning.through
             return learnedProblem(learning, traded(), now)
           })
         ),
@@ -522,7 +554,9 @@ export async function runBot(
           tellOfInputs.nightly,
           readNightly().then(
             (reading) => {
+              got.nightly = reading
               desk.update({ nightly: reading.numbers })
+              learnedThrough.nightly = reading.through
               return nightNews(reading, traded("nightly"), now, onNight())
             },
             (error: unknown) => {
@@ -540,6 +574,16 @@ export async function runBot(
           })
         ),
       ])
+      // By Kalshi's time only: a computer whose clock is wrong would find everything late.
+      if (got.learning && got.nightly && clock.measure.ahead() !== null)
+        selfLearning?.look(
+          now,
+          learnedSoFar(got.learning, got.nightly, [
+            namesLearned(books().flatMap(legsTraded)),
+            ...crew.learned(),
+          ]),
+          standInFromOf(got.learning, got.nightly)
+        )
       // Nothing is opened on a coin whose official index is away. Bitcoin never has this problem: see the desk.
       for (const { series, coin } of desk.followed())
         tellOf(`${coin.name}'s official index`)(desk.problem(series, now), now)
@@ -622,6 +666,8 @@ export async function runBot(
         shiftEndsTs,
         // The trader sees every contract that is listed, and asks for itself whether it may open anything there: what it holds it sells either way.
         engine: { view: desk.viewDespiteProblem },
+        learnedThrough: (series, numbers) =>
+          learnedThrough[numbers ?? "usual"][series],
         seriesProblem: (series, now) =>
           crew.seriesTaken(bot, series) ?? desk.problem(series, now),
         // A plan with one rule stays on Bitcoin, whatever other coins this process follows.
@@ -643,6 +689,7 @@ export async function runBot(
           bot.side === "paper" && {
             hasNewCommands: (revision) => crew.hasNewCommands(bot.id, revision),
           }),
+        learnerOutOfMemoryTs: () => crew.learnerOutOfMemoryTs,
         clockGapMs: () => clock.gapMs(),
         pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),
         log: calmly(logTo([page], prefix), () => clock.now()),
@@ -702,6 +749,7 @@ export async function runBot(
             crew.say(bot.id, {
               ...wordOf(state, [...needed], switches),
               ...trader.cashPlace,
+              learned: namesLearned(legsTraded(state)),
             })
         },
         isOver: () => trader.isGone,
@@ -726,6 +774,7 @@ export async function runBot(
     const follow = (ready: Promise<unknown>): void => {
       if (crew.isToldToLeave) {
         for (const { trader } of bots.values()) trader.leave()
+        selfLearning?.stop()
         return
       }
       const list = wanted()
@@ -794,6 +843,7 @@ export async function runBot(
     }
     stopReading()
     stopFollowing()
+    selfLearning?.stop()
     stopRefreshing()
     stopAsking()
     leave()
