@@ -99,7 +99,8 @@
         "$TURBO_ROOT$/packages/**",
         "!$TURBO_ROOT$/packages/*/node_modules/**",
         "!$TURBO_ROOT$/packages/*/.turbo/**",
-        "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs",
+        "$TURBO_ROOT$/terraform/live/backend/main.tf"
       ]
     },
     "@ktrader/eslint-config#test": {

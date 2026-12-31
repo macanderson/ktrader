@@ -27,6 +27,21 @@ const read = (path: string): string =>
   readFileSync(new URL(path, import.meta.url), "utf8")
 const AWS = fileURLToPath(new URL("aws/", import.meta.url))
 
+it("keeps a connection longer than the load balancer, however it is started", () => {
+  const seconds = (text: string, pattern: RegExp): number =>
+    Number(pattern.exec(text)?.[1])
+  const balancer = seconds(
+    read("../../../terraform/live/backend/main.tf"),
+    /^ {2}silence = (\d+)$/m
+  )
+  expect(balancer).toBeGreaterThan(800)
+  for (const file of ["Dockerfile", "aws/ktrader-web.service"])
+    expect(
+      seconds(read(file), /--keepAliveTimeout\W+(\d+)/) / 1000,
+      file
+    ).toBeGreaterThan(balancer)
+})
+
 describe("the timers of the jobs", () => {
   const { crons } = JSON.parse(read("../vercel.json")) as {
     crons: { path: string; schedule: string }[]

@@ -70,9 +70,9 @@ role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath
    applies the migrations, starts it, and takes it back when it does not answer.
 
 The health check of the load balancer is `GET /sign-in`, which needs no session, no database and no
-store. Set its idle timeout to 840 seconds. A capability or an MCP tool can work for 800 seconds
-without a word, and the default of 60 would end it. This side closes a connection after 900
-(`--keepAliveTimeout`), so that the load balancer is always the first.
+store. Its idle timeout is 900 seconds (`terraform/live/backend`), because a capability or an MCP tool
+can work for 800 without a word. This side closes a connection after 960 (`--keepAliveTimeout`), so
+that the load balancer is always the first.
 
 ## Move the jobs
 
