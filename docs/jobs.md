@@ -444,6 +444,11 @@ sentence that says why, in place of numbers.
   its card shows the scores of that.
 - **`SET_SCORING`** is for the sets what `SCORING` is for the strategies: raise it when the
   same days would give a set other results than before.
+- **After such a change** a test of the old way is due, and nothing else reads it: `readScores`,
+  `readSetScores` and `readTrack` leave it out, so that no old score is ranked beside a new one.
+  Until the job is back at a strategy it counts as not tested yet. The setups and their
+  strategies come first. No bot reads a score (`.github/checks/bot-imports.test.mjs`), so none
+  changes in these hours.
 
 ## The track job
 
@@ -462,7 +467,8 @@ trade.
   results come up to hours after the close, and a version that is new in the catalog makes
   every version on its series read weeks again.
 - **The K Profit Score** is only in lines that were written on their own day. The scores of
-  earlier nights are not kept, so nobody could say later what they were.
+  earlier nights are not kept, so nobody could say later what they were. One of an older
+  `SCORING` gives way to the new one.
 - **Every fill** is read each time, added up by the database for each run, strategy and market.
 - It is about the two bots from before the list of bots. Another paper bot can trade the same
   strategy on the same market at the same time, and one line would count both trades as one.

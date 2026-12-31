@@ -7,7 +7,11 @@ import { PAST_SERIES } from "@ktrader/live/bars"
 import { systemClock } from "@ktrader/live/clock"
 import { DATASETS } from "@ktrader/live/jobs/history"
 import { runScoreStrategies } from "@ktrader/live/jobs/score-strategies"
-import { scoresDocument, type StrategyScore } from "@ktrader/live/scores"
+import {
+  SCORING,
+  scoresDocument,
+  type StrategyScore,
+} from "@ktrader/live/scores"
 import { seriesOfMarket } from "@ktrader/live/strategies"
 import {
   sampleDays as followedDays,
@@ -117,7 +121,7 @@ async function testEverything(profitOf: (n: number) => number) {
           parts: [{ hash, share: 1 }],
           testedTs: NOW,
           version: "v",
-          scoring: 1,
+          scoring: SCORING,
           from: TODAY - 90 * DAY,
           through: TODAY,
           days: 90,
@@ -177,6 +181,36 @@ describe("strategies_list", () => {
     expect(whole?.bestFirst.map(scoreOf)).toEqual(all)
     expect(whole?.notShown).toBe(0)
     expect(kind?.notShown).toBe(all.length - (kind?.bestFirst.length ?? 0))
+  })
+
+  it("compares no score with one that was made by another way of scoring", async () => {
+    await testEverything((n) => 50 + n)
+    const id = "eth-15m"
+    const { value } = await scoresDocument(OWNER, id).load(tools.store)
+    const [best] = Object.entries(value?.strategies ?? {}).at(-1) ?? []
+    const before = await kindOf("KXETH15M", { series: "KXETH15M", most: 200 })
+    const ref = before?.bestFirst[0]?.ref
+    expect(ref).toBe(
+      `version:${STRATEGY_VERSIONS.find(({ hash }) => hash === best)?.id}`
+    )
+    await scoresDocument(OWNER, id).save(tools.store, {
+      strategies: Object.fromEntries(
+        Object.entries(value?.strategies ?? {}).map(([hash, line]) => [
+          hash,
+          hash === best ? { ...line, scoring: SCORING - 1 } : line,
+        ])
+      ),
+    })
+    const after = await kindOf("KXETH15M", { series: "KXETH15M", most: 200 })
+    expect(after?.bestFirst.at(-1)).toMatchObject({
+      ref,
+      unscored: "No night has tested it yet",
+    })
+    expect(after?.bestFirst.at(-1)).not.toHaveProperty("kProfitScore")
+    expect(after?.bestFirst.map((one) => one.ref)).toEqual([
+      ...(before?.bestFirst.slice(1).map((one) => one.ref) ?? []),
+      ref,
+    ])
   })
 
   it("always has the one that a bot trades, however bad its score is", async () => {

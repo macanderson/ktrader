@@ -17,13 +17,13 @@ import { expect, it } from "vitest"
 import {
   readScores,
   readSetScores,
+  SCORING,
   scoresDocument,
+  SET_SCORING,
   setScoresDocument,
 } from "../scores"
 import { jobsHealth } from "./health"
 import { saveRun } from "./runs"
-import { SCORING } from "./score-days"
-import { SET_SCORING } from "./score-sets"
 import type { ScoredSet } from "./score-sets"
 import { runScoreStrategies } from "./score-strategies"
 import { blobLike } from "./testing/market"

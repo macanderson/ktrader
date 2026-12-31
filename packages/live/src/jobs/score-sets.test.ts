@@ -15,14 +15,16 @@ import { loadDataset, updateDocument } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
 import type { Clock } from "../clock"
-import { readSetScores, type SetScore, setScoresDocument } from "../scores"
 import {
-  keyOfSet,
-  SCORED_SETS,
-  type ScoredSet,
+  readScores,
+  readSetScores,
+  SCORING,
+  scoresDocument,
   SET_SCORING,
-  setsOf,
-} from "./score-sets"
+  type SetScore,
+  setScoresDocument,
+} from "../scores"
+import { keyOfSet, SCORED_SETS, type ScoredSet, setsOf } from "./score-sets"
 import {
   runScoreStrategies,
   SCORE_LEASE,
@@ -112,6 +114,14 @@ const linesOf = async (
   store: DocumentStore
 ): Promise<Record<string, SetScore>> =>
   (await readSetScores(store, OWNER))?.sets ?? {}
+
+const mapValues = <Line>(
+  lines: Readonly<Record<string, Line>> | undefined,
+  change: (line: Line) => Line
+): Record<string, Line> =>
+  Object.fromEntries(
+    Object.entries(lines ?? {}).map(([key, line]) => [key, change(line)])
+  )
 
 const versionOf = async (store: DocumentStore, id: string) =>
   (await loadDataset(store, id))?.info.version
@@ -305,8 +315,51 @@ describe("the sets of the scores job", () => {
     await updateDocument(store, setScoresDocument(OWNER), () => ({
       sets: { [key]: { ...line, scoring: SET_SCORING - 1 } },
     }))
+    // Nobody reads the old one any more, and for the job it is due.
+    expect(await linesOf(store)).toEqual({})
     expect(await again()).toEqual({ sets: 1 })
     expect((await linesOf(store))[key]?.scoring).toBe(SET_SCORING)
+  })
+
+  it("come back first with their strategies when the way of scoring has changed, and last on any other night", async () => {
+    const store = blobLike()
+    // The strategy of the set stands behind the other one in the catalog.
+    const work = { sets: [ALONE], catalog: [BOLD, ALWAYS] }
+    /** What was tested on that night, in order. Every test takes a second. */
+    const night = async (nth: number): Promise<string[]> => {
+      await publish(store, BTC, usual(2 + nth))
+      const begin = NOW + 2 * nth * DAY
+      const clock = clockAt(begin)
+      await run(
+        watched(store, () => clock.pass(SECOND)),
+        { ...work, clock }
+      )
+      const saved = await readScores(store, OWNER, BTC.id)
+      return Object.entries({
+        ...saved?.strategies,
+        ...(await linesOf(store)),
+      })
+        .filter(([, { testedTs }]) => testedTs >= begin)
+        .sort(([, one], [, other]) => one.testedTs - other.testedTs)
+        .map(([key]) => key)
+    }
+    const set = keyOfSet(ALONE)
+    expect(await night(0)).toEqual([BOLD.hash, ALWAYS.hash, set])
+    await updateDocument(store, scoresDocument(OWNER, BTC.id), (saved) => ({
+      ...saved,
+      strategies: mapValues(saved?.strategies, (line) => ({
+        ...line,
+        scoring: SCORING - 1,
+      })),
+    }))
+    await updateDocument(store, setScoresDocument(OWNER), (saved) => ({
+      sets: mapValues(saved?.sets, (line) => ({
+        ...line,
+        scoring: SET_SCORING - 1,
+      })),
+    }))
+    expect(await night(1)).toEqual([ALWAYS.hash, set, BOLD.hash])
+    expect(await night(2)).toEqual([ALWAYS.hash, BOLD.hash, set])
   })
 
   it("say why one of them cannot be tested, and ask again with new days", async () => {

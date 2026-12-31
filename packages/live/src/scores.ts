@@ -7,6 +7,12 @@
  * - `strategies/<user>/scores/sets.json`, with a line for each set of strategies that
  *   a setup starts in one account, under its `setKey`. A set can read several datasets, so
  *   it has no place in the document of one. The Strategies page and the health check read it.
+ *
+ * Every line says by which way of scoring it was made. After a change of that the job makes all
+ * of them again, which takes hours, and a score of the old way does not compare with one of the
+ * new. So `readScores` and `readSetScores` leave the old ones out: a strategy without a new one
+ * counts as not tested yet, for pages, the agent, orders by score and whatever is kept. The job
+ * and the health check read the documents themselves, because an old line is a test that is due.
  */
 import type { BacktestStats, BacktestVerdict } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
@@ -31,6 +37,20 @@ import {
 } from "@ktrader/db/check"
 
 import { isRunMoney, isStats, isVerdict } from "./result-checks"
+
+/** Raise this when the same days would give a strategy other results than before. */
+export const SCORING = 2
+/** The same for a set. `SCORING` is that of a strategy by itself. */
+export const SET_SCORING = 3
+
+/** Those of the lines that were made by this way of scoring. */
+const madeBy = <Line extends { scoring: number }>(
+  scoring: number,
+  lines: Readonly<Record<string, Line>>
+): Record<string, Line> =>
+  Object.fromEntries(
+    Object.entries(lines).filter(([, line]) => line.scoring === scoring)
+  )
 
 export interface ScorePart {
   /** `bodyHash` of its rule. */
@@ -150,13 +170,15 @@ export const scoresDocument = (
     isRecord(saved) ? saved : null
   )
 
-/** Null while no test of this dataset was written down, or when the document is damaged. */
+/** The scores that compare with one another: those of today's `SCORING`. Null while no test of this dataset was written down, or when the document is damaged. */
 export const readScores = async (
   store: DocumentStore,
   viewer: Viewer,
   datasetId: string
-): Promise<ScoresRecord | null> =>
-  (await scoresDocument(viewer, datasetId).load(store)).value
+): Promise<ScoresRecord | null> => {
+  const { value } = await scoresDocument(viewer, datasetId).load(store)
+  return value && { ...value, strategies: madeBy(SCORING, value.strategies) }
+}
 
 const setBase = {
   parts: listOf(
@@ -199,9 +221,11 @@ export const setScoresDocument = ({
     isSetRecord(saved) ? saved : null
   )
 
-/** Null while no set was tested, or when the document is damaged. */
+/** Those of today's `SET_SCORING`, as in `readScores`. Null while no set was tested, or when the document is damaged. */
 export const readSetScores = async (
   store: DocumentStore,
   viewer: Viewer
-): Promise<SetScoresRecord | null> =>
-  (await setScoresDocument(viewer).load(store)).value
+): Promise<SetScoresRecord | null> => {
+  const { value } = await setScoresDocument(viewer).load(store)
+  return value && { sets: madeBy(SET_SCORING, value.sets) }
+}

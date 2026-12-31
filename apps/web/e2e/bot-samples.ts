@@ -85,7 +85,7 @@ import {
 import { outcomes } from "@ktrader/db/schema"
 import { TESTED_SERIES } from "@ktrader/kalshi/coins"
 import { formatMarket } from "@ktrader/kalshi/tickers"
-import { scoresDocument } from "@ktrader/live/scores"
+import { SCORING, scoresDocument } from "@ktrader/live/scores"
 import { windowAt } from "@ktrader/live/testing/fake-past"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 
@@ -1173,7 +1173,7 @@ async function writeNightlyTests(
     parts: [{ hash, share: 1 }],
     testedTs: BOT_SAMPLE_NOW - 2 * HOUR,
     version: "1",
-    scoring: 1,
+    scoring: SCORING,
     from: BOT_SAMPLE_NOW - 30 * 24 * HOUR,
     through: BOT_SAMPLE_NOW - HOUR,
   })

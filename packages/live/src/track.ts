@@ -4,7 +4,6 @@
  * and `@ktrader/core/strategy/track` says what a line is and adds them up.
  */
 import type { BotSide } from "@ktrader/core"
-import type { DayTally } from "@ktrader/core/sim/stats"
 import type { KnownTest, TrackLine } from "@ktrader/core/strategy/track"
 import { jsonDocument } from "@ktrader/db"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
@@ -12,33 +11,20 @@ import {
   isAmount,
   isCount,
   isId,
-  isInteger,
   isNumber,
-  isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   shape,
 } from "@ktrader/db/check"
 
+import { SCORING } from "./scores"
+import { isDayTally } from "./strategies"
+
 export interface TrackMonth {
   lines: TrackLine[]
 }
-
-/** What `tallyDays` makes of a day. Three documents hold such days. */
-export const isDayTally = shape<DayTally>({
-  day: isText,
-  trades: isCount,
-  markets: isCount,
-  wins: isCount,
-  losses: isCount,
-  qty: isCount,
-  squares: isAmount,
-  worstLoss: isAmount,
-  paid: isAmount,
-  fees: isAmount,
-  pnl: isInteger,
-})
 
 const isMonth = shape<TrackMonth>({
   lines: listOf(
@@ -57,6 +43,7 @@ const isMonth = shape<TrackMonth>({
         })
       ),
       profit: orNull(isAmount),
+      scoring: orMissing(isCount),
     })
   ),
 })
@@ -95,7 +82,8 @@ export async function trackMonths(
 }
 
 /**
- * Every line that was written down, whole months at a time.
+ * Every line that was written down, whole months at a time. A K Profit Score of an older way
+ * of scoring is left out, as in `readScores`: it does not compare with one of today.
  *
  * @param deleted Runs that were deleted since. Lines with one of them are left out until the job has worked them out again.
  */
@@ -110,5 +98,8 @@ export async function readTrack(
   )
   return found
     .flatMap(({ value }) => value?.lines ?? [])
+    .map(({ scoring, ...line }) =>
+      scoring === SCORING ? { ...line, scoring } : { ...line, profit: null }
+    )
     .filter(({ runs }) => !runs.some((run) => deleted.includes(run)))
 }

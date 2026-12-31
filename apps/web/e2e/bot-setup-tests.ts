@@ -10,7 +10,7 @@ import type { DocumentStore, Viewer } from "@ktrader/db"
 import { updateDocument } from "@ktrader/db"
 import { BITCOIN, coinOfTicker } from "@ktrader/kalshi/coins"
 import { keyOfSet, SCORED_SETS } from "@ktrader/live/jobs/score-sets"
-import { setScoresDocument } from "@ktrader/live/scores"
+import { SET_SCORING, setScoresDocument } from "@ktrader/live/scores"
 
 const DAY = 86_400_000
 /** The midnight in UTC at which the last saved day of the scene ends. */
@@ -33,7 +33,12 @@ const tested = (profit: number, safety: number, middle: number) => {
     },
   }
   return {
-    ...{ testedTs: THROUGH + DAY / 4, scoring: 1, days: DAYS, account },
+    ...{
+      testedTs: THROUGH + DAY / 4,
+      scoring: SET_SCORING,
+      days: DAYS,
+      account,
+    },
     ...{ from: THROUGH - DAYS * DAY, through: THROUGH },
   }
 }

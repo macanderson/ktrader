@@ -47,6 +47,7 @@ import { loadDataset, updateDocument } from "@ktrader/db"
 
 import { measureOffers, readOffers } from "../book-offers"
 import {
+  SCORING,
   scoresDocument,
   type ScoresRecord,
   type StrategyScore,
@@ -61,11 +62,11 @@ import {
   isDue,
   marketsOf,
   newestDays,
-  SCORING,
   type SeenDataset,
   testable,
 } from "./score-days"
 import {
+  type DueSet,
   dueSets,
   keyOfSet,
   saveSet,
@@ -116,6 +117,8 @@ interface Work extends SeenDataset {
   wanted: ReadonlyMap<string, ScoredStrategy>
   /** The ones to test, the longest waiting first. */
   due: ScoredStrategy[]
+  /** Those of them, by hash, that have a test of an older `SCORING`. Until the new one is there they show as not tested. */
+  outdated: ReadonlySet<string>
   /** When the longest waiting one was tested. 0 for one that never was. */
   waiting: number
 }
@@ -201,68 +204,77 @@ export async function runScoreStrategies(
       return readOffers(store, viewer, request.openDb)
     })
     const money: AccountSettings = { ...DEFAULT_ACCOUNT, offers }
-    for (const { plan, manifest, wanted, due } of work) {
-      if (!fits()) {
-        did.state = "behind"
-        break
+    const wantedSets = new Set(sets.map(keyOfSet))
+    for (const { strategies, dueNow } of inTurn(work, setWork, sets)) {
+      for (const { plan, manifest, wanted, due } of strategies) {
+        if (!fits()) {
+          did.state = "behind"
+          break
+        }
+        let markets: MarketBars[]
+        try {
+          markets = await marketsOf(
+            { store, manifest, signal },
+            newestDays(manifest, maxMarkets)
+          )
+        } catch (error) {
+          if (signal.aborted) throw error
+          failed.set(plan.id, sentenceOf(error))
+          continue
+        }
+        for (const strategy of due) {
+          if (!fits()) {
+            did.state = "behind"
+            break
+          }
+          const before = clock.now()
+          const { info } = manifest
+          const about = {
+            parts: [{ hash: strategy.hash, share: 1 }],
+            testedTs: before,
+            version: info.version,
+            scoring: SCORING,
+            from: info.from,
+            through: info.to,
+          }
+          let score: StrategyScore
+          try {
+            score = { ...about, ...testOn(strategy, markets, manifest, money) }
+          } catch (error) {
+            // The same days would throw again, so it waits for a new one like any other.
+            const problem = sentenceOf(error)
+            failed.set(`${strategy.id} on ${plan.id}`, problem)
+            score = { ...about, problem }
+          }
+          await save(store, viewer, plan.id, wanted, { [strategy.hash]: score })
+          did.tested[plan.id] = (did.tested[plan.id] ?? 0) + 1
+          longest = Math.max(longest, clock.now() - before)
+        }
       }
-      let markets: MarketBars[]
-      try {
-        markets = await marketsOf(
-          { store, manifest, signal },
-          newestDays(manifest, maxMarkets)
-        )
-      } catch (error) {
-        if (signal.aborted) throw error
-        failed.set(plan.id, sentenceOf(error))
-        continue
-      }
-      for (const strategy of due) {
+      for (const one of dueNow) {
         if (!fits()) {
           did.state = "behind"
           break
         }
         const before = clock.now()
-        const { info } = manifest
-        const about = {
-          parts: [{ hash: strategy.hash, share: 1 }],
-          testedTs: before,
-          version: info.version,
-          scoring: SCORING,
-          from: info.from,
-          through: info.to,
-        }
-        let score: StrategyScore
         try {
-          score = { ...about, ...testOn(strategy, markets, manifest, money) }
+          const score = await testSet(
+            store,
+            one,
+            before,
+            setDays,
+            offers,
+            signal
+          )
+          await saveSet(store, viewer, wantedSets, { [one.key]: score })
+          did.tested.sets = (did.tested.sets ?? 0) + 1
+          if ("problem" in score) failed.set(one.name, score.problem)
         } catch (error) {
-          // The same days would throw again, so it waits for a new one like any other.
-          const problem = sentenceOf(error)
-          failed.set(`${strategy.id} on ${plan.id}`, problem)
-          score = { ...about, problem }
+          if (signal.aborted) throw error
+          failed.set(one.name, sentenceOf(error))
         }
-        await save(store, viewer, plan.id, wanted, { [strategy.hash]: score })
-        did.tested[plan.id] = (did.tested[plan.id] ?? 0) + 1
         longest = Math.max(longest, clock.now() - before)
       }
-    }
-    const wantedSets = new Set(sets.map(keyOfSet))
-    for (const one of setWork) {
-      if (!fits()) {
-        did.state = "behind"
-        break
-      }
-      const before = clock.now()
-      try {
-        const score = await testSet(store, one, before, setDays, offers, signal)
-        await saveSet(store, viewer, wantedSets, { [one.key]: score })
-        did.tested.sets = (did.tested.sets ?? 0) + 1
-        if ("problem" in score) failed.set(one.name, score.problem)
-      } catch (error) {
-        if (signal.aborted) throw error
-        failed.set(one.name, sentenceOf(error))
-      }
-      longest = Math.max(longest, clock.now() - before)
     }
   } catch (error) {
     did.state = "behind"
@@ -275,6 +287,32 @@ export async function runScoreStrategies(
     did.problem ??= problemOf(failed, Object.keys(did.tested).length > 0)
   }
   return done()
+}
+
+/**
+ * The same work in two parts. After a change of the scoring the first one brings back the tests
+ * of our setups and of their strategies, which most pages and bots go by. The rest follows, and
+ * all other nights know no first part.
+ */
+function inTurn(
+  work: readonly Work[],
+  setWork: readonly DueSet[],
+  sets: readonly ScoredSet[]
+): { strategies: Work[]; dueNow: DueSet[] }[] {
+  const ours = new Set(
+    sets.flatMap(({ parts }) => parts.map((one) => one.hash))
+  )
+  return [true, false].map((isFirst) => ({
+    strategies: work
+      .map((one) => ({
+        ...one,
+        due: one.due.filter(
+          ({ hash }) => (one.outdated.has(hash) && ours.has(hash)) === isFirst
+        ),
+      }))
+      .filter(({ due }) => due.length > 0),
+    dueNow: setWork.filter(({ isOutdated }) => isOutdated === isFirst),
+  }))
 }
 
 const LEFT: Record<ScoreStrategiesDid["state"], string | null> = {
@@ -329,6 +367,11 @@ async function workOf(
     plan,
     wanted,
     due,
+    outdated: new Set(
+      due.flatMap(({ hash }) =>
+        (lines[hash]?.scoring ?? SCORING) === SCORING ? [] : [hash]
+      )
+    ),
     waiting: first ? testedTs(first.hash) : 0,
   }
 }

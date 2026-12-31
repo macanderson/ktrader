@@ -5,7 +5,11 @@ import { DOLLAR } from "@ktrader/core/units"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore, updateDocument } from "@ktrader/db"
 import { keyOfSet, SCORED_SETS } from "@ktrader/live/jobs/score-sets"
-import { type SetScore, setScoresDocument } from "@ktrader/live/scores"
+import {
+  SET_SCORING,
+  type SetScore,
+  setScoresDocument,
+} from "@ktrader/live/scores"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { readSetupTests } from "./setup-tests"
@@ -27,7 +31,13 @@ const money = (end: number): RunMoney => ({
   kScores: null,
 })
 const ofSet = (end: number): SetScore => ({
-  ...{ testedTs: THROUGH, scoring: 1, from: FROM, through: THROUGH, days: 61 },
+  ...{
+    testedTs: THROUGH,
+    scoring: SET_SCORING,
+    from: FROM,
+    through: THROUGH,
+    days: 61,
+  },
   parts: [{ hash: "a", series: "KXBTC15M", share: 0.5 }],
   versions: { "btc-15m": "1" },
   account: money(end),
@@ -95,9 +105,16 @@ describe("the nightly tests of our setups", () => {
     const problem = "On Ethereum: no day has our odds."
     const { parts, versions } = ofSet(0)
     await writeSets(store, {
-      a: { parts, versions, testedTs: THROUGH, scoring: 1, problem },
+      a: { parts, versions, testedTs: THROUGH, scoring: SET_SCORING, problem },
     })
     expect(await read(store)).toEqual({ a: { problem } })
+  })
+
+  it("are missing for a setup that was tested by another way of scoring, until the job is back at it", async () => {
+    const store = memoryStore()
+    const old = { ...ofSet(300), scoring: SET_SCORING - 1 }
+    await writeSets(store, { a: old, b: ofSet(200) })
+    expect(Object.keys((await read(store)) ?? {})).toEqual(["b"])
   })
 
   it("are none before the first night and of a damaged document", async () => {
