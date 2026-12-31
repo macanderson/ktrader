@@ -1,11 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
-  "globalDependencies": [
-    "tsconfig.json",
-    "turbo.json",
-    "scripts/tests-stay-here.mjs"
-  ],
+  "globalDependencies": ["tsconfig.json", "turbo.json"],
   "globalEnv": ["NODE_ENV"],
   "globalPassThroughEnv": [
     "AGENT_*",
@@ -97,7 +93,8 @@
         "!$TURBO_ROOT$/apps/cli/.turbo/**",
         "$TURBO_ROOT$/packages/**",
         "!$TURBO_ROOT$/packages/*/node_modules/**",
-        "!$TURBO_ROOT$/packages/*/.turbo/**"
+        "!$TURBO_ROOT$/packages/*/.turbo/**",
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
       ]
     },
     "@ktrader/eslint-config#test": {
@@ -115,6 +112,11 @@
     "dev": {
       "cache": false,
       "persistent": true
+    },
+    "bot#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
     }
   }
 }
