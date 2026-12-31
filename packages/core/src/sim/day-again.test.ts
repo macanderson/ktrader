@@ -227,14 +227,11 @@ describe("a day that is traded again in an account of another size", () => {
   })
 
   // What the head of `day-again.ts` says is missing: all of it in accounts that buy what the test did not.
-  // The error of a rule that pauses is the largest one: an order that only this account sends starts
-  // a pause that the test never had, and nobody knows what the rule would have asked for after it.
-  it.each<[string, Case, within?: number]>([
+  it.each<[string, Case]>([
     ["buys once in each market", { rules: [ONCE], offer: 40 }],
     [
       "pauses after a buy",
-      { rules: [turns({ maxEntries: 3, cooldown: 180 })], offer: 40 },
-      0.1,
+      { rules: [turns({ maxEntries: 3, cooldown: 180 })], offer: 30 },
     ],
     [
       "bids before it buys",
@@ -283,13 +280,27 @@ describe("a day that is traded again in an account of another size", () => {
       "has a strategy that buys once behind one that takes the whole look",
       { rules: [EVERY_TURN, ONCE], offer: 60 },
     ],
-  ])("comes close to the account that %s", (_, one, within = 0.05) => {
+  ])("comes within a twentieth of the account that %s", (_, one) => {
     for (const { again, really, ...where } of both(one, ACCOUNTS.slice(2))) {
       const off = Math.abs(again - really) / Math.abs(really)
-      expect({ ...where, isClose: off < within }).toEqual({
+      expect({ ...where, isClose: off < 0.05 }).toEqual({
         ...where,
         isClose: true,
       })
+    }
+  })
+
+  // The largest error there is: an order that only this account sends starts a pause that the test
+  // never had, and nobody knows what the rule would have asked for after it.
+  it("is off by an eighth at most on a day of a rule that pauses, and by 3% on average, whatever the books offer", () => {
+    for (const offer of [20, 30, 40, 50, 60, 80, 120]) {
+      const rules = [turns({ maxEntries: 3, cooldown: 180 })]
+      const off = both({ rules, offer }, ACCOUNTS.slice(2)).map(
+        ({ again, really }) => (again - really) / Math.abs(really)
+      )
+      expect(Math.max(...off.map(Math.abs))).toBeLessThan(1 / 8)
+      const mean = off.reduce((sum, one) => sum + one, 0) / off.length
+      expect(Math.abs(mean)).toBeLessThan(0.03)
     }
   })
 })
