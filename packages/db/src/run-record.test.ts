@@ -215,6 +215,42 @@ describe("the log of a run", () => {
     expect(reads).toBeLessThan(12)
   })
 
+  it.each([
+    ["the first line of the file it begins in", 674, /^.*/],
+    ["that whole file", 800, /^[^]*$/],
+  ] as const)(
+    "has every other line about an ended run after damage to %s",
+    async (_what, lost, part) => {
+      const { store, entries } = await written()
+      // The search for the end of the third run asks for the first line of this file.
+      const name = "bot/first/signals/0000000601.jsonl"
+      const file = await store.read(name)
+      const body = new TextDecoder().decode(file?.body)
+      await store.write(name, body.replace(part, "{"))
+      const start = NOW + 336 * HOUR
+      const lines = await readRunSignals(
+        store,
+        owner,
+        { id: "three", startedTs: start, endedTs: start + 168 * HOUR },
+        entries.length
+      )
+      expect(lines).toEqual(entries.slice(lost))
+    }
+  )
+
+  it("ends in front of a stretch behind the run that cannot be read", async () => {
+    const { store, entries } = await written()
+    // The search for the end of the first run asks for this one, and the file before it says where to go on.
+    await store.write("bot/first/signals/0000000601.jsonl", "")
+    const lines = await readRunSignals(
+      store,
+      owner,
+      { id: "one", startedTs: NOW, endedTs: NOW + 168 * HOUR - 1 },
+      entries.length
+    )
+    expect(lines).toEqual(entries.slice(0, 337))
+  })
+
   it("is empty for a bot that has never written a line", async () => {
     const span = { id: "one", startedTs: NOW, endedTs: null }
     expect(await readRunSignals(memoryStore(), owner, span, 0)).toEqual([])

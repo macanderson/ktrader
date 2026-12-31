@@ -9,7 +9,14 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { memoryStore } from "./blob"
 import { type Db, ensureSchema } from "./client"
-import { insertMinute, type Minute, readMinutes, recordMinute } from "./journal"
+import {
+  insertMinute,
+  isForPostgres,
+  type Minute,
+  readMinutes,
+  recordMinute,
+  SCORED_SECONDS_LEFT,
+} from "./journal"
 import {
   listNews,
   listPredictions,
@@ -487,7 +494,7 @@ describe("listWhaleOrders and listNews", () => {
 
 describe("listSettledPicks", () => {
   const FROM = NOW + 40 * 24 * HOUR
-  const LEFT = { min: 300, max: 359 }
+  const LEFT = SCORED_SECONDS_LEFT
   const pick = {
     finish: "yes",
     side: "no",
@@ -554,6 +561,33 @@ describe("listSettledPicks", () => {
     expect(found[1]?.quotes).toHaveLength(4)
     expect(found[1]?.quotes[0]).toMatchObject({ bid: null, ask: null })
   })
+
+  it.each([0, 1, 400, 999, 1_000, 12_400, 59_999])(
+    "gives one when the job writes %i ms after the minute",
+    async (lateMs) => {
+      const ticker = `LATE${lateMs}-A`
+      const seriesTicker = `LATE${lateMs}`
+      const made = contract(ticker, {
+        seriesTicker,
+        kind: "above",
+      })
+      const kept = made
+        .map((row) => ({ ...row, ts: row.ts + lateMs }))
+        .filter(isForPostgres)
+      // The scored one and the one before it.
+      expect(kept).toHaveLength(2)
+      await save({
+        predictions: kept,
+        outcomes: [{ ...settled(ticker), seriesTicker }],
+      })
+      const { rows: scored } = await listPredictions(db, {
+        ticker,
+        settled: true,
+        secondsLeft: SCORED_SECONDS_LEFT,
+      })
+      expect(scored).toHaveLength(1)
+    }
+  )
 
   it("has no prices for a pick of the last minute", async () => {
     const found = await listSettledPicks(db, {

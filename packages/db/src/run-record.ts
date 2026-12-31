@@ -154,21 +154,34 @@ export async function readRunSignals(
   last: number
 ): Promise<SignalEntry[]> {
   if (last < 1) return []
-  /** The last file that begins before `ts`. One that cannot be read counts as later, so that nothing is left out. */
-  const fileAt = async (ts: number): Promise<number> => {
+  /** When a file begins. Undefined when its first line is missing or damaged. */
+  const beginOf = async (file: number): Promise<number | undefined> => {
+    const seq = file * SEGMENT + 1
+    const [first] = await readSignals(store, owner, seq, seq)
+    return first?.line.ts
+  }
+  /**
+   * The last file that begins before `ts`. A file that cannot be read never leaves lines
+   * of the run out. For the start of the run it counts as later. For the end the nearest
+   * file before it that can be read decides, so the answer is too far by the files that
+   * cannot be read at most.
+   */
+  const fileAt = async (ts: number, isEnd: boolean): Promise<number> => {
     let [low, high] = [0, Math.floor((last - 1) / SEGMENT)]
     while (low < high) {
       const middle = Math.ceil((low + high) / 2)
-      const seq = middle * SEGMENT + 1
-      const [first] = await readSignals(store, owner, seq, seq)
-      if (first && first.line.ts < ts) low = middle
-      else high = middle - 1
+      let probe = middle
+      let begins = await beginOf(probe)
+      while (isEnd && begins === undefined && probe - 1 > low)
+        begins = await beginOf(--probe)
+      if (begins === undefined ? isEnd : begins < ts) low = middle
+      else high = probe - 1
     }
     return low
   }
   const [begin, end] = await Promise.all([
-    fileAt(run.startedTs - EARLY_MS),
-    run.endedTs === null ? null : fileAt(run.endedTs + LATE_MS),
+    fileAt(run.startedTs - EARLY_MS, false),
+    run.endedTs === null ? null : fileAt(run.endedTs + LATE_MS, true),
   ])
   const to = end === null ? last : Math.min(last, (end + 1) * SEGMENT)
   const from = Math.max(begin * SEGMENT + 1, to - MOST_RUN_LINES + 1)

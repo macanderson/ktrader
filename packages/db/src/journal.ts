@@ -398,9 +398,10 @@ export async function readMinutes(
 /**
  * Which prediction of a contract is scored: the one made with five to six
  * minutes left. The job writes one a minute, so this is one per contract. By
- * then there is something to say, and still time to act on it.
+ * then there is something to say, and still time to act on it. A prediction carries the
+ * whole ms at which it was made, so `max` is everything below six minutes.
  */
-export const SCORED_SECONDS_LEFT = { min: 300, max: 359 }
+export const SCORED_SECONDS_LEFT = { min: 300, max: 359.999 }
 
 /**
  * Whether a prediction is copied to Postgres. An hour has some fifty contracts, and
