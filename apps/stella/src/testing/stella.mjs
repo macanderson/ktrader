@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+/**
+ * A stand-in for the `stella` program. Its words and events are those of stella 0.9.539. The
+ * prompt says what it does, line by line: `say x`, `use x`, `fail x`, `wait`, `echo`.
+ */
+import { appendFileSync } from "node:fs"
+
+const args = process.argv.slice(2)
+const say = (event) => process.stdout.write(`${JSON.stringify(event)}\n`)
+let prompt = ""
+for await (const part of process.stdin.setEncoding("utf8")) prompt += part
+if (process.env.CODING_TEST_LOG)
+  appendFileSync(
+    process.env.CODING_TEST_LOG,
+    `${JSON.stringify({ args, prompt, cwd: process.cwd() })}\n`
+  )
+
+const at = args.indexOf("--resume")
+console.error(`stella: session ${at < 0 ? "ses-1-2" : args[at + 1]}`)
+console.error("  models: discovering models")
+say({ type: "step_usage", cost_usd: 0.25 })
+process.on("SIGTERM", () => {
+  say({ schema_version: 1, status: "error", text: null, reason: "terminated" })
+  process.exit(143)
+})
+for (const line of prompt.split("\n")) {
+  const [word, ...rest] = line.split(" ")
+  const text = rest.join(" ")
+  if (word === "say") say({ type: "text", text })
+  if (word === "use")
+    say({
+      type: "tool_start",
+      call: { call_id: "1", name: "bash", input: { command: text } },
+    })
+  if (word === "delegate") {
+    say({
+      type: "sub_agent",
+      phase: { phase: "started", instruction_preview: text },
+    })
+    say({ type: "text", text: "from the subagent", sub_agent_id: "a" })
+    say({ type: "step_usage", cost_usd: 0.5, sub_agent_id: "a" })
+  }
+  if (word === "steer") say({ type: "steered", text, cause: "user" })
+  if (word === "fail") {
+    say({ schema_version: 1, status: "error", text: null, reason: text })
+    process.exit(1)
+  }
+  if (word === "crash") {
+    console.error(text)
+    process.exit(101)
+  }
+  if (word === "wait") await new Promise((resolve) => setTimeout(resolve, 6e4))
+}
+say({ type: "run_complete", model: "m", cost_usd: 0.25 })

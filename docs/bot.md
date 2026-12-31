@@ -770,9 +770,9 @@ is sent to an exchange.
 The Bot page shows wins, losses, streaks, money traded and what became of the
 orders, for every run in the bot's mode or for the newest one. One trade is one
 contract market, however many orders and runs went into it. The database adds up
-the fills of each market (`listTradeTallies`) and joins the result from the
-journal. `packages/core/src/records/bot-trades.ts` works out every figure from
-that, after fees. A trade without a result counts as waiting and is in no other
+the fills of each strategy of a run on each market (`listLegTallies`) and joins the
+result from the journal. `packages/core/src/records/bot-trades.ts` works out every
+figure from that, after fees. A trade without a result counts as waiting and is in no other
 figure. What a market paid that was settled between yes and no is not in the journal,
 which scores odds against the side that was right. The minute job notes it in
 `journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
@@ -781,8 +781,19 @@ before migration `0011_market_payouts` is applied and after it. A merge to `main
 the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
 losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
 markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
-run that is chosen there. The newest 5,000 lines are read, one for
-each market of a run.
+run that is chosen there. Every line is read, one for each strategy of a run on each market.
+
+**One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
+contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
+same. Orders, record, curve, signals and noted prices are then about those contracts alone,
+and `record.every` has the sums of all beside them. `orders.runs` is always about whole runs, with
+the profit and fees that the bot booked for all their contracts. What the chosen ones made in each
+run is in `record.runs`. `record.all.parts` has a row for each strategy
+on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
+strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
+together, so the curve of a choice is made of its results (`listTradeTallies` of that run and
+`records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
+lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
 
 **Deleting a run.** A run on paper that has ended can be deleted there, for example when a
 mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
