@@ -15,13 +15,13 @@ tests of `sql/` are skipped, and with `CI` set they fail instead.
 
 ## What is asked
 
-| For                 | Request                                                                           | Costs  |
-| ------------------- | --------------------------------------------------------------------------------- | ------ |
-| The first day       | `GET /historical/trades?max_ts=<midnight>&limit=1`, about eleven times, by halves | 10     |
-| Where the archive ends | `GET /historical/cutoff`, again every ten minutes                              | 10     |
-| An hour of trades   | `GET /historical/trades` or `GET /markets/trades` with `min_ts`, `max_ts`, `limit=1000`, page by page | 10 a page |
-| A day of candles, young | `GET /markets/candlesticks`, 6 markets at once                                | 10     |
-| A day of candles, old | `GET /historical/markets/{ticker}/candlesticks`, one market                     | 50     |
+| For                     | Request                                                                                               | Costs     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- | --------- |
+| The first day           | `GET /historical/trades?max_ts=<midnight>&limit=1`, about eleven times, by halves                     | 10        |
+| Where the archive ends  | `GET /historical/cutoff`, again every ten minutes                                                     | 10        |
+| An hour of trades       | `GET /historical/trades` or `GET /markets/trades` with `min_ts`, `max_ts`, `limit=1000`, page by page | 10 a page |
+| A day of candles, young | `GET /markets/candlesticks`, 6 markets at once                                                        | 10        |
+| A day of candles, old   | `GET /historical/markets/{ticker}/candlesticks`, one market                                           | 50        |
 
 - **Trades.** An hour before Kalshi's cutoff is in the archive, one after it on the live
   endpoint. Within seven days of the cutoff both are asked and a trade counts once, by
@@ -77,23 +77,23 @@ Run `sql/past_frames.sql` first, over
 `raw_lines (src_key String, src_line UInt32, node String, line String)` as `apps/lake/sql`
 describes it. Then each file is one `SELECT` without `;`, to stand in brackets.
 
-| File                | Gives rows of                                   | From lines                          |
-| ------------------- | ----------------------------------------------- | ----------------------------------- |
-| `past_trades.sql`   | `trades`, columns and types of `apps/lake/sql/trades.sql` | `trade` in `past-trades`  |
-| `past_candles.sql`  | `candles_1m`                                    | `candle` in `past-candles`          |
-| `past_notes.sql`    | `notes`                                         | every other line of the two streams |
-| `have_trades.sql`   | `trades`, from the Parquet files of `research/fetch/kalshi_trades.py` | a view `have` |
-| `check_day.sql`     | one row: a day's trades against Kalshi's volume | the tables `trades` and `candles_1m` |
+| File               | Gives rows of                                                         | From lines                           |
+| ------------------ | --------------------------------------------------------------------- | ------------------------------------ |
+| `past_trades.sql`  | `trades`, columns and types of `apps/lake/sql/trades.sql`             | `trade` in `past-trades`             |
+| `past_candles.sql` | `candles_1m`                                                          | `candle` in `past-candles`           |
+| `past_notes.sql`   | `notes`                                                               | every other line of the two streams  |
+| `have_trades.sql`  | `trades`, from the Parquet files of `research/fetch/kalshi_trades.py` | a view `have`                        |
+| `check_day.sql`    | one row: a day's trades against Kalshi's volume                       | the tables `trades` and `candles_1m` |
 
 - Every non-empty line is one row of one table.
 - A column holds a field only when it gives the field back exactly: a price is text with four
   decimals, a count text with two. Otherwise the column is NULL and the field is whole in
   `extra`, with every field that has no column. `extra._frame.from` is the path.
 - `created_time` of a trade is always in `extra`: `ts_ms` cuts it to milliseconds.
-- `candles_1m` is not in the fixed contract of the all-data spec yet. Its columns:
-  `ticker, end_ts, bid_open, bid_low, bid_high, bid_close, ask_open, ask_low, ask_high,
-  ask_close, price_open, price_low, price_high, price_close, price_mean, price_previous,
-  volume, open_interest`, beside the common ones. `ts_ms` is the start of the minute.
+- `candles_1m` is not in the fixed contract of the all-data spec yet. Its columns beside the
+  common ones: `ticker`, `end_ts`, `bid_` and `ask_` with `open`, `low`, `high`, `close`,
+  `price_` with those four and `mean`, `previous`, then `volume`, `open_interest`.
+  `sql/past_candles.sql` has their order. `ts_ms` is the start of the minute.
 - The tape has the same trades from 30 December 2026 on. Join by `trade_id`.
 
 ## The check
@@ -129,15 +129,15 @@ No study may read those rows before the test has run (due 17 January 2027,
 
 ## Settings
 
-| Name                         | Default  | Meaning                                                                       |
-| ---------------------------- | -------- | ----------------------------------------------------------------------------- |
-| `PAST_BUCKET`, `AWS_REGION`  | required | Where files go, below `rest/v1/`. Or `PAST_FOLDER`, a folder for a trial      |
-| `PAST_DIR`                   | required | Folder for files until the store has them                                     |
-| `PAST_NAME`                  | `all`    | Names the walk's document. Two walks with two names can run side by side      |
-| `PAST_FROM`, `PAST_TO`       | none     | UTC days like `2026-11-01`. Without `PAST_FROM`: the oldest day with a trade. Without `PAST_TO`: for ever. They count only for a walk that has no document yet |
-| `PAST_TOKENS`                | 100      | Kalshi's tokens a second, of the 200 that the address has                     |
-| `PAST_CANDLE_DAYS`           | 730      | Candles for days that are at most this old. 0: no candles                     |
-| `KALSHI_API_URL`             | Kalshi's | The host for reads                                                            |
+| Name                        | Default  | Meaning                                                                                                                                                        |
+| --------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PAST_BUCKET`, `AWS_REGION` | required | Where files go, below `rest/v1/`. Or `PAST_FOLDER`, a folder for a trial                                                                                       |
+| `PAST_DIR`                  | required | Folder for files until the store has them                                                                                                                      |
+| `PAST_NAME`                 | `all`    | Names the walk's document. Two walks with two names can run side by side                                                                                       |
+| `PAST_FROM`, `PAST_TO`      | none     | UTC days like `2026-11-01`. Without `PAST_FROM`: the oldest day with a trade. Without `PAST_TO`: for ever. They count only for a walk that has no document yet |
+| `PAST_TOKENS`               | 100      | Kalshi's tokens a second, of the 200 that the address has                                                                                                      |
+| `PAST_CANDLE_DAYS`          | 730      | Candles for days that are at most this old. 0: no candles                                                                                                      |
+| `KALSHI_API_URL`            | Kalshi's | The host for reads                                                                                                                                             |
 
 `past run` goes on until it is stopped, or until `PAST_TO`. `past status` prints the walk's
 document. Wrong settings end the process with code 78, and systemd leaves it stopped.
