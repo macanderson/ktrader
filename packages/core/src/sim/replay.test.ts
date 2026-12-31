@@ -103,6 +103,8 @@ function turnBars(bars: MarketBars): MarketBars {
 const endOf = (bar: number): number => OPEN + (bar + 1) * 60_000
 
 const NO = { kind: "always", side: "no" } as const
+/** Holds to the result. */
+const NO_EXIT_TAKE = ruleWith().exit
 const LEADER = { kind: "leader", pick: "leader" } as const
 /** Buys one contract a minute, up to 10 cents above the price it saw. */
 const TURNS = ruleWith({
@@ -1222,6 +1224,76 @@ describe("a rule that buys in every minute", () => {
     // Both happened: many purchases in one window, and purchases of both sides.
     expect(several).toBeGreaterThan(20)
     expect(turned).toBeGreaterThan(5)
+  })
+})
+
+describe("a rule in turns with a stop line", () => {
+  /** Buys YES at 90 cents or more, once a minute, and is out for good once YES is bid at 65 cents or less. */
+  const LINE = ruleWith({
+    every: 60,
+    maxEntries: 14,
+    filters: {
+      secondsLeft: { min: 60, max: 840 },
+      price: { min: 90, max: 99 },
+    },
+    exit: { stopLine: 65 },
+  })
+  const HIGH: Row = [97, 98, 97, 98]
+  /** YES at 97 to 98 cents, except for the bars given by number. */
+  const favorite = (
+    special: Record<number, Row>,
+    result: "yes" | "no"
+  ): MarketBars =>
+    barsFrom(
+      Array.from({ length: 15 }, (_, bar) => special[bar] ?? HIGH),
+      { result }
+    )
+  /** Three purchases, then the bid is at 60 at the end of the fourth minute, and at 5 from the fifth on. */
+  const fall = Object.fromEntries([
+    [3, [60, 62, 60, 98]],
+    ...Array.from({ length: 11 }, (_, n) => [n + 4, [5, 7, 5, 60]]),
+  ]) as Record<number, Row>
+
+  it("sells everything at the first bar that ends at or below the line, in place of losing it all", () => {
+    const held = replay(favorite(fall, "no"), { ...LINE, exit: NO_EXIT_TAKE })
+    const sold = replay(favorite(fall, "no"), LINE)
+    expect(held.trades.map(({ exit, qty }) => [exit, qty])).toEqual([
+      ["result", 3 * CONTRACT],
+    ])
+    expect(sold.trades).toMatchObject([
+      {
+        side: "yes",
+        qty: 3 * CONTRACT,
+        entryPrice: 9_800,
+        exit: "stop",
+        // The bid that the rule saw: on bars every move counts as coming after the order (`replay.ts`).
+        exitPrice: 6_000,
+        exitTs: endOf(3) + BOT,
+      },
+    ])
+    const [lost] = held.trades
+    const [left] = sold.trades
+    expect(left!.pnl - lost!.pnl).toBeGreaterThan(0)
+  })
+
+  it("sells a fall that comes back too, and buys nothing after it although the price is right again", () => {
+    const dip = { 3: [60, 62, 60, 98] as Row, 4: [60, 62, 60, 62] as Row }
+    const { trades } = replay(favorite(dip, "yes"), LINE)
+    expect(trades).toMatchObject([
+      { exit: "stop", qty: 3 * CONTRACT, exitPrice: 6_000 },
+    ])
+    // Without the line it would have bought in every minute that is left.
+    const plain = replay(favorite(dip, "yes"), { ...LINE, exit: NO_EXIT_TAKE })
+    expect(plain.trades[0]?.qty).toBeGreaterThan(3 * CONTRACT)
+  })
+
+  it("holds to the result while the bid stays above the line", () => {
+    const wobble = { 3: [66, 68, 66, 98] as Row }
+    const { trades } = replay(favorite(wobble, "yes"), {
+      ...LINE,
+      maxEntries: 1,
+    })
+    expect(trades).toMatchObject([{ exit: "result", qty: CONTRACT }])
   })
 })
 

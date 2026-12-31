@@ -126,7 +126,10 @@ export interface OrderPlace {
   out: readonly CashOrder[]
   /** The cash that the orders on other contracts leave. */
   cash: Micros
-  /** Whether the rule buys in turns. Such a rule sells nothing: it buys the other side. */
+  /**
+   * Whether this is a buy of a rule that buys in turns. Such a buy may turn around what the
+   * strategy holds. False for the sale at its stop line (`exit.stopLine`): that only sells.
+   */
   inTurns: boolean
   fees: FeeSchedule
 }

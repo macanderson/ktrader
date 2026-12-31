@@ -11,7 +11,11 @@
  */
 import type { PlanMarket } from "../plan-legs"
 import type { Rule, RuleMarket } from "../rule"
-import { ABOVE_98, ABOVE_98_BID_FIRST } from "../rules/above-98"
+import {
+  ABOVE_98,
+  ABOVE_98_BID_FIRST,
+  ABOVE_98_STOP_65,
+} from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
 import { IDEAS } from "../rules/ideas"
 import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
@@ -408,6 +412,11 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Once a window, bid just below the offer",
         note: "The same looks and the same odds. Waits one price step below the offer for 5 seconds first, then buys what is left while its price still has the edge. It buys once and holds to the result.",
         rule: ABOVE_98_BID_FIRST,
+      },
+      {
+        name: "Once a window, out at 65¢",
+        note: "Buys as version 2 does. Once the best bid for what it holds is at 65¢ or less, it sells everything and stays out of that window. A loss then costs a part of the stake in place of all of it.",
+        rule: ABOVE_98_STOP_65,
       },
     ]
   ),

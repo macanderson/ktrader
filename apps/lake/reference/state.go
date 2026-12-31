@@ -22,6 +22,11 @@ type progress struct {
 	Whole int64 `json:"whole,omitempty"`
 	// Everything that changed before this moment has been asked for.
 	Since int64 `json:"since,omitempty"`
+	// A whole list that failed: how often in a row, since when, and when it is tried next.
+	// All 0 after a try that ended well.
+	Failures int   `json:"failures,omitempty"`
+	Failing  int64 `json:"failing,omitempty"`
+	Retry    int64 `json:"retry,omitempty"`
 }
 
 type state struct {
