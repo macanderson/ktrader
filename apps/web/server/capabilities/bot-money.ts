@@ -7,7 +7,7 @@ import { knowsMoney, knowsShares, usesMoney } from "@ktrader/core"
 import type { EdgeFollowing } from "@ktrader/core/edge-track"
 import type { MoneyShares } from "@ktrader/core/money"
 import { edgeFollowing } from "@ktrader/core/money"
-import { DOLLAR } from "@ktrader/core/units"
+import { DOLLAR, qtyFromContracts, qtyToContracts } from "@ktrader/core/units"
 import type { BotCommand, BotReading } from "../../app/bot/api"
 import { isLossShare, LIMIT_FIELDS, limitProblem } from "../../app/bot/limits"
 import { moneyProblem, needsShares, settingsNow } from "../../app/bot/money"
@@ -19,12 +19,13 @@ import { limitNow } from "./plain"
 import { type Detail, detail } from "./change-words"
 
 type LimitsAsked = Parameters<Changes["bot_set_limits"]["prepare"]>[0]["limits"]
-const SCALE = { dollars: DOLLAR, count: 1, percent: 1, seconds: 1 } as const
+const SCALE = { dollars: DOLLAR, count: 1, seconds: 1 } as const
 const LIMIT_OF: Record<
   Exclude<keyof LimitsAsked, `${string}Percent`>,
-  { key: keyof RiskLimits; scale: number }
+  { key: keyof RiskLimits; scale: number | null }
 > = {
-  maxOrderContracts: { key: "maxOrderContracts", scale: SCALE.count },
+  // Kept in contracts, with their hundredths.
+  maxOrderContracts: { key: "maxOrderContracts", scale: null },
   maxMarketLossDollars: { key: "maxMarketLoss", scale: SCALE.dollars },
   maxOpenLossDollars: { key: "maxOpenLoss", scale: SCALE.dollars },
   maxDailyLossDollars: { key: "maxDailyLoss", scale: SCALE.dollars },
@@ -67,7 +68,12 @@ function withLimits(
     const value = asked[name as keyof typeof LIMIT_OF]
     if (value === undefined) continue
     const field = LIMIT_FIELDS.find((one) => one.key === key)
-    const stored = value === null ? null : Math.round(value * scale)
+    const stored =
+      value === null
+        ? null
+        : scale === null
+          ? qtyToContracts(qtyFromContracts(value))
+          : Math.round(value * scale)
     const problem =
       stored === null || !field ? null : limitProblem(field, stored)
     if (problem !== null)
