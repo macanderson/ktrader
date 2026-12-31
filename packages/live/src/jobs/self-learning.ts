@@ -80,6 +80,11 @@ export interface SelfLearningReport {
   problem: string | null
   /** Only what this turn has moved. */
   moved: SelfLearningProgress
+  /**
+   * Days of the index that this turn read for the nights. A coin gets its nights only once
+   * all its days are there, so for many turns this can be all that shows of the work.
+   */
+  daysRead: number
 }
 
 export interface SelfLearningRequest {
@@ -131,12 +136,14 @@ export async function runSelfLearning(
   const waitUntil = until - LEFT_AFTER_WAIT_MS
   const before = await progressOf(store, order)
   const problems: string[] = []
+  let daysRead = 0
   const reportOf = async (
     state: SelfLearningReport["state"]
   ): Promise<SelfLearningReport> => ({
     state,
     problem: problems.length > 0 ? problems.join(" ") : null,
     moved: movedSince(before, await progressOf(store, order)),
+    daysRead,
   })
 
   // The nights come first: a day without its night has no nightly odds to learn from.
@@ -144,7 +151,7 @@ export async function runSelfLearning(
   // Whoever has the lease holds up only what comes from Kalshi. Saved days are learned from all the same.
   let isBusy = false
   if (nights.length > 0) {
-    const { did } = await runNights({
+    const { did, left } = await runNights({
       store,
       clock,
       openIndex,
@@ -154,8 +161,11 @@ export async function runSelfLearning(
       isStandIn: true,
       waitUntil,
     })
+    daysRead = Object.values(did.days).reduce((all, one) => all + one, 0)
     if (did.state === "busy") isBusy = true
     else if (did.state !== "up_to_date") isBehind = true
+    // What waits for Kalshi did not run out of time, and the report says which it is.
+    if (did.state === "waiting" && left !== null) problems.push(left)
     if (did.problem !== null) problems.push(did.problem)
   }
 

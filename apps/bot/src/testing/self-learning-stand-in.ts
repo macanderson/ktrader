@@ -33,6 +33,7 @@ const NOTHING: SelfLearningReport = {
   state: "up_to_date",
   problem: null,
   moved: { usual: {}, nightly: {}, nights: {} },
+  daysRead: 0,
 }
 
 /** The 19th field in "/proc/<pid>/stat". The second one is a name and may hold blanks. */

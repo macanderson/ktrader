@@ -243,6 +243,7 @@ describe("a turn of learning by the bot's server", () => {
         nightly: { [WINDOWS]: newest },
         nights: { BTC: MIDNIGHT },
       },
+      daysRead: 1,
     })
     // One look at Kalshi serves both kinds of trust, and no other series is read.
     expect(asked).toEqual([
@@ -400,6 +401,7 @@ describe("a turn of learning by the bot's server", () => {
       state: "up_to_date",
       problem: null,
       moved: { usual: {}, nightly: {}, nights: {} },
+      daysRead: 0,
     })
     expect([asked, days]).toEqual([[], []])
     expect(await textsIn(store)).toEqual(before)
@@ -624,6 +626,7 @@ describe("a turn of learning by the bot's server", () => {
         nightly: { [WINDOWS]: NOW - 6 * MINUTE },
         nights: {},
       },
+      daysRead: 0,
     })
     const { standInFrom } = (await readTrust(start, WINDOWS, "nightly")) ?? {}
     // The last of the saved days. From there on it has learned by itself.
@@ -635,6 +638,49 @@ describe("a turn of learning by the bot's server", () => {
     // The dataset is the history job's to change.
     expect({ ...ours, [name]: "" }).toEqual({ ...before, [name]: "" })
   }, 60_000)
+
+  it("says how many days of the index it read when its time ran out before a night was made", async () => {
+    const store = await left()
+    const clock = clockAt(NOW)
+    const { openIndex } = index()
+    // Ether has no day yet, and each takes a while.
+    const report = await runSelfLearning({
+      store,
+      clock,
+      order: orderAt(NOW, { usual: [], nightly: [], nights: ["ETH"] }),
+      load: past().load,
+      openIndex: (coin) => {
+        const readDay = openIndex(coin)
+        return (...asked) => {
+          clock.pass(MINUTE)
+          return readDay(...asked)
+        }
+      },
+    })
+    expect(report).toMatchObject({
+      state: "behind",
+      problem: null,
+      moved: { nights: {} },
+    })
+    expect(report.daysRead).toBeGreaterThan(1)
+    expect(report.daysRead).toBeLessThan(DAYS_BEHIND_A_NIGHT)
+  })
+
+  it("says that it waits for a day that Kalshi's chart does not have yet", async () => {
+    const report = await runSelfLearning({
+      store: await left(),
+      clock: clockAt(NOW),
+      order: orderAt(NOW, { usual: [], nightly: [] }),
+      load: past().load,
+      openIndex: () => () => Promise.resolve(null),
+    })
+    expect(report).toMatchObject({
+      state: "behind",
+      problem:
+        "The last minutes of the day are not in Kalshi's chart yet. The next run asks again.",
+      daysRead: 0,
+    })
+  })
 
   it("stops as soon as it is told to, and leaves the lease to the next one", async () => {
     const store = await left()
