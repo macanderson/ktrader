@@ -1070,6 +1070,11 @@ each kind for later (`MOST_UNSAVED` in `apps/bot/src/trader.ts`), and what is ol
 history. Learning and trading do not read these tables: they go on. "The repair job" says how
 to make room.
 
+900 is for Neon. Our own Postgres (`terraform/live/data`) has a disk that holds far more, and an alarm
+when that disk is 80% full (`server/health.sh`). A backend that writes there needs `JOURNAL_LIMIT_MB`
+set, or the journal stops at 900 MB with almost all of the disk free. `50000` leaves the warning, at 70%
+of it, well before the disk's alarm.
+
 ## Readers for the pages
 
 All in `packages/live/src/jobs/readers.ts` (`@ktrader/live/jobs/readers`). They are
