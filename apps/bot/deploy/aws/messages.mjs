@@ -48,8 +48,15 @@
  * @property {HealthAnswer | null} recorder From the web app, or from the recorder itself when it runs on this server.
  *
  * @typedef {object} Doubt
- * @property {string[]} last What was wrong in the round before.
- * @property {string[]} told What the owner was told of, until all is well.
+ * @property {string[]} last What was wrong in the round before, and what was told and that round could not speak of.
+ * @property {string[]} told What the owner was told of, until it was fine in two rounds in a row.
+ * @property {boolean} [isOwed] Whether "all is well" still has to come. `told` can be empty before that. Left out
+ * by an older version: then `told` says it.
+ *
+ * @typedef {object} Found What one answer says is wrong.
+ * @property {string[]} wrong Names that stay the same while it lasts. Empty when all is well.
+ * @property {string[]} says
+ * @property {(name: string) => boolean} [cannotSay] Names that this answer cannot call fine when `wrong` lacks them.
  *
  * @typedef {object} Memory
  * @property {number} healthTs The round that was looked at last.
@@ -407,17 +414,20 @@ function inMaintenance(ts) {
 }
 
 /**
- * What is wrong by the answer about the jobs, as names that stay the same while it lasts.
- * Empty when all is well, and null when this answer cannot say.
+ * What is wrong by the answer about the jobs. Null when this answer is no news either way.
+ * An answer of a web app that is away, shuts the server out or cannot read the jobs'
+ * records is no look at the jobs: it speaks of no name that was told before.
  *
  * @param {HealthAnswer} answer
  * @param {number} ts
- * @returns {{ wrong: string[], says: string[] } | null}
+ * @returns {Found | null}
  */
 function jobsWrong({ status, body }, ts) {
+  const cannotSay = () => true
   if (status === 401 || status === 403)
     return {
       wrong: ["refused"],
+      cannotSay,
       says: [
         "The web app does not accept the secret of the jobs, so nobody can tell how they are doing. JOBS_SECRET in Parameter Store has to be the same as CRON_SECRET in Vercel's settings.",
       ],
@@ -425,20 +435,32 @@ function jobsWrong({ status, body }, ts) {
   if (typeof body?.ok !== "boolean")
     return {
       wrong: ["away"],
+      cannotSay,
       says: [
         `The web app does not answer as it should${status === 0 ? "" : ` (status ${status.toString()})`}, so nobody can tell how the jobs are doing. The bots do not need it to trade. If it works in your browser, look at WEB_ADDRESS in Parameter Store.`,
       ],
     }
   if (body.ok) return { wrong: [], says: [] }
+  // `apps/web/app/api/jobs/health/health.ts` leaves `late` out when it cannot read the records,
+  // and without file storage there are none.
+  if (!Array.isArray(body.late) || texts(body.missing).includes("file_storage"))
+    return { wrong: ["unread"], cannotSay, says: texts(body.problems) }
   const late = texts(body.late)
-  if (late.join() === "minute" && inMaintenance(ts)) return null
+  const isMinuteExcused = late.includes("minute") && inMaintenance(ts)
+  const named = isMinuteExcused ? late.filter((one) => one !== "minute") : late
+  if (isMinuteExcused && named.length === 0) return null
   return {
-    wrong: late.length > 0 ? late : ["other"],
+    // "other" is what no job's name says, such as a full database. Beside a late job
+    // the answer does not tell whether that is there too.
+    wrong: named.length > 0 ? named : ["other"],
+    cannotSay: (name) =>
+      (name === "other" && named.length > 0) ||
+      (name === "minute" && isMinuteExcused),
     says: texts(body.problems),
   }
 }
 
-/** The same for the recorder. @param {HealthAnswer} answer @returns {{ wrong: string[], says: string[] } | null} */
+/** The same for the recorder. @param {HealthAnswer} answer @returns {Found | null} */
 function recorderWrong({ status, body }) {
   // Asked on this server, no answer means that it is down.
   if (body === null && status === 0)
@@ -472,38 +494,45 @@ const HEALTH_NAMES = {
  * Tells what was wrong in two rounds in a row. A deployment or a restart ends one round
  * badly and is no news. What was told and is fine in two rounds in a row is forgotten, also
  * while something else stays wrong: else a job that never gets well would leave every other
- * one with a single message for good.
+ * one with a single message for good. A round that cannot speak of a name is not one of the two.
  *
  * @param {"jobs" | "recorder"} what
- * @param {{ wrong: string[], says: string[] }} found
+ * @param {Found} found
  * @param {Doubt} memory
  * @param {number} ts
  * @returns {{ memory: Doubt, messages: Message[] }}
  */
-function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
+function newsOfHealth(
+  what,
+  { wrong, says, cannotSay = () => false },
+  { last, told, isOwed = told.length > 0 },
+  ts
+) {
   const { bad, good, more } = HEALTH_NAMES[what]
   if (wrong.length === 0)
     return {
-      memory: { last: [], told: [] },
-      messages:
-        told.length === 0
-          ? []
-          : [
-              {
-                id: `${what}-well-${ts}`,
-                subject: good,
-                text: "What the last message about this named is over. You do not have to do anything.",
-              },
-            ],
+      memory: { last: [], told: [], isOwed: false },
+      messages: !isOwed
+        ? []
+        : [
+            {
+              id: `${what}-well-${ts}`,
+              subject: good,
+              text: "What the last message about this named is over. You do not have to do anything.",
+            },
+          ],
     }
   const fresh = wrong.filter((one) => last.includes(one) && !told.includes(one))
-  // A web app that is away or shuts the server out says nothing about any job.
-  const isBlind = wrong.includes("away") || wrong.includes("refused")
-  const open = isBlind
-    ? told
-    : told.filter((one) => wrong.includes(one) || last.includes(one))
+  const unsaid = told.filter((one) => !wrong.includes(one) && cannotSay(one))
+  // It stands in the next round's `last`, so one good round after this one forgets nothing.
+  const next = [...wrong, ...unsaid]
+  const open = told.filter((one) => next.includes(one) || last.includes(one))
   return {
-    memory: { last: wrong, told: [...open, ...fresh] },
+    memory: {
+      last: next,
+      told: [...open, ...fresh],
+      isOwed: isOwed || fresh.length > 0,
+    },
     messages:
       fresh.length === 0
         ? []
