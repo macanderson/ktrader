@@ -76,7 +76,7 @@ export function EachVersion({
             : {
                 title: `Make ${botWords(asked.length)}?`,
                 lines: [
-                  "Each one trades one version of a strategy with practice money of its own, on all of the contracts below that stand with it. They start at once.",
+                  "Each one trades one version of a strategy with practice money of its own, on every contract type listed with it here. They start at once.",
                 ],
                 plan: planOfAll(asked),
                 scores,
