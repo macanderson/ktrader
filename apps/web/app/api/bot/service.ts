@@ -255,6 +255,20 @@ const MODE_WORDS: Record<Exclude<RunMode, "live">, string> = {
 
 /** The bot as it stands. Missing storage and a bot that never ran are answers, not failures. */
 export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
+  const answer = await readFromFiles(tools)
+  if (!answer.ok) return answer
+  const { status } = answer.value
+  if (!status?.endedPaperRuns?.length) return answer
+  const endedPaperRuns = withoutDeleted(
+    status.endedPaperRuns,
+    await readDeleted(tools),
+    botIdOf(tools.viewer)
+  )
+  return yes({ ...answer.value, status: { ...status, endedPaperRuns } })
+}
+
+/** `readBot` from file storage alone: the ended paper runs can hold what the owner deleted. */
+async function readFromFiles(tools: BotTools): Promise<Answer<BotReading>> {
   const { viewer, store, sample } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const now = tools.now()
@@ -274,15 +288,6 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
     logError("reading the bot's status", error)
     statusUnreachable = true
   }
-  if (status?.endedPaperRuns?.length)
-    status = {
-      ...status,
-      endedPaperRuns: withoutDeleted(
-        status.endedPaperRuns,
-        await readDeleted(tools),
-        botIdOf(viewer)
-      ),
-    }
   return yes(
     readingOf({
       side: sideOf(viewer),
@@ -302,12 +307,15 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
   )
 }
 
-/** What both accounts are worth, and which rule to follow by hand. */
+/** What both accounts are worth, and which rule to follow by hand. Every open page asks for it, so it never wakes the database. */
 export async function readAccounts(
   real: BotTools,
   paper: BotTools
 ): Promise<Answer<Accounts>> {
-  const [first, second] = await Promise.all([readBot(real), readBot(paper)])
+  const [first, second] = await Promise.all([
+    readFromFiles(real),
+    readFromFiles(paper),
+  ])
   if (!first.ok) return first
   return second.ok ? yes(accountsOf(first.value, second.value)) : second
 }
@@ -844,12 +852,12 @@ export async function deleteRun(
 /** The shortest permission that can be asked for. */
 const SHORTEST_ARM_MS = MINUTE
 
-/** What the page sent as a command for this bot, or the answer that says why it is none. */
 /** `planKey`, or nothing. A command with one that cannot be read is refused: it asked for a check. */
 const isPlanKey = (value: unknown): value is string | undefined =>
   value === undefined ||
   (typeof value === "string" && /^[\w-]{1,100}$/.test(value))
 
+/** What the page sent as a command for this bot, or the answer that says why it is none. */
 function parseCommand(
   body: unknown,
   side: BotSide
