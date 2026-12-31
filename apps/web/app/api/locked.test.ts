@@ -441,6 +441,19 @@ describe("a change of the settings, with the lock on", () => {
   })
 })
 
+describe("the jobs' health, with the lock on", () => {
+  it("answers a monitor that sends the jobs' secret", async () => {
+    carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
+    // 503 is its answer while no file storage is connected, as here.
+    expect((await getJobs()).status).toBe(503)
+  })
+
+  it("refuses a wrong secret", async () => {
+    carry(null, "Bearer wrong")
+    await expectTurnedAway(await getJobs())
+  })
+})
+
 describe("the recorder's health, with the lock on", () => {
   it("answers a monitor that sends the jobs' secret", async () => {
     carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)

@@ -387,9 +387,14 @@ a bot. It needs a version of the bots and of `ktrader-bot.sh` that knows it: an 
 nothing about it.
 
 For the jobs and the recorder a message comes when two rounds in a row show the same
-trouble, so after five to ten minutes. A deployment does not send one. It comes once, and again only when another job is
-late as well. The minute job is late in Kalshi's maintenance every Thursday from 3:00 to
-5:00 AM in New York, and that sends none.
+trouble, so after five to ten minutes. A deployment does not send one. It comes once, and
+again only when another job is late as well. A job that was fine for two rounds counts as
+another one when it is late again, also while a different one stays late. A round that cannot
+see the jobs, because the web app is away, refuses or cannot read their records, is not one of
+those two. A trouble that no job's name says, such as a full database, counts as fine only when
+all is. "All is well" comes once all is. The minute job is late in Kalshi's maintenance every Thursday from 3:00
+to 5:00 AM in New York, and that sends none. A `WEB_ADDRESS` that does not begin with
+`https://` is never sent the secret, and is told of as a web app that does not answer.
 
 When the recorder records for good on the same server, the server asks it directly. That
 works without the two parameters and while the web app is down. Its trial is not watched.
