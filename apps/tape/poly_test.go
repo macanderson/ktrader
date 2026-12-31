@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/macanderson/ktrader/apps/tape/match"
 )
 
 // Every id, question and price in this file is made up: the repository is public.
@@ -827,6 +829,33 @@ func TestOnlyTwinsOfTheListAreFollowed(t *testing.T) {
 	// Not the one that is no twin, and not the one whose match ended more than a day ago.
 	if !slices.Equal(live, []string{assetA1, assetB1}) {
 		t.Fatalf("followed: %v", live)
+	}
+}
+
+// The matcher (apps/tape/match) writes the list and this recorder reads it. Neither may change the form alone.
+func TestTheListIsReadAsTheMatcherWritesIt(t *testing.T) {
+	now := time.UnixMilli(1_798_761_600_000)
+	list := filepath.Join(t.TempDir(), "match.jsonl")
+	err := match.WriteJSONL(list, []match.Row{
+		{ConditionID: conditionA, AssetID: assetA1, KalshiTicker: "KXMADEUP-1", Kind: match.Same, Why: "made up", CheckedBy: "rule:updown",
+			FromTS: now.UnixMilli(), ToTS: now.Add(15 * time.Minute).UnixMilli(), KalshiSide: "yes", Family: "updown", Outcome: "Up"},
+		{ConditionID: conditionB, AssetID: assetB1, KalshiTicker: "KXMADEUP-2", Kind: match.Near, Differs: "settles on another index",
+			FromTS: now.Add(-48 * time.Hour).UnixMilli(), ToTS: now.Add(-47 * time.Hour).UnixMilli()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, whole, problem := parseMatch(text)
+	if !whole || problem != "" || len(rows) != 2 {
+		t.Fatalf("%d rows, whole %t, %q", len(rows), whole, problem)
+	}
+	want := matchRow{Condition: conditionA, Asset: assetA1, Kind: "same", To: now.Add(15 * time.Minute).UnixMilli()}
+	if rows[0] != want || !rows[0].live(now) || rows[1].Kind != "near" || rows[1].live(now) {
+		t.Fatalf("the rows are read as %+v", rows)
 	}
 }
 
