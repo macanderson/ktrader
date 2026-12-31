@@ -1,0 +1,8 @@
+[Unit]
+Description=Brings Stella's server to the version that Terraform names
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/stella/machine.env
+ExecStart=/opt/ktrader/apps/stella/deploy/update.sh
+TimeoutStartSec=1800

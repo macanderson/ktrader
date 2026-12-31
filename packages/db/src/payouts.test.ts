@@ -11,7 +11,7 @@ import {
   notePayouts,
   payoutsOf,
 } from "./payouts"
-import { listTradeTallies, saveBotHistory } from "./personal"
+import { listLegTallies, saveBotHistory } from "./personal"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import { fill, NOW, prediction, run } from "./testing/samples"
 import type { Viewer } from "./viewer"
@@ -41,7 +41,7 @@ afterEach(() => test.close())
 /** The result of the one trade in the record, as a page reads it. */
 const result = async () => {
   const noted = await notedPayouts(store)
-  const [one] = await listTradeTallies(test.db, viewer, "paper", {
+  const [one] = await listLegTallies(test.db, viewer, "paper", {
     noted,
   })
   return one?.result
@@ -94,8 +94,8 @@ describe("a trade on a market that was settled between yes and no", () => {
     await ensureSchema(test.db, BEFORE)
     await trade()
     const read = await test.db.transaction(async (tx) => [
-      await listTradeTallies(tx, viewer, "paper"),
-      await listTradeTallies(tx, viewer, "paper"),
+      await listLegTallies(tx, viewer, "paper"),
+      await listLegTallies(tx, viewer, "paper"),
     ])
     expect(read.map((tallies) => tallies.length)).toEqual([1, 1])
   })
