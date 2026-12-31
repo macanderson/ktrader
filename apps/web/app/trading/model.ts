@@ -62,7 +62,7 @@ export interface TradedLine {
   /** "Learned odds 2: every minute". */
   title: string
   duty: Duty
-  /** The bot's trades there, in the numbers of a test. Null before the first. */
+  /** The trades there of this bot alone, in the numbers of a test. Null before the first. */
   live: BacktestStats | null
   /** The test on these contracts that it is held against. Null while there is none. */
   test: Pick<TestOf, "kind" | "stats"> | null
@@ -143,7 +143,14 @@ export interface Trading {
 
 type Sources = Pick<
   Everything,
-  "byHash" | "onDuty" | "fills" | "daysOf" | "readings" | "gone" | "now"
+  | "byHash"
+  | "onDuty"
+  | "fills"
+  | "tradedBy"
+  | "daysOf"
+  | "readings"
+  | "gone"
+  | "now"
 >
 
 /** The test of a strategy on a series that its trades there are held against. */
@@ -179,15 +186,17 @@ export const testedOn = (
 const lineKey = (side: BotSide, hash: string, series: string): string =>
   `${side} ${series} ${hash}`
 
-function linesOf(side: BotSide, { byHash, onDuty }: Sources): TradedLine[] {
+function linesOf(
+  side: BotSide,
+  { byHash, onDuty, tradedBy }: Sources
+): TradedLine[] {
   const lineOf = (
     hash: string,
     row: StrategyRow,
     series: string,
     duty: Duty
   ): TradedLine => {
-    const coin = row.coins.find((one) => one.series === series)
-    const live = coin?.traded[side]?.each ?? null
+    const live = tradedBy(side, hash).get(series)?.each ?? null
     const test = testOn(row, series)
     return {
       key: lineKey(side, hash, series),
@@ -210,12 +219,9 @@ function linesOf(side: BotSide, { byHash, onDuty }: Sources): TradedLine[] {
   })
   const known = new Set(now.map(({ key }) => key))
   const past = Array.from(byHash).flatMap(([hash, row]) =>
-    row.coins
-      .filter(
-        ({ series, traded }) =>
-          traded[side] !== null && !known.has(lineKey(side, hash, series))
-      )
-      .map(({ series }) => lineOf(hash, row, series, "past"))
+    [...tradedBy(side, hash).keys()]
+      .filter((series) => !known.has(lineKey(side, hash, series)))
+      .map((series) => lineOf(hash, row, series, "past"))
   )
   return [...now, ...past]
 }

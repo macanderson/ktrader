@@ -1,0 +1,11 @@
+# 2,17,32,47 * * * * in apps/web/vercel.json. deploy/deploy.test.ts compares the two.
+
+[Unit]
+Description=ktrader scheduled job nights, on time
+
+[Timer]
+OnCalendar=*:02,17,32,47:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -727,7 +727,7 @@ export const CAPABILITIES = {
   bots_list: capability({
     title: "List the bots",
     description:
-      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. bot_ledger has every number of that run. Of the bots that were put away the newest are here. Any number of bots can run at the same time. Also the newest changes of this list and who made each.",
+      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. bot_ledger has every number of that run. Of the bots that were put away the newest are here. Any number of bots can run at the same time. Also the newest changes of this list and who made each. Every strategy version has a paper bot of its own: versionsWithoutPaperBot names those that have none, each with the call that makes its bot (toCarryOut), and versionsLeftOut says how many more there are: they come once these are made. Null there means that nobody can tell right now, or that no bot can be made: whyNoNewBot says why. One whose bot was stopped or put away is not named.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,
@@ -922,6 +922,56 @@ export const CAPABILITIES = {
       from: newYorkDay("The first day of the period."),
       to: newYorkDay("The last day of the period."),
       ...contracts,
+    }),
+  }),
+  bot_delays: capability({
+    title: "Read how fast a bot's orders were",
+    description:
+      "For each day, how long a bot's orders took, in milliseconds: the middle and the slowest tenth. indexToOrder goes from the second of the index reading behind the odds until the order left. ofThatTheBot is the part from when the bot heard that reading. orderToAnswer goes on until the exchange had answered, which is when what filled at once was filled. A day is one in New York, by the moment the order left. A day without orders is left out, and so is an order of a version of the bot that did not write its times down. Orders of a deleted run are not in it. bot_history has the same for each order, and bot_status with timings has every step of the last 24 hours.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      days: z
+        .int()
+        .min(1)
+        .max(90)
+        .default(7)
+        .describe("How many days, today included."),
+    }),
+  }),
+  bot_capture: capability({
+    title: "Read what a bot caught of a day, and why it missed the rest",
+    description:
+      "The capture ledger of one day. First the growth of the bot's own trades: the sum over the results of the day of the log of 1 + what its orders on that result made as a part of what the account was worth before, as percent a day and times a week, beside the goal. Money paid in or taken out does not change it. Then every signal of every published strategy on the open series: taken, or missed with one cause (not_watched, no_model, filtered_out, too_slow, not_filled, no_cash), what each cause cost, and the largest. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that a published strategy could price. A day is one in UTC, by the close of the markets. Of Bitcoin it has the bot's own trades alone until a test has run, and names other series that wait for a test. Series and strategies that could not be worked out are named and are in no sum. parts and signals begin with what cost most.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      day: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional()
+        .describe(
+          "A day in UTC, as 2026-11-30. Left out, the newest that is saved."
+        ),
+      cause: z
+        .enum([
+          "not_watched",
+          "no_model",
+          "filtered_out",
+          "too_slow",
+          "not_filled",
+          "no_cash",
+        ])
+        .optional()
+        .describe("Lists the signals that were missed for this cause."),
+      most: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(20)
+        .describe("The most parts and signals in the answer."),
     }),
   }),
   bot_activity: capability({
@@ -1206,7 +1256,7 @@ export const CAPABILITIES = {
   coding_list: capability({
     title: "List the coding sessions",
     description:
-      'Every coding session on Stella\'s server, newest first: its state, branch, model, cost, and its pull request with CI and deploy. "lacks" says what the server still needs before a session can work.',
+      'Every coding session on Stella\'s server, newest first: its state, branch, model, cost, and its pull request with CI and deploy. "isCostReported" is false when part of the cost is a cautious guess. "lacks" says what the server still needs before a session can work.',
     needs: "signed_in",
     effect: "read",
     input: nothing,

@@ -43,6 +43,8 @@ export interface CodingSession {
   updatedTs: number
   turns: number
   costUsd: number
+  /** False once an answer came without its cost: `costUsd` then holds a cautious price for it. */
+  isCostReported: boolean
   pull: CodingPull | null
 }
 

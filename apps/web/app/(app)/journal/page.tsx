@@ -1,4 +1,3 @@
-import { can } from "@ktrader/db"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { ChevronLeftIcon, ChevronRightIcon, LockIcon } from "lucide-react"
 import type { Metadata } from "next"
@@ -7,11 +6,10 @@ import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { journalPath, journalRequest, type Show } from "@/app/journal/address"
-import { cachedJournal } from "@/app/journal/cached"
 import { JournalContracts, JournalFilter } from "@/app/journal/filter"
-import { emptyList, type JournalRead, readJournal } from "@/app/journal/load"
+import { emptyList, type JournalRead } from "@/app/journal/load"
 import { SampleNote } from "@/app/journal/sample-note"
-import { requestSources } from "@/app/journal/sources"
+import { NoAnswer } from "@/components/no-answer"
 import { SetupStatus } from "@/components/setup"
 import {
   JournalHeader,
@@ -20,6 +18,7 @@ import {
   JournalView,
 } from "@/components/views/journal"
 import { dayAndTime } from "@/lib/records"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Journal" }
 
@@ -66,8 +65,10 @@ async function JournalBody({
   searchParams,
 }: Pick<PageProps<"/journal">, "searchParams">) {
   await connection()
-  const [params, sources] = await Promise.all([searchParams, requestSources()])
-  if (!can(sources.viewer, "journal"))
+  const request = journalRequest(await searchParams)
+  const answer = await pageReading("journal", request)
+  if (!answer.ok) return <NoAnswer />
+  if (!answer.value)
     return (
       <EmptyState
         size="page"
@@ -76,16 +77,7 @@ async function JournalBody({
         description="It holds Kalshi's prices, which are for the account holder only."
       />
     )
-  const request = journalRequest(params)
-  const read = await readJournal(sources, request, (quarter, asked) =>
-    cachedJournal(
-      sources.sample,
-      quarter,
-      asked.show,
-      asked.before,
-      asked.choice
-    )
-  )
+  const { sample, read } = answer.value
   const { show, before, choice } = request
   const list: JournalList = {
     ...listWords(show, read),
@@ -115,7 +107,7 @@ async function JournalBody({
   }
   return (
     <>
-      <SampleNote sample={sources.sample} />
+      <SampleNote sample={sample} />
       <JournalContracts show={show} tickers={read.series} choice={choice} />
       <JournalView
         data={read.data}
@@ -138,7 +130,7 @@ async function JournalBody({
               : undefined
         }
         setup={
-          sources.sample === null && (
+          sample === null && (
             <SetupStatus only={["journal", "storage", "jobs"]} />
           )
         }

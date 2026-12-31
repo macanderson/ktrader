@@ -1,13 +1,12 @@
-import { getProfile, getViewer } from "@ktrader/db"
 import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { requireOwnerPage } from "@/app/owner"
+import { NoAnswer } from "@/components/no-answer"
 import { SettingsForm, SettingsSkeleton } from "@/components/settings/form"
-import { lockedFields } from "@/lib/settings/access"
-import { fieldsOf, findPage, SETTINGS_PAGES } from "@/lib/settings/registry"
+import { findPage, SETTINGS_PAGES } from "@/lib/settings/registry"
+import { pageReading } from "@/server/pages/ask"
 
 type Props = PageProps<"/settings/[page]">
 
@@ -31,13 +30,8 @@ async function Settings({ params }: Pick<Props, "params">) {
   const page = findPage((await params).page)
   if (!page) notFound()
   await connection()
-  await requireOwnerPage()
-  const viewer = await getViewer()
-  return (
-    <SettingsForm
-      slug={page.slug}
-      locked={lockedFields(viewer, fieldsOf(page))}
-      profile={await getProfile(viewer)}
-    />
-  )
+  const read = await pageReading("settings", page.slug)
+  if (!read.ok) return <NoAnswer />
+  if (!read.value) notFound()
+  return <SettingsForm slug={page.slug} {...read.value} />
 }
