@@ -1,4 +1,4 @@
-/** What the machine tells the server at its start. terraform/live/stella/stella.sh.tpl writes it. */
+/** What the machine tells the server at its start. deploy/units/stella.service has the values. */
 export interface Config {
   /**
    * The disk that outlives the machine: checkouts, what was said, Stella's own memory. A short

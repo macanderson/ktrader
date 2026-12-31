@@ -66,8 +66,7 @@ export async function lookAt(
   const found = await get<{ number: number }[]>(
     `${at}/pulls?state=all&per_page=1&head=${encodeURIComponent(`${owner}:${branch}`)}`
   )
-  const pull =
-    found?.[0] && (await get<Pull>(`${at}/pulls/${found[0].number}`))
+  const pull = found?.[0] && (await get<Pull>(`${at}/pulls/${found[0].number}`))
   if (!pull) return NOTHING
 
   const isMerged = pull.merged_at !== null

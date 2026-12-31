@@ -35,7 +35,7 @@ const plainEnv = (): NodeJS.ProcessEnv => ({
   GH_CONFIG_DIR: path.join(config.runDir, "gh"),
   GH_PROMPT_DISABLED: "1",
   GIT_TERMINAL_PROMPT: "0",
-  PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
 })
 const envOf = ({ id, repository }: Saved): NodeJS.ProcessEnv => ({
   ...plainEnv(),

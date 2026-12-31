@@ -107,7 +107,10 @@ export const runTurn: RunTurn = (asked, heard) => {
     },
     ended: new Promise((resolve) => {
       child.once("error", (error) => {
-        resolve({ ok: false, problem: `Stella did not start: ${error.message}` })
+        resolve({
+          ok: false,
+          problem: `Stella did not start: ${error.message}`,
+        })
       })
       child.once("close", () => {
         if (killer) clearTimeout(killer)

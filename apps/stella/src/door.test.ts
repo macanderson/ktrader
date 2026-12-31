@@ -109,9 +109,9 @@ it("takes no request that git or a path could misread", async () => {
     })
     expect(answer.status, JSON.stringify(one)).toBe(400)
   }
-  expect((await fetch(`${url}/sessions/..%2Fx`, { headers: RIGHT })).status).toBe(
-    400
-  )
+  expect(
+    (await fetch(`${url}/sessions/..%2Fx`, { headers: RIGHT })).status
+  ).toBe(400)
   expect(sessions.list().sessions).toEqual([])
 })
 

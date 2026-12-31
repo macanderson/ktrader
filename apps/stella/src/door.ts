@@ -44,6 +44,8 @@ export interface DoorTools {
 const MOST_BYTES = 200_000
 const SILENCE_MS = 15_000
 const HEALTH_MS = 3_000
+/** Longer than CloudFront keeps a connection, or it sends a request into one that just closed. */
+const KEEP_MS = 65_000
 
 const id = z.string().regex(/^[a-z0-9]{4,40}$/)
 /** No `..`, and nothing that git or a shell would take for an option. */
@@ -63,7 +65,7 @@ const asked = z.object({
 const message = z.object({ text: z.string().trim().min(1).max(100_000) })
 
 export function openDoor(tools: DoorTools): Server {
-  return createServer((request, response) => {
+  return createServer({ keepAliveTimeout: KEEP_MS }, (request, response) => {
     void answer(tools, request, response).catch((error: unknown) => {
       if (response.headersSent) {
         response.destroy()
@@ -215,9 +217,8 @@ function pass(
     { ...engine, method: request.method, path: request.url, headers },
     (said) => {
       response.writeHead(said.statusCode ?? 502, said.headers)
-      const isEvents = said.headers["content-type"]?.startsWith(
-        "text/event-stream"
-      )
+      const isEvents =
+        said.headers["content-type"]?.startsWith("text/event-stream")
       if (!isEvents) {
         said.pipe(response)
         return

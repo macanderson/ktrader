@@ -209,9 +209,7 @@ export function openSessions(tools: Tools): Sessions {
   function tellParent(id: string): void {
     const { parent, title, state, problem, branch, pull } = need(id)
     if (parent === null || store.get(parent) === null) return
-    const last = store
-      .entries(id)
-      .findLast(({ kind }) => kind === "said")?.text
+    const last = store.entries(id).findLast(({ kind }) => kind === "said")?.text
     void send(
       parent,
       [

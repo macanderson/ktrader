@@ -49,11 +49,12 @@ it("works on several sessions at once, each in its own checkout and branch, and 
     "/trees/id01",
     "/trees/id02",
   ])
-  expect(sessions.list().sessions.map(({ branch }) => branch).sort()).toEqual([
-    "stella/one-id01",
-    "stella/three-id03",
-    "stella/two-id02",
-  ])
+  expect(
+    sessions
+      .list()
+      .sessions.map(({ branch }) => branch)
+      .sort()
+  ).toEqual(["stella/one-id01", "stella/three-id03", "stella/two-id02"])
   await turns[0]?.end()
   expect(ids.map(stateOf)).toEqual(["done", "working", "working"])
 })

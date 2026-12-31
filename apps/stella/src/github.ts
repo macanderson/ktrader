@@ -29,9 +29,10 @@ export interface GitHub {
 }
 
 const part = (value: object | Buffer): string =>
-  (Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value))).toString(
-    "base64url"
-  )
+  (Buffer.isBuffer(value)
+    ? value
+    : Buffer.from(JSON.stringify(value))
+  ).toString("base64url")
 
 /** What an app proves itself with. GitHub takes one that lives for 10 minutes at the most. */
 export function proofOf({ id, key }: App, now: number): string {
@@ -97,18 +98,19 @@ export function openGitHub({
     named = app.slug
   }
 
+  /** The group is that of the sessions' user, who may read it and not write it. */
   async function write(token: string): Promise<void> {
-    await mkdir(dir, { recursive: true, mode: 0o700 })
+    await mkdir(dir, { recursive: true, mode: 0o750 })
     // Without a version, gh asks who the user is, and an app's token may not ask that.
     await writeFile(path.join(dir, "config.yml"), 'version: "1"\n', {
-      mode: 0o600,
+      mode: 0o640,
     })
     // Moved into place, so that nobody reads half a file.
     const next = path.join(dir, "hosts.yml.next")
     await writeFile(
       next,
       `github.com:\n    oauth_token: ${token}\n    git_protocol: https\n`,
-      { mode: 0o600 }
+      { mode: 0o640 }
     )
     await rename(next, path.join(dir, "hosts.yml"))
   }

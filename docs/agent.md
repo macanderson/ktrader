@@ -114,24 +114,15 @@ Anthropic with medium effort.
 
 ## Set it up
 
-1. **The engine.** On a small server of its own with Docker and a domain name, copy
-   `packages/agent/deploy/compose.yaml` and write `.env` beside it:
-
-   ```bash
-   echo "STELLA_DOMAIN=stella.example.com" > .env
-   echo "STELLA_TOKEN=$(openssl rand -hex 32)" >> .env
-   docker compose up -d
-   curl https://stella.example.com/healthz
-   ```
-
-   Do not put it on the bot's server.
+1. **The engine.** It runs on Stella's server on AWS, together with the coding sessions.
+   `apps/stella/README.md` says how to set that up.
 
 2. **The web app.** Set these for production and deploy again:
 
    | Variable               | What it is                                                                      |
    | ---------------------- | ------------------------------------------------------------------------------- |
-   | `STELLA_URL`           | The address of the engine, with `https://`                                      |
-   | `STELLA_TOKEN`         | The same token as in its `.env`                                                 |
+   | `STELLA_URL`           | The address of Stella's server, with `https://`                                 |
+   | `STELLA_TOKEN`         | Its password. `apps/stella/README.md` says how to read it                       |
    | `ANTHROPIC_API_KEY`    | Optional. A key of Anthropic, when none is saved in the settings                |
    | `OPENROUTER_API_KEY`   | Optional. The same for OpenRouter                                               |
    | `AGENT_ACCESS_TOKEN`   | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
