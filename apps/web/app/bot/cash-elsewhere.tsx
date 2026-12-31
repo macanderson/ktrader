@@ -2,7 +2,7 @@ import type { BotStatusDetails } from "@ktrader/core"
 
 import { elsewhereWords, MOVE_CASH_URL } from "./words"
 
-/** The cash in other parts of the Kalshi account, why the bot does not use it, and where a person can move it. Nothing while there is none. */
+/** How much of the predictions balance the bot can't use yet, why, and where a person can move it. Nothing while it can use all of it. */
 export function CashElsewhere({
   status,
 }: {

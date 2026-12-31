@@ -25,6 +25,7 @@ import {
   nextTrades,
   settingsNow,
   sizingWords,
+  worthLabel,
   worthOf,
 } from "@/app/bot/money"
 import { NextTrades } from "@/app/bot/next-trade"
@@ -272,7 +273,7 @@ export function Settings({
                 reading.status?.edge?.share
               )}
               rule={rule}
-              first={worth === null ? "An account of" : "The account now"}
+              first={worthLabel(reading)}
             />
           </div>
         </div>

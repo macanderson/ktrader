@@ -983,7 +983,7 @@ export const CAPABILITIES = {
   bot_set_kalshi_account: capability({
     title: "Change the Kalshi account",
     description:
-      "Tells a bot with real money in which account at Kalshi it trades. bot_status lists them under kalshiAccounts: cashDollars is what the bot could trade with there, and cashElsewhereDollars lies on Kalshi's other exchanges, where no order of the bot can use it. A bot that is on ends its run and goes on there in a new one. Refused while it has orders, or contracts without a result, in the account that it is in.",
+      "Tells a bot with real money in which account at Kalshi it trades. bot_status lists them under kalshiAccounts: balanceDollars is all predictions cash there. Of that, cashDollars is on the exchange where the bot trades, and cashElsewhereDollars on Kalshi's other exchanges, where no order of the bot can use it yet. A bot that is on ends its run and goes on there in a new one. Refused while it has orders, or contracts without a result, in the account that it is in.",
     needs: "practice_bot",
     effect: "setting",
     input: z.strictObject({

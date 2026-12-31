@@ -1290,6 +1290,14 @@ To keep the bot's money and trades apart from everything else, give it a subacco
 
 ### Cash on Kalshi's other exchanges
 
+**A balance is always the whole predictions account** (the owner's decision of 31 December
+2026): `predictionsBalance` in `packages/core/src/predictions-balance.ts`, the cash of all
+exchanges and what is open at cost. The Bot page, the bar on every page, the list of bots and
+the answers to agents take it from there. Never show `cash` of the status as the balance, and
+never call an exchange "the part for crypto": that reads like Kalshi's account for coins, which
+ktrader does not read. Until Kalshi has said what lies on the other exchanges the balance is
+"not known yet", because a number that lacks a part is a wrong one.
+
 While a run with real money is under way, the bot moves the account's cash to the exchange that it
 trades on (`apps/bot/src/cash-moves.ts` and `cash-lists.ts`, `bringCash` in the trader). It uses Kalshi's
 `POST /portfolio/intra_exchange_instance_transfer`, which only moves cash between the exchanges of one
@@ -1373,9 +1381,8 @@ time. In a subaccount its money, its positions, its orders and its order group a
 from yours, and you can trade by hand in the main account while it runs.
 
 **You pick the account on the Bot page**, under "Settings", "Kalshi account". The page lists
-each account that the bot's key may use, by number and with the cash that the bot could trade
-with there: what lies on the exchange of its markets. Cash on Kalshi's other exchanges is named
-apart. With only one account it shows no choice. An agent and the command line do the same with
+each account that the bot's key may use, by number and with all predictions cash in it. What of
+that the bot could not trade with yet stands below the choice. With only one account it shows no choice. An agent and the command line do the same with
 `bot_set_kalshi_account`. Rules for all three are in `accountProblem`
 (`apps/web/app/bot/kalshi-account.ts`).
 
