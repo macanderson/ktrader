@@ -48,12 +48,14 @@ Later the same day the owner said what the shepherd is for:
 > Sports betting etc are out of scope. Anything that is yes/no on a price or amount/volume of a financial
 > security is in scope.
 
-And took the guards back, but for two. The day after, asked whether agents should be limited to our best
-strategies with real money, the answer was "not in any system way". So one is left, about sending money:
+And took the guards back, but for two:
 
 > I want the system to be fully autonomous I just want to prevent an agent from being able to send my money to
 > someone else and prevent them from trading strategies that are not the best most profitable ones. I dont want
 > all the rules and restrictions it was a mistake to ask you to add them this is the sort of overhead I do not want
+
+The day after, asked whether agents should be limited to our best strategies with real money, the answer was
+"not in any system way". So one guard is left, about sending money.
 
 How this document reads those words, the later ones first:
 
