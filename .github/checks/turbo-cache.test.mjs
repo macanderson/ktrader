@@ -15,7 +15,7 @@
  * - in a file that imports "node:fs", a string such as "apps/cli" is a path too, read from the
  *   repository. So it does not matter in how many steps the code gets there;
  * - a file that a test reaches by following imports, or that a program it starts reads, is not
- *   seen. Name the folder that holds them all, as "recorder#test" does.
+ *   seen. Name the folder that holds them all, as "web#test" does.
  */
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
@@ -169,28 +169,24 @@ describe("a test that reads outside its package", () => {
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
       "apps/bot/deploy/aws/memory.test.mjs",
       "apps/bot/vitest.config.mjs",
-      "apps/recorder/src/shift/reads-only.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
       "apps/web/vitest.config.ts",
       "packages/db/src/migrate-live.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
-    assert.deepEqual(
-      found.filter(({ taskId }) => taskId !== "recorder#test").map(told),
-      [
-        'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
-        ...["app", "components", "lib", "worker"].map(
-          (name) =>
-            `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
-        ),
-        'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
-        'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
-        'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
-        'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
-        'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
-      ]
-    )
+    assert.deepEqual(found.map(told), [
+      'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
+      ...["app", "components", "lib", "worker"].map(
+        (name) =>
+          `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
+      ),
+      'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
+      'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
+      'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
+      'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
+      'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
+    ])
   })
 
   it("does not count what git ignores there", () => {
