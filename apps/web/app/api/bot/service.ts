@@ -175,6 +175,7 @@ import {
   OLD_LONGEST_ARM_MS,
   oldForStrategy,
   PAPER_RUN_LIMITS_FIXED,
+  PUT_AWAY_BOT,
 } from "../../bot/words"
 import { marketName, nameInSentence } from "../../strategies/markets"
 import { isStrategyRef, ruleOf } from "../../strategies/names"
@@ -193,6 +194,8 @@ export interface BotTools {
   viewer: BotOwner
   /** What a bot of the list is called. Left out for the two from before the list. */
   name?: string
+  /** Whether it was put away: its past is still read, and it takes no command but a stop. Left out, it is in use. */
+  isAway?: boolean
   store: DocumentStore
   /** The database, or null when none is connected. Rejects when it cannot be reached. */
   openDb: () => Promise<Db | null>
@@ -1352,6 +1355,9 @@ export async function sendCommand(
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const command = parseCommand(body, sideOf(viewer))
   if ("ok" in command) return command
+  // The bot's program runs only what is in use, so nothing would come of the command.
+  if (tools.isAway && !TAKES_RISK_AWAY[command.kind])
+    return no(409, "bad_bot", PUT_AWAY_BOT)
   if (store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
   const entry: CommandEntry = {

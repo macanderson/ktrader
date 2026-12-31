@@ -424,6 +424,9 @@ export const OLD_FOR_SHARES =
 export const NO_SUCH_BOT =
   "There is no bot with this id. Look at the list of your bots."
 
+export const PUT_AWAY_BOT =
+  "This bot was put away, so it does not trade any more. Make a new bot."
+
 /** The same for any bot but the two from before there was a list. */
 export const OLD_FOR_LIST =
   "The bot on your server is an older version that runs two bots only. Move it to the newest version on the Bot page, then try again."
