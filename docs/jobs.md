@@ -750,7 +750,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/leases/kalshi.json`                   | bulk readers             | `{ holder, until, wantedUntil, line }`: who reads Kalshi's past right now, and who waits                                             |
 | `jobs/leases/<job>.json`                    | minute, history, archive | `{ holder, until }` under `learning`, `history` and `archive`: which run of the job is at work                                       |
 | `jobs/learning.json`                        | minute                   | By series: `{ ts, isBehind }`, when learning last read it from Kalshi                                                                |
-| `jobs/parts/<dataset>/<end>.json`           | minute, history          | `{ bars, waiting }`: a part of a day that is in no dataset yet. The history job removes it                                           |
+| `jobs/parts/<dataset>/<end>.json`           | minute, history          | `{ bars, waiting }`: a part of a day that is in no dataset yet, also from a bot's server. The history job removes it                 |
 | `jobs/parts/archive/<series>/<end>.json.gz` | archive                  | `ArchiveDay` of the three hours until then, until the day is whole                                                                   |
 | `watch/gap-signs.json`                      | watch                    | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                              |
 | `watch/results.json`, `watch/odds.json`     | watch                    | `ResultSignsRecord`: how far each bot's log is read, and by bot, series and strategy the sign's state and its newest rounds          |

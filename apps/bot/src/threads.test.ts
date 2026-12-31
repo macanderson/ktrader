@@ -72,48 +72,42 @@ function threaded(
   const tasks: ThreadTask[] = []
   const codes = new Map<string, number>()
   const deaths = new Map<string, (code: number) => void>()
-  const process = processWith(
-    {},
-    more,
-    {
-      store,
-      runProcess: (env, clients) =>
-        runThreads(env, clients, wire(), (task) => {
-          tasks.push(task)
-          const own: BotClients = {
-            ...clients,
-            // Only the first thread of a process hears its signals.
-            signals: new EventEmitter(),
-            // A thread that died writes nothing any more.
-            openDocuments: () => {
-              const stopped = (): never => {
-                throw new Error("This thread is gone.")
-              }
-              const isGone = (): boolean => !deaths.has(key)
-              return {
-                ...store,
-                write: (...about) =>
-                  isGone() ? stopped() : store.write(...about),
-                compareAndSwap: (...about) =>
-                  isGone() ? stopped() : store.compareAndSwap(...about),
-              }
-            },
-          }
-          const key = `${task.botId}/${task.attempt}`
-          const died = new Promise<number>((resolve) =>
-            deaths.set(key, resolve)
-          )
-          return Promise.race([
-            died,
-            runBot(env, own, placeOf(task, wire())),
-          ]).then((code) => {
-            deaths.delete(key)
-            codes.set(key, code)
-            return code
-          })
-        }),
-    }
-  )
+  const process = processWith({}, more, {
+    store,
+    runProcess: (env, clients) =>
+      runThreads(env, clients, wire(), (task) => {
+        tasks.push(task)
+        const own: BotClients = {
+          ...clients,
+          // Only the first thread of a process hears its signals.
+          signals: new EventEmitter(),
+          // A thread that died writes nothing any more.
+          openDocuments: () => {
+            const stopped = (): never => {
+              throw new Error("This thread is gone.")
+            }
+            const isGone = (): boolean => !deaths.has(key)
+            return {
+              ...store,
+              write: (...about) =>
+                isGone() ? stopped() : store.write(...about),
+              compareAndSwap: (...about) =>
+                isGone() ? stopped() : store.compareAndSwap(...about),
+            }
+          },
+        }
+        const key = `${task.botId}/${task.attempt}`
+        const died = new Promise<number>((resolve) => deaths.set(key, resolve))
+        return Promise.race([
+          died,
+          runBot(env, own, placeOf(task, wire())),
+        ]).then((code) => {
+          deaths.delete(key)
+          codes.set(key, code)
+          return code
+        })
+      }),
+  })
   return {
     process,
     run: (ms: number) => process.run(ms),

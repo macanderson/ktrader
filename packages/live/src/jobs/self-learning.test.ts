@@ -1,6 +1,7 @@
 import type { MarketBars } from "@ktrader/core"
 import { DAYS_BEHIND_A_NIGHT } from "@ktrader/core/pricing/nightly"
 import type { DocumentStore } from "@ktrader/db"
+import { publishDataset, saveShard } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { BITCOIN } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
@@ -550,6 +551,39 @@ describe("a turn of learning by the bot's server", () => {
     expect(await takeLease(store, KALSHI_LEASE, NOW, NOW + 1)).not.toBeNull()
   })
 
+  it("reads nothing from Kalshi that the datasets hold", async () => {
+    const store = await left()
+    const day = { series: WINDOWS, from: MIDNIGHT - DAY + MINUTE, to: MIDNIGHT }
+    await publishDataset(
+      store,
+      {
+        id: "btc-15m",
+        title: "Windows",
+        kind: "updown",
+        stepMs: MINUTE,
+        lockedFrom: NOW,
+        source: "test",
+      },
+      [await saveShard(store, "btc-15m", await past().load(day))]
+    )
+    const stop = new AbortController()
+    const { signal } = stop
+    // The first request is for the windows of today, which nobody has saved.
+    vi.stubGlobal("fetch", () => {
+      stop.abort()
+      return Promise.reject(new Error("The request was stopped."))
+    })
+    const { moved } = await runSelfLearning({
+      store,
+      clock: clockAt(NOW),
+      order: orderAt(NOW, { nightly: [], nights: [] }),
+      ...selfLearningReaders(store, clockAt(NOW), signal),
+      signal,
+    })
+    expect(signal.aborted).toBe(true)
+    expect(moved.usual).toEqual({ [WINDOWS]: MIDNIGHT })
+  })
+
   it("keeps no day of the index whose charts were cut off by the end", async () => {
     const store = await left()
     // This day has waited for longer than anyone waits for a chart, so Bitstamp may fill its holes.
@@ -582,7 +616,7 @@ describe("a turn of learning by the bot's server", () => {
       store,
       clock: clockAt(NOW),
       order: orderAt(NOW, { usual: [], nightly: [] }),
-      ...selfLearningReaders(store, signal),
+      ...selfLearningReaders(store, clockAt(NOW), signal),
       signal,
     })
     expect(report).toMatchObject({ state: "behind", problem: null })
@@ -599,7 +633,7 @@ describe("a turn of learning by the bot's server", () => {
       store,
       clock: systemClock,
       order: orderAt(NOW, { usual: [WINDOWS, HOURS] }),
-      ...selfLearningReaders(store, new AbortController().signal),
+      ...selfLearningReaders(store, systemClock, new AbortController().signal),
     })
     await vi.advanceTimersByTimeAsync(400 * SECOND)
     expect((await ended).moved.usual[WINDOWS]).toBe(NOW - 6 * MINUTE)

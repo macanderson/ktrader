@@ -35,6 +35,7 @@ import { KALSHI_LEASE, takeLease } from "./lease"
 import { indexFrom } from "./nightly-days"
 import { NIGHTLY_COINS, runNights } from "./nights"
 import type { NightsRequest } from "./nights"
+import { withSavedBars } from "./saved-bars"
 import { savedDays } from "./saved-days"
 
 const SECOND = 1_000
@@ -86,16 +87,22 @@ export interface SelfLearningRequest {
 
 /**
  * What a turn reads with. One client for all of it, so that everything together stays at
- * `BULK_PACE`: that is what the lease stands for.
+ * `BULK_PACE`: that is what the lease stands for. What the datasets hold is not read from
+ * Kalshi again, as in the minute job.
  */
 export function selfLearningReaders(
   store: DocumentStore,
+  clock: Pick<Clock, "now">,
   signal: AbortSignal
 ): Pick<SelfLearningRequest, "load" | "openIndex"> {
   const rest = bulkRest(signal)
   const nightsOf = createNightsOf(() => store)
   return {
-    load: createBarsLoader(rest, nightsOf),
+    load: withSavedBars(
+      () => store,
+      createBarsLoader(rest, nightsOf),
+      () => clock.now()
+    ),
     openIndex: (coin) => {
       const readDay = createIndexDays(rest, coin)
       return async (...asked) => {

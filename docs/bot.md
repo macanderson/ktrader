@@ -976,8 +976,9 @@ ended: a run that found the work done ends as well as one that did it.
 
 The process (`self-learning-process.ts`) is given the file store's token and no other
 secret. It is last in line for the processor and the first to go when the container's memory
-runs out. It reads Kalshi's public API from the bot's address at the pace of the jobs, a tenth
-of what Kalshi allows an address. Orders are counted by account, so it takes no room from
+runs out. What the datasets hold it takes from there. The rest it reads from Kalshi's public API,
+from the bot's address and at the pace of the jobs, a tenth of what Kalshi allows an address.
+It keeps the parts of a day that it has read (`jobs/parts/`), and the history job uses them. Orders are counted by account, so it takes no room from
 them. The bot ends it when a turn takes too long, and it ends with the bot. Whatever happens
 to it, the bot trades on with what was learned last and says so in its log, once an hour at
 most. It takes the lease of the jobs and writes what they would have written, but for

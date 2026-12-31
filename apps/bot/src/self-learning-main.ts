@@ -37,7 +37,7 @@ const report = await runSelfLearning({
   clock,
   order,
   signal,
-  ...selfLearningReaders(store, signal),
+  ...selfLearningReaders(store, clock, signal),
 })
 
 const { maxRSS, userCPUTime, systemCPUTime } = process.resourceUsage()

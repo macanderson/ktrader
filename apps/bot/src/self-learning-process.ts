@@ -36,7 +36,8 @@ const PASSED_ON = ["BLOB_READ_WRITE_TOKEN", "NODE_ENV", "PATH", "TMPDIR"]
 /**
  * Twice what a turn needs at most: six hours of hourly contracts with 200 price levels each
  * fit into 96 and not into 80. With all else the process takes about 230 MB of what the
- * container may use (`apps/bot/deploy/aws/ktrader-bot@.service`).
+ * container may use (`apps/bot/deploy/aws/ktrader-bot@.service`), and up to 100 MB more while
+ * it holds saved days of those contracts (`jobs/saved-bars.ts`), most of it outside this heap.
  */
 const HEAP_MB = 192
 /** Of what it writes, the end is kept: the report, or how it crashed. */
