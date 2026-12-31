@@ -85,6 +85,20 @@ describe("a new bot", () => {
     ])
   })
 
+  it("on paper is noted as that of its version when it trades one alone", async () => {
+    const tools = await bench()
+    const versionOf = async (name: string, legs: unknown[]) =>
+      (await changed(tools, { ...PAPER, name, legs })).bot?.version
+    const [one, two] = [leg("KXBTC15M"), leg("KXETH15M")]
+    const other = { ...two, id: "b", strategy: "version:learned-odds@1" }
+    expect(await versionOf("One", [one])).toBe("above-98@1")
+    expect(await versionOf("Coins", [one, { ...two, id: "b" }])).toBe(
+      "above-98@1"
+    )
+    expect(await versionOf("Two", [one, other])).toBe(null)
+    expect((await changed(tools, ETHER)).bot?.version).toBe(null)
+  })
+
   it("is one of as many on paper as somebody likes, each with another id", async () => {
     const tools = await bench()
     for (let n = 1; n <= 12; n++)

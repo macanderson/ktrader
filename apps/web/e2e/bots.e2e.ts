@@ -3,6 +3,7 @@
  * one, the profit and loss of one run, and the page of a strategy version with every run it
  * took part in. All on the scene "many" of `bot-many.ts`, whose numbers are made up.
  */
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { expect } from "@playwright/test"
 import type { Locator, Page } from "@playwright/test"
 
@@ -120,6 +121,33 @@ test.describe("Bots", () => {
     await expect(
       list.getByRole("button", { name: "Put away (2)" })
     ).toBeVisible()
+  })
+
+  test("makes the paper bots of the versions that have none, after one question", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "many", true)
+    const main = await openAt(page, "/bots")
+    const paper = panel(main, "Paper")
+    const names = STRATEGY_VERSIONS.map(({ id }) => id).filter(
+      // What the paper bots of the scene trade alone.
+      (id) => !["learned-odds@12", "learned-odds@13", "above-98@1"].includes(id)
+    )
+    await expect(paper).toContainText(
+      `${names.length} strategy versions have no paper bot`
+    )
+    const makes = `Make ${names.length} paper bots`
+    await paper.getByRole("button", { name: makes }).click()
+    const question = page.getByRole("dialog", { name: `${makes}?` })
+    await expect(question).toContainText("Learned odds 1")
+    await expect(question).toContainText("Favorites above 98¢ 2")
+    await looksRight(page, "bots-each-version")
+    await question.getByRole("button", { name: "Make and start" }).click()
+    await expect(question).toHaveCount(0, { timeout: 60_000 })
+    await expect(rowOf(paper, "Favorites above 98¢ 2")).toHaveCount(1)
+    await expect(paper).not.toContainText("no paper bot")
+    await expect(paper.getByRole("button", { name: /^Make/ })).toHaveCount(0)
   })
 
   test("asks a new bot with real money for one contract type and a share of the capital", async ({

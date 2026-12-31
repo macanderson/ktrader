@@ -30,7 +30,7 @@ export interface ListedBot {
   readonly series: string | null
   /** The share of the capital of a bot with real money. Null on paper. */
   readonly share: number | null
-  /** The strategy version that a paper bot was started for by itself, like `above-98@1`. Null for a bot that somebody made. */
+  /** The strategy version that a paper bot was made for, like `above-98@1`: all that it was told to trade then. Null for every other bot. `versions.ts` goes by it. */
   readonly version: string | null
   readonly createdTs: number
   /** When it was put away. It trades no more, and its runs stay. Null while it is in use. */

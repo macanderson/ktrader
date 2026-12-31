@@ -27,6 +27,7 @@ import {
   WHOLE_SHARE,
   withShares,
 } from "@ktrader/core/bots/list"
+import { onlyVersionOf } from "@ktrader/core/bots/versions"
 import {
   can,
   changeBotList,
@@ -162,10 +163,12 @@ function freeId(bots: BotList, name: string): string {
 
 const listedAs = (
   { name, side, series, share }: Create,
+  trades: BotPlan,
   id: string,
   now: number
 ): Omit<ListedBot, "archivedTs"> => ({
-  ...{ id, name, side, series, share, version: null, createdTs: now },
+  ...{ id, name, side, series, share, createdTs: now },
+  version: side === "paper" ? onlyVersionOf(trades) : null,
 })
 
 const toolsOf = (
@@ -242,7 +245,7 @@ export async function planOfNewBot(
   await mustHaveSeries(
     toolsOf(tools, change, id),
     trades,
-    addBot(bots, listedAs(change, id, now()))
+    addBot(bots, listedAs(change, trades, id, now()))
   )
   return { trades, account }
 }
@@ -255,7 +258,7 @@ async function create(
 ): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const { name, side, legs, starts } = change
-  const { account } = await planOfNewBot(tools, change)
+  const { trades, account } = await planOfNewBot(tools, change)
   const random = tools.newId()
   let made = ""
   const bots = await changeBotList(store, viewer, (newest) => {
@@ -264,7 +267,7 @@ async function create(
     const problem = createProblem(newest, change)
     if (problem !== null) throw new Refused("bad_bot", problem)
     made = freeId(newest, random)
-    return addBot(newest, listedAs(change, made, now()))
+    return addBot(newest, listedAs(change, trades, made, now()))
   })
   const [commands, words] =
     side === "paper" && starts
