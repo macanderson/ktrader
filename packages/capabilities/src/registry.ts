@@ -727,7 +727,7 @@ export const CAPABILITIES = {
   bots_list: capability({
     title: "List the bots",
     description:
-      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. bot_ledger has every number of that run. Of the bots that were put away the newest are here. Any number of bots can run at the same time. Also the newest changes of this list and who made each. Every strategy version has a paper bot of its own: versionsWithoutPaperBot names those that have none, each with the call that makes its bot (toCarryOut), and versionsLeftOut says how many more there are: they come once these are made. Null there means that nobody can tell right now. One whose bot was stopped or put away is not named.",
+      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. bot_ledger has every number of that run. Of the bots that were put away the newest are here. Any number of bots can run at the same time. Also the newest changes of this list and who made each. Every strategy version has a paper bot of its own: versionsWithoutPaperBot names those that have none, each with the call that makes its bot (toCarryOut), and versionsLeftOut says how many more there are: they come once these are made. Null there means that nobody can tell right now, or that no bot can be made: whyNoNewBot says why. One whose bot was stopped or put away is not named.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,

@@ -195,7 +195,7 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
       ),
       noNewBot,
       toMake:
-        noNewBot === null ? await readToMake(tools, all, readings, old) : [],
+        noNewBot === null ? await readToMake(tools, all, readings, old) : null,
       problem,
     },
   }

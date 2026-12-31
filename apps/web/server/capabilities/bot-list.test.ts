@@ -170,7 +170,7 @@ describe("an agent", () => {
     // A program from before the list runs no other bot.
     await writeBotStatus(tools.store, paper, botStatus("paper"))
     expect(await ask("bots_list", {})).toMatchObject({
-      ...{ whyNoNewBot: expect.any(String), versionsWithoutPaperBot: [] },
+      ...{ whyNoNewBot: expect.any(String), versionsWithoutPaperBot: null },
     })
   })
 

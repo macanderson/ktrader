@@ -24,6 +24,7 @@ import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
+import { stillMissing } from "../../bots/each-version"
 import type { BotTools } from "../bot/service"
 import { readBots } from "./list"
 import { readRunLedger, readVersionRuns } from "./runs"
@@ -429,6 +430,30 @@ describe("the list of bots", () => {
 
   it("says that the program on the server has to be moved before a bot can be made", async () => {
     await writeBotStatus(tools.store, tools.viewer, botStatus("paper"))
-    expect((await view()).noNewBot).toContain("runs two bots only")
+    const { noNewBot, toMake } = await view()
+    expect(noNewBot).toContain("runs two bots only")
+    // An empty list would say that every version has a bot.
+    expect(toMake).toBe(null)
+  })
+
+  it("does not say that no paper bot is missing while the list of bots cannot be read", async () => {
+    await writeBotStatus(tools.store, tools.viewer, {
+      ...{ ...botStatus("paper"), listed: true },
+    })
+    const asked = (await view()).toMake ?? []
+    expect(asked.length).toBeGreaterThan(0)
+    const { store } = tools
+    const read: typeof store.read = (...of) =>
+      of[0].endsWith("/bots.json")
+        ? Promise.reject(new Error("no answer"))
+        : store.read(...of)
+    const { noNewBot, toMake } = await view({
+      ...tools,
+      store: { ...store, read },
+    })
+    expect(noNewBot).toContain("cannot be read")
+    expect(toMake).toBe(null)
+    // So the question that was open stays open, with what went wrong.
+    expect(stillMissing(asked, toMake)).toEqual(asked)
   })
 })

@@ -106,7 +106,7 @@ export interface BotsView {
   taken: string[]
   /** Why no bot can be made right now, as a sentence. Null when one can. */
   noNewBot: string | null
-  /** The paper bots that are missing, one for each strategy version without a bot of its own (`each-version.ts`). None while no bot can be made. Null while nobody can tell: file storage did not answer, or what a paper bot was told cannot be read. */
+  /** The paper bots that are missing, one for each strategy version without a bot of its own (`each-version.ts`). Empty only when none is missing: an open question closes then (`stillMissing`). Null while nobody can tell: no bot can be made (`noNewBot`), file storage did not answer, or what a paper bot was told cannot be read. */
   toMake: VersionBot[] | null
   /** Why there are no runs here, as a sentence. Null when they were read. */
   problem: string | null
