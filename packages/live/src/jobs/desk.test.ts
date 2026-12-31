@@ -94,6 +94,24 @@ describe("readDesk", () => {
     expect(market.hubsRunning()).toBe(0)
   })
 
+  it("waits for the trades of the contract that trades now, and says so when they never came", async () => {
+    const market = fakeMarket()
+    market.kalshi.refused.add("trades")
+    const reading = readDesk({
+      openHub: market.openHub,
+      engine: newEngine(),
+      clock: systemClock,
+      listenMs: 11 * SECOND,
+      needsIndex: true,
+      until: START + 20 * SECOND,
+    })
+    await vi.advanceTimersByTimeAsync(21 * SECOND)
+    const { desk, isWhole, ts } = await reading
+    expect(desk.current?.quote?.bid).toBe(4_900)
+    expect(isWhole).toBe(false)
+    expect(ts).toBe(START + 20 * SECOND)
+  })
+
   it("stops the hub when reading fails", async () => {
     const market = fakeMarket()
     const reading = readDesk({
