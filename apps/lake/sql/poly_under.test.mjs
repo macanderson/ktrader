@@ -191,6 +191,40 @@ const NO = `1${"0".repeat(74)}2`
 const KALSHI_YES = "KXMADEUP-30JAN01-T50"
 const KALSHI_OTHER = "KXMADEUP-30JAN01-T60"
 
+// The table `match` as the contract has it: the common columns, then R3's. R3 writes `kalshi_side` into `extra`
+// (apps/tape/match/README.md, "The row"), and its whole list again on every run.
+const MATCH_TABLE = `CREATE TABLE \`match\` (recv_ns UInt64, node String, src_key String, src_line UInt32, ts_ms Int64, sent_ms Int64,
+  extra String, condition_id String, asset_id String, kalshi_ticker String, kind String, differs String, why String,
+  checked_by String, from_ts Int64, to_ts Int64)`
+
+/**
+ * Two runs of R3 over one market with two outcomes. The first run's words are older and partly other ones: the
+ * pair of YES has no end and is `near` there. The second run's words count.
+ */
+function matchRows(at) {
+  const run = (second, pairs) =>
+    pairs.map(
+      ([asset, ticker, kind, differs, from, to, extra], i) =>
+        `(${at(second, 0)}, 'made-up-node', 'made-up/match/${second}.tsv', ${i + 1}, 0, 0, '${extra}', '${CONDITION}', '${asset}',
+          '${ticker}', '${kind}', '${differs}', 'made up', 'rule:made-up', ${from * 1000}, ${to * 1000})`
+    )
+  const yes = '{"kalshi_side":"yes","family":"made-up","outcome":"Up"}'
+  const no = '{"kalshi_side":"no","family":"made-up","outcome":"Down"}'
+  return [
+    ...run(-600, [
+      [YES, KALSHI_YES, "near", "An older word.", T0, 0, yes],
+      [NO, KALSHI_YES, "same", "", T0, T0 + 7, no],
+      [NO, KALSHI_OTHER, "near", "Made up: another index.", T0 + 1, 0, "{}"],
+    ]),
+    ...run(-300, [
+      [YES, KALSHI_YES, "same", "", T0, T0 + 7, yes],
+      [NO, KALSHI_YES, "same", "", T0, T0 + 7, no],
+      // No `kalshi_side`: `both` then cannot say which side of the ticker the outcome is.
+      [NO, KALSHI_OTHER, "near", "Made up: another index.", T0 + 1, 0, "{}"],
+    ]),
+  ].join(",\n")
+}
+
 // 1 Run ClickHouse once: each stream's frames file, then every table over every file of its testdata.
 
 const clickhouse = process.env.CLICKHOUSE ?? "clickhouse"
@@ -228,23 +262,72 @@ function convert() {
     `CREATE TABLE quotes (recv_ns UInt64, src_line UInt32, ticker String, bid Nullable(Decimal(18, 4)), ask Nullable(Decimal(18, 4)),
        bid_size Nullable(Decimal(18, 2)), ask_size Nullable(Decimal(18, 2))) ENGINE = Memory;
      INSERT INTO quotes VALUES
+       (${at(-1, 1)}, 1, '${KALSHI_YES}', 0.4, 0.45, 9, 9),
        (${at(0, 5)}, 1, '${KALSHI_YES}', 0.46, 0.5, 100, 200),
        (${at(0, 9)}, 3, '${KALSHI_YES}', 0.47, 0.5, 150, 200),
        (${at(2, 1)}, 5, '${KALSHI_YES}', 0.47, 0.51, 150, 80),
        (${at(7, 1)}, 7, '${KALSHI_YES}', 0.6, 0.61, 1, 1),
-       (${at(1, 1)}, 9, 'KXMADEUP-30JAN01-UNMATCHED', 0.1, 0.2, 1, 1);
-     CREATE TABLE \`match\` (condition_id String, asset_id String, kalshi_ticker String, kind String, differs String, why String,
-       checked_by String, from_ts Int64, to_ts Int64) ENGINE = Memory;
-     INSERT INTO \`match\` VALUES
-       ('${CONDITION}', '${YES}', '${KALSHI_YES}', 'same', '', 'made up', 'rule:made-up', ${T0 * 1000}, ${(T0 + 7) * 1000}),
-       ('${CONDITION}', '${NO}', '${KALSHI_OTHER}', 'near', 'Made up: another index.', 'made up', 'rule:made-up', ${T0 * 1000}, 0);`,
+       (${at(1, 1)}, 9, 'KXMADEUP-30JAN01-UNMATCHED', 0.1, 0.2, 1, 1),
+       (${at(0, 3)}, 11, '${KALSHI_OTHER}', 0.2, 0.3, 5, 6),
+       (${at(3, 1)}, 13, '${KALSHI_OTHER}', 0.21, 0.3, 5, 6);
+     ${MATCH_TABLE} ENGINE = Memory;
+     INSERT INTO \`match\` VALUES ${matchRows(at)};`,
     sql("poly_both.sql"),
-    // One second that the testdata does not have: a size is said at the best bid, then the best bid moves on.
-    `INSERT INTO poly_book_changes (recv_ns, src_line, asset_id, side, price, size, best_bid, best_ask) VALUES
-       (${at(4, 1)}, 901, '${YES}', 'BUY', 0.5, 7, 0.5, 0.53);
-     INSERT INTO poly_quotes (recv_ns, src_line, asset_id, best_bid, best_ask) VALUES (${at(4, 2)}, 903, '${YES}', 0.51, 0.53);`,
-    `SELECT * FROM both ORDER BY asset_id, second INTO OUTFILE '${work}/both.rows' FORMAT JSONEachRow;
-     DESCRIBE TABLE both INTO OUTFILE '${work}/both.types' FORMAT JSONEachRow;`,
+    // Seconds that the testdata does not have.
+    // 4: a size is said at the best bid, then the best bid moves on.
+    // 5: one frame holds two books of one outcome (part 1, part 2), then the best ask moves away from the size said.
+    // 6: one frame holds five changes: sizes at the best prices and at levels behind them, the last one behind.
+    //    Then a change that names no best price.
+    `INSERT INTO poly_book_changes (recv_ns, src_line, part, change, asset_id, side, price, size, best_bid, best_ask) VALUES
+       (${at(4, 1)}, 901, 0, 1, '${YES}', 'BUY', 0.5, 7, 0.5, 0.53),
+       (${at(6, 1)}, 907, 0, 1, '${YES}', 'SELL', 0.52, 8, 0.51, 0.52),
+       (${at(6, 1)}, 907, 0, 2, '${YES}', 'BUY', 0.51, 5, 0.51, 0.52),
+       (${at(6, 1)}, 907, 0, 3, '${YES}', 'BUY', 0.515, 3, 0.515, 0.52),
+       (${at(6, 1)}, 907, 0, 4, '${YES}', 'SELL', 0.55, 99, 0.515, 0.52),
+       (${at(6, 1)}, 907, 0, 5, '${YES}', 'BUY', 0.4, 77, 0.515, 0.52),
+       (${at(6, 2)}, 909, 0, 1, '${YES}', 'BUY', 0.3, 1, NULL, NULL);
+     INSERT INTO poly_quotes (recv_ns, src_line, asset_id, best_bid, best_ask) VALUES
+       (${at(4, 2)}, 903, '${YES}', 0.51, 0.53),
+       (${at(5, 2)}, 905, '${YES}', 0.51, 0.52);
+     INSERT INTO poly_book_full (recv_ns, src_line, part, asset_id, bids, asks) VALUES
+       (${at(5, 1)}, 904, 1, '${YES}', [(0.5, 1)], [(0.54, 2)]),
+       (${at(5, 1)}, 904, 2, '${YES}', [(0.51, 4)], [(0.53, 9)]),
+       (${at(3, 1)}, 911, 0, '${NO}', [], [(0.51, 12)]);`,
+    `SELECT * FROM both ORDER BY kalshi_ticker, asset_id, second INTO OUTFILE '${work}/both.rows' FORMAT JSONEachRow;
+     DESCRIBE TABLE both INTO OUTFILE '${work}/both.types' FORMAT JSONEachRow;
+     -- The way to carry a side's last word forward that the head of poly_both.sql gives.
+     SELECT second,
+         argMaxIf(tuple(poly_bid, poly_ask, poly_bid_size, poly_ask_size), second, poly_recv_ns IS NOT NULL)
+             OVER (PARTITION BY kalshi_ticker, asset_id ORDER BY second) AS carried
+     FROM both WHERE kalshi_ticker = '${KALSHI_YES}' AND asset_id = '${NO}' ORDER BY second
+     INTO OUTFILE '${work}/both_carried.rows' FORMAT JSONEachRow;`,
+    // The same view over tables that are sorted as the lake's are, to see what a question reads. 64 markets with 512
+    // rows each in every table, 8 rows to a mark: one market's minute is a few marks of 4,096.
+    `CREATE DATABASE keyed; USE keyed;
+     CREATE TABLE quotes (recv_ns UInt64, src_line UInt32, ticker String, bid Nullable(Decimal(18, 4)), ask Nullable(Decimal(18, 4)),
+       bid_size Nullable(Decimal(18, 2)), ask_size Nullable(Decimal(18, 2)))
+       ENGINE = MergeTree ORDER BY (ticker, recv_ns) SETTINGS index_granularity = 8;
+     CREATE TABLE poly_quotes (recv_ns UInt64, src_line UInt32, part UInt32, asset_id String, best_bid ${DECIMAL}, best_ask ${DECIMAL})
+       ENGINE = MergeTree ORDER BY (asset_id, recv_ns) SETTINGS index_granularity = 8;
+     CREATE TABLE poly_book_changes (recv_ns UInt64, src_line UInt32, part UInt32, change UInt32, asset_id String, side ${TEXT},
+       price ${DECIMAL}, size ${DECIMAL}, best_bid ${DECIMAL}, best_ask ${DECIMAL})
+       ENGINE = MergeTree ORDER BY (asset_id, recv_ns) SETTINGS index_granularity = 8;
+     CREATE TABLE poly_book_full (recv_ns UInt64, src_line UInt32, part UInt32, asset_id String, bids ${LEVELS}, asks ${LEVELS})
+       ENGINE = MergeTree ORDER BY (asset_id, recv_ns) SETTINGS index_granularity = 8;
+     ${MATCH_TABLE} ENGINE = MergeTree ORDER BY (kalshi_ticker, asset_id, recv_ns);
+     INSERT INTO quotes SELECT ${T0} * 1000000000 + intDiv(number, 64) * 1000000000 + number, 1, concat('KXMADEUP-', toString(number % 64)), 0.4, 0.5, 1, 1 FROM numbers(32768);
+     INSERT INTO poly_quotes SELECT ${T0} * 1000000000 + intDiv(number, 64) * 1000000000 + number, 1, 0, concat('made-up-', toString(number % 64)), 0.4, 0.5 FROM numbers(32768);
+     INSERT INTO poly_book_changes SELECT ${T0} * 1000000000 + intDiv(number, 64) * 1000000000 + number, 1, 0, 1, concat('made-up-', toString(number % 64)), 'BUY', 0.4, 5, 0.4, 0.5 FROM numbers(32768);
+     INSERT INTO poly_book_full SELECT ${T0} * 1000000000 + intDiv(number, 64) * 1000000000 + number, 1, 0, concat('made-up-', toString(number % 64)), [(0.4, 5)], [(0.5, 5)] FROM numbers(32768);
+     INSERT INTO \`match\` SELECT 1, 'made-up-node', 'made-up-key', number + 1, 0, 0, '{"kalshi_side":"yes"}', 'made-up', concat('made-up-', toString(number)),
+       concat('KXMADEUP-', toString(number)), 'same', '', '', 'rule:made-up', 0, 0 FROM numbers(64);`,
+    sql("poly_both.sql"),
+    `SELECT count() AS rows FROM both WHERE kalshi_ticker = 'KXMADEUP-7' AND asset_id = 'made-up-7'
+       AND second >= toDateTime(${T0}, 'UTC') AND second < toDateTime(${T0 + 60}, 'UTC')
+       INTO OUTFILE '${work}/both_asked.rows' FORMAT JSONEachRow;
+     EXPLAIN ESTIMATE SELECT * FROM both WHERE kalshi_ticker = 'KXMADEUP-7' AND asset_id = 'made-up-7'
+       AND second >= toDateTime(${T0}, 'UTC') AND second < toDateTime(${T0 + 60}, 'UTC')
+       INTO OUTFILE '${work}/both_read.rows' FORMAT JSONEachRow;`,
   ].join("\n")
   writeFileSync(join(work, "run.sql"), script)
   try {
@@ -269,6 +352,8 @@ function convert() {
         .map((text) => JSON.parse(text))
     const rows = {}
     const types = {}
+    for (const name of ["both_carried", "both_asked", "both_read"])
+      rows[name] = read(`${name}.rows`)
     for (const table of [...UNDER_TABLES, ...POLY_TABLES, "both"]) {
       rows[table] = read(`${table}.rows`)
       // ClickHouse describes a tuple on several lines.
@@ -1876,68 +1961,151 @@ test("Polymarket: every market of the list of events, one row a market, with the
   )
 })
 
-test("both: Kalshi's and Polymarket's best prices and the volume at them, side by side for each second", () => {
-  assert.deepEqual(
-    types.both.map(([name]) => name),
-    [
-      "second",
-      "kalshi_ticker",
-      "condition_id",
-      "asset_id",
-      "kind",
-      "differs",
-      "kalshi_bid",
-      "kalshi_ask",
-      "kalshi_bid_size",
-      "kalshi_ask_size",
-      "poly_bid",
-      "poly_ask",
-      "poly_bid_size",
-      "poly_ask_size",
-    ]
+const KALSHI_PRICE = "Nullable(Decimal(18, 4))"
+const KALSHI_SIZE = "Nullable(Decimal(18, 2))"
+const BOTH = [
+  ["second", "DateTime('UTC')"],
+  ["kalshi_ticker", "String"],
+  ["condition_id", "String"],
+  ["asset_id", "String"],
+  ["kind", "String"],
+  ["differs", "String"],
+  ["kalshi_side", "String"],
+  ["kalshi_recv_ns", "Nullable(UInt64)"],
+  ["kalshi_bid", KALSHI_PRICE],
+  ["kalshi_ask", KALSHI_PRICE],
+  ["kalshi_bid_size", KALSHI_SIZE],
+  ["kalshi_ask_size", KALSHI_SIZE],
+  ["kalshi_side_bid", KALSHI_PRICE],
+  ["kalshi_side_ask", KALSHI_PRICE],
+  ["kalshi_side_bid_size", KALSHI_SIZE],
+  ["kalshi_side_ask_size", KALSHI_SIZE],
+  ["poly_recv_ns", "Nullable(UInt64)"],
+  ["poly_bid", DECIMAL],
+  ["poly_ask", DECIMAL],
+  ["poly_bid_size", DECIMAL],
+  ["poly_ask_size", DECIMAL],
+]
+const PRICES = BOTH.map(([name]) => name).filter((name) =>
+  /_(bid|ask)(_size)?$/.test(name)
+)
+/** The rows of one pair: minute and second, then the twelve prices and sizes in the order of BOTH. */
+const pairRows = (ticker, asset) =>
+  rows.both
+    .filter((row) => row.kalshi_ticker === ticker && row.asset_id === asset)
+    .map((row) => [row.second.slice(-5), ...PRICES.map((name) => row[name])])
+const SILENT = [null, null, null, null]
+const KALSHI_SILENT = [...SILENT, ...SILENT]
+
+test("both: its columns and their types", () => {
+  assert.deepEqual(types.both, BOTH)
+})
+
+test("both: a pair and second is there once, however often R3 has written the pair", () => {
+  const seen = rows.both.map(
+    (row) => `${row.kalshi_ticker} ${row.asset_id} ${row.second}`
   )
-  const seen = (asset) =>
-    rows.both
-      .filter((row) => row.asset_id === asset)
-      .map((row) => [
-        row.second.slice(-2),
-        row.kalshi_bid,
-        row.kalshi_ask,
-        row.kalshi_bid_size,
-        row.kalshi_ask_size,
-        row.poly_bid,
-        row.poly_ask,
-        row.poly_bid_size,
-        row.poly_ask_size,
-      ])
-  assert.deepEqual(seen(YES), [
-    // Kalshi: the last message of the second. Polymarket: the whole book, best bid 0.48 and best ask 0.52.
-    ["00", "0.47", "0.5", "150", "200", "0.48", "0.52", "30", "25.25"],
-    // A change at the bid names its size. Nothing said the size at the ask in this second, and Kalshi said nothing.
-    ["01", null, null, null, null, "0.49", "0.52", "12", null],
-    // The trade took from the ask.
-    ["02", "0.47", "0.51", "150", "80", "0.49", "0.52", null, "20.032233"],
-    ["03", null, null, null, null, "0.49", "0.53", "12", "8"],
-    // The size that was said stood at 0.5. The best bid is 0.51 now, and nothing said what stands there.
-    ["04", null, null, null, null, "0.51", "0.53", null, null],
-    // Nothing after `to_ts` of the pair: not Kalshi's second 07, not Polymarket's frames of 00:05.
-  ])
-  assert.deepEqual(seen(NO), [
-    // The other outcome: an empty book, then a change at the ask. Its Kalshi market said nothing.
-    ["00", null, null, null, null, null, null, null, null],
-    ["01", null, null, null, null, "0.48", "0.51", null, "12"],
-  ])
-  assert.ok(rows.both.every((row) => row.condition_id === CONDITION))
+  assert.deepEqual(
+    seen.filter((at, i) => seen.indexOf(at) !== i),
+    [],
+    "poly_both.sql takes the newest row of a pair in `pairs`: `match` holds one for each run of R3"
+  )
+  // The newest word of a pair counts: the first run called this pair `near`, without an end.
   assert.deepEqual(
     [
       ...new Set(
         rows.both.map(
-          (row) => `${row.kalshi_ticker} ${row.kind} ${row.differs}`
+          (row) =>
+            `${row.kalshi_ticker} ${row.asset_id === YES ? "YES" : "NO"} ${row.kind} ${row.differs}|${row.kalshi_side}`
         )
       ),
     ].sort(),
-    [`${KALSHI_YES} same `, `${KALSHI_OTHER} near Made up: another index.`]
+    [
+      `${KALSHI_YES} NO same |no`,
+      `${KALSHI_YES} YES same |yes`,
+      `${KALSHI_OTHER} NO near Made up: another index.|`,
+    ]
   )
+  assert.ok(rows.both.every((row) => row.condition_id === CONDITION))
   // No pair, no row: the market that `match` does not name is not there.
   assert.ok(!rows.both.some((row) => row.kalshi_ticker.includes("UNMATCHED")))
+})
+
+test("both: the last word of each second on both sides, and a size only for the price that is the best at its end", () => {
+  assert.deepEqual(pairRows(KALSHI_YES, YES), [
+    // Kalshi: the last message of the second. Polymarket: the whole book, best bid 0.48 and best ask 0.52.
+    // Nothing before `from_ts` of the pair: not Kalshi's message of 23:59:59.
+    ["00:00", "0.47", "0.5", "150", "200", "0.47", "0.5", "150", "200", "0.48", "0.52", "30", "25.25"],
+    // A change at the bid names its size. Nothing said the size at the ask in this second, and Kalshi said nothing.
+    ["00:01", ...KALSHI_SILENT, "0.49", "0.52", "12", null],
+    // The trade took from the ask.
+    ["00:02", "0.47", "0.51", "150", "80", "0.47", "0.51", "150", "80", "0.49", "0.52", null, "20.032233"],
+    ["00:03", ...KALSHI_SILENT, "0.49", "0.53", "12", "8"],
+    // The size that was said stood at 0.5. The best bid is 0.51 now, and nothing said what stands there.
+    ["00:04", ...KALSHI_SILENT, "0.51", "0.53", null, null],
+    // Two books in one frame: the second one counts (`part`). Its size at the ask stood at 0.53, and the best ask
+    // is 0.52 at the end.
+    ["00:05", ...KALSHI_SILENT, "0.51", "0.52", "4", null],
+    // Five changes in one frame: the last one counts (`change`). The sizes are those said at the best prices, 3 and
+    // 8, not the later ones behind them, 77 and 99. The change that names no best price takes no price away.
+    ["00:06", ...KALSHI_SILENT, "0.515", "0.52", "3", "8"],
+    // Nothing after `to_ts` of the pair: not Kalshi's second 07, not Polymarket's frames of 00:05:00.
+  ])
+})
+
+test("both: the other outcome stands beside the NO side of the Kalshi market, and the row says so", () => {
+  // kalshi_side `no`: kalshi_side_bid is 1 - the YES ask with the size at the YES ask, kalshi_side_ask 1 - the YES bid.
+  assert.deepEqual(pairRows(KALSHI_YES, NO), [
+    // Polymarket said a book without a level.
+    ["00:00", "0.47", "0.5", "150", "200", "0.5", "0.53", "200", "150", ...SILENT],
+    ["00:01", ...KALSHI_SILENT, "0.48", "0.51", null, "12"],
+    ["00:02", "0.47", "0.51", "150", "80", "0.49", "0.53", "80", "150", ...SILENT],
+    // A book without a bid.
+    ["00:03", ...KALSHI_SILENT, null, "0.51", null, "12"],
+  ])
+  // `match` names no side for this pair: there is nothing to compare, and nothing before the pair's `from_ts`,
+  // one second later than the other pair's, on either side.
+  assert.deepEqual(pairRows(KALSHI_OTHER, NO), [
+    ["00:01", ...KALSHI_SILENT, "0.48", "0.51", null, "12"],
+    ["00:03", "0.21", "0.3", "5", "6", ...SILENT, null, "0.51", null, "12"],
+  ])
+})
+
+test("both: recv_ns says whether a side spoke, and the head's way to carry its last word forward holds", () => {
+  const said = rows.both
+    .filter((row) => row.kalshi_ticker === KALSHI_YES && row.asset_id === NO)
+    .map((row) => [row.second.slice(-5), row.kalshi_recv_ns, row.poly_recv_ns])
+  const ns = (second, n) => `${BigInt(T0 + second) * 1_000_000_000n + BigInt(n)}`
+  assert.deepEqual(said, [
+    // Both rows have no Polymarket price. In 00:00 it said so (an empty book), in 00:02 it said nothing.
+    ["00:00", ns(0, 9), ns(0, 2)],
+    ["00:01", null, ns(1, 1)],
+    ["00:02", ns(2, 1), null],
+    ["00:03", null, ns(3, 1)],
+  ])
+  assert.deepEqual(
+    rows.both_carried.map((row) => [row.second.slice(-5), ...row.carried]),
+    [
+      ["00:00", ...SILENT],
+      ["00:01", "0.48", "0.51", null, "12"],
+      // Said nothing: the word of 00:01 stands.
+      ["00:02", "0.48", "0.51", null, "12"],
+      // Said a book without a bid: the bid of 00:01 is gone and does not come back.
+      ["00:03", null, "0.51", null, "12"],
+    ]
+  )
+})
+
+test("both: a question for one pair and a minute reads that pair's minute and not the tables", () => {
+  const TABLE_ROWS = 32768
+  assert.deepEqual(rows.both_asked, [{ rows: "60" }])
+  const read = Object.fromEntries(
+    rows.both_read.map((row) => [row.table, Number(row.rows)])
+  )
+  for (const table of ["quotes", "poly_quotes", "poly_book_changes", "poly_book_full"])
+    assert.ok(
+      read[table] > 0 && read[table] <= TABLE_ROWS / 64,
+      `a question for one of 64 pairs and one of 512 seconds reads ${read[table]} of ${TABLE_ROWS} rows of ${table}: ` +
+        `the filter on kalshi_ticker, asset_id and second no longer reaches the table's sort key in poly_both.sql`
+    )
 })
