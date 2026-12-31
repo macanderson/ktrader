@@ -14,6 +14,9 @@ import {
   type BotTrading,
   type ContractTrade,
   type ContractTrading,
+  strategiesOn,
+  type StrategyHere,
+  testedOn,
   type Trading,
   tradesOn,
   tradingOf,
@@ -42,8 +45,13 @@ export const readTrading = async (
   bots: Record<BotSide, BotTools>
 ): Promise<Trading> => tradingFrom(await readEverything(bots))
 
-export interface OneContract extends Omit<Trading, "contracts" | "scores"> {
+export interface OneContract extends Omit<
+  Trading,
+  "contracts" | "scores" | "gone"
+> {
   contract: ContractTrading
+  /** The strategies there, `strategiesOn`. */
+  strategies: StrategyHere[]
   /** The newest trades there, of both bots. */
   trades: ContractTrade[]
 }
@@ -60,6 +68,7 @@ export async function readContract(
     ? {
         ...{ now, bots: both, classes, problems },
         contract,
+        strategies: strategiesOn(contract.lines, testedOn(all, series)),
         trades: tradesOn(all.fills, series, TRADES_SHOWN),
       }
     : null

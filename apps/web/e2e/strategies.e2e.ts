@@ -1,5 +1,6 @@
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 
 import type { BotScene } from "./bot-samples"
 import {
@@ -101,44 +102,34 @@ const order = (main: Locator, name = "Crypto"): Promise<string[]> =>
     .getByRole("listitem")
     .evaluateAll((lines) =>
       lines.map(
-        (line) => line.querySelector("button span span")?.textContent ?? ""
+        (line) => line.querySelector("button span span span")?.textContent ?? ""
       )
     )
 
 test.describe("Strategies", () => {
-  test("lists what is on offer by asset class, best first, and which bot has it", async ({
+  test("lists every strategy by asset class, best first, and which bot has it", async ({
     page,
     context,
   }) => {
     const main = await open(page, context)
     const crypto = panel(main, "Crypto")
-    await expect(crypto).toContainText("7 strategies, tested Dec 28")
+    await expect(crypto).toContainText(
+      `${STRATEGY_VERSIONS.length} strategies, tested Dec 28`
+    )
     // The one that a night has scored stands first, with its scores.
-    const [first, ...rest] = await order(main)
-    expect(first).toBe(LEARNED_12)
+    const titles = await order(main)
+    expect(titles[0]).toBe(LEARNED_12)
+    expect(titles).toHaveLength(STRATEGY_VERSIONS.length)
     await expect(row(main, LEARNED_12)).toContainText(
       "K Profit Score: 31 out of 100"
     )
-    expect(rest.toSorted()).toEqual(
-      [
-        LEARNED_5,
-        LEARNED_10,
-        LEARNED_13,
-        "Favorites above 98¢ 1: once a window",
-        NEW_ONE,
-        HOURLY,
-      ].toSorted()
-    )
+    for (const title of [LEARNED_2, LEARNED_5, LEARNED_13, NEW_ONE, HOURLY])
+      expect(titles).toContain(title)
     // Every line names its contract, and a bot stands with what it has.
     await expect(row(main, HOURLY)).toContainText("Bitcoin Hourly levels")
     const held = row(main, LEARNED_5)
     await expect(held).toContainText("Real money has it, not running")
     await expect(held).toContainText("Paper has it, not running")
-    // It is here for the bots alone. Nobody can pick it any more.
-    await expect(held).toContainText("No longer offered to a bot")
-    // One that did not pass, and that no bot has, is not on the page.
-    await expect(row(main, LEARNED_2)).toHaveCount(0)
-    await expect(row(main, "Learned odds 4")).toHaveCount(0)
     // What a night could not test says why.
     await expect(row(main, NEW_ONE)).toContainText(
       "This data does not say how large orders were."
@@ -148,6 +139,83 @@ test.describe("Strategies", () => {
     )
     await looksRight(page, "strategies")
     await expectNoSidewaysScroll(page)
+  })
+
+  test("shows in a chart whether a strategy improves, week by week", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context)
+    const line = row(main, LEARNED_5)
+    // In the list a word stands beside the bars, not only a colour.
+    await expect(line).toContainText(
+      /Improving|Getting worse|No clear change|Too early/
+    )
+    await openRow(main, LEARNED_5)
+    const chart = line.getByRole("region", { name: /^Is it improving/ })
+    await expect(chart).toContainText("in the last 4 weeks")
+    // The arrow keys read out one week after the other.
+    const weeks = chart.getByRole("slider")
+    const newest = await weeks.getAttribute("aria-valuetext")
+    expect(newest).toMatch(/^Week to /)
+    await weeks.focus()
+    await page.keyboard.press("Home")
+    await expect(weeks).not.toHaveAttribute("aria-valuetext", newest ?? "")
+    // One coin at a time.
+    await chart.getByRole("button", { name: "Ethereum" }).click()
+    await expect(
+      chart.getByRole("slider", { name: /on Ethereum/ })
+    ).toHaveCount(1)
+    await looksRight(page, "strategies-trend")
+    await expectNoSidewaysScroll(page)
+    // Closed again, so that only the strategies are items of the list.
+    await pressOf(line, LEARNED_5).click()
+    const sort = main.getByRole("group", { name: "Sort by" })
+    for (const name of await sort.getByRole("button").allTextContents()) {
+      await sort.getByRole("button", { name }).click()
+      expect(await order(main)).toHaveLength(STRATEGY_VERSIONS.length)
+    }
+  })
+
+  test("deletes strategies at once, and puts them back", async ({
+    page,
+    context,
+  }) => {
+    const main = await open(page, context)
+    const undo = page.getByRole("button", { name: "Undo" })
+    // One from its details. The bots that have it keep it.
+    const held = await openRow(main, LEARNED_5)
+    await held.getByRole("button", { name: `Delete ${LEARNED_5}` }).click()
+    await expect(row(main, LEARNED_5)).toHaveCount(0)
+    await expect(
+      page.getByText(/^Deleted Learned odds 5.* keep it\.$/)
+    ).toBeVisible()
+    await undo.click()
+    await expect(row(main, LEARNED_5)).toHaveCount(1)
+    // Several from the list.
+    await main.getByRole("button", { name: "Select" }).click()
+    for (const title of [LEARNED_2, LEARNED_13])
+      await panel(main, "Crypto")
+        .getByRole("listitem")
+        .filter({ hasText: title })
+        .getByRole("checkbox")
+        .click()
+    await looksRight(page, "strategies-select")
+    await expectNoSidewaysScroll(page)
+    await page.getByRole("button", { name: "Delete 2" }).click()
+    await expect(page.getByText(/^Deleted 2 strategies\./)).toBeVisible()
+    await page.reload()
+    const again = await settled(page)
+    expect(await order(again)).toHaveLength(STRATEGY_VERSIONS.length - 2)
+    await again.getByRole("button", { name: "Deleted (2)" }).click()
+    await again.getByRole("button", { name: `Put back ${LEARNED_2}` }).click()
+    await expect(row(again, LEARNED_2)).toHaveCount(1)
+    await expect(
+      again.getByRole("button", { name: "Deleted (1)" })
+    ).toBeVisible()
+    // A deleted one is no choice for a bot either.
+    const settings = await openBot(page, "/bot?tab=setup")
+    await expect(panel(settings, "Strategy")).toContainText("Learned odds 5")
   })
 
   test("shows the contracts that were chosen, which the address keeps", async ({
@@ -195,6 +263,9 @@ test.describe("Strategies", () => {
     )
     // Money is in dollars, and a range is said in words.
     await expect(main).not.toContainText("±")
+    await held
+      .getByRole("button", { name: "The last 7, 28, and 90 days" })
+      .click()
     const recent = held.getByRole("group", {
       name: "The last 7, 28, and 90 days",
     })
@@ -244,7 +315,8 @@ test.describe("Strategies", () => {
     context,
   }) => {
     const main = await open(page, context)
-    const proposal = panel(main, "What the last days propose")
+    await main.getByRole("button", { name: /^Suggestions/ }).click()
+    const proposal = main
       .getByRole("listitem")
       .filter({ hasText: "For the paper bot" })
     await expect(proposal).toContainText("in place of Learned odds 5")
@@ -347,10 +419,8 @@ test.describe("Strategies", () => {
       [LEARNED_2, "Ethereum", "Bitcoin"],
     ] as const) {
       const held = await openRow(main, title)
-      // The bot has it on this coin alone, and the line says so.
-      await expect(pressOf(held, title)).toContainText(
-        `${coin} 15-minute up or down`
-      )
+      // The line names every coin of its tests, and its details the one that the bot trades.
+      await expect(pressOf(held, title)).toContainText(coin)
       await expect(held).toContainText("Assigned to the paper bot")
       await expect(paperOn(held, coin)).toHaveCount(1)
       await expect(paperOn(held, other)).toHaveCount(0)
@@ -422,6 +492,7 @@ test.describe("Strategies", () => {
     context,
   }) => {
     const main = await open(page, context, "proof")
+    await main.getByRole("button", { name: /^Suggestions/ }).click()
     const proposal = main
       .getByRole("listitem")
       .filter({ hasText: "For the paper bot" })

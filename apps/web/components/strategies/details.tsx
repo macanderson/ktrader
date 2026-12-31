@@ -1,12 +1,8 @@
 "use client"
 
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@ktrader/ui/components/collapsible"
+import { Button } from "@ktrader/ui/components/button"
 import { Explain } from "@ktrader/ui/kit/explain"
-import { ChevronDownIcon } from "lucide-react"
+import { Folded } from "@ktrader/ui/kit/folded"
 
 import { AssignButtons, DeleteSaved } from "@/app/strategies/actions"
 import type { StrategiesRead, StrategyRow } from "@/app/strategies/load"
@@ -17,19 +13,27 @@ import {
 } from "@/components/strategy-results/results"
 import { RuleSummary } from "@/components/views/backtest"
 
+import type { Deleting } from "./deleting"
+import { StrategyTrend } from "./trend"
+
 /** What an assignment has to know about the two bots. */
 export type Assigning = Pick<
   StrategiesRead,
   "paperRunEnds" | "strategiesOn" | "canAdd"
 >
 
-/** Everything about one strategy: its tests, what the bots made with it, its rule, and who trades it. */
+/** Everything about one strategy: whether it improves, its tests, what the bots made with it, its rule, and who trades it. */
 export function StrategyDetails({
   row,
+  first,
   assigning,
+  deleting,
 }: {
   row: StrategyRow
+  /** The series that its chart opens with. */
+  first?: string
   assigning: Assigning
+  deleting: Deleting
 }) {
   const { note, ref, rule, title } = row
   const savedId = ref.startsWith("saved:") ? ref.slice("saved:".length) : null
@@ -49,25 +53,29 @@ export function StrategyDetails({
           </div>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {savedId !== null && <DeleteSaved id={savedId} name={title} />}
+          {savedId === null ? (
+            <Button
+              variant="ghost"
+              disabled={deleting.isBusy}
+              aria-label={`Delete ${title}`}
+              onClick={() => void deleting.remove([row])}
+              className="touch-target"
+            >
+              Delete
+            </Button>
+          ) : (
+            <DeleteSaved id={savedId} name={title} />
+          )}
           <TestLink strategy={ref} />
         </div>
       </div>
       <AssignButtons row={row} {...assigning} />
+      <StrategyTrend row={row} first={first} />
       <StrategyResults row={row} title={title} />
       <RecentEdges row={row} />
-      <Collapsible>
-        <CollapsibleTrigger className="group inline-flex min-h-6 items-center gap-1 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground">
-          The rule
-          <ChevronDownIcon
-            aria-hidden="true"
-            className="size-4 transition-transform group-data-panel-open:rotate-180"
-          />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="mt-3">
-          <RuleSummary rule={rule} />
-        </CollapsibleContent>
-      </Collapsible>
+      <Folded title="The rule">
+        <RuleSummary rule={rule} />
+      </Folded>
     </div>
   )
 }

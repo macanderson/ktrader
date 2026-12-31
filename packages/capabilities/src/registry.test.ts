@@ -26,6 +26,8 @@ const CHANGES = [
   "job_run",
   "rule_commit",
   "rule_delete",
+  "strategy_delete",
+  "strategy_restore",
   "backtest_look",
   "candidate_write",
   "coding_start",

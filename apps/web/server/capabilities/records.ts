@@ -16,6 +16,7 @@ import { readSetupTests } from "../../app/bot/setup-tests"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
+import { readDeletedStrategies } from "../../app/strategies/deleted"
 import { missingSettings } from "../../lib/setup"
 
 import { readAgent, showAgent } from "../agent/provider"
@@ -163,16 +164,24 @@ export const recordReaders: Pick<
     const listed = await tools.listedBot(id)
     if (!listed.ok) return listed
     const bot = listed.value
-    const [answer, setupTests, record, commands] = await Promise.all([
+    const [answer, setupTests, deleted, record, commands] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
+      // The setups are the least of this answer: it does not fail for them.
+      readDeletedStrategies(bot.store, bot.viewer).catch(() => []),
       readRecord(bot, choice.value),
       listCommands(bot),
     ])
     if (!answer.ok) return answer
     const { status } = answer.value
     return yes({
-      ...plainReading(answer.value, setupTests, record, choice.value),
+      ...plainReading(
+        answer.value,
+        setupTests,
+        deleted.map(({ hash }) => hash),
+        record,
+        choice.value
+      ),
       newestCommands: plainCommands(commands, NEWEST_COMMANDS),
       ...(timings && {
         timings: {

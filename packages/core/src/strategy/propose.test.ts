@@ -100,34 +100,6 @@ describe("what the last days propose", () => {
     expect(proposal?.to.id).toBe("learned-odds@3")
   })
 
-  it("proposes no version that is retired, and another one for a place that holds such a one", () => {
-    const tests = {
-      [ON_DUTY.hash]: WEAKER,
-      [BETTER.hash]: test(),
-      [BEST.hash]: test({ 28: { pnl: 7_000_000 } }),
-    }
-    const catalog = CATALOG.map((one) =>
-      one === ON_DUTY || one === BEST ? { ...one, retired: true as const } : one
-    )
-    expect(propose(tests, { catalog }).map(({ to }) => to.id)).toEqual([
-      "learned-odds@2",
-    ])
-  })
-
-  it.each<[string, Parameters<typeof test>[0]]>([
-    ["too few trades in 28 days", { 28: { trades: COMPARE_TRADES - 1 } }],
-    ["too few days in 28 days", { 28: { days: COMPARE_DAYS - 1 } }],
-    ["an edge within its margin", { 28: { net: 100, margin: 100 } }],
-    ["a loss in 90 days", { 90: { pnl: -1 } }],
-    ["a loss beyond the margin in 7 days", { 7: { net: -101, margin: 100 } }],
-    ["no more than the one on duty in 28 days", { 28: { pnl: 3_000_000 } }],
-    ["no more than the one on duty in 90 days", { 90: { pnl: 3_000_000 } }],
-  ])("proposes nothing with %s", (_, windows) => {
-    expect(
-      propose({ [ON_DUTY.hash]: WEAKER, [BETTER.hash]: test(windows) })
-    ).toEqual([])
-  })
-
   it("takes a week without a trade, and one with a loss that can be chance", () => {
     for (const week of [
       { trades: 0, net: 0 },

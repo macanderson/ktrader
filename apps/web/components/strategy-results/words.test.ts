@@ -1,5 +1,6 @@
 import type { BacktestStats } from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
+import { trendOf } from "@ktrader/core/strategy/trend"
 import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
 
@@ -47,6 +48,7 @@ const traded = (each: BacktestStats): Traded => ({
   each,
   tradesADay: null,
   recent: [],
+  weeks: [],
 })
 
 const followed = (more?: Partial<BacktestStats>): OnCoin["followed"] => ({
@@ -55,6 +57,8 @@ const followed = (more?: Partial<BacktestStats>): OnCoin["followed"] => ({
   through: DEC_5,
   tradesADay: 9.8,
   recent: [],
+  weeks: [],
+  trend: trendOf([], DEC_5),
 })
 
 /** What a strategy did on Bitcoin's contracts. */
@@ -77,7 +81,7 @@ const hourly = (more: Partial<OnCoin> = {}): OnCoin =>
 const row = (more: Partial<StrategyRow> = {}): StrategyRow => ({
   ref: "version:learned-odds@2",
   title: "Learned odds 2: every minute",
-  isOffered: true,
+  isDeleted: false,
   name: "Every minute",
   note: null,
   rule: EVERY_MINUTE,
@@ -490,8 +494,6 @@ it("links to the Backtest page only with a rule that the page can find", () => {
   expect(testAddress("version:learned-odds@12")).toBe(
     "/backtest?rule=version%3Alearned-odds%4012"
   )
-  // The form does not offer it any more.
-  expect(testAddress("version:learned-odds@2")).toBeNull()
   expect(testAddress("saved:one")).toBe("/backtest?rule=saved%3Aone")
   expect(testAddress("run:one")).toBeNull()
   expect(testAddress("trial:one")).toBeNull()
@@ -563,19 +565,16 @@ describe("the nightly tests", () => {
     series,
     market,
     line: { ts, stats: stats(), tradesADay: 4, account: account(middle) },
-    standing: { kind: "alone", setups: [] },
   })
   const problem: StrategyRow["nightly"][number] = {
     series: "KXSOL15M",
     market: "Solana",
     line: { ts: DEC_5, problem: "No day of this data has the odds." },
-    standing: { kind: "no_score" },
   }
   const untested: StrategyRow["nightly"][number] = {
     series: "KXXRP15M",
     market: "XRP",
     line: null,
-    standing: { kind: "no_score" },
   }
   const BTC = night("KXBTC15M", "Bitcoin")
   const ETH = night("KXETH15M", "Ethereum", DEC_5, 300)

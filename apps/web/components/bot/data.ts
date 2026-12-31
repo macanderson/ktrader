@@ -11,6 +11,7 @@ import type { SaveOwnPrice } from "./decisions"
 export interface Traded {
   contracts: readonly { lines: readonly TradedLine[] }[]
   classes: readonly ClassEdge[]
+  gone: readonly string[]
   scores: ScoreBook
 }
 
