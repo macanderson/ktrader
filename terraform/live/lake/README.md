@@ -27,8 +27,8 @@ writes the lake, sends numbers to CloudWatch, and is refused every parameter, th
 
 1. `../platform` is applied: the network is read from it. `../market` too, when its bucket is to be read.
 2. `commit.auto.tfvars` beside `main.tf` names a commit of main that holds `apps/lake` and `server/` here:
-   `commit = "<40 letters>"`. Without the file a plan stops and says so. A commit without `apps/lake` fails at
-   the first boot with a message, and leaves a machine with nothing on it.
+   `commit = "<40 letters>"`. Without the file a plan stops and says so. A commit without the program in
+   `apps/lake` fails at the first boot with a message, and leaves a machine with nothing on it.
 3. `bash terraform/live/lake/tests/boot.sh` passes on that commit: it then runs the real program.
 
 ```bash

@@ -19,6 +19,9 @@ export const HEALTH_PATHS: ReadonlySet<string> = new Set([
   "/api/jobs/health",
 ])
 
+/** All bots in a few numbers, which the widgets of `apps/widget` ask for with a token of their own. */
+export const WIDGET_PATH = "/api/bots/summary"
+
 /** Where somebody lands who came with nowhere to go. */
 const HOME = "/"
 
@@ -35,6 +38,8 @@ export type RouteClass =
   | "health"
   /** What the owner's own programs may ask, the CLI and other agents: a session or their token. */
   | "program"
+  /** What the widgets show: a session or their token, and only to read. */
+  | "widget"
   /** Any other address under /api. */
   | "api"
   /** Everything else: the pages, the sample gallery, and what does not exist. */
@@ -55,6 +60,7 @@ export function routeClassOf(pathname: string): RouteClass {
   if (CRON.test(pathname)) return "cron"
   if (HEALTH_PATHS.has(pathname)) return "health"
   if (PROGRAM.test(pathname)) return "program"
+  if (pathname === WIDGET_PATH) return "widget"
   if (pathname === "/api" || pathname.startsWith("/api/")) return "api"
   return "page"
 }
@@ -114,6 +120,8 @@ export interface Asked {
   hasJobSecret: boolean
   /** Whether it carries the token of the owner's own programs. */
   hasAgentToken: boolean
+  /** Whether it carries the token of the widgets. */
+  hasWidgetToken: boolean
 }
 
 export type Decision =
@@ -132,6 +140,7 @@ export function decide({
   hasSession,
   hasJobSecret,
   hasAgentToken,
+  hasWidgetToken,
 }: Asked): Decision {
   const kind = routeClassOf(pathname)
   if (kind === "static" || kind === "session" || kind === "cron") return PASS
@@ -147,6 +156,7 @@ export function decide({
   if (refusal === null) return PASS
   if (kind === "health" && hasJobSecret) return PASS
   if (kind === "program" && hasAgentToken) return PASS
+  if (kind === "widget" && hasWidgetToken && isReading) return PASS
   if (kind === "page" && isReading)
     return { do: "go", to: signInPath(`${pathname}${search}`) }
   return { do: "refuse", status: 401, refusal }

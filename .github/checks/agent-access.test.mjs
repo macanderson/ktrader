@@ -33,7 +33,8 @@ const body = () => JSON.parse(readFileSync(0, "utf8"))
 const [what, path] = args
 let answer = {}
 if (what === "api") {
-  if (path.startsWith("/v9/projects/")) answer = { id: "prj_1", protectionBypass: state.bypasses }
+  if (path.startsWith("/v9/projects/")) answer = { id: "prj_1", protectionBypass: Object.fromEntries(Object.entries(state.bypasses).map(
+    ([secret, one], at) => [secret, { ...one, isEnvVar: state.main ? secret === state.main : at === 0 }])) }
   else if (path.includes("/protection-bypass")) {
     const { generate, revoke, update } = body()
     if (update) state.main = update.secret
@@ -61,6 +62,12 @@ writeFileSync(at, JSON.stringify(state))
 console.log(JSON.stringify(answer))
 `
 
+/** The clipboard of a Mac. */
+const PBCOPY = `#!/usr/bin/env node
+const { readFileSync, writeFileSync } = require("node:fs")
+writeFileSync(process.env.STAND_IN + ".clipboard", readFileSync(0))
+`
+
 /** The site, inside the process of the script. */
 const SITE = `
 import { readFileSync } from "node:fs"
@@ -84,6 +91,8 @@ function bench({ env, ignores = true, refuses = false } = {}) {
   if (env !== undefined) writeFileSync(join(root, ".env.local"), env)
   writeFileSync(join(bin, "vercel"), VERCEL)
   chmodSync(join(bin, "vercel"), 0o755)
+  writeFileSync(join(bin, "pbcopy"), PBCOPY)
+  chmodSync(join(bin, "pbcopy"), 0o755)
   writeFileSync(join(bin, "site.mjs"), SITE)
   const state = join(root, "state.json")
   writeFileSync(state, JSON.stringify({ bypasses: {}, refuses }))
@@ -123,6 +132,7 @@ function bench({ env, ignores = true, refuses = false } = {}) {
       writeFileSync(state, JSON.stringify({ ...now, breaks: isBroken }))
     },
     calls: () => readFileSync(`${state}.calls`, "utf8"),
+    clipboard: () => readFileSync(`${state}.clipboard`, "utf8"),
   }
 }
 
@@ -228,6 +238,63 @@ describe("agent-access", () => {
       ...[saved().VERCEL_AUTOMATION_BYPASS_SECRET, "of somebody else"].sort(),
     ])
     assert.match(run().said, /Nothing to change in Vercel/)
+  })
+
+  it("makes the widgets two passwords of their own, and copies their setup code", () => {
+    const { run, saved, vercel, calls, clipboard } = bench()
+    run()
+    const agents = saved()
+    const { status, said } = run("--widget")
+    assert.equal(status, 0, said)
+    const { KTRADER_WIDGET_TOKEN: token, KTRADER_WIDGET_BYPASS: bypass } =
+      saved()
+    assert.match(token, /^[A-Za-z0-9]{48}$/)
+    assert.equal(vercel().env.key, "KTRADER_WIDGET_TOKEN")
+    assert.equal(vercel().env.value, token)
+    const code = clipboard()
+    assert.deepEqual(JSON.parse(Buffer.from(code, "base64url").toString()), {
+      ...{ address: "https://ktrader-alpha.vercel.app", token, bypass },
+    })
+    for (const secret of [token, bypass, code]) {
+      assert.ok(!said.includes(secret), "A password was printed.")
+      assert.ok(!calls().includes(secret), "A password was an argument.")
+    }
+
+    // New ones for the widgets leave the agents theirs, and Vercel's default with them.
+    assert.equal(run("--widget", "--new").status, 0)
+    const { KTRADER_TOKEN, VERCEL_AUTOMATION_BYPASS_SECRET } = saved()
+    assert.deepEqual(
+      { KTRADER_TOKEN, VERCEL_AUTOMATION_BYPASS_SECRET },
+      { ...agents }
+    )
+    assert.deepEqual(Object.keys(vercel().bypasses), [
+      VERCEL_AUTOMATION_BYPASS_SECRET,
+      saved().KTRADER_WIDGET_BYPASS,
+    ])
+    assert.equal(vercel().main, undefined)
+  })
+
+  it("makes new ones for widgets that were set up before the agents", () => {
+    const { run, saved, vercel, clipboard } = bench()
+    run("--widget")
+    const { status, said } = run("--widget", "--new")
+    assert.equal(status, 0, said)
+    const { KTRADER_WIDGET_BYPASS: bypass } = saved()
+    assert.deepEqual(Object.keys(vercel().bypasses), [bypass])
+    const { bypass: copied } = JSON.parse(
+      Buffer.from(clipboard(), "base64url").toString()
+    )
+    assert.equal(copied, bypass)
+  })
+
+  it("prints no password of the agents when a run for the widgets fails", () => {
+    const { run, saved, breaks } = bench()
+    run()
+    breaks(true)
+    const { status, said } = run("--widget")
+    assert.equal(status, 1)
+    assert.match(said, /The build of \[password\] \[password\] failed/)
+    assert.ok(!said.includes(saved().VERCEL_AUTOMATION_BYPASS_SECRET))
   })
 
   it("does nothing where Git would take the file", () => {

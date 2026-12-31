@@ -277,7 +277,8 @@ that a look is about, and `stepRule` goes on with it (`docs/strategies.md`, "Hou
 above 98¢").
 
 **Backtests** run in a browser worker on datasets the deployment builds itself
-from Kalshi's public API and keeps in private storage. Two protections against
+from Kalshi's public API and keeps in private storage. They go back as far as each series
+does, one more day at a time ("The days from before a dataset began" in `docs/jobs.md`). Two protections against
 fooling ourselves:
 
 - The newest weeks are locked. A rule can be run on them once, after its owner commits to it.
@@ -713,7 +714,8 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` and
 `/api/jobs/health` need a session or `CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
-`AGENT_ACCESS_TOKEN` (`docs/agent.md`). The sample gallery under `/kit` does
+`AGENT_ACCESS_TOKEN` (`docs/agent.md`). `/api/bots/summary` takes a session or
+`KTRADER_WIDGET_TOKEN`, which opens nothing else (`apps/widget/README.md`). The sample gallery under `/kit` does
 not exist on the production site: it answers `404` there, with a session too.
 Everywhere else it needs a session like any page. It shows made-up data, but it
 sits in the app's frame, which opens the live stream.
@@ -949,6 +951,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                                  |
 | `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings                     |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                                            |
+| `KTRADER_WIDGET_TOKEN`                                | web      | The widgets on the owner's iPhone and Mac. At least 32 characters   |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent                          |
 | `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                            |
 | `SOURCE_CONTACT`                                      | web      | News and release dates from BLS (`docs/jobs.md`)                    |

@@ -11,8 +11,8 @@ checkout=$(cd "$here/../../../.." && pwd)
 # machine, and restart ClickHouse when no question runs.
 clickhouse=26.12.13.5
 
-[[ -d $checkout/apps/lake ]] || {
-  echo "This commit has no apps/lake, so there is no program to load anything. Put a commit of main that has it into terraform/live/lake/commit.auto.tfvars." >&2
+compgen -G "$checkout/apps/lake/*.go" >/dev/null || {
+  echo "This commit has no program in apps/lake, so nothing can load anything. Put a commit of main that has it into terraform/live/lake/commit.auto.tfvars." >&2
   exit 1
 }
 
