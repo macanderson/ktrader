@@ -57,6 +57,19 @@ type DayCheck struct {
 	// The differences of all markets added up, whichever way they point.
 	Difference Count
 	Apart      []Apart
+	// NoList: the candles were asked without a list of the day's markets, so a market whose
+	// trades are all missing was not asked for. Listed counts the markets on the list.
+	NoList bool
+	Listed int
+	// Markets with a stored trade that the list lacks: the list is not whole.
+	NotListed []string
+	// Trades whose count and candles whose volume are not text with two decimals, as the
+	// columns of `trades` and `candles_1m` hold them. The sums lack them.
+	Uncounted, Unmeasured int
+	// Lines that are no trade, no candle and no note of the walk.
+	Odd int
+	// Trades that Kalshi gave for another hour than the one of their `created_time`.
+	Outside int64
 }
 
 // OK is true when every hour is there and the day is within one part in a thousand.
