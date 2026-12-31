@@ -773,6 +773,7 @@ Notes for whoever wires a page:
 | ----------------------------------------- | ------------------------------------------------------ |
 | `CRON_SECRET`                             | Every job. Vercel sends it by itself once it is set    |
 | `BLOB_STORE_ID`                           | Everything the jobs keep                               |
+| `DOCUMENTS_BUCKET`, `AWS_REGION`          | The same in an S3 bucket, in place of the Blob store   |
 | `DATABASE_URL`                            | The permanent journal                                  |
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set        |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled |

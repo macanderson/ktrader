@@ -143,7 +143,13 @@ export function folderFiles(root: string): FileStore {
   }
 }
 
-/** The project's document store, private Blob or memory, seen as a place for files. */
+const LABELS = {
+  s3: "private S3 bucket",
+  blob: "private Blob store",
+  memory: "memory",
+}
+
+/** The project's document store, private Blob, S3 or memory, seen as a place for files. */
 export function documentFiles(store: DocumentStore): FileStore {
   if (store.kind === "folder")
     throw new Error(
@@ -153,7 +159,7 @@ export function documentFiles(store: DocumentStore): FileStore {
     (await store.read(checked(name)))?.body ?? null
   return {
     kind: store.kind,
-    label: store.kind === "blob" ? "private Blob store" : "memory",
+    label: LABELS[store.kind],
     async putFile(name, path) {
       await store.write(checked(name), await readFile(path))
     },

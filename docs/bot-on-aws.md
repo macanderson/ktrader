@@ -86,6 +86,19 @@ For real orders in a Kalshi subaccount, make one more: `/ktrader/bot/KALSHI_TRAD
 with the number. Without it the bot trades in the main account. `docs/bot.md`, "A subaccount of
 its own", has the steps at Kalshi and the key that such a subaccount needs.
 
+When the web app keeps its documents in an S3 bucket (`DOCUMENTS_BUCKET` in
+`docs/architecture.md`), make `/ktrader/bot/DOCUMENTS_BUCKET` with the bucket's name. The
+bot then reads and writes there from its next start on, and
+`/ktrader/bot/BLOB_READ_WRITE_TOKEN` is not needed. Before you make it:
+
+- The bucket is in the server's region, and every document has been copied into it while
+  neither the bot nor the web app wrote. Both change over together.
+- The bot's version knows the bucket. An older one refuses to start with this parameter,
+  so that it never trades by the old books.
+- The role of the server may use the bucket, and the container reaches that role.
+  `stack.yaml` keeps the container away from it with `HttpPutResponseHopLimit: 1`, and
+  gives the role no bucket.
+
 ### 2. The server
 
 From the root of the repository, with `main` pushed:

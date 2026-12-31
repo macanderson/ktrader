@@ -54,5 +54,5 @@ yarn-error.log*
 *.tfplan
 *.tfstate*
 
-# The bot as one file. Only its image builds it: apps/bot/deploy/bundle.mjs.
-apps/bot/bundle/process.mjs
+# The bot as one file and its parts. Only its image builds them: apps/bot/deploy/bundle.mjs.
+apps/bot/bundle/*.mjs
