@@ -108,7 +108,7 @@ describe("the months of a run against what its tests had projected", () => {
       ["2026-11", 10, 1, 4 * DOLLARS],
       ["2026-12", 20, 1, -6 * DOLLARS],
     ])
-    expect(read?.basis).toEqual({
+    expect(read.basis).toEqual({
       ...{ from: "2026-10-12", through: "2026-11-20", trades: 400 },
     })
   })
@@ -228,9 +228,9 @@ describe("the months of a run against what its tests had projected", () => {
     const early = many(20, 4, 3)
     const read = (more: LedgerTrade[]) =>
       months([part(evenDays())], [...early, ...more], 30).months
-    expect(read([trade(20, 4, 500)])?.[0]).toEqual(read([])?.[0])
+    expect(read([trade(20, 4, 500)])[0]).toEqual(read([])[0])
     // Nothing was bought in December, and nobody knows at which size it would have been.
-    expect(read([])?.[1]).toMatchObject({
+    expect(read([])[1]).toMatchObject({
       ...{ projected: null, edge: null, verdict: "too_early" },
       markets: { found: 0, projected: 200 },
     })
