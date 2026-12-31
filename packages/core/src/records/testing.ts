@@ -66,3 +66,31 @@ export function outcome(
     ...over,
   }
 }
+
+/**
+ * `levels` price levels of the hour that the window belongs to, each with the same odds
+ * and result: predictions about one event, which together count as one result.
+ */
+export function hourOfLevels(
+  window: number,
+  levels: number,
+  result: Outcome["result"],
+  over: Partial<Prediction> = {}
+): { predictions: Prediction[]; outcomes: Outcome[] } {
+  const eventTicker = `KXBTCD-W${window}`
+  const tickers = Array.from(
+    { length: levels },
+    (_, i) => `${eventTicker}-T${i}`
+  )
+  return {
+    predictions: tickers.map((ticker) =>
+      prediction(window, 5, {
+        ...over,
+        ...{ id: `${ticker}-5`, ticker, eventTicker, seriesTicker: "KXBTCD" },
+      })
+    ),
+    outcomes: tickers.map((ticker) =>
+      outcome(window, result, { ticker, eventTicker, seriesTicker: "KXBTCD" })
+    ),
+  }
+}

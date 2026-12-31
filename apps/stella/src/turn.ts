@@ -3,6 +3,8 @@ import { spawn } from "node:child_process"
 
 import type { CodingEntry } from "@ktrader/agent/sessions"
 
+import { openCosts, type UsageEvent } from "./cost"
+
 export interface TurnAsked {
   /** `stella`, behind the words that make it another user. */
   command: readonly string[]
@@ -15,6 +17,8 @@ export interface TurnAsked {
   resume: string | null
   /** Null lets a turn that was cut off go on where it stopped. */
   prompt: string | null
+  /** How long it may run. One that hangs would keep its place and its checkout for ever. */
+  limitMs: number
 }
 
 export interface TurnHeard {
@@ -23,7 +27,8 @@ export interface TurnHeard {
   onEntry(entry: CodingEntry): void
   /** A message that was sent into the running turn has reached the model. */
   onSteered(text: string): void
-  onCost(usd: number): void
+  /** For every answer. `isReported` is false when nobody said the cost, and it is assumed (`cost.ts`). */
+  onCost(usd: number, isReported: boolean): void
 }
 
 export interface TurnEnd {
@@ -42,6 +47,7 @@ export interface Turn {
 
 /** How long Stella may take to put itself and its commands to an end. */
 const STOP_MS = 10_000
+const MINUTE_MS = 60_000
 /** The most that is shown of the input of a tool. */
 const MOST_OF_INPUT = 300
 /** Stella's words for a turn that had ended just before the machine stopped. */
@@ -76,6 +82,7 @@ export const runTurn: RunTurn = (asked, heard) => {
   let isRead = false
   let end: TurnEnd | null = null
   let complaint = ""
+  const costOf = openCosts()
   const hear = (line: string): void => {
     const event = eventIn(line)
     if (event === null) return
@@ -88,12 +95,11 @@ export const runTurn: RunTurn = (asked, heard) => {
             ...(event.reason?.includes(PARTWAY) && { isPartway: true }),
           }
     if (event.type === "run_complete") end ??= { ok: true, problem: null }
-    if (event.type === "step_usage") {
-      heard.onCost(event.cost_usd ?? 0)
-      if (!isRead && stella !== null) {
-        isRead = true
-        heard.onRead(stella)
-      }
+    const cost = costOf(event)
+    if (cost) heard.onCost(cost.usd, cost.isReported)
+    if (event.type === "step_usage" && !isRead && stella !== null) {
+      isRead = true
+      heard.onRead(stella)
     }
     if (event.type === "steered" && event.cause === "user")
       heard.onSteered(event.text ?? "")
@@ -108,40 +114,57 @@ export const runTurn: RunTurn = (asked, heard) => {
   })
 
   let killer: NodeJS.Timeout | null = null
+  const stop = (): void => {
+    child.kill("SIGTERM")
+    killer ??= setTimeout(() => {
+      child.kill("SIGKILL")
+      // `close` waits for them, and a program that Stella started can hold them open.
+      child.stdout.destroy()
+      child.stderr.destroy()
+    }, STOP_MS)
+  }
+  /** Set at the limit, unless Stella had said by then how the turn ended. Goes before what it says of the stop. */
+  let timedOut: TurnEnd | null = null
+  const limit = setTimeout(() => {
+    if (end === null)
+      timedOut = {
+        ok: false,
+        problem: `The turn timed out: it ran for ${asked.limitMs / MINUTE_MS} minutes, which is its limit.`,
+      }
+    stop()
+  }, asked.limitMs)
   return {
     stella: () => stella,
-    stop() {
-      child.kill("SIGTERM")
-      killer ??= setTimeout(() => child.kill("SIGKILL"), STOP_MS)
-    },
+    stop,
     ended: new Promise((resolve) => {
       child.once("error", (error) => {
+        clearTimeout(limit)
         resolve({
           ok: false,
           problem: `Stella did not start: ${error.message}`,
         })
       })
       child.once("close", () => {
+        clearTimeout(limit)
         if (killer) clearTimeout(killer)
         resolve(
-          end ?? {
-            ok: false,
-            problem: complaint || "Stella ended without a word.",
-          }
+          timedOut ??
+            end ?? {
+              ok: false,
+              problem: complaint || "Stella ended without a word.",
+            }
         )
       })
     }),
   }
 }
 
-interface Event {
-  type?: string
+interface Event extends UsageEvent {
   status?: string
   reason?: string
   text?: string
   message?: string
   cause?: string
-  cost_usd?: number
   call?: { name: string; input: Record<string, unknown> }
   phase?: { phase: string; instruction_preview?: string }
   sub_agent_id?: string
