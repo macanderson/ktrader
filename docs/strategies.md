@@ -407,7 +407,8 @@ The page of a version and the Backtest page show one block for a strategy
   strategy that ordered it, because the id of every order names it (`listLegTallies` in
   `packages/db`). A stop sells what is held in one order that names no strategy. That sale
   is shared out among the strategies that held it, in the order of the plan (`legRuns` in
-  `packages/core/src/strategy/run-legs.ts`).
+  `packages/core/src/strategy/run-legs.ts`). Only runs of the same bot and mode count as holding
+  it, so the sale of one account never closes contracts of another.
 - **Live against the test.** `compareWithTest` in `compare.ts` holds the two averages
   against each other. A bot is behind or ahead only when the difference is larger than both
   margins together, which add up as squares. With fewer than 30 trades or 5 days on either
