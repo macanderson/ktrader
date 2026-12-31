@@ -203,14 +203,38 @@ describe("the record", () => {
       ) as typeof stats
       return { won, profitFactor }
     }
+    // No loss yet: one is counted as large as an average trade cost, $5.00 and the fee.
     expect(factor("yes", "yes")).toEqual({
       won: 9.6 * DOLLAR,
-      profitFactor: "endless",
+      profitFactor: (9.6 * DOLLAR) / (5.2 * DOLLAR),
     })
     expect(factor("no")).toEqual({ won: 0, profitFactor: 0 })
     // Settled at 52 cents, ten contracts pay back their $5.00 and the fee: nothing won, nothing lost.
     expect(factor(5_200)).toEqual({ won: 0, profitFactor: null })
     expect(factor("yes", "no").profitFactor).toBeCloseTo(4.8 / 5.2, 9)
+  })
+
+  it("estimates without the sale in what an average trade cost", () => {
+    // Ten contracts of YES at 50 cents, all sold at 60: that buys NO at 40 cents.
+    const sold = {
+      ...tally("A", 1, "yes"),
+      noQty: 1_000,
+      noValue: 6 * DOLLAR,
+      closed: {
+        yesQty: 0,
+        yesValue: 0,
+        noQty: 1_000,
+        noValue: 6 * DOLLAR,
+      },
+    }
+    const trade = tradeOf(sold)
+    expect(trade).toMatchObject({ paid: 9 * DOLLAR, bought: 5 * DOLLAR })
+    expect(tradeStats([trade]).profitFactor).toBeCloseTo(
+      (trade.pnl ?? 0) / (5 * DOLLAR + trade.fees),
+      9
+    )
+    // Without a purchase the sale stands for itself.
+    expect(tradeOf({ ...sold, closed: sold })).not.toHaveProperty("bought")
   })
 
   it("adds the orders of several runs up", () => {

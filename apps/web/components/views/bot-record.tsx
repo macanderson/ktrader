@@ -15,13 +15,7 @@ import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
-import {
-  cents,
-  dayOfYear,
-  decimal,
-  percent,
-  timeOfDay,
-} from "@ktrader/ui/lib/format"
+import { cents, dayOfYear, percent, timeOfDay } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { payoutWords } from "@ktrader/ui/lib/words"
 import * as React from "react"
@@ -32,6 +26,7 @@ import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { resultWords } from "@/app/bot/turn-words"
 import { DataTable } from "@/components/data-table"
 import { Money } from "@/components/money"
+import { ProfitFactorTile } from "@/components/profit-factor-tile"
 import { sideOn, tickerName } from "@/lib/records"
 
 type Scope = "all" | "run"
@@ -308,17 +303,7 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
               signedPaidDollars(-lost)
             )}
           />
-          <StatTile
-            label="Profit factor"
-            value={known(trades.profitFactor, (factor) =>
-              factor === "endless" ? "∞" : decimal(factor, 2)
-            )}
-            note={
-              trades.profitFactor === "endless" &&
-              `${paidDollars(trades.won)} won, nothing lost yet`
-            }
-            explain="Dollars won for each dollar lost. Above 1 the trades made money."
-          />
+          <ProfitFactorTile stats={trades} />
           <StatTile
             label="Best trade"
             value={known(best?.pnl ?? null, (pnl) => signedPaidDollars(pnl))}

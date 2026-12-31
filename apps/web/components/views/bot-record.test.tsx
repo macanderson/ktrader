@@ -17,6 +17,8 @@ vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
 const MEANING =
   "Dollars won for each dollar lost. Above 1 the trades made money."
+const ESTIMATE =
+  "No trade has lost yet, so this counts one loss as large as an average trade cost, with its fee. Above 1 the wins are larger than that loss."
 
 /** Ten contracts of YES at 50 cents without a fee for each result: $5.00 won or lost. */
 const recordOf = (results: Ending[]): TradeRecord => {
@@ -58,9 +60,9 @@ const profitFactor = (...results: Ending[]): string | undefined =>
     .match(/Profit factor (.*?) Best trade/)?.[1]
 
 describe("the profit factor of the trade record", () => {
-  it("counts the wins of a bot that never lost", () => {
+  it("estimates a number for a bot that never lost, and says so", () => {
     expect(profitFactor("yes", "yes")).toBe(
-      `${MEANING} ∞ $10.00 won, nothing lost yet`
+      `${ESTIMATE} 2.00 Estimate. $10.00 won, nothing lost yet`
     )
   })
 

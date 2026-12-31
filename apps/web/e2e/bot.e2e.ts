@@ -954,7 +954,7 @@ test.describe("Bot", () => {
     await expect(record).toContainText("1 win, 100.0%")
     // A bot that never lost has a profit factor too.
     await expect(record).toContainText(
-      "Profit factor∞$2.21 won, nothing lost yet"
+      "Profit factor0.79Estimate. $2.21 won, nothing lost yet"
     )
     // Five contracts at 54 cents, with a fee of 9 cents.
     await expect(record).toContainText("+$2.21")
