@@ -43,9 +43,13 @@ type Poly struct {
 	// Outcomes and Assets have the same order: Assets[i] is the token of Outcomes[i].
 	Outcomes []string
 	Assets   []string
-	// Start is zero where Polymarket names none.
+	// Opened is since when Polymarket takes orders on the market (`startDate`). Zero where it names none.
+	Opened time.Time
+	// Start is the start of what the market is about (`eventStartTime`): a window, a day. Zero where Polymarket names none.
 	Start time.Time
-	End   time.Time
+	// End is Polymarket's `endDate`: the end of a window, but the planned start of a game and noon of a
+	// temperature's day. Trading does not stop there, so no row ends there (`span`).
+	End time.Time
 	// SportsType is Polymarket's `sportsMarketType`: moneyline, spreads, totals and many more.
 	SportsType string
 	// Line is the spread or the total as Polymarket writes it, like "-4.5". Empty without one.
@@ -93,7 +97,7 @@ type Row struct {
 	Why string `json:"why"`
 	// CheckedBy is `rule:<family>` or `model:<name>`.
 	CheckedBy string `json:"checked_by"`
-	// FromTS and ToTS are milliseconds since 1970: while both markets are open.
+	// FromTS and ToTS are milliseconds since 1970: the time in which both markets can be open, and never less (`span`).
 	FromTS int64 `json:"from_ts"`
 	ToTS   int64 `json:"to_ts"`
 
@@ -126,7 +130,11 @@ type rule struct {
 	differs func(Poly, Kalshi) string
 }
 
-var rules = []rule{updown, level, game, temp}
+// rulesFor are the family rules in their order. The game rule is made for each run: it has to know every team
+// that either venue lists (`teamsOf` in game.go).
+func rulesFor(polys []Poly, kalshis []Kalshi) []rule {
+	return []rule{updown, level, gameRule(teamsOf(polys, kalshis)), temp}
+}
 
 // Input is one run's material.
 type Input struct {
@@ -140,6 +148,8 @@ type Input struct {
 
 // Result is what one run found.
 type Result struct {
+	// Rows is the whole list as far as it is known, also when Run returns an error: every row of a rule and
+	// of every stored answer. `match run` writes it as the whole list, so it may never be a part of one.
 	Rows []Row
 	// Blocked counts Polymarket markets that never.go kept out.
 	Blocked int
@@ -152,10 +162,14 @@ type Result struct {
 	Asked int
 }
 
-// judgeGivesUpAfter failures in a row end a run: the provider is down or the key is wrong, and the rest would fail too.
+// judgeGivesUpAfter failures in a row end the asking: the provider is down or the key is wrong, and the rest would fail too.
 const judgeGivesUpAfter = 5
 
 // Run finds every twin. The same input gives the same rows in the same order.
+//
+// An error means that not every candidate could be asked: the judge failed judgeGivesUpAfter times in a row, the
+// run was told to stop, or an answer could not be stored. The asking ends there and nothing else does: the
+// candidates behind that point still get the rows of their stored answers, and the others wait.
 func Run(ctx context.Context, in Input) (Result, error) {
 	var out Result
 	polys := make([]Poly, 0, len(in.Polys))
@@ -167,24 +181,30 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		polys = append(polys, p)
 	}
 	kalshis := make([]Kalshi, 0, len(in.Kalshis))
+	// asked are the Kalshi markets that a judge may be asked about: the texts of a sealed one go to nobody (sealed.go).
+	asked := make([]Kalshi, 0, len(in.Kalshis))
 	for _, k := range in.Kalshis {
-		if _, blocked := BlockedKalshi(k); !blocked {
-			kalshis = append(kalshis, k)
+		if _, blocked := BlockedKalshi(k); blocked {
+			continue
+		}
+		kalshis = append(kalshis, k)
+		if !Sealed(k.Ticker) {
+			asked = append(asked, k)
 		}
 	}
 
 	rows, rest := byRules(polys, kalshis)
 	out.Rows = rows
 
+	var stopped error
 	failedInARow := 0
-	for _, pair := range Candidates(rest, kalshis) {
-		if err := ctx.Err(); err != nil {
-			sortRows(out.Rows)
-			return out, err
-		}
+	for _, pair := range Candidates(rest, asked) {
 		verdict, known := in.Answers.Get(pair)
 		if !known {
-			if in.Judge == nil {
+			if stopped == nil {
+				stopped = ctx.Err()
+			}
+			if in.Judge == nil || stopped != nil {
 				out.Waiting = append(out.Waiting, pair)
 				continue
 			}
@@ -196,24 +216,25 @@ func Run(ctx context.Context, in Input) (Result, error) {
 			if err != nil {
 				// One pair that the judge cannot answer must not hold up the others on every run. It waits.
 				out.Waiting = append(out.Waiting, pair)
+				if stopped = ctx.Err(); stopped != nil {
+					continue
+				}
 				out.Failed++
 				if failedInARow++; failedInARow >= judgeGivesUpAfter {
-					sortRows(out.Rows)
-					return out, fmt.Errorf("the judge failed %d times in a row, the last time on %s: %w", failedInARow, pair.Key(), err)
+					stopped = fmt.Errorf("the judge failed %d times in a row, the last time on %s: %w", failedInARow, pair.Key(), err)
 				}
 				continue
 			}
 			failedInARow = 0
 			out.Asked++
-			if err := in.Answers.Put(pair, verdict); err != nil {
-				sortRows(out.Rows)
-				return out, err
-			}
+			// An answer that could not be stored still counts in this run. Nobody is asked after it: each
+			// further answer would be paid for again in the next run.
+			stopped = in.Answers.Put(pair, verdict)
 		}
 		out.Rows = append(out.Rows, verdict.rows(pair)...)
 	}
 	sortRows(out.Rows)
-	return out, nil
+	return out, stopped
 }
 
 // byRules returns the rows of every family rule, and the Polymarket markets that no rule claimed.
@@ -221,7 +242,7 @@ func Run(ctx context.Context, in Input) (Result, error) {
 // thousands of five-minute windows are not a question for a model.
 func byRules(polys []Poly, kalshis []Kalshi) (rows []Row, rest []Poly) {
 	claimed := make([]bool, len(polys))
-	for _, r := range rules {
+	for _, r := range rulesFor(polys, kalshis) {
 		buckets := map[string][]int{}
 		for i, k := range kalshis {
 			if bucket, ok := r.kalshi(k); ok {
@@ -243,9 +264,10 @@ func byRules(polys []Poly, kalshis []Kalshi) (rows []Row, rest []Poly) {
 				k := kalshis[at]
 				sides, why := r.pair(p, k)
 				for _, s := range sides {
-					row := rowOf(p, k, s, r.kind, r.differs(p, k), why, "rule:"+r.family, r.family)
-					found = append(found, row)
-					twins[row.AssetID]++
+					if row, ok := rowOf(p, k, s, r.kind, r.differs(p, k), why, "rule:"+r.family, r.family); ok {
+						found = append(found, row)
+						twins[row.AssetID]++
+					}
 				}
 			}
 			// A token has one twin. Two mean that the rule cannot tell two Kalshi markets apart, like the two
@@ -265,13 +287,27 @@ func byRules(polys []Poly, kalshis []Kalshi) (rows []Row, rest []Poly) {
 	return rows, rest
 }
 
-func rowOf(p Poly, k Kalshi, s side, kind Kind, differs, why, by, family string) Row {
-	from, to := k.Open, k.Close
-	if p.Start.After(from) {
-		from = p.Start
+// span is the time in which a pair can be open on both venues: from the later open to Kalshi's planned close.
+//
+// Polymarket names no moment at which its market stops trading. Its `endDate` is the planned start of a game and
+// noon of a temperature's day, and both trade on until the result is in. So no row ends at `endDate`: a span
+// that is too long costs nothing, one that is too short cuts a game out of every join. Either market can end
+// before `to`, by its result, and each venue says so in its own stream.
+//
+// ok is false when Polymarket's market opened after Kalshi's closes: the two are never open together.
+func span(p Poly, k Kalshi) (from, to time.Time, ok bool) {
+	from, to = k.Open, k.Close
+	if p.Opened.After(from) {
+		from = p.Opened
 	}
-	if !p.End.IsZero() && p.End.Before(to) {
-		to = p.End
+	return from, to, !from.After(to)
+}
+
+// rowOf makes the row of one token. ok is false when the two markets are never open together (`span`).
+func rowOf(p Poly, k Kalshi, s side, kind Kind, differs, why, by, family string) (row Row, ok bool) {
+	from, to, ok := span(p, k)
+	if !ok {
+		return Row{}, false
 	}
 	kalshiSide := "no"
 	if s.yes {
@@ -290,7 +326,7 @@ func rowOf(p Poly, k Kalshi, s side, kind Kind, differs, why, by, family string)
 		KalshiSide:   kalshiSide,
 		Family:       family,
 		Outcome:      p.Outcomes[s.outcome],
-	}
+	}, true
 }
 
 func sortRows(rows []Row) {

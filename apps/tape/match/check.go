@@ -13,12 +13,14 @@ import (
 const (
 	// SampleSize is how many pairs the second agent checks.
 	SampleSize = 300
-	// sameMustHold is the least share of `same` pairs, in hundredths, that the second agent has to confirm.
-	sameMustHold = 98
+	// mustHold is the least share of the `same` pairs, in hundredths, that the second agent has to confirm: the
+	// spec's number. The `near` pairs are held to it too: a `near` row with the sides the wrong way round spoils
+	// a study as a wrong `same` row does.
+	mustHold = 98
 )
 
 // Drawn is one pair of the sample with the words of both markets, so that it can be checked without the lists.
-// It holds no price.
+// It holds no price, and of a market that is kept shut (sealed.go) no word at all: Describe sees to that.
 type Drawn struct {
 	Row               Row      `json:"row"`
 	PolyEvent         string   `json:"poly_event"`
@@ -34,10 +36,15 @@ type Drawn struct {
 
 // Sample draws up to n pairs, in turn from each family, so that no family crowds the others out. A pair is a
 // Polymarket market and a Kalshi market: of its rows the one for YES is drawn. The seed makes the draw repeatable.
+// A pair of a market that is kept shut is never drawn: its words are numbers (sealed.go), and the same rule pairs
+// the open markets of its family.
 func Sample(rows []Row, n int, seed uint64) []Row {
 	byFamily := map[string][]Row{}
 	seen := map[string]int{}
 	for _, r := range rows {
+		if Sealed(r.KalshiTicker) {
+			continue
+		}
 		key := r.Family + "|" + r.ConditionID + "|" + r.KalshiTicker
 		if at, ok := seen[key]; ok {
 			if r.KalshiSide == "yes" {
@@ -68,7 +75,7 @@ func Sample(rows []Row, n int, seed uint64) []Row {
 	return drawn
 }
 
-// Describe adds the words of both markets to the drawn rows.
+// Describe adds the words of both markets to the drawn rows. A row of a market that is kept shut gets none.
 func Describe(drawn []Row, polys []Poly, kalshis []Kalshi) []Drawn {
 	poly := map[string]Poly{}
 	for _, p := range polys {
@@ -80,6 +87,10 @@ func Describe(drawn []Row, polys []Poly, kalshis []Kalshi) []Drawn {
 	}
 	out := make([]Drawn, 0, len(drawn))
 	for _, r := range drawn {
+		if Sealed(r.KalshiTicker) {
+			out = append(out, Drawn{Row: r})
+			continue
+		}
 		p, k := poly[r.ConditionID], kalshi[r.KalshiTicker]
 		out = append(out, Drawn{
 			Row: r, PolyEvent: p.EventTitle, PolyQuestion: p.Question, PolyOutcomes: p.Outcomes, PolyDescription: p.Description, PolyTags: p.Tags,
@@ -106,11 +117,13 @@ type Checked struct {
 type Tally struct {
 	Pairs     int
 	Unchecked int
-	Blocked   int
-	Same      int
-	SameHold  int
-	Near      int
-	NearHold  int
+	// Unsigned counts answers whose `by` is empty: nobody stands for them.
+	Unsigned int
+	Blocked  int
+	Same     int
+	SameHold int
+	Near     int
+	NearHold int
 	// Families counts the drawn pairs of each family.
 	Families map[string]int
 }
@@ -129,6 +142,9 @@ func Score(sample []Row, checks []Checked) Tally {
 		if !ok {
 			t.Unchecked++
 			continue
+		}
+		if strings.TrimSpace(c.By) == "" {
+			t.Unsigned++
 		}
 		if c.Blocked {
 			t.Blocked++
@@ -172,8 +188,14 @@ func (t Tally) Problems(want int, have []string) []string {
 	if t.Blocked > 0 {
 		problems = append(problems, fmt.Sprintf("%d pairs are about a blocked topic. Add the word or the tag to never.go.", t.Blocked))
 	}
-	if t.SameHold*100 < t.Same*sameMustHold {
-		problems = append(problems, fmt.Sprintf("Only %d of %d `same` pairs hold, under %d%%. Fix the rule that the notes name, or make it `near`.", t.SameHold, t.Same, sameMustHold))
+	if t.Unsigned > 0 {
+		problems = append(problems, fmt.Sprintf("%d answers name nobody in `by`. The second agent signs each line.", t.Unsigned))
+	}
+	if t.SameHold*100 < t.Same*mustHold {
+		problems = append(problems, fmt.Sprintf("Only %d of %d `same` pairs hold, under %d%%. Fix the rule that the notes name, or make it `near`.", t.SameHold, t.Same, mustHold))
+	}
+	if t.NearHold*100 < t.Near*mustHold {
+		problems = append(problems, fmt.Sprintf("Only %d of %d `near` pairs hold, under %d%%: the token does not win with the named side, or `differs` does not say what differs. Fix the rule that the notes name.", t.NearHold, t.Near, mustHold))
 	}
 	return problems
 }
@@ -184,19 +206,37 @@ type Share struct {
 	TwinMarkets int
 	All         int64
 	Twin        int64
+	// Unread counts markets whose volume is not a number of hundredths. They are in Markets and in neither sum,
+	// so a share with Unread above 0 is too small by what they traded.
+	Unread int
 }
 
-// BasisPoints is Twin of All in hundredths of a percent.
+// BasisPoints is Twin of All in hundredths of a percent, rounded to the nearest.
 func (s Share) BasisPoints() int64 {
 	if s.All == 0 {
 		return 0
 	}
-	return s.Twin * 10000 / s.All
+	return (s.Twin*10000 + s.All/2) / s.All
+}
+
+// String is the share as `match run` prints it: "70.00% (7000.50 of 10000.00 contracts, 2 of 4 markets)".
+// Nothing is cut off: the contracts keep their hundredths.
+func (s Share) String() string {
+	text := fmt.Sprintf("%d.%02d%% (%s of %s contracts, %d of %d markets)", s.BasisPoints()/100, s.BasisPoints()%100, contracts(s.Twin), contracts(s.All), s.TwinMarkets, s.Markets)
+	if s.Unread > 0 {
+		text += fmt.Sprintf(". The volume of %d markets could not be read and is in neither sum", s.Unread)
+	}
+	return text
+}
+
+// contracts writes hundredths of a contract as contracts.
+func contracts(hundredths int64) string {
+	return fmt.Sprintf("%d.%02d", hundredths/100, hundredths%100)
 }
 
 // VolumeShare adds up the volume of the listed markets and of those that a row names. `volume` picks the count,
-// like Kalshi.Volume24h. Markets for which leftOut holds are not counted on either side: a plan can keep their
-// numbers shut.
+// like Kalshi.Volume24h. A market that is kept shut (sealed.go) is counted on neither side, and neither is one
+// for which leftOut holds: a plan can keep more numbers shut than the list knows.
 func VolumeShare(kalshis []Kalshi, rows []Row, volume func(Kalshi) string, leftOut func(Kalshi) bool) Share {
 	twin := map[string]bool{}
 	for _, r := range rows {
@@ -204,11 +244,18 @@ func VolumeShare(kalshis []Kalshi, rows []Row, volume func(Kalshi) string, leftO
 	}
 	var s Share
 	for _, k := range kalshis {
-		if leftOut != nil && leftOut(k) {
+		if Sealed(k.Ticker) || (leftOut != nil && leftOut(k)) {
 			continue
 		}
-		n, _ := hundredths(volume(k))
 		s.Markets++
+		n, ok := hundredths(volume(k))
+		// A market that never traded can come without a volume. Anything else that is no number is said.
+		if !ok || n < 0 {
+			if strings.TrimSpace(volume(k)) != "" {
+				s.Unread++
+			}
+			continue
+		}
 		s.All += n
 		if twin[k.Ticker] {
 			s.TwinMarkets++

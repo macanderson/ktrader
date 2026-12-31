@@ -1,6 +1,7 @@
 package match
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -214,5 +215,202 @@ func TestHundredthsAreExact(t *testing.T) {
 		if _, ok := hundredths(text); ok {
 			t.Errorf("%q is no count of hundredths", text)
 		}
+	}
+}
+
+// Polymarket's `endDate` of a game is the game's planned start, and both venues trade through the game. A row
+// that ended there would cut the game itself out of every join.
+func TestAGamesRowLastsUntilKalshisCloseNotUntilTheGamesStart(t *testing.T) {
+	winner := gameKalshi("Game", "EAS", "Easton", "Easton wins", "structured", "")
+	// A spread that Kalshi opens while the game runs, after Polymarket's `endDate`.
+	inPlay := gameKalshi("Spread", "EAS5", "Easton wins by over 4.5 points", "Easton wins by over 4.5 points", "greater", "4.5")
+	inPlay.Open = at("2027-01-05T01:01:45Z")
+	event := "Owls vs. Tigers"
+	gameStarts := at("2027-01-05T01:00:00Z")
+	polys := []Poly{
+		{ConditionID: "0xm", Slug: "nba-nor-eas-2027-01-04", EventTitle: event, Question: event, Tags: []string{"sports"}, SportsType: "moneyline",
+			Outcomes: []string{"Owls", "Tigers"}, Assets: []string{"0xm-owls", "0xm-tigers"}, End: gameStarts},
+		{ConditionID: "0xs", Slug: "nba-nor-eas-2027-01-04-spread-home-4pt5", EventTitle: event, Question: "Spread: Tigers (-4.5)", Tags: []string{"sports"}, SportsType: "spreads", Line: "-4.5",
+			Outcomes: []string{"Tigers", "Owls"}, Assets: []string{"0xs-tigers", "0xs-owls"}, End: gameStarts},
+	}
+	rows := run(t, polys, []Kalshi{winner, inPlay}).Rows
+	if len(rows) != 3 {
+		t.Fatalf("rows %v", sides(rows))
+	}
+	// Polymarket opened both long before Kalshi did: the later open counts.
+	for i := range polys {
+		polys[i].Opened = at("2026-12-20T05:09:00Z")
+	}
+	rows = run(t, polys, []Kalshi{winner, inPlay}).Rows
+	for _, row := range rows {
+		open := winner.Open
+		if row.ConditionID == "0xs" {
+			open = inPlay.Open
+		}
+		if row.FromTS != open.UnixMilli() || row.ToTS != winner.Close.UnixMilli() {
+			t.Errorf("%s: from %s to %s, want from Kalshi's open %s to Kalshi's close %s", row.AssetID,
+				unix(row.FromTS/1000).Format("2006-01-02T15:04:05Z"), unix(row.ToTS/1000).Format("2006-01-02T15:04:05Z"),
+				open.Format("2006-01-02T15:04:05Z"), winner.Close.Format("2006-01-02T15:04:05Z"))
+		}
+		if row.FromTS > row.ToTS {
+			t.Errorf("%s: the row starts after it ends", row.AssetID)
+		}
+	}
+}
+
+// The row starts when the later of the two markets opens, and a pair that is never open on both venues has none.
+func TestARowStartsAtTheLaterOpenAndNeverAfterItsEnd(t *testing.T) {
+	const start = 1798752600
+	kalshi := upDownKalshi("ETH", "KXA-1", start, 15)
+	early := upDownPoly("eth", "0xe", start, 15)
+	early.Opened = unix(start - 86400)
+	for _, row := range run(t, []Poly{early}, []Kalshi{kalshi}).Rows {
+		if row.FromTS != start*1000 || row.ToTS != (start+900)*1000 {
+			t.Fatalf("from %d to %d: Polymarket takes orders a day before the window, Kalshi from its start", row.FromTS, row.ToTS)
+		}
+	}
+	late := upDownPoly("eth", "0xe", start, 15)
+	late.Opened = unix(start + 120)
+	for _, row := range run(t, []Poly{late}, []Kalshi{kalshi}).Rows {
+		if row.FromTS != (start+120)*1000 {
+			t.Fatalf("from %d: Polymarket opened two minutes into the window", row.FromTS)
+		}
+	}
+	never := upDownPoly("eth", "0xe", start, 15)
+	never.Opened = unix(start + 901)
+	if rows := run(t, []Poly{never}, []Kalshi{kalshi}).Rows; len(rows) != 0 {
+		t.Fatalf("rows %v: Polymarket opened after Kalshi closed", sides(rows))
+	}
+
+	// A pair of the judge: Polymarket's planned end lies before Kalshi's open. No row may start after it ends.
+	poly := yesNoPoly("0xi", "quillco-ipo", "Will Quillco IPO before July 2027?", "2027-01-05T00:00:00Z")
+	poly.Opened = at("2027-01-01T00:00:00Z")
+	judged := Kalshi{Ticker: "KXQ-27", EventTitle: "Quillco IPO", Title: "Will Quillco IPO before July 2027?", Open: at("2027-01-06T00:00:00Z"), Close: at("2027-01-07T00:00:00Z")}
+	result, err := Run(context.Background(), Input{Polys: []Poly{poly}, Kalshis: []Kalshi{judged}, Judge: &fixedJudge{verdict: Verdict{Kind: "same", YesOutcome: 0, By: "model:stand-in"}}})
+	if err != nil || len(result.Rows) != 2 {
+		t.Fatalf("%d rows, error %v", len(result.Rows), err)
+	}
+	for _, row := range result.Rows {
+		if row.FromTS != judged.Open.UnixMilli() || row.ToTS != judged.Close.UnixMilli() {
+			t.Fatalf("from %d to %d, want Kalshi's open and close", row.FromTS, row.ToTS)
+		}
+	}
+}
+
+// A spread at a whole point can end in a push, which is no NO. The rule knows such a market as its own and
+// gives no row, and it is no question for a judge either.
+func TestASpreadAtAWholePointIsLeftOut(t *testing.T) {
+	kalshi := gameKalshi("Spread", "EAS5", "Easton wins by over 5 points", "Easton wins by over 5 points", "greater", "5")
+	spread := func(line string) Poly {
+		return Poly{ConditionID: "0xs", Slug: "nba-nor-eas-2027-01-04-spread-home", EventTitle: "Owls vs. Tigers", Question: "Spread: Tigers (" + line + ")", Tags: []string{"sports"}, SportsType: "spreads", Line: line,
+			Outcomes: []string{"Tigers", "Owls"}, Assets: []string{"0xs-tigers", "0xs-owls"}, End: at("2027-01-05T01:00:00Z")}
+	}
+	for _, line := range []string{"-5", "-5.0"} {
+		if result := run(t, []Poly{spread(line)}, []Kalshi{kalshi}); len(result.Rows) != 0 || len(result.Waiting) != 0 {
+			t.Fatalf("line %s: rows %v, %d wait", line, sides(result.Rows), len(result.Waiting))
+		}
+	}
+	// The same pair at a half point is a twin, so only the whole point keeps the first one out.
+	kalshi.Title, kalshi.YesSubTitle, kalshi.Floor = "Easton wins by over 5.5 points", "Easton wins by over 5.5 points", "5.5"
+	if rows := run(t, []Poly{spread("-5.5")}, []Kalshi{kalshi}).Rows; len(rows) != 2 {
+		t.Fatalf("a half point: rows %v", sides(rows))
+	}
+}
+
+// The slug names the window. A market whose own times say another window is not trusted.
+func TestUpOrDownNeedsPolymarketsTimesToAgreeWithItsSlug(t *testing.T) {
+	const start = 1798752600
+	kalshi := upDownKalshi("ETH", "KXA-1", start, 15)
+	if rows := run(t, []Poly{upDownPoly("eth", "0xe", start, 15)}, []Kalshi{kalshi}).Rows; len(rows) != 2 {
+		t.Fatalf("times that agree: rows %v", sides(rows))
+	}
+	otherEnd := upDownPoly("eth", "0xe", start, 15)
+	otherEnd.End = unix(start + 300)
+	otherStart := upDownPoly("eth", "0xe", start, 15)
+	otherStart.Start = unix(start - 900)
+	for name, poly := range map[string]Poly{"another end": otherEnd, "another start": otherStart} {
+		if rows := run(t, []Poly{poly}, []Kalshi{kalshi}).Rows; len(rows) != 0 {
+			t.Fatalf("%s than the slug says: rows %v", name, sides(rows))
+		}
+	}
+}
+
+// When the short names say one order and the names the other, which team is which is not known.
+func TestAGameWhoseTeamsFitBothWaysRoundIsNotGuessed(t *testing.T) {
+	kalshi := Kalshi{
+		Ticker: "KXS-27JAN02HARWEL-HAR", EventTicker: "KXS-27JAN02HARWEL", Category: "Sports", EventTitle: "Harbour Town vs Wellgate",
+		EventSubTitle: "HAR vs WEL (Jan 2)", Competition: "EPL", Scope: "Game", Title: "Harbour Town wins", YesSubTitle: "Harbour Town", StrikeType: "structured",
+		Open: at("2026-12-20T00:00:00Z"), Close: at("2027-01-04T15:00:00Z"),
+	}
+	game := func(event string, outcomes ...string) Poly {
+		return Poly{ConditionID: "0xg", Slug: "epl-har-wel-2027-01-02", EventTitle: event, Question: event, Tags: []string{"sports"}, SportsType: "moneyline",
+			Outcomes: outcomes, Assets: []string{"0xg-first", "0xg-second"}, End: at("2027-01-02T15:00:00Z")}
+	}
+	// The slug says Harbour Town first, the title says Wellgate first.
+	crossed := game("Wellgate FC vs. Harbour Town FC", "Wellgate FC", "Harbour Town FC")
+	if result := run(t, []Poly{crossed}, []Kalshi{kalshi}); len(result.Rows) != 0 || len(result.Waiting) != 0 {
+		t.Fatalf("rows %v, %d wait", sides(result.Rows), len(result.Waiting))
+	}
+	// With a title in the slug's order the same market is a twin.
+	straight := game("Harbour Town FC vs. Wellgate FC", "Harbour Town FC", "Wellgate FC")
+	if got, want := sides(run(t, []Poly{straight}, []Kalshi{kalshi}).Rows), []string{"0xg-first KXS-27JAN02HARWEL-HAR yes"}; !equal(got, want) {
+		t.Fatalf("rows %v, want %v", got, want)
+	}
+}
+
+func collegeGame(event, shorts, eventTicker string, teams ...string) []Kalshi {
+	var out []Kalshi
+	for i, team := range teams {
+		out = append(out, Kalshi{
+			Ticker: eventTicker + "-" + itoa(int64(i)), EventTicker: eventTicker, Category: "Sports", EventTitle: event, EventSubTitle: shorts,
+			Competition: "NCAA Basketball (M)", Scope: "Game", Title: team + " wins", YesSubTitle: team, StrikeType: "structured",
+			Open: at("2027-01-03T00:00:00Z"), Close: at("2027-01-18T00:00:00Z"),
+		})
+	}
+	return out
+}
+
+func collegePoly(id, slug, home, away string) Poly {
+	event := home + " vs. " + away
+	return Poly{ConditionID: id, Slug: slug, EventTitle: event, Question: event, Tags: []string{"sports"}, SportsType: "moneyline",
+		Outcomes: []string{home, away}, Assets: []string{id + "-home", id + "-away"}, End: at("2027-01-04T23:00:00Z")}
+}
+
+// Polymarket writes a college team with its nickname, so a team fits when Kalshi's name is part of Polymarket's.
+// "Northfield" is part of "Northfield State Bears" too, and that is another school.
+func TestATeamWhoseNameIsPartOfAnotherTeamsNameIsNotThatTeam(t *testing.T) {
+	kalshis := collegeGame("Northfield vs Easton", "NOF vs EAS (Jan 4)", "KXC-27JAN04NOFEAS", "Northfield", "Easton")
+	// The short names differ between the venues, so only the names can tie the teams together.
+	right := collegePoly("0xr", "cbb-nfld-eatn-2027-01-04", "Northfield Owls", "Easton Tigers")
+	wrong := collegePoly("0xw", "cbb-nfst-eatc-2027-01-04", "Northfield State Bears", "Easton Tech Hawks")
+	want := []string{"0xr-home KXC-27JAN04NOFEAS-0 yes", "0xr-away KXC-27JAN04NOFEAS-1 yes"}
+	if got := sides(run(t, []Poly{right}, kalshis).Rows); !equal(got, want) {
+		t.Fatalf("the game itself: rows %v, want %v", got, want)
+	}
+	if got := sides(run(t, []Poly{wrong}, kalshis).Rows); len(got) != 0 {
+		t.Fatalf("the game of two other schools: rows %v", got)
+	}
+	if got := sides(run(t, []Poly{wrong, right}, kalshis).Rows); !equal(got, want) {
+		t.Fatalf("both games: rows %v, want %v", got, want)
+	}
+}
+
+// No list of words knows every school. So a name also ties nothing when it fits two teams that the other venue
+// lists in that league, on whatever day: which of them it is, is then a guess.
+func TestATeamNameThatFitsTwoTeamsOfTheOtherVenueTiesNothing(t *testing.T) {
+	kalshis := collegeGame("Northfield vs Easton", "NOF vs EAS (Jan 4)", "KXC-27JAN04NOFEAS", "Northfield", "Easton")
+	game := collegePoly("0xg", "cbb-nfup-eatn-2027-01-04", "Northfield Upland Bears", "Easton Tigers")
+	if rows := run(t, []Poly{game}, kalshis).Rows; len(rows) != 2 {
+		t.Fatalf("one team of that name: rows %v", sides(rows))
+	}
+	// Three days later Polymarket lists another Northfield. Now Kalshi's "Northfield" can be either.
+	other := collegePoly("0xo", "cbb-nfld-marl-2027-01-07", "Northfield Owls", "Marlow Lions")
+	if result := run(t, []Poly{game, other}, kalshis); len(result.Rows) != 0 || len(result.Waiting) != 0 {
+		t.Fatalf("two teams of that name: rows %v, %d wait", sides(result.Rows), len(result.Waiting))
+	}
+	// The same short names still tie the game, whatever the names say.
+	game.Slug = "cbb-nof-eas-2027-01-04"
+	if rows := run(t, []Poly{game, other}, kalshis).Rows; len(rows) != 2 {
+		t.Fatalf("the same short names: rows %v", sides(rows))
 	}
 }
