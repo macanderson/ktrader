@@ -155,7 +155,7 @@ export const recordReaders: Pick<
     const { real, paper, signal } = answer.value
     const plain = ({ total, elsewhere, ts, isOld }: typeof real) => ({
       dollars: inDollars(total),
-      cashElsewhereDollars: inDollars(elsewhere),
+      cashElsewhereDollars: inDollars(elsewhere ?? 0),
       time: at(ts),
       isOld,
     })

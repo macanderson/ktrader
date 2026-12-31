@@ -230,7 +230,7 @@ test("every page has both accounts, and each leads to its bot", async ({
   await expect(page).toHaveURL(/\/bot\?side=paper$/)
 })
 
-test("the real account counts the cash on another of Kalshi's exchanges and says so", async ({
+test("the real account is one number, and its icon says which part the bot cannot use yet", async ({
   page,
   context,
 }) => {
@@ -238,7 +238,7 @@ test("the real account counts the cash on another of Kalshi's exchanges and says
   await page.goto("/")
   await expect(account(page, "Real-money")).toContainText("$437.38")
   expect(await explained(statusBar(page), "Real-money account")).toContain(
-    "$437.38 in all. $25.00 of it is on another of Kalshi’s exchanges, where the bot can’t use it yet."
+    "$437.38 in all. $25.00 of it is in another part of your predictions account, where the bot can’t use it yet."
   )
   // Nothing of the paper account is anywhere else.
   await expect(

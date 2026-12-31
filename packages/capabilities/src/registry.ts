@@ -684,7 +684,7 @@ export const CAPABILITIES = {
   trading_overview: capability({
     title: "What the bots trade",
     description:
-      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all. accountDollars is all that its account is worth, with cashElsewhereDollars, which no order of the bot can use. Give contract for one contract type alone with its newest trades and every strategy that is tested there, whether or not a bot trades it. bots_list has every other bot.",
+      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all. Give contract for one contract type alone with its newest trades and every strategy that is tested there, whether or not a bot trades it. bots_list has every other bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -823,7 +823,7 @@ export const CAPABILITIES = {
   accounts_read: capability({
     title: "Read both accounts",
     description:
-      "What the account with real money and the one on paper are worth, and the strategy the buy signal goes by. dollars is all of it. cashElsewhereDollars is the part of dollars that is on another of Kalshi's exchanges, where no order of the bot can use it.",
+      "What the account with real money and the one on paper are worth, and the strategy the buy signal goes by. dollars is the whole balance. cashElsewhereDollars is the part of dollars that is on another of Kalshi's exchanges, where no order of the bot can use it yet.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,

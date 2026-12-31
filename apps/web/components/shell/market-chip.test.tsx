@@ -4,10 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { openMarkets } from "@/app/coins/open-markets"
 import { sampleCoins } from "@/app/coins/samples"
 
-import { Elsewhere } from "./call-and-totals"
 import { ChipCall, OpenMarkets } from "./market-chip"
 
-vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 vi.mock("@ktrader/ui/components/popover", () => ({
   PopoverTitle: "h2",
 }))
@@ -89,19 +87,5 @@ describe("the list of open markets", () => {
     expect(
       wordsOf(<OpenMarkets groups={[]} now={NOW} onLeave={() => undefined} />)
     ).toContain("No market is open. The next one opens in 11:00")
-  })
-})
-
-describe("the part of an account that the bot cannot use yet", () => {
-  const account = { total: 412_380_000, ts: NOW, isOld: false }
-  const say = (elsewhere: number) =>
-    wordsOf(<Elsewhere name="Real" account={{ ...account, elsewhere }} />)
-
-  it("is named with the whole, and only when there is one", () => {
-    expect(say(300_000_000)).toBe(
-      "$412.38 in all. $300.00 of it is on another of Kalshi’s exchanges, where the bot can’t use it yet."
-    )
-    expect(say(9_999)).toBe("")
-    expect(say(0)).toBe("")
   })
 })

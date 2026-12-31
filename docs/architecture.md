@@ -743,8 +743,9 @@ the pages with its live odds alone, and the clock and "buy or not" only on the p
   turn of its rule and holds what it buys to the result, so that is what its results
   are about.
 - **Real and paper:** what each account is worth: its cash, and what is open at
-  what it cost. Cash on another of Kalshi's exchanges counts too, and the icon beside the
-  total says how much of it the bot cannot use yet (`elsewhere` in `AccountTotal`).
+  what it cost. `totalOf` in `app/bot/accounts.ts` is the only place that works it out, and the
+  bar shows it as it is. The icon beside the real account says how much of it lies where the
+  bot cannot use it yet (`elsewhere` in `AccountTotal`).
   `GET /api/bot/accounts` reads it every ten seconds from the status of the two bots. When a
   bot has gone quiet, its last total stays with the time of it.
 

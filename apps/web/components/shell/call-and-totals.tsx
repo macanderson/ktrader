@@ -103,7 +103,7 @@ export function CallAndTotalsRow({
         className="ml-auto flex items-center gap-2.5 sm:gap-4"
       >
         {TOTALS.map(({ side, label, name }) => (
-          <li key={side} className="relative flex items-center gap-0.5">
+          <li key={side} className="flex items-center gap-0.5">
             <Total
               side={side}
               label={label}
@@ -141,10 +141,10 @@ const TOTALS: readonly { side: BotSide; label: string; name: string }[] = [
   { side: "paper", label: "Paper", name: "Paper account" },
 ]
 
-/** As wide as "$1,234.56", so that nothing moves when a total arrives. The narrowest phones leave out the cents. */
+/** On a phone it stands below the name. As wide as "$1,234.56", so that nothing moves when a total arrives. The narrowest phones leave out the cents. */
 const AMOUNT = "min-w-12 min-[25rem]:min-w-16"
 
-function Total({
+export function Total({
   side,
   label,
   name,
@@ -201,16 +201,11 @@ export function Elsewhere({
   name: string
   account: AccountTotal | null
 }) {
-  // A server from before this change does not say it.
   const part = account?.elsewhere ?? 0
   if (!account || account.total === null || part < DOLLAR / 100) return null
   return (
-    // On a phone the amount stands below its name, and the icon right behind the name.
-    <Explain
-      about={name}
-      className="max-sm:absolute max-sm:top-1 max-sm:left-6 max-sm:my-0 max-sm:pointer-coarse:after:-inset-1"
-    >
-      {`${dollars(account.total)} in all. ${dollars(part)} of it is on another of Kalshi’s exchanges, where the bot can’t use it yet.`}
+    <Explain about={name}>
+      {`${dollars(account.total)} in all. ${dollars(part)} of it is in another part of your predictions account, where the bot can’t use it yet.`}
     </Explain>
   )
 }

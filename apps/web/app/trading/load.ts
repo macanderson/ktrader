@@ -38,9 +38,7 @@ function stateOf(
 
 const tradingFrom = (all: Everything): Trading =>
   tradingOf(all, stateOf, (reading) =>
-    reading
-      ? totalOf(reading)
-      : { total: null, elsewhere: 0, ts: null, isOld: true }
+    reading ? totalOf(reading) : { total: null, ts: null, isOld: true }
   )
 
 export const readTrading = async (

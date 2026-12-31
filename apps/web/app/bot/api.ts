@@ -56,13 +56,13 @@ export const PATHS = {
 
 /** What one of the two accounts is worth, for the bar at the top of every page. */
 export interface AccountTotal {
-  /** Everything in it: cash wherever Kalshi keeps it, and what is open at what it cost. Null while the bot has not said it yet. */
+  /** Cash, and what is open at what it cost. Null while the bot has not said it yet. */
   total: Micros | null
   /**
-   * The part of `total` that is cash on another of Kalshi's exchanges, where the bot cannot use
-   * it yet: `cashElsewhere` of its status. 0 when there is none or the bot does not know.
+   * The part of `total` that Kalshi keeps where the bot cannot use it yet: `cashElsewhere` of
+   * its status. To explain `total` with, never to add to it. Only in `Accounts`.
    */
-  elsewhere: Micros
+  elsewhere?: Micros
   /** When the bot said so. Null while it never has. */
   ts: number | null
   /** The bot has gone quiet, or its status could not be read just now. The total may be out of date. */
