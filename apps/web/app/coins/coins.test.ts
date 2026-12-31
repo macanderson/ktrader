@@ -1,4 +1,5 @@
 import type { BotTurn } from "@ktrader/core/bot"
+import { COINS } from "@ktrader/kalshi/coins"
 import { currentWindow } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
@@ -20,10 +21,10 @@ const turn = (minute: number, side: "yes" | "no", odds: number): BotTurn =>
   }) as unknown as BotTurn
 
 describe("the coins in the bar", () => {
-  it("begins with Bitcoin and has the other main coins", () => {
-    expect(BAR_SERIES.map(({ coin }) => coin.id)).toEqual([
-      ...["BTC", "ETH", "SOL", "XRP"],
-    ])
+  it("begins with Bitcoin and has every other coin that is followed", () => {
+    expect(BAR_SERIES.map(({ coin }) => coin.id)).toEqual(
+      COINS.map(({ id }) => id)
+    )
   })
 
   it("goes by the newest look of a bot, whichever side that was about", () => {
@@ -65,9 +66,10 @@ describe("the coins in the bar", () => {
     expect(asked).toBe(BAR_SERIES.length)
     expect(first.find(({ id }) => id === "ETH")).toMatchObject({
       ...{ price: null, bid: 4_200, ask: 4_400, up: 0.7 },
+      ...{ isUnread: false, closeTs: Date.UTC(2027, 0, 5, 15, 15) },
     })
     expect(first.find(({ id }) => id === "SOL")).toMatchObject({
-      ...{ bid: null, ask: null, up: null },
+      ...{ bid: null, ask: null, up: null, isUnread: true },
     })
     await read(NOW + 2_000, [])
     expect(asked).toBe(2 * BAR_SERIES.length)
