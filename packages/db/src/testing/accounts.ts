@@ -19,7 +19,7 @@ import {
   takeLease,
   writeStatus,
 } from "../customer-bots"
-import { deletePaperRun } from "../deleted-runs"
+import { deleteWholeRun } from "../deleted-runs"
 import {
   saveAlerts,
   saveBotHistory,
@@ -209,7 +209,7 @@ export async function fillAccount(db: Db, n: number): Promise<AccountViewer> {
         fills: [],
         equity: [],
       })
-      await deletePaperRun(tx, viewer, "deleted")
+      await deleteWholeRun(tx, viewer, "deleted")
       await saveAlerts(tx, viewer, [
         { id: "alert", ts: NOW, kind: "news", item: newsItem() },
       ])
