@@ -69,7 +69,7 @@ role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath
 3. `sudo ktrader-web update <commit>`. It fetches `ghcr.io/macanderson/ktrader-web:<commit>`,
    applies the migrations, starts it, and takes it back when it does not answer. The script, the
    unit and the timers come out of the same image, so a job that is new, gone or moved in
-   `vercel.json` needs no other step. What `web.env` says stays as it is. It has to end with
+   `jobs.json` needs no other step. What `web.env` says stays as it is. It has to end with
    `<commit> runs, with its script, unit and timers.`
 
 **When it ends with `<commit> runs.` and no more**, the script on the server is an older one. That one
