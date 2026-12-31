@@ -58,6 +58,8 @@ export const PATHS = {
   ownTrades: "/api/bot/own-trades",
   deleteRun: "/api/bot/runs/delete",
   report: "/api/bot/report",
+  /** The signs of the watch: `WatchStanding` for one bot. */
+  watch: "/api/bot/watch",
 } as const
 
 /** What one of the two accounts is worth, for the bar at the top of every page. */

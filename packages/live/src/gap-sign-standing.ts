@@ -1,6 +1,7 @@
 /**
  * How each gap sign of the watch stands, for whoever asks. The capability `watch_read`
- * gives it to the agent, MCP, the command line and HTTP, so its names are plain words.
+ * gives it to the agent, MCP, the command line and HTTP, and the Bot page shows it, so its names
+ * are plain words.
  *
  * Everything is read from the stored document, so the answer is what the watch job
  * last wrote (`jobs/watch.ts`). Nothing is worked out again from a market.
@@ -30,6 +31,7 @@ import { resultSignStandings } from "./result-sign-standing"
 import type { ResultSignStanding } from "./result-sign-standing"
 import { resultSignDocuments } from "./result-signs"
 import {
+  gapSignWords,
   USUAL_WATCH_STATE,
   watchStateDocument,
   watchYears,
@@ -68,6 +70,8 @@ export interface GapSignStanding {
   series: string
   /** `Coin.id` of the coin it is about. */
   coin: string
+  /** The series in words. */
+  contracts: string
   /**
    * - `not_begun`: it has no first day. It takes no day, and nothing of its series is read.
    * - `filling`: no day has scored yet. A day before `firstDay` only fills its past,
@@ -141,6 +145,7 @@ export function gapSignStanding(
   return {
     series: dataset,
     coin,
+    contracts: gapSignWords(dataset),
     stage:
       rule.firstPlace === null
         ? "not_begun"

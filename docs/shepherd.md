@@ -210,6 +210,9 @@ Rules that every use of the watch keeps:
   what the watch job stored, and it says so when that cannot be read. A sign starts again at zero on the day it rings, so the days of its alarms are part
   of the answer. The numbers are worked out from Kalshi's prices: the capability needs an account that may read
   the journal.
+- **The Bot page shows the same standing** under "Profit and loss", below the trades found against the tests
+  (`apps/web/components/bot/watch.tsx`, `GET /api/bot/watch`): the gap signs, which are the same for every bot, and
+  the two signs of that bot. A sign that its strategy cannot have and one that is `idle` are left out there.
 - **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of

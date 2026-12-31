@@ -54,6 +54,7 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/api/bot/history",
     "/api/bot/activity",
     "/api/bot/report",
+    "/api/bot/watch",
     "/api/backtest",
     "/api/backtest/rules",
     "/api/backtest/runs",

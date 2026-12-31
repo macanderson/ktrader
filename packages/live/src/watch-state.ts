@@ -104,7 +104,7 @@ export function seriesWords(series: string): string {
 }
 
 /** The same for a gap sign, by the dataset that it reads. */
-const gapSignWords = (dataset: string): string =>
+export const gapSignWords = (dataset: string): string =>
   seriesWords(
     UPDOWN_SERIES.find((one) => one.dataset === dataset)?.series ?? dataset
   )
@@ -139,7 +139,7 @@ const WORDS: Readonly<Record<State, { title: string; sure: string }>> = {
   },
 }
 const NOTHING_STOPS =
-  "This sign is still in its test, and it stops nothing: the bot trades on. To see all signs, ask the agent in ktrader how the watch stands."
+  "This sign is still in its test, and it stops nothing: the bot trades on. To see how the signs stand, open the bot in ktrader."
 
 const idOf = (...parts: readonly (string | number)[]): string =>
   parts.join("-").replaceAll(/[^A-Za-z0-9]+/g, "-")

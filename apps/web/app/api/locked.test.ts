@@ -38,6 +38,7 @@ import { GET as getBotActivity } from "./bot/activity/route"
 import { POST as postCommand } from "./bot/commands/route"
 import { GET as getBotHistory } from "./bot/history/route"
 import { GET as getBotReport } from "./bot/report/route"
+import { GET as getBotWatch } from "./bot/watch/route"
 import { POST as postOwnPrice } from "./bot/own-trades/route"
 import { POST as postDeleteRun } from "./bot/runs/delete/route"
 import { GET as getBot } from "./bot/route"
@@ -142,6 +143,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/bot/activity", () => getBotActivity()],
   ["GET /api/bot/history", () => getBotHistory(get("/api/bot/history"))],
   ["GET /api/bot/report", () => getBotReport(get("/api/bot/report"))],
+  ["GET /api/bot/watch", () => getBotWatch(get("/api/bot/watch"))],
   [
     "POST /api/bot/commands",
     () => postCommand(post("/api/bot/commands", STOP, SAME_SITE)),
