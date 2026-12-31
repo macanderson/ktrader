@@ -60,9 +60,12 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   | repair           | the database or the store did not answer                                                         |
   | shepherd         | the last wake ended without a report, until one ends with it                                     |
   | track            | the database or the store did not answer                                                         |
+  | scores           | something went wrong before a single strategy or setup was tested                                |
+  | watch            | a sign could not be fed, also when others were                                                   |
+  | candidates       | the candidates or the saved days could not be read, or a day has waited too long for a part      |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
-  stays `200`. So does the answer of a job that has nothing to work with because
+  stays `200`. For watch and candidates every `problem` counts as failed. `200` is also the answer of a job that has nothing to work with because
   something is not connected. Results that do not come in are something smaller too:
   the next run asks again, and `GET /api/jobs/health` says so when that goes on.
 
@@ -90,9 +93,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   well before it. A second step of learning only starts with 200
   seconds left, a second day of the history or the archive with 400.
 - **Secrets.** Every string in an answer or in the log passes through
-  `withoutSecrets`, which hides the values of `CRON_SECRET`, `DATABASE_URL`,
-  `BLOB_*`, `KALSHI_*`, `POSTGRES_*`, `PG*`, `RECORDER_SECOND_BLOB_TOKEN`,
-  `RECORDER_NOTIFY_URL` and `OWNER_ACCESS_KEY`.
+  `withoutSecrets`, which hides the values of every secret setting (`SECRET_NAMES` in
+  `apps/web/server/secrets.ts`).
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
@@ -111,9 +113,11 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   more than its four tries (`BULK_PATIENCE`), about two minutes. An outage lasts longer than
   that, so it has no more than the four. When a part of a day still fails, its other requests are
   called off (`createBarsLoader`), so that the next one to read does not stand in line behind them.
-- **Neon.** Only two jobs touch Neon. The minute job does it through `flushJournal`,
+- **Neon.** Three jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
-  after that, once an hour, while Neon is still awake.
+  after that, once an hour, while Neon is still awake. The track job reads the bots' runs
+  and trades at minute 31 of every hour, a minute after the copy of the half hour. The shepherd
+  can read it too while it is awake, through the capabilities.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
   `packages/live/src/bars.ts`. Kalshi's weekly maintenance takes two. Learning waits
   that long for a market that Kalshi lists without a result, and one hour for one
