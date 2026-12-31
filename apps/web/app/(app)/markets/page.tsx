@@ -1,19 +1,18 @@
-import { can } from "@ktrader/db"
 import { SERIES_FACTS } from "@ktrader/kalshi/contract-kinds"
 import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { botTools } from "@/app/api/bot/tools"
 import { SampleNote } from "@/app/journal/sample-note"
-import { readTrading } from "@/app/trading/load"
 import { NOT_TRADED } from "@/app/trading/model"
+import { NoAnswer } from "@/components/no-answer"
 import { PageHeader } from "@/components/page-header"
 import {
   MarketList,
   MarketsSkeleton,
   MarketsView,
 } from "@/components/views/markets"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Markets" }
 
@@ -30,8 +29,9 @@ export default function MarketsPage() {
 
 async function Markets() {
   await connection()
-  const [paper, real] = [await botTools("paper"), await botTools("real")]
-  if (!can(paper.viewer, "practice_bot"))
+  const read = await pageReading("trading", null)
+  if (!read.ok) return <NoAnswer />
+  if (!read.value)
     return (
       <MarketList
         contracts={SERIES_FACTS.map((facts) => ({ facts, ...NOT_TRADED }))}
@@ -39,8 +39,8 @@ async function Markets() {
     )
   return (
     <>
-      <SampleNote sample={paper.sample} />
-      <MarketsView first={await readTrading({ paper, real })} />
+      <SampleNote sample={read.value.sample} />
+      <MarketsView first={read.value.trading} />
     </>
   )
 }

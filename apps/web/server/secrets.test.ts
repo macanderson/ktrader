@@ -8,19 +8,32 @@ import { logError } from "./log"
 import { withoutSecrets } from "./secrets"
 import { loggedLines } from "./testing"
 
-/** What the agent's ways in and its providers use. Made up: they open nothing. */
-const OF_THE_AGENT = {
+/** What the ways in for programs and the providers of the agent use. Made up: they open nothing. */
+const OF_PROGRAMS = {
   AGENT_ACCESS_TOKEN: "a-made-up-token-for-programs-0123456789",
   ANTHROPIC_API_KEY: "sk-ant-made-up-0123456789",
   OPENROUTER_API_KEY: "sk-made-up-0123456789",
   STELLA_TOKEN: "a-made-up-token-for-the-engine",
+  KTRADER_WIDGET_TOKEN: "a-made-up-token-for-widgets-0123456789",
 }
 
 /** Settings that the code reads and whose values anyone may see. */
 const OPEN = [
   "AGENT_TURN_LIMIT_USD",
+  "AWS_REGION",
+  "BACKEND_URL",
+  // The certificate of an authority, never its key.
+  "DATABASE_CA",
+  "DATABASE_POOL_SIZE",
+  "E2E_FRONTEND_DIR",
   "JOURNAL_KEEP_DAYS",
   "JOURNAL_LIMIT_MB",
+  "KTRADER_ADDRESS",
+  "KTRADER_BALANCER",
+  "KTRADER_BRANCH",
+  "KTRADER_COMMIT",
+  "KTRADER_JOBS",
+  "KTRADER_MCP_HOST",
   "KTRADER_SAMPLE_RECORDS",
   "NODE_ENV",
   "OWNER_LOCK",
@@ -151,7 +164,7 @@ describe("withoutSecrets", () => {
 
   it("hides every setting that the code reads, unless it is known to be open", async () => {
     const read = await settingsRead()
-    for (const name of [...Object.keys(OF_THE_AGENT), "DATABASE_URL"])
+    for (const name of [...Object.keys(OF_PROGRAMS), "DATABASE_URL"])
       expect([...read.keys()]).toContain(name)
     const unknown = [...read].filter(
       ([name]) =>
@@ -165,7 +178,7 @@ describe("withoutSecrets", () => {
     ).toEqual([])
   })
 
-  it.each(Object.entries(OF_THE_AGENT))(
+  it.each(Object.entries(OF_PROGRAMS))(
     "keeps %s out of the log and out of what the page is sent",
     (name, value) => {
       vi.stubEnv(name, value)

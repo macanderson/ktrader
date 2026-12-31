@@ -25,7 +25,7 @@
  */
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync, statSync } from "node:fs"
-import { dirname, join, relative } from "node:path"
+import { basename, dirname, join, relative } from "node:path"
 import { describe, it } from "node:test"
 
 import ts from "typescript"
@@ -280,9 +280,11 @@ describe("the walk of this check", () => {
       const [out, entry] = [built, source].map((path) =>
         relative("apps/bot", path)
       )
+      const name = basename(out, ".mjs")
       assert.ok(
-        build.includes(`entryPoints: ["${entry}"]`) &&
-          build.includes(`outfile: "${out}"`),
+        build.includes(`entryPoints: { ${name}: "${entry}" }`) &&
+          build.includes(`outdir: "${dirname(out)}"`) &&
+          build.includes('outExtension: { ".js": ".mjs" }'),
         `apps/bot/deploy/bundle.mjs no longer makes ${out} from ${entry} alone. Bring BUILT_FROM in .github/checks/bot-imports.test.mjs up to date.`
       )
     }

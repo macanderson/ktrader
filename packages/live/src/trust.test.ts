@@ -489,15 +489,27 @@ describe("readLearned", () => {
     expect(await readLearning(store)).toEqual({
       learned: { [SERIES]: learned },
       through: { [SERIES]: CLOSE },
+      taughtDay: { [SERIES]: Math.floor(CLOSE / DAY) },
       standInFrom: {},
     })
     expect(await readLearning(store, ["KXBTCD"])).toEqual({
       learned: {},
       through: {},
+      taughtDay: {},
       standInFrom: {},
     })
     // A day without a trade taught nothing.
     await advanceTrust(store, "KXBTCD", () => Promise.resolve([]), NOW)
     expect(await readLearned(store)).toEqual({ [SERIES]: learned })
+  })
+
+  it("says by which day a market taught last, while learning goes on without one", async () => {
+    const store = memoryStore()
+    await catchUp(store, fakePast().load, NOW)
+    // Kalshi answers for none of the markets any more.
+    await catchUp(store, () => Promise.resolve([]), NOW + 2 * DAY)
+    const { through, taughtDay } = await readLearning(store, [SERIES])
+    expect(through[SERIES]).toBeGreaterThan(CLOSE + DAY)
+    expect(taughtDay[SERIES]).toBe(Math.floor(CLOSE / DAY))
   })
 })

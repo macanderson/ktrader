@@ -38,6 +38,8 @@ export interface Tools {
   stella: readonly string[]
   overlayOf: (effort: NonNullable<Saved["effort"]>) => string
   atOnce: number
+  /** How long one turn may run. */
+  turnLimitMs: number
   /** Where the owner puts the keys. */
   parameters: string
   now: () => number
@@ -314,6 +316,7 @@ export function openSessions(tools: Tools): Sessions {
         updatedTs: at,
         turns: 0,
         costUsd: 0,
+        isCostReported: true,
         pull: null,
         stella: null,
         next: [],
@@ -404,6 +407,7 @@ const shown = ({
   updatedTs,
   turns,
   costUsd,
+  isCostReported,
   pull,
 }: Saved): CodingSession => ({
   id,
@@ -419,5 +423,6 @@ const shown = ({
   updatedTs,
   turns,
   costUsd,
+  isCostReported,
   pull,
 })

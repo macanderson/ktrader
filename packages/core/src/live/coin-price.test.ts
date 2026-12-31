@@ -428,6 +428,28 @@ describe("minutes and volatility", () => {
     expect(bitcoin.volatility(T)).not.toBeNull()
   })
 
+  // A source that fails partway: `loadMinuteHistory` then has Kraken's twelve hours alone.
+  it("keeps the minutes that a shorter history does not reach back to", () => {
+    const { hours, minutes, horizons } = BITCOIN_MODEL
+    const night = { ts: T - 2 * 1_440 * MINUTE, hours, minutes, horizons }
+    const [full, short] = [createCoinPrice(), createCoinPrice()]
+    for (const price of [full, short]) price.addHistory(closes)
+    short.addHistory(closes.slice(-720))
+    expect(full.volatility(T, [night])).not.toBeNull()
+    expect(short.volatility(T, [night])).toEqual(full.volatility(T, [night]))
+    expect(short.windowBefore(T, [night])).toBe(full.windowBefore(T, [night]))
+  })
+
+  it("holds no more than two days of minutes for one history after another", () => {
+    const bitcoin = createCoinPrice()
+    const days = history(T, 3_000)
+    bitcoin.addHistory(days.slice(0, 2_000))
+    bitcoin.addHistory(days.slice(2_000))
+    // 2,880 are held, so the one that ended 2,879 minutes back is the oldest.
+    expect(bitcoin.closeBefore(T - 2_879 * MINUTE)).not.toBeNull()
+    expect(bitcoin.closeBefore(T - 2_880 * MINUTE)).toBeNull()
+  })
+
   it("starts again after a long gap, once a whole minute has been seen", () => {
     const bitcoin = createCoinPrice()
     bitcoin.addHistory(closes)

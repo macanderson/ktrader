@@ -12,6 +12,7 @@ import {
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
   signInPath,
+  WIDGET_PATH,
 } from "./gate"
 import type { LockFacts, LockState } from "./lock"
 import { noKey, SIGNED_OUT } from "./lock"
@@ -48,8 +49,12 @@ const ADDRESSES: Record<RouteClass, string[]> = {
   ],
   health: ["/api/recorder/health", "/api/jobs/health"],
   program: ["/api/mcp", "/api/capabilities", "/api/capabilities/bot_status"],
+  widget: [WIDGET_PATH],
   api: [
     "/api/bot",
+    "/api/bots",
+    "/api/bots/run",
+    "/api/bots/summary/more",
     "/api/bot/commands",
     "/api/bot/history",
     "/api/bot/activity",
@@ -115,6 +120,7 @@ const ask = (
     hasSession: false,
     hasJobSecret: false,
     hasAgentToken: false,
+    hasWidgetToken: false,
     ...parts,
   })
 
@@ -295,6 +301,22 @@ describe.each<LockState>(["locked", "no_key"])("decide: %s", (lock) => {
         )
   })
 
+  it("takes the widgets' token for the summary of the bots, only to read, and nowhere else", () => {
+    const hasWidgetToken = true
+    expect(ask(WIDGET_PATH, { lock })).toEqual(refused(lock))
+    for (const method of ["GET", "HEAD"])
+      expect(ask(WIDGET_PATH, { lock, hasWidgetToken, method })).toEqual(PASS)
+    for (const method of ["POST", "PUT", "DELETE"])
+      expect(ask(WIDGET_PATH, { lock, hasWidgetToken, method })).toEqual(
+        refused(lock)
+      )
+    for (const kind of KINDS.filter((kind) => kind !== "widget"))
+      for (const pathname of ADDRESSES[kind])
+        expect(ask(pathname, { lock, hasWidgetToken }), pathname).toEqual(
+          ask(pathname, { lock })
+        )
+  })
+
   it("shows the health of the recorder and of the jobs to the jobs' secret, and to nobody without", () => {
     for (const pathname of ADDRESSES.health)
       for (const hasSession of sessions) {
@@ -380,6 +402,7 @@ describe("decide: locked and nobody can sign in", () => {
         hasSession,
         hasJobSecret: false,
         hasAgentToken: false,
+        hasWidgetToken: false,
       })
     for (const hasSession of [false, true]) {
       for (const pathname of [...ADDRESSES.api, ...HEALTH_PATHS])

@@ -25,13 +25,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { PAST_SERIES } from "../bars"
 import { systemClock } from "../clock"
 import { fakePast } from "../testing/fake-past"
-import { DATASETS, runHistory } from "./history"
+import { DATASETS, readDatasets, runHistory } from "./history"
 import { runMinute } from "./minute"
 import { runNews } from "./news"
 import {
   loadArchive,
   loadArchiveDay,
-  loadDatasets,
   loadFlowHistory,
   loadFreshness,
   loadJournal,
@@ -347,8 +346,8 @@ describe("the readers, after the jobs have run", () => {
     expect(await loadNews(blobLike())).toBeNull()
   })
 
-  it("loadDatasets and loadArchive read what their jobs left", async () => {
-    const datasets = await loadDatasets(store)
+  it("readDatasets and loadArchive read what their jobs left", async () => {
+    const datasets = await readDatasets(store)
     // In the order of the job's list: Bitcoin's two, then one for each other coin.
     const ids = datasets.map(({ manifest }) => manifest.info.id)
     expect(ids).toEqual(DATASETS.map(({ id }) => id))
@@ -393,6 +392,7 @@ describe("the readers, after the jobs have run", () => {
     expect(await loadFreshness(blobLike())).toEqual({
       news: null,
       learned: Object.fromEntries(PAST_SERIES.map((series) => [series, null])),
+      taughtDay: {},
       nights: {},
       datasets: {},
       archive: {},

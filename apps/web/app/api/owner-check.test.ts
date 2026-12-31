@@ -196,6 +196,8 @@ describe("every route under /api", () => {
       // The owner's own programs get through with their token, and only here.
       if (file.startsWith("capabilities/") || file === "mcp/route.ts")
         return ["program"]
+      // The widgets get through with a token that opens this and nothing else.
+      if (file === "bots/summary/route.ts") return ["widget"]
       return ["api"]
     }
     for (const file of files)
@@ -212,6 +214,7 @@ describe("every route under /api", () => {
         hasSession: false,
         hasJobSecret: false,
         hasAgentToken: false,
+        hasWidgetToken: false,
       })
       const isOpen = file.startsWith("cron/") || IN_AND_OUT.includes(file)
       expect(decision.do, name).toBe(isOpen ? "pass" : "refuse")
@@ -326,8 +329,6 @@ describe("every file that reads the owner's data on the server", () => {
       "server/capabilities/invoke.ts asks for the feature of each capability.",
     "app/flow/kept.ts": "app/(app)/flow/page.tsx names the feature first.",
     "app/journal/sources.ts": "The Journal and the Lab ask can().",
-    "app/settings/[page]/page.tsx": "It asks for each setting on its own.",
-    "components/shell/account.tsx": "Everybody has a name and a way out.",
   }
 
   async function sourcesIn(folder: string): Promise<string[]> {
@@ -346,11 +347,55 @@ describe("every file that reads the owner's data on the server", () => {
       expect(why, file).toMatch(/\.$/)
   })
 
+  /** The source of each reading in `server/pages/readings.ts`, by its name. */
+  const readingsOf = (source: string): Map<string, string> => {
+    const starts = [...source.matchAll(/^ {2}(\w+): reading\b/gm)]
+    return new Map(
+      starts.map((match, index) => [
+        match[1] ?? "",
+        source.slice(match.index, starts[index + 1]?.index),
+      ])
+    )
+  }
+
   it("shows News and the kept Flow history only with a feature", async () => {
-    for (const page of ["app/(app)/news/page.tsx", "app/(app)/flow/page.tsx"])
-      expect(await readFile(path.join(WEB, page), "utf8"), page).toMatch(
-        ASKS_FEATURE
+    const readings = readingsOf(
+      await readFile(path.join(WEB, "server/pages/readings.ts"), "utf8")
+    )
+    expect(readings.get("news")).toMatch(ASKS_FEATURE)
+    expect(readings.get("flow")).toMatch(ASKS_FEATURE)
+  })
+
+  it("asks in every reading of a page before it reads, or with what it reads through", async () => {
+    const source = await readFile(
+      path.join(WEB, "server/pages/readings.ts"),
+      "utf8"
+    )
+    const readings = readingsOf(source)
+    expect(readings.size).toBeGreaterThanOrEqual(19)
+    // These open the tools, which ask for the owner: see the list above.
+    const FIRST =
+      /async \([^)]*\) => \{\s*(?:await requireOwnerPage\(\)|const viewer = await requireViewerPage\("\w+"\)|const bots = await bothBots\(\)|const tools = await botTools\("paper"\)|const found = await onList\(id, botTools\)|const context = await request(?:Wakes|Candidates)\(\)|const tools = await backtestTools\(\)|const sources = await requestSources\(\))/
+    for (const [name, reading] of readings) expect(reading, name).toMatch(FIRST)
+  })
+
+  it("is not a page or a component: those ask `pageReading`, which a frontend needs", async () => {
+    const REACHES =
+      /\b(getDocuments|getDb|getViewer|getProfile|botTools|backtestTools|requestSources|requestWakes|requestCandidates|currentFlowHistory|missingSettings)\(/
+    const shown = (
+      await Promise.all(
+        ["app", "components"].map((folder) => sourcesIn(path.join(WEB, folder)))
       )
+    )
+      .flat()
+      .filter((full) => full.endsWith(".tsx"))
+    expect(shown.length).toBeGreaterThan(50)
+    for (const full of shown) {
+      const source = await readFile(full, "utf8")
+      // The browser has no storage to read.
+      if (source.startsWith('"use client"')) continue
+      expect(source, full).not.toMatch(REACHES)
+    }
   })
 
   it("asks who is there in the same file, and names a feature or is on the list", async () => {
@@ -390,9 +435,7 @@ describe("every file that reads the owner's data on the server", () => {
         "app/api/stream/route.ts",
         "app/flow/kept.ts",
         "app/journal/sources.ts",
-        "app/(app)/news/page.tsx",
-        "app/settings/[page]/page.tsx",
-        "components/shell/account.tsx",
+        "server/pages/readings.ts",
       ])
     )
   })

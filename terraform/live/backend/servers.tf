@@ -12,6 +12,39 @@ resource "aws_vpc_security_group_ingress_rule" "app" {
   to_port                      = local.port
 }
 
+# A job that somebody starts by hand runs on the one machine that does the jobs, whichever of the two
+# the load balancer picked for the request.
+resource "aws_vpc_security_group_ingress_rule" "each_other" {
+  security_group_id            = aws_security_group.backend.id
+  description                  = "The other machine of the backend, to start a job"
+  referenced_security_group_id = aws_security_group.backend.id
+  ip_protocol                  = "tcp"
+  from_port                    = local.port
+  to_port                      = local.port
+}
+
+resource "aws_vpc_security_group_egress_rule" "each_other" {
+  security_group_id            = aws_security_group.backend.id
+  description                  = "The other machine of the backend, to start a job"
+  referenced_security_group_id = aws_security_group.backend.id
+  ip_protocol                  = "tcp"
+  from_port                    = local.port
+  to_port                      = local.port
+}
+
+data "aws_route53_zone" "internal" {
+  name   = "ktrader.internal"
+  vpc_id = data.aws_vpc.main.id
+}
+
+resource "aws_route53_record" "jobs" {
+  zone_id = data.aws_route53_zone.internal.zone_id
+  name    = local.jobs_name
+  type    = "A"
+  ttl     = 60
+  records = [aws_instance.backend[local.jobs_on].private_ip]
+}
+
 # 80: Ubuntu's own packages, which are signed. 443: Kalshi, the exchanges, the models, AWS.
 # 5432: Neon until the database moves, then only our own, through the group ktrader-database-clients.
 resource "aws_vpc_security_group_egress_rule" "out" {
@@ -110,6 +143,7 @@ resource "aws_instance" "backend" {
     port     = local.port
     mcp_host = local.hosts.mcp
     jobs     = var.are_jobs_on && each.key == local.jobs_on ? "on" : "off"
+    jobs_at  = each.key == local.jobs_on ? "" : "http://${local.jobs_name}:${local.port}"
   })
 
   metadata_options {

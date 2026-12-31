@@ -16,6 +16,14 @@ const NAMES: Record<SpeedKey, { name: string; what: string }> = {
   saved: { name: "Writes", what: "Until the order was safely written down" },
   sent: { name: "Sending", what: "Until the order left" },
   answered: { name: "Exchange's answer", what: "Until the exchange answered" },
+  tick: {
+    name: "Index to order",
+    what: "From the second of the index reading until the order left",
+  },
+  heard: {
+    name: "The bot's part of it",
+    what: "From when that reading came in until the order left",
+  },
 }
 
 export const speedName = (key: SpeedKey): { name: string; what: string } =>

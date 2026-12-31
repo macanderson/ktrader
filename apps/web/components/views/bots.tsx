@@ -17,6 +17,7 @@ import type { BotsView as Bots } from "@/app/bots/api"
 import { BOTS_PATH } from "@/app/bots/client"
 import { BotTable } from "@/components/bots/bot-table"
 import { askForChange, type ChangeList } from "@/components/bots/change"
+import { EachVersion } from "@/components/bots/each-version"
 import { NewBot } from "@/components/bots/new-bot"
 import { ShareOut } from "@/components/bots/share-out"
 import { DataTable } from "@/components/data-table"
@@ -42,6 +43,11 @@ export const BotsSkeleton = () => (
     </div>
   </>
 )
+
+const withoutWords = (count: number): string =>
+  count === 1
+    ? "1 strategy version has no paper bot"
+    : `${count} strategy versions have no paper bot`
 
 /** Every bot: those with real money and how they share the account, those on paper, and those that were put away. */
 export function BotsView({
@@ -70,7 +76,7 @@ export function BotsView({
     }
     return changed
   }
-  const { bots, away, capital, taken, noNewBot } = value
+  const { bots, away, capital, taken, noNewBot, toMake } = value
   const real = bots.filter(({ bot }) => bot.side === "real")
   const paper = bots.filter(({ bot }) => bot.side === "paper")
   return (
@@ -106,7 +112,20 @@ export function BotsView({
         </Panel>
         <Panel
           title="Paper"
-          explain="Each paper bot has a practice account of its own, so you can run as many as you like beside each other."
+          explain="Each paper bot has a practice account of its own, so you can run as many as you like beside each other. With one for every version of a strategy, you see whether each does what its tests found."
+          fact={
+            toMake !== null && toMake.length > 0 && withoutWords(toMake.length)
+          }
+          action={
+            <EachVersion
+              toMake={toMake}
+              onChange={onChange}
+              onEnd={(problem) => {
+                setNotYet(problem)
+                again()
+              }}
+            />
+          }
         >
           <BotTable side="paper" caption="Paper bots" bots={paper} />
         </Panel>

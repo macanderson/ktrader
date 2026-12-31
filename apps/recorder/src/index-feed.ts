@@ -5,7 +5,8 @@
  *
  * Only Bitcoin's name on this channel, BRTI, was ever seen. If Kalshi does not
  * accept the names of the other coins, the feed goes on with BRTI alone and
- * says so.
+ * says so. Once it has accepted them all, they are asked for from then on: a
+ * later refusal says nothing about the names.
  */
 import type { Agent } from "node:http"
 
@@ -59,6 +60,8 @@ export class IndexFeed {
   private connection: Connection
   /** The coins whose names are asked for. Fewer than all after Kalshi turned the others down. */
   private asked: string[]
+  /** Kalshi took all the names once, so they are right. */
+  private acceptedAll = false
   private unacceptedSince: number | null = null
   private startedTs = 0
   private paused = false
@@ -126,6 +129,8 @@ export class IndexFeed {
             now
           )
       }
+    if (connection.has(CHANNEL) && this.asked.length === this.coins.length)
+      this.acceptedAll = true
     const waiting =
       connection.isOpen &&
       !connection.has(CHANNEL) &&
@@ -135,7 +140,8 @@ export class IndexFeed {
     if (
       this.unacceptedSince !== null &&
       now - this.unacceptedSince >= ACCEPT_WITHIN &&
-      this.asked.length > 1
+      this.asked.length > 1 &&
+      !this.acceptedAll
     )
       this.fallBack()
   }
