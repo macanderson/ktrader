@@ -28,6 +28,7 @@ import {
   inDollars,
   inPercent,
   contractWords,
+  plainEnding,
 } from "./plain"
 
 const MINUTE = 60_000
@@ -142,7 +143,7 @@ export const marketReaders: Pick<
     return yes({
       time: at(tools.now()),
       ...plainMarket(market),
-      result: market.spec.result,
+      result: plainEnding(endingOf(market.spec)),
       book: { yesBids: side(book?.bids), yesAsks: side(book?.asks) },
       trades: prints
         .slice(-trades)

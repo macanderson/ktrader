@@ -1,6 +1,7 @@
 /** The readers of what is written down: the journal, the lab, the watch, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
+import { dollars } from "@ktrader/ui/lib/format"
 
 import {
   askedContracts,
@@ -16,6 +17,7 @@ import { readSetupTests } from "../../app/bot/setup-tests"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
+import { DEFAULT_SETTINGS } from "../../lib/settings/values"
 import { missingSettings } from "../../lib/setup"
 
 import { readAgent, showAgent } from "../agent/provider"
@@ -55,6 +57,10 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   openDb: tools.openDb,
 })
 
+/** A share of the Kelly stake, which the settings keep in hundredths of a percent. */
+const inKellyPercent = (share: number): number => share / 100
+const DEFAULTS_NOTE = `A setting that is not listed has its default: a bankroll of ${dollars(DEFAULT_SETTINGS.bankroll, 0)}, ${inKellyPercent(Number(DEFAULT_SETTINGS.risk))}% of the Kelly stake, and no cap on a trade.`
+
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
 const found = async (check: () => Promise<Response>): Promise<unknown> => {
   const response = await check()
@@ -80,9 +86,11 @@ export const recordReaders: Pick<
   async journal_read({ show, before, most }, context) {
     const { data, held, problems, older, ts, from } = await readJournal(
       sourcesOf(context),
-      { show, before }
+      { show, before, most }
     )
     const entries = data?.entries ?? []
+    // Every row of the journal is shown, because `older` goes on after its last one.
+    const shown = from === "database" ? entries : entries.slice(0, most)
     return yes({
       newest: at(ts),
       readFrom: from,
@@ -92,7 +100,7 @@ export const recordReaders: Pick<
       calibration: data?.bins ?? [],
       picks: data?.picks ?? null,
       bySize: data?.tiers ?? [],
-      predictions: entries.slice(0, most).map(({ prediction, outcome }) => ({
+      predictions: shown.map(({ prediction, outcome }) => ({
         ticker: prediction.ticker,
         contract: contractWords(prediction),
         time: at(prediction.ts),
@@ -105,7 +113,7 @@ export const recordReaders: Pick<
             : `wait: ${prediction.verdict.reason}`,
         result: outcome?.result ?? null,
       })),
-      notShown: Math.max(0, entries.length - most),
+      notShown: entries.length - shown.length,
       older,
     })
   },
@@ -200,6 +208,14 @@ export const recordReaders: Pick<
       choice: choice.value,
     })
     if (!answer.ok) return answer
+    const read = answer.value.orders
+    // The page shows the newest run in place of one that it does not list. A program would take that for its answer.
+    if (run !== null && read.state === "ready" && read.runId !== run)
+      return no(
+        404,
+        "no_such_run",
+        "This run is not among the newest runs of this bot. bot_ledger reads any run of a bot."
+      )
     const {
       now,
       log,
@@ -292,7 +308,7 @@ export const recordReaders: Pick<
     const answer = await readAccount({ ...tools, viewer })
     if (!answer.ok) return answer
     const { storage, values } = answer.value
-    const { bankroll, ...others } = values
+    const { bankroll, risk, maxTrade, ...others } = values
     return yes({
       storage,
       saved: {
@@ -300,8 +316,15 @@ export const recordReaders: Pick<
         ...(typeof bankroll === "number" && {
           bankrollDollars: inDollars(bankroll),
         }),
+        ...(typeof risk === "number" && {
+          kellySharePercent: inKellyPercent(risk),
+        }),
+        // Null is no cap.
+        ...(typeof maxTrade === "number" && {
+          maxTradeDollars: inDollars(maxTrade || null),
+        }),
       },
-      note: "A setting that is not listed has its default: a bankroll of $1,000 and standard sizes.",
+      note: DEFAULTS_NOTE,
     })
   },
 

@@ -392,7 +392,14 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe('"older" of the answer before, for the next page.'),
-      most: z.int().min(1).max(200).default(40),
+      most: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(40)
+        .describe(
+          "How many rows of the permanent journal. The first page adds those that are newer than it."
+        ),
     }),
   }),
   lab_read: capability({
@@ -822,7 +829,9 @@ export const CAPABILITIES = {
         .max(120)
         .nullable()
         .default(null)
-        .describe("Null for the newest."),
+        .describe(
+          "One of the newest runs, which orders.runs lists. Null for the newest. bot_ledger reads any run."
+        ),
       before: z
         .string()
         .max(300)

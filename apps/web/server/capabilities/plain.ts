@@ -17,9 +17,13 @@ import type {
   OrderStats,
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
+import type {
+  PaperTotals,
+  PaperVerdict,
+} from "@ktrader/core/go-live/paper-record"
 import { ruleInWords } from "@ktrader/core/rules/describe"
 import { DOLLAR } from "@ktrader/core/units"
-import type { BotPlan, MarketKind } from "@ktrader/core"
+import type { BotPlan, Ending, MarketKind } from "@ktrader/core"
 import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
 import { sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
@@ -92,6 +96,35 @@ export const inPercent = <T extends number | null>(value: T): Maybe<T> =>
 export const at = <T extends number | null | undefined>(
   ts: T
 ): string | null => (ts == null ? null : new Date(ts).toISOString())
+
+/** The side that won. A market that was settled in between says what each YES contract paid. */
+export const plainEnding = (
+  ending: Ending | null
+): "yes" | "no" | { yesPaidCents: number } | null =>
+  typeof ending === "number" ? { yesPaidCents: inCents(ending) } : ending
+
+/** What a contract makes, from micro-dollars to hundredths of a cent. */
+const microsInCents = (value: Micros | null): number | null =>
+  value === null ? null : Math.round((value / DOLLAR) * 10_000) / 100
+
+const plainPaperTotals = (totals: PaperTotals) => ({
+  orders: totals.orders,
+  contracts: inContracts(totals.qty),
+  days: totals.days,
+  profitDollars: inDollars(totals.pnl),
+  centsAContractAfterFees: microsInCents(totals.perContract),
+  plusOrMinusCents: microsInCents(totals.margin),
+})
+
+const plainVerdict = (verdict: PaperVerdict) => ({
+  time: at(verdict.ts),
+  result: verdict.result,
+  ...plainPaperTotals(verdict),
+  largestFallDollars: inDollars(verdict.fall),
+  passesAboveCentsAContract: microsInCents(verdict.lines.perContract),
+  deepFallDollars: inDollars(verdict.lines.fall),
+  ordersSinceTheLastVerdict: plainPaperTotals(verdict.since),
+})
 
 const WINDOW_MS = 15 * 60_000
 
@@ -235,7 +268,7 @@ export const plainTrade = (trade: BotTrade) => ({
   paidDollars: inDollars(trade.paid),
   averagePriceCents: inCents(trade.price),
   feesDollars: inDollars(trade.fees),
-  result: trade.result,
+  result: plainEnding(trade.result),
   profitDollars: inDollars(trade.pnl),
 })
 
@@ -476,19 +509,19 @@ export function plainReading(
       paperRun: status.paperRecord
         ? {
             since: at(status.paperRecord.openedTs),
-            totals: status.paperRecord.totals,
+            ...plainPaperTotals(status.paperRecord.totals),
             largestFallDollars: inDollars(status.paperRecord.fall),
             nextVerdictAtOrders: status.paperRecord.nextLook,
-            verdicts: status.paperRecord.verdicts,
+            verdicts: status.paperRecord.verdicts.map(plainVerdict),
           }
         : null,
       endedPaperRuns:
         status.endedPaperRuns?.map((one) => ({
           since: at(one.openedTs),
           until: at(one.endedTs),
-          totals: one.totals,
+          ...plainPaperTotals(one.totals),
           largestFallDollars: inDollars(one.fall),
-          verdicts: one.verdicts,
+          verdicts: one.verdicts.map(plainVerdict),
         })) ?? null,
       atRiskDollars: inDollars(status.atRisk),
       profitTodayDollars: inDollars(status.pnlToday),

@@ -65,13 +65,13 @@ export type ReadDatabase = (
 export async function journalFromDatabase(
   openDb: Sources["openDb"],
   quarter: number,
-  { show, before }: JournalRequest
+  { show, before, most = MOST }: JournalRequest
 ): Promise<JournalPage | null> {
   const db = await openDb()
   if (!db) return null
   return loadJournal(db, quarter, {
     entries: {
-      limit: MOST,
+      limit: most,
       cursor: before,
       ...(show === "scored" && { secondsLeft: SCORED_SECONDS_LEFT }),
       ...(show === "calls" && { trades: true }),
