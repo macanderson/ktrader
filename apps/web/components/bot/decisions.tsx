@@ -297,7 +297,8 @@ function OwnPriceForm({
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        if (typed === null) setProblem("Enter the price of one contract.")
+        if (typed === null || Number.isNaN(typed))
+          setProblem("Enter the price of one contract.")
         else void save(priceFromCents(typed))
       }}
       className="flex flex-wrap items-start gap-3 border-t pt-5"
