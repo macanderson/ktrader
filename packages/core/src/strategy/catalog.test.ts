@@ -352,6 +352,27 @@ describe("the list of strategies", () => {
     }
   })
 
+  it("says in its line when a version sells by the clock or by its signal", () => {
+    const told: Record<number, string> = {
+      60: "sells after 60 seconds",
+      120: "sells after 2 minutes",
+    }
+    const early = STRATEGY_VERSIONS.filter(
+      ({ rule: { exit } }) =>
+        exit.after !== null || exit.beforeClose !== null || exit.onReversal
+    )
+    expect(early.length).toBeGreaterThan(0)
+    for (const { id, note, rule } of early) {
+      const { after, beforeClose, onReversal } = rule.exit
+      if (after !== null)
+        expect(note, id).toContain(told[after] ?? `${after} seconds`)
+      // In these rules a holding time is over by then, so only without one does the close show.
+      else if (beforeClose !== null)
+        expect(note, id).toContain(`${beforeClose} seconds before the close`)
+      if (onReversal) expect(note, id).toContain("when the signal turns")
+    }
+  })
+
   it("keeps the ideas that were once taken out, after the versions that came before them", () => {
     expect(STRATEGIES.map(({ id }) => id)).toEqual([
       "learned-odds",

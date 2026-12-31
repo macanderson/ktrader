@@ -1,5 +1,5 @@
 /** What the bot does when something goes wrong for a moment: it must not end its run over it, and it must come back by itself. */
-import type { OrderRequest, Position } from "@ktrader/core"
+import type { OrderRequest, Position, Rule } from "@ktrader/core"
 import { CONTRACT, DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
 import {
   openAccount,
@@ -36,11 +36,13 @@ import {
 import type { Bench } from "./testing/bench"
 import {
   A,
+  B,
   first,
   positionOf,
   setUp,
   stopAll,
   TAKE,
+  TIMING,
   WAIT,
 } from "./testing/exchange-desk"
 import type { Trader, TraderOptions, Venue } from "./trader"
@@ -125,6 +127,176 @@ describe("the comparison of the positions with the exchange", () => {
     expect(failed).toBe(1)
     await desk.run(20_000)
     expect(trader.state?.run).toMatchObject({ endedTs: null, stopReason: null })
+  })
+
+  /** A bot with real money that holds contracts on two markets, and whose next lists each leave out the market that `without` names at their place. */
+  async function withTrailingLists() {
+    const desk = await setUp("real")
+    desk.show(A, 45, 47, 100)
+    desk.show(B, 45, 47, 100)
+    const without: string[] = []
+    const events: string[] = []
+    const open = desk.openFor("a")
+    const trader = desk.trader("a", {
+      log: (_level, _message, about) => events.push(about.event),
+      open(...args) {
+        const venue = open(...args)
+        const positions = venue.gateway.positions.bind(venue.gateway)
+        venue.gateway.positions = async () => {
+          const missing = without.shift()
+          const list = await positions()
+          return list.filter(({ ticker }) => ticker !== missing)
+        }
+        return venue
+      },
+    })
+    await desk.arm(TAKE)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBe(desk.held(A))
+      expect(positionOf(trader, B)).toBe(desk.held(B))
+      expect(desk.held(A)).toBeGreaterThan(0)
+      expect(desk.held(B)).toBeGreaterThan(0)
+    })
+    await desk.pass(500)
+    const held = [desk.held(A), desk.held(B)]
+    const books = () => [positionOf(trader, A), positionOf(trader, B)]
+    return { desk, trader, without, events, held, books }
+  }
+
+  it("judges each market by itself: one list that trails on one and the next on another are no second sighting", async () => {
+    const { desk, trader, without, events, held, books } =
+      await withTrailingLists()
+    without.push(A, B)
+    await desk.until(() => {
+      expect(without).toEqual([])
+    })
+    await desk.pass(1_000)
+    expect(events).not.toContain("hand_trade")
+    expect(trader.state?.byHand).toEqual({})
+    expect(books()).toEqual(held)
+  })
+
+  it("takes a market that two lists in a row left out", async () => {
+    const { desk, trader, without, events, held, books } =
+      await withTrailingLists()
+    without.push(A, A)
+    await desk.until(() => {
+      expect(events).toContain("hand_trade")
+    })
+    expect(events.filter((event) => event === "hand_trade")).toHaveLength(1)
+    expect(books()).toEqual([0, held[1]])
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+  })
+
+  /** A bot with real money that holds contracts on `A`, and whose lists show what `told` makes of the true ones. */
+  async function withChangedLists(
+    rule: Rule,
+    recheckMs: number,
+    told: (list: Position[]) => Position[]
+  ) {
+    const desk = await setUp("real")
+    desk.show(A, 45, 47, 100)
+    const events: string[] = []
+    const lists = { asked: 0 }
+    const open = desk.openFor("a")
+    const trader = desk.trader("a", {
+      timing: { ...TIMING, recheckMs },
+      log: (_level, _message, about) => events.push(about.event),
+      open(...args) {
+        const venue = open(...args)
+        const positions = venue.gateway.positions.bind(venue.gateway)
+        venue.gateway.positions = async () => {
+          const list = await positions()
+          lists.asked += 1
+          return told(list)
+        }
+        return venue
+      },
+    })
+    await desk.arm(rule)
+    await desk.until(() => {
+      expect(desk.held(A)).toBeGreaterThan(0)
+      expect(positionOf(trader, A)).toBe(desk.held(A))
+    })
+    await desk.pass(500)
+    /** Every trader looks until the list has been asked for once more, and takes it in. */
+    const nextList = async () => {
+      const { asked } = lists
+      await desk.until(() => {
+        expect(lists.asked).toBeGreaterThan(asked)
+      })
+      await desk.pass(200)
+    }
+    return { desk, trader, events, nextList }
+  }
+
+  const withoutA = (list: Position[]) => list.filter((one) => one.ticker !== A)
+
+  it("takes no market on two lists that hold different counts there", async () => {
+    const counts: number[] = []
+    const { desk, trader, events } = await withChangedLists(
+      TAKE,
+      TIMING?.recheckMs ?? 0,
+      (list) => {
+        const qty = counts.shift()
+        return qty === undefined
+          ? list
+          : list.map((one) => (one.ticker === A ? { ...one, qty } : one))
+      }
+    )
+    counts.push(0, CONTRACT)
+    await desk.until(() => {
+      expect(counts).toEqual([])
+    })
+    await desk.pass(1_000)
+    expect(events).not.toContain("hand_trade")
+    expect(positionOf(trader, A)).toBe(desk.held(A))
+  })
+
+  it("counts a second list only when it was asked for recheckMs after the first", async () => {
+    let isMissing = false
+    const { desk, trader, events, nextList } = await withChangedLists(
+      TAKE,
+      60_000,
+      (list) => (isMissing ? withoutA(list) : list)
+    )
+    isMissing = true
+    await nextList()
+    // A trade on another market brings the next list about a second later.
+    desk.show(B, 45, 47, 100)
+    await nextList()
+    expect(events).not.toContain("hand_trade")
+    desk.clock.jump(60_000)
+    await nextList()
+    expect(events).toContain("hand_trade")
+    expect(positionOf(trader, A)).toBe(0)
+  })
+
+  it("starts the count again after a trade on the market", async () => {
+    let isMissing = false
+    const { desk, events, nextList } = await withChangedLists(
+      ruleWith({ every: 60, maxEntries: 2 }),
+      90_000,
+      (list) => (isMissing ? withoutA(list) : list)
+    )
+    const bought = desk.held(A)
+    /** Goes to `ts`, where the prices are still the same. */
+    const goTo = (ts: number) => {
+      desk.clock.jump(ts - desk.clock.now())
+      desk.show(A, 45, 47, 100)
+    }
+    isMissing = true
+    await nextList()
+    // The rule buys again at its next turn: the list after that trade is a first one.
+    goTo(NOON + 2 * 60_000)
+    await desk.until(() => {
+      expect(desk.held(A)).toBeGreaterThan(bought)
+    })
+    await nextList()
+    // Before the turn after, the cash is asked for: more than recheckMs after the first list, and less after the second.
+    goTo(NOON + 3 * 60_000 - 1_500)
+    await nextList()
+    expect(events).not.toContain("hand_trade")
   })
 })
 
@@ -626,6 +798,35 @@ describe("what the exchange holds", () => {
     expect(stops).toMatchObject([{ runId: first, reason: "too_many_errors" }])
     const { control } = await readBotControl(desk.store, desk.owner)
     expect(control.enabled).toBe(true)
+  })
+})
+
+describe("a run that the bot starts by itself inside a window", () => {
+  it("knows what the last one bought there: a rule that buys once in a window buys no more", async () => {
+    const desk = bench()
+    const trader = desk.trader("a")
+    desk.list(market())
+    /** Lets time pass with prices that stay fresh, so that every turn can be decided. */
+    const pass = async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 2_000) {
+        desk.quote(TICKER, 48, 50)
+        await desk.run(2_000)
+      }
+    }
+    desk.quote(TICKER, 48, 50)
+    await desk.arm(ruleWith({ every: 60, maxEntries: 1 }))
+    await pass(20_000)
+    expect(desk.sends).toHaveLength(1)
+    const first = trader.state?.run?.id
+    const [gateway] = desk.gateways
+    if (!gateway) throw new Error("No gateway was opened.")
+    gateway.positions = () => Promise.resolve<Position[]>([])
+
+    // The run ends over the list, the next one starts in the same window, and turns go by.
+    await pass(240_000)
+    expect(trader.state?.run?.id).not.toBe(first)
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
+    expect(desk.sends).toHaveLength(1)
   })
 })
 

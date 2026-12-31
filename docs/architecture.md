@@ -30,7 +30,7 @@ flowchart LR
 | `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
 | `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
 | `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
-| `packages/db`           | Storage: Neon tables, the private Blob store, who is looking                          | core                          |
+| `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                          |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
 | `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                       |
@@ -38,7 +38,7 @@ flowchart LR
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
 | `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
-| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent (types only)            |
+| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                         |
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
@@ -98,12 +98,13 @@ its live call shows.
 
 **The index.** These contracts settle on a 60-second average of the CF Benchmarks
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
-use the median of several exchanges (`estimate`), and the page says so. When the
-official index says nothing for more than two seconds, the estimate stands in until it
-is back. Odds need a reading that is at most two seconds old, so on the page they go on
-without a break (`live/coin-price.ts`). The hub that the server and the bot read makes its
-first estimate only after three seconds without the index (`estimateIndex` in
-`packages/live/src/hub.ts`), so their odds pause for one to two seconds. The odds also rest on how much the coin moved in each
+use the median of several exchanges (`estimate`), and the page says so. Odds need a reading
+that is at most two seconds old. So when the newest official one is older, because the
+index says nothing or because its readings arrive late, the estimate stands in until a
+young one is back (`live/coin-price.ts`). The page's worker makes an estimate all the
+time, and the hub that the server and the bot read makes one once a second while it
+is needed (`estimateIndex` in `packages/live/src/hub.ts`), so their odds can pause for up to
+a second. The odds also rest on how much the coin moved in each
 minute that has ended. A minute ends with the reading that is dated exactly on it, and
 it is in the odds as soon as that reading arrives. `minuteTs` of a view says which
 minute was the last one, and `waitForMinute` (`live/minute-wait.ts`) says how long a
@@ -420,10 +421,14 @@ can be compared by it.
 numbers of a run do not say by themselves. It replays the same rule on the same markets, so
 it is no new try.
 
-- **Luck.** Every trade that was held to the result is settled again as a fair bet at the
+- **Luck.** Every entry, held to its market's result, is settled again as a fair bet at the
   price it paid, a thousand times. Such a run loses its fees on average and nothing else.
-  The check says how many of those runs the real one beat. Trades that ended at the same
-  moment share one draw. Results are never swapped between markets: a 5¢ contract would
+  The check says how many of those runs the same entries beat at the real results. A trade
+  that got out or sold early is read as held too, with every fee it paid (`heldToResult`): a stop leaves mostly
+  winners to be held and a target mostly losers, so what is left is no fair bet. So the
+  check does not test the exits. For a rule with such trades it does not hold while the
+  rule made no money, and stays open where it made money with entries that did not beat
+  luck. Trades of the same close share one draw. Results are never swapped between markets: a 5¢ contract would
   then win half the time, and any rule that buys the cheap side would win. How many runs
   a result has to beat depends on the tries on the same data (`luckBar`): the one chance
   in twenty of being wrong is shared out over all of them, as it is for the bar of the
@@ -552,11 +557,15 @@ The strategies and their versions are a list in the code
 still tested each night, but it is no longer listed or offered. A result belongs to the rule that made it, whatever the size
 (`bodyHash`), so backtests and runs of any size count for the same version.
 
-`advanceStrategies` in `packages/live/src/strategies.ts` follows every version on Kalshi's
+`advanceStrategies` in `packages/live/src/strategies.ts` follows the versions on Kalshi's
 real prices with the other jobs. Each finished event is replayed with the backtester's own
 code (`playEvent`), one contract a trade, whether or not a bot trades it. All of it can be
 worked out again from Kalshi's past prices, so losing the document costs a few minutes and
 nothing else. A version that is new in the list gets the last 45 days too.
+
+The saved prices are one a minute. A version that they cannot answer (`savedDaysProblem`
+in `packages/core/src/sim/backtest.ts`) is not followed: the replay would trade it on
+another signal than the bot's. The page then says why it has no test.
 
 All price levels of an hour settle on one number, so an hour counts as one result however
 many levels a rule traded. The hour that ends at 5 PM in New York is left out, because its
@@ -893,12 +902,12 @@ An error on the server that a person only sees as "Try again in a moment" leaves
 one line of JSON in the log, so that a wrong password, a schema that does not fit
 and a store that is down can be told apart. The answer to the browser never says why.
 
-- **Where to read them.** In Vercel, open the project and choose Logs. Search for
+- **Where to read them.** On our own server: `journalctl -u ktrader-web`. In Vercel, open the project and choose Logs. Search for
   `request_error`. `vercel logs` shows the same lines in a terminal. Vercel keeps
   them for a limited time that depends on the plan. On your own machine they are in
   the terminal that runs the app.
 - **What a line holds.** `route` and `method`, `requestId` (Vercel's own
-  `x-vercel-id`, null elsewhere), `doing` (what the server was doing) and `causes`:
+  `x-vercel-id`, the load balancer's `x-amzn-trace-id` on our server, null elsewhere), `doing` (what the server was doing) and `causes`:
   the error and what caused it, outermost first, with a `code` where there is one.
   Postgres says `28P01` for a wrong password and `42P01` for a missing table.
 - **Refused changes.** When an account asks for a change that it does not include, such
@@ -932,6 +941,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history                         |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                                 |
+| `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store                             |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                                      |
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                                  |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine                  |
@@ -944,6 +954,8 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `SOURCE_CONTACT`                                      | web      | News and release dates from BLS (`docs/jobs.md`)                    |
 | `JOURNAL_LIMIT_MB`                                    | web      | How far the database may fill (`docs/jobs.md`)                      |
 | `RECORDER_*`                                          | web      | The record and pack jobs (`docs/recorder-on-vercel.md`)             |
+| `DATABASE_CA`                                         | web, bot | Our own Postgres, where no file can be named: its authority's PEM   |
+| `DATABASE_POOL_SIZE`, `KTRADER_*`                     | web      | Our own server in place of Vercel (`docs/web-on-aws.md`)            |
 | `BOT_SHIFT_MINUTES`                                   | bot      | A process that hands over after this long (`docs/bot.md`)           |
 | `BOT_JOURNAL_DIR`                                     | bot      | The journal on the server's own disk (`docs/bot-on-aws.md`)         |
 | `BOT_PLACE`                                           | bot      | Set by the server's unit only, never by hand (`docs/bot-on-aws.md`) |
@@ -954,6 +966,15 @@ without it. For the rest, the page shows what is missing and what it would add.
 Vercel sets `DATABASE_URL` and `BLOB_STORE_ID` itself when a store is connected, and
 the Blob library then signs in with the deployment's own identity. The storage code
 must accept either Blob setting.
+
+`DOCUMENTS_BUCKET` keeps the documents in a private S3 bucket (`packages/db/src/blob.ts`,
+`packages/db/src/s3-documents.ts`). It wins over both Blob settings, and set wrongly it is
+an error and never the Blob store. Web app and bot must name the same store, or neither
+sees what the other wrote. The bucket is a general purpose one, in the region
+`AWS_REGION`. The machine's role signs in and no key is a setting: it needs
+`s3:ListBucket` on the bucket, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject`
+on what is in it. Without `s3:ListBucket` S3 answers 403 for a document that does not
+exist, which reads as a failure and not as "none".
 
 On Vercel the database (`ktrader-journal`), the private Blob store (`ktrader-state`) and `CRON_SECRET` are connected
 for production only, so a preview can never write the bot's commands. A new `OWNER_ACCESS_KEY` can come from

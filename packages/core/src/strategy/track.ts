@@ -68,7 +68,9 @@ export function tradedDays(
     const bySeries = new Map<string, typeof group>()
     for (const tally of group) {
       const series = seriesOf(tally.ticker)
-      bySeries.set(series, [...(bySeries.get(series) ?? []), tally])
+      const own = bySeries.get(series)
+      if (own) own.push(tally)
+      else bySeries.set(series, [tally])
     }
     for (const [series, own] of bySeries) {
       const runsOn = runsByDay(own)

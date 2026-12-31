@@ -33,6 +33,27 @@ describe("GET /api/jobs/health", () => {
     expect(health.jobs.minute?.isLate).toBe(false)
   })
 
+  it("does not wait for the recorder's jobs where the recorder does them", async () => {
+    const store = blobLike()
+    const lateWith = async (env: Record<string, string>) => {
+      const response = await createHealth({
+        store: () => store,
+        viewer: () => Promise.resolve({ userId: "owner", role: "owner" }),
+        env,
+        now: () => NOW,
+      })()
+      return ((await response.json()) as JobsHealth).late
+    }
+    // Until the switch Vercel does them, and this server only reads what it wrote down.
+    for (const env of [{}, { KTRADER_JOBS: "off" }] as Record<string, string>[])
+      expect(await lateWith(env)).toEqual(
+        expect.arrayContaining(["news", "record", "pack"])
+      )
+    const late = await lateWith({ KTRADER_JOBS: "on" })
+    expect(late).toContain("news")
+    for (const job of ["record", "pack"]) expect(late).not.toContain(job)
+  })
+
   it("answers in words, without a secret, when the store is away", async () => {
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "a-made-up-token-for-this-test")
     try {

@@ -1,0 +1,41 @@
+# The web app as ktrader's backend on its server in AWS, in a container. See docs/web-on-aws.md.
+
+[Unit]
+Description=ktrader web app: the API, the live stream, MCP and the scheduled jobs
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+# Keep trying for as long as it takes.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Fetches the keys from Parameter Store into memory (/run).
+ExecStartPre=/usr/local/bin/ktrader-web secrets
+ExecStartPre=-/usr/bin/docker rm -f ktrader-web
+# Node reads the keys itself. Given to Docker as settings, they would be written into Docker's
+# own files on the disk. web.env holds no secret and wins over what the image says.
+# The host's network, so that the jobs reach it on 127.0.0.1. Who may connect from outside is
+# up to the server's security group: the load balancer and nobody else.
+ExecStart=/usr/bin/docker run --rm --name ktrader-web \
+  --network host --read-only --tmpfs /tmp \
+  --tmpfs /app/apps/web/.next/cache:uid=1000,gid=1000 \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --memory 3g --ulimit nofile=65536 --log-driver none \
+  --env-file /etc/ktrader/web.env \
+  --volume /run/ktrader/web.secrets:/run/ktrader/web.secrets:ro \
+  --volume /etc/ktrader/ca:/etc/ktrader/ca:ro \
+  ktrader-web:latest \
+  node --env-file=/run/ktrader/web.secrets node_modules/next/dist/bin/next start --keepAliveTimeout 960000
+# SIGTERM ends it cleanly: streams end at once, jobs stop at the next step, requests are finished.
+ExecStop=/usr/bin/docker stop --time 120 ktrader-web
+TimeoutStartSec=180
+TimeoutStopSec=150
+# How Next.js ends after SIGTERM.
+SuccessExitStatus=143
+
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

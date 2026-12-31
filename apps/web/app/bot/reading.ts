@@ -53,6 +53,18 @@ export const isArmed = (
   now: number
 ): boolean => enabled && (armedUntil === null || armedUntil > now)
 
+/**
+ * Whether nobody can tell what the bot was told to trade. A damaged document that was written
+ * again since, by a stop for example, can be read and still has no plan: `lost` says so.
+ */
+export const isPlanUnknown = ({
+  controlProblem,
+  lost,
+}: Pick<BotReading, "controlProblem" | "lost">): boolean =>
+  controlProblem === "damaged" ||
+  controlProblem === "unreachable" ||
+  (lost?.includes("plan") ?? false)
+
 /** The orders that nobody can find any more and that the owner has not cleared yet. */
 export const lostOrders = (
   { status, control }: Pick<BotReading, "status" | "control">,

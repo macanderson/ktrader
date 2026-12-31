@@ -1,5 +1,8 @@
-import { unstable_getResponseFromNextConfig } from "next/experimental/testing/server"
-import { describe, expect, it } from "vitest"
+import {
+  getRewrittenUrl,
+  unstable_getResponseFromNextConfig,
+} from "next/experimental/testing/server"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import nextConfig from "./next.config"
 import { REPORT_PATH } from "./server/headers"
@@ -52,5 +55,51 @@ describe("the headers of every answer", () => {
       "no-cache, no-store, must-revalidate"
     )
     expect((await ask("/")).headers.get("cache-control")).toBeNull()
+  })
+})
+
+describe("what a frontend passes on", () => {
+  const configOf = async (backend: string) => {
+    vi.stubEnv("BACKEND_URL", backend)
+    vi.resetModules()
+    return (await import("./next.config")).default
+  }
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  })
+  const answer = async (backend: string, path: string) =>
+    unstable_getResponseFromNextConfig({
+      url: `https://ktrader.test${path}`,
+      nextConfig: await configOf(backend),
+    })
+
+  it("is everything under /api, before its own routes, and no page", async () => {
+    const { rewrites } = await configOf("https://backend.test")
+    expect(await rewrites?.()).toEqual({
+      beforeFiles: [
+        {
+          source: "/api/:path*",
+          destination: "https://backend.test/api/:path*",
+        },
+      ],
+    })
+    const api = await answer("https://backend.test", "/api/bot?side=paper")
+    expect(getRewrittenUrl(api)).toBe("https://backend.test/api/bot?side=paper")
+    // Vercel keeps what it passes on, unless this says no.
+    expect(api.headers.get("x-vercel-enable-rewrite-caching")).toBe("0")
+    const page = await answer("https://backend.test", "/bot")
+    expect(getRewrittenUrl(page)).toBeNull()
+  })
+
+  it("is nothing in a single deployment", async () => {
+    expect(await (await configOf("")).rewrites?.()).toEqual({ beforeFiles: [] })
+    const api = await answer("", "/api/bot")
+    expect(getRewrittenUrl(api)).toBeNull()
+    expect(api.headers.get("x-vercel-enable-rewrite-caching")).toBeNull()
+  })
+
+  it("is not built with a wrong address", async () => {
+    await expect(configOf("http://backend.test")).rejects.toThrow(/https:\/\//)
   })
 })

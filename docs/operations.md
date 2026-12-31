@@ -176,8 +176,9 @@ job" in `docs/jobs.md`), and the bot's server does it when that job is hours lat
 learn are the weights by which the bot trusts its own odds, and they are what follows an edge
 that slips. Once a minute the bot reads them and how far the learning has come. When that is
 more than a day and a half behind for contracts that a bot trades, the bot writes it to its
-log once an hour, where the Bot page shows it, and the server sends a message. The bot trades
-on with the weights that it has.
+log once an hour, where the Bot page shows it, and the server sends a message. It does the
+same when the learning goes on and no finished market has taught anything for a whole UTC day
+on which contracts closed. The bot trades on with the weights that it has.
 
 1. Look at `minute` and at `freshness` in the answer of `/api/jobs/health`, and at the last
    runs of `/api/cron/minute` in Vercel's log.
@@ -185,7 +186,11 @@ on with the weights that it has.
    Bot page. The line says why the bot's server could not do it.
 3. When one of them learns again, it catches up by itself, day by day.
 4. "Gone or damaged": the document is made again from the last 45 days.
-5. "The nightly numbers": a strategy goes by numbers that the nights job makes ("The
+5. "No finished market has taught anything": the jobs run, but the series gives them nothing.
+   Look whether Kalshi lists finished markets of the series with trades, and whether its
+   answer still has the form that `createBarsLoader` in `packages/live/src/bars.ts` reads.
+   It asks for 15-minute markets by ticker, and leaves out a market without volume or quotes.
+6. "The nightly numbers": a strategy goes by numbers that the nights job makes ("The
    nights job" in `docs/jobs.md`). "There are none yet": such a strategy buys nothing until
    they are there. A coin that is new takes the job several runs. "Nights old": the bot
    trades on with them. Look at `nights` in the answer of `/api/jobs/health`, and run

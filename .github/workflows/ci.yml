@@ -114,18 +114,32 @@ jobs:
           xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt
       - run: pnpm exec turbo run build --ui=stream
 
+  research:
+    # The Python in research/ is no workspace, so no part runs its tests. They use made-up
+    # data alone and need no network. The versions are those of the Study workflow.
+    name: Tests of the research programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: pipx install uv==0.13.10
+      - run: |
+          uv run -q --no-project --python 3.13 --with httpx==0.29.0 --with pandas==3.1.2 --with pyarrow==27.0.0 \
+            --with scipy==1.18.1 --with numpy==2.6.0 --with pytest==9.2.0 pytest research
+
   check:
-    # One name for the parts and the build, so that main can require it however many parts there are.
+    # One name for the parts, the build and the research tests, so that main can require it however many parts there are.
     name: Lint, type-check, test, build
-    needs: [part, build]
+    needs: [part, build, research]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$PARTS $BUILD" = "success success"
+      - run: test "$PARTS $BUILD $RESEARCH" = "success success success"
         env:
           PARTS: ${{ needs.part.result }}
           BUILD: ${{ needs.build.result }}
+          RESEARCH: ${{ needs.research.result }}
 
   browser:
     # The production build in a real browser. Each part builds and starts its own
@@ -390,6 +404,12 @@ jobs:
           refuses BOT_SHIFT_MINUTES
           echo "BOT_SHIFT_MINUTES=60" > bot.env
           refuses BLOB_READ_WRITE_TOKEN
+          cp bot.env blob.env
+          echo "DOCUMENTS_BUCKET=not-a-real-bucket" >> bot.env
+          refuses AWS_REGION
+          echo "AWS_REGION=us-east-2" >> bot.env
+          refuses KALSHI_PRIVATE_KEY
+          mv blob.env bot.env
           echo "BLOB_READ_WRITE_TOKEN=not-a-real-token" >> bot.env
           refuses KALSHI_PRIVATE_KEY
       # The check that the server runs once a minute, in the same image. Without a
@@ -445,10 +465,11 @@ jobs:
       - bot-image
       - engine-image
       - stream-image
+      - web-image
     strategy:
       fail-fast: false
       matrix:
-        app: [bot, recorder]
+        app: [bot, recorder, web]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     # The only job that may write anything, and it runs no code of the repository.
@@ -512,6 +533,57 @@ jobs:
           if grep -q CONTRACT_PACKAGES out.txt; then exit 1; fi
           refuses --env CONTRACT_PACKAGES=@macanderson/ktrader-contracts
           grep -q "@macanderson/ktrader-contracts, which is not installed here" out.txt
+
+  web-image:
+    name: The web app's image
+    # The servers in AWS have the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Only the image that is handed to the server says "main", the word with which it may
+      # change the tables: packages/db/scripts/migrate-live.ts.
+      - env:
+          BRANCH: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          docker build -f apps/web/deploy/Dockerfile -t ktrader-web \
+            --build-arg COMMIT="$GITHUB_SHA" --build-arg BRANCH="$BRANCH" .
+      # Started like in AWS, with a made-up key, no network and no store.
+      - name: Starts, stays locked, runs no job and ends cleanly
+        run: |
+          docker run --detach --name web --network none --read-only --tmpfs /tmp \
+            --tmpfs /app/apps/web/.next/cache:uid=1000,gid=1000 \
+            --cap-drop ALL --security-opt no-new-privileges --memory 3g \
+            --env OWNER_ACCESS_KEY=made-up-key-for-this-check-0123456789 \
+            --env CRON_SECRET=made-up-secret-for-this-check ktrader-web
+          ask() {
+            docker exec web node -e '
+              const [path, secret] = process.argv.slice(1)
+              fetch(`http://127.0.0.1:3000${path}`, {
+                redirect: "manual",
+                headers: secret ? { authorization: `Bearer ${secret}` } : {},
+              }).then(async (answer) => console.log(answer.status, (await answer.text()).slice(0, 300)),
+                () => process.exit(1))' "$@"
+          }
+          for _ in $(seq 30); do ask /sign-in > /dev/null && break; sleep 1; done
+          ask /sign-in | grep '^200 '
+          ask /api/bot | grep '^401 '
+          ask /api/cron/news made-up-secret-for-this-check | grep '^503 .*not_here'
+          docker stop --time 60 web
+          docker logs web
+          # 143 is how Next.js ends after SIGTERM. 137 would mean that it had to be killed.
+          test "$(docker inspect --format '{{.State.ExitCode}}' web)" = 143
+      # The image that was tested here is the one that the server runs. It is not built again.
+      - name: Keep the image until every other check has passed
+        if: github.event_name == 'push'
+        run: docker save ktrader-web | zstd -3 -T0 -o ktrader-web.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: ktrader-web
+          path: ktrader-web.tar.zst
+          compression-level: 0
+          retention-days: 1
 
   stream-image:
     name: The stream's image

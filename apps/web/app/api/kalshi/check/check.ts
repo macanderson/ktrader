@@ -29,6 +29,8 @@ export type CheckAnswer = CheckParts["where"] &
     | ({ key: string; entry: string } & ConnectionReport)
   )
 
+const HEADERS = { "Cache-Control": "no-store" }
+
 const NO_KEY =
   "No Kalshi key for live prices is saved. Add the key ID and the private key to this deployment, then deploy it again."
 const NOT_COMPLETED = "The check could not be completed. Try again in a minute."
@@ -40,13 +42,14 @@ export function createCheck({
   where,
 }: CheckParts): () => Promise<Response> {
   const answer = (body: CheckAnswer, status = 200): Response =>
-    Response.json(body, { status, headers: { "Cache-Control": "no-store" } })
+    Response.json(body, { status, headers: HEADERS })
   const missing = (): Response =>
     answer({ ...where, key: "missing", problem: NO_KEY }, 503)
 
   return async () => {
     const who = await viewer()
-    if (!can(who, "live")) return new Response(null, { status: 403 })
+    if (!can(who, "live"))
+      return new Response(null, { status: 403, headers: HEADERS })
     // The key for market data. One that may trade is never asked for.
     const handle = await vault.find(who, "read")
     if (!handle) return missing()
@@ -70,14 +73,22 @@ export function createCheck({
   }
 }
 
+/** Only the image of our own server names its commit, so that is production too. */
+export const whereDeployed = (
+  env: Readonly<Record<string, string | undefined>>
+): CheckParts["where"] =>
+  env.KTRADER_COMMIT
+    ? { region: env.AWS_REGION ?? "aws", environment: "production" }
+    : {
+        region: env.VERCEL_REGION ?? "local",
+        environment: env.VERCEL_ENV ?? "local",
+      }
+
 /** The check with this deployment's own key. */
 export const deployedCheck = (): Promise<Response> =>
   createCheck({
     viewer: getViewer,
     vault: environmentVault(),
     connect: (credentials) => checkConnection(credentials),
-    where: {
-      region: process.env.VERCEL_REGION ?? "local",
-      environment: process.env.VERCEL_ENV ?? "local",
-    },
+    where: whereDeployed(process.env),
   })()

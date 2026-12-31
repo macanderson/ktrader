@@ -275,6 +275,27 @@ describe("jobsHealth", () => {
     ])
   })
 
+  it("names learning that moves on although no finished market teaches anything", async () => {
+    const later = NOW + 2 * DAY
+    const { load } = fakePast({ since: TODAY - DAY })
+    const none = () => Promise.resolve([])
+    for (const series of PAST_SERIES)
+      while (
+        await advanceTrust(
+          store,
+          series,
+          series === "KXBTC15M" ? none : load,
+          later
+        )
+      );
+    await saveRun(store, "minute", { ts: later, failed: null })
+    const { late, problems } = await look(later)
+    expect(late).toContain("minute")
+    expect(problems.filter((one) => /earn/.test(one))).toEqual([
+      "Learning from KXBTC15M goes on, but no finished market has taught it anything since 2026-12-28, so its weights grow old.",
+    ])
+  })
+
   it("names a job whose work the bot's server does, although nothing is behind", async () => {
     // The server has learned about these windows for hours. The runs of the job end well all the same.
     const { load } = fakePast({ since: TODAY - DAY })

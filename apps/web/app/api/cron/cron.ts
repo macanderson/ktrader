@@ -3,7 +3,8 @@
  * take, what it answers, and what is left behind of a run: one line in the log and
  * the time of the last good one.
  *
- * Vercel calls these addresses on a schedule and sends the secret along. A job
+ * Vercel calls these addresses on a schedule and sends the secret along. On our own
+ * server the timers in `deploy/aws/` do. A job
  * never fails because something is not connected: it does what it can and says
  * in its report what is missing. One that could not do its main task answers 500.
  */
@@ -18,9 +19,11 @@ import type { JobName } from "@ktrader/live/jobs/runs"
 import { checkSecret } from "@ktrader/live/jobs/secret"
 import { parseKey } from "@ktrader/live/open-hub"
 import type { ReadKey } from "@ktrader/live/open-hub"
-import { getDeadline } from "@vercel/functions"
 import { connection } from "next/server"
 
+import { whyNotHere } from "../../../server/job-switch"
+import { requestIdOf } from "../../../server/log"
+import { getDeadline, whileRunning } from "../../../server/running"
 import { toJson, withoutSecrets } from "../../../server/secrets"
 
 const SECOND = 1_000
@@ -68,6 +71,9 @@ export function cronJob<Did>(
         },
         401
       )
+    const notHere = whyNotHere(name)
+    if (notHere !== null)
+      return answer({ reason: "not_here", error: notHere }, 503)
 
     const startedTs = Date.now()
     const deadline =
@@ -87,7 +93,7 @@ export function cronJob<Did>(
         event: "job_run",
         name,
         status,
-        requestId: request.headers.get("x-vercel-id"),
+        requestId: requestIdOf(request.headers),
         // How often Kalshi was asked, and how often it refused, by the job and the minute.
         kalshi,
         ...body,
@@ -117,7 +123,7 @@ export function cronJob<Did>(
       store,
       clock: systemClock,
       deadline,
-      signal: request.signal,
+      signal: whileRunning(request),
     }
     // A job stops by itself well before this. An answer in words is still better than being cut off.
     const cutOff = new Promise<"cut_off">((resolve) => {

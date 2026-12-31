@@ -455,6 +455,8 @@ export interface Freshness {
   news: number | null
   /** By series: what closed by then has been learned from. */
   learned: Record<string, number | null>
+  /** By series that has learned something: the UTC day of the newest market it took in (`isUntaught` in `trust.ts`). */
+  taughtDay: Record<string, number>
   /** By coin: midnight of the newest night whose numbers are there. */
   nights: Record<string, number>
   /** By dataset: every day that ended by then is in. */
@@ -481,6 +483,12 @@ export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
     news: news?.ts ?? null,
     learned: Object.fromEntries(
       PAST_SERIES.map((series, i) => [series, trust[i]?.through ?? null])
+    ),
+    taughtDay: Object.fromEntries(
+      PAST_SERIES.flatMap((series, i) => {
+        const day = trust[i]?.learned?.day
+        return day === undefined ? [] : [[series, day]]
+      })
     ),
     nights: nights.nights,
     datasets: history.through,

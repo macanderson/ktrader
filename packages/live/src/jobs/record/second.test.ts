@@ -22,6 +22,19 @@ describe("the second copy", () => {
     ).toEqual({ token: SECOND, why: null })
   })
 
+  it("may be the Blob store of before, once the first copy is in S3", () => {
+    expect(
+      readSecondCopy({
+        DOCUMENTS_BUCKET: "my-bucket",
+        BLOB_READ_WRITE_TOKEN: FIRST,
+        RECORDER_SECOND_BLOB_TOKEN: FIRST,
+      })
+    ).toEqual({ token: FIRST, why: null })
+    expect(readSecondCopy({ DOCUMENTS_BUCKET: "my-bucket" }).why).toBe(
+      NO_SECOND_COPY
+    )
+  })
+
   it("is missing when the token is, and the sentence says what to do", () => {
     for (const env of [{}, { RECORDER_SECOND_BLOB_TOKEN: "  " }])
       expect(readSecondCopy(env)).toEqual({ token: null, why: NO_SECOND_COPY })
