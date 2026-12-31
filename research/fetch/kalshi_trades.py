@@ -104,14 +104,15 @@ Usage
 -----
 ::
 
-    uv run --with httpx --with pandas --with pyarrow python research/fetch/kalshi_trades.py \\
-        fetch --series KXBTC15M --days 10
-    ... fetch --series KXBTCD --start 2026-12-24 --end 2026-12-26
+    uv run --with httpx --with pandas --with pyarrow --with scipy python research/fetch/kalshi_trades.py \\
+        fetch --series KXBTC15M --start 2026-12-03 --end 2026-12-05
+    ... fetch --series KXBTCD --start 2026-12-14 --end 2026-12-16
     ... stats --series KXBTC15M KXBTCD
     ... verify --series KXBTC15M
 
 Days are processed most recent first.  ``--days N`` means the N most recent
-*full* UTC days (today is never included).  Re-running the same command skips
+*full* UTC days (today is never included).  Days that ``sealed.py`` holds back for
+a test are neither fetched nor read by ``stats`` and ``verify``.  Re-running the same command skips
 complete days and finished markets.  Exit status: 0 done, 3 stopped early
 (time budget or signal), 4 access denied, 5 API error after retries.
 """
@@ -138,6 +139,9 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from sealed import SEALED  # noqa: E402
 
 API_BASE = "https://api.elections.kalshi.com/trade-api/v2"
 USER_AGENT = "research-fetch/1.0 (python-httpx)"
@@ -649,6 +653,11 @@ def resolve_days(args: argparse.Namespace) -> list[dt.date]:
     return [end - ONE_DAY * i for i in range((end - start).days + 1)]
 
 
+def is_open(series: str, day: dt.date) -> bool:
+    """False for a day that is held back for a test."""
+    return series not in SEALED or day < SEALED[series].date()
+
+
 def finalize_day(
     out: Path, series: str, day: dt.date, day_markets: list[Market], listed: int, client: PoliteClient
 ) -> dict[str, Any] | None:
@@ -795,10 +804,13 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     status = 0
     try:
         for series in args.series:
-            todo = [d for d in days if args.force or not is_day_complete(out, series, d)]
+            allowed = [d for d in days if is_open(series, d)]
+            if len(allowed) < len(days):
+                log.warning("%s: %d day(s) from %s on are held back for a test, not fetched", series, len(days) - len(allowed), SEALED[series].date())
+            todo = [d for d in allowed if args.force or not is_day_complete(out, series, d)]
             log.info(
                 "%s: %d day(s) requested (%s .. %s), %d already on disk, %d to do",
-                series, len(days), days[-1], days[0], len(days) - len(todo), len(todo),
+                series, len(days), days[-1], days[0], len(allowed) - len(todo), len(todo),
             )
             if not todo:
                 continue
@@ -834,8 +846,7 @@ PERCENTILES = (50.0, 90.0, 99.0, 99.9)
 
 def load_days(out: Path, series: str, days: list[str] | None = None) -> pd.DataFrame:
     files = sorted((out / series).glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].parquet"))
-    if days is not None:
-        files = [f for f in files if f.stem in days]
+    files = [f for f in files if is_open(series, dt.date.fromisoformat(f.stem)) and (days is None or f.stem in days)]
     if not files:
         return trades_to_frame([])
     return pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
