@@ -1,7 +1,7 @@
 """Download trade tapes of the windows of any 5-minute or 15-minute series: every trade with price, size and taker side.
 
-Reads the list that ``window_quotes.py markets`` made.  The queue is a fixed random order of the windows (or all of
-them, newest first, with ``--share 1``), so stopping early always leaves a fair sample.  A page of 1,000 trades costs 10
+Reads the list that ``window_quotes.py markets`` made.  The queue is a fixed random order of the windows, also
+with ``--share 1`` (all of them), so stopping early always leaves a fair sample.  A page of 1,000 trades costs 10
 tokens from the archive and 50 for a market that is still in the live tier.
 
 Output (git-ignored): ``data/kalshi/tapes/<SERIES>/part-*.parquet`` with the columns of ``tapes.py``: ticker, time, yes_mills

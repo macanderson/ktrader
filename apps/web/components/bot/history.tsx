@@ -1,7 +1,7 @@
 "use client"
 
 import type { Order } from "@ktrader/core"
-import { contractsText } from "@ktrader/core/orders"
+import { contractsText, isSaleOrder } from "@ktrader/core/orders"
 import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
@@ -70,6 +70,7 @@ export function HistoryTab({
   busy,
   handlers,
   liveLog,
+  report,
 }: {
   data: BotData
   failed: string | null
@@ -77,10 +78,12 @@ export function HistoryTab({
   busy: BotBusy
   handlers: BotHandlers
   liveLog: React.ReactNode
+  report: React.ReactNode
 }) {
   const orders = history?.orders ?? null
   return (
     <div className="grid gap-10">
+      {report}
       <BotRecord
         record={history?.record ?? null}
         own={history?.own ?? null}
@@ -242,7 +245,7 @@ function orderWords(order: Order): { title: string; detail: string } {
   const { verb, side, price } = tradeWords(
     order.book,
     order.price,
-    order.reduceOnly
+    isSaleOrder(order)
   )
   const filled =
     order.filledQty === 0

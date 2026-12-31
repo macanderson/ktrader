@@ -64,7 +64,7 @@ async function start(
   hours: string | undefined,
   now: number
 ): Promise<CommandResult> {
-  const forMs = hours === undefined ? null : Number(hours) * HOUR_MS
+  const forMs = hours === undefined ? null : Math.round(Number(hours) * HOUR_MS)
   if (forMs !== null && !(Number.isSafeInteger(forMs) && forMs > 0))
     return failed(`Hours is ${JSON.stringify(hours)}. Give a number above 0.`)
   const { control, problem } = await readBotControl(store, owner)

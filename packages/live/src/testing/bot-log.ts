@@ -1,10 +1,12 @@
 /** A made-up signal log of a bot, for the tests of the signs that read it. */
-import type { BotSide, Side, SignalLine } from "@ktrader/core"
+import type { Side, SignalLine } from "@ktrader/core"
+import type { ListedBot } from "@ktrader/core/bots/list"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import {
   appendSignals,
   chainSignal,
   NO_SIGNALS,
+  ownerOfBot,
   readSignals,
 } from "@ktrader/db"
 import { formatMarket } from "@ktrader/kalshi/tickers"
@@ -129,9 +131,9 @@ function linesOf(
 export async function addSignals(
   store: DocumentStore,
   wanted: readonly Wanted[],
-  side: BotSide = "paper"
+  bot: Pick<ListedBot, "id" | "side"> = { id: "paper", side: "paper" }
 ): Promise<void> {
-  const owner = { ...OWNER, side }
+  const owner = ownerOfBot(OWNER, bot)
   let head = (await readSignals(store, owner)).at(-1) ?? NO_SIGNALS
   const added = []
   for (const one of wanted)

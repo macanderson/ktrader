@@ -144,6 +144,7 @@ confirmed. A manifest holds counts, never a price.
   book that was read again in between may be trusted after it. The nightly check
   counts gaps that overlap as one stretch and names every cause. Time inside
   Kalshi's weekly maintenance is expected, so no other gap counts it as lost.
+  When the data stays away more than five minutes longer, that time is lost.
 - After every gap the whole order book is read again from Kalshi and written as
   a `snapshot`. The gap ends only when every market of the family has a fresh
   book.
@@ -211,8 +212,9 @@ The second copy costs extra if it is a second disk or a storage service. The
 recorder itself needs little: memory stays flat at well under 300 MB, and the
 local disk only holds the running hour and files that wait to be copied.
 
-How much the stores grow depends on how busy the markets are. Nobody has
-measured it yet. Look at the size of the first full day and plan from there.
+How much the stores grow depends on how busy the markets are and on how many
+families are recorded. "What it costs" in `docs/recorder-on-aws.md` has the
+measured size of an hour and of a month.
 
 ## Settings
 
@@ -540,22 +542,22 @@ time. It does not change the stores. What it fetched goes to
 The full findings, with the tickers and hours they are about, are in
 `recordings/<day>/nightly/report.json`. That file is never sealed.
 
-| The line says                                              | What it means                                                       | What to do                                                                                                                                                                    |
-| ---------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hours 03 and 04 not recorded`                             | No file for those hours. The recorder was not running               | Look at `journalctl -u ktrader-recorder` for that time. Order books of those hours are lost. Minute prices and results are saved by the nightly check all the same            |
-| `nothing was recorded`                                     | A whole stream has no file for the day                              | On the first day this is normal for the hours before the start. Otherwise check health                                                                                        |
-| `hour 07 stops short`                                      | The file has no `end` line: a crash                                 | Nothing to repair. The next file starts with a `restart` gap                                                                                                                  |
-| `2 gaps, 14 min (lost connection)`                         | Data is missing for that long. Books were read again after each gap | Short gaps happen. Many of them, or `slow consumer`, mean the server or the network is too weak. `book mismatch` more than now and then is worth a look at the log: see below |
-| `3 markets never recorded`                                 | Kalshi lists markets that have no line in the files                 | Read `report.json` for which. If it is every market of a family, see "Check on first run": the family's name or the news channel may differ                                   |
-| `1 market recorded that Kalshi does not list`              | Kalshi's list no longer has it                                      | Harmless if rare. Kalshi sometimes removes a market                                                                                                                           |
-| `trades differ in 2 markets (5 trades fewer recorded ...)` | The recorded trades do not add up to Kalshi's list of trades        | The official trades of those markets were saved in `nightly/<family>.trades.ndjson.gz`. If there was no gap at that time, tell whoever maintains the recorder                 |
-| `1 recorded result differ from the official one`           | The result heard on the socket is not the official one              | Trust the official one, which is saved in `nightly/<family>.markets.json.gz`. Kalshi may have corrected it                                                                    |
-| `Kalshi lists no contracts of this family ...`             | Nothing under this name for more than a week                        | Kalshi ended the family or renamed it. Look it up in `GET /series`, then change its name in `src/families.ts`. A family that only rests is under `Expected`                   |
-| `no official index for ETH`                                | Not one reading for that coin                                       | See "Check on first run": the index name is probably wrong. Set `RECORDER_INDEX_IDS`                                                                                          |
-| `BTC has 97.2% of the day's seconds`                       | Readings of the index are missing                                   | Compare with the gaps of `INDEX`. Without gaps, Kalshi did not send them                                                                                                      |
-| `no prices from kraken ETH`, `... was quiet for 9 min`     | An exchange sent nothing                                            | Check the exchange's status page. If it never sends, the symbol may be wrong: see "Check on first run"                                                                        |
-| `5 files not yet in the second copy`                       | Copies are behind                                                   | Check health for the reason: a disk that is not mounted, a wrong token. The files stay on the local disk until both copies are confirmed, so nothing is lost meanwhile        |
-| `Kalshi could not be asked ...`                            | The REST API failed during the check                                | Run the check again by hand later                                                                                                                                             |
+| The line says                                              | What it means                                                                                                                                     | What to do                                                                                                                                                                    |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hours 03 and 04 not recorded`                             | No file for those hours. The recorder was not running                                                                                             | Look at `journalctl -u ktrader-recorder` for that time. Order books of those hours are lost. Minute prices and results are saved by the nightly check all the same            |
+| `nothing was recorded`                                     | A whole stream has no file for the day                                                                                                            | On the first day this is normal for the hours before the start. Otherwise check health                                                                                        |
+| `hour 07 stops short`                                      | The file was packed without its `end` line. The recorder never does that, not even after a crash: a crash shows as a gap with the cause `restart` | The file is damaged or incomplete. Compare it with the second copy                                                                                                            |
+| `2 gaps, 14 min (lost connection)`                         | Data is missing for that long. Books were read again after each gap                                                                               | Short gaps happen. Many of them, or `slow consumer`, mean the server or the network is too weak. `book mismatch` more than now and then is worth a look at the log: see below |
+| `3 markets never recorded`                                 | Kalshi lists markets that have no line in the files                                                                                               | Read `report.json` for which. If it is every market of a family, see "Check on first run": the family's name or the news channel may differ                                   |
+| `1 market recorded that Kalshi does not list`              | Kalshi's list no longer has it                                                                                                                    | Harmless if rare. Kalshi sometimes removes a market                                                                                                                           |
+| `trades differ in 2 markets (5 trades fewer recorded ...)` | The recorded trades do not add up to Kalshi's list of trades                                                                                      | The official trades of those markets were saved in `nightly/<family>.trades.ndjson.gz`. If there was no gap at that time, tell whoever maintains the recorder                 |
+| `1 recorded result differ from the official one`           | The result heard on the socket is not the official one                                                                                            | Trust the official one, which is saved in `nightly/<family>.markets.json.gz`. Kalshi may have corrected it                                                                    |
+| `Kalshi lists no contracts of this family ...`             | Nothing under this name for more than a week                                                                                                      | Kalshi ended the family or renamed it. Look it up in `GET /series`, then change its name in `src/families.ts`. A family that only rests is under `Expected`                   |
+| `no official index for ETH`                                | Not one reading for that coin                                                                                                                     | See "Check on first run": the index name is probably wrong. Set `RECORDER_INDEX_IDS`                                                                                          |
+| `BTC has 97.2% of the day's seconds`                       | Readings of the index are missing                                                                                                                 | Compare with the gaps of `INDEX`. Without gaps, Kalshi did not send them                                                                                                      |
+| `no prices from kraken ETH`, `... was quiet for 9 min`     | An exchange sent nothing                                                                                                                          | Check the exchange's status page. If it never sends, the symbol may be wrong: see "Check on first run"                                                                        |
+| `5 files not yet in the second copy`                       | Copies are behind                                                                                                                                 | Check health for the reason: a disk that is not mounted, a wrong token. The files stay on the local disk until both copies are confirmed, so nothing is lost meanwhile        |
+| `Kalshi could not be asked ...`                            | The REST API failed during the check                                                                                                              | Run the check again by hand later                                                                                                                                             |
 
 ### When a book did not match
 
@@ -648,8 +650,6 @@ that could not be checked. Look at each one on the first day.
     upload ten seconds and holds the file in memory. A very busy hour could
     be too big for that. The file then stays on the local disk and health and
     the nightly line say so. If it happens, make a folder the second copy.
-15. **Data size.** Nobody knows yet how big a day is. Check the stores after
-    the first full day.
 
 ## For those who change the code
 

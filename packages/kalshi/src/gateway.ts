@@ -960,6 +960,8 @@ export class KalshiGateway implements OrderGateway {
     const { live, groupId, portfolio, log } = this
     // Asked first, so that everything read afterwards is at least this fresh.
     const asOf = await portfolio.asOf()
+    // Measured at once: how long the reads below take says nothing about Kalshi's records.
+    const lagMs = Math.abs(this.now() - asOf)
     const isFresher = asOf > this.asOf
     this.asOf = Math.max(asOf, this.asOf)
 
@@ -978,7 +980,6 @@ export class KalshiGateway implements OrderGateway {
     const group = (await this.groups()).find(({ id }) => id === groupId)
     if (group?.isTripped && groupId === this.groupId) this.block(GROUP_STOPPED)
 
-    const lagMs = Math.abs(this.now() - asOf)
     if (lagMs > MAX_LAG_MS) {
       this.isCaughtUp = false
       return `Kalshi's records are ${Math.round(lagMs / 1_000)} seconds behind, or this computer's clock is wrong.`

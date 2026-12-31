@@ -140,7 +140,7 @@ Rules that every use of the watch keeps:
   ones: each of these functions takes `numbers` and reads only those, so a sign belongs to one of the two and
   says nothing about a rule that trades on the other. The kind of a day is how far the coin was expected to
   move. `gapDayCuts` fixes the two cut points once, from the days that only fill the sign's past, and
-  `gapSignDays` gives the days that `addSignDay` takes. The bot's signal log is no source for the gap: it has a
+  `gapDayReading` reads a day by them. The bot's signal log is no source for the gap: it has a
   line only when the rule wants to buy, so it can count the signals of a day and says nothing about the gap in
   every other minute.
 - **What a gap sign keeps between two days is `GapSign` in `gap-sign.ts`, and `addGapDay` is its one step.**
@@ -172,9 +172,10 @@ Rules that every use of the watch keeps:
   or by the model's own, has none on its odds. The first signal of a round counts for the odds, with the odds and the prices that the
   log wrote down before the result was known. What a ring means is `RESULT_SIGN_SAYS` there, for every text that
   tells of one: the sign on the odds rings when the truth lies part of the way from our odds to the price, so
-  also while ours are the better ones and the orders earn. They read the logs of `paper` and `real` (`SIDES` in
-  `jobs/watch-results.ts`). A bot that was made for the list (`bot_create`) keeps its log in a folder of its own,
-  so it has none of these signs.
+  also while ours are the better ones and the orders earn. They read the log of every bot on the list, also of one
+  that was made with `bot_create`, those with real money first (`watchedBots` in `jobs/watch-results.ts`). A bot
+  that was put away is read for 30 more days. Every stream shares the owner's number, so with more bots each sign
+  rings less often by chance and a little later when an edge is lost.
 - **A round goes to these signs when nothing more will be known of it:** its orders are over and Kalshi has given
   every result, or a day has passed. Until then it holds back the later rounds of its own stream, so the
   order is the order of the closes. `watchWaitsUntil` holds for them as well: of Bitcoin's 15-minute windows they
@@ -221,7 +222,8 @@ Rules that every use of the watch keeps:
 - **`refused` is watched too.** A detector that is fed nothing usable is silent, and silence is not good news.
   A gap sign keeps the count in its state. `/api/jobs/health` names one whose newest three days in a row had no
   reading (`gapSignUnreadDays` in `packages/live/src/gap-signs.ts`): that does not pass by itself. A day with
-  too few days of its kind does, because it joins the window.
+  too few days of its kind does, because it joins the window. A day on which the price of the series is not
+  made is not refused and is none of those three: its outcome is `closed` (`IsClosedDay` in `day-sign.ts`).
 
 Two levels come from one detector with two run lengths: "in doubt" and "faded". "In doubt" is the detector
 read with a run length `DOUBT_TIMES_SHORTER` times shorter (`isInDoubt` in `e-detector.ts`), so chance crosses
@@ -251,7 +253,8 @@ How a new rule earns its place:
    of the entry before it, before any round. An entry never changes and is never taken out, and the same rule on
    the same series gets no second place. The list is one stored document
    (`packages/live/src/candidate-store.ts`): two writers get two places, and a document that cannot be read is
-   left as it is. An entry names only series on which it can be judged, because an entry that never takes a
+   left as it is. A rule that the saved days cannot answer, one that acts between two minutes or goes by large
+   orders, gets no place (`candidateRuleProblem`). An entry names only series on which it can be judged, because an entry that never takes a
    round has lost its place: `packages/live/src/candidate-door.ts` says which those are, and why a rule for the
    price levels of an hour has no judge yet. An entry counts the markets that open from its own time on. In one
    series they count from a later day: Bitcoin's 15-minute markets belong to a test of the strategy until then
@@ -261,6 +264,9 @@ How a new rule earns its place:
    later day. With each entry it tells how its test stands, as the judge last wrote it
    (`packages/live/src/candidate-standing.ts`): its rounds, its wealth, what it needs for its place, how far it
    is on the way, when it earned its place or why its test ended, and the days on which it took no round.
+   The page `/shepherd` shows the same answer as "Rules on trial" (`app/shepherd/candidates.ts`,
+   `components/views/candidates.tsx`): both read `apps/web/server/capabilities/candidates-read.ts`, which cannot
+   write.
    Beside a list with a problem of its own it tells no test, as the judge judges nobody of such a list: the
    tests fit a list by place and hash alone, so a changed entry would be shown with the test of the rule that
    stood there before.

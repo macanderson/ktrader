@@ -207,13 +207,16 @@ function sizePart(size: Rule["size"]): string {
 }
 
 function oftenPart(rule: Rule): string {
-  const { market, entry, every, maxEntries, cooldown } = rule
+  const { market, entry, order, every, maxEntries, cooldown } = rule
   if (every !== undefined) {
     const pause = turnPause(every, cooldown)
     const apart =
       maxEntries > 1 && pause > every ? `, ${span(pause)} apart at least` : ""
+    // A turn that bids first sends up to two orders and counts once, when it bought something.
+    const isBidFirst = order.kind === "take" && order.bidFirst !== undefined
+    const thing = isBidFirst ? "purchase" : "order"
     const per = market === "ladder" ? "an hour" : "per contract"
-    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, "order")} ${per}${apart}${waitsForMinute(entry) ? `, decided ${MINUTE}` : ""}`
+    return `Every ${span(every)} while it holds, up to ${counted(maxEntries, thing)} ${per}${apart}${waitsForMinute(entry) ? `, decided ${MINUTE}` : ""}`
   }
   return maxEntries === 1
     ? "Once per contract"

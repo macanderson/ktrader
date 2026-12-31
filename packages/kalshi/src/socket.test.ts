@@ -459,7 +459,11 @@ describe("a lost connection", () => {
     exchange.disconnect()
     await eventually(() => expect(socket.status().problem).toMatch(/API key/))
     await eventually(() =>
-      expect(socket.status()).toMatchObject({ isLive: false, isRefused: true })
+      expect(socket.status()).toMatchObject({
+        isLive: false,
+        isRefused: true,
+        index: { canArrive: false },
+      })
     )
   })
 })
@@ -483,12 +487,20 @@ describe("the index", () => {
     expect(provenTs).toBeLessThanOrEqual(ts)
     expect(provenTs).toBeGreaterThan(ts - 1_000)
     const { index } = socket.status()
-    expect(index).toMatchObject({ lastTs: provenTs, problem: null })
+    expect(index).toMatchObject({
+      canArrive: true,
+      lastTs: provenTs,
+      problem: null,
+    })
     expect(index.delayMs).toBeGreaterThanOrEqual(30)
     clock.jump(6_000)
-    expect(socket.status().index.problem).toBe(
-      "The official index has stopped arriving."
-    )
+    expect(socket.status().index).toMatchObject({
+      canArrive: true,
+      problem: "The official index has stopped arriving.",
+    })
+    // Kalshi pings after 10 quiet seconds, so by now the line is dead.
+    clock.jump(7_000)
+    expect(socket.status().index.canArrive).toBe(false)
   })
 
   it("is the index of the coin that was asked for, with all its decimals", async () => {
@@ -517,8 +529,12 @@ describe("the index", () => {
     await eventually(() =>
       expect(socket.status()).toMatchObject({
         isLive: true,
+        isRefused: false,
         problem: null,
-        index: { problem: "This API key may not read the official index." },
+        index: {
+          canArrive: false,
+          problem: "This API key may not read the official index.",
+        },
       })
     )
   })

@@ -513,8 +513,8 @@ export interface Weights {
 
 /**
  * The nightly learner's weights with their history, for the Lab page: one entry
- * for every series that something was learned about. Two small reads from file
- * storage.
+ * for every series that something was learned about. One small read from file
+ * storage for each series.
  */
 export async function loadWeights(
   store: DocumentStore,

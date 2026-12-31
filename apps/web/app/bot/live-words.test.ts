@@ -3,7 +3,7 @@ import type { Decision } from "@ktrader/core/records/decisions"
 import { describe, expect, it } from "vitest"
 
 import type { Holding } from "./live"
-import { decisionWords, goalWords } from "./live-words"
+import { decisionWords, goalWords, sideRuleWords } from "./live-words"
 
 describe("a decision that bought a part of a contract", () => {
   it("says the ordered and the filled part to the hundredth", () => {
@@ -64,5 +64,22 @@ describe("what has to happen for a position to pay", () => {
     expect(goal("TEST-1", "no", unknown)).toBe(
       "Pays $1 a contract if the price ends below the target."
     )
+  })
+})
+
+describe("what the rule makes of a side", () => {
+  const needs = { needed: 50, neededBelow: 100 }
+  it.each([
+    [{ edge: 60, meets: true }, needs, "Cheap enough"],
+    [{ edge: 40, meets: false }, needs, "Too dear"],
+    [{ edge: 300, meets: false }, needs, "Edge too large"],
+    [{ edge: 300, meets: true }, { needed: 50 }, "Cheap enough"],
+    // Nobody sells it, or there are no odds.
+    [{ edge: null, meets: false }, needs, "–"],
+    // A rule that does not go by the edge.
+    [{ edge: 300, meets: true }, { needed: null }, "Wanted"],
+    [{ edge: 300, meets: false }, { needed: null }, "Not wanted"],
+  ])("%o with %o reads %s", (side, rule, words) => {
+    expect(sideRuleWords(side, rule)).toBe(words)
   })
 })

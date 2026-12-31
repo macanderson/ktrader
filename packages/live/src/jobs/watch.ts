@@ -325,6 +325,7 @@ export async function runWatch(
       const { viewer } = results
       const now = clock.now()
       const choice = await readWatchChoice(db, viewer)
+      const survey = await surveyResults(store, results, now, isOver)
       const {
         did: fed,
         resultDetectors,
@@ -334,7 +335,7 @@ export async function runWatch(
         store,
         db,
         choice,
-        survey: await surveyResults(store, results, now),
+        survey,
         now,
         isOver,
         signal,
@@ -344,7 +345,7 @@ export async function runWatch(
       return {
         ...goesOn,
         goesBy: { ...choice, resultDetectors },
-        problem: null,
+        problem: survey.problem,
       }
     } catch (error) {
       if (signal.aborted) throw error
@@ -356,10 +357,11 @@ export async function runWatch(
     let run: WatchRun | null = null
     // Without the lease first: a run with nothing to read writes nothing at all.
     const hasDays = (await survey(request.signs ?? GAP_SIGNS)).work.length > 0
-    const hasRounds =
-      results !== undefined &&
-      (await surveyResults(store, results, startedTs)).hasWork
-    if (hasDays || hasRounds) {
+    const rounds =
+      results && (await surveyResults(store, results, startedTs, isOver))
+    if (rounds?.problem) failed.set(BOTS, rounds.problem)
+    if (rounds?.isCut) did.state = "behind"
+    if (hasDays || rounds?.hasWork) {
       lease = await takeLease(
         store,
         WATCH_LEASE,

@@ -31,6 +31,7 @@ import {
   minuteWords,
   nextWords,
   noCallWords,
+  sideRuleWords,
 } from "@/app/bot/live-words"
 import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"
@@ -162,6 +163,8 @@ export function Decisions({
           <BothSides
             kind={kind}
             sides={numbers.sides}
+            needed={numbers.needed}
+            neededBelow={numbers.neededBelow}
             caption={
               live === null
                 ? `Both sides at ${timeOfDay(numbers.turn)}`
@@ -199,8 +202,11 @@ export function Decisions({
 function BothSides({
   kind,
   sides,
+  needed,
+  neededBelow,
   caption,
-}: Pick<TurnReading, "sides"> & Pick<LiveView, "kind"> & { caption: string }) {
+}: Pick<TurnReading, "sides" | "needed" | "neededBelow"> &
+  Pick<LiveView, "kind"> & { caption: string }) {
   return (
     <DataTable
       caption={caption}
@@ -229,7 +235,7 @@ function BothSides({
         {
           head: "Rule",
           numeric: true,
-          cell: ({ meets }) => (meets ? "Cheap enough" : "Too dear"),
+          cell: (each) => sideRuleWords(each, { needed, neededBelow }),
         },
       ]}
     />
@@ -291,7 +297,8 @@ function OwnPriceForm({
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        if (typed === null) setProblem("Enter the price of one contract.")
+        if (typed === null || Number.isNaN(typed))
+          setProblem("Enter the price of one contract.")
         else void save(priceFromCents(typed))
       }}
       className="flex flex-wrap items-start gap-3 border-t pt-5"

@@ -5,13 +5,15 @@
  * 1. which rounds they take, and from where
  * 2. what holds a round back
  * 3. what is never read: Bitcoin's 15-minute weeks, deleted runs, what was there before
- * 4. the rounds that were passed in a wait, once it has an end
- * 5. the owner's number, and what he hears of
- * 6. what is broken: the log, the documents, the database, Kalshi
+ * 4. the bots that were made for the list
+ * 5. the rounds that were passed in a wait, once it has an end
+ * 6. the owner's number, and what he hears of
+ * 7. what is broken: the log, the documents, the database, Kalshi
  *
  * What a sign makes of a round is tested in `@ktrader/core/watch/result-sign`.
  */
 import type { Ending, Rule } from "@ktrader/core"
+import { addBot, putAway } from "@ktrader/core/bots/list"
 import { FAVORITES } from "@ktrader/core/rules/favorites"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { versionOf } from "@ktrader/core/strategy/catalog"
@@ -21,7 +23,12 @@ import {
   TELLS_DOUBT_KEY,
 } from "@ktrader/core/watch/false-alarms"
 import type { BotRun, Db, DocumentStore } from "@ktrader/db"
-import { deletePaperRun, saveBotHistory, saveSetting } from "@ktrader/db"
+import {
+  changeBotList,
+  deletePaperRun,
+  saveBotHistory,
+  saveSetting,
+} from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase, startOver } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
@@ -229,7 +236,7 @@ describe("which rounds the signs take", () => {
       ...rounds(1, 1, holds, {}, "KXNEW15M"),
       ...rounds(2, 2, holds, { runId: "run-3" }),
     ])
-    await addSignals(store, rounds(1, 1), "real")
+    await addSignals(store, rounds(1, 1), { id: "real", side: "real" })
     await look(closeAt(2) + 4 * MINUTE)
     expect(
       (await streams("results")).map(({ side, series, version, state }) => [
@@ -239,10 +246,10 @@ describe("which rounds the signs take", () => {
         state.counted,
       ])
     ).toEqual([
+      ["real", ETH, VERSION, 1],
       ["paper", ETH, VERSION, 2],
       ["paper", ETH, null, 1],
       ["paper", "KXNEW15M", VERSION, 1],
-      ["real", ETH, VERSION, 1],
     ])
   })
 
@@ -463,6 +470,142 @@ describe("what the signs never read", () => {
       expect(taken.map(({ ts }) => ts)).toEqual([closeAt(3)])
       expect(runs).toEqual(["run-2"])
     }
+  })
+})
+
+describe("the bots that were made for the list", () => {
+  const PAPER = { id: "b00001", side: "paper", name: "Alpha" } as const
+  const REAL = { id: "b00002", side: "real", name: "Beta" } as const
+  const made = {
+    paper: { ...PAPER, series: null, share: null },
+    real: { ...REAL, series: ETH, share: 5_000 },
+  }
+  const list = (bot: (typeof made)["paper" | "real"]) =>
+    changeBotList(store, OWNER, (bots) =>
+      addBot(bots, { ...bot, version: null, createdTs: closeAt(0) })
+    )
+  /** By bot, how many rounds a sign has counted. */
+  const counted = async (sign: "results" | "odds" = "results") =>
+    Object.fromEntries(
+      (await streams(sign)).map(({ botId, side, state }) => [
+        botId ?? side,
+        state.counted,
+      ])
+    )
+
+  beforeEach(() => startRun(FAVORITES))
+
+  it("each have signs of their own, and the two old bots keep theirs as they were saved", async () => {
+    await addSignals(store, rounds(1, 2, holds))
+    await look(closeAt(2) + 4 * MINUTE)
+    const before = await readResultSigns(store)
+    expect(Object.keys(before.odds?.streams ?? {})).toEqual([
+      `paper ${ETH} ${(await only("odds")).hash}`,
+    ])
+
+    await list(made.paper)
+    await list(made.real)
+    await addSignals(store, rounds(1, 3, holds), PAPER)
+    await addSignals(store, rounds(1, 1, holds), REAL)
+    await look(closeAt(3) + 4 * MINUTE)
+    for (const sign of ["results", "odds"] as const) {
+      expect(await counted(sign)).toEqual({ paper: 2, b00001: 3, b00002: 1 })
+      const { [sign]: after } = await readResultSigns(store)
+      expect(after).toMatchObject(before[sign] ?? {})
+      expect(after?.read).toMatchObject({
+        b00001: { seq: 9 },
+        b00002: { seq: 3 },
+      })
+    }
+    expect(await goesBy()).toMatchObject({ resultDetectors: 6 })
+
+    // Each goes on from its own line.
+    asked = []
+    await addSignals(store, rounds(4, 4, holds), PAPER)
+    await look(closeAt(4) + 4 * MINUTE)
+    expect(asked).toEqual([[windowTicker(ETH, closeAt(4))]])
+    expect(await counted()).toEqual({ paper: 2, b00001: 4, b00002: 1 })
+  })
+
+  it("are named to the owner when a sign rings", async () => {
+    await list(made.real)
+    const lost = rounds(1, 40, () => false, { blended: 0.95 })
+    await addSignals(store, lost, REAL)
+    await look(closeAt(40) + 4 * MINUTE)
+    const news = (await goesBy())?.news ?? []
+    expect(news.length).toBeGreaterThan(0)
+    for (const { id, text } of news) {
+      expect(id).toMatch(/^faded-(results|odds)-b00002-KXETH15M-/)
+      expect(text).toContain("(the bot Beta with real money, ")
+    }
+  })
+
+  it("take their rounds with real money first when the time is nearly up", async () => {
+    await list(made.paper)
+    await list(made.real)
+    await addSignals(store, rounds(1, 130, holds), PAPER)
+    await addSignals(store, rounds(131, 140, holds, {}, "KXSOL15M"), REAL)
+    const now = closeAt(140) + 4 * MINUTE
+    const stop = new AbortController()
+    await runWatch({
+      store,
+      clock: clockAt(now),
+      deadline: now + 5 * MINUTE,
+      signal: stop.signal,
+      results: {
+        viewer: OWNER,
+        openDb: () => Promise.resolve(db),
+        rest: {
+          markets(filter: MarketFilter, signal?: AbortSignal) {
+            if (asked.length === 1) stop.abort()
+            signal?.throwIfAborted()
+            return rest.markets(filter)
+          },
+        },
+      },
+    })
+    expect(await counted()).toEqual({ b00002: 10, b00001: 90 })
+    expect((await look(now + 30 * MINUTE)).did.state).toBe("up_to_date")
+    expect(await counted()).toEqual({ b00002: 10, b00001: 130 })
+  })
+
+  it("have no round of a deleted run", async () => {
+    await list(made.paper)
+    await startRun(FAVORITES, "run-2")
+    await addSignals(
+      store,
+      [...rounds(1, 2, holds), ...rounds(3, 3, holds, { runId: "run-2" })],
+      PAPER
+    )
+    await deletePaperRun(db, OWNER, "run-1")
+    await look(closeAt(3) + 4 * MINUTE)
+    expect(await counted()).toEqual({ b00001: 1 })
+  })
+
+  it("are read for their last rounds after they were put away, and no more a month later", async () => {
+    await list(made.paper)
+    await addSignals(store, rounds(1, 1, holds), PAPER)
+    await changeBotList(store, OWNER, (bots) =>
+      putAway(bots, PAPER.id, closeAt(1))
+    )
+    await look(closeAt(1) + 4 * MINUTE)
+    expect(await counted()).toEqual({ b00001: 1 })
+    await addSignals(store, rounds(2, 2, holds), PAPER)
+    await look(closeAt(1) + 31 * DAY)
+    expect(await counted()).toEqual({ b00001: 1 })
+  })
+
+  it("wait while the list is damaged, which the run says, and the two old bots go on", async () => {
+    await list(made.paper)
+    await store.write(`bot/${OWNER.userId}/bots.json`, "{")
+    await addSignals(store, rounds(1, 1, holds))
+    await addSignals(store, rounds(1, 1, holds), PAPER)
+    const report = await look(closeAt(1) + 4 * MINUTE)
+    expect(report.failed).toContain("The list of the bots is damaged.")
+    expect(await counted()).toEqual({ paper: 1 })
+    // Also when there is no round to take.
+    const quiet = await look(closeAt(1) + 34 * MINUTE)
+    expect(quiet.failed).toContain("The list of the bots is damaged.")
   })
 })
 

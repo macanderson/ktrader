@@ -8,7 +8,8 @@
  *    read nothing
  * 4. the judge of the candidates: its three hours, a day that it has not taken, what
  *    it leaves out
- * 5. days that lack events, results that cannot be looked up, the journal, no file
+ * 5. the saved prices of the underlyings
+ * 6. days that lack events, results that cannot be looked up, the journal, no file
  *    storage
  */
 import type { MarketBars } from "@ktrader/core"
@@ -19,7 +20,8 @@ import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
 import { KalshiError } from "@ktrader/kalshi/rest"
-import { beforeEach, describe, expect, it } from "vitest"
+import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { PAST_SERIES } from "../bars"
 import type { CandidateGap } from "../candidate-gaps"
@@ -31,10 +33,13 @@ import { ONE } from "../testing/candidate-days"
 import { fakePast, windowAt } from "../testing/fake-past"
 import { dayOf, saveDays, signAfter, steady } from "../testing/gap-days"
 import { advanceTrust } from "../trust"
+import { saveUnderlyingsKept } from "../underlyings-kept"
+import type { KeptUnderlying } from "../underlyings-kept"
 import { watchStateDocument } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
+import { KALSHI_LEASE, takeLease } from "./lease"
 import { collectResults, followPredictions } from "./results"
 import { JOBS, readRuns, saveRun } from "./runs"
 import {
@@ -45,7 +50,8 @@ import {
   wish,
   writeDown,
 } from "./testing/candidates"
-import { blobLike } from "./testing/market"
+import { blobLike, finish } from "./testing/market"
+import { runUnderlyingValues } from "./underlying-values"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -67,7 +73,39 @@ beforeEach(async () => {
     while (await advanceTrust(store, series, load, NOW));
   await days(TODAY)
   await copied(NOW - 2 * MINUTE, 100)
+  await saveUnderlyingsKept(store, { pausedUntil: 0, kept: keptWith({}) })
 })
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+/** The prices of every underlying are saved up to now, but for these: up to there, or not at all. `isOver`: Kalshi has nothing older. */
+const keptWith = (
+  until: Readonly<Record<string, number | null>>,
+  isOver = false
+): Record<string, KeptUnderlying> => {
+  const back = { from: "2026-12-21", missed: [], isOver }
+  return Object.fromEntries(
+    UNDERLYING_CHARTS.map(({ id }) => {
+      const newestTs = id in until ? (until[id] ?? null) : NOW
+      return [
+        id,
+        {
+          to: "2026-12-28",
+          open: {},
+          again: {},
+          failed: {},
+          empty: [],
+          seconds: back,
+          minutes: back,
+          firstTs: newestTs,
+          newestTs,
+        },
+      ]
+    })
+  )
+}
 
 const days = async (through: number): Promise<void> => {
   await store.write(
@@ -624,6 +662,57 @@ describe("jobsHealth", () => {
       { series, who: "nightly", why: "no_nightly_odds", first: last - 2, last },
     ])
     expect(await look()).toMatchObject(well)
+  })
+
+  it("names the underlyings whose newest saved price is too old while their market is open", async () => {
+    const FRIDAY = Date.UTC(2026, 11, 18)
+    const keep = (until: Record<string, number | null>, isOver?: boolean) =>
+      saveUnderlyingsKept(store, {
+        pausedUntil: 0,
+        kept: keptWith(until, isOver),
+      })
+    await keep({
+      // Stocks have only traded for two and a half hours since Christmas Eve.
+      INX: Date.UTC(2026, 11, 24, 18),
+      GOLD: NOW - 5 * HOUR,
+    })
+    expect((await look()).ok).toBe(true)
+
+    // After the first deploy. An alarm until each has a price would hide a break of another job for a week.
+    await keep({ GOLD: null })
+    expect(await look()).toMatchObject({ ok: true, late: [], problems: [] })
+
+    await keep({ INX: FRIDAY, GOLD: null }, true)
+    const health = await look()
+    expect(health.ok).toBe(false)
+    expect(health.late).toEqual(["underlying-values"])
+    expect(health.problems).toEqual([
+      "No price is saved yet of Gold.",
+      "The newest saved prices are too old while the market is open: S&P 500 (2026-12-18 00:00 UTC).",
+    ])
+  })
+
+  it("says so when the job that saves the prices of the underlyings never gets its turn, though its runs count as good", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    await store.remove(["jobs/underlying-values.json"])
+    await takeLease(store, KALSHI_LEASE, NOW - HOUR, NOW + HOUR)
+    const report = await finish(
+      runUnderlyingValues({
+        store,
+        clock: systemClock,
+        deadline: Date.now() + 800_000,
+        rest: { read: () => Promise.reject(new Error("Nobody may ask.")) },
+      }),
+      800
+    )
+    expect(report.did.state).toBe("busy")
+    expect(report.failed).toBeUndefined()
+    const health = await look()
+    expect(health.late).toEqual(["underlying-values"])
+    expect(health.problems).toEqual([
+      "No price of the underlyings is saved yet.",
+    ])
   })
 
   it("lists the days of a dataset that lack events, and raises no alarm", async () => {

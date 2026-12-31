@@ -8,7 +8,8 @@
  * (`partInForce`): two bots with 60 and 40 percent use 100 percent between them, and one
  * of them alone uses 100 percent too.
  *
- * HOW A BOT USES IT. Its books hold `allottedCash` in place of the cash of the account.
+ * HOW A BOT USES IT. Its books hold the `cash` that `allotted` gives in place of the cash of
+ * the account (`apps/bot/src/shared-capital.ts`).
  * With what it holds, that is its part of the capital. So its stakes, limits and orders
  * are worked out as for an account of its own (`accountValue`), and when the shares move,
  * its books see a payment. A profit of one bot is capital for all of them.

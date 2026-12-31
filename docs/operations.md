@@ -11,7 +11,7 @@ owner does when an alarm goes off. The details of each part are in its own docum
 | The bot            | A small server on AWS, in a container  | Every trade                                |
 | The recorder       | The same server or one of its own      | Recordings for studies. No trade needs it  |
 | The web app        | Vercel                                 | The pages, the commands to the bot         |
-| The scheduled jobs | Vercel, seven of them                  | What was learned, the journal, the history |
+| The scheduled jobs | Vercel. `docs/jobs.md` lists them      | What was learned, the journal, the history |
 | The Blob store     | Vercel                                 | The bot's books, commands, status and log  |
 | The database       | Neon                                   | The journal and the bot's history          |
 | Prices and orders  | Kalshi. Kraken and Bitstamp for prices | Everything                                 |

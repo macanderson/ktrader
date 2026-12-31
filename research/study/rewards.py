@@ -99,7 +99,7 @@ def kind_of(series: str, category: str) -> str:
     if series == "KXRT" or any(x in series for x in ("HORMUZ", "SUEZ", "PANAMA", "BABELMANDEB")):
         return "film scores" if series == "KXRT" else "ship traffic"
     names = {"crypto": "Crypto", "finance": "Financials Commodities", "economics": "Economics", "entertainment": "Entertainment", "politics": "Elections Politics", "sports": "Sports", "climate": "Climate and Weather"}
-    return next((k for k, v in names.items() if category in v), "science, companies, rest")
+    return next((k for k, v in names.items() if category and category in v), "science, companies, rest")
 
 
 def ticks(price: np.ndarray, fine: np.ndarray) -> np.ndarray:

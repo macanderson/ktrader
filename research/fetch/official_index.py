@@ -94,6 +94,11 @@ def month(api: Kalshi, pool: ThreadPoolExecutor, coin: str, start: pd.Timestamp,
     return out, {**line, "dec": dec, "rows": len(out), "missing": seconds - len(out), "dropped": int((~good).sum())}
 
 
+def before_the_index(line: dict) -> bool:
+    """Whether a whole month has so few readings that no earlier month is worth asking for."""
+    return line["rows"] < 0.02 * (line["rows"] + line["missing"])
+
+
 def save(frame: pd.DataFrame, path: Path) -> None:
     schema = pa.schema([("ts", pa.int64()), ("n", pa.int64()), ("dec", pa.int8())])
     table = pa.Table.from_pandas(frame, schema=schema, preserve_index=False)
@@ -125,6 +130,8 @@ def main() -> None:
                 start = pd.Timestamp(m.start_time, tz="UTC")
                 end = min(start + pd.DateOffset(months=1), now)
                 if pd.Timestamp(lines.get(str(m), {}).get("to", "1970-01-01T00Z")) >= end:
+                    if before_the_index(lines[str(m)]) and end < now:
+                        break
                     continue
                 began = time.monotonic()
                 frame, line = month(api, pool, coin, start, end)
@@ -133,7 +140,7 @@ def main() -> None:
                 lines[str(m)] = line
                 ledger.write_text("".join(json.dumps(lines[k]) + "\n" for k in sorted(lines)))
                 print(coin, json.dumps(line), f"{time.monotonic() - began:.0f} s, {api.told()}", flush=True)
-                if line["rows"] < 0.02 * (line["rows"] + line["missing"]) and end < now:
+                if before_the_index(line) and end < now:
                     print(coin, f"has no index before {m}: stopped", flush=True)
                     break
 

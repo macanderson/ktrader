@@ -8,7 +8,12 @@
  */
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core/rule"
 import { ruleSchema } from "@ktrader/core/rules/schema"
-import { MOST_QTY, qtyToContracts } from "@ktrader/core/units"
+import {
+  MOST_CASH,
+  MOST_QTY,
+  microsToDollars,
+  qtyToContracts,
+} from "@ktrader/core/units"
 import {
   MOST_CANDIDATE_SERIES,
   MOST_CLAIM_LENGTH,
@@ -119,11 +124,22 @@ const strategies = z
   .min(1)
   .max(MOST_STRATEGIES)
   .describe("All strategies of the bot from then on. One left out is removed.")
+/**
+ * The most that a setting of a bot can be: what can still be counted exactly, and no opinion
+ * (ADR 0002). `LIMIT_FIELDS` and `SIZING_FIELDS` of the web app check the same, with words.
+ */
+const MOST = {
+  dollars: microsToDollars(MOST_CASH),
+  contracts: qtyToContracts(MOST_QTY),
+  /** Every bot so far reads the contracts of a trade as a count of 32 bits. */
+  contractsOfATrade: 2_147_483_647,
+  seconds: Number.MAX_SAFE_INTEGER / 1_000,
+} as const
 const amount = (what: string) =>
   z
     .number()
     .positive()
-    .max(1_000_000)
+    .max(MOST.dollars)
     .nullable()
     .optional()
     .describe(`${what} Null for no limit.`)
@@ -134,18 +150,20 @@ const percent = z
   .max(100)
   .optional()
   .describe("Percent of the account, in place of the dollars.")
-const whole = (what: string, most: number) =>
-  z
-    .int()
-    .min(1)
-    .max(most)
-    .nullable()
-    .optional()
-    .describe(`${what} Null for no limit.`)
+const whole = (what: string) =>
+  z.int().min(1).nullable().optional().describe(`${what} Null for no limit.`)
 
 const limits = z
   .strictObject({
-    maxOrderContracts: whole("Most contracts in one order.", 1_000_000),
+    maxOrderContracts: z
+      .number()
+      .min(0.01)
+      .max(MOST.contracts)
+      .nullable()
+      .optional()
+      .describe(
+        "Most contracts in one order, to the hundredth. Null for no limit."
+      ),
     maxMarketLossDollars: amount("Most that one market may lose."),
     maxMarketLossPercent: percent,
     maxOpenLossDollars: amount("Most that everything open may lose."),
@@ -156,19 +174,18 @@ const limits = z
     maxTotalLossPercent: percent,
     maxDrawdownDollars: amount("Ends the run this far below its best point."),
     maxDrawdownPercent: percent,
-    maxOpenOrders: whole("Orders that may wait at once.", 10_000),
-    maxOrdersPerMinute: whole("Orders a minute.", 10_000),
+    maxOpenOrders: whole("Orders that may wait at once."),
+    maxOrdersPerMinute: whole("Orders a minute."),
     maxQuoteAgeSeconds: z
       .number()
       .min(0.1)
-      .max(60)
+      .max(MOST.seconds)
       .nullable()
       .optional()
       .describe("No order on a price older than this."),
     minSecondsToClose: z
       .int()
       .min(0)
-      .max(3_600)
       .nullable()
       .optional()
       .describe("No new position with less time left than this."),
@@ -178,7 +195,7 @@ const limits = z
 const sizing = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("contracts"),
-    contracts: z.int().min(1).max(1_000_000),
+    contracts: z.int().min(1).max(MOST.contractsOfATrade),
   }),
   z.strictObject({
     kind: z.literal("percent"),
@@ -186,7 +203,7 @@ const sizing = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("dollars"),
-    dollars: z.number().min(0.01).max(1_000_000),
+    dollars: z.number().min(0.01).max(MOST.dollars),
   }),
   z.strictObject({
     kind: z.literal("kelly"),
@@ -322,7 +339,9 @@ export const CAPABILITIES = {
         .min(1)
         .max(3)
         .default(1)
-        .describe("How many closing times, the nearest first."),
+        .describe(
+          "How many closing times, the nearest first. Only one up-or-down contract of a length is open at a time."
+        ),
     }),
   }),
   market_read: capability({
@@ -387,7 +406,7 @@ export const CAPABILITIES = {
   journal_read: capability({
     title: "Read the journal",
     description:
-      "Past predictions with their results, how good the odds were, and big orders against small ones.",
+      "Past predictions with their results, how good the odds were, and big orders against small ones. For chosen contracts one answer reads ten old days at most, so it can have no predictions and still have older: go on from there.",
     needs: "journal",
     effect: "read",
     input: z.strictObject({
@@ -403,7 +422,14 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe('"older" of the answer before, for the next page.'),
-      most: z.int().min(1).max(200).default(40),
+      most: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(40)
+        .describe(
+          "How many rows of the permanent journal. The first page adds those that are newer than it."
+        ),
       ...contracts,
     }),
   }),
@@ -417,7 +443,7 @@ export const CAPABILITIES = {
   }),
   watch_read: capability({
     title: "Read the watch",
-    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of a bot on each series, round by round. A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} By chance they ring at most falseAlarmsAYear times a year together (settings_save). An alarm hints at a lost edge, proves nothing and stops no bot. Says for each sign its stage (idle: the strategy gave no signal there for 30 days), how far its level is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
+    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of each bot on each series, round by round (bot is its id in bots_list). A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} By chance they ring at most falseAlarmsAYear times a year together (settings_save). An alarm hints at a lost edge, proves nothing and stops no bot. Says for each sign its stage (idle: the strategy gave no signal there for 30 days), how far its level is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
     needs: "journal",
     effect: "read",
     input: z.strictObject({
@@ -633,7 +659,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, the series it is replayed on and what it has to make. An entry never changes and is never taken out, and a later place needs at least as much to be earned, mostly more. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, and why none is shown when the stored list or tests cannot be trusted. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
+      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be trusted, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -824,7 +850,7 @@ export const CAPABILITIES = {
   accounts_read: capability({
     title: "Read both accounts",
     description:
-      "What the account with real money and the one on paper are worth, and the strategy the buy signal goes by.",
+      "What the account with real money and the one on paper are worth, and the strategy the buy signal goes by. dollars is the whole balance. cashElsewhereDollars is the part of dollars that is on another of Kalshi's exchanges, where no order of the bot can use it yet.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,
@@ -832,7 +858,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, how often it looked and every reason it bought nothing, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -859,7 +885,9 @@ export const CAPABILITIES = {
         .max(120)
         .nullable()
         .default(null)
-        .describe("Null for the newest."),
+        .describe(
+          "One of the newest runs, which orders.runs lists. Null for the newest. bot_ledger reads any run."
+        ),
       before: z
         .string()
         .max(300)
@@ -951,11 +979,11 @@ export const CAPABILITIES = {
     input: z.strictObject({
       bot,
       sizing: sizing.optional(),
-      minTradeDollars: z.number().min(0).max(1_000_000).optional(),
+      minTradeDollars: z.number().min(0).max(MOST.dollars).optional(),
       maxTradeDollars: z
         .number()
         .positive()
-        .max(1_000_000)
+        .max(MOST.dollars)
         .nullable()
         .optional()
         .describe("Null for no largest trade."),
@@ -975,7 +1003,7 @@ export const CAPABILITIES = {
       paperAccountDollars: z
         .number()
         .positive()
-        .max(1_000_000)
+        .max(MOST.dollars)
         .optional()
         .describe("On paper only: opens a new account with this much."),
       limits: limits.optional(),
@@ -1118,7 +1146,7 @@ export const CAPABILITIES = {
     effect: "setting",
     input: z
       .strictObject({
-        bankrollDollars: z.number().positive().max(10_000_000).optional(),
+        bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
         risk: z.enum(["careful", "standard"]).optional(),
         falseAlarms: z
           .enum(FALSE_ALARM_CHOICES)
@@ -1259,6 +1287,14 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  underlying_values_list: capability({
+    title: "List the saved prices of the underlyings",
+    description:
+      "For which days the prices are saved that Kalshi settles its currency, index, yield, metal and oil contracts on. For each of them: who makes the price, whether it is kept by the second or by the minute, the first and the last day that was read, the days in between that may still get prices, the days on which its market was open and Kalshi had none, when its oldest and its newest saved price were known, and whether older days are still being read. Days are in UTC, and a day on which the market is closed counts as saved. It gives no prices. The scheduled job underlying-values saves them, and system_health says when one is missing or too old.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
   kalshi_check: capability({
     title: "Check the connection to Kalshi",
     description:
@@ -1288,6 +1324,7 @@ export const CAPABILITIES = {
         "watch",
         "candidates",
         "shepherd",
+        "underlying-values",
       ]),
     }),
   }),

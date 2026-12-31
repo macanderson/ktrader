@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { DEFAULT_LIMITS } from "./bot"
 import { score, THRESHOLDS } from "./decide"
 import type { ScoreInputs } from "./decide"
 import type { MarketSpec, Quote } from "./market"
+import { PAPER_LIMITS, REAL_LIMITS } from "./money"
 import type { Verdict } from "./score"
 import { createRandom } from "./testing/random"
 import { isValidPrice, mirrorBands, tickUp, WHOLE_CENTS } from "./ticks"
@@ -226,12 +226,18 @@ describe("reasons to wait", () => {
     expect(reason({ oddsError: 0, blended: 0.5274 })).toBe("unproven")
   })
 
-  it("is never looser than the bot's own limits, which would refuse the order", () => {
-    const { maxQuoteAgeMs, minSecondsToClose } = DEFAULT_LIMITS
-    expect(THRESHOLDS.maxQuoteAgeMs).toBeLessThanOrEqual(maxQuoteAgeMs)
-    expect(THRESHOLDS.secondsBeforeClose).toBeGreaterThanOrEqual(
-      minSecondsToClose
-    )
+  it("is never looser than the limits that a bot starts with, which would refuse the order", () => {
+    for (const { maxQuoteAgeMs, minSecondsToClose } of [
+      PAPER_LIMITS,
+      REAL_LIMITS,
+    ]) {
+      expect(THRESHOLDS.maxQuoteAgeMs).toBeLessThanOrEqual(
+        maxQuoteAgeMs ?? Infinity
+      )
+      expect(THRESHOLDS.secondsBeforeClose).toBeGreaterThanOrEqual(
+        minSecondsToClose ?? 0
+      )
+    }
   })
 
   it("names the clock first: near the ends of a window, missing prices are normal", () => {

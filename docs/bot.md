@@ -217,7 +217,9 @@ not have arrived. A stop is carried out even when it cannot be written down, and
 page then says that it is missing from the list. Every other command is not carried out
 without its line.
 
-A missing or damaged `control.json` reads as off. A damaged one also loses what the owner
+A missing or damaged `control.json` reads as off. A bot that is running obeys that only when
+the file is missing. When it is damaged, the bot goes by the last commands it could read until
+a stop ("Commands that cannot be read" below). A damaged one also loses what the owner
 chose: the strategy, the trade size and the limits. Until each of them is saved again,
 `control.json` names the missing ones under `lost`, and a start is refused with a reason
 that the page shows. This is the same with real money and on paper, so a start never
@@ -460,7 +462,7 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   they lose as much as the rule expected them to make, the stakes are at nothing after
   1,000.
 - **The bot never stops itself over it.** At a share of 0 it still buys a hundredth of a
-  contract on every signal. Such an order counts as much as a large one, so the share comes
+  contract on every signal, or the smallest trade when the owner set one. Such an order counts as much as a large one, so the share comes
   back once the edge does. It also comes back with time, as the old orders fade. In a set it
   buys that hundredth also where another strategy holds the same side, unless the others used
   up the whole stake there.
@@ -593,9 +595,13 @@ restart goes on with them. A new run starts its own count.
 | `bought`                           | Turns whose order went out                                                       |
 | `fair`, `small_edge`               | No side is worth more than it costs, or not by as much as the rule needs         |
 | `large_edge`                       | The better side has more edge than the rule buys (`entry.maxEdge`)               |
-| `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old until the turn was over               |
+| `most_buys`                        | The rule has bought as often as it may in this market                            |
+| `no_odds`, `no_price`, `old_price` | What the rule needs was missing or too old, and it could have bought             |
 | `no_strike`                        | A ladder rule did not know the levels around the strike of the 15-minute window  |
-| `limit`, `exchange`                | The rule wanted an order, and a limit or the exchange stood in the way           |
+| `open_order`                       | An earlier order in this market was still open                                   |
+| `not_seen`                         | The bot did not get to look in the first five seconds of the turn                |
+| `limit`                            | The rule wanted an order, and a limit stood in the way                           |
+| `exchange`                         | No order could go to the exchange at that moment                                 |
 | `ordered`, `not_sent`              | Orders that were decided, and those given up before they left                    |
 | `filled`, `partly`, `unfilled`     | How the orders that left ended                                                   |
 | `too_late`, `rejected`             | Orders that arrived after their time was over, or that the exchange turned down  |
@@ -708,7 +714,7 @@ changing the bot keeps the tab.
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Profit and loss | One run, the newest unless another is chosen: what it made, that against the tests, every trade, each strategy of a run with several, and the list of runs                                               |
 | Now             | What is open now, then every contract type that it trades with what it does there                                                                                                                        |
-| History         | What is over in all runs: the trade record, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                                            |
+| History         | What is over in all runs: a report of chosen days, the trade record, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                   |
 | Settings        | What the owner decides: its name, the paper run, the account at Kalshi, the trading settings with the next trade they make, the measured edge, which strategies it has, how far each stop is, the limits |
 
 The page is about what the bot does. What a strategy is, how good it is and in which runs it took
@@ -755,7 +761,28 @@ whatever the others decide (`withTurn` in `packages/core/src/bot.ts`). A bot fro
 **Looks and buys** answers why the bot trades or does not, from `status.counts`: how many
 looks it took, how many bought, what became of the orders, and every reason with its
 number. Orders and trades have their own numbers there, because 13 orders in one market are
-one trade.
+one trade. An agent reads the same from `bot_status`, also for each strategy
+(`whyNothingWasBoughtInTheRun`).
+
+A look that nobody decided gets its reason from `whyUndecided`
+(`packages/core/src/sim/turn-words.ts`). What keeps the rule itself from buying goes first:
+the time, the news, the hours, the purchases it may make, the gap between the prices, and a
+price at which no odds would make it buy. With everything there it would have bought
+nothing either.
+
+What is left is a **lost look**: some odds would have made the tested rule buy, and something
+that the bot needed was missing. `isLostLook` (`packages/core/src/records/turn-counts.ts`)
+says which reasons those are: `no_odds`, `no_strike`, `no_price`, `old_price`, `open_order`,
+`not_seen` and `exchange`. `bot_status` marks each with `lostLook`. A bot that buys less often
+than its rule was tested shows up there. Every other reason is the rule itself, or the
+owner's money and limits. The bot counts and the web app marks, so a bot that was built before
+`isLostLook` still has looks among them at a price that its rule never buys.
+
+A price that is too old tells nothing about the rule, so that look counts as lost, whatever the
+odds are. In the last second of a turn the rule does go by the old price, or by the other
+strikes of an hour in which one has no new price. When it buys nothing then, nobody has decided
+the look: it counts as `old_price` and stands in the log as a missed turn (`TurnTracer.look` in
+`apps/bot/src/turn-trace.ts`).
 
 **How fast it is** shows how late the bot's numbers were when it decided, from
 `status.speed` (`packages/core/src/records/speed.ts`). Each row has the middle and the
@@ -775,9 +802,8 @@ that reading. A turn comes right after a minute has ended, so near 0 seconds thi
 in the forecast, and near 59 seconds it is missing.
 
 Both are taken at the look that decides. They stand in the `signal` line of the log and in
-each of `status.turns`. The counts have every turn in which the rule looked at the market,
-bought or not. A rule without turns looks all the time, so only its looks that send an
-order are counted. A strategy of several is counted for itself. The counts are part of the
+each of `status.turns`. The counts have every turn that was decided, bought or not. A rule
+without turns looks all the time, so only its looks that send an order are counted. A strategy of several is counted for itself. The counts are part of the
 books, so a restart goes on with them. The server's health file has them too
 (docs/bot-on-aws.md).
 
@@ -821,6 +847,10 @@ the sums, each day, each strategy on each series, YES against NO, and the larges
 (`packages/core/src/records/period.ts`, `apps/web/app/api/bot/period.ts`). A trade counts on the New
 York day of its last fill, and a market has one day also when it was bought on two, so the parts add
 up to the whole. Without days its sums are those of the record.
+The History tab shows the same report (`components/bot/period-report.tsx`, `GET /api/bot/report`) for the
+last 7 or 30 days, all trades, or two days of one's own. Both read `readPeriodReport`, so for the same days
+and contracts they say the same. The choice stands in the address: `days=30`, `days=all` or
+`days=2026-12-01_2026-12-30`, and `class`, `asset` and `kind`.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the

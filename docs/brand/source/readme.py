@@ -1,4 +1,4 @@
-"""Writes readme/: the banner and the maps in the repository's README, for dark and light pages.
+"""Writes readme/: the banner, the system map and the example in the repository's README, for dark and light pages.
 
 Each picture is a small web page. Chrome draws it with Mona Sans from Google
 Fonts, as in images.py, so this script needs a network. The page measures its
@@ -139,7 +139,7 @@ def system(look):
         + put("hub", 330, 74, 220, 392, "Live hub", "Joins the sources into one stream of events.<br><br>With a Kalshi key, prices come the moment they change. Without one, it asks every few seconds.", "packages/live")
         + put("web", 620, 74, 240, 122, "Web server", "Streams to the browser", "apps/web")
         + put("jobs", 620, 226, 240, 122, "Scheduled jobs", "Predict, check, learn", "apps/web/app/api/cron")
-        + put("bot", 620, 378, 240, 122, "Bot", "Trades one rule", "apps/bot")
+        + put("bot", 620, 378, 240, 122, "Bot", "Trades the assigned strategies", "apps/bot")
         + put("recorder", 620, 530, 240, 122, "Recorder", "Reads the sources itself", "apps/recorder")
         + put("browser", 930, 74, 230, 122, "Browser", "Runs the engine, shows the pages", "")
         + put("store", 930, 226, 230, 426, "Storage", """<strong>Postgres</strong><br>The permanent journal, saved rules and bot history
@@ -163,40 +163,6 @@ def system(look):
         arrow(["bot", "r", 0.5], ["store", "l", 0.5]),
         arrow(["recorder", "r", 0.5], ["store", "l", 0.857]),
     ])
-
-
-def packages(look):
-    """The workspaces in layers. Code may only import from a layer further down."""
-    h = 716
-    css = """.row{position:absolute;left:40px;width:1120px;padding:18px 20px;display:grid;gap:16px;align-items:stretch}
-.row .head{align-self:center;line-height:1.3}"""
-
-    def row(top, high, name, columns, cards):
-        return (
-            f'<div class="group row" style="top:{top}px;height:{high}px;grid-template-columns:150px {columns}">'
-            f'<div class="head">{name}</div>{"".join(cards)}</div>'
-        )
-
-    body = (
-        row(36, 142, "Programs", "1fr 1fr 1fr", [
-            card("web", "Web app", "Pages, routes, jobs, worker", "apps/web"),
-            card("bot", "Bot", "The only part that may trade", "apps/bot"),
-            card("recorder", "Recorder", "Order books as they happen", "apps/recorder"),
-        ])
-        + row(202, 142, "Shared parts", "1fr 1fr", [
-            card("ui", "Interface", "Theme and components, for the web app only", "packages/ui"),
-            card("live", "Live hub", "One stream, and the logic of the jobs", "packages/live"),
-        ])
-        + row(368, 142, "Connections", "1fr 1fr 1fr", [
-            card("kalshi", "Kalshi", "Clients, signing, orders", "packages/kalshi"),
-            card("feeds", "Feeds", "Exchanges, index, news", "packages/feeds"),
-            card("db", "Storage", "Tables, files, the viewer", "packages/db"),
-        ])
-        + row(534, 142, "Engine", "1fr", [
-            card("core", "Core", "Odds, fees, signals, learning, rules, simulator and limits. Same input, same answer.", "packages/core"),
-        ])
-    )
-    return h, page(look, h, css, body)
 
 
 def verdict(look):
@@ -238,4 +204,4 @@ def draw(job):
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     with ThreadPoolExecutor(2) as pool:
-        list(pool.map(draw, [(d, look) for d in (banner, system, packages, verdict) for look in LOOKS]))
+        list(pool.map(draw, [(d, look) for d in (banner, system, verdict) for look in LOOKS]))

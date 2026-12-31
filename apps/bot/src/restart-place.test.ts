@@ -40,6 +40,16 @@ describe("the place that a service runs the bot in", () => {
     expect([a.ranBefore("two"), b.ranBefore("three")]).toEqual([false, false])
   })
 
+  it("knows the threads of an earlier process that were started again", async () => {
+    const a = await start("x-a", "one")
+    const b = await start("x-a", "two")
+    expect([b.ranBefore("one-2"), b.ranBefore("one-13")]).toEqual([true, true])
+    expect(b.ranBefore("other-2")).toBe(false)
+    expect(a.ranBefore("two-2")).toBe(false)
+    // The threads of the process itself are not from before it: `start.ts` knows them.
+    expect(b.ranBefore("two-2")).toBe(false)
+  })
+
   it("has nothing to do with another place on the same disk", async () => {
     const a = await start("x-a", "one")
     const b = await start("x-b", "two")

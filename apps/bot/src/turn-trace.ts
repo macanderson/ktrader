@@ -8,20 +8,30 @@ import type { EntrySizer } from "@ktrader/core/rules/signal"
 import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { emptyTurn, turnReading } from "@ktrader/core/sim/turn-reading"
-import type { TurnReading } from "@ktrader/core/sim/turn-reading"
+import type { RuledOut, TurnReading } from "@ktrader/core/sim/turn-reading"
 import {
+  isRuledOut,
   missedWords,
   pausedWords,
+  ruledOutWords,
   turnWords,
   undecidedWords,
   whyUndecided,
+  withoutPrices,
 } from "@ktrader/core/sim/turn-words"
 
 interface Seen {
   turn: number
   isTold: boolean
   /** Why it was not decided, going by the last look in time. */
+  why: Undecided | RuledOut
+}
+
+/** What the bot itself waited for at a look: the rule decided nothing, or went by what there was once the wait was over. */
+export interface Waiting {
   why: Undecided
+  /** What the bot knows of the market meanwhile. Prices that nobody can vouch for are left out: `withoutPrices`. */
+  view: MarketView
 }
 
 /** One turn, for the live log and for the status. */
@@ -36,14 +46,32 @@ export interface ToldTurn {
 const MOST_MARKETS = 100
 const NOT_SEEN = "The bot could not see the market at that moment."
 
+/** What is told of a turn without a decision: what the bot lacked, or why the rule would have bought nothing anyway. */
+function undecidedTurn(
+  { spec, ts }: MarketView,
+  turn: number,
+  why: Seen["why"],
+  isUnseen = false
+): ToldTurn {
+  if (isRuledOut(why)) {
+    const reading = emptyTurn(spec, turn, ts, why)
+    return {
+      words: ruledOutWords(spec, turn, why),
+      reading,
+      outcome: outcomeOf(reading),
+    }
+  }
+  const words = isUnseen && why === "not_seen" ? NOT_SEEN : undecidedWords(why)
+  return {
+    words: missedWords(spec, turn, words),
+    reading: emptyTurn(spec, turn, ts, "missed"),
+    outcome: why,
+  }
+}
+
 export class TurnTracer {
   /** By `marketKey`. */
   private readonly seen = new Map<string, Seen>()
-
-  /** For a new run. */
-  clear(): void {
-    this.seen.clear()
-  }
 
   /** Whether this turn of a market was told, or is known to have been decided before. `market` is its `marketKey`. */
   knows(market: string, turn: number): boolean {
@@ -51,30 +79,40 @@ export class TurnTracer {
     return last?.turn === turn && last.isTold
   }
 
-  /** What to say about this look, which brought the rule from `before` to `after`. Null most of the time. `waitsFor` is what the bot itself waits for before it lets the rule decide. */
+  /** What to say about this look, which brought the rule from `before` to `after`. Null most of the time. `view` is what the rule saw. */
   look(
     rule: Rule,
     before: RuleState,
     after: RuleState,
     view: MarketView,
     sizeOf?: EntrySizer,
-    waitsFor: Undecided | null = null
+    waiting: Waiting | null = null
   ): ToldTurn | null {
     if (rule.every === undefined) return null
     const { spec, ts } = view
     const market = marketKey(rule, spec)
     const late = sinceTurn(rule.every * 1_000, spec.closeTs, ts)
     const turn = ts - late
-    const note = (isTold: boolean, why: Undecided = "not_seen"): void => {
+    const note = (isTold: boolean, why: Seen["why"] = "not_seen"): void => {
       this.seen.delete(market)
       this.seen.set(market, { turn, isTold, why })
       const [oldest] = this.seen.keys()
       if (this.seen.size > MOST_MARKETS && oldest !== undefined)
         this.seen.delete(oldest)
     }
-    if (after.pausedUntil !== before.pausedUntil) {
+    // A decision only ever sets it later. A turn that bid first and bought nothing sets it back when it is over.
+    if (after.pausedUntil > before.pausedUntil) {
       note(true)
       const judged = judgeTurn(rule, view, turn, sizeOf)
+      // The wait was over, and the rule went by a price that is too old, or by the other strikes of the hour.
+      // That it buys nothing there says nothing about the price that nobody knows. An order that it wants is
+      // checked before it goes.
+      if (judged.request === null && waiting !== null)
+        return undecidedTurn(
+          view,
+          turn,
+          whyUndecided(rule, after, waiting.view, turn, waiting.why)
+        )
       const reading = turnReading(rule, view, turn, judged)
       return {
         words: turnWords(rule, view, turn, judged),
@@ -100,19 +138,17 @@ export class TurnTracer {
       return null
     }
     if (late <= TURN_MS) {
-      note(false, waitsFor ?? whyUndecided(rule, after, view))
+      const known = waiting?.view ?? view
+      note(false, whyUndecided(rule, after, known, turn, waiting?.why))
       return null
     }
     note(true)
-    const why = last?.turn === turn ? last.why : null
-    return {
-      words: missedWords(
-        spec,
-        turn,
-        why === null ? NOT_SEEN : undecidedWords(why)
-      ),
-      reading: emptyTurn(spec, turn, ts, "missed"),
-      outcome: why ?? "not_seen",
-    }
+    const wasSeen = last?.turn === turn
+    // Prices and orders of now say nothing about a turn that is over. The time, the news and the purchases still do.
+    const unseen = { ...withoutPrices(view), orders: [] }
+    const why = wasSeen
+      ? last.why
+      : whyUndecided(rule, after, unseen, turn, "not_seen")
+    return undecidedTurn(view, turn, why, !wasSeen)
   }
 }

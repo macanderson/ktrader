@@ -99,7 +99,7 @@ export interface HealthInput {
 
 export interface RecorderHealth {
   checkedTs: number
-  /** True when at least one shift is recording and nothing is missing. */
+  /** True when at least one shift is recording, with a usable key and no forbidden exchange. A second copy or a secret that is not set up is only in `missing`. */
   recording: boolean
   /** What is not set up, one sentence each: the key, the store, the secret, the second copy. */
   missing: string[]
@@ -142,7 +142,7 @@ function serverHealth(
   const shiftsAlive = facts.shifts.filter(({ alive }) => alive).length
   if (shiftsAlive > 0)
     problems.push(
-      "Shifts on Vercel are recording as well as the server. That is right only while one takes over from the other. Otherwise remove the record job from apps/web/vercel.json and deploy."
+      "Shifts on Vercel are recording as well as the server. That is right only while one takes over from the other. Otherwise take the record job out: step 4 of docs/recorder-on-aws.md."
     )
   const atOnce = shiftsAtOnce(minutes)
   return {

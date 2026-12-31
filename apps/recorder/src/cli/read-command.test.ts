@@ -129,6 +129,20 @@ describe("reading recordings at a terminal", () => {
     )
   })
 
+  it("asks for the right hour when the time is not in the one that was named", async () => {
+    const test = await stored()
+    for (const [time, hour] of [
+      ["2027-01-05T18:30:00Z", "2027-01-05T18"],
+      ["2027-01-05T16:00:00Z", "2027-01-05T16"],
+      ["2027-01-05T14:59:59.999Z", "2027-01-05T14"],
+    ] as const)
+      await expect(
+        run(test, ["book", "KXBTC15M", HOUR_15, A, time])
+      ).rejects.toThrow(
+        `${time} is not in the hour ${HOUR_15}. Ask for the hour ${hour}.`
+      )
+  })
+
   it("keeps a sealed hour shut", async () => {
     const test = await stored()
     await expect(

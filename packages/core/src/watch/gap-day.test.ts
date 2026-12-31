@@ -31,7 +31,6 @@ import {
   gapDayReading,
   gapDayRuleProblem,
   gapDaysOf,
-  gapSignDays,
   hasGapDayReading,
   isGapDayPlace,
 } from "./gap-day"
@@ -408,7 +407,6 @@ describe("several days", () => {
     expect(
       gapDaysOf(markets, FIXED, FIRST / 1000, (FIRST + DAY) / 1000)
     ).toEqual([])
-    expect(gapSignDays(markets, FIXED, RULE, FIRST, FIRST + DAY)).toEqual([])
     // A million days are the most.
     expect(gapDaysOf([], FIXED, 0, 999_999)).toHaveLength(1_000_000)
     expect(gapDaysOf([], FIXED, 0, 1_000_000)).toEqual([])
@@ -449,15 +447,9 @@ describe("several days", () => {
     expect(days[2]?.day.spread).toBeGreaterThan(days[0]?.day.spread ?? 0)
   })
 
-  it("gives each of those days as a sign takes it, without a reading where it cannot be read", () => {
-    const days = gapSignDays(markets, FIXED, RULE, PLACE, PLACE + 2)
-    expect(days).toEqual(
-      gapDaysOf(markets, FIXED, PLACE, PLACE + 2).map(({ place, day }) => ({
-        place,
-        reading: gapDayReading(day, RULE),
-      }))
-    )
-    expect(days.map(({ reading }) => reading?.kind)).toEqual([
+  it("gives a day without a market no reading", () => {
+    const days = gapDaysOf(markets, FIXED, PLACE, PLACE + 2)
+    expect(days.map(({ day }) => gapDayReading(day, RULE)?.kind)).toEqual([
       "middle",
       undefined,
       "middle",
@@ -470,7 +462,6 @@ describe("several days", () => {
     expect(gapDaysOf(markets, FIXED, PLACE, Number.POSITIVE_INFINITY)).toEqual(
       []
     )
-    expect(gapSignDays(markets, FIXED, RULE, PLACE + 1, PLACE)).toEqual([])
   })
 })
 
@@ -544,17 +535,19 @@ describe("with the day sign, as a job uses it", () => {
     let sign = from
     const levels: number[] = []
     const alarms: number[] = []
-    for (const day of gapSignDays(
+    for (const { place, day } of gapDaysOf(
       markets,
       FIXED,
-      rule,
       PLACE + first,
       PLACE + last
     )) {
-      const step = addSignDay(SIGN, sign, day)
+      const step = addSignDay(SIGN, sign, {
+        place,
+        reading: gapDayReading(day, rule),
+      })
       sign = step.sign
       levels.push(step.level)
-      if (step.alarm) alarms.push(day.place - PLACE)
+      if (step.alarm) alarms.push(place - PLACE)
     }
     return { levels, alarms, sign }
   }
@@ -564,13 +557,14 @@ describe("with the day sign, as a job uses it", () => {
   it("fixes three kinds of day of about the same number from the days that fill", () => {
     const markets = daysOf(100, DAYS, 1)
     const cuts = cutsOf(markets)
-    const kinds = gapSignDays(
+    const kinds = gapDaysOf(
       markets,
       FIXED,
-      { leastGaps: LEAST_GAPS, cuts },
       PLACE,
       PLACE + SIGN.fillDays - 1
-    ).map(({ reading }) => reading?.kind)
+    ).map(
+      ({ day }) => gapDayReading(day, { leastGaps: LEAST_GAPS, cuts })?.kind
+    )
     const count = (kind: string): number =>
       kinds.filter((one) => one === kind).length
     expect([count("quiet"), count("middle"), count("wild")]).toEqual([

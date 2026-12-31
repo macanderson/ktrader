@@ -843,18 +843,24 @@ describe("a process that does not find the disk of the last one", () => {
     async ({ picked, asked }) => {
       // Nothing leaves this computer. The list of orders never comes, so nobody takes the lease and trades.
       const accounts: (string | null)[] = []
-      const kalshi = vi.spyOn(globalThis, "fetch").mockImplementation((to) => {
-        const { pathname, searchParams } = new URL(
-          to instanceof Request ? to.url : to
-        )
-        if (pathname.endsWith("/exchange/user_data_timestamp"))
-          return Promise.resolve(
-            Response.json({ as_of_time: new Date(START).toISOString() })
+      // The process of the case before this one can still be asking, so each has a key of its own.
+      const key = `asks-in-${asked}`
+      const kalshi = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation((...to) => {
+          const { url, headers } = new Request(...to)
+          const { pathname, searchParams } = new URL(url)
+          if (pathname.endsWith("/exchange/user_data_timestamp"))
+            return Promise.resolve(
+              Response.json({ as_of_time: new Date(START).toISOString() })
+            )
+          if (
+            pathname.endsWith("/portfolio/orders") &&
+            headers.get("KALSHI-ACCESS-KEY") === key
           )
-        if (pathname.endsWith("/portfolio/orders"))
-          accounts.push(searchParams.get("subaccount"))
-        return Promise.resolve(Response.json({}, { status: 500 }))
-      })
+            accounts.push(searchParams.get("subaccount"))
+          return Promise.resolve(Response.json({}, { status: 500 }))
+        })
       try {
         const store = sharedStore()
         const one = processWith(
@@ -878,7 +884,7 @@ describe("a process that does not find the disk of the last one", () => {
         const two = processWith(
           {
             BOT_JOURNAL_DIR: await journalFolder(),
-            KALSHI_API_KEY_ID: "one",
+            KALSHI_API_KEY_ID: key,
             KALSHI_PRIVATE_KEY: privateKey,
             KALSHI_TRADE_SUBACCOUNT: "5",
           },

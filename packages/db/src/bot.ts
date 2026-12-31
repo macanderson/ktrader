@@ -8,10 +8,12 @@
  * - `bot/<owner>/status.json`: what the bot says about itself (`BotStatus`).
  *   Only the bot writes it.
  *
- * The bot never takes a command from a browser. A damaged or missing control
- * document means "off". What the owner had chosen in a damaged one stays marked as
- * lost until it is saved again, and no start goes ahead without it. The bot's own
- * books are in `bot-state.ts`, the signal log is in `bot-signals.ts`.
+ * The bot never takes a command from a browser. `readBotControl` answers "off" for a
+ * missing or damaged control document. A bot that is running obeys that only when the
+ * document is missing. When it is damaged it goes by the last commands it could read,
+ * until a stop. What the owner had chosen in a damaged one stays marked as lost until
+ * it is saved again, and no start goes ahead without it. The bot's own books are in
+ * `bot-state.ts`, the signal log is in `bot-signals.ts`.
  */
 import {
   type BotAccounts,
@@ -439,7 +441,8 @@ export async function readBotSwitch(
  * other just did. So `change` gets the newest version, may be asked again when
  * that changes in between, and returns null to leave it alone. Starts from "off"
  * when there is no usable document. What a damaged one lost stays marked as `lost`
- * until a change sets it.
+ * until a change sets it. `isDamaged` says that `current` is that "off" and not what is
+ * stored: a bot that is running still goes by its last commands then.
  */
 export async function changeBotControl(
   store: DocumentStore,
@@ -447,7 +450,8 @@ export async function changeBotControl(
   now: number,
   change: (
     current: BotControl,
-    lost: readonly OwnChoice[]
+    lost: readonly OwnChoice[],
+    isDamaged: boolean
   ) => Partial<Omit<BotControl, "revision" | "updatedTs">> | null
 ): Promise<void> {
   let written = -1
@@ -455,7 +459,7 @@ export async function changeBotControl(
     written = -1
     const before: StoredControl = saved ?? off(owner)
     const { lost = isDamaged ? OWN_CHOICES : [], ...current } = before
-    const changes = change(current, lost)
+    const changes = change(current, lost, isDamaged)
     if (!changes) return null
     // Never repeats, not even after a damaged document made the count start over.
     const revision = Math.max(current.revision + 1, now)
@@ -561,22 +565,32 @@ export const armBot = (
  *
  * @param sells Sets `flattenOnStop` in the same change. On paper only: anywhere
  * else, and when it is left out, the setting stays as it is. The bot stops either way.
+ *
+ * A damaged document is replaced by one that says off, unless its switch can be read and
+ * says off already: a running bot obeys that switch, and the web app that wrote the rest may
+ * come back and read it. A bot trades on through any other damage, so a stop that left it
+ * alone would never arrive.
  */
-export const stopBot = (
+export async function stopBot(
   store: DocumentStore,
   owner: BotOwner,
   now: number,
   sells?: boolean
-): Promise<void> =>
-  changeBotControl(store, owner, now, (current) => {
+): Promise<void> {
+  // The stop goes ahead without this. If the store is down, the change below says so.
+  const said = await readBotSwitch(store, owner).catch(() => null)
+  await changeBotControl(store, owner, now, (current, _lost, isDamaged) => {
+    const kept = isDamaged
+      ? (said?.flattenOnStop ?? current.flattenOnStop)
+      : current.flattenOnStop
     const flattenOnStop =
-      current.mode === "paper" && sells !== undefined
-        ? sells
-        : current.flattenOnStop
-    return current.enabled || flattenOnStop !== current.flattenOnStop
-      ? { enabled: false, flattenOnStop }
-      : null
+      current.mode === "paper" && sells !== undefined ? sells : kept
+    const before = isDamaged ? said : current
+    return before?.enabled === false && before.flattenOnStop === flattenOnStop
+      ? null
+      : { enabled: false, flattenOnStop }
   })
+}
 
 /** As many cleared orders as are remembered. An id is never used twice, so an old one does no harm. */
 const MOST_CLEARED = 50

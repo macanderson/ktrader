@@ -8,6 +8,7 @@ import { createRandom } from "../math/random"
 import type { KnownEvent } from "../news"
 import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Rule } from "../rule"
+import { EVERY_MINUTE } from "../rules/learned-odds"
 import { WHOLE_CENTS } from "../ticks"
 import { errorsForTries } from "../tries"
 import { CENT, CONTRACT } from "../units"
@@ -331,6 +332,54 @@ describe("settledAgain", () => {
     // YES wins below its price, so 0 lets it win and 0.9999 lets it lose.
     const asItWas = drawing(...trades.map(({ pnl }) => (pnl > 0 ? 0 : 0.9999)))
     expect(settledAgain(trades, asItWas)).toEqual(trades)
+  })
+})
+
+describe("a trade that sold a part before the result", () => {
+  /** Buys 3 YES at 50¢ in three minutes, sells 2 of them at 48¢ in two later ones, and holds 1 to the result. */
+  const partlySold = (result: "yes" | "no"): BacktestTrade => {
+    const odds = new Uint16Array(15).fill(4_900)
+    odds.fill(7_000, 0, 3)
+    odds.fill(2_000, 5, 7)
+    const rule: Rule = {
+      ...EVERY_MINUTE,
+      entry: { kind: "edge", minEdge: 1, odds: "model" },
+    }
+    const bars = barsFrom(
+      Array.from({ length: 15 }, (): Row => [48, 50]),
+      { odds, result }
+    )
+    const trades = everyTrade(inputOf(rule, [bars]))
+    expect(trades).toHaveLength(1)
+    const [only] = trades
+    if (!only) throw new Error("There is no trade.")
+    return only
+  }
+
+  it("says how much of it was sold, and for what", () => {
+    expect(partlySold("yes")).toMatchObject({
+      exit: "result",
+      qty: 3 * CONTRACT,
+      sold: { qty: 2 * CONTRACT, received: 2 * CONTRACT * 4_800 },
+    })
+  })
+
+  it("keeps what the sale brought when it is settled again", () => {
+    const [won, lost] = [partlySold("yes"), partlySold("no")]
+    expect(won.pnl - lost.pnl).toBe(1_000_000)
+    for (const trade of [won, lost]) {
+      expect(settledAgain([trade], drawing(0.1))).toEqual([won])
+      expect(settledAgain([trade], drawing(0.9))).toEqual([lost])
+      const { low, high } = luckOf([trade], createRandom(1), 200)
+      expect([low, high]).toEqual([lost.pnl, won.pnl])
+    }
+  })
+
+  it("loses a cent on what it bought and on what it sold, and none on the result", () => {
+    const won = partlySold("yes")
+    const [worse] = withWorseFills([won])
+    expect(won.pnl - (worse?.pnl ?? 0)).toBe(50_000)
+    expect(worse?.sold?.received).toBe(2 * CONTRACT * 4_700)
   })
 })
 

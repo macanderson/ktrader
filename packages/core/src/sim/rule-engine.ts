@@ -15,6 +15,7 @@
 import type { ExitReason } from "../backtest"
 import type { Intent, MarketView } from "../engine"
 import type { Side } from "../market"
+import { WAITING_AT_TARGET } from "../orders"
 import type { Order, OrderRequest } from "../orders"
 import { turnPause } from "../rule"
 import type { Entry, Filters, Rule } from "../rule"
@@ -244,8 +245,12 @@ export type KeptOut = "early" | "late" | "news" | "spread" | "hours"
 const mayEnter = (filters: Filters, view: MarketView, ts: number): boolean =>
   whyKeptOut(filters, view, ts) === null
 
-/** The first filter that keeps the rule out, with the time taken as `ts`. Null when none does. */
-function whyKeptOut(
+/**
+ * The first filter that keeps the rule out, with the time taken as `ts`. Null when none does.
+ * The gap between the prices comes last, so that "spread" means that no filter without a
+ * price keeps it out: `whyUndecided` asks this of a market whose prices nobody knows.
+ */
+export function whyKeptOut(
   filters: Filters,
   view: MarketView,
   ts: number
@@ -255,16 +260,17 @@ function whyKeptOut(
   if (left < secondsLeft.min) return "late"
   if (left > secondsLeft.max) return "early"
   if (skipNews && view.newsWindow) return "news"
+  if (hours !== null && !isWithin(hours, newYork(ts).hour)) return "hours"
   const spread = (view.ask ?? PRICE_ONE) - (view.bid ?? 0)
-  if (!(spread > 0 && spread <= priceFromCents(maxSpread))) return "spread"
-  if (hours === null) return null
-  const { hour } = newYork(ts)
-  const isOpen =
-    hours.from < hours.to
-      ? hour >= hours.from && hour < hours.to
-      : hour >= hours.from || hour < hours.to
-  return isOpen ? null : "hours"
+  return spread > 0 && spread <= priceFromCents(maxSpread) ? null : "spread"
 }
+
+/** Whether the rule trades in this hour of New York. Hours can go past midnight. */
+const isWithin = (
+  { from, to }: NonNullable<Filters["hours"]>,
+  hour: number
+): boolean =>
+  from < to ? hour >= from && hour < to : hour >= from || hour < to
 
 /** How long ago the last turn was. The turns are counted back from the close. */
 export const sinceTurn = (
@@ -724,7 +730,7 @@ function workTarget(
     postOnly: true,
     reduceOnly: false,
     expiresTs: spec.closeTs - (exit.beforeClose ?? 0) * 1_000,
-    reason: "Waiting at the profit target.",
+    reason: WAITING_AT_TARGET,
   })
 }
 

@@ -7,8 +7,9 @@
  * are in. A day is never changed afterwards, so a browser can keep its shard for
  * good. Events without a result are left out, and their number is saved with the
  * day. A day for which nothing at all came back is asked for again until the next
- * one is due. The newest four weeks are locked: a rule may look at them once, after its
- * owner has committed to it.
+ * one is due. Such a day, and one on which the price of the contracts is not made, gets
+ * a line of its own in the list of saved days (`EmptyDay`). The newest four weeks are
+ * locked: a rule may look at them once, after its owner has committed to it.
  *
  * With the day goes the scheduled news that touches it, as the bots' calendar had it
  * (`news-days.ts`), unless nobody kept that for the whole day.
@@ -45,6 +46,7 @@ import {
   countBetween,
   eventsIn,
   goOnFrom,
+  isClosedDay,
   RESULT_WAIT_MS,
   startFor,
 } from "../bars"
@@ -382,6 +384,25 @@ export async function runHistory(
         emptyDays
       )
 
+    /** What is saved of a dataset beside this day. A day that was saved before a crash is replaced, not added twice. */
+    const besides = async (plan: DatasetPlan, from: number, dayEnd: number) => {
+      const saved = await loadDataset(store, plan.id)
+      const isOther = ({ to }: { to: number }) => to <= from || to > dayEnd
+      return {
+        shards: (saved?.shards ?? []).filter(isOther),
+        emptyDays: (saved?.emptyDays ?? []).filter(isOther),
+      }
+    }
+    /**
+     * Writes a day down as one without markets. Whoever reads the saved days tells it by
+     * this line from a day that was lost (`readCandidateSeriesDay`). Before the first day
+     * with markets there is no dataset yet, so nothing is missing from it.
+     */
+    const addEmptyDay = async (plan: DatasetPlan, day: EmptyDay) => {
+      const { shards, emptyDays } = await besides(plan, day.from, day.to)
+      if (shards.length > 0) await publish(plan, shards, [...emptyDays, day])
+    }
+
     /** The saved windows that close with the hours of a dataset of levels. */
     const windowsFor = async ({ windows }: DatasetPlan) =>
       windows === undefined ? null : loadDataset(store, windows)
@@ -400,7 +421,8 @@ export async function runHistory(
         const unsettled = new Set<number>()
         const day = { series: plan.series, from: from + MINUTE, to: dayEnd }
         // A weekend or a holiday of a price that has them: nothing is waited for, and nothing is missing.
-        if (eventsIn(day) === 0) {
+        if (isClosedDay(plan.series, dayEnd)) {
+          await addEmptyDay(plan, { from, to: dayEnd, missingEvents: 0 })
           await remember(plan, dayEnd)
           continue
         }
@@ -419,13 +441,9 @@ export async function runHistory(
           if (did.state === "up_to_date") did.state = "waiting"
           break
         }
-        const saved = await loadDataset(store, plan.id)
-        // A day that was saved before a crash is replaced, not added twice.
-        const isOther = ({ to }: { to: number }) => to <= from || to > dayEnd
-        const shards = (saved?.shards ?? []).filter(isOther)
-        const emptyDays = (saved?.emptyDays ?? []).filter(isOther)
         const missingEvents = bars.length > 0 ? unsettled.size : eventsIn(day)
         if (bars.length > 0) {
+          const { shards, emptyDays } = await besides(plan, from, dayEnd)
           const windows = await windowsFor(plan)
           const shard = await saveShard(
             store,
@@ -440,12 +458,7 @@ export async function runHistory(
           )
           did.markets += bars.length
           did.between += countBetween(bars)
-        } else if (shards.length > 0)
-          // Before the first day with markets there is no dataset yet, so nothing is missing from it.
-          await publish(plan, shards, [
-            ...emptyDays,
-            { from, to: dayEnd, missingEvents },
-          ])
+        } else await addEmptyDay(plan, { from, to: dayEnd, missingEvents })
         await remember(plan, dayEnd)
         await forgetParts(store, plan.id, dayEnd)
         did.days[plan.id] = (did.days[plan.id] ?? 0) + 1

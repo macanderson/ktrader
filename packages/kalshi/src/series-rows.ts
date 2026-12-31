@@ -11,7 +11,8 @@
  * - **What is heard, kept, learned from and may be traded**, for the rows that
  *   are up-or-down contracts of a row of `COINS`, and for them alone
  *   (`UPDOWN_SERIES` in `coins.ts`): datasets, live prices, trading hours. A row of
- *   `ASSETS` is a name and no more: nothing reads its price, and no bot trades it.
+ *   `ASSETS` is a name and no more. Its price is only saved for studies
+ *   (`underlying-charts.ts`), and no bot trades it.
  *
  * So another underlying is its row in `COINS` and the row of its series. It leaves
  * `ASSETS` when it gets one. A series of another length, such as five minutes, is one
@@ -43,7 +44,7 @@ export const CLASSES = [
 ] as const
 export type ClassId = (typeof CLASSES)[number]["id"]
 
-/** Something with a price that nothing here reads yet. Pages can name it. */
+/** Something whose price no page, model or bot reads yet. Pages can name it. */
 export interface Asset {
   /** A short name of its own, also different from every `Coin.id`: "EURUSD". It stands in addresses. */
   id: string

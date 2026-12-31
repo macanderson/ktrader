@@ -374,6 +374,7 @@ def walk_events(
     page_size: int,
     state_path: Path,
     known: set[str],
+    walked: set[str],
     on_page: Callable[[list[dict[str, Any]]], None],
     stop_before_ts: int | None,
     patience: int | None = None,
@@ -389,7 +390,9 @@ def walk_events(
       settled since the previous run and were interrupted before they met stored
       events. They are finished first, so an interruption never leaves a hole.
 
-    A head walk stops at the first page that contains an event already stored.
+    A head walk stops at the first page that contains an event of ``walked``: the stored events that came from such
+    walks, so that everything older is stored too. ``known`` holds every stored event. One that was fetched by its
+    name says nothing about its neighbours.
     """
     state = load_json(state_path)
     heads: list[str] = list(state.get("heads") or [])
@@ -404,7 +407,7 @@ def walk_events(
         save_json(state_path, {**state, "heads": heads, "tail": tail})
 
     def fetch(cursor: str | None) -> tuple[bool, str, int | None]:
-        """Fetch and store one page; returns (overlaps stored events, next cursor, oldest close)."""
+        """Fetch and store one page; returns (overlaps walked events, next cursor, oldest close)."""
         nonlocal pages
         data = http.get("/events", {**params, **({"cursor": cursor} if cursor else {})}, max_retries=patience) or {}
         events = data.get("events") or []
@@ -412,12 +415,14 @@ def walk_events(
         if fresh:
             on_page(fresh)
             known.update(e["event_ticker"] for e in fresh)
+        overlap = any(e["event_ticker"] in walked for e in events)
+        walked.update(e["event_ticker"] for e in events)
         stamps = [t for t in (epoch(e.get("strike_date")) for e in events) if t is not None]
         oldest = min(stamps) if stamps else None
         pages += 1
         log.info("%s: page %d, %d new of %d, oldest close %s", label, pages, len(fresh), len(events),
                  datetime.fromtimestamp(oldest, timezone.utc).strftime("%Y-%m-%d %H:%M") if oldest else "-")
-        return len(fresh) < len(events), (data.get("cursor") or "") if events else "", oldest
+        return overlap, (data.get("cursor") or "") if events else "", oldest
 
     def deep_enough(oldest: int | None) -> bool:
         return stop_before_ts is not None and oldest is not None and oldest < stop_before_ts
@@ -434,7 +439,7 @@ def walk_events(
                 save()
                 return
             if overlap:
-                if tail is None:  # stored events did not come from a walk: nothing says the deeper pages are stored
+                if tail is None:  # the walk before saved no resume point: nothing says the deeper pages are stored
                     tail = {"cursor": nxt, "reached_ts": oldest, "exhausted": not nxt}
                 save()
                 return
@@ -508,14 +513,16 @@ def fetch_event_list(http: Http | None, series: str, state_dir: Path, patience: 
         write_parquet(df, parts / f"part_{time.time_ns()}.parquet")
 
     walk_events(http, series, nested=False, page_size=EVENTS_PAGE_MAX, state_path=state_dir / f"events_{series}.json",
-                known=known, on_page=on_page, stop_before_ts=None, patience=patience if known else None)
+                known=known, walked=set(known), on_page=on_page, stop_before_ts=None, patience=patience if known else None)
     return _tidy_event_list(read_parts(parts))
 
 
 def hourly_event_ticker(series: str, close_ts: int) -> str:
-    """Ticker of the event closing at ``close_ts``: ``<SERIES>-<YY><MON><DD><HH>`` in US Eastern time."""
+    """Ticker of the event closing at ``close_ts``: ``<SERIES>-<YY><MON><DD><HH>`` in US Eastern time.
+
+    The hour that the clock change in autumn repeats has ``EST`` at the end."""
     eastern = datetime.fromtimestamp(close_ts, ZoneInfo("America/New_York"))
-    return f"{series}-{eastern:%y}{eastern:%b}{eastern:%d}{eastern:%H}".upper()
+    return f"{series}-{eastern:%y}{eastern:%b}{eastern:%d}{eastern:%H}{'EST' if eastern.fold else ''}".upper()
 
 
 def fetch_ladders_by_event(http: Http, series: str, parts: Path, known: set[str], start_ts: int, end_ts: int) -> bool:
@@ -578,6 +585,10 @@ def fetch_live_ladders(http: Http, series: str, state_dir: Path, stop_before_ts:
     if walked or (span[0] <= stop_before_ts and span[1] >= until_ts):
         log.info("%s: ladders on disk already cover the requested window, nothing to list", series)
     else:
+        # ``byevent_*``, ``listed_*`` and ``sample_*`` hold single events, only ``part_*`` holds pages of the list
+        from_walks = [pd.read_parquet(p, columns=["event_ticker"]) for p in sorted(parts.glob("part_*.parquet"))]
+        walked_events = set(pd.concat(from_walks)["event_ticker"]) if from_walks else set()
+
         def on_page(events: list[dict[str, Any]]) -> None:
             rows = [market_row(m, series) for e in events for m in (e.get("markets") or [])]
             if rows:
@@ -585,7 +596,7 @@ def fetch_live_ladders(http: Http, series: str, state_dir: Path, stop_before_ts:
 
         try:
             walk_events(http, series, nested=True, page_size=page_size, state_path=state_path,
-                        known=known, on_page=on_page, stop_before_ts=stop_before_ts, patience=patience)
+                        known=known, walked=walked_events, on_page=on_page, stop_before_ts=stop_before_ts, patience=patience)
         except GiveUp as exc:
             log.warning("%s: event listing is starved (%s); falling back to one request per event", series, str(exc)[:90])
             if fetch_ladders_by_event(http, series, parts, known, stop_before_ts, until_ts):

@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest"
 
-import type { SignalCost } from "../bot"
+import { signalCosts } from "../bot"
+import type { SignalCost, SignalLine } from "../bot"
 import type { Ending, Side } from "../market"
+import { feeOnFill, STANDARD_FEES } from "../risk/account"
 import { ABOVE_98 } from "../rules/above-98"
 import { FAVORITES } from "../rules/favorites"
 import { IDEAS } from "../rules/ideas"
 import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import { PATIENT_FAVORITE } from "../rules/learned-odds"
 import { createRandom } from "../testing/random"
+import { PRICE_ONE } from "../units"
 import { eDetectorLevel, runLengthFor } from "./e-detector"
 import { oddsEvidence, shortfallEvidence } from "./evidence"
 import {
@@ -28,10 +31,9 @@ const PLAN: ResultSignPlan = { orders: 2, odds: "blended" }
 /** A signal at the prices 69¢ and 71¢ with 74% by the learned odds. */
 const signal = (
   line: Partial<RoundSignal["line"]> = {},
-  bought: Pick<SignalCost, "paid" | "paidWithFee"> | null = {
-    paid: 7_100,
-    paidWithFee: 7_250,
-  }
+  bought:
+    | (Pick<SignalCost, "paid" | "paidWithFee"> & { rounding?: number })
+    | null = { paid: 7_100, paidWithFee: 7_250 }
 ): RoundSignal => ({
   line: {
     kind: "signal",
@@ -57,6 +59,7 @@ const signal = (
     side: line.side ?? "yes",
     quoted: 7_100,
     filledQty: 100,
+    rounding: 0,
     after: { 60000: null, 180000: null, 300000: null },
     gain3m: null,
     ...bought,
@@ -113,6 +116,11 @@ describe("what a round gives the sign on results", () => {
       halves(shortfallEvidence(0.28, 0.69))[0] ?? Number.NaN,
       12
     )
+  })
+
+  it("leaves out what rounding took, in the evidence and in the cost", () => {
+    const small = signal({}, { paid: 7_100, paidWithFee: 7_300, rounding: 50 })
+    expect(read([small])).toEqual(read([signal()]))
   })
 
   it("takes the first orders that bought something when there are more than places", () => {
@@ -272,6 +280,57 @@ describe("a made-up strategy", () => {
     expect(RESULT_SIGN_SAYS.odds).toMatch(
       /part of the way .*odds can still be the better ones.*orders can still earn/
     )
+  })
+
+  it("does not ring on the smallest orders, whose fee is nearly all rounding", () => {
+    // A hundredth of a contract at 99¢ takes a cent for each contract from the balance, where the fee is 0.07¢.
+    const { line } = signal({
+      quote: { ts: 0, bid: 9_800, bidQty: 1, ask: 9_900, askQty: 1 },
+      order: {
+        clientId: "a",
+        book: "bid",
+        price: 9_900,
+        qty: 1,
+        expiresTs: null,
+      },
+    })
+    const fill: SignalLine = {
+      kind: "fill",
+      ts: 0,
+      signal: 1,
+      clientId: "a",
+      price: 9_900,
+      qty: 1,
+      fee: feeOnFill("bid", 9_900, 1, STANDARD_FEES, "taker"),
+      maker: false,
+      fillTs: 0,
+    }
+    const [cost = null] = signalCosts([
+      { seq: 1, prev: "", hash: "", line },
+      { seq: 2, prev: "", hash: "", line: fill },
+    ])
+    expect(cost?.paidWithFee).toBe(PRICE_ONE)
+    const HOUR = 4 * QUARTER
+    for (const seed of [1, 2, 3]) {
+      const random = createRandom(seed)
+      let sign = startResultSign()
+      for (let round = 0; round < 20_000; round++) {
+        const read = readRound(
+          "results",
+          { orders: 1, odds: null },
+          [{ line, cost }],
+          ended(random.uniform() < 0.995 ? "yes" : "no")
+        )
+        const taken = addRound(
+          sign,
+          CLOSE + round * HOUR,
+          read?.evidence ?? null,
+          runLengthFor(HOUR, 20)
+        )
+        if (taken) ({ sign } = taken)
+      }
+      expect([sign.counted, sign.alarms]).toEqual([20_000, 0])
+    }
   })
 
   it("comes to the same signs from the same rounds", () => {

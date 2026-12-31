@@ -293,6 +293,28 @@ describe("runNights", () => {
     expect((await readNights(store, "ETH"))?.through).toBe(NIGHT + DAY)
   })
 
+  it("goes on without a source that stays down, with every night after the first day", async () => {
+    const store = await lastNight(ETHER)
+    const clock = clockAt(NOW)
+    const { openIndex } = index(clock, (coin, to, isPatient) => {
+      if (isPatient) throw new Error("Kalshi's chart did not load.")
+      return dayOf(coin, to)
+    })
+    const lateBy: number[] = []
+    // Four runs a day, each at the same time of the day.
+    for (let hours = 0; hours < 5 * 24; hours += 6) {
+      const at = NOW + hours * HOUR
+      clock.pass(at - clock.now())
+      await run(store, clock, openIndex)
+      const through = (await readNights(store, "ETH"))?.through ?? 0
+      lateBy.push(Math.floor((at - through) / DAY))
+    }
+    expect(Math.max(...lateBy)).toBeLessThanOrEqual(2)
+    expect((await readNights(store, "ETH"))?.through).toBeGreaterThanOrEqual(
+      NIGHT + 3 * DAY
+    )
+  })
+
   it("fails when no coin got its night", async () => {
     const store = await lastNight(ETHER)
     const clock = clockAt(NOW)

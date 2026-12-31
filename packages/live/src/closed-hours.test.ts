@@ -8,24 +8,39 @@ import type { LiveEvent } from "@ktrader/core/stream"
 import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { isTradingMinute, tradingSince } from "@ktrader/core/trading-hours"
 import { DOLLAR } from "@ktrader/core/units"
-import { listDatasets } from "@ktrader/db"
+import { listDatasets, loadDataset, readMinutes } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
 import type * as Rows from "@ktrader/kalshi/series-rows"
 import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
-import { pauseOf } from "@ktrader/kalshi/tickers"
-import { describe, expect, it, vi } from "vitest"
+import { pauseOf, priceIsMade } from "@ktrader/kalshi/tickers"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createBarsLoader, eventsIn, nextBars } from "./bars"
-import type { BarsRest } from "./bars"
+import { createBarsLoader, eventsIn, isClosedDay, nextBars } from "./bars"
+import type { BarsLoader, BarsRest } from "./bars"
+import { readCandidateTests } from "./candidate-tests"
 import { systemClock } from "./clock"
+import { readGapSigns, startSavedGapSign, takeGapDay } from "./gap-signs"
+import { gapSignStandings } from "./gap-sign-standing"
 import { liveHealth } from "./health"
 import { createMinuteHistory } from "./history"
-import { DATASETS, readHistoryState, runHistory } from "./jobs/history"
-import { blobLike } from "./jobs/testing/market"
+import { jobsHealth } from "./jobs/health"
+import {
+  DATASETS,
+  lockedFromAt,
+  readHistoryState,
+  runHistory,
+} from "./jobs/history"
+import { ALWAYS, judge, wish, writeDown } from "./jobs/testing/candidates"
+import { runMinute } from "./jobs/minute"
+import { blobLike, fakeMarket, finish } from "./jobs/testing/market"
+import { clockAt, OWNER } from "./jobs/testing/scores"
+import { runWatch } from "./jobs/watch"
 import { eventsAround } from "./listing"
 import { createDesk } from "./live-desk"
 import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
+import { BEGIN, dayOf, placeAt, planOf } from "./testing/gap-days"
 import { windowSpec } from "./testing/specs"
 
 vi.mock("@ktrader/kalshi/series-rows", async (original) => {
@@ -56,7 +71,7 @@ const LIVE: SocketStatus = {
   clockGapMs: 0,
   isRefused: false,
   problem: null,
-  index: { lastTs: null, delayMs: null, problem: null },
+  index: { canArrive: true, lastTs: null, delayMs: null, problem: null },
 }
 
 describe("listing", () => {
@@ -169,6 +184,55 @@ describe("what is loaded for the forecast", () => {
     expect(closes[0]?.ts).toBeLessThanOrEqual(since + MINUTE)
     expect(statuses).toHaveLength(1)
   })
+
+  it("asks the exchanges for as many minutes, when they trade the price", async () => {
+    const loadExchanges = vi.fn(() =>
+      Promise.resolve({ closes: [], statuses: [] })
+    )
+    const read = createMinuteHistory(
+      fakeCharts(MORNING, () => 3_000),
+      loadExchanges,
+      { ...ETHER.coin, pair: "ETH" }
+    )
+    await read(MORNING)
+    const since = tradingSince(CLOSES_AT_NIGHT, MORNING, DAY)
+    const [[asked]] = loadExchanges.mock.calls as unknown as [
+      [{ minutes?: number }],
+    ]
+    expect(asked.minutes).toBeGreaterThanOrEqual((MORNING - since) / MINUTE)
+  })
+})
+
+describe("the minute job", () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it("writes down odds in the first contract after a weekend", async () => {
+    // No minute ends while the job listens, so the odds rest on the last one of the Friday.
+    const now = MORNING + 65_000
+    vi.setSystemTime(now)
+    const store = blobLike()
+    const market = fakeMarket({ price: 3_010, of: ETHER })
+    await finish(
+      runMinute({
+        store,
+        clock: systemClock,
+        deadline: now + 5 * MINUTE,
+        openHub: market.openHub,
+        rest: market.rest,
+        load: () => Promise.resolve([]),
+        // Nothing of the morning yet.
+        history: () =>
+          Promise.resolve({ closes: closesUntil(EVENING), statuses: [] }),
+        viewer: OWNER,
+        openDb: () => Promise.resolve(null),
+      })
+    )
+    const { predictions } = await readMinutes(store, now, now)
+    expect(predictions.map(({ ticker }) => ticker)).toEqual([
+      "KXETH15M-26NOV090945-45",
+    ])
+  })
 })
 
 describe("the past", () => {
@@ -211,9 +275,14 @@ describe("the past", () => {
     // From 9:30 AM to 4 PM.
     expect(eventsIn(day(SATURDAY - DAY))).toBe(26)
     expect(eventsIn({ ...day(SATURDAY), series: "KXBTC15M" })).toBe(96)
+    // Told by the midnight that ends the day.
+    expect(isClosedDay(series, SATURDAY)).toBe(false)
+    expect(isClosedDay(series, SATURDAY + DAY)).toBe(true)
+    expect(isClosedDay("KXBTC15M", SATURDAY + DAY)).toBe(false)
+    expect(isClosedDay("KXBTCD", SATURDAY + DAY)).toBe(false)
   })
 
-  it("is saved without its weekends, which are neither waited for nor missing", async () => {
+  it("is saved with its weekends as days without markets, which are neither waited for nor missing", async () => {
     const store = blobLike()
     const { load, asked } = fakePast({ since: SATURDAY - 2 * DAY })
     const now = MORNING + 12 * HOUR
@@ -236,7 +305,144 @@ describe("the past", () => {
       ({ info }) => info.id === plan?.id
     )
     expect(saved?.shards.length).toBeGreaterThan(0)
-    expect(saved?.emptyDays ?? []).toEqual([])
+    expect(saved?.emptyDays).toEqual(
+      [SATURDAY, SATURDAY + DAY].map((from) => ({
+        from,
+        to: from + DAY,
+        missingEvents: 0,
+      }))
+    )
+  })
+})
+
+/**
+ * Every day at 4:30 AM UTC the history job runs, and after it the two jobs that read the
+ * days it saved: the judge of the candidates and the watch. Solana is made around the clock.
+ */
+describe("the jobs that read the saved days", () => {
+  const SOLANA = upDownOf("KXSOL15M") ?? BITCOIN_15M
+  const signOf = async (store: DocumentStore) =>
+    gapSignStandings(await readGapSigns(store), 7).find(
+      ({ series }) => series === ETHER.dataset
+    )
+  /** The first day with markets, a Thursday: 17 December 2026. Christmas is the Friday of the week after. */
+  const FIRST = Date.UTC(2026, 11, 17)
+  const past = fakePast({ since: FIRST + 1 })
+  /** Kalshi's past, which has no contract of a price that is not made. */
+  const load: BarsLoader = async (request) =>
+    (await past.load(request)).filter(({ closeTs }) =>
+      priceIsMade(closeTs, upDownOf(request.series) ?? BITCOIN_15M)
+    )
+
+  it("go through closed weekends and a long holiday without waiting, and find nothing missing", async () => {
+    const store = blobLike()
+    for (const { series } of [ETHER, SOLANA])
+      await writeDown(store, FIRST, wish(ALWAYS, { series: [series] }))
+
+    for (let day = 0; day < 12; day++) {
+      const dayEnd = FIRST + (day + 1) * DAY
+      const now = dayEnd + 4.5 * HOUR
+      const tools = { store, clock: clockAt(now), deadline: now + 800_000 }
+      const at = new Date(dayEnd - DAY).toISOString().slice(0, 10)
+
+      const history = await runHistory({ ...tools, load })
+      expect(history.did, at).toMatchObject({
+        state: "up_to_date",
+        problem: null,
+      })
+      // The new week locks the days of a closed Sunday too, on the Monday on which it begins.
+      const locks = (await listDatasets(store)).map(
+        ({ info }) => info.lockedFrom
+      )
+      expect(new Set(locks), at).toEqual(new Set([lockedFromAt(now)]))
+
+      expect((await judge(store, now)).did, at).toMatchObject({
+        state: "up_to_date",
+        days: 1,
+        leftOut: 0,
+        waitsFor: null,
+        problem: null,
+      })
+      expect((await runWatch(tools)).did.problem, at).toBeNull()
+
+      const health = await jobsHealth({
+        store,
+        now,
+        viewer: OWNER,
+        hasDatabase: false,
+      })
+      expect(health.incompleteDays, at).toEqual([])
+      expect(
+        health.problems.filter((one) => /judge of|signs of/.test(one)),
+        at
+      ).toEqual([])
+      expect((await signOf(store))?.unreadDays, at).toBe(0)
+    }
+
+    const { record } = await readCandidateTests(store)
+    expect(record?.gaps).toEqual([])
+    // Six whole days and the early close of 24 December, against twelve days around the clock.
+    expect(record?.judged.map(({ test }) => test.seen)).toEqual([
+      6 * 26 + 14,
+      12 * 96,
+    ])
+    expect((await signOf(store))?.days.map(({ markets }) => markets)).toEqual([
+      26, 26, 14, 0, 0, 0, 26,
+    ])
+    const saved = await loadDataset(store, ETHER.dataset)
+    expect(saved?.shards).toHaveLength(7)
+    expect(
+      saved?.emptyDays?.map(({ from, missingEvents }) => [
+        new Date(from).toISOString().slice(0, 10),
+        missingEvents,
+      ])
+    ).toEqual([
+      ["2026-12-19", 0],
+      ["2026-12-20", 0],
+      ["2026-12-25", 0],
+      ["2026-12-26", 0],
+      ["2026-12-27", 0],
+    ])
+  })
+})
+
+describe("a gap sign that scores", () => {
+  /** How the small sign of a series stands after five weeks in which no market closed at a weekend or at Christmas. */
+  const standingOf = (dataset: string, isLost = (_: number) => false) => {
+    const plan = planOf(dataset)
+    let saved = startSavedGapSign()
+    for (let day = 0; day < 35; day++) {
+      const isOpen = isTradingMinute(
+        CLOSES_AT_NIGHT,
+        BEGIN + day * DAY + 17 * HOUR
+      )
+      const markets = isOpen && !isLost(day) ? dayOf(day, 70 + (day % 5)) : []
+      const next = takeGapDay(plan, saved, placeAt(day), markets)
+      if (!next) throw new Error(`The sign refused the made-up day ${day}.`)
+      saved = next
+    }
+    const [standing] = gapSignStandings({ signs: { [dataset]: saved } }, 35, [
+      plan,
+    ])
+    if (!standing) throw new Error("The sign is not told.")
+    return standing
+  }
+
+  it("refuses no weekend and no holiday of a price that has them, and every day that is lost", () => {
+    const ether = standingOf(ETHER.dataset)
+    expect(ether).toMatchObject({
+      stage: "watching",
+      daysRefused: 0,
+      unreadDays: 0,
+    })
+    const closed = ether.days.filter(({ outcome }) => outcome === "closed")
+    // Five weekends, and Christmas on a Friday.
+    expect(closed).toHaveLength(11)
+    expect(ether.daysCounted + closed.length).toBe(35 - 3)
+    // A Wednesday without a market is a fault.
+    expect(standingOf(ETHER.dataset, (day) => day === 17).daysRefused).toBe(1)
+    // So is each of these days for a price that is made around the clock.
+    expect(standingOf("sol-15m").daysRefused).toBe(11 - 1)
   })
 })
 

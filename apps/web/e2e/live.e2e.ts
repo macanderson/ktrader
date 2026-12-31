@@ -180,7 +180,9 @@ function placesBelowCall(time: number): Promise<string[]> {
  * The made-up market follows from the time, and so does what moves. A test that measures it opens
  * the pages at a moment of its own, so that it ends the same at any time of day. In the eight
  * seconds from this one the price passes a level four times, once in the frame that brings five
- * signals, and a call starts and ends.
+ * signals, and a call starts and ends. At another time a page can rightly stand still: shortly
+ * before the end of a window that is as good as decided nobody orders, and the numbers of Flow
+ * stay the same for 20 seconds.
  */
 const BUSY = Date.UTC(2026, 11, 30, 11, 19, 50)
 
@@ -195,7 +197,7 @@ for (const { name, path, loading } of PAGES) {
       expect(html).toContain(`aria-label="${loading}"`)
       expect(html).toContain("Skip to the page")
 
-      await openPractice(page, path)
+      await openPracticeAt(page, path, BUSY)
       const main = seen(page.getByRole("main"))
       await expect(main).toContainText(CONTENT[name])
 

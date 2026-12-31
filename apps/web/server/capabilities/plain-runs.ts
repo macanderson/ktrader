@@ -11,7 +11,14 @@ import type {
   RunTotals,
 } from "../../app/bots/api"
 
-import { at, inCents, inContracts, inDollars, inPercent } from "./plain"
+import {
+  at,
+  inCents,
+  inContracts,
+  inDollars,
+  inPercent,
+  plainEnding,
+} from "./plain"
 
 /** An average in price units as cents, to a hundredth of one. */
 const averageInCents = (value: number | null): number | null =>
@@ -151,7 +158,7 @@ const plainLedgerTrade = (trade: LedgerTrade) => ({
   ended: ENDS[trade.end],
   contractsHeld: inContracts(trade.held),
   closes: at(trade.closeTs),
-  result: trade.result,
+  result: plainEnding(trade.result),
   paidOutDollars: inDollars(trade.payout),
   profitDollars: inDollars(trade.pnl),
   edgeAtTheTradeCents: averageInCents(trade.edge),

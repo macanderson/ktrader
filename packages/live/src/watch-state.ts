@@ -25,7 +25,7 @@ import {
 import { RESULT_SIGN_SAYS, RESULT_SIGNS } from "@ktrader/core/watch/result-sign"
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
-import { jsonDocument, updateDocument } from "@ktrader/db"
+import { botIdOf, jsonDocument, updateDocument } from "@ktrader/db"
 import {
   isAmount,
   isBoolean,
@@ -46,13 +46,13 @@ import {
   resultSignDocuments,
   withoutRunsOf,
 } from "./result-signs"
-import type { ResultRecords, StreamId } from "./result-signs"
+import type { ResultRecords, StreamBot, StreamId } from "./result-signs"
 
 const DAY = 86_400_000
 /** The newest ones are kept. */
 export const NEWS_KEPT = 20
 /** For how long something is news. The server asks every five minutes, and may be away for a day or two. */
-export const NEWS_LASTS_MS = 7 * DAY
+const NEWS_LASTS_MS = 7 * DAY
 
 /** One thing that the owner has to hear of. */
 export interface WatchNews {
@@ -114,7 +114,7 @@ export function seriesWords(series: string): string {
 }
 
 /** The same for a gap sign, by the dataset that it reads. */
-export const gapSignWords = (dataset: string): string =>
+const gapSignWords = (dataset: string): string =>
   seriesWords(
     UPDOWN_SERIES.find((one) => one.dataset === dataset)?.series ?? dataset
   )
@@ -126,10 +126,15 @@ export function strategyWords(version: string | null): string {
   return known ? versionName(known) : version
 }
 
-const BOTS: Readonly<Record<BotSide, string>> = {
+const OLD_BOT_WORDS: Readonly<Record<BotSide, string>> = {
   paper: "the paper bot",
   real: "the bot with real money",
 }
+/** A bot in words: its money, and its name when it was made for the list. */
+export const botWords = ({ side, botId, botName }: StreamBot): string =>
+  botId === undefined
+    ? OLD_BOT_WORDS[side]
+    : `the bot ${botName ?? botId} ${side === "real" ? "with real money" : "on paper"}`
 
 type State = "faded" | "doubt"
 
@@ -152,9 +157,9 @@ const idOf = (...parts: readonly (string | number)[]): string =>
 /** What a sign has seen when it rings. In doubt it has seen the same, with less certainty. */
 const streamSeen = (
   sign: ResultSignName,
-  { side, series, version }: StreamId & { version: string | null }
+  { series, version, ...bot }: StreamId & { version: string | null }
 ): string =>
-  `${RESULT_SIGN_SAYS[sign]} (${BOTS[side]}, ${strategyWords(version)}, ${seriesWords(series)})`
+  `${RESULT_SIGN_SAYS[sign]} (${botWords(bot)}, ${strategyWords(version)}, ${seriesWords(series)})`
 
 /**
  * What the owner has to hear of, oldest first: each alarm, and each doubt when
@@ -191,8 +196,8 @@ export function watchNews(
   }
   for (const sign of RESULT_SIGNS)
     for (const stream of Object.values(streams[sign]?.streams ?? {})) {
-      const { side, series, hash, rang, doubted } = stream
-      const name = [sign, side, series, hash.slice(0, 12)]
+      const { series, hash, rang, doubted } = stream
+      const name = [sign, botIdOf(stream), series, hash.slice(0, 12)]
       const seen = streamSeen(sign, stream)
       add("faded", rang, name, seen)
       add("doubt", doubted, name, seen)

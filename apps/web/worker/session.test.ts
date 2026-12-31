@@ -1,6 +1,11 @@
 import type { LiveEvent, MarketSpec, Print } from "@ktrader/core"
 import { market, OPEN, print } from "@ktrader/core/flow/testing"
+import { learnedWith } from "@ktrader/core/learning/testing"
+import type { EngineInputs } from "@ktrader/core/live/engine"
+import { BITCOIN_MODEL } from "@ktrader/core/pricing/volatility-coins"
 import { EVERY_MINUTE as rule } from "@ktrader/core/rules/learned-odds"
+import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
+import { isTradingMinute } from "@ktrader/core/trading-hours"
 import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Update } from "../lib/live/messages"
@@ -12,6 +17,7 @@ import type { Intake } from "./source"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
+const DAY = 1_440 * MINUTE
 const window = market()
 let session: Session | null = null
 
@@ -50,7 +56,8 @@ function start(
   })
   session = running
   const push = (event: LiveEvent) => intake?.push(event)
-  return { updates, calls, push, running }
+  const update = (inputs: Partial<EngineInputs>) => intake?.update(inputs)
+  return { updates, calls, push, update, running }
 }
 
 const markets = (...specs: MarketSpec[]): LiveEvent => ({
@@ -128,6 +135,33 @@ it("shows the price of the coin that the page is about, and of no other", () => 
   }
 })
 
+it("has odds in the first seconds after a closed night, for a price that has some", () => {
+  const ether = upDownOf("KXETH15M")
+  if (ether === null) throw new Error("nobody follows Ethereum")
+  const coin = { ...ether.coin, tradingHours: CLOSES_AT_NIGHT }
+  // 9:30 AM in New York on the day after the last evening whose minutes are known.
+  const openTs = Date.UTC(2026, 11, 29, 14, 30)
+  const evening = Date.UTC(2026, 11, 28, 21)
+  vi.setSystemTime(openTs + SECOND)
+  const { updates, push, update } = start(true, DEFAULT_SETTINGS, {
+    ...ether,
+    coin,
+  })
+  update({
+    closes: Array.from({ length: 14 * 1_440 }, (_, i) => evening - i * MINUTE)
+      .filter((ts) => isTradingMinute(CLOSES_AT_NIGHT, ts))
+      .toReversed()
+      .map((ts, i) => ({ ts, close: i % 2 === 0 ? 3_000 : 3_001.8 })),
+  })
+  const ticker = "KXETH15M-26DEC290945-45"
+  const closeTs = openTs + 15 * MINUTE
+  const floorStrike = 3_000
+  push(markets(market({ ticker, coin: "ETH", openTs, closeTs, floorStrike })))
+  push(tick(3_002, "ETH"))
+  vi.advanceTimersByTime(SECOND)
+  expect(updates.at(-1)?.desk?.current?.fair?.yes).toBeGreaterThan(0.5)
+})
+
 describe("the rule that is followed", () => {
   const follow = (followed: typeof rule | null) =>
     ({ type: "follow", rule: followed }) as const
@@ -165,6 +199,81 @@ describe("the rule that is followed", () => {
     running.receive(follow({ ...rule, market: "above" }))
     expect(updates.at(-1)?.desk?.current?.spec.ticker).toBe(window.ticker)
     expect(updates.at(-1)?.call).toBeNull()
+  })
+})
+
+describe("a followed rule that goes by the nightly numbers", () => {
+  const { entry } = rule
+  if (entry.kind !== "edge") throw new Error("the rule reads no odds")
+  const nightlyRule = {
+    ...rule,
+    entry: { ...entry, numbers: "nightly" },
+  } as const
+  const learned = { KXBTC15M: learnedWith(0.5, 0.02, OPEN) }
+  /** A night after which the coin moves more than by its fixed numbers. */
+  const night = {
+    ts: Math.floor(OPEN / DAY) * DAY,
+    hours: BITCOIN_MODEL.hours,
+    minutes: BITCOIN_MODEL.minutes,
+    horizons: BITCOIN_MODEL.horizons.map(({ minutes, weights }) => ({
+      minutes,
+      weights: weights.map((weight, i) => weight + (i === 0 ? 0.8 : 0)),
+    })),
+  }
+
+  /** What the page says about the rule, on a price that both sides have odds for. */
+  function callOf(followed: typeof rule, inputs: Partial<EngineInputs>) {
+    const { updates, push, update, running } = start()
+    const until = Math.floor(Date.now() / MINUTE) * MINUTE
+    update({
+      learned,
+      closes: Array.from({ length: 2_880 }, (_, i) => ({
+        ts: until - (2_879 - i) * MINUTE,
+        close: i % 2 === 0 ? 50_000 : 50_030,
+      })),
+      ...inputs,
+    })
+    push({
+      type: "hello",
+      mode: "poll",
+      now: Date.now(),
+      lifetimeMs: 290_000,
+    })
+    push(markets(window))
+    push(tick(50_060))
+    push({
+      type: "quotes",
+      quotes: [
+        {
+          ts: Date.now(),
+          ticker: window.ticker,
+          bid: 5_800,
+          ask: 5_900,
+          bidQty: 10_000,
+          askQty: 10_000,
+          last: null,
+        },
+      ],
+    })
+    running.receive({ type: "follow", rule: followed })
+    const call = updates.at(-1)?.call
+    running.stop()
+    return { side: call?.side, odds: call?.sides[0]?.odds }
+  }
+
+  it("has no odds while there is no night, as in the bot", () => {
+    expect(callOf(rule, {}).odds).toEqual(expect.any(Number))
+    expect(callOf(nightlyRule, {})).toEqual({ side: null, odds: null })
+  })
+
+  it("has the odds of the night, and leaves another rule on the fixed numbers", () => {
+    const nightly = { nights: { BTC: [night] }, learned }
+    const [fixed, own] = [rule, nightlyRule].map((one) =>
+      callOf(one, { nightly })
+    )
+    expect(fixed?.odds).toBe(callOf(rule, {}).odds)
+    expect(own?.odds).toEqual(expect.any(Number))
+    expect(own?.odds).not.toBe(fixed?.odds)
   })
 })
 

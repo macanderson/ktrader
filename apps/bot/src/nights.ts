@@ -1,11 +1,10 @@
 /**
  * The strategies that go by the nightly numbers (`entry.numbers` of a rule), and the
- * night that their odds rest on: what one sees without a night, and what the status, the
- * log and the check of the server say. The numbers are made by the web app's jobs and
+ * night that their odds rest on: what the status, the log and the check of the server
+ * say. What one sees without a night is `onNight` in `@ktrader/core/pricing/nightly`. The numbers are made by the web app's jobs and
  * read by `createNightlyReader` in `@ktrader/live/nightly-numbers`.
  */
 import type { BotStatusDetails, Rule } from "@ktrader/core"
-import type { LiveView } from "@ktrader/core/live/engine"
 import { numbersOf } from "@ktrader/core/pricing/nightly"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 import type { NightlyReading } from "@ktrader/live/nightly-numbers"
@@ -15,15 +14,6 @@ import { LEARNING_OLD_MS, oldLearning } from "./inputs"
 const DAY_MS = 24 * 3_600_000
 
 type Nights = NonNullable<BotStatusDetails["nights"]>
-
-/**
- * What such a strategy sees. Without a night the engine lets the fixed numbers stand in,
- * which this strategy was never tested on, so here it has no odds. A rule without odds
- * buys nothing and takes back the bids that wait. What it holds it still sells at its
- * prices.
- */
-export const onNight = (seen: LiveView): LiveView =>
-  seen.nightTs == null ? { ...seen, model: null, blended: null } : seen
 
 export const listed = (names: readonly string[]): string =>
   names.length < 3

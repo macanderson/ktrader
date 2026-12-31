@@ -179,13 +179,17 @@ export const replayOn = (
 const yesPrice = ({ side, entryPrice }: BacktestTrade): Price =>
   side === "yes" ? entryPrice : PRICE_ONE - entryPrice
 
-/** A trade that was held to the result, with this result. */
+const NONE_SOLD: NonNullable<BacktestTrade["sold"]> = { qty: 0, received: 0 }
+
+/** A trade that was held to the result, with this result. What it sold before stays sold. */
 function settled(trade: BacktestTrade, yesWins: boolean): BacktestTrade {
-  const exitPrice = yesWins === (trade.side === "yes") ? PRICE_ONE : 0
+  const { side, qty, entryPrice, fees, sold = NONE_SOLD } = trade
+  const pays = yesWins === (side === "yes") ? PRICE_ONE : 0
+  const received = sold.received + pays * (qty - sold.qty)
   return {
     ...trade,
-    exitPrice,
-    pnl: (exitPrice - trade.entryPrice) * trade.qty - trade.fees,
+    exitPrice: Math.round(received / qty),
+    pnl: received - entryPrice * qty - fees,
   }
 }
 
@@ -865,14 +869,25 @@ export function withWorseFills(
   by: Price = CENT
 ): BacktestTrade[] {
   return trades.map((trade) => {
+    const { qty, exit, sold } = trade
     const entryPrice = Math.min(PRICE_ONE, trade.entryPrice + by)
-    const exitPrice =
-      trade.exit === "result"
-        ? trade.exitPrice
-        : Math.max(0, trade.exitPrice - by)
-    const lost =
-      (entryPrice - trade.entryPrice + trade.exitPrice - exitPrice) * trade.qty
-    return { ...trade, entryPrice, exitPrice, pnl: trade.pnl - lost }
+    const more = (entryPrice - trade.entryPrice) * qty
+    if (exit !== "result") {
+      const exitPrice = Math.max(0, trade.exitPrice - by)
+      const less = (trade.exitPrice - exitPrice) * qty
+      return { ...trade, entryPrice, exitPrice, pnl: trade.pnl - more - less }
+    }
+    if (sold === undefined)
+      return { ...trade, entryPrice, pnl: trade.pnl - more }
+    // The result pays what it pays. Only the part that was sold before it gets less.
+    const less = Math.min(sold.received, by * sold.qty)
+    return {
+      ...trade,
+      entryPrice,
+      exitPrice: Math.round(trade.exitPrice - less / qty),
+      pnl: trade.pnl - more - less,
+      sold: { ...sold, received: sold.received - less },
+    }
   })
 }
 

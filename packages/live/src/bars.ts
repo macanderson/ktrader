@@ -23,7 +23,7 @@ import {
 } from "@ktrader/kalshi/coins"
 import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
-import type { KalshiRest, MarketFilter } from "@ktrader/kalshi/rest"
+import type { KalshiRest, MarketFilter, MarketRow } from "@ktrader/kalshi/rest"
 import {
   formatMarket,
   nextEvents,
@@ -162,13 +162,38 @@ export function createBarsLoader(
     return reader
   }
 
-  async function readGroup(
+  /** The markets of a group, each with where it was found. */
+  async function rowsOf(
     { filter, openTs, closeTs }: Group,
-    archive: boolean,
+    marketsTs: number,
+    signal?: AbortSignal
+  ): Promise<(MarketRow & { archive: boolean })[]> {
+    const read = async (
+      wanted: Group["filter"],
+      archive: boolean
+    ): Promise<(MarketRow & { archive: boolean })[]> =>
+      (await rest.markets({ ...wanted, archive }, signal)).map((row) => ({
+        ...row,
+        archive,
+      }))
+    if (openTs >= marketsTs) return read(filter, false)
+    const archived = await read(filter, true)
+    // What settled at the cutoff or later is not in the archive, and nobody says that it is missing.
+    if (closeTs + RESULT_WAIT_MS < marketsTs) return archived
+    const known = new Set(archived.map(({ spec }) => spec.ticker))
+    const tickers = filter.tickers?.filter((ticker) => !known.has(ticker))
+    if (tickers?.length === 0) return archived
+    const live = await read(tickers ? { tickers } : filter, false)
+    return [...archived, ...live.filter(({ spec }) => !known.has(spec.ticker))]
+  }
+
+  async function readGroup(
+    group: Group,
+    marketsTs: number,
     signal?: AbortSignal,
     onWaiting?: (closeTs: number) => void
   ): Promise<{ spec: Finished; candles: Candle[] }[]> {
-    const rows = await rest.markets({ ...filter, archive }, signal)
+    const rows = await rowsOf(group, marketsTs, signal)
     for (const { spec } of rows)
       if (endingOf(spec) === null) onWaiting?.(spec.closeTs)
     // All price levels of an hour or none: half of them would be another hour.
@@ -177,18 +202,32 @@ export function createBarsLoader(
         endingOf(spec) === null ? [spec.eventTicker] : []
       )
     )
-    const specs = rows.flatMap(({ spec, volume }) =>
-      volume > 0 && !open.has(spec.eventTicker) ? finished(spec) : []
+    const usable = rows.flatMap(({ spec, volume, archive }) =>
+      volume > 0 && !open.has(spec.eventTicker)
+        ? finished(spec).map((one) => ({ spec: one, archive }))
+        : []
     )
-    const candles = await rest.candles(
-      specs.map(({ ticker }) => ticker),
-      { fromTs: openTs + MINUTE, toTs: closeTs, minutes: 1, archive },
-      signal
-    )
-    return specs.map((spec) => ({
-      spec,
-      candles: candles.get(spec.ticker) ?? [],
-    }))
+    const candles = new Map<string, Candle[]>()
+    for (const archive of [true, false]) {
+      const tickers = usable
+        .filter((one) => one.archive === archive)
+        .map(({ spec }) => spec.ticker)
+      if (tickers.length === 0) continue
+      const read = await rest.candles(
+        tickers,
+        {
+          fromTs: group.openTs + MINUTE,
+          toTs: group.closeTs,
+          minutes: 1,
+          archive,
+        },
+        signal
+      )
+      for (const [ticker, minutes] of read) candles.set(ticker, minutes)
+    }
+    return usable
+      .map(({ spec }) => ({ spec, candles: candles.get(spec.ticker) ?? [] }))
+      .sort((a, b) => a.spec.closeTs - b.spec.closeTs)
   }
 
   const archiveEnd = async (signal?: AbortSignal): Promise<number> =>
@@ -222,9 +261,7 @@ export function createBarsLoader(
         return read
       }),
       Promise.all(
-        groups.map((group) =>
-          readGroup(group, group.openTs < marketsTs, wanted, onWaiting)
-        )
+        groups.map((group) => readGroup(group, marketsTs, wanted, onWaiting))
       ),
     ]).catch((error: unknown) => {
       givenUp.abort(error)
@@ -395,21 +432,6 @@ export async function nextBars(
 }
 
 /**
- * When the market before the one that opened at `openTs` opened. The hour that
- * ends at 5 PM in New York is skipped: its price levels trade for a day or a week.
- */
-export function openBefore(series: PastSeries, openTs: number): number {
-  let before = openTs - stepOf(series)
-  if (series === HOURLY) while (!isPlainHour(before + HOUR)) before -= HOUR
-  return before
-}
-
-function isPlainHour(closeTs: number): boolean {
-  const [next] = nextEvents(HOURLY, closeTs - 1, 1)
-  return next?.closeTs === closeTs && next.length === "hour"
-}
-
-/**
  * How many events of a series close in a period, whether or not Kalshi has them. None
  * does while the price behind the series is not made.
  */
@@ -420,6 +442,15 @@ export function eventsIn(request: BarsRequest): number {
     ? groupsIn(request).length
     : closesIn(request, upDown).length
 }
+
+/**
+ * Whether nothing of a series closes on the UTC day that ends at this midnight, because
+ * the price behind it is not made: a weekend or a holiday. Never true for a price that is
+ * made around the clock. A day on which Kalshi has nothing for another reason is not
+ * closed: something is missing then.
+ */
+export const isClosedDay = (series: PastSeries, dayEnd: number): boolean =>
+  eventsIn({ series, from: dayEnd - DAY + MINUTE, to: dayEnd }) === 0
 
 /** When the windows of a series close in a period. The weekly maintenance is not left out: Kalshi answers nothing for those. */
 function closesIn({ from, to }: BarsRequest, of: UpDownSeries): number[] {

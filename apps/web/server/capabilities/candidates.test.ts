@@ -108,7 +108,7 @@ interface Listed {
   judged: Pick<
     CandidatesStanding,
     "lastDay" | "acceptedFalseShare" | "found" | "problem"
-  >
+  > & { earnedPlaces: number[] | null }
 }
 
 /** The test of an entry of this moment that the judge has not met, at this place and with so many found. */
@@ -166,6 +166,7 @@ it("lists nothing before the first candidate, and names where a rule can be repl
       acceptedFalseShare: CANDIDATES_ACCEPTED,
       found: 0,
       problem: null,
+      earnedPlaces: [],
     },
   })
 })
@@ -677,6 +678,7 @@ it("tells each candidate its own test, newest first and on every page", async ()
     acceptedFalseShare: CANDIDATES_ACCEPTED,
     found: 1,
     problem: null,
+    earnedPlaces: [2],
   })
   expect(all.problem).toBeNull()
   // One idea was found: the third, which is another, needs half of what its place asks alone.
@@ -733,6 +735,7 @@ it("shows the list without a test, and says why, when the stored tests cannot be
     lastDay: null,
     acceptedFalseShare: CANDIDATES_ACCEPTED,
     found: null,
+    earnedPlaces: null,
   }
 
   // They cannot be read.
@@ -787,6 +790,7 @@ it("shows no test beside a list that has a problem of its own", async () => {
     lastDay: null,
     acceptedFalseShare: CANDIDATES_ACCEPTED,
     found: null,
+    earnedPlaces: null,
     problem: LIST_COMES_FIRST,
   }
 
@@ -872,6 +876,7 @@ it("lists a candidate with the rounds that the judge's job counted for it", asyn
     acceptedFalseShare: CANDIDATES_ACCEPTED,
     found: 0,
     problem: null,
+    earnedPlaces: [],
   })
   expect(candidates).toHaveLength(1)
   const test = candidates[0]?.test

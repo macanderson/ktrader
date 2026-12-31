@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest"
 
 import type { MarketView } from "../engine"
+import { impliedOdds } from "../market"
+import type { Undecided } from "../records/turn-counts"
 import type { Rule } from "../rule"
+import { findVersion } from "../strategy/catalog"
 import { judgeTurn, NEW_RULE_STATE, stepRule } from "./rule-engine"
 import { market, OPEN, orderWith, ruleWith, viewWith } from "./testing"
 import { emptyTurn, turnReading } from "./turn-reading"
 import {
   fillWords,
   heldOverWords,
+  isRuledOut,
   missedWords,
   noTradeWords,
   refusedWords,
+  ruledOutWords,
   sentWords,
   settledWords,
   sideName,
@@ -43,6 +48,23 @@ const told = (
   const view = viewWith({ ts: turn, ask: 5_100, ...changes })
   return turnWords(rule, view, turn, judgeTurn(rule, view, turn))
 }
+
+it("writes a needed edge with a second decimal where the rule has one", () => {
+  const edge = (minEdge: number, maxEdge?: number): Rule => ({
+    ...EDGE,
+    entry: {
+      kind: "edge",
+      minEdge,
+      odds: "model",
+      ...(maxEdge && { maxEdge }),
+    },
+  })
+  const needs = (rule: Rule) => told(rule, { model: 0.9 }).split("needs ")[1]
+  expect(needs(edge(0.25))).toBe("0.25¢.")
+  expect(needs(edge(0.25, 1.75))).toBe("0.25¢ or more, and less than 1.75¢.")
+  expect(needs(edge(0.3))).toBe("0.3¢.")
+  expect(needs(edge(2))).toBe("2.0¢.")
+})
 
 describe("why a turn ended without an order", () => {
   const reading = (
@@ -148,28 +170,188 @@ describe("what the live log says about a turn", () => {
 })
 
 describe("a turn without a decision", () => {
+  /** What every version with a cap on the gap has, and a rule that also keeps to hours. It is 10 AM. */
+  const BLENDED: Rule = ruleWith({
+    every: 60,
+    maxEntries: 13,
+    entry: { kind: "edge", minEdge: 1, odds: "blended" },
+    filters: {
+      secondsLeft: { min: 120, max: 840 },
+      price: { min: 70, max: 98 },
+      maxSpread: 3,
+      skipNews: true,
+    },
+  })
+  const AFTERNOON: Rule = {
+    ...BLENDED,
+    filters: { ...BLENDED.filters, hours: { from: 15, to: 17 } },
+  }
+  const WAITS = ["old_price", "exchange", "no_odds", "no_strike"] as const
+  const UNKNOWN = { bid: null, ask: null, quoteAgeMs: Infinity }
+  const LAST = OPEN + 14 * 60_000
+
+  /** The reason of a look without odds, at a price that BLENDED buys, unless told otherwise. */
+  const why = (
+    changes: Partial<MarketView> = {},
+    {
+      rule = BLENDED,
+      turn = TURN,
+      waitsFor = null,
+      entries = 0,
+    }: {
+      rule?: Rule
+      turn?: number
+      waitsFor?: Undecided | null
+      entries?: number
+    } = {}
+  ) =>
+    whyUndecided(
+      rule,
+      { ...NEW_RULE_STATE, entries },
+      viewWith({ ts: turn, bid: 9_000, ask: 9_100, ...changes }),
+      turn,
+      waitsFor
+    )
+
   it("says what was missing", () => {
-    const why = (changes: Partial<MarketView>, entries = 0) =>
-      undecidedWords(
-        whyUndecided(
-          EDGE,
-          { ...NEW_RULE_STATE, entries },
-          viewWith({ model: 0.5, ...changes })
-        )
-      )
-    expect(why({ orders: [orderWith()] })).toContain("still open")
-    expect(why({}, 13)).toContain("as often as it may")
-    expect(why({ bid: null, ask: null })).toBe("There was no price.")
-    expect(why({ model: null })).toBe("There were no odds.")
-    expect(why({})).toContain("not looking")
+    const words = (...of: Parameters<typeof why>) =>
+      undecidedWords(why(...of) as Undecided)
+    expect(words({ orders: [orderWith()] })).toContain("still open")
+    expect(words({}, { entries: 13 })).toContain("as often as it may")
+    expect(words(UNKNOWN)).toBe("There was no price.")
+    expect(words()).toBe("There were no odds.")
+    expect(words({ blended: 0.9 })).toContain("not looking")
+    expect(words({}, { waitsFor: "no_strike" })).toBe(
+      "The hourly levels around the strike of the 15-minute window are not known."
+    )
     expect(missedWords(market(), TURN, "There was no price.")).toBe(
       "14 min left. Turn missed. There was no price."
     )
   })
 
-  it("says of an hour that the strike of the 15-minute window is missing", () => {
-    expect(undecidedWords("no_strike")).toBe(
-      "The hourly levels around the strike of the 15-minute window are not known."
+  it("counts as lost exactly when some odds would have made the rule buy", () => {
+    const odds = [
+      ...Array.from({ length: 501 }, (_, n) => n / 500),
+      ...Array.from({ length: 100 }, (_, n) => n / 10_000),
+      ...Array.from({ length: 100 }, (_, n) => 1 - n / 10_000),
+    ]
+    const prices = [
+      null,
+      ...[10, 70, 150, 200, 250, 300, 1_900, 2_100, 2_900, 3_100, 5_000],
+      ...[6_900, 7_000, 9_000, 9_700, 9_750, 9_800, 9_810, 9_940, 9_970],
+      ...[9_980, 9_990],
+    ]
+    const versions = [
+      ...[2, 5, 10, 11, 12, 13].map((n) => `learned-odds@${n}`),
+      ...["above-98@2", "ladder-above-98@1"],
+    ].map((id) => findVersion(id)!.rule)
+    const looks = { lost: 0, ruledOut: 0 }
+    for (const rule of [...versions, BLENDED, AFTERNOON, SMALL])
+      for (const bid of prices)
+        for (const ask of prices) {
+          if (bid !== null && ask !== null && !(bid < ask && ask - bid < 1_500))
+            continue
+          const view = viewWith({ ts: TURN, bid, ask })
+          // Without two prices close together there is no blend, in a backtest as in the bot.
+          const hasOdds =
+            rule.entry.kind === "edge" &&
+            (rule.entry.odds === "model" || impliedOdds(view) !== null)
+          const couldBuy =
+            hasOdds &&
+            odds.some(
+              (one) =>
+                judgeTurn(rule, { ...view, model: one, blended: one }, TURN)
+                  .request !== null
+            )
+          for (const waitsFor of [null, "exchange"] as const) {
+            const reason = whyUndecided(
+              rule,
+              NEW_RULE_STATE,
+              view,
+              TURN,
+              waitsFor
+            )
+            const lost = waitsFor ?? "no_odds"
+            const at = `${rule.entry.kind} ${rule.filters.price.min} at ${bid}/${ask}`
+            if (couldBuy) expect(reason, at).toBe(lost)
+            else expect(isRuledOut(reason), at).toBe(true)
+          }
+          looks[couldBuy ? "lost" : "ruledOut"] += 1
+        }
+    expect(looks.lost).toBeGreaterThan(50)
+    expect(looks.ruledOut).toBeGreaterThan(50)
+  })
+
+  it("names the price where no side is one that the rule buys", () => {
+    // Nobody offers UP, and DOWN costs 0.6 or 2.5 cents. The gap counts as small.
+    expect(why({ bid: 9_940, ask: null })).toBe("price")
+    expect(why({ bid: 9_750, ask: null })).toBe("price")
+    expect(why({ bid: null, ask: 70 })).toBe("price")
+    expect(why({ bid: 4_900, ask: 5_000 })).toBe("price")
+    // Within its range, but the fee and the edge need more than the dollar that is paid.
+    const above = findVersion("above-98@2")!.rule
+    expect(why({ bid: 9_970, ask: 9_980 }, { rule: above })).toBe("price")
+    expect(why({ bid: 9_960, ask: 9_970 }, { rule: above })).toBe("no_odds")
+  })
+
+  it("names the gap where it is wider than the rule or the blend takes", () => {
+    expect(why({ bid: 8_000, ask: 9_100 })).toBe("spread")
+    // A side that nobody offers counts as far away.
+    expect(why({ bid: 9_600, ask: null })).toBe("spread")
+    expect(why({ bid: null, ask: 400 })).toBe("spread")
+    expect(why({ bid: null, ask: null })).toBe("spread")
+    // Without a cap of the rule there is still no blend, in a backtest as in the bot.
+    const anyGap = {
+      ...BLENDED,
+      filters: {
+        ...BLENDED.filters,
+        price: { min: 2, max: 98 },
+        maxSpread: 100,
+      },
+    }
+    expect(why({ bid: 9_700, ask: null }, { rule: anyGap })).toBe("spread")
+    expect(why({ bid: 7_000, ask: 9_100 }, { rule: anyGap })).toBe("spread")
+    expect(why({}, { rule: anyGap })).toBe("no_odds")
+  })
+
+  it("names the time, the news and the hours before whatever is missing", () => {
+    for (const waitsFor of [null, ...WAITS])
+      for (const changes of [{}, UNKNOWN]) {
+        expect(why(changes, { turn: LAST, waitsFor })).toBe("late")
+        expect(why(changes, { turn: OPEN, waitsFor })).toBe("early")
+        expect(why({ ...changes, newsWindow: true }, { waitsFor })).toBe("news")
+        expect(why(changes, { rule: AFTERNOON, waitsFor })).toBe("hours")
+      }
+  })
+
+  it("says that the rule has bought as often as it may, whatever the bot waits for", () => {
+    for (const waitsFor of [null, ...WAITS])
+      for (const changes of [{}, UNKNOWN, { orders: [orderWith()] }])
+        expect(why(changes, { waitsFor, entries: 13 })).toBe("most_buys")
+  })
+
+  it("names what the bot waits for where the rule could have bought", () => {
+    for (const waitsFor of WAITS) {
+      expect(why({}, { waitsFor })).toBe(waitsFor)
+      expect(why(UNKNOWN, { waitsFor })).toBe(waitsFor)
+      expect(why({ bid: 4_900, ask: 5_000 }, { waitsFor })).toBe("price")
+    }
+  })
+
+  it("names an order that is open only where the rule could have bought", () => {
+    const orders = [orderWith()]
+    expect(why({ orders })).toBe("open_order")
+    expect(why({ orders }, { waitsFor: "exchange" })).toBe("open_order")
+    expect(why({ orders }, { turn: LAST })).toBe("late")
+    expect(why({ orders, bid: 4_900, ask: 5_000 })).toBe("price")
+  })
+
+  it("is told as a turn without a trade and not as one that was missed, where the rule is why", () => {
+    expect(ruledOutWords(market(), LAST, "late")).toBe(
+      "1 min left. No trade: it is too late in the window."
+    )
+    expect(ruledOutWords(market(), TURN, "price")).toBe(
+      "14 min left. No trade: the price is outside the rule's range."
     )
   })
 })

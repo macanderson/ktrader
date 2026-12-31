@@ -204,12 +204,13 @@ resource "aws_cloudwatch_metric_alarm" "tape_silent" {
   }
 }
 
-# Kalshi refuses a channel or many markets for good. Its own alarm: the one above has to stay
-# free for a machine that stops.
+# Kalshi refuses a channel or many markets, a connection is nearly full, or a stream of the
+# perpetual futures is silent: `refusals` in apps/tape/watch.go. Its own alarm: the one above
+# has to stay free for a machine that stops.
 resource "aws_cloudwatch_metric_alarm" "tape_incomplete" {
   for_each            = var.alarm_topic == "" ? {} : local.nodes
   alarm_name          = "ktrader-tape-${each.key}-incomplete"
-  alarm_description   = "Kalshi does not give recorder ${each.key} everything it asks for. The rest is recorded. See \"When a recorder is silent\" in terraform/README.md."
+  alarm_description   = "Recorder ${each.key} does not get everything from Kalshi, or soon will not: its health page says what. The rest is recorded. See \"When a recorder is silent\" in terraform/README.md."
   namespace           = "ktrader/tape"
   metric_name         = "Incomplete"
   dimensions          = { Node = each.key }

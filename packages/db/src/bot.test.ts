@@ -547,6 +547,20 @@ describe("the bot's status", () => {
     }
   })
 
+  it("loads with fields that a later version adds, because the web app can be older than the bot", async () => {
+    const later = { later: { sent: 1 } }
+    const { shift, openOrders, positions } = status
+    const saved = {
+      ...status,
+      ...later,
+      shift: { ...shift, ...later },
+      openOrders: openOrders.map((one) => ({ ...one, ...later })),
+      positions: positions.map((one) => ({ ...one, ...later })),
+    }
+    await store.write("bot/owner/status.json", JSON.stringify(saved))
+    expect(await readBotStatus(store, owner)).toMatchObject(status)
+  })
+
   it("is nothing when it is damaged", async () => {
     for (const broken of [
       "{",

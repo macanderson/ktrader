@@ -149,6 +149,8 @@ export function turnReading(
     }
   })
   const { side, request } = judged
+  // A turn that bids first may pay as much as the order after the bid.
+  const last = judged.request && (judged.then ?? judged.request)
   const named = side ?? betterSide({ sides })?.side ?? null
   return {
     ...nameOf(spec),
@@ -158,7 +160,7 @@ export function turnReading(
     side,
     why: judged.why,
     qty: request?.qty ?? null,
-    limit: request === null ? null : onYesScale(side, request.price),
+    limit: side && last && onYesScale(side, last.price),
     highest: named && highestPrice(rule, named, view),
     needed,
     ...(neededBelow !== undefined && { neededBelow }),
@@ -166,12 +168,15 @@ export function turnReading(
   }
 }
 
-/** A turn in which nothing was judged. */
+/** Why the rule itself buys nothing. */
+export type RuledOut = Exclude<Turn["why"], null>
+
+/** A turn in which nothing was judged. With a `RuledOut` the rule would have bought nothing either. */
 export const emptyTurn = (
   spec: MarketSpec,
   turn: number,
   ts: number,
-  why: "paused" | "missed"
+  why: RuledOut | "paused" | "missed"
 ): TurnReading => ({
   ...nameOf(spec),
   turn,

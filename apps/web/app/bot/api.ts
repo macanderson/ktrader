@@ -36,6 +36,7 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
+import type { Fall, PeriodDay } from "@ktrader/core/records/period"
 import type { BotRelease, StrategyPicks } from "@ktrader/core/release"
 import type { TradedPart } from "@ktrader/core/strategy/traded-parts"
 
@@ -52,12 +53,18 @@ export const PATHS = {
   accounts: "/api/bot/accounts",
   ownTrades: "/api/bot/own-trades",
   deleteRun: "/api/bot/runs/delete",
+  report: "/api/bot/report",
 } as const
 
 /** What one of the two accounts is worth, for the bar at the top of every page. */
 export interface AccountTotal {
   /** Cash, and what is open at what it cost. Null while the bot has not said it yet. */
   total: Micros | null
+  /**
+   * The part of `total` that Kalshi keeps where the bot cannot use it yet: `cashElsewhere` of
+   * its status. To explain `total` with, never to add to it. Only in `Accounts`.
+   */
+  elsewhere?: Micros
   /** When the bot said so. Null while it never has. */
   ts: number | null
   /** The bot has gone quiet, or its status could not be read just now. The total may be out of date. */
@@ -141,8 +148,6 @@ export type BotCommand =
    * strategy, unless `strategies` names a version of the catalog for it.
    */
   | { kind: "move"; commit: string; strategies: StrategyPicks }
-
-export type CommandKind = BotCommand["kind"]
 
 /**
  * A command in the list. An older list also has some that are no longer given: the
@@ -354,6 +359,23 @@ export type TradeRecord =
       /** The newest runs one by one, newest first. */
       runs: RunSum[]
     }
+
+/** What the trades of a bot made between two days, over all its runs. `bot_report` is made of the same. */
+export interface PeriodReport {
+  mode: RunMode
+  trades: TradeStats
+  /** Oldest first, only days with a trade. */
+  days: PeriodDay[]
+  /** Each strategy on each series with a trade in the period. Together they are `trades`. */
+  parts: TradedPart[]
+  fall: Fall | null
+  /** Every series that the bot traded on any day, whatever was asked for: what can be chosen. */
+  series: string[]
+}
+
+/** What the page is told: a database that is missing or away is no error of the address. */
+export type PeriodAnswer =
+  { state: "no_database" | "unreachable" } | ({ state: "ready" } & PeriodReport)
 
 export type CommandList =
   | { state: "ready"; entries: CommandEntry[] }

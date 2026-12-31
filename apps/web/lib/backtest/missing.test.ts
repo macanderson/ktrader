@@ -34,6 +34,15 @@ describe("missingWords", () => {
     expect(missingCount(missing)).toBe("100 events missing")
   })
 
+  it("says nothing about a day on which the price of the contracts was not made", () => {
+    const missing = missingEventsOf(
+      [day(9, 0), day(12, 0)],
+      [{ day: "2026-10-10", to: 1, missingEvents: 0, locked: false }]
+    )
+    expect(missingWords(missing)).toEqual([])
+    expect(missingCount(missing)).toBeNull()
+  })
+
   it("speaks of one event, and cuts a long list of days", () => {
     expect(missingWords(missingEventsOf([day(5, 1)], []))).toEqual([
       "1 event is missing from these days, because Kalshi gave no result or no prices for it in time: Oct 5, 2026 (1).",

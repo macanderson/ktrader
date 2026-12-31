@@ -232,7 +232,9 @@ test.describe("Flow with a history", () => {
     const megaDay = await days.locator("tbody tr").first().innerText()
     await days.getByRole("button", { name: "Retail" }).click()
     await expect(days.locator("tbody tr")).toHaveCount(30)
-    await expect(days.locator("tbody tr").first()).not.toHaveText(megaDay)
+    await expect(days.locator("tbody tr").first()).not.toHaveText(megaDay, {
+      useInnerText: true,
+    })
 
     // Past big orders can be narrowed to one size class.
     await expect(past.locator("tbody tr")).toHaveCount(12)

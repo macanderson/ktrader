@@ -35,16 +35,22 @@ const LIST = {
 }
 const SETTINGS = { KTRADER_URL: "https://ktrader.test", KTRADER_TOKEN: "token" }
 
+/** No file of a token lies there. */
+const NO_HOME = path.join(tmpdir(), "ktrader-no-home")
+
 async function type(
   words: string[],
   answers: Record<string, [number, unknown]> = {},
-  env: Record<string, string> = SETTINGS
+  env: Record<string, string> = SETTINGS,
+  { home = NO_HOME, isTerminal = false } = {}
 ) {
   const asked: { path: string; init: Sent }[] = []
   const out: string[] = []
   const err: string[] = []
   const code = await run(words, {
     env,
+    home,
+    isTerminal,
     send: ({ pathname }, init) => {
       asked.push({ path: pathname, init })
       const [status, body] = answers[pathname] ?? [200, LIST]
@@ -85,6 +91,30 @@ describe("ktrader", () => {
     expect(sent?.init.headers).toMatchObject({ "X-Ktrader-Client": "cli" })
   })
 
+  it("says it in words to a person, and as JSON to a program", async () => {
+    const answers: Record<string, [number, unknown]> = {
+      "/api/capabilities/news_read": [
+        200,
+        { kind: "done", value: { profitDollars: 1.5 } },
+      ],
+    }
+    const print = (words: string[], isTerminal: boolean) =>
+      type(["news_read", ...words], answers, SETTINGS, { isTerminal })
+    expect((await print([], true)).out).toBe("Profit: $1.50")
+    expect(JSON.parse((await print([], false)).out)).toEqual({
+      profitDollars: 1.5,
+    })
+    expect((await print(["--output", "words"], false)).out).toBe(
+      "Profit: $1.50"
+    )
+    const { out, asked } = await print(["--output=json"], true)
+    expect(JSON.parse(out)).toEqual({ profitDollars: 1.5 })
+    // It is about the printing alone, and no part of what the server is asked.
+    expect(asked[1]?.init.body).toBe("{}")
+    const wrong = await print(["--output", "xml"], true)
+    expect([wrong.code, wrong.asked.length]).toEqual([EXIT.usage, 1])
+  })
+
   it("has no command for an approval", async () => {
     for (const word of ["approve", "yes", "approvals"])
       expect((await type([word])).code).toBe(EXIT.usage)
@@ -99,9 +129,20 @@ describe("ktrader", () => {
 
   it("passes on why the server refused", async () => {
     const { code, err } = await type(["news_read"], {
-      "/api/capabilities/news_read": [503, { error: "No storage." }],
+      "/api/capabilities/news_read": [
+        503,
+        { reason: "no_storage", error: "No storage." },
+      ],
     })
-    expect([code, err]).toEqual([EXIT.failed, "No storage."])
+    expect([code, err]).toEqual([EXIT.failed, "No storage. (no_storage)"])
+    // Only a word for a program is one.
+    const { err: other } = await type(["news_read"], {
+      "/api/capabilities/news_read": [
+        403,
+        { code: "not_yours", reason: "It is not yours.", error: "No." },
+      ],
+    })
+    expect(other).toBe("No. (not_yours)")
   })
 
   it("says to look first when the server was cut off, and only then", async () => {
@@ -184,6 +225,7 @@ describe("the flags", () => {
       limits: { type: "object" },
       sells: { type: "boolean" },
       strategy: { type: "string" },
+      check: { anyOf: [{ type: "boolean" }, { type: "string", const: "all" }] },
     },
   }
 
@@ -212,6 +254,18 @@ describe("the flags", () => {
     expect(inputFrom(["--json", '{"ticker":"A"}'], schema)).toEqual({
       ticker: "A",
     })
+  })
+
+  it.each([
+    [["--check", "all"], { check: "all" }],
+    [["--check=all"], { check: "all" }],
+    [["--check", "true"], { check: true }],
+    [["--check=false"], { check: false }],
+    [["--check"], { check: true }],
+    [["--check", "--sells"], { check: true, sells: true }],
+    [["--strategy", "true"], { strategy: "true" }],
+  ])("read %j where a switch also takes a word", (words, input) => {
+    expect(inputFrom(words, schema)).toEqual(input)
   })
 
   it("say what is wrong with them", () => {

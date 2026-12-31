@@ -28,6 +28,7 @@ import { GET as getActivity } from "./activity/route"
 import { POST as postCommand } from "./commands/route"
 import { GET as getHistory } from "./history/route"
 import { POST as postOwnPrice } from "./own-trades/route"
+import { GET as getReport } from "./report/route"
 import { GET as getReading } from "./route"
 
 const { getViewer, getDocuments, getDb } = vi.hoisted(() => ({
@@ -119,6 +120,8 @@ const post = (body: unknown, headers: Record<string, string> = {}): Request =>
     body: typeof body === "string" ? body : JSON.stringify(body),
   })
 
+const report = (query = ""): Promise<Response> =>
+  getReport(new Request(ORIGIN + PATHS.report + query))
 const history = (query = ""): Promise<Response> =>
   getHistory(new Request(ORIGIN + PATHS.history + query))
 
@@ -214,6 +217,14 @@ describe("GET /api/bot/accounts", () => {
     const { real, paper } = await read()
     expect(real.total).toBeNull()
     expect(paper).toEqual({ total: null, ts: null, isOld: false })
+  })
+
+  it("says how much of the real account the bot cannot use yet", async () => {
+    const status = { ...STATUS, cashElsewhere: 300_000_000 }
+    await writeBotStatus(store, REAL, { ...status, mode: "live" })
+    const { real, paper } = await read()
+    expect(real.elsewhere).toBe(300_000_000)
+    expect(paper.elsewhere).toBeUndefined()
   })
 
   it("shows a real account that is empty", async () => {
@@ -343,6 +354,28 @@ describe("GET /api/bot/history", () => {
     const response = await history("?check=1")
     expect(response.status).toBe(403)
     expect(((await response.json()) as Refusal).reason).toBe("not_allowed")
+  })
+})
+
+describe("GET /api/bot/report", () => {
+  it("refuses days and contracts that there are not, and somebody who may not use the bot", async () => {
+    for (const [query, says] of [
+      ["?from=2026-02-31", /no day 2026-02-31/],
+      ["?from=2026-12-30&to=2026-12-01", /after the last day/],
+      ["?asset=<b>", /no asset "<b>"/],
+    ] as const) {
+      const response = await report(query)
+      expect(response.status, query).toBe(400)
+      expect(((await response.json()) as Refusal).error).toMatch(says)
+    }
+    getViewer.mockResolvedValue(member)
+    expect((await report()).status).toBe(403)
+  })
+
+  it("says that there is no database", async () => {
+    const response = await report("?from=2026-12-01&to=2026-12-30")
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ state: "no_database" })
   })
 })
 

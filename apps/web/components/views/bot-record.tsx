@@ -36,23 +36,23 @@ import { sideOn, tickerName } from "@/lib/records"
 
 type Scope = "all" | "run"
 
-const count = (n: number): string => n.toLocaleString("en-US")
+export const count = (n: number): string => n.toLocaleString("en-US")
 const counted = (n: number, one: string, many: string): string =>
   `${count(n)} ${n === 1 ? one : many}`
 /** A number that is not known shows as a dash. */
-const known = <T,>(
+export const known = <T,>(
   value: T | null,
   words: (value: T) => string
 ): string | null => (value === null ? null : words(value))
 
-const MODE_NOTE: Record<RunMode, string> = {
+export const MODE_NOTE: Record<RunMode, string> = {
   paper: "on paper money",
   demo: "on Kalshi's demo exchange",
   live: "with real money",
 }
 
 /** Wins and losses as two parts of one bar. The words above it say the same. */
-function WinBar({ trades }: { trades: TradeStats }) {
+export function WinBar({ trades }: { trades: TradeStats }) {
   const { settled, wins, losses, even, winRate, lossRate } = trades
   if (winRate === null || lossRate === null) return null
   return (
@@ -105,7 +105,7 @@ function Group({
   )
 }
 
-const SIDE_ROWS = [
+export const SIDE_ROWS = [
   { key: "yes", name: "Bought YES" },
   { key: "no", name: "Bought NO" },
   { key: "both", name: "Bought both sides" },
@@ -116,7 +116,7 @@ const PRICE_ROWS: readonly { key: PriceRange; name: string }[] = [
   { key: "high", name: "Over 60¢" },
 ]
 
-function Groups({
+export function Groups({
   caption,
   head,
   rows,

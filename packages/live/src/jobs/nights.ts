@@ -16,7 +16,7 @@
  * "jobs/nights.json" remembers how far each coin has come (`NightsState`).
  */
 import { DAYS_BEHIND_A_NIGHT, learnNights } from "@ktrader/core/pricing/nightly"
-import type { ModelNight } from "@ktrader/core/pricing/nightly"
+import type { MinuteMoves, ModelNight } from "@ktrader/core/pricing/nightly"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import type { DocumentStore } from "@ktrader/db"
 import { loadDataset } from "@ktrader/db"
@@ -33,7 +33,7 @@ import {
   removeIndexDays,
   saveIndexDay,
 } from "../index-days"
-import type { ReadIndexDay } from "../index-days"
+import type { IndexDay, ReadIndexDay } from "../index-days"
 import {
   addNights,
   readNights,
@@ -56,7 +56,7 @@ const TURN_MS = 400 * SECOND
 const LONGEST_STEP_MS = 60 * SECOND
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
-/** How long the job asks again for a day that a source does not give. After that it goes on without that source, so that no coin is stuck for good. */
+/** How long a coin waits for a source, from the first day that it does not give. After that it goes on without that source until it has read that day, so that no coin is stuck for good. */
 const PATIENCE_MS = DAY
 /** Days of the index that stay: what the next night rests on, and a few to spare. Beside them those that `jobs/earlier-days.ts` needs next. */
 const DAYS_KEPT = 80
@@ -158,7 +158,10 @@ export async function runNights(
       const { id } = one.coin
       const stuck = state.stuck[id]
       const now = clock.now()
-      const isPatient = stuck?.to !== to || now - stuck.since < PATIENCE_MS
+      // The patience belongs to the coin until the day that it is stuck on has been read.
+      // Each midnight brings a newer day, which is read first and must not begin it anew.
+      const isStuck = stuck !== undefined && one.missing.includes(stuck.to)
+      const isPatient = !isStuck || now - stuck.since < PATIENCE_MS
       try {
         const day = await readers.get(one.coin)?.(to, now, isPatient)
         if (!day) {
@@ -167,7 +170,7 @@ export async function runNights(
         }
         await saveIndexDay(store, id, day)
       } catch (error) {
-        if (stuck?.to !== to)
+        if (!isStuck)
           await rememberNights(store, { stuck: { [id]: { to, since: now } } })
         throw error
       }
@@ -327,7 +330,21 @@ export async function nightsFrom(
       "A saved day of the index was damaged. The next run reads it again."
     )
   }
-  const moved = days.flatMap((day) => day.moved)
-  const moves = { from: from + MINUTE, moved }
+  const moves: MinuteMoves = {
+    from: from + MINUTE,
+    moved: days.flatMap((day) => day.moved),
+    // Nothing stands in for a hole of the chart when no exchange trades the price, and a hole is no quiet time.
+    ...(coin.pair === null && { unknown: holesOf(days) }),
+  }
   return learnNights(model, moves, first, last, coin.tradingHours)
 }
+
+/** When the minutes of these days ended that the index does not have. */
+const holesOf = (days: readonly IndexDay[]): Set<number> =>
+  new Set(
+    days.flatMap(({ to, closes }) =>
+      closes.flatMap((close, i) =>
+        close === null ? [to - DAY + (i + 1) * MINUTE] : []
+      )
+    )
+  )

@@ -29,6 +29,7 @@ import pandas as pd
 
 import kalshi_api
 import tapes
+from kalshi_15m import atomic_write_parquet
 
 OUT, RATE = tapes.ROOT / "data/kalshi/rewards", 60
 HOUR = pd.Timedelta(hours=1)
@@ -81,7 +82,7 @@ def quotes(name: str, s: pd.DataFrame, every: int) -> None:
             path = folder / f"{start:%m%d%H}-{i:04d}.parquet"
             if not path.exists():
                 window = {"start_ts": int(start.timestamp()), "end_ts": int(end.timestamp()), "period_interval": every}
-                candles(list(g.ticker[i : i + n]), window).to_parquet(path, index=False)
+                atomic_write_parquet(candles(list(g.ticker[i : i + n]), window), path)
 
 
 def candles(tickers: list[str], window: dict) -> pd.DataFrame:
@@ -109,8 +110,13 @@ def tape(name: str, s: pd.DataFrame) -> None:
     rows = []
     for w in s.itertuples():
         window = {"min_ts": int(w.start.timestamp()), "max_ts": int(w.end.timestamp())}
-        for x in get("/markets/trades", 50, ticker=w.ticker, limit=1000, **window)["trades"]:
-            rows.append((w.ticker, x["created_time"], float(x["yes_price_dollars"]), float(x["count_fp"]), x.get("taker_outcome_side") or x["taker_side"]))
+        while True:
+            page = get("/markets/trades", 50, ticker=w.ticker, limit=1000, **window)
+            for x in page["trades"]:
+                rows.append((w.ticker, x["created_time"], float(x["yes_price_dollars"]), float(x["count_fp"]), x.get("taker_outcome_side") or x["taker_side"]))
+            if not page.get("cursor") or page["cursor"] == window.get("cursor"):
+                break
+            window["cursor"] = page["cursor"]
     pd.DataFrame(rows, columns=["ticker", "time", "price", "size", "taker"]).to_parquet(OUT / f"{name}-tape.parquet")
 
 

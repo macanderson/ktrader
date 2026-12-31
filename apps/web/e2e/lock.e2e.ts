@@ -14,8 +14,9 @@ import { accessibilityProblems, SCHEMES, seen } from "./support"
 /**
  * The owner lock, in a real browser. The same build runs four times: with a
  * made-up access key, as on Vercel without a key, with nothing set at all, and
- * with `OWNER_LOCK=off`. Nothing here asks Kalshi, and the key opens nothing
- * outside this test.
+ * with `OWNER_LOCK=off`. The key opens nothing outside this test. A page
+ * that is opened signed in and without `?practice` asks Kalshi's public API
+ * through the server, and no test depends on what it says.
  *
  * These tests expect answers of 401, so they do not use the shared `test`
  * that fails on every refused request. A script that throws still fails them.
@@ -178,6 +179,7 @@ test.describe("locked with a key", () => {
       "/api/bot",
       "/api/bot/history",
       "/api/bot/activity",
+      "/api/bot/report",
       "/api/backtest",
       "/api/backtest/shards/set/part",
       "/api/kalshi/check",

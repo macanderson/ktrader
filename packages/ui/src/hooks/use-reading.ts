@@ -44,7 +44,12 @@ export function useReading(
       tabIndex: 0,
       onPointerDown: readAt,
       onPointerMove: readAt,
-      onPointerLeave: () => setPicked(null),
+      // A finger leaves as soon as it lifts. What it tapped stays until the next tap, Escape or blur.
+      onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
+        if (event.pointerType !== "touch") setPicked(null)
+      },
+      // The tap became a scroll.
+      onPointerCancel: () => setPicked(null),
       onBlur: () => setPicked(null),
       onKeyDown,
     },

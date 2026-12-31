@@ -33,6 +33,7 @@ import type {
 import { rulesOf, setProblem } from "./plan-legs"
 import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
 import { feePerContract } from "./fees"
+import { roundingIn, STANDARD_FEES } from "./risk/account"
 import { contractKind } from "./rule"
 import type { Entry, Rule } from "./rule"
 import { FAVORITES_PAY_MORE } from "./rules/favorites"
@@ -1373,6 +1374,13 @@ export interface SignalCost {
   /** What a contract cost on average, without and with the fee. Null when nothing filled. */
   paid: number | null
   paidWithFee: number | null
+  /**
+   * How much of `paidWithFee` Kalshi's rounding took (`roundingIn`). On an order of a hundredth of
+   * a contract it is up to a cent, so whoever judges the prices takes it out. The log does
+   * not say what the market charges: the usual fees stand for it, so a small order at rest on
+   * a market that charges such orders seems up to that fee cheaper. Null when nothing filled.
+   */
+  rounding: number | null
   /** The middle of the spread for that side 1, 3 and 5 minutes after the decision. Null where it was not seen. */
   after: Record<QuoteAfterMs, number | null>
   /**
@@ -1388,7 +1396,10 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
   const forSide = (side: Side, yes: number): number =>
     side === "yes" ? yes : PRICE_ONE - yes
   const costs = new Map<number, SignalCost>()
-  const totals = new Map<number, { value: number; fees: number }>()
+  const totals = new Map<
+    number,
+    { value: number; fees: number; rounding: number }
+  >()
   for (const { seq, line } of entries) {
     if (line.kind === "signal" && line.order) {
       const { side, quote } = line
@@ -1402,10 +1413,11 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
         filledQty: 0,
         paid: null,
         paidWithFee: null,
+        rounding: null,
         after: { 60000: null, 180000: null, 300000: null },
         gain3m: null,
       })
-      totals.set(seq, { value: 0, fees: 0 })
+      totals.set(seq, { value: 0, fees: 0, rounding: 0 })
     }
     if (line.kind === "fill") {
       const cost = costs.get(line.signal)
@@ -1414,8 +1426,10 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
       cost.filledQty += line.qty
       total.value += forSide(cost.side, line.price) * line.qty
       total.fees += line.fee
+      total.rounding += roundingIn(line, STANDARD_FEES)
       cost.paid = total.value / cost.filledQty
       cost.paidWithFee = (total.value + total.fees) / cost.filledQty
+      cost.rounding = total.rounding / cost.filledQty
     }
     if (line.kind === "quote" && line.quote) {
       const cost = costs.get(line.signal)

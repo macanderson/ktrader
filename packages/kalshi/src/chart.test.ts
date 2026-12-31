@@ -2,10 +2,16 @@ import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { isTradingMinute } from "@ktrader/core/trading-hours"
 import { describe, expect, it } from "vitest"
 
-import { averagesFrom, chartsFor, createIndexHistory } from "./chart"
+import {
+  averagesFrom,
+  chartPlanOf,
+  chartsFor,
+  createIndexHistory,
+} from "./chart"
 import { coinOf } from "./coins"
+import type { Coin } from "./coins"
 import { KalshiError } from "./rest"
-import { closeOf, formatEvent } from "./tickers"
+import { closeOf, formatEvent, isListed } from "./tickers"
 import type { Row } from "./wire"
 
 const SECOND = 1_000
@@ -157,6 +163,73 @@ describe("chartsFor", () => {
   })
 })
 
+describe("the charts around the weekly maintenance", () => {
+  const coin = (id: string) => {
+    const found = coinOf(id)
+    if (!found) throw new Error(`${id} is not followed`)
+    return found
+  }
+  /** What the timetable leaves out on two Thursdays, as Kalshi names it: a winter's and a summer's. */
+  const MISSING = {
+    KXBTCD: ["02", "03", "04", "05"],
+    KXZEC15M: ["0315", "0330", "0345", "0400", "0415", "0430", "0445", "0500"],
+  }
+  const THURSDAYS = [
+    { day: "26DEC31", noon: Date.UTC(2026, 11, 31, 17) },
+    { day: "26JUL09", noon: Date.UTC(2026, 6, 9, 16) },
+  ]
+
+  it.each([
+    ["BTC", "KXBTCD"],
+    ["ZEC", "KXZEC15M"],
+  ] as const)(
+    "of %s are asked for only where there is an event",
+    async (id, series) => {
+      for (const { day, noon } of THURSDAYS) {
+        const missing = MISSING[series].map((time) => `${series}-${day}${time}`)
+        // From the evening before to the next morning, so also in the maintenance itself.
+        for (let now = noon - 14 * HOUR; now < noon + DAY; now += 25 * MINUTE) {
+          const asked: string[] = []
+          const read = (_: string, call: { params?: Row } = {}) => {
+            const event = String(call.params?.event_ticker)
+            asked.push(event)
+            return missing.includes(event)
+              ? Promise.reject(new KalshiError("No such event.", 404, null))
+              : Promise.resolve({})
+          }
+          const { failed } = await createIndexHistory({ read }, coin(id))(
+            now,
+            26
+          )
+          expect(asked.filter((event) => missing.includes(event))).toEqual([])
+          expect(failed).toBe(0)
+          expect(asked.length).toBeGreaterThan(0)
+        }
+      }
+    }
+  )
+
+  it("cover all but what no event shows", () => {
+    for (const [id, hole] of [
+      ["BTC", 2 * HOUR],
+      ["ZEC", 75 * MINUTE],
+    ] as const) {
+      const { chart: series } = coin(id)
+      const plan = chartPlanOf(coin(id))
+      for (const { noon } of THURSDAYS) {
+        const closes = chartsFor(noon + 5 * MINUTE, 26, plan, "always", (ts) =>
+          isListed(series, ts)
+        ).toSorted((a, b) => a - b)
+        const holes = closes
+          .slice(1)
+          .map((ts, i) => ts - plan.span - (closes[i] ?? 0))
+          .filter((ms) => ms > 0)
+        expect(holes).toEqual([hole])
+      }
+    }
+  })
+})
+
 describe("the charts of a price that closes at night", () => {
   const ether = coinOf("ETH")
   if (!ether) throw new Error("ETH is not followed")
@@ -168,8 +241,8 @@ describe("the charts of a price that closes at night", () => {
     chartsFor(now, hours, undefined, CLOSES_AT_NIGHT)
 
   it("are those of its own events, and there is none of a closed night", () => {
-    // Friday's: 10 AM to 1 PM, and 1 PM to 4 PM. The first one begins before the open.
-    const friday = [EVENING, EVENING - 3 * HOUR, EVENING - 5 * HOUR]
+    // Friday's: 10 AM to 1 PM, 1 PM to 4 PM, and before them the one that shows the open.
+    const friday = [EVENING, EVENING - 3 * HOUR, EVENING - 6 * HOUR]
     expect(charts(EVENING + HOUR, 8)).toEqual(friday)
     // On Sunday nothing is open, and nothing opens that could be asked for.
     expect(charts(MORNING - DAY, DAY / HOUR)).toEqual([])
@@ -178,18 +251,96 @@ describe("the charts of a price that closes at night", () => {
     expect(charts(MORNING, 1)).toEqual([MORNING + 30 * MINUTE])
   })
 
-  it("of a morning are read once they show more than an hour of it", () => {
+  it("of a morning begin with the one that shows the open", () => {
     const [ten, eleven] = [MORNING + 30 * MINUTE, MORNING + 90 * MINUTE]
     expect(charts(ten + MINUTE, 2)).toEqual([eleven, ten])
-    expect(charts(eleven + MINUTE, 2)).toEqual([eleven + HOUR, eleven])
-    // With an hour on each chart, the first whole one after the open is that of 10:45.
+    expect(charts(eleven + MINUTE, 2)).toEqual([eleven + HOUR, ten])
+    // Also with an hour on each chart, although that of 11 AM is the first with a whole one of the day.
     const plan = { span: HOUR, step: 15 * MINUTE }
     expect(chartsFor(eleven, 2, plan, CLOSES_AT_NIGHT)).toEqual([
       eleven + 15 * MINUTE,
       eleven,
-      eleven - 15 * MINUTE,
+      ten,
     ])
   })
+
+  /** 9:30 AM on the Friday, and 4 PM on the day before it. */
+  const OPEN = EVENING - 6.5 * HOUR
+  const BEFORE = EVENING - DAY
+
+  /**
+   * Kalshi's charts of a price that is made on the Friday from `OPEN` to `EVENING`, `span`
+   * long and as of `now`. In the first minute an average has fewer readings than 60. With
+   * `repeats` the chart shows the last price through the nights around it.
+   */
+  function dayCharts(coin: Coin, repeats: boolean) {
+    const { span } = chartPlanOf(coin)
+    const state = { now: 0 }
+    const cents = (ts: number): number | null => {
+      const madeTs = ts <= OPEN ? BEFORE : Math.min(ts, EVENING)
+      return repeats || madeTs === ts ? Math.round(price(madeTs) * 100) : null
+    }
+    const read = (
+      _: string,
+      call: { params?: Record<string, string> } = {}
+    ) => {
+      const closeTs = closeOf(call.params?.event_ticker ?? "") ?? NaN
+      if (!isTradingMinute(CLOSES_AT_NIGHT, closeTs))
+        return Promise.reject(new KalshiError("No such event.", 404, null))
+      const end = Math.min(closeTs, state.now)
+      const readings: (number | null)[] = []
+      const timeseries: Row[] = []
+      for (let ts = end - span - 59 * SECOND; ts <= end; ts += SECOND) {
+        readings.push(cents(ts))
+        const last = readings.slice(-60).filter((one) => one !== null)
+        if (ts > end - span && readings.at(-1) !== null)
+          timeseries.push({
+            t: ts - SECOND,
+            v: last.reduce((sum, one) => sum + one, 0) / last.length / 100,
+          })
+      }
+      return Promise.resolve({
+        live_data: { details: { maturity_ts_ms: closeTs, timeseries } },
+      })
+    }
+    return { rest: { read }, state }
+  }
+
+  it.each([
+    ["three hours on each, from the open on", "ETH", false],
+    ["three hours on each, the last price repeated at night", "ETH", true],
+    ["an hour on each, from the open on", "ZEC", false],
+    ["an hour on each, the last price repeated at night", "ZEC", true],
+  ])(
+    "give every minute of the day with %s, whenever they are read",
+    async (_, id, repeats) => {
+      const one = coinOf(id)
+      if (!one) throw new Error(`${id} is not followed`)
+      const { rest, state } = dayCharts(one, repeats)
+      const load = createIndexHistory(rest, {
+        ...one,
+        tradingHours: CLOSES_AT_NIGHT,
+      })
+      // Nobody can tell the readings of the first minute apart, and the first whole minute after it ends at 9:33.
+      const first = OPEN + (repeats ? 1 : 3) * MINUTE
+      // An hour of the day has to be there, and what it takes to begin.
+      for (
+        let now = OPEN + 62 * MINUTE;
+        now < EVENING + 2 * HOUR;
+        now += 47 * MINUTE
+      ) {
+        state.now = now
+        const { minutes, failed } = await load(now, 20)
+        expect(failed).toBe(0)
+        const known = new Map(minutes.map(({ ts, close }) => [ts, close]))
+        for (let ts = first; ts <= Math.min(now, EVENING); ts += MINUTE)
+          expect(
+            Math.abs((known.get(ts) ?? NaN) - price(ts)),
+            `${new Date(ts).toISOString()} at ${new Date(now).toISOString()}`
+          ).toBeLessThan(1)
+      }
+    }
+  )
 
   it("load without a failure over a weekend, although Kalshi has no event of a closed hour", async () => {
     const asked: string[] = []
@@ -211,10 +362,10 @@ describe("the charts of a price that closes at night", () => {
     expect(failed).toBe(0)
     // Friday from 10 AM, Monday, and nothing asked in between.
     expect(asked.toSorted()).toEqual([
-      "2026-11-06T16:00:00.000Z",
+      "2026-11-06T15:00:00.000Z",
       "2026-11-06T18:00:00.000Z",
       "2026-11-06T21:00:00.000Z",
-      "2026-11-09T16:00:00.000Z",
+      "2026-11-09T15:00:00.000Z",
       "2026-11-09T17:00:00.000Z",
     ])
     expect(minutes.some(({ ts }) => ts === EVENING)).toBe(true)
@@ -243,6 +394,28 @@ describe("createIndexHistory", () => {
       expect(Math.abs(close - price(ts))).toBeLessThan(1)
     })
     expect(minutes.at(-1)?.ts).toBe(NOW)
+  })
+
+  it("leaves out what an interruption left of a chart, for a price that is made around the clock", async () => {
+    const zcash = coinOf("ZEC")
+    if (!zcash) throw new Error("ZEC is not followed")
+    // The chart of 2 PM goes on at 1:10 PM after a break. That of the next contract begins at 1:20 PM.
+    const [from, to] = [NOW - 80 * MINUTE, NOW - 70 * MINUTE]
+    const read = (_: string, call?: { params?: Record<string, string> }) => {
+      const closeTs = closeOf(call?.params?.event_ticker ?? "") ?? NaN
+      const details = chart(closeTs)
+      const timeseries = (details.timeseries as { t: number }[])
+        .slice(-3_601)
+        .filter(({ t }) => t < from || t >= to)
+      return Promise.resolve({
+        live_data: { details: { ...details, timeseries } },
+      })
+    }
+    const { minutes } = await createIndexHistory({ read }, zcash)(NOW, 3)
+    const known = new Set(minutes.map(({ ts }) => ts))
+    expect(known.has(from - 10 * MINUTE)).toBe(true)
+    expect(known.has(to + 5 * MINUTE)).toBe(false)
+    expect(known.has(to + 15 * MINUTE)).toBe(true)
   })
 
   it("reads a finished chart once", async () => {
