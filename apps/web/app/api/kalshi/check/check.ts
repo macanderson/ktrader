@@ -70,14 +70,22 @@ export function createCheck({
   }
 }
 
+/** Only the image of our own server names its commit, so that is production too. */
+export const whereDeployed = (
+  env: Readonly<Record<string, string | undefined>>
+): CheckParts["where"] =>
+  env.KTRADER_COMMIT
+    ? { region: env.AWS_REGION ?? "aws", environment: "production" }
+    : {
+        region: env.VERCEL_REGION ?? "local",
+        environment: env.VERCEL_ENV ?? "local",
+      }
+
 /** The check with this deployment's own key. */
 export const deployedCheck = (): Promise<Response> =>
   createCheck({
     viewer: getViewer,
     vault: environmentVault(),
     connect: (credentials) => checkConnection(credentials),
-    where: {
-      region: process.env.VERCEL_REGION ?? "local",
-      environment: process.env.VERCEL_ENV ?? "local",
-    },
+    where: whereDeployed(process.env),
   })()

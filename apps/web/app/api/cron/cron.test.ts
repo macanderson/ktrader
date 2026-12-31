@@ -121,6 +121,53 @@ describe("cronJob", () => {
     expect(run).not.toHaveBeenCalled()
   })
 
+  it("runs nothing on a server that is not the one for the jobs, and leaves no trace", async () => {
+    const run = vi.fn((tools: JobTools) => Promise.resolve(report(tools)))
+    const store = memoryStore()
+    connect(store)
+    vi.stubEnv("KTRADER_JOBS", "off")
+    const off = await call(cronJob("news", 60, run), `Bearer ${SECRET}`)
+    expect(off.status).toBe(503)
+    expect(await off.json()).toMatchObject({ reason: "not_here" })
+    // The switch is nobody's business who does not have the secret.
+    const stranger = await call(cronJob("news", 60, run), "Bearer wrong")
+    expect(stranger.status).toBe(401)
+    vi.stubEnv("KTRADER_JOBS", "on")
+    for (const job of ["record", "pack"] as const)
+      expect(
+        (await call(cronJob(job, 60, run), `Bearer ${SECRET}`)).status
+      ).toBe(503)
+    expect(run).not.toHaveBeenCalled()
+    expect((await readRuns(store)).news).toBeNull()
+    expect(log).not.toHaveBeenCalled()
+
+    expect(
+      (await call(cronJob("news", 60, run), `Bearer ${SECRET}`)).status
+    ).toBe(200)
+  })
+
+  it("goes on when whoever started it hangs up", async () => {
+    const caller = new AbortController()
+    const run = vi.fn((tools: JobTools) => {
+      caller.abort()
+      return Promise.resolve({
+        ...report(tools),
+        did: { words: tools.signal?.aborted ? "stopped" : "went on" },
+      })
+    })
+    const response = await cronJob(
+      "news",
+      60,
+      run
+    )(
+      new Request("https://ktrader.test/api/cron/test", {
+        headers: { authorization: `Bearer ${SECRET}` },
+        signal: caller.signal,
+      })
+    )
+    expect(await response.json()).toMatchObject({ did: { words: "went on" } })
+  })
+
   it("answers in words when a job breaks, without a secret in them", async () => {
     vi.stubEnv("DATABASE_URL", "postgres://owner:hunter2hunter2@db.test/main")
     const broken = cronJob("news", 60, () => {

@@ -9,7 +9,6 @@ import { getDb, getDocuments } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { createMinuteHistories } from "@ktrader/live/history"
-import { getDeadline, waitUntil } from "@vercel/functions"
 
 import { deployedJobsHealth } from "../../app/api/jobs/health/health"
 import { deployedCheck } from "../../app/api/kalshi/check/check"
@@ -20,6 +19,7 @@ import type { BotSide } from "../../app/bot/side"
 import type { BacktestTools } from "../../lib/backtest/server/service"
 
 import type { Answer } from "../http"
+import { getDeadline, waitUntil } from "../running"
 
 import { codingServer } from "./coding"
 import { startJob } from "./job"

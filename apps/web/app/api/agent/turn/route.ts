@@ -1,7 +1,6 @@
 import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
 import { getDocuments } from "@ktrader/db"
-import { waitUntil } from "@vercel/functions"
 
 import { senderOf } from "../../../../lib/owner/sender"
 import { isTurnAsked, type TurnSent } from "../../../../lib/agent/conversation"
@@ -12,6 +11,7 @@ import { no } from "../../../../server/capabilities/handler"
 import { openTools } from "../../../../server/capabilities/tools"
 import { route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
+import { waitUntil } from "../../../../server/running"
 
 export const maxDuration = 300
 
