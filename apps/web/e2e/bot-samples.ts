@@ -1237,6 +1237,7 @@ async function writeScoredRun(
       ts: BOT_SAMPLE_NOW - 5 * HOUR,
       stats: trialStats(140),
       verdict: "could_be_luck",
+      scoring: SCORING,
       account: {
         start,
         end: 140 * DOLLAR,
