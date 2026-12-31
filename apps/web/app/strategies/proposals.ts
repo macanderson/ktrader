@@ -22,6 +22,7 @@ import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import type { BotCommand, BotReading } from "../bot/api"
 import { planKey, strategyOf } from "../bot/plan-set"
+import { isPlanUnknown } from "../bot/reading"
 import type { BotSide } from "../bot/side"
 
 import { hashOf } from "./hash"
@@ -56,12 +57,6 @@ export type ProposalReading = Pick<BotReading, "controlProblem" | "lost"> & {
   control: Pick<BotReading["control"], "plan">
   status: { engine?: number } | null
 }
-
-/** Whether nobody can tell what the bot trades: then nothing is proposed for it. */
-const isUnknown = (reading: ProposalReading): boolean =>
-  Boolean(reading.lost?.includes("plan")) ||
-  reading.controlProblem === "damaged" ||
-  reading.controlProblem === "unreachable"
 
 /**
  * The same plan with the proposed version in its place. A plan of one rule gets the
@@ -114,7 +109,7 @@ export function proposalsFor(
   evidence: ProposalEvidence,
   gone: ReadonlySet<string> = new Set()
 ): Proposal[] {
-  if (reading === null || isUnknown(reading)) return []
+  if (reading === null || isPlanUnknown(reading)) return []
   const { plan } = reading.control
   const places = legsOf(plan ?? defaultPlan(), DEFAULT_SERIES).flatMap(
     ({ id, rule, markets }) => {

@@ -5,13 +5,12 @@ import { headers } from "next/headers"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { botTools } from "@/app/api/bot/tools"
-import { readBots } from "@/app/api/bots/list"
 import { newStrategies } from "@/app/bots/new-bot"
-import { readDeletedStrategies } from "@/app/strategies/deleted"
 import { SampleNote } from "@/app/journal/sample-note"
+import { NoAnswer } from "@/components/no-answer"
 import { BotsHeader, BotsSkeleton, BotsView } from "@/components/views/bots"
-import { inRequest, logError, requestIdOf } from "@/server/log"
+import { inRequest, requestIdOf } from "@/server/log"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Bots" }
 
@@ -24,30 +23,24 @@ export default function BotsPage({ searchParams }: PageProps<"/bots">) {
   )
 }
 
-/** The strategies that the owner deleted. None when that cannot be read: the bots are shown all the same. */
-const goneFrom = async ({
-  store,
-  viewer,
-}: Awaited<ReturnType<typeof botTools>>): Promise<string[]> =>
-  (
-    await readDeletedStrategies(store, viewer).catch((error: unknown) => {
-      logError("reading which strategies were deleted", error)
-      return []
-    })
-  ).map(({ hash }) => hash)
-
 async function Bots({
   searchParams,
 }: Pick<PageProps<"/bots">, "searchParams">) {
   await connection()
   const asked = (await searchParams).new
-  const tools = await botTools("paper")
   const requestId = requestIdOf(await headers())
-  const [read, gone] = await inRequest(
+  const read = await inRequest(
     { route: "/bots", method: "GET", requestId },
-    () => Promise.all([readBots(tools), goneFrom(tools)])
+    () => pageReading("bots", null)
   )
   if (!read.ok)
+    return (
+      <>
+        <BotsHeader />
+        <NoAnswer />
+      </>
+    )
+  if (!read.value)
     return (
       <>
         <BotsHeader />
@@ -59,11 +52,12 @@ async function Bots({
         />
       </>
     )
+  const { sample, first, gone } = read.value
   return (
     <>
-      <SampleNote sample={tools.sample} />
+      <SampleNote sample={sample} />
       <BotsView
-        first={read.value}
+        first={first}
         strategy={
           newStrategies(gone).find(({ value }) => value === asked)?.value
         }

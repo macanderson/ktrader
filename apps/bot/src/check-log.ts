@@ -14,12 +14,12 @@ import {
   checkSignalLog,
   type DocumentStore,
   getViewer,
-  openDocuments,
   ownerOfBot,
   readBotList,
   readBotStatus,
 } from "@ktrader/db"
 
+import { openLastingDocuments } from "./lasting-documents"
 import { reasonOf } from "./log"
 
 /** One paragraph about the log of one bot, and whether it adds up. */
@@ -49,9 +49,7 @@ export async function checkWholeLog(
 }
 
 async function run(): Promise<void> {
-  const store = openDocuments(process.env)
-  if (store.kind === "memory")
-    throw new Error("BLOB_READ_WRITE_TOKEN is not set.")
+  const store = openLastingDocuments(process.env)
   const list = await readBotList(store, await getViewer())
   if (!list)
     process.stdout.write("The list of bots is damaged. Two are checked.\n")

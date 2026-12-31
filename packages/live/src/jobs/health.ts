@@ -158,6 +158,8 @@ export interface HealthRequest {
   viewer: Viewer
   /** Whether a database is set up. Without one the journal waits, and that is no fault. */
   hasDatabase: boolean
+  /** Jobs that another program does without writing its runs down here. They are never late. */
+  elsewhere?: readonly JobName[]
 }
 
 function incompleteDays(
@@ -294,6 +296,7 @@ export async function jobsHealth({
   now,
   viewer,
   hasDatabase,
+  elsewhere = [],
 }: HealthRequest): Promise<JobsHealth> {
   const missing: Missing[] = hasDatabase ? [] : ["database"]
   if (store.kind === "memory")
@@ -334,7 +337,8 @@ export async function jobsHealth({
     JOBS.map((job) => {
       const run = runs[job]
       const lateAfterMs = LATE_AFTER_MS[job]
-      const isOld = now - (run?.goodTs ?? 0) > lateAfterMs
+      const isOld =
+        !elsewhere.includes(job) && now - (run?.goodTs ?? 0) > lateAfterMs
       if (isOld)
         markLate(
           job,

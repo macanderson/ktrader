@@ -1,13 +1,17 @@
+/**
+ * What runs on Vercel for the recorder only reads. The imports are followed through
+ * `apps/recorder`, `packages/live` and the routes of `apps/web`. It is here and not in the
+ * recorder because turbo keeps no result of this package: in the recorder, every change to the
+ * web app would have to run all of the recorder's tests again.
+ */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
-import { FORBIDDEN_SOURCES } from "../sources"
-
 /** The repository. */
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..")
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..")
 const inRoot = (path: string): string => join(ROOT, path)
 
 const isCode = (name: string): boolean =>
@@ -63,6 +67,25 @@ function closure(start: string[]): { files: string[]; packages: Set<string> } {
       }
     }
   return { files: [...files].sort(), packages }
+}
+
+/**
+ * `FORBIDDEN_SOURCES` of the recorder, read from its text: nobody may import an app. Throws
+ * when the list is written in another way, so that it never counts as empty.
+ */
+function forbiddenSources(): string[] {
+  const file = "apps/recorder/src/sources.ts"
+  const [, list] =
+    /export const FORBIDDEN_SOURCES = \[([^\]]*)\] as const/.exec(
+      readFileSync(inRoot(file), "utf8")
+    ) ?? []
+  const sources = list?.split(",").map((one) => one.trim())
+  if (sources?.at(-1) === "") sources.pop()
+  if (!sources?.length || !sources.every((one) => /^"[^"]+"$/.test(one)))
+    throw new Error(
+      `${file} has to hold FORBIDDEN_SOURCES as a plain list of strings, or ${import.meta.filename} has to read it in another way.`
+    )
+  return sources.map((one) => one.slice(1, -1))
 }
 
 describe("what runs on Vercel for the recorder", () => {
@@ -153,14 +176,16 @@ describe("what runs on Vercel for the recorder", () => {
       )
     ).toEqual(["./bitstamp", "./kraken"])
     // Outside comments, the exchanges that are ruled out are named in one place: the list that refuses them.
+    const forbidden = [...forbiddenSources(), "cryptocom"]
+    expect(forbidden).toEqual(
+      expect.arrayContaining(["coinbase", "gemini", "crypto.com", "bullish"])
+    )
     const named = files.filter((file) => {
       const code = readFileSync(inRoot(file), "utf8")
         .replace(/\/\*[\s\S]*?\*\//g, "")
         .replace(/^\s*\/\/.*$/gm, "")
         .toLowerCase()
-      return [...FORBIDDEN_SOURCES, "cryptocom"].some((source) =>
-        code.includes(source)
-      )
+      return forbidden.some((source) => code.includes(source))
     })
     expect(named).toEqual(["apps/recorder/src/sources.ts"])
   })

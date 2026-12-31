@@ -26,6 +26,7 @@ import {
   can,
   type Db,
   getRun,
+  listEveryRun,
   listRunFills,
   listRuns,
   notedPayouts,
@@ -283,7 +284,7 @@ export async function readRunLedger(
     const among =
       all === rows || asked?.endedTs !== null
         ? all
-        : await everyRun(db, viewer, botIdOf(viewer))
+        : await listEveryRun(db, viewer, { botId: botIdOf(viewer) })
     const [records, signals] = await Promise.all([
       recordsOf(tools, db, all, among),
       asked === null
@@ -334,26 +335,6 @@ export async function readRunLedger(
   })
 }
 
-/** @param botId Those of one bot only. */
-async function everyRun(
-  db: Db,
-  viewer: BotTools["viewer"],
-  botId?: string
-): Promise<BotRun[]> {
-  const runs: BotRun[] = []
-  let cursor: string | null = null
-  do {
-    const page: Awaited<ReturnType<typeof listRuns>> = await listRuns(
-      db,
-      viewer,
-      { limit: 500, cursor, botId }
-    )
-    runs.push(...page.rows)
-    cursor = page.next
-  } while (cursor !== null)
-  return runs
-}
-
 /** Every run that a strategy took part in, newest first, with its own trades only. `ref` is a name of `app/strategies/names.ts`. */
 export async function readVersionRuns(
   tools: BotTools,
@@ -374,7 +355,7 @@ export async function readVersionRuns(
       readBotList(store, viewer).catch(
         without("reading the list of bots", null)
       ),
-      everyRun(db, viewer),
+      listEveryRun(db, viewer),
     ])
     const names = new Map(
       [...OLD_BOTS, ...(list?.bots ?? [])].map(({ id, name }) => [id, name])

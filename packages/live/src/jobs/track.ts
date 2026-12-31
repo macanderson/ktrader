@@ -31,8 +31,8 @@ import {
 import {
   type Db,
   type DocumentStore,
+  listEveryRun,
   listLegTallies,
-  listRuns,
   notedPayouts,
   updateDocument,
   type Viewer,
@@ -168,7 +168,7 @@ async function readBots(
   const noted = await notedPayouts(store)
   const readBot = async (side: BotSide) => {
     const [runs, filled] = await Promise.all([
-      allRuns(db, viewer, side, modes[side]),
+      listEveryRun(db, viewer, { modes: modes[side], botId: side }),
       Promise.all(
         modes[side].map((mode) =>
           listLegTallies(db, viewer, mode, { botId: side, noted })
@@ -184,26 +184,6 @@ async function readBots(
     )
   }
   return (await Promise.all([readBot("real"), readBot("paper")])).flat()
-}
-
-async function allRuns(
-  db: Db,
-  viewer: Viewer,
-  botId: BotSide,
-  modes: readonly RunMode[]
-) {
-  const runs = []
-  let cursor = undefined
-  do {
-    const page: Awaited<ReturnType<typeof listRuns>> = await listRuns(
-      db,
-      viewer,
-      { cursor, limit: 500, modes, botId }
-    )
-    runs.push(...page.rows)
-    cursor = page.next ?? undefined
-  } while (cursor !== undefined)
-  return runs
 }
 
 /**
