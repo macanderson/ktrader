@@ -1,4 +1,5 @@
 /** The words about the list of bots: how each one is, and what was asked of the list. */
+import { accountName } from "@ktrader/core"
 import type { BotList } from "@ktrader/core/bots/list"
 
 import type { BotReading } from "../bot/api"
@@ -44,7 +45,7 @@ export function changeWords(change: BotListChange, bots: BotList): string {
     case "create":
       return change.side === "paper"
         ? `Make the paper bot ${change.name}${change.starts ? " and start it" : ""}.`
-        : `Make ${change.name}, a bot with real money for ${nameInSentence(marketName(change.series ?? ""))} with ${shareWords(change.share ?? 0)} of the capital${change.starts ? ", and start it" : ""}.`
+        : `Make ${change.name}, a bot with real money for ${nameInSentence(marketName(change.series ?? ""))} with ${shareWords(change.share ?? 0)} of the capital${change.subaccount === undefined ? "" : ` in ${accountName(change.subaccount)}`}${change.starts ? ", and start it" : ""}.`
     case "rename":
       return `Call ${nameOf(change.bot)} ${change.name}.`
     case "shares":

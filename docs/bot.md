@@ -127,6 +127,8 @@ markets. They share the first thread of the process.
   a bot may use less than its part and never more.
 - **Each may trade in another account at Kalshi** ("A subaccount of its own"). Only bots in the
   same account share its money, and one that is alone there uses all of it (`sharersOf`).
+  A bot that is made trades in the account of the bot `real`, or in the one that was asked for
+  (`accountOfNew` in `apps/web/app/api/bots/changes.ts`).
 - The capital is the cash on the exchange of the bot's contracts. Bots whose contracts are on
   different exchanges of Kalshi each share the cash of their own.
 
@@ -797,7 +799,7 @@ the profit and fees that the bot booked for all their contracts. What the chosen
 run is in `record.runs`. `record.all.parts` has a row for each strategy
 on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
 strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
-together, so the curve of a choice is made of its results (`listTradeTallies` of that run and
+together, so the curve of a choice is made of its results (`listLegTallies` of that run and
 `records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
 lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
 
