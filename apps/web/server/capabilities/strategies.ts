@@ -14,12 +14,12 @@ import {
   findVersion,
   versionName,
 } from "@ktrader/core/strategy/catalog"
-import { isProven, type Standing } from "@ktrader/core/strategy/proven"
 import {
   edgeOf,
   type RecentDays,
   type RecentEdge,
 } from "@ktrader/core/strategy/recent"
+import type { Trend, TrendWeek } from "@ktrader/core/strategy/trend"
 
 import {
   readStrategiesPage,
@@ -29,7 +29,6 @@ import {
 } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
-import { standingWords } from "../../app/strategies/standing-words"
 import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 
 import { plainMarkets } from "./bot-sets"
@@ -63,6 +62,13 @@ function lastDays(recent: readonly RecentEdge[] | undefined) {
   }
 }
 
+const TREND_WORDS: Record<Trend["kind"], string> = {
+  improving: "improving",
+  fading: "getting worse",
+  steady: "no clear change",
+  too_early: "too early to say",
+}
+
 /** One strategy on one series. */
 interface OnSeries {
   series: string
@@ -72,16 +78,14 @@ interface OnSeries {
   scores: KScores | null
   /** Why it has no scores, where it has none. */
   unscored: string
-  /** Null where the night does not test it. */
-  standing: Standing | null
 }
 
 function onEverySeries(row: StrategyRow): OnSeries[] {
   const tested = row.nightly.map((night): OnSeries => {
-    const { series, market, line, standing } = night
+    const { series, market, line } = night
     const account = line && "account" in line ? line.account : null
     return {
-      ...{ series, row, contracts: market, standing },
+      ...{ series, row, contracts: market },
       scores: account?.kScores ?? null,
       unscored:
         line === null
@@ -96,7 +100,7 @@ function onEverySeries(row: StrategyRow): OnSeries[] {
   const others = row.coins
     .filter(({ series }) => !tested.some((one) => one.series === series))
     .map(({ series, name }) => ({
-      ...{ series, row, contracts: name, standing: null },
+      ...{ series, row, contracts: name },
       scores: null,
       unscored: "The night does not test it",
     }))
@@ -112,14 +116,14 @@ const byScores = (a: OnSeries, b: OnSeries): number =>
 const isOnDuty = ({ assigned, trading }: StrategyRow): boolean =>
   assigned.length > 0 || trading.length > 0
 
-function plainOnSeries({ series, row, scores, unscored, standing }: OnSeries) {
+function plainOnSeries({ series, row, scores, unscored }: OnSeries) {
   const coin = row.coins.find((one) => one.series === series)
   return {
     ref: row.ref,
     ...(scores
       ? { kProfitScore: scores.profit, kSafetyScore: scores.safety }
       : { unscored }),
-    passesTheBar: standing !== null && isProven(standing),
+    trend: coin?.followed ? TREND_WORDS[coin.followed.trend.kind] : undefined,
     test: lastDays(coin?.followed?.recent),
     withRealMoney: lastDays(coin?.traded.real?.recent),
     onPaper: lastDays(coin?.traded.paper?.recent),
@@ -160,7 +164,6 @@ const plainName = (row: StrategyRow) => ({
   ref: row.ref,
   name: nameOf(row),
   note: row.note ?? undefined,
-  isOffered: row.isOffered ? undefined : false,
   assignedTo: row.assigned,
   tradedNowBy: row.trading,
   stakesNow: row.stakes.length > 0 ? row.stakes : undefined,
@@ -193,7 +196,7 @@ const callOf = ({ side, command }: Proposal) =>
         },
       }
 
-/** A proposal of the page, with its call where the server takes that from an agent (`notOurBest` in `our-best.ts`). */
+/** A proposal of the page, with the call that carries it out. */
 const plainProposal = (proposal: Proposal) => ({
   bot: proposal.side,
   inPlaceOf: proposal.from,
@@ -203,16 +206,11 @@ const plainProposal = (proposal: Proposal) => ({
     proposed: lastDays(then),
     onDuty: lastDays(now),
   })),
-  ...(proposal.side === "paper" || proposal.isOurBest
-    ? { toCarryOut: callOf(proposal) }
-    : {
-        onlyTheOwner:
-          "This is not one of our best strategies, so an agent cannot give it to the bot with real money. The owner can, on the Strategies page.",
-      }),
+  toCarryOut: callOf(proposal),
 })
 
 const HOW_TO_READ =
-  'Every kind of contract has its strategies best first, by the K Profit Score of the nightly test. "1.21 ± 0.95 cents, 140 trades" is what one contract made on average after fees, how far chance can move that average (95 times out of 100), and how many trades it comes from. test is the replay on Kalshi\'s prices, withRealMoney and onPaper are the trades of the bots. passesTheBar says that its test there made something and that its K Profit Score is within a tenth of the best, by itself or as a part of one of our setups. A strategy with isOffered false is not offered on the pages any more. assignedTo says which bot has the strategy, on some kind of contract: bot_status says on which. strategy_read has every number of one strategy.'
+  'Every kind of contract has its strategies best first, by the K Profit Score of the nightly test. "1.21 ± 0.95 cents, 140 trades" is what one contract made on average after fees, how far chance can move that average (95 times out of 100), and how many trades it comes from. test is the replay on Kalshi\'s prices, withRealMoney and onPaper are the trades of the bots. trend says whether the last 4 weeks of that test were better than the 8 before. The owner picks strategies alone: say which one is most likely the best only when asked. Under deleted stands what the owner deleted: strategy_restore puts it back. assignedTo says which bot has the strategy, on some kind of contract: bot_status says on which. strategy_read has every number of one strategy.'
 
 /* One strategy */
 
@@ -223,7 +221,7 @@ const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
 })
 
 const plainResults = (row: StrategyRow) => ({
-  isOffered: row.isOffered,
+  isDeleted: row.isDeleted,
   assignedTo: row.assigned,
   tradedNowBy: row.trading,
   coins: row.coins.map(({ series, name, followed, traded }) => ({
@@ -235,16 +233,15 @@ const plainResults = (row: StrategyRow) => ({
       tradesADay: followed.tradesADay,
       ...plainStats(followed.stats),
       recent: plainRecent(followed.recent),
+      trend: plainTrend(followed),
     },
     tradedOnPaper: traded.paper && plainTraded(traded.paper),
     tradedWithRealMoney: traded.real && plainTraded(traded.real),
   })),
   stakesNow: row.stakes,
-  nightlyTests: row.nightly.map(({ series, market, line, standing }) => ({
+  nightlyTests: row.nightly.map(({ series, market, line }) => ({
     series,
     coin: market,
-    passesTheBar: isProven(standing),
-    why: standingWords(standing),
     ...(line === null
       ? { none: "No night has tested it yet" }
       : {
@@ -271,6 +268,26 @@ const plainResults = (row: StrategyRow) => ({
 
 const plainRecent = (recent: readonly RecentEdge[]) =>
   recent.map(({ days, stats }) => ({ lastDays: days, ...plainStats(stats) }))
+
+/** `trendOf` in cents, and the weeks that the chart of the page draws. */
+const plainTrend = ({
+  trend: { kind, recent, before, difference, margin },
+  weeks,
+}: {
+  trend: Trend
+  weeks: readonly TrendWeek[]
+}) => ({
+  result: TREND_WORDS[kind],
+  last4WeeksCentsAContract: recent.trades > 0 ? inCents(recent.net) : null,
+  the8WeeksBeforeCentsAContract: before.trades > 0 ? inCents(before.net) : null,
+  differenceCents: inCents(difference),
+  plusOrMinusCents: inCents(margin),
+  weeks: weeks
+    .filter(({ trades }) => trades > 0)
+    .map(({ last, trades, net }) => ({
+      ...{ weekTo: last, trades, centsAContract: inCents(net) },
+    })),
+})
 
 /* What each made beside its test */
 
@@ -338,6 +355,9 @@ export const strategyReaders: Pick<
         bestFirst: best.map(plainOnSeries),
       })),
       strategies: rows.filter((row) => shown.has(row)).map(plainName),
+      deleted: read.deleted.map(({ ref, name, deletedTs, assigned }) => ({
+        ...{ ref, name, deleted: at(deletedTs), assignedTo: assigned },
+      })),
       // Nothing tests or trades these, so they have no result to be judged by.
       rulesWithoutResults: others
         .slice(0, MOST_OTHERS)

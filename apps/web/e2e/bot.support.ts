@@ -28,11 +28,12 @@ export async function ask(
   return name
 }
 
-/** The paper bot's page. */
+/** What the paper bot does right now. The page itself opens on the profit and loss of its run. */
 export const open = (page: Page): Promise<Locator> =>
-  openAt(page, "/bot?side=paper")
-/** What the page opens on. */
-export const openReal = (page: Page): Promise<Locator> => openAt(page, "/bot")
+  openAt(page, "/bot?side=paper&tab=live")
+/** The same for the bot with real money. */
+export const openReal = (page: Page): Promise<Locator> =>
+  openAt(page, "/bot?tab=live")
 
 /** Opens a page of the bot and waits until what was read is there in place of the placeholders. */
 export async function openAt(page: Page, path: string): Promise<Locator> {
@@ -42,9 +43,8 @@ export async function openAt(page: Page, path: string): Promise<Locator> {
 
 export async function settled(page: Page): Promise<Locator> {
   const main = seen(page.getByRole("main"))
-  await expect(
-    main.getByRole("heading", { name: "Bot", exact: true })
-  ).toBeVisible()
+  // It is the name of the bot.
+  await expect(main.getByRole("heading", { level: 1 })).toBeVisible()
   await expect(main.getByRole("status")).toHaveCount(0)
   return main
 }
@@ -61,16 +61,14 @@ export async function looksRight(page: Page, name: string): Promise<void> {
 export const panel = (main: Locator, name: string): Locator =>
   main.getByRole("region", { name, exact: true })
 
-/** The switch between the two bots, and which one it says is shown. */
-export const sideButton = (main: Locator, name: string): Locator =>
-  main
-    .getByRole("group", { name: "Which bot to show" })
-    .getByRole("button", { name, exact: true })
+/** The switch between the bots. Its value is the id of the one that is shown. */
+export const botSwitch = (main: Locator): Locator =>
+  main.getByLabel("Which bot to show", { exact: true })
 
 /** Opens a part of the page and waits until what was read is there. */
 export async function show(
   main: Locator,
-  tab: "Now" | "History" | "Settings"
+  tab: "Profit and loss" | "Now" | "History" | "Settings"
 ): Promise<void> {
   await main
     .getByRole("group", { name: "Show" })
@@ -80,8 +78,8 @@ export async function show(
 }
 
 /**
- * One strategy on one contract type, "Bitcoin 15-minute" for example: what it does now and
- * how it did against its test. Pressed, it opens to every decision of the contract.
+ * One strategy on one contract type, "Bitcoin 15-minute" for example: what it does now.
+ * Pressed, it opens to every decision of the contract.
  */
 export const traded = (main: Locator, name: string): Locator =>
   panel(main, "What it trades")

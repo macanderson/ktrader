@@ -130,12 +130,12 @@ export function Bench({
     bench.get,
     bench.get
   )
-  const { datasets, rules, missing, problems } = state.setup
+  const { datasets, rules, gone, missing, problems } = state.setup
   const [settings, setSettings] = React.useState<Settings | null>(() => {
     const asked = named && settingsWith(named, setup.datasets, setup.rules)
     if (asked) return asked
     for (const dataset of setup.datasets) {
-      const first = settingsFor(dataset, setup.rules)
+      const first = settingsFor(dataset, setup.rules, setup.gone)
       if (first) return first
     }
     return null
@@ -155,7 +155,7 @@ export function Bench({
   const { rule } = checkDraft(settings.draft)
   const made = openRequest(settings, dataset)
   const steps = lockSteps(dataset, rules, rule)
-  const choices = ruleChoices(dataset, rules)
+  const choices = ruleChoices(dataset, rules, gone)
   const picked = choices.find(
     ({ value }) => value === sourceOf(settings, choices)
   )
@@ -218,6 +218,7 @@ export function Bench({
             datasets={datasets}
             dataset={dataset}
             rules={rules}
+            gone={gone}
             settings={settings}
             onSettings={setSettings}
             problem={made.ok ? null : made.problem}

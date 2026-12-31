@@ -1,11 +1,11 @@
 /**
  * Every strategy that ktrader trades, with all of its versions.
  *
- * What people and agents see and pick from is `OFFERED_STRATEGIES`: the versions that
- * pass the bar of `proven.ts`. The others are marked `retired` and stay here, because
- * runs, orders and tests of the past name them, and a bot that trades one goes on. A
- * version is never edited: another rule is another version, at the end of its
- * strategy's list. So a result always belongs to exactly one rule.
+ * All of them are listed and can be picked, whatever they made: the owner chooses, and
+ * deletes what they do not want (`apps/web/app/strategies/deleted.ts`). A version that the owner
+ * deleted stays here, because runs, orders and tests name it. A version is never edited:
+ * another rule is another version, at the end of its strategy's list. So a result always
+ * belongs to exactly one rule.
  *
  * No result is written down here. The app works them out and keeps them private.
  */
@@ -36,12 +36,6 @@ export interface CatalogVersion {
   rule: Rule
   /** `bodyHash` of the rule. */
   hash: string
-  /**
-   * True for a version that did not pass the bar of `proven.ts`. It is not listed or
-   * offered any more, and it is still tested each night. When it passes again, or a bot
-   * needs it, take the mark away: nothing else has to change.
-   */
-  retired?: true
 }
 
 export interface CatalogStrategy {
@@ -88,7 +82,7 @@ export const setKey = (
 
 const strategy = (
   about: Omit<CatalogStrategy, "versions">,
-  versions: Pick<CatalogVersion, "name" | "note" | "rule" | "retired">[]
+  versions: Pick<CatalogVersion, "name" | "note" | "rule">[]
 ): CatalogStrategy => ({
   ...about,
   versions: versions.map((version, index) => ({
@@ -166,55 +160,46 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Once a window",
         note: "Buys the first time a side looks cheap, and then nothing more in that window.",
         rule: LEARNED_ODDS,
-        retired: true,
       },
       {
         name: "Every minute",
         note: "Buys again in every minute that still looks cheap. The contracts of one window mostly win or lose together.",
         rule: EVERY_MINUTE,
-        retired: true,
       },
       {
         name: "Edges above 3¢",
         note: "Every minute, but only what looks at least 3¢ too cheap after the fee. It trades much less often.",
         rule: withEdge(EVERY_MINUTE, 3),
-        retired: true,
       },
       {
         name: "Favorites from 70¢",
         note: "Every minute, but only the side that already costs 70¢ or more. It wins often and little, so one loss takes back several wins.",
         rule: FAVORITES,
-        retired: true,
       },
       {
         name: "Favorites, pays up to 10¢ more",
         note: "The side that costs 70¢ or more. Pays up to 10¢ more than the price it saw when the price has moved on the way. It pays what is offered.",
         rule: FAVORITES_PAY_MORE,
-        retired: true,
       },
       {
         name: "Favorites, bid first",
         note: "The side that costs 70¢ or more. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than the price it saw.",
         rule: bidFirst(FAVORITES),
-        retired: true,
       },
       {
         name: "Favorites with edges above 0.5¢",
         note: "Every minute, the side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. A lower bar than 1¢, so it buys more often.",
         rule: withEdge(FAVORITES, 0.5),
-        retired: true,
       },
       {
         name: "Favorites with edges above 0.5¢, pays up to 10¢ more",
         note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Pays up to 10¢ more than the price it saw when the price has moved on the way. It pays what is offered.",
         rule: payingMore(withEdge(FAVORITES, 0.5)),
-        retired: true,
       },
       {
         name: "Favorites with edges above 0.5¢, bid first",
         note: "The side that costs 70¢ or more, when it looks at least 0.5¢ too cheap after the fee. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than the price it saw.",
         rule: bidFirst(withEdge(FAVORITES, 0.5)),
-        retired: true,
       },
       {
         name: "Favorites with nightly numbers, pays up to 10¢ more",
@@ -225,7 +210,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Favorites with nightly numbers, bid first",
         note: "The side that costs 70¢ or more, by odds whose numbers are learned again each night. Waits at the best bid for 5 seconds first, then buys what is left for up to 10¢ more than it saw.",
         rule: nightly(bidFirst(FAVORITES)),
-        retired: true,
       },
       {
         name: "Favorites with nightly numbers, bid just below the offer",
@@ -250,7 +234,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Waits at the best bid for 60 seconds at a time.",
         rule: PATIENT_FAVORITE,
-        retired: true,
       },
     ]
   ),
@@ -265,7 +248,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys the side ahead at 70¢ to 90¢ with two to five minutes left, then takes 4¢ or stops at 6¢.",
         rule: IDEAS["late-favorite"],
-        retired: true,
       },
     ]
   ),
@@ -280,7 +262,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys the side behind at 20¢ to 30¢ and sells it 10¢ higher, or holds it to the result.",
         rule: IDEAS["first-to-30"],
-        retired: true,
       },
     ]
   ),
@@ -295,7 +276,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys against a move of 8¢ in a minute, then takes 5¢ or stops at 5¢.",
         rule: IDEAS["snap-back"],
-        retired: true,
       },
     ]
   ),
@@ -310,7 +290,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys with a move of the coin's price within ten seconds, then takes 6¢ or stops at 4¢.",
         rule: IDEAS["follow-bitcoin"],
-        retired: true,
       },
     ]
   ),
@@ -325,7 +304,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys against the last window's large move as the next one opens, then takes 10¢ or stops at 10¢.",
         rule: IDEAS["after-a-big-window"],
-        retired: true,
       },
     ]
   ),
@@ -340,7 +318,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys the side that large orders bought in the last minute, then takes 5¢ or stops at 5¢.",
         rule: IDEAS["big-orders"],
-        retired: true,
       },
     ]
   ),
@@ -355,7 +332,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Waits at the best bid of both sides, then takes 2¢ or stops at 4¢.",
         rule: IDEAS["both-sides"],
-        retired: true,
       },
     ]
   ),
@@ -370,7 +346,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys it in the first five minutes and sells it 6¢ higher, or holds it to the result.",
         rule: IDEAS["early-dip"],
-        retired: true,
       },
     ]
   ),
@@ -385,7 +360,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys it after a fall of 15¢ in a minute early in a window and sells it 6¢ higher.",
         rule: IDEAS["early-drop"],
-        retired: true,
       },
     ]
   ),
@@ -400,7 +374,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Waits at the best bid for a side at 10¢ to 30¢ and holds it to the result.",
         rule: IDEAS["long-shot"],
-        retired: true,
       },
     ]
   ),
@@ -415,7 +388,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "First version",
         note: "Buys a level that looks 1¢ too cheap after the fee and holds it to the result.",
         rule: IDEAS["hourly-learned-odds"],
-        retired: true,
       },
     ]
   ),
@@ -460,17 +432,6 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
 export const STRATEGY_VERSIONS: readonly CatalogVersion[] = STRATEGIES.flatMap(
   ({ versions }) => versions
 )
-
-/** What is listed and can be picked: every strategy with a version that is not retired, and those versions. */
-export const OFFERED_STRATEGIES: readonly CatalogStrategy[] =
-  STRATEGIES.flatMap((one) => {
-    const versions = one.versions.filter(({ retired }) => !retired)
-    return versions.length === 0 ? [] : [{ ...one, versions }]
-  })
-
-/** All versions of `OFFERED_STRATEGIES`, in the order of the list. */
-export const OFFERED_VERSIONS: readonly CatalogVersion[] =
-  OFFERED_STRATEGIES.flatMap(({ versions }) => versions)
 
 /** Null for an id that is not in the list. */
 export const findVersion = (id: string): CatalogVersion | null =>
@@ -529,19 +490,6 @@ export interface StrategySetup {
   /** What sets it apart, in plain words. */
   note: string
   strategies: readonly SetupStrategy[]
-  /**
-   * True for a setup below the bar of `proven.ts` that is here for one reason: a bot too
-   * old for every other one can trade it. No other bot is offered it (`offeredTo`).
-   */
-  forOldBots?: true
-}
-
-/** Of the setups that a bot can trade, those that it is offered. */
-export function offeredTo<
-  T extends { setup: Pick<StrategySetup, "forOldBots"> },
->(able: readonly T[]): readonly T[] {
-  const proven = able.filter(({ setup }) => !setup.forOldBots)
-  return proven.length > 0 ? proven : able
 }
 
 const FAVORITES_BY_NIGHT = ["learned-odds@12", "learned-odds@10"]
@@ -598,7 +546,6 @@ export const BEST_SETUPS: readonly StrategySetup[] = [
     name: "Bitcoin favorites only",
     note: "One strategy with the whole stake.",
     strategies: [{ versions: BEST_VERSIONS, coin: "BTC", share: 1 }],
-    forOldBots: true,
   },
 ]
 

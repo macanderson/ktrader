@@ -7,7 +7,8 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-const STATES = {
+/** How a change by an agent stands, in a word and an icon. */
+export const CHANGE_STATES = {
   waiting: { icon: ClockIcon, words: "Not done" },
   running: { icon: ClockIcon, words: "Under way" },
   done: { icon: CircleCheckIcon, words: "Done" },
@@ -20,7 +21,7 @@ const STATES = {
 /** A change that the agent made, with everything it rests on. */
 export function Approval({ approval }: { approval: ApprovalCard }) {
   const { title, summary, details, state, outcome } = approval
-  const { icon: Icon, words } = STATES[state]
+  const { icon: Icon, words } = CHANGE_STATES[state]
   const headingId = React.useId()
   return (
     <section

@@ -117,19 +117,35 @@ describe("an agent", () => {
     ])
   })
 
-  it("gives a bot with real money only our best strategies", async () => {
-    const other = { ...real(), ...on("version:learned-odds@1", ETHER) }
-    expect((await refusal("bot_create", other)).reason).toBe("not_our_best")
-    expect(await bots()).toHaveLength(2)
-
-    await ask("bot_create", real())
-    const swap = {
-      bot: await idOf("Mine"),
-      ...on("version:learned-odds@1", ETHER),
-    }
-    expect((await refusal("bot_assign_strategies", swap)).reason).toBe(
-      "not_our_best"
+  it("says in which account at Kalshi a new bot trades, and puts it there", async () => {
+    const cash = { cash: 500_000_000, cashElsewhere: 0 }
+    const usable = [0, 3].map((subaccount) => ({ subaccount, ...cash }))
+    await writeBotStatus(
+      tools.store,
+      ownerOfBot(OWNER, { id: "real", side: "real" }),
+      {
+        ...{ ...botStatus("live"), engine: ENGINE_VERSION, listed: true },
+        ...{ grows: true, sets: true, shares: true },
+        accounts: { used: 0, usable, isBound: false },
+      }
     )
+    const label = "Account at Kalshi"
+    const made = await ask("bot_create", { ...real(), subaccount: 3 })
+    expect(made.details).toContainEqual({ label, value: "subaccount 3" })
+    const { control } = await readBotControl(
+      tools.store,
+      ownerOfBot(OWNER, { id: await idOf("Mine"), side: "real" })
+    )
+    expect(control).toMatchObject({ enabled: true, subaccount: 3 })
+    const paper = await refusal("bot_create", { ...PAPER, subaccount: 3 })
+    expect(paper.error).toMatch(/no subaccount/)
+  })
+
+  it("gives a bot with real money any strategy that an agent chooses", async () => {
+    const older = on("version:learned-odds@1", ETHER)
+    await ask("bot_create", { ...real(), ...older })
+    expect(await bots()).toHaveLength(3)
+    await ask("bot_assign_strategies", { bot: await idOf("Mine"), ...older })
   })
 
   it("hears why a bot cannot be made before anything is written down", async () => {

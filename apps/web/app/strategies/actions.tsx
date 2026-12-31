@@ -1,5 +1,6 @@
 "use client"
 
+import { planFor } from "@ktrader/core"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button, buttonVariants } from "@ktrader/ui/components/button"
 import {
@@ -13,6 +14,7 @@ import {
 import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 import { CheckIcon } from "lucide-react"
+import type { Route } from "next"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import * as React from "react"
@@ -20,7 +22,7 @@ import * as React from "react"
 import { NotNow, Problem } from "@/app/bot/actions"
 import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
-import { type BotSide, sidePath } from "@/app/bot/side"
+import { type BotSide, botPath } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
 import {
   moveWords,
@@ -29,9 +31,14 @@ import {
   proposalWords,
 } from "@/components/strategy-results/recent-words"
 import { BOT_NAMES } from "@/components/strategy-results/words"
+import {
+  ConfirmStrategies,
+  type StrategiesAsk,
+} from "@/components/strategies/confirm"
 
-import type { StrategiesRead } from "./load"
+import type { StrategiesRead, StrategyRow } from "./load"
 import type { StrategyRef } from "./names"
+import { scoreBook, type ScoreBook } from "./picked"
 import type { Proposal } from "./proposals"
 
 const OFFLINE =
@@ -61,12 +68,16 @@ export async function sendTo(
   }
 }
 
-async function deleteSaved(id: string): Promise<Ended> {
+/** Deletes strategies, or puts deleted ones back. Never rejects. */
+export async function changeListed(
+  change: "delete" | "restore",
+  strategies: readonly StrategyRef[]
+): Promise<Ended> {
   try {
-    const response = await fetch("/api/strategies/delete", {
+    const response = await fetch(`/api/strategies/${change}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
+      body: JSON.stringify({ strategies }),
     })
     if (response.ok) return { ok: true, text: "" }
     const { error } = (await response.json()) as { error?: string }
@@ -76,8 +87,8 @@ async function deleteSaved(id: string): Promise<Ended> {
   }
 }
 
-/** Runs one request at a time and reads the page again after one that worked. */
-function useRequest(onDone?: () => void) {
+/** Runs one request at a time and reads the page again after one that worked. With `next`, that page takes its place. */
+export function useRequest(onDone?: () => void, next?: Route) {
   const router = useRouter()
   const [busy, setBusy] = React.useState<string | null>(null)
   const [ended, setEnded] = React.useState<Ended | null>(null)
@@ -89,7 +100,10 @@ function useRequest(onDone?: () => void) {
     setBusy(null)
     setEnded(answer)
     if (answer.ok) {
-      startReading(() => router.refresh())
+      startReading(() => {
+        if (next !== undefined) router.push(next)
+        router.refresh()
+      })
       onDone?.()
     }
     return answer
@@ -97,40 +111,40 @@ function useRequest(onDone?: () => void) {
   return { busy, ended, isReading, run, forget: () => setEnded(null) }
 }
 
-/** What a bot asks before a strategy takes the place of what it trades. */
-interface Asks {
-  side: BotSide
-  title: string
+/** What `asksFirst` goes by. */
+type Before = Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">
+
+/** What is asked before a strategy goes to a bot, above the list of what the bot trades then. */
+interface Asks extends Pick<StrategiesAsk, "title" | "yes"> {
   text: string
-  /** The button that goes on. */
-  yes: string
   /** Whether the strategy can also be added to the ones that the bot has. */
   canAdd: boolean
 }
 
-const endsRun = (side: BotSide, paperRunEnds: string, yes: string): Asks => ({
-  side,
+const endsRun = (paperRunEnds: string, yes: string): Asks => ({
   title: "End the paper run?",
   text: `The paper bot is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
   yes,
   canAdd: false,
 })
 
-/** What `asksFirst` goes by. */
-type Before = Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">
-
-/** Null when nothing ends that somebody chose, and for an older bot that trades one strategy at a time. */
+/** An older bot trades one strategy at a time, so it is not told about a second one. */
 function asksFirst(
   side: BotSide,
   { paperRunEnds, strategiesOn, canAdd }: Before
-): Asks | null {
+): Asks {
   if (side === "paper" && paperRunEnds !== null)
-    return endsRun(side, paperRunEnds, "End the run and assign")
+    return endsRun(paperRunEnds, "End the run and assign")
   const count = strategiesOn[side]
   const isOne = count < 2
-  if (isOne && !canAdd[side]) return null
+  if (isOne && !canAdd[side])
+    return {
+      title: "Trade this strategy?",
+      text: `The ${BOT_NAMES[side]} gets this strategy. A bot that is on changes over by itself.`,
+      yes: "Trade this strategy",
+      canAdd: false,
+    }
   return {
-    side,
     title: "Trade only this strategy?",
     text: isOne
       ? `The ${BOT_NAMES[side]} has a strategy already. This one takes its place. To trade both, change the strategies on the Bot page.`
@@ -142,36 +156,32 @@ function asksFirst(
 
 /**
  * A button for each bot that puts this strategy on duty there, or a word that it is.
- * A bot asks once more when the paper run ends with it, or when it could trade the
- * strategy beside what it has.
+ * Before it goes to the bot, `ConfirmStrategies` shows it with its K scores.
  */
 export function AssignButtons({
-  strategy,
-  label,
-  assigned,
+  row,
   paperRunEnds,
   strategiesOn,
   canAdd,
   onAssigned,
 }: {
-  strategy: StrategyRef
-  /** What the strategy is called, for a screen reader that hears only the button. */
-  label: string
-  assigned: readonly BotSide[]
+  row: Pick<
+    StrategyRow,
+    "ref" | "title" | "assigned" | "rule" | "nightly" | "backtested"
+  >
   /** For a page that asked for the strategy itself: it has to ask again. */
   onAssigned?: () => void
 } & Before) {
   const { busy, ended, isReading, run, forget } = useRequest(onAssigned)
   const [isAsking, setAsking] = React.useState(false)
   // It stays when the dialog closes, so that the words do not go before the dialog does.
-  const [asks, setAsks] = React.useState<Asks | null>(null)
-  const send = (side: BotSide): Promise<Ended> =>
-    run(side, () => assign(side, strategy))
+  const [asked, setAsked] = React.useState<BotSide | null>(null)
+  const asks = asked && asksFirst(asked, { paperRunEnds, strategiesOn, canAdd })
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2.5">
         {(["real", "paper"] as const).map((side) =>
-          assigned.includes(side) ? (
+          row.assigned.includes(side) ? (
             <Badge key={side} variant="outline" className="h-8 gap-1.5 px-3">
               <CheckIcon aria-hidden="true" className="size-3.5" />
               Assigned to the {BOT_NAMES[side]}
@@ -181,16 +191,10 @@ export function AssignButtons({
               key={side}
               variant="outline"
               disabled={busy !== null || isReading}
-              aria-label={`Assign to the ${BOT_NAMES[side]}: ${label}`}
+              aria-label={`Assign to the ${BOT_NAMES[side]}: ${row.title}`}
               onClick={() => {
                 forget()
-                const first = asksFirst(side, {
-                  paperRunEnds,
-                  strategiesOn,
-                  canAdd,
-                })
-                if (first === null) return void send(side)
-                setAsks(first)
+                setAsked(side)
                 setAsking(true)
               }}
               className="touch-target"
@@ -210,76 +214,42 @@ export function AssignButtons({
       >
         {ended?.text}
       </p>
-      <AskDialog
-        asks={asks}
+      <ConfirmStrategies
+        ask={
+          asks && {
+            ...asks,
+            lines: [asks.text],
+            plan: planFor(row.rule),
+            scores: scoreBook([row]),
+            sending: "Assigning",
+          }
+        }
         isOpen={isAsking}
         isBusy={busy !== null}
         problem={ended?.ok === false ? ended.text : null}
         close={() => setAsking(false)}
-        onYes={(side) => send(side)}
+        onYes={() => {
+          if (asked === null) return
+          void run(asked, () => assign(asked, row.ref)).then(({ ok }) => {
+            if (ok) setAsking(false)
+          })
+        }}
+        other={
+          asked !== null &&
+          asks?.canAdd === true && (
+            <Link
+              href={botPath(asked, "setup")}
+              className={cn(
+                buttonVariants({ variant: "outline" }),
+                "touch-target"
+              )}
+            >
+              Change the strategies
+            </Link>
+          )
+        }
       />
     </div>
-  )
-}
-
-/** Asks what `asks` says, and closes once the answer worked. */
-function AskDialog({
-  asks,
-  isOpen,
-  isBusy,
-  problem,
-  close,
-  onYes,
-}: {
-  asks: Asks | null
-  isOpen: boolean
-  isBusy: boolean
-  problem: string | null
-  close: () => void
-  onYes: (side: BotSide) => Promise<Ended>
-}) {
-  return (
-    <Dialog
-      open={isOpen}
-      onOpenChange={(next) => {
-        if (!next && !isBusy) close()
-      }}
-    >
-      {asks !== null && (
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{asks.title}</DialogTitle>
-            <DialogDescription>{asks.text}</DialogDescription>
-          </DialogHeader>
-          <Problem problem={problem} />
-          <DialogFooter>
-            <NotNow />
-            {asks.canAdd && (
-              <Link
-                href={sidePath(asks.side, "setup")}
-                className={cn(
-                  buttonVariants({ variant: "outline" }),
-                  "touch-target"
-                )}
-              >
-                Change the strategies
-              </Link>
-            )}
-            <Button
-              disabled={isBusy}
-              onClick={() =>
-                void onYes(asks.side).then(({ ok }) => {
-                  if (ok) close()
-                })
-              }
-              className="touch-target"
-            >
-              {isBusy ? "Assigning" : asks.yes}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      )}
-    </Dialog>
   )
 }
 
@@ -290,13 +260,17 @@ function AskDialog({
 export function Proposals({
   proposals,
   paperRunEnds,
-}: Pick<StrategiesRead, "proposals" | "paperRunEnds">) {
+  scores,
+}: Pick<StrategiesRead, "proposals" | "paperRunEnds"> & {
+  scores: ScoreBook
+}) {
   const { busy, ended, isReading, run, forget } = useRequest()
-  // The proposal that would end the paper run. It stays when the dialog closes, as `asks` above.
+  // It stays when the dialog closes, as `asked` above.
   const [asked, setAsked] = React.useState<Proposal | null>(null)
   const [isAsking, setAsking] = React.useState(false)
   const move = ({ key, side, command }: Proposal): Promise<Ended> =>
     run(key, () => sendTo(side, command))
+  const runEnds = asked?.side === "paper" ? paperRunEnds : null
   return (
     <div className="grid gap-5">
       {/* Outside the cards: the one that was pressed is gone once its bot has moved. */}
@@ -313,7 +287,7 @@ export function Proposals({
       <ul className="grid gap-5">
         {proposals.map((proposal) => {
           const { key, side } = proposal
-          const runEnds = side === "paper" ? paperRunEnds : null
+          const ends = side === "paper" ? paperRunEnds : null
           const title = proposalTitle(proposal)
           return (
             <li
@@ -331,15 +305,14 @@ export function Proposals({
                   <li key={sums}>{sums}</li>
                 ))}
               </ul>
-              {runEnds !== null && (
-                <p className="max-w-[75ch] text-ui text-soft">{runEnds}</p>
+              {ends !== null && (
+                <p className="max-w-[75ch] text-ui text-soft">{ends}</p>
               )}
               <div className="flex items-center gap-1.5">
                 <Button
                   disabled={busy !== null || isReading}
                   aria-label={`${moveWords(side)}: ${title}`}
                   onClick={() => {
-                    if (runEnds === null) return void move(proposal)
                     forget()
                     setAsked(proposal)
                     setAsking(true)
@@ -363,26 +336,40 @@ export function Proposals({
           )
         })}
       </ul>
-      <AskDialog
-        asks={
-          asked &&
-          endsRun(asked.side, paperRunEnds ?? "", "End the run and move")
+      <ConfirmStrategies
+        ask={
+          asked && {
+            ...(runEnds === null
+              ? { title: "Trade this version?", yes: moveWords(asked.side) }
+              : endsRun(runEnds, "End the run and move")),
+            lines: [
+              runEnds === null
+                ? `${proposalTitle(asked)} for the ${BOT_NAMES[asked.side]}. This is all that it trades then.`
+                : endsRun(runEnds, "").text,
+            ],
+            plan: asked.plan,
+            scores,
+            sending: "Moving",
+          }
         }
         isOpen={isAsking}
         isBusy={busy !== null}
         problem={ended?.ok === false ? ended.text : null}
         close={() => setAsking(false)}
-        onYes={() =>
-          asked ? move(asked) : Promise.resolve({ ok: true, text: "" })
-        }
+        onYes={() => {
+          if (asked !== null)
+            void move(asked).then(({ ok }) => {
+              if (ok) setAsking(false)
+            })
+        }}
       />
     </div>
   )
 }
 
-/** Deletes a saved rule after asking once. */
+/** Deletes a saved rule after asking once: unlike every other strategy, nobody can put it back. It stands on the page of that rule, which is gone then. */
 export function DeleteSaved({ id, name }: { id: string; name: string }) {
-  const { busy, ended, run, forget } = useRequest()
+  const { busy, ended, run, forget } = useRequest(undefined, "/strategies")
   const [isOpen, setOpen] = React.useState(false)
   return (
     <>
@@ -407,8 +394,9 @@ export function DeleteSaved({ id, name }: { id: string; name: string }) {
           <DialogHeader>
             <DialogTitle>Delete this strategy?</DialogTitle>
             <DialogDescription>
-              {name} is removed from your saved rules. A bot that trades it goes
-              on with it, and its backtests stay counted.
+              {name} is removed from your saved rules and cannot be put back. A
+              bot that trades it goes on with it, and its backtests stay
+              counted.
             </DialogDescription>
           </DialogHeader>
           <Problem problem={ended?.ok === false ? ended.text : null} />
@@ -418,7 +406,9 @@ export function DeleteSaved({ id, name }: { id: string; name: string }) {
               variant="destructive"
               disabled={busy !== null}
               onClick={() =>
-                void run("delete", () => deleteSaved(id)).then(({ ok }) => {
+                void run("delete", () =>
+                  changeListed("delete", [`saved:${id}`])
+                ).then(({ ok }) => {
                   if (ok) setOpen(false)
                 })
               }

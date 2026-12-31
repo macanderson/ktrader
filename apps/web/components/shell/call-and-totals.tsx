@@ -19,7 +19,7 @@ import * as React from "react"
 import type { Accounts, AccountTotal } from "@/app/bot/api"
 import { readAccounts } from "@/app/bot/client"
 import { ASK_EVERY_MS } from "@/app/bot/store"
-import { sidePath } from "@/app/bot/side"
+import { botPath } from "@/app/bot/side"
 import { useHeldDesk, useIsPractice } from "@/lib/live"
 import { ownerFetch } from "@/lib/owner/leave"
 import { createPoll, pageSeen } from "@/lib/poll"
@@ -166,7 +166,7 @@ function Total({
   const heardTs = account && (account.isOld || isOld) ? account.ts : null
   return (
     <Link
-      href={sidePath(side)}
+      href={botPath(side)}
       className="flex items-center gap-1 touch-target hover:underline"
     >
       <span aria-hidden="true" className="text-muted-foreground">

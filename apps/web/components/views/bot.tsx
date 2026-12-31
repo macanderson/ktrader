@@ -3,7 +3,8 @@
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Segmented } from "@ktrader/ui/kit/segmented"
-import { BotIcon } from "lucide-react"
+import { BotIcon, ChevronLeftIcon } from "lucide-react"
+import Link from "next/link"
 import { ClearOrders } from "@/app/bot/actions"
 import { PickAccount } from "@/app/bot/pick-account"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
@@ -26,19 +27,23 @@ import {
   Strategy,
 } from "@/components/bot/settings"
 import { Status } from "@/components/bot/status"
-import { ClassVerdicts, Traded } from "@/components/bot/traded"
+import { RunTab } from "@/components/bot/run-view"
+import { Traded } from "@/components/bot/traded"
+import { OnTheList } from "@/components/bots/manage"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
 
 const NOT_BUSY: BotBusy = { check: false, older: false, run: false }
 
-/** What the bot is doing, with whose money, and how much it may still lose. */
+/** One bot: what its run made against the tests, what it does right now, what is over, and its settings. */
 export function BotView({
   data,
   now,
-  tab = "live",
+  tab = "run",
   onTab,
+  askedRun = null,
+  onAskedRun,
   handlers,
   busy = NOT_BUSY,
   problems = [],
@@ -52,6 +57,9 @@ export function BotView({
   /** The part of the page that is open. */
   tab?: Tab
   onTab?: (tab: Tab) => void
+  /** The run that the address names. Null for the newest. */
+  askedRun?: string | null
+  onAskedRun?: (run: string | null) => void
   handlers?: BotHandlers
   busy?: BotBusy
   /** What could not be read just now. */
@@ -62,7 +70,7 @@ export function BotView({
   /** The bot's live log. It reads itself again while it is open. */
   liveLog?: React.ReactNode
 }) {
-  if (!data || !handlers || !onTab)
+  if (!data || !handlers || !onTab || !onAskedRun)
     return (
       <div className={COLUMNS}>
         <EmptyState
@@ -78,7 +86,7 @@ export function BotView({
         {setup}
       </div>
     )
-  const { reading, history, trading } = data
+  const { reading, history } = data
   const { side } = reading
   const failed = history === null ? data.historyProblem : null
   const { onCommand } = handlers
@@ -87,19 +95,26 @@ export function BotView({
     <LiveViewProvider reading={reading} history={history} now={now}>
       <div className="grid gap-4 md:gap-6">
         <Problems problems={problems} />
-        <NewVersion {...told} />
-        <Status
-          {...told}
-          edge={<ClassVerdicts side={side} trading={trading} />}
-        />
+        <NewVersion {...told} scores={data.scores} />
+        <Status {...told} />
         <Segmented
           label="Show"
           segments={[...TABS]}
           value={tab}
           onChange={onTab}
-          className="w-full sm:w-fit sm:min-w-80"
+          className="w-full sm:w-fit sm:min-w-96"
         />
         {/* Only the open part is on the page, so nobody scrolls past the others. */}
+        {tab === "run" && (
+          <RunTab
+            bot={reading.bot}
+            asked={askedRun}
+            onAsked={onAskedRun}
+            ledger={data.ledger}
+            failed={data.ledgerProblem}
+            onDelete={handlers.onDeleteRun}
+          />
+        )}
         {tab === "live" && (
           <div className="grid gap-9">
             <OpenTrades
@@ -111,8 +126,6 @@ export function BotView({
               onHistory={() => onTab("history")}
             />
             <Traded
-              side={side}
-              trading={trading}
               now={now}
               commit={reading.commit}
               onOwnPrice={handlers.onOwnPrice}
@@ -137,10 +150,18 @@ export function BotView({
             <BuyAlertSwitch />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
+                <Strategy
+                  reading={reading}
+                  gone={data.gone}
+                  scores={data.scores}
+                  onCommand={onCommand}
+                />
                 <MeasuredEdge reading={reading} />
-                <Strategy reading={reading} onCommand={onCommand} />
               </div>
               <div className="grid min-w-0 content-start gap-10">
+                {data.ledger && (
+                  <OnTheList bot={data.ledger.bot} onChange={handlers.onList} />
+                )}
                 <Stops reading={reading} now={now} />
                 <Limits {...told} />
                 <VersionPanel {...told} />
@@ -154,12 +175,28 @@ export function BotView({
 }
 
 export function BotHeader({
+  name = "Bot",
   action,
 }: {
-  /** The switch between the two bots. */
+  /** What the bot is called on the list. */
+  name?: string
+  /** The switch to another bot. */
   action?: React.ReactNode
 }) {
-  return <PageHeader title="Bot" action={action} />
+  return (
+    <>
+      <p className="mb-1">
+        <Link
+          href="/bots"
+          className="inline-flex min-h-6 items-center gap-0.5 text-ui font-medium text-soft touch-target hover:text-foreground"
+        >
+          <ChevronLeftIcon aria-hidden="true" className="-ml-1 size-4" />
+          All bots
+        </Link>
+      </p>
+      <PageHeader title={name} action={action} />
+    </>
+  )
 }
 
 export function BotSkeleton() {

@@ -287,7 +287,7 @@ messages: the Bot page shows how they are. Each message names the bot.
 | has paused for the day                                        | The loss of the day reached your limit. It goes on by itself after midnight in New York. This comes once a day at most                 | Nothing                                                                                             |
 | may trade for less than a day                                 | The permission to trade ends soon. One that lasts until you stop the bot has no end, and no such message                               | Start the bot again on the Bot page to let it go on                                                 |
 | may no longer trade                                           | The permission has ended                                                                                                               | Start the bot again on the Bot page                                                                 |
-| has no money where it trades                                  | Kalshi keeps the cash of an account apart for each of its exchanges. All of it is on one where the bot cannot use it                   | Move it on the page that the message names. The bot goes on by itself                               |
+| has no money where it trades                                  | All of the account's cash is on another of Kalshi's exchanges, and the bot does not move it. The message has the reason                | Move it on the page that the message names, or put the reason right. The bot goes on by itself      |
 | the bots were started again                                   | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour    | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
 | the bot's server has started again                            | The whole server has started again, and the bots with it                                                                               | Nothing                                                                                             |
 | a new version of the bot is ready                             | See "New versions". The message lists what changed                                                                                     | Press "Move both bots" on the Bot page when you want it                                             |
@@ -366,8 +366,9 @@ New versions reach the server by themselves, and the bot moves when you say so.
    does not answer, nobody can tell, so the new version stays and the next look decides.
 
 The page also shows which version trades, and can go back to the one before while its
-image is still on the server. A click that the server has not seen after ten minutes
-does nothing any more.
+image is still on the server. While the bot with real money is told to leave cash where it
+is, it goes back only to a version that reads that setting. The page says so. A click that
+the server has not seen after ten minutes does nothing any more.
 
 A run that counts, such as the paper run, goes on over a move. When the new code would
 trade its frozen rule differently, the bot buys nothing more in that run until it is

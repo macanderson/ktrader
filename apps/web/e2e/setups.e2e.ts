@@ -7,11 +7,20 @@ import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
 import type { BotScene } from "./bot-samples"
-import { ask, looksRight, open, openReal, panel, show } from "./bot.support"
+import {
+  ask,
+  looksRight,
+  open,
+  openReal,
+  panel,
+  SCREENS,
+  show,
+} from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
-import { explained, seen, test } from "./support"
+import { accessibilityProblems, explained, seen, test } from "./support"
 
 const SEVEN = "Four coins, seven strategies"
+const ALONE = "Bitcoin favorites only"
 const FIVE = "Four coins, five strategies"
 const BOTH = "Bitcoin, both rules"
 
@@ -66,6 +75,14 @@ const order = (setups: Locator): Promise<string[]> =>
       lines.map((line) => line.querySelector("span span")?.textContent ?? "")
     )
 
+/** Answers the question before a setup goes to the bot, once it has listed what the bot trades then. */
+async function confirmSetup(page: Page, yes: string): Promise<void> {
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("table")).toContainText("Crypto")
+  await dialog.getByRole("button", { name: yes, exact: true }).click()
+  await expect(dialog).toBeHidden()
+}
+
 test.describe("Setups", () => {
   test("gives the bot with real money seven strategies with one click, and leaves its settings and its start to the owner", async ({
     page,
@@ -74,7 +91,7 @@ test.describe("Setups", () => {
     const setups = await openSetups(page, context, "choose")
     await forRealMoney(setups)
     // The same scores and the same order as on paper.
-    expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH])
+    expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH, ALONE])
     await expect(setup(setups, FIVE)).toContainText(
       "K Profit Score: 40 out of 100"
     )
@@ -92,6 +109,22 @@ test.describe("Setups", () => {
     })
     await expect(press).toHaveText("Trade this setup")
     await press.click()
+    const dialog = page.getByRole("dialog", {
+      name: "Trade these strategies with real money?",
+    })
+    await expect(dialog).toContainText("All of them in one account")
+    // The head of the asset class, and a line for each strategy.
+    await expect(dialog.getByRole("rowheader")).toHaveCount(8)
+    // The list is longer than a phone, and the question and the buttons are in view all the same.
+    await expect(dialog.getByRole("heading")).toBeInViewport()
+    await expect(
+      dialog.getByRole("button", { name: "Trade this setup" })
+    ).toBeInViewport()
+    await looksRight(page, "setups-confirm")
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/setups-confirm-view.png`,
+    })
+    await confirmSetup(page, "Trade this setup")
 
     await expect(setups).toContainText(
       "7 strategies are assigned. The next start trades them."
@@ -109,9 +142,10 @@ test.describe("Setups", () => {
     const main = await openReal(page)
     const status = panel(main, "Bot status")
     await expect(status).toContainText("Nothing trades now.")
-    // Kalshi keeps some of the cash where the bot cannot use it.
+    // The account is all predictions cash, also what the bot can't use yet.
+    await expect(status).toContainText("Account$437.38$437.38 in cash")
     await expect(status).toContainText(
-      "Another $25.00 is in your Kalshi account, outside the part for crypto. The bot can't use it there."
+      "The bot can't use $25.00 of your balance yet: Kalshi keeps it ready for other contracts. The bot moves it once it trades."
     )
     await expect(
       status.getByRole("link", { name: "Move it on Kalshi" })
@@ -130,6 +164,29 @@ test.describe("Setups", () => {
       "Trade size10Contracts each time"
     )
     await expect(panel(main, "Limits")).toContainText("Loss in a day$60.00")
+
+    // The bot moves that cash by itself, until somebody switches it off.
+    const change = panel(main, "Trading settings").getByRole("button", {
+      name: "Change settings",
+    })
+    const form = page.getByRole("dialog", { name: "Change trading settings" })
+    const moves = form.getByRole("switch", {
+      name: "Use the cash in every part of the account",
+    })
+    await change.click()
+    await expect(moves).toBeChecked()
+    await moves.click()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await form.getByRole("button", { name: "Save settings" }).click()
+    await expect(form).toHaveCount(0)
+    // What was saved stands beside the button, and a phone has room for it too.
+    await expect(panel(main, "Trading settings")).toContainText(
+      "The trading settings are saved."
+    )
+    await expectNoSidewaysScroll(page)
+    await looksRight(page, "settings-saved")
+    await change.click()
+    await expect(moves).not.toBeChecked()
   })
 
   test("starts over with one click on the setup that an older bot can trade", async ({
@@ -152,6 +209,7 @@ test.describe("Setups", () => {
     await only
       .getByRole("button", { name: /^Start over with \$100 on/ })
       .click()
+    await confirmSetup(page, "Start over with $100")
     await expect(only).toContainText("The bot is on with this.")
     const main = await open(page)
     await expect(
@@ -169,7 +227,7 @@ test.describe("Setups", () => {
   }) => {
     const setups = await openSetups(page, context, "set")
     // Each one has the scores of its nightly test, and the highest K Profit Score stands first.
-    expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH])
+    expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH, ALONE])
     expect(await explained(setups, "Setups")).toContain(
       "the highest K Profit Score first"
     )
@@ -190,6 +248,7 @@ test.describe("Setups", () => {
         name: `Start over with $100 on ${name}`,
       })
     await over(SEVEN).click()
+    await confirmSetup(page, "Start over with $100")
     await expect(setups).toContainText("The bot is started on 7 strategies.")
     await expect(setup(setups, SEVEN)).toContainText("The bot is on with this.")
     await expect(over(SEVEN)).toHaveCount(0)
@@ -206,6 +265,7 @@ test.describe("Setups", () => {
     await expect(setup(setups, SEVEN)).toContainText("The bot is on with this.")
     await openSetup(setups, BOTH)
     await over(BOTH).click()
+    await confirmSetup(page, "Start over with $100")
     await expect(setups).toContainText("The bot is started on 2 strategies.")
     await expect(await newest()).toContainText(
       "Start over with $100 on 2 strategies on Bitcoin"
@@ -225,6 +285,7 @@ test.describe("Setups", () => {
     await setup(elsewhere, BOTH)
       .getByRole("button", { name: `Start over with $100 on ${BOTH}` })
       .click()
+    await confirmSetup(other, "Start over with $100")
     await expect(elsewhere).toContainText("The bot is started on 2 strategies.")
     await other.close()
     // The page asks again when somebody comes back to it.

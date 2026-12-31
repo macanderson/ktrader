@@ -3,6 +3,7 @@
  * journal in Postgres, and the newest minutes in file storage. A store that is
  * missing or does not answer leaves its part out and says so in `problems`.
  */
+import { isChosen, isEveryContract } from "@ktrader/kalshi/contract-choice"
 import { notedPayouts } from "@ktrader/db"
 import {
   type JournalLine,
@@ -27,6 +28,8 @@ export interface JournalRead {
   held: HeldBack | null
   /** What could not be read, and what to do about it. */
   problems: string[]
+  /** The series of the predictions there are, for the choice of contracts. */
+  series: string[]
   /** For the next page of the list. Null when this is the last one. */
   older: string | null
   /** When the newest prediction was written. Null when there is none. */
@@ -67,11 +70,12 @@ export type ReadDatabase = (
 export async function journalFromDatabase(
   { openDb, store }: Permanent,
   quarter: number,
-  { show, before }: JournalRequest
+  { show, before, choice }: JournalRequest
 ): Promise<JournalPage | null> {
   const db = await openDb()
   if (!db) return null
   return loadJournal(db, store, quarter, {
+    choice,
     entries: {
       limit: MOST,
       cursor: before,
@@ -111,7 +115,10 @@ export async function readJournal(
       })
     : null
   const fresh = (recent?.entries ?? []).filter(
-    (entry) => entry.prediction.ts > copied && isShown(request.show, entry)
+    (entry) =>
+      entry.prediction.ts > copied &&
+      isShown(request.show, entry) &&
+      isChosen(request.choice, entry.prediction.seriesTicker)
   )
   // Payouts that wait for the next copy into Postgres. Without them such a contract shows as open.
   const noted = await notedPayouts(store).catch((error: unknown) => {
@@ -127,6 +134,7 @@ export async function readJournal(
     entries.length > 0 ||
     request.show !== "scored" ||
     request.before !== null ||
+    !isEveryContract(request.choice) ||
     (page !== null && (page.score !== null || page.tiers.length > 0))
   return {
     data: hasAnything
@@ -139,6 +147,15 @@ export async function readJournal(
         }
       : null,
     held: heldBack(now),
+    series: [
+      ...new Set([
+        ...(page?.series ?? []),
+        ...(recent?.entries ?? []).map(
+          ({ prediction }) => prediction.seriesTicker
+        ),
+        ...entries.map(({ prediction }) => prediction.seriesTicker),
+      ]),
+    ],
     problems,
     older: page?.next ?? null,
     ts: Number.isFinite(ts) ? ts : null,

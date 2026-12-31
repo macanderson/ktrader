@@ -76,6 +76,7 @@ import {
   tries,
 } from "./record"
 import type { RunRecord } from "./record"
+import { readDeletedStrategies } from "../../../app/strategies/deleted"
 import { logError } from "../../../server/log"
 
 const MINUTE = 60_000
@@ -275,6 +276,7 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
     problems: [],
     datasets: [],
     rules: [],
+    gone: [],
   }
   if (store.kind === "memory") setup.missing.push("file_storage")
   else
@@ -296,6 +298,13 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
         "The data for backtests could not be read from file storage. Load the page again in a moment."
       )
     }
+  try {
+    const deleted = await readDeletedStrategies(store, viewer)
+    setup.gone = deleted.map(({ hash }) => hash)
+  } catch (error) {
+    // The form then offers them too, which harms nothing.
+    logError("reading which strategies were deleted", error)
+  }
   try {
     const db = await tools.database()
     if (!db) setup.missing.push("database")

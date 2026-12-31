@@ -22,13 +22,15 @@ export interface TurnHeard {
   onRead(stella: string): void
   onEntry(entry: CodingEntry): void
   /** A message that was sent into the running turn has reached the model. */
-  onSteered(): void
+  onSteered(text: string): void
   onCost(usd: number): void
 }
 
 export interface TurnEnd {
   ok: boolean
   problem: string | null
+  /** Stella took no prompt: the turn before was cut off, and has to go on without one first. */
+  isPartway?: boolean
 }
 
 export interface Turn {
@@ -44,6 +46,8 @@ const STOP_MS = 10_000
 const MOST_OF_INPUT = 300
 /** Stella's words for a turn that had ended just before the machine stopped. */
 const NOTHING_LEFT = "nothing to continue"
+/** And for a prompt while a turn waits to go on. */
+const PARTWAY = "stopped partway through a turn"
 
 export type RunTurn = (asked: TurnAsked, heard: TurnHeard) => Turn
 
@@ -78,7 +82,11 @@ export const runTurn: RunTurn = (asked, heard) => {
     if (event.status === "error")
       end = event.reason?.includes(NOTHING_LEFT)
         ? { ok: true, problem: null }
-        : { ok: false, problem: event.reason ?? null }
+        : {
+            ok: false,
+            problem: event.reason ?? null,
+            ...(event.reason?.includes(PARTWAY) && { isPartway: true }),
+          }
     if (event.type === "run_complete") end ??= { ok: true, problem: null }
     if (event.type === "step_usage") {
       heard.onCost(event.cost_usd ?? 0)
@@ -87,7 +95,8 @@ export const runTurn: RunTurn = (asked, heard) => {
         heard.onRead(stella)
       }
     }
-    if (event.type === "steered" && event.cause === "user") heard.onSteered()
+    if (event.type === "steered" && event.cause === "user")
+      heard.onSteered(event.text ?? "")
     const entry = entryOf(event)
     if (entry) heard.onEntry(entry)
   }

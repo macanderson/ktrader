@@ -144,8 +144,9 @@ describe("the number of trades against the tests", () => {
 
 describe("the profit against the tests", () => {
   it("holds what was made against what the tests promised for the same contracts", () => {
-    const { money, testedEdge } = against([part()], trades(20, 3))
+    const { money, madeEdge, testedEdge } = against([part()], trades(20, 3))
     expect(testedEdge).toBe(2 * CENT)
+    expect(madeEdge).toBe(3 * CENT)
     expect(money).toEqual({
       made: 20 * 3 * CENT * CONTRACT,
       promised: 20 * 2 * CENT * CONTRACT,
@@ -169,9 +170,13 @@ describe("the profit against the tests", () => {
     expect(against([part()], [trade(0, null)])).toMatchObject({
       profit: { kind: "no_trades" },
       money: null,
+      madeEdge: null,
     })
     expect(against([part(undefined, { test: null })], trades(3))).toMatchObject(
-      { profit: { kind: "no_test" }, money: null, testedEdge: null }
+      {
+        ...{ profit: { kind: "no_test" }, money: null },
+        ...{ madeEdge: null, testedEdge: null },
+      }
     )
     expect(against([part()], trades(3)).profit).toMatchObject({
       kind: "too_few",

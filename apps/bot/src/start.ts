@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
 import { DEFAULT_MONEY } from "@ktrader/core"
+import { cashPeers, sharersOf } from "@ktrader/core/bots/capital"
 import type { Allotment } from "@ktrader/core/bots/capital"
 import { OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
 import type { ListedBot } from "@ktrader/core/bots/list"
@@ -78,7 +79,7 @@ import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import { kalshiAccountOf } from "./saved"
 import type { Books } from "./saved"
-import { shareCapital } from "./shared-capital"
+import { openShared, wordOf } from "./shared-capital"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
 import { venueOpener } from "./venues"
@@ -572,25 +573,17 @@ export async function runBot(
       owner: BotOwner,
       tell: (allotment: Allotment) => void
     ): TraderOptions["open"] => {
-      const open = venueOpener({
+      const own = venueOpener({
         switches,
         holder,
         demoKey: switches.allowDemo ? key.credentials : null,
         tradeKey: owner.side === "real" ? tradeKey : PAPER_BOT,
         gateway: { now: () => clock.now() },
       })
+      const open = openShared(own, bot, crew, switches, tell)
       return (...about) => {
         const venue = open(...about)
         const { gateway } = venue
-        const [, , , , , subaccount] = about
-        if (gateway.mode === "live")
-          shareCapital(
-            gateway,
-            bot,
-            subaccount ?? kalshiAccountOf({}, switches),
-            () => crew.claims(),
-            tell
-          )
         const place = gateway.place.bind(gateway)
         gateway.place = (request) => orderTimes.time(request, place)
         return journal === null
@@ -633,6 +626,10 @@ export async function runBot(
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
         indexes: () => indexes,
         allotment: () => allotment,
+        ...(bot.side === "real" && {
+          cashPeers: (account) =>
+            cashPeers(sharersOf(crew.claims(), bot.id, account), bot.id),
+        }),
         // Many paper bots would read their commands all day for nothing. The bots with real money do not rely on the list for a stop.
         ...(owner.botId !== undefined &&
           bot.side === "paper" && {
@@ -694,9 +691,8 @@ export async function runBot(
           needed = new Set(state ? seriesNeeded(state) : [])
           if (state && bot.side === "real")
             crew.say(bot.id, {
-              isOn: state.run?.endedTs === null,
-              series: [...needed],
-              account: kalshiAccountOf(state, switches),
+              ...wordOf(state, [...needed], switches),
+              ...trader.cashPlace,
             })
         },
         isOver: () => trader.isGone,

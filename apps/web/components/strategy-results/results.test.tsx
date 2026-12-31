@@ -1,5 +1,6 @@
 import type { BacktestStats } from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
+import { trendOf } from "@ktrader/core/strategy/trend"
 import { DOLLAR } from "@ktrader/core/units"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it } from "vitest"
@@ -24,11 +25,13 @@ const stats = (net: number, pnl: number): BacktestStats => ({
   bestDay: DOLLAR,
 })
 
+const NO_TREND = trendOf([], Date.UTC(2026, 11, 28, 17))
+
 /** Followed on two coins. The paper bot traded it on the first one. */
 const row: StrategyRow = {
   ref: "version:learned-odds@2",
   title: "Learned odds 2: every minute",
-  isOffered: true,
+  isDeleted: false,
   name: "Every minute",
   note: null,
   rule: EVERY_MINUTE,
@@ -42,12 +45,15 @@ const row: StrategyRow = {
         through: Date.UTC(2026, 11, 28, 17),
         tradesADay: 20,
         recent: [],
+        weeks: [],
+        trend: NO_TREND,
       },
       traded: {
         paper: {
           each: stats(440, 2.21 * DOLLAR),
           tradesADay: null,
           recent: [],
+          weeks: [],
         },
         real: null,
       },
@@ -61,6 +67,8 @@ const row: StrategyRow = {
         through: Date.UTC(2026, 11, 28, 17),
         tradesADay: 8,
         recent: [],
+        weeks: [],
+        trend: NO_TREND,
       },
       traded: { paper: null, real: null },
     },
@@ -83,11 +91,11 @@ const lines = [...html.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(([, line]) =>
   )
 )
 
-it("has a line for the test on each coin, and one for each bot that traded there", () => {
+it("has a line for the test on each coin, and one for what bots traded there", () => {
   expect(lines.map(([name]) => name)).toEqual([
     "Whose result",
     "Bitcoin test",
-    "Bitcoin paper bot",
+    "Bitcoin on paper",
     "Ethereum test",
   ])
 })
@@ -145,7 +153,9 @@ it("shows the two scores of the newest backtest, with words for a screen reader"
   )
   expect(shown).toContain("K Profit Score")
   expect(shown).toContain("K Safety Score")
-  expect(shown).toMatch(/62<span class="sr-only"> out of 100</)
+  expect(shown).toMatch(
+    /62<span class="sr-only"> out of 100,<\/span> <span[^>]*>Fair</
+  )
   expect(shown).toContain("$100 became $1,740 in 90 days")
 })
 

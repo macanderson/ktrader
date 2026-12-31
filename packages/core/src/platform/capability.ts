@@ -10,19 +10,14 @@
  * use. This one says who may act for the account.
  *
  * ktrader runs by itself: an agent does whatever the app can do, at once and without a
- * yes (the owner's decision of 30 December 2026). Two guards bind agents, and nothing else:
+ * yes (the owner's decision of 30 December 2026). One guard binds agents, and nothing else:
+ * no agent sends money to anybody but the account's owner. That is the effect `money`, the
+ * one entry of `PERSON_ONLY`, and `callProblem` refuses it here.
  *
- * - No agent sends money to anybody but the account's owner. That is the effect `money`,
- *   the one entry of `PERSON_ONLY`, and `callProblem` refuses it here.
- * - No agent gives a bot with real money a strategy that is not among the best of the
- *   tests. That needs the catalog and the bot's engine, so it is `isOurBest` in
- *   `packages/kalshi/src/setup-parts.ts`, asked by `notOurBest` where an agent's choice
- *   of strategy comes in (`apps/web/server/capabilities/our-best.ts`).
- *
- * Both bind agents and take nothing from a signed-in person, who can do all of it. So
- * the rule "The owner's choices" in AGENTS.md does not remove them. The owner had asked
- * for more locks and for mandates with ranges, and took them back: "this is the sort of
- * overhead I do not want". Do not add one.
+ * It takes nothing from a signed-in person, so the rule "The owner's choices" in AGENTS.md
+ * does not remove it. The owner had asked for more locks, for mandates with ranges and for
+ * a list of strategies that agents may give a bot with real money, and took them back:
+ * "this is the sort of overhead I do not want". Do not add one.
  *
  * docs/shepherd.md has the reasons.
  */

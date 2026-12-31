@@ -6,7 +6,7 @@ import {
 } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
-import { isOurBest, keyOfParts, partsOfSetup } from "./setup-parts"
+import { keyOfParts, partsOfSetup } from "./setup-parts"
 
 const LEARNED = "learned-odds@10"
 const OLDER = "learned-odds@5"
@@ -76,34 +76,5 @@ describe("the strategies of a setup", () => {
   it("are all there for each of our setups", () => {
     for (const { strategies } of BEST_SETUPS)
       expect(partsOfSetup({ strategies }, null)).toHaveLength(strategies.length)
-  })
-})
-
-describe("our best strategies", () => {
-  const rule = (id: string) => findVersion(id)!.rule
-  const NEWEST = { engine: 99 }
-
-  it("are every part of our setups, on its own contracts and at any size", () => {
-    for (const { strategies } of BEST_SETUPS)
-      for (const { version, market } of partsOf([...strategies], NEWEST) ?? [])
-        expect(
-          isOurBest(
-            { ...version.rule, size: { kind: "contracts", contracts: 7 } },
-            market.series,
-            NEWEST
-          ),
-          version.id
-        ).toBe(true)
-  })
-
-  it("are no other rule, and no part on other contracts", () => {
-    expect(isOurBest(rule("learned-odds@1"), "KXBTC15M", NEWEST)).toBe(false)
-    expect(isOurBest(rule("learned-odds@13"), "KXETH15M", NEWEST)).toBe(false)
-  })
-
-  it("are the best ones that the engine of the bot can trade", () => {
-    expect(isOurBest(rule(LEARNED), "KXBTC15M", {})).toBe(false)
-    expect(isOurBest(rule(OLDER), "KXBTC15M", {})).toBe(true)
-    expect(isOurBest(rule(OLDER), "KXBTC15M", NEWEST)).toBe(false)
   })
 })

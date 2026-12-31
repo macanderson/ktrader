@@ -1,5 +1,6 @@
 /** All bots of the owner: the list, making and putting away, the shares of the capital, and what their runs made. */
 import type { InputOf } from "@ktrader/capabilities/registry"
+import { accountName } from "@ktrader/core"
 import {
   inUse,
   isOldBot,
@@ -31,7 +32,6 @@ import {
   type Readers,
   yes,
 } from "./handler"
-import { notOurBest } from "./our-best"
 import { at, inDollars } from "./plain"
 import { plainBot, plainLedger, plainLine } from "./plain-runs"
 
@@ -93,22 +93,22 @@ const share = (percent: number): number => Math.round(percent * 100)
 
 type Create = Extract<BotListChange, { kind: "create" }>
 
-/** The change that the page would send for the same bot, once an agent may make it. */
+/** The change that the page would send for the same bot. */
 async function creationOf(
   input: InputOf<"bot_create">,
   tools: BotTools
 ): Promise<Answer<Create>> {
   const { name, money: side, series, sharePercent, strategies, starts } = input
+  const { subaccount } = input
   const old = ownerOfBot(tools.viewer, { id: side, side })
   const status = await readBotStatus(tools.store, old)
   const wanted = await planOfWanted(strategies, null, status, tools)
   if (!wanted.ok) return wanted
-  const { legs, plan: trades } = wanted.value
-  const refused = side === "real" ? notOurBest(trades, null, status) : null
-  if (refused) return refused
+  const { legs } = wanted.value
   return yes({
     ...{ kind: "create", name: name.trim(), side, series, legs, starts },
     share: sharePercent === null ? null : share(sharePercent),
+    ...(subaccount !== null && { subaccount }),
   })
 }
 
@@ -149,7 +149,7 @@ export const botListChanges: Pick<
       if (!creation.ok) return creation
       const { name, side, series, share: part, starts } = creation.value
       try {
-        const trades = await planOfNewBot(tools, creation.value)
+        const { trades, account } = await planOfNewBot(tools, creation.value)
         return plan(
           `Make the bot "${name}"${starts ? " and start it. It then buys and sells by itself" : ""}.`,
           money(side),
@@ -159,6 +159,9 @@ export const botListChanges: Pick<
                 detail("Contract type", marketName(series)),
                 detail("Share of the capital", shareWords(part)),
               ]),
+          ...(account === null
+            ? []
+            : [detail("Account at Kalshi", accountName(account))]),
           ...planDetails(trades)
         )
       } catch (error) {

@@ -81,7 +81,7 @@ test.describe("locked with a key", () => {
     await page.waitForURL("**/bot")
     await expect(
       seen(page.getByRole("main")).getByRole("heading", {
-        name: "Bot",
+        name: "Real money",
         exact: true,
       })
     ).toBeVisible()
@@ -116,6 +116,7 @@ test.describe("locked with a key", () => {
       "/news",
       "/journal",
       "/lab",
+      "/shepherd",
       "/strategies",
       "/kit",
       "/kit/up-down",
@@ -295,10 +296,9 @@ test.describe("locked with a key", () => {
     await page.goto("/bot?practice=1")
     await signIn(page)
     await page.waitForURL("**/bot?practice=1")
+    // The page has read the bot once.
     await expect(
-      seen(page.getByRole("main")).getByRole("button", {
-        name: "All trades",
-      })
+      seen(page.getByRole("main")).getByRole("region", { name: "Bot status" })
     ).toBeVisible()
     // The session ends: it ran out, or the owner signed out in another tab.
     await context.clearCookies({ name: SESSION })
@@ -404,6 +404,8 @@ test.describe("locked with a key", () => {
 
   test("the sign-in page works from the keyboard alone", async ({ page }) => {
     await page.goto("/flow")
+    // The page can still show its loading mark once it has loaded, and then Tab finds nothing to go to.
+    await expect(field(page)).toBeVisible()
     await page.keyboard.press("Tab")
     await expect(field(page)).toBeFocused()
     await page.keyboard.type(MADE_UP_KEY)
@@ -571,7 +573,7 @@ test.describe("a production build started with OWNER_LOCK=off", () => {
     expect(where(page)).toBe("/bot")
     await expect(
       seen(page.getByRole("main")).getByRole("heading", {
-        name: "Bot",
+        name: "Real money",
         exact: true,
       })
     ).toBeVisible()

@@ -12,14 +12,18 @@ import type {
 } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
 import type { MoneyShares } from "@ktrader/core/money"
+import { movesCash } from "@ktrader/core/money"
 import type {
   BotTrade,
   OrderStats,
+  TradeGroup,
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { ruleInWords } from "@ktrader/core/rules/describe"
+import { predictionsBalance } from "@ktrader/core/predictions-balance"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, MarketKind } from "@ktrader/core"
+import { canMoveCash } from "@ktrader/core/bot"
 import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
 import { sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
@@ -35,6 +39,7 @@ import {
 import { factsOf } from "@ktrader/kalshi/contract-kinds"
 import { contractName } from "@ktrader/ui/lib/words"
 
+import type { PeriodReport } from "../../app/api/bot/period"
 import type {
   BotReading,
   RecordSums,
@@ -60,6 +65,7 @@ import { legName, stakeWords } from "../../app/bot/plan-words"
 import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
 import { lostOrders } from "../../app/bot/reading"
 import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
+import { setupsWithout } from "../../app/bot/setups"
 import { speedWords } from "../../app/bot/speed-words"
 import { lookWords, orderWords } from "../../app/bot/turn-words"
 import {
@@ -296,6 +302,50 @@ export const plainSums = ({ trades, orders }: RecordSums) => ({
   orders: plainOrderStats(orders),
 })
 
+/** The newest days of a report, a quarter of a year. The sums cover the earlier ones too. */
+const MOST_DAYS = 92
+
+const plainSide = ({ settled, wins, winRate, paid, net }: TradeGroup) => ({
+  ...{ trades: settled, wins, winPercent: inPercent(winRate) },
+  ...{ paidDollars: inDollars(paid), profitDollars: inDollars(net) },
+})
+
+export const plainReport = ({
+  mode,
+  trades,
+  days,
+  parts,
+  fall,
+}: PeriodReport) => ({
+  mode,
+  trades: plainTradeStats(trades),
+  largestFall: fall && {
+    dollars: inDollars(fall.amount),
+    // Null when the period began with it.
+    fromTime: at(fall.fromTs),
+    toTime: at(fall.toTs),
+  },
+  bySide: {
+    yes: plainSide(trades.bySide.yes),
+    no: plainSide(trades.bySide.no),
+    both: plainSide(trades.bySide.both),
+  },
+  // Without the shares of the plan: they are about now and not about the period.
+  byStrategy: parts.map((part) => {
+    const { sharePercent: _share, grows: _grows, ...made } = plainPart(part)
+    return made
+  }),
+  byDay: days.slice(-MOST_DAYS).map((one) => ({
+    ...{ day: one.day, trades: one.trades },
+    ...{ wins: one.wins, losses: one.losses, waitingForResult: one.waiting },
+    ...{ paidDollars: inDollars(one.paid), feesDollars: inDollars(one.fees) },
+    profitDollars: inDollars(one.net),
+    profitSoFarDollars: inDollars(one.soFar),
+  })),
+  // Ask again with "to" before the first day of the list to see them.
+  earlierDaysNotShown: Math.max(0, days.length - MOST_DAYS),
+})
+
 /** Which contracts an answer is about, and the sums of all contracts beside those of a choice. */
 export const plainChoice = (
   choice: ContractChoice,
@@ -355,11 +405,13 @@ function setupInput(command: SetupChoice["command"]) {
 
 /**
  * @param setupTests What the nightly tests made of our setups. Null when they could not be read.
+ * @param gone The strategies that the owner deleted, by `bodyHash`.
  * @param record The bot's trades in the contracts of `choice`. Positions and open orders are about those too, and nothing else is.
  */
 export function plainReading(
   reading: BotReading,
   setupTests: SetupTests | null,
+  gone: readonly string[],
   record: TradeRecord,
   choice: ContractChoice = EVERY_CONTRACT
 ) {
@@ -370,7 +422,12 @@ export function plainReading(
   const lost = new Set(
     lostOrders(reading, reading.now).map(({ clientId }) => clientId)
   )
-  const best = setupWords(reading, reading.now, setupTests)
+  const best = setupWords(
+    reading,
+    reading.now,
+    setupTests,
+    setupsWithout(gone, status)
+  )
   return {
     id: reading.bot,
     name: reading.name,
@@ -389,6 +446,9 @@ export function plainReading(
     size: sizingSentence(money.sizing),
     bounds: boundsSentence(money),
     followsItsEdge: followsSentence(money) || null,
+    /** Null for a bot that cannot. */
+    movesCash:
+      reading.side === "real" && canMoveCash(status) ? movesCash(money) : null,
     paperAccountStartDollars:
       reading.side === "paper" ? inDollars(money.bankroll) : null,
     limits: plainLimits(limits, money.shares),
@@ -429,6 +489,9 @@ export function plainReading(
       isSilent:
         reading.silentAfter !== null && reading.now > reading.silentAfter,
       run: status.runId,
+      /** All predictions cash and what is open at cost. This is the balance to tell the owner. */
+      balanceDollars: inDollars(predictionsBalance(status)),
+      /** What of it an order can spend right now. */
       cashDollars: inDollars(status.cash),
       cashOutOfReach: elsewhereWords(status),
       kalshiAccounts: status.accounts
@@ -438,6 +501,7 @@ export function plainReading(
             usable:
               status.accounts.usable?.map((one) => ({
                 subaccount: one.subaccount,
+                balanceDollars: inDollars(one.cash + one.cashElsewhere),
                 cashDollars: inDollars(one.cash),
                 cashElsewhereDollars: inDollars(one.cashElsewhere),
               })) ?? null,

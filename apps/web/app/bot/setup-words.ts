@@ -22,7 +22,6 @@ import { numbersOf } from "@ktrader/core/pricing/nightly"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import {
   BEST_SETUPS,
-  offeredTo,
   bodyHash,
   type StrategySetup,
   versionName,
@@ -59,6 +58,8 @@ import { lossWords, NEW_ACCOUNT_OPENS } from "./words"
 const START = dollars(DEFAULT_MONEY.bankroll, 0)
 
 export interface SetupButton {
+  /** What stands above the list of what it would trade, before its command goes out. */
+  asks: string
   text: string
   /** While its command is on the way. */
   sending: string
@@ -73,6 +74,7 @@ export interface SetupButton {
 /** The button of a setup, for each of the two bots. */
 export const SETUP_BUTTONS: Record<BotSide, SetupButton> = {
   paper: {
+    asks: `Start over with ${START} on these strategies?`,
     text: `Start over with ${START}`,
     sending: "Starting over",
     label: (setup) => `Start over with ${START} on ${setup}`,
@@ -80,6 +82,7 @@ export const SETUP_BUTTONS: Record<BotSide, SetupButton> = {
     then: "start over",
   },
   real: {
+    asks: "Trade these strategies with real money?",
     text: "Trade this setup",
     sending: "Assigning",
     label: (setup) => `Trade this setup with real money: ${setup}`,
@@ -277,6 +280,8 @@ export interface SetupChoice {
   waits: string | null
   /** What stands in place of its button, because the bot has this one. Null for the others. */
   has: string | null
+  /** What the bot trades then. */
+  plan: BotPlan
   /** What its button sends. */
   command: ReturnType<typeof commandOfSetup>
 }
@@ -352,7 +357,7 @@ export function setupWords(
   const able = plans.flatMap(({ setup, found }) =>
     found === null ? [] : { setup, found }
   )
-  const choices = offeredTo(able).map(({ setup: { name, note }, found }) => {
+  const choices = able.map(({ setup: { name, note }, found }) => {
     const { legs, plan } = found
     return {
       name,
@@ -365,6 +370,7 @@ export function setupWords(
         side === "real" && !isArmed(control, now)
       ),
       has: hasWords(reading, plan, now),
+      plan,
       command: commandOfSetup(found, side),
     }
   })

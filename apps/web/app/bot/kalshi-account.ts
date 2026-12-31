@@ -66,13 +66,27 @@ const nameOf = (subaccount: number): string =>
 const hasCashElsewhere = ({ cashElsewhere }: KalshiAccount): boolean =>
   cashElsewhere >= DOLLAR / 100
 
-/** An account as the page names it: "Main account: $500.00 in cash". That is what the bot could trade with there. The rest is named apart. */
+/** An account as the page names it: "Main account: $500.00 in cash". That is all predictions cash in it. */
 export const accountLine = (account: KalshiAccount): string => {
   const { subaccount, cash, cashElsewhere } = account
-  const line = `${nameOf(subaccount)}: ${dollars(cash)} in cash`
-  return hasCashElsewhere(account)
-    ? `${line}, and ${dollars(cashElsewhere)} outside the part for crypto`
-    : line
+  return `${nameOf(subaccount)}: ${dollars(cash + cashElsewhere)} in cash`
+}
+
+/** What the bot could not trade with in these accounts, because it brings that cash to its contracts in no account but the main one, and an older bot in none. Null when there is nothing. */
+function outOfReach(
+  usable: readonly KalshiAccount[],
+  movesCash = false
+): string | null {
+  const parts = usable
+    .filter((one) => hasCashElsewhere(one))
+    .filter(({ subaccount }) => !movesCash || subaccount !== 0)
+    .map(
+      ({ subaccount, cashElsewhere }) =>
+        `${dollars(cashElsewhere)} in ${accountName(subaccount)}`
+    )
+  return parts.length === 0
+    ? null
+    : `The bot can't use ${parts.join(" and ")} yet: Kalshi keeps it ready for other contracts.`
 }
 
 export interface AccountPick {
@@ -122,8 +136,8 @@ export function accountPick({
     choices,
     chosen,
     locked: problems.includes(null) ? null : (problems[0] ?? null),
-    note: usable.some(hasCashElsewhere)
-      ? `${note} The bot can only trade with what is in the part for crypto.`
-      : note,
+    note: [note, outOfReach(usable, status.movesCash)]
+      .filter((sentence) => sentence !== null)
+      .join(" "),
   }
 }

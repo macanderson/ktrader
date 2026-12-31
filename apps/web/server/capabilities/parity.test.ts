@@ -41,6 +41,7 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   "bot/history": ["bot_history"],
   "bot/own-trades": ["own_price_save", "journal_read"],
   "bot/runs/delete": ["bot_run_delete"],
+  coins: ["markets_list", "signals_now", "bot_activity"],
   bots: [
     "bots_list",
     "bot_create",
@@ -59,7 +60,8 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   settings: ["settings_read", "settings_save"],
   start: ["markets_list", "signals_now", "coin_history"],
   "strategies/results": ["strategies_list", "strategy_read"],
-  "strategies/delete": ["rule_delete"],
+  "strategies/delete": ["strategy_delete", "rule_delete"],
+  "strategies/restore": ["strategy_restore"],
   stream: ["market_read", "signals_now"],
   trading: ["trading_overview"],
 }

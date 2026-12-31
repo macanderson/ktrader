@@ -8,7 +8,7 @@ import { Suspense } from "react"
 
 import { journalPath, journalRequest, type Show } from "@/app/journal/address"
 import { cachedJournal } from "@/app/journal/cached"
-import { JournalFilter } from "@/app/journal/filter"
+import { JournalContracts, JournalFilter } from "@/app/journal/filter"
 import { type JournalRead, readJournal } from "@/app/journal/load"
 import { SampleNote } from "@/app/journal/sample-note"
 import { requestSources } from "@/app/journal/sources"
@@ -78,12 +78,18 @@ async function JournalBody({
     )
   const request = journalRequest(params)
   const read = await readJournal(sources, request, (quarter, asked) =>
-    cachedJournal(sources.sample, quarter, asked.show, asked.before)
+    cachedJournal(
+      sources.sample,
+      quarter,
+      asked.show,
+      asked.before,
+      asked.choice
+    )
   )
-  const { show, before } = request
+  const { show, before, choice } = request
   const list: JournalList = {
     ...listWords(show, read),
-    action: <JournalFilter show={show} />,
+    action: <JournalFilter show={show} choice={choice} />,
     empty:
       show === "calls"
         ? "ktrader has not said buy yet. Wait is the normal answer."
@@ -94,7 +100,7 @@ async function JournalBody({
         className="mt-4 flex items-center justify-between gap-4"
       >
         {before !== null ? (
-          <Link href={journalPath(show)} className={LINK}>
+          <Link href={journalPath(show, null, choice)} className={LINK}>
             <ChevronLeftIcon aria-hidden="true" className="size-4" />
             Newest
           </Link>
@@ -102,7 +108,7 @@ async function JournalBody({
           <span />
         )}
         {read.older !== null && (
-          <Link href={journalPath(show, read.older)} className={LINK}>
+          <Link href={journalPath(show, read.older, choice)} className={LINK}>
             Older
             <ChevronRightIcon aria-hidden="true" className="size-4" />
           </Link>
@@ -113,6 +119,7 @@ async function JournalBody({
   return (
     <>
       <SampleNote sample={sources.sample} />
+      <JournalContracts show={show} tickers={read.series} choice={choice} />
       <JournalView
         data={read.data}
         held={read.held}
