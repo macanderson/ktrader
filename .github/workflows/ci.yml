@@ -504,6 +504,7 @@ jobs:
       - recorder-image
       - tape
       - lake-reference
+      - widgets
       - bot-image
       - engine-image
       - stream-image
