@@ -5,7 +5,12 @@
 import type { ChangeName } from "@ktrader/capabilities/registry"
 import { readingOf, send } from "./bot-command"
 import { botRuns } from "./bot-runs"
-import { knowsMoney, usesMoney } from "@ktrader/core"
+import {
+  accountName,
+  knowsAccounts,
+  knowsMoney,
+  usesMoney,
+} from "@ktrader/core"
 import { edgeFollowing } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { dollars } from "@ktrader/ui/lib/format"
@@ -16,6 +21,7 @@ import {
 } from "../../app/bot/money"
 import { deletableRun, deleteRun } from "../../app/api/bot/service"
 import { dayAndTime } from "../../lib/records"
+import { accountProblem, withoutAccounts } from "../../app/bot/kalshi-account"
 import { choosesSale, lostOrders } from "../../app/bot/reading"
 import {
   OLD_BOT,
@@ -177,6 +183,44 @@ export const botChanges: Pick<
           )
         : next
     },
+  },
+
+  bot_set_kalshi_account: {
+    async prepare({ bot, subaccount }, context) {
+      const read = await readingOf(bot, context)
+      if (!read.ok) return read
+      const { side, status, control } = read.value
+      if (side !== "real")
+        return no(
+          400,
+          "bad_request",
+          "A bot on paper trades in no account at Kalshi. Name a bot with real money."
+        )
+      if (!knowsAccounts(status)) {
+        const { reason, error } = withoutAccounts(read.value)
+        return no(409, reason, error)
+      }
+      const { accounts } = status
+      const now = control.subaccount ?? accounts.used
+      if (subaccount === now)
+        return no(409, "no_change", "The bot trades in this account already.")
+      const problem = accountProblem(accounts, subaccount)
+      return problem === null
+        ? plan(
+            `Change the account at Kalshi of ${botWords(read.value)}.`,
+            money(side),
+            detail("Account now", accountName(now)),
+            detail("Account from then on", accountName(subaccount))
+          )
+        : no(409, "bad_account", problem)
+    },
+    run: ({ bot, subaccount }, context) =>
+      send(
+        bot,
+        { kind: "kalshi_account", subaccount },
+        context,
+        (name) => `Told ${name} to trade in ${accountName(subaccount)}.`
+      ),
   },
 
   bot_clear_order: {

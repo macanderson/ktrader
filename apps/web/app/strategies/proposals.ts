@@ -1,7 +1,8 @@
 /**
  * What the last days propose for one bot, and the command that one press sends. The bar is
  * `proposeSwaps` in `@ktrader/core/strategy/propose`. Nothing here moves a bot: a proposal
- * is read with the page, and only the press of a signed-in person sends its command.
+ * is read with the page, and its command goes out when a signed-in person presses, or when
+ * an agent asks for the same through a capability (`strategies_list`).
  *
  * A proposal puts another version of the same strategy in one place of the bot's plan.
  * Everything else of the plan stays: the other strategies, the coins, the shares, and

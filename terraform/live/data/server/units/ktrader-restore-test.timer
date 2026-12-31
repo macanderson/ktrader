@@ -1,0 +1,9 @@
+[Unit]
+Description=Restores the newest backup of the database, every week
+
+[Timer]
+OnCalendar=Mon *-*-* 12:10 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

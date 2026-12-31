@@ -1,138 +1,421 @@
-/** What the nightly job works out is what `strategies_list` hands to a program. */
-import { CAPABILITIES } from "@ktrader/capabilities/registry"
-import { findVersion, OFFERED_VERSIONS } from "@ktrader/core/strategy/catalog"
+/** `strategies_list` and `strategy_read` as the agent, MCP, the command line and HTTP get them. */
+import type { CapabilityName } from "@ktrader/capabilities/registry"
+import type { KScores } from "@ktrader/core/account"
+import {
+  type CatalogVersion,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import { assignSet } from "@ktrader/db"
+import { PAST_SERIES } from "@ktrader/live/bars"
 import { systemClock } from "@ktrader/live/clock"
+import { DATASETS } from "@ktrader/live/jobs/history"
 import { runScoreStrategies } from "@ktrader/live/jobs/score-strategies"
+import { scoresDocument, type StrategyScore } from "@ktrader/live/scores"
+import { seriesOfMarket } from "@ktrader/live/strategies"
 import {
   sampleDays as followedDays,
   saveStrategies,
 } from "@ktrader/live/testing/strategies"
-import { expect, it } from "vitest"
+import { summarizeDays } from "@ktrader/core/sim/stats"
+import { DOLLAR } from "@ktrader/core/units"
+import { beforeEach, describe, expect, it } from "vitest"
 
+import type { BotSide } from "../../app/bot/side"
 import { publishSample, sampleDays } from "../../lib/backtest/testing"
-import { NOW, OWNER, testTools } from "../testing/tools"
+import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { invoke } from "./invoke"
+import { type Asker, forModel, invoke } from "./invoke"
+
+/** Offered, or what both bots trade while nobody gave them anything. */
+const isListed = ({ id, retired }: CatalogVersion): boolean =>
+  retired !== true || id === "learned-odds@5"
 
 const DAY = 24 * 3_600_000
+const TODAY = Math.floor(NOW / DAY) * DAY
 
+/** What these tests read of the list. */
 interface Listed {
   newestNightlyTest: string | null
-  strategies: {
-    versions: {
+  kindsOfContracts: {
+    series: string
+    contracts: string
+    bestFirst: {
       ref: string
-      isOffered: boolean
-      nightlyTests: Record<string, unknown>[]
+      kProfitScore?: number
+      unscored?: string
+      passesTheBar: boolean
+      test?: Record<string, string>
     }[]
+    notShown: number
+  }[]
+  strategies: { ref: string; name: string; assignedTo: string[] }[]
+  proposals: {
+    toCarryOut: { capability: CapabilityName; input: unknown }
   }[]
 }
 
-it("reports the nightly test of a strategy with its scores", async () => {
-  const tools = testTools()
-  const today = Math.floor(NOW / DAY) * DAY
-  await publishSample(
-    tools.store,
-    sampleDays({
-      firstDay: today - 40 * DAY,
-      days: 40,
-      perDay: 24,
-      withOdds: true,
-    }),
-    today,
-    "btc-15m"
-  )
-  // What both bots trade while nobody gave them anything, so it is listed.
-  const tested = findVersion("learned-odds@5")
-  if (!tested) throw new Error("The catalog has no such strategy.")
-  await runScoreStrategies({
-    store: tools.store,
-    clock: { ...systemClock, now: () => NOW },
-    viewer: OWNER,
-    catalog: [tested],
-    deadline: NOW + 800_000,
-  })
-  const answer = await invoke(
-    "strategies_list",
-    {},
-    { viewer: OWNER, tools, via: "mcp", conversation: null }
-  )
-  if (!answer.ok || answer.value.kind !== "done") throw new Error("No list.")
-  const list = answer.value.value as Listed
-  expect(list.newestNightlyTest).toBe(new Date(NOW).toISOString())
-  const versions = list.strategies.flatMap((one) => one.versions)
-  const testsOf = (ref: string) =>
-    versions.find((one) => one.ref === ref)?.nightlyTests
-  expect(testsOf(`version:${tested.id}`)).toMatchObject([
-    {
-      series: "KXBTC15M",
-      coin: "Bitcoin",
-      passesTheBar: expect.any(Boolean) as boolean,
-      account: {
-        startDollars: expect.any(Number) as number,
-        kScores: { outOf: 100, kProfitScore: expect.any(Number) as number },
-      },
-    },
-  ])
-  const other = OFFERED_VERSIONS.find(({ rule }) => rule.market === "updown")
-  expect(testsOf(`version:${other?.id}`)).toEqual([
-    expect.objectContaining({
-      none: "No night has tested it yet",
-      passesTheBar: false,
-      why: "It has no K Profit Score there yet.",
-    }),
-  ])
-  expect(
-    versions.filter(({ isOffered }) => !isOffered).map(({ ref }) => ref)
-  ).toEqual([`version:${tested.id}`])
-})
-
-it("hands on what the last days propose, with an input that the named capability takes", async () => {
-  const tools = testTools()
-  const [onDuty, better] = ["learned-odds@4", "learned-odds@12"].map((id) =>
-    findVersion(id)
-  )
-  if (!onDuty || !better) throw new Error("The catalog lost a version.")
-  await saveStrategies(tools.store, OWNER, "KXBTC15M", {
-    through: NOW,
-    versions: [onDuty, better].map(({ hash }, n) => ({
-      hash,
-      from: NOW - 30 * DAY,
-      days: followedDays(NOW, 30, 20, 7_000, () => 15 + n),
-    })),
-  })
-  const markets = [{ series: "KXBTC15M", share: 0.5, grows: true as const }]
-  await assignSet(tools.store, { ...OWNER, side: "real" }, NOW, [
-    { id: "btc", rule: onDuty.rule, markets },
-  ])
-  const answer = await invoke(
-    "strategies_list",
-    {},
-    { viewer: OWNER, tools, via: "mcp", conversation: null }
-  )
-  if (!answer.ok || answer.value.kind !== "done") throw new Error("No list.")
-  const { proposals } = answer.value.value as {
-    proposals: { toCarryOut: { capability: string; input: unknown } }[]
+/** What these tests read of one strategy. */
+interface ReadStrategy {
+  results: {
+    coins: {
+      series: string
+      followedOnKalshisPrices: {
+        recent: {
+          lastDays: number
+          trades: number
+          centsAContractAfterFees: number
+          plusOrMinusCents: number
+        }[]
+      } | null
+    }[]
   }
-  expect(proposals).toMatchObject([
-    { bot: "real", coins: [{ coin: "Bitcoin" }] },
-  ])
-  const carry = proposals[0]?.toCarryOut
-  expect(carry).toEqual({
-    capability: "bot_assign_strategies",
+}
+
+let tools: TestTools
+let asker: Asker
+beforeEach(() => {
+  tools = testTools()
+  asker = { viewer: OWNER, tools, via: "mcp", conversation: null }
+})
+async function outcomeOf(
+  name: "strategies_list" | "strategy_read",
+  input: object
+) {
+  const answer = await invoke(name, input, asker)
+  if (!answer.ok || answer.value.kind !== "done")
+    throw new Error(JSON.stringify(answer))
+  return answer.value
+}
+const list = async (input: object = {}): Promise<Listed> =>
+  (await outcomeOf("strategies_list", input)).value as Listed
+const kindOf = async (series: string, input: object = {}) =>
+  (await list(input)).kindsOfContracts.find((one) => one.series === series)
+
+const scored = (profit: number): KScores => ({
+  profit,
+  safety: 60,
+  days: 90,
+  paths: 1_000,
+  start: 100 * DOLLAR,
+  low: 50 * DOLLAR,
+  middle: 200 * DOLLAR,
+  high: 900 * DOLLAR,
+  profitable: 0.8,
+  dead: 0.02,
+  fall: 0.4,
+})
+const daysOf = (n: number) =>
+  followedDays(NOW, 90, 20, 7_000, (day) => 14 + ((n + day) % 3))
+
+/** Made-up results of every version of the catalog, on every series that it can trade. `profitOf` gives the K Profit Score of the n-th. */
+async function testEverything(profitOf: (n: number) => number) {
+  for (const { id, series } of DATASETS) {
+    await publishSample(
+      tools.store,
+      sampleDays({ firstDay: TODAY - DAY, days: 1, perDay: 2 }),
+      TODAY,
+      id
+    )
+    const strategies: Record<string, StrategyScore> = {}
+    for (const [n, { hash, rule }] of STRATEGY_VERSIONS.entries())
+      if (seriesOfMarket(rule.market).includes(series))
+        strategies[hash] = {
+          parts: [{ hash, share: 1 }],
+          testedTs: NOW,
+          version: "v",
+          scoring: 1,
+          from: TODAY - 90 * DAY,
+          through: TODAY,
+          days: 90,
+          stats: summarizeDays(daysOf(n)),
+          verdict: "promising",
+          account: {
+            start: 100 * DOLLAR,
+            end: 200 * DOLLAR,
+            days: 90,
+            kScores: scored(profitOf(n)),
+          },
+        }
+    await scoresDocument(OWNER, id).save(tools.store, { strategies })
+  }
+  for (const series of PAST_SERIES)
+    await saveStrategies(tools.store, OWNER, series, {
+      through: NOW,
+      versions: STRATEGY_VERSIONS.flatMap(({ hash, rule }, n) =>
+        seriesOfMarket(rule.market).includes(series)
+          ? [{ hash, from: NOW - 90 * DAY, days: daysOf(n) }]
+          : []
+      ),
+    })
+}
+
+describe("strategies_list", () => {
+  it("has the best strategies of each kind of contract first, with what the last days made", async () => {
+    const profitOf = (n: number): number => (n * 37) % 100
+    await testEverything(profitOf)
+    const { kindsOfContracts, strategies } = await list()
+    const kind = kindsOfContracts.find((one) => one.series === "KXETH15M")
+    expect(kind?.contracts).toBe("Ethereum")
+    const scoreOf = ({ kProfitScore = -1 }): number => kProfitScore
+    const scoresOf = (isIn: (version: CatalogVersion) => boolean) =>
+      STRATEGY_VERSIONS.flatMap((version, n) =>
+        isIn(version) &&
+        seriesOfMarket(version.rule.market).includes("KXETH15M")
+          ? [profitOf(n)]
+          : []
+      ).sort((a, b) => b - a)
+    const all = scoresOf(isListed)
+    expect(kind?.bestFirst.slice(0, 6).map(scoreOf)).toEqual(all.slice(0, 6))
+    // The same numbers as in `strategy_read`, which has all of them.
+    const first = kind?.bestFirst[0]
+    const { results } = (
+      await outcomeOf("strategy_read", { strategy: first?.ref })
+    ).value as ReadStrategy
+    const windows = results.coins
+      .find((one) => one.series === "KXETH15M")
+      ?.followedOnKalshisPrices?.recent.map((one): [string, string] => [
+        `last${one.lastDays}Days`,
+        `${one.centsAContractAfterFees.toFixed(2)} ± ${one.plusOrMinusCents.toFixed(2)} cents, ${one.trades} trades`,
+      ])
+    expect(windows).toHaveLength(3)
+    expect(first?.test).toEqual(Object.fromEntries(windows ?? []))
+    // What stands below the best ones is there because a bot has it.
+    for (const { ref } of kind?.bestFirst.slice(6) ?? [])
+      expect(
+        strategies.find((one) => one.ref === ref)?.assignedTo
+      ).not.toHaveLength(0)
+    const whole = await kindOf("KXETH15M", { series: "KXETH15M", most: 200 })
+    expect(whole?.bestFirst.map(scoreOf)).toEqual(all)
+    expect(whole?.notShown).toBe(0)
+    // The bar is a tenth below the best of all, also of what is not offered any more.
+    const [best = 0] = scoresOf(() => true)
+    expect(whole?.bestFirst.map(({ passesTheBar }) => passesTheBar)).toEqual(
+      all.map((profit) => profit >= best * 0.9)
+    )
+    expect(kind?.notShown).toBe(all.length - (kind?.bestFirst.length ?? 0))
+  })
+
+  it("always has the one that a bot trades, however bad its score is", async () => {
+    const [last] = STRATEGY_VERSIONS.filter(
+      ({ rule }) => rule.market === "updown"
+    ).slice(-1)
+    if (!last) throw new Error("The catalog is empty.")
+    await testEverything((n) => (STRATEGY_VERSIONS[n] === last ? 1 : 50))
+    const ref = `version:${last.id}`
+    const refs = async () =>
+      (await kindOf("KXBTC15M", { most: 2 }))?.bestFirst.map((one) => one.ref)
+    expect(await refs()).not.toContain(ref)
+    await assignSet(tools.store, { ...OWNER, side: "real" }, NOW, [
+      {
+        id: "btc",
+        rule: last.rule,
+        markets: [{ series: "KXBTC15M", share: 1 }],
+      },
+    ])
+    expect((await refs())?.at(-1)).toBe(ref)
+    expect(
+      (await list({ most: 2 })).strategies.find((one) => one.ref === ref)
+        ?.assignedTo
+    ).toEqual(["real"])
+  })
+
+  it("answers for one kind of contract alone, and says which there are", async () => {
+    await testEverything((n) => n)
+    const one = await list({ series: "KXSOL15M", most: 2 })
+    expect(one.kindsOfContracts.map(({ series }) => series)).toEqual([
+      "KXSOL15M",
+    ])
+    expect(one.strategies.map(({ ref }) => ref).sort()).toEqual(
+      one.kindsOfContracts[0]?.bestFirst.map(({ ref }) => ref).sort()
+    )
+    expect(
+      await invoke("strategies_list", { series: "KXNOTHING" }, asker)
+    ).toMatchObject({
+      ok: false,
+      status: 404,
+      refusal: { error: expect.stringContaining("KXETH15M") as string },
+    })
+  })
+
+  it("stays short enough for a model with results for the whole catalog", async () => {
+    await testEverything((n) => n)
+    const [onDuty, better] = ["learned-odds@4", "learned-odds@12"].map((id) =>
+      findVersion(id)
+    )
+    if (!onDuty || !better) throw new Error("The catalog lost a version.")
+    for (const side of ["real", "paper"] as const)
+      await assignSet(tools.store, { ...OWNER, side }, NOW, [
+        {
+          id: "all",
+          rule: onDuty.rule,
+          markets: ["KXBTC15M", "KXETH15M", "KXSOL15M", "KXXRP15M"].map(
+            (series) => ({ series, share: 0.25 })
+          ),
+        },
+      ])
+    const text = forModel(
+      "strategies_list",
+      await outcomeOf("strategies_list", {})
+    )
+    // `forModel` cuts an answer at 40,000 letters. A new kind of contract adds about 2,000: when
+    // this fails, lower the default of `most` or say less of each strategy, and leave the bar.
+    expect(text.length).toBeLessThan(30_000)
+    expect(text).not.toMatch(/undefined|NaN|Infinity|Cut off/)
+  })
+
+  it("says why a strategy has no score", async () => {
+    await testEverything((n) => n)
+    await scoresDocument(OWNER, "eth-15m").save(tools.store, { strategies: {} })
+    const kind = await kindOf("KXETH15M")
+    expect(kind?.bestFirst[0]).toMatchObject({
+      unscored: "No night has tested it yet",
+    })
+  })
+
+  /**
+   * Puts the first version on duty on Bitcoin, for one bot, with tests in which the other
+   * one made more. So the list proposes the other one.
+   */
+  async function propose(side: BotSide, onDuty: string, better: string) {
+    const versions = [onDuty, better].map((id) => findVersion(id))
+    const [now] = versions
+    if (!now) throw new Error("The catalog lost a version.")
+    await saveStrategies(tools.store, OWNER, "KXBTC15M", {
+      through: NOW,
+      versions: versions.flatMap((version, n) =>
+        version
+          ? [
+              {
+                hash: version.hash,
+                from: NOW - 30 * DAY,
+                days: followedDays(NOW, 30, 20, 7_000, () => 15 + n),
+              },
+            ]
+          : []
+      ),
+    })
+    const markets = [{ series: "KXBTC15M", share: 0.5, grows: true as const }]
+    await assignSet(tools.store, { ...OWNER, side }, NOW, [
+      { id: "btc", rule: now.rule, markets },
+    ])
+    const [proposal, ...others] = (await list()).proposals
+    expect(others).toEqual([])
+    if (proposal === undefined) throw new Error("Nothing was proposed.")
+    return proposal
+  }
+  /** What the call of a proposal asks for, as `plainProposal` writes it. */
+  const callFor = (side: BotSide, strategy: string) => ({
+    capability: "bot_assign_strategies" as const,
     input: {
-      bot: "real",
+      bot: side,
       onPlan: expect.stringMatching(/^set-/) as string,
       strategies: [
         {
           id: "btc",
-          strategy: "version:learned-odds@12",
+          strategy: `version:${strategy}`,
           markets: [{ series: "KXBTC15M", sharePercent: 50, grows: true }],
         },
       ],
     },
   })
-  expect(
-    CAPABILITIES.bot_assign_strategies.input.safeParse(carry?.input).success
-  ).toBe(true)
+
+  it("hands on what the last days propose, with a call that the server carries out", async () => {
+    const proposal = await propose("real", "learned-odds@4", "learned-odds@12")
+    const lastDays = {
+      last28Days: expect.stringMatching(/^\d+\.\d\d ± /) as string,
+    }
+    expect(proposal).toMatchObject({
+      bot: "real",
+      coins: [{ coin: "Bitcoin", proposed: lastDays, onDuty: lastDays }],
+    })
+    const { toCarryOut: call } = proposal
+    expect(call).toEqual(callFor("real", "learned-odds@12"))
+    expect(await invoke(call.capability, call.input, asker)).toMatchObject({
+      ok: true,
+      value: { kind: "done" },
+    })
+    // It has what it proposed, so nothing is proposed any more.
+    expect((await list()).proposals).toEqual([])
+  })
+
+  it("hands on a call for a strategy outside our setups too, with real money as on paper", async () => {
+    for (const side of ["real", "paper"] as const) {
+      tools = testTools()
+      asker = { ...asker, tools }
+      const { toCarryOut: call } = await propose(
+        side,
+        "learned-odds@12",
+        "learned-odds@10"
+      )
+      expect(call).toEqual(callFor(side, "learned-odds@10"))
+      expect(await invoke(call.capability, call.input, asker)).toMatchObject({
+        ok: true,
+        value: { kind: "done" },
+      })
+    }
+  })
+})
+
+describe("strategy_read", () => {
+  it("has the rule and every number, as the night worked them out", async () => {
+    await publishSample(
+      tools.store,
+      sampleDays({
+        firstDay: TODAY - 40 * DAY,
+        days: 40,
+        perDay: 24,
+        withOdds: true,
+      }),
+      TODAY,
+      "btc-15m"
+    )
+    const tested = STRATEGY_VERSIONS.find(
+      ({ rule: { market, entry } }) =>
+        market === "updown" && entry.kind === "edge" && !entry.numbers
+    )
+    if (!tested) throw new Error("The catalog has no such strategy.")
+    await runScoreStrategies({
+      store: tools.store,
+      clock: { ...systemClock, now: () => NOW },
+      viewer: OWNER,
+      catalog: [tested],
+      deadline: NOW + 800_000,
+    })
+    const read = async (ref: string) =>
+      (await outcomeOf("strategy_read", { strategy: ref })).value
+    expect(await read(`version:${tested.id}`)).toMatchObject({
+      ref: `version:${tested.id}`,
+      inWords: expect.any(String) as string,
+      rule: tested.rule,
+      results: {
+        nightlyTests: [
+          {
+            series: "KXBTC15M",
+            coin: "Bitcoin",
+            time: new Date(NOW).toISOString(),
+            centsAContractAfterFees: expect.any(Number) as number,
+            account: {
+              startDollars: expect.any(Number) as number,
+              kScores: {
+                outOf: 100,
+                kProfitScore: expect.any(Number) as number,
+              },
+            },
+          },
+        ],
+      },
+      problems: [],
+    })
+    expect((await list()).newestNightlyTest).toBe(new Date(NOW).toISOString())
+    const other = STRATEGY_VERSIONS.find(
+      ({ id, rule }) => rule.market === "updown" && id !== tested.id
+    )
+    expect(await read(`version:${other?.id ?? ""}`)).toMatchObject({
+      results: { nightlyTests: [{ none: "No night has tested it yet" }] },
+    })
+    expect(
+      await invoke("strategy_read", { strategy: "version:gone@1" }, asker)
+    ).toMatchObject({ ok: false, refusal: { reason: "no_such_strategy" } })
+  })
 })

@@ -39,12 +39,14 @@ import {
   setBotLimits,
   setBotMoney,
   setBotPlan,
+  setKalshiAccount,
   startOver,
   startPaperRun,
   stopBot,
   writeBotStatus,
 } from "./bot"
 import type { BotOwner } from "./bot-owner"
+import { isReadByOlderBot } from "./testing/running-bot"
 import { NOW, order, RULE } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
@@ -727,6 +729,34 @@ describe("the bot's status", () => {
     }
   })
 
+  it("keeps the accounts at Kalshi, and does without them when they are damaged", async () => {
+    const accounts = {
+      used: 0,
+      usable: [
+        { subaccount: 0, cash: 500_000_000, cashElsewhere: 0 },
+        { subaccount: 3, cash: 0, cashElsewhere: 100_000_000 },
+      ],
+      isBound: false,
+    }
+    for (const said of [accounts, { ...accounts, usable: null }]) {
+      await writeBotStatus(store, owner, { ...status, accounts: said })
+      expect(await readBotStatus(store, owner)).toEqual({
+        ...status,
+        accounts: said,
+      })
+    }
+    for (const broken of [
+      { ...accounts, used: 64 },
+      { ...accounts, usable: [{ subaccount: 3, cash: 0 }] },
+      { ...accounts, isBound: "no" },
+      null,
+    ]) {
+      const saved = { ...status, accounts: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("is not saved when it holds a number that is none", async () => {
     await expect(
       writeBotStatus(store, owner, { ...status, cash: NaN })
@@ -1349,6 +1379,41 @@ describe("the bot for real money", () => {
       money: { ...settings, openedTs: 0 },
       limits,
     })
+  })
+
+  it("names an account at Kalshi once one was picked, and only then", async () => {
+    const FILE = "bot/owner/real/control.json"
+    const written = async (): Promise<object> => {
+      const found = await store.read(FILE)
+      return JSON.parse(new TextDecoder().decode(found?.body)) as object
+    }
+    await armBot(store, real, NOW, null)
+    await stopBot(store, real, NOW + 1)
+    // An older bot reads commands without the choice, and takes those with it for damaged.
+    expect(isReadByOlderBot(await written())).toBe(true)
+    const before = await read(real)
+    expect(before).not.toHaveProperty("subaccount")
+
+    await setKalshiAccount(store, real, NOW + 2, 3)
+    const { revision } = await read(real)
+    expect(await read(real)).toEqual({
+      ...before,
+      subaccount: 3,
+      revision,
+      updatedTs: NOW + 2,
+    })
+    expect(isReadByOlderBot(await written())).toBe(false)
+    // Given twice, it is done already. Every other command leaves it as it is.
+    await setKalshiAccount(store, real, NOW + 3, 3)
+    expect((await read(real)).revision).toBe(revision)
+    await armBot(store, real, NOW + 4, null)
+    expect(await read(real)).toMatchObject({ enabled: true, subaccount: 3 })
+    // The main account can be picked too.
+    await setKalshiAccount(store, real, NOW + 5, 0)
+    expect(await read(real)).toMatchObject({ enabled: true, subaccount: 0 })
+    await expect(setKalshiAccount(store, real, NOW + 6, 64)).rejects.toThrow(
+      "refused"
+    )
   })
 
   it("never opens an account: that one is at Kalshi", async () => {

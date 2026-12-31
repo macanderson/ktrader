@@ -46,7 +46,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
   ): Venue => ({
     gateway: new KalshiGateway({ ...options.gateway, ...exchange }),
   })
-  return (mode, account, now, ownGroups, shard) => {
+  return (mode, account, now, ownGroups, shard, subaccount) => {
     switch (mode) {
       case "paper": {
         if (switches.allowDemo)
@@ -97,7 +97,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           allowLive: true,
           credentials,
           ownGroups,
-          subaccount: switches.tradeSubaccount,
+          subaccount: subaccount ?? switches.tradeSubaccount,
           shard,
         })
       }

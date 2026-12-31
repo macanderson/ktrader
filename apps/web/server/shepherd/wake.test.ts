@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  ALARM_LASTS_MS,
+  begun,
+  CUT_OFF,
+  dayOf,
+  dueWake,
+  ended,
+  MOST_TRIES,
+  NEVER_AWAKE,
+  nextDayTs,
+  type ShepherdState,
+  TRY_AGAIN_MS,
+  type WatchAlarm,
+} from "./wake"
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+const NOON = Date.UTC(2026, 11, 31, 12)
+
+const alarm = (id: string, ts = NOON - HOUR): WatchAlarm => ({
+  id,
+  ts,
+  title: "an edge may have faded",
+  text: "Our odds lie closer to Kalshi's price.",
+})
+
+/** Lets the wake that is due begin and end, as the job does. */
+function wake(
+  state: ShepherdState,
+  alarms: readonly WatchAlarm[],
+  now: number,
+  problem: { text: string; again: boolean } | null = null
+): ShepherdState {
+  const due = dueWake(state, alarms, now)
+  if (!due) throw new Error("nothing is due")
+  return ended(begun(state, due, { wake: "w", now }), problem, now + MINUTE)
+}
+const DOWN = { text: "No model could answer.", again: true }
+
+describe("a day", () => {
+  it("wakes it once from noon UTC on, and again on the next day", () => {
+    expect(dueWake(NEVER_AWAKE, [], NOON)).toEqual({
+      why: { day: "2026-12-31", alarms: [] },
+      tries: 1,
+    })
+    const after = wake(NEVER_AWAKE, [], NOON)
+    expect(dueWake(after, [], NOON + MINUTE)).toBeNull()
+    expect(dueWake(after, [], NOON + DAY - 1)).toBeNull()
+    expect(dueWake(after, [], NOON + DAY)?.why.day).toBe("2027-01-01")
+  })
+
+  it("belongs to the noon before it, whatever the hour is", () => {
+    expect(dayOf(NOON - 1)).toBe("2026-12-30")
+    expect(dayOf(NOON)).toBe("2026-12-31")
+    expect(dayOf(NOON + DAY - 1)).toBe("2026-12-31")
+    expect(nextDayTs(NOON - 1)).toBe(NOON)
+    expect(nextDayTs(NOON)).toBe(NOON + DAY)
+  })
+})
+
+describe("an alarm", () => {
+  const asleep = wake(NEVER_AWAKE, [], NOON)
+
+  it("wakes it once, also when the day has woken it already", () => {
+    const due = dueWake(asleep, [alarm("a")], NOON + HOUR)
+    expect(due).toEqual({ why: { day: null, alarms: [alarm("a")] }, tries: 1 })
+    const after = wake(asleep, [alarm("a")], NOON + HOUR)
+    expect(dueWake(after, [alarm("a")], NOON + 2 * HOUR)).toBeNull()
+    expect(
+      dueWake(after, [alarm("a"), alarm("b")], NOON + 2 * HOUR)?.why.alarms
+    ).toEqual([alarm("b")])
+  })
+
+  it("shares its wake with the day", () => {
+    const due = dueWake(NEVER_AWAKE, [alarm("a"), alarm("b")], NOON)
+    expect(due?.why).toEqual({
+      day: "2026-12-31",
+      alarms: [alarm("a"), alarm("b")],
+    })
+    const after = wake(NEVER_AWAKE, [alarm("a"), alarm("b")], NOON)
+    expect(dueWake(after, [alarm("a"), alarm("b")], NOON + HOUR)).toBeNull()
+  })
+
+  it("wakes nobody when it is a week old", () => {
+    const old = alarm("a", NOON + HOUR - ALARM_LASTS_MS)
+    expect(dueWake(asleep, [old], NOON + HOUR - 1)).not.toBeNull()
+    expect(dueWake(asleep, [old], NOON + HOUR)).toBeNull()
+  })
+
+  it("never comes back while it can still wake it", () => {
+    let state = wake(asleep, [alarm("a")], NOON + HOUR)
+    for (let day = 1; day <= 400; day++) {
+      const now = NOON + day * DAY
+      expect(dueWake(state, [alarm("a")], now)?.why.alarms).toEqual([])
+      state = wake(state, [alarm("a")], now)
+    }
+    // What is known does not grow with the years.
+    expect(state.over.length).toBeLessThan(40)
+  })
+})
+
+describe("a wake that does not end well", () => {
+  it("is tried again after an hour, a few times and not for ever", () => {
+    let state = NEVER_AWAKE
+    for (let tries = 1; tries <= MOST_TRIES; tries++) {
+      const now = NOON + (tries - 1) * TRY_AGAIN_MS
+      expect(dueWake(state, [], now)?.tries).toBe(tries)
+      state = wake(state, [], now, DOWN)
+      expect(state.problem).toBe(DOWN.text)
+      expect(dueWake(state, [], now + TRY_AGAIN_MS - 1)).toBeNull()
+    }
+    expect(dueWake(state, [], NOON + 20 * HOUR)).toBeNull()
+    // The job goes on saying what is wrong until a wake ends well.
+    expect(state.problem).toBe(DOWN.text)
+    expect(wake(state, [], NOON + DAY).problem).toBeNull()
+  })
+
+  it("is not tried again when that would only cost the same again", () => {
+    const spent = { text: "It has spent its limit.", again: false }
+    const state = wake(NEVER_AWAKE, [], NOON, spent)
+    expect(state.problem).toBe(spent.text)
+    expect(dueWake(state, [], NOON + 5 * HOUR)).toBeNull()
+  })
+
+  it("does not hold up an alarm that rings in between", () => {
+    const state = wake(NEVER_AWAKE, [], NOON, DOWN)
+    expect(dueWake(state, [alarm("a")], NOON + 5 * MINUTE)).toEqual({
+      why: { day: "2026-12-31", alarms: [alarm("a")] },
+      tries: 1,
+    })
+  })
+
+  it("counts as cut off when its process died, and is given up after as many tries", () => {
+    let state = NEVER_AWAKE
+    for (let tries = 1; tries <= MOST_TRIES; tries++) {
+      const now = NOON + (tries - 1) * TRY_AGAIN_MS
+      const due = dueWake(state, [], now)
+      if (!due) throw new Error("nothing is due")
+      expect(due.tries).toBe(tries)
+      state = begun(state, due, { wake: "w", now })
+      expect(state.problem).toBe(CUT_OFF)
+    }
+    expect(dueWake(state, [], NOON + 20 * HOUR)).toBeNull()
+    expect(dueWake(state, [], NOON + DAY)?.tries).toBe(1)
+  })
+})

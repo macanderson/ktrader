@@ -356,6 +356,7 @@ describe("POST /api/bot/commands", () => {
       const answer = (await response.json()) as CommandAnswer
       expect(answer.entry).toMatchObject({
         userId: "owner",
+        by: "page",
         command,
         outcome: { kind: "done" },
       })

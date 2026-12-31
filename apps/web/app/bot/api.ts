@@ -128,6 +128,12 @@ export type BotCommand =
       /** Starts over with the account value, also when it is the same as before. */
       newAccount: boolean
     }
+  /**
+   * The account at Kalshi that real money trades in: 0 is the main one. A bot that is on
+   * ends its run and goes on there, and one that is off trades there from the next start
+   * on. Only for the bot with real money.
+   */
+  | { kind: "kalshi_account"; subaccount: number }
   /** Gives an order up for lost that nobody can find. `clientId` is our own id for it. */
   | { kind: "clear"; clientId: string }
   /**
@@ -162,8 +168,14 @@ export interface CommandEntry {
   id: string
   /** When it was given, by the server's clock. */
   ts: number
-  /** Who gave it. */
+  /** The account it was given for. */
   userId: string
+  /**
+   * How it was given: "page" by the owner on the Bot page, or the `WayIn` of an agent. An
+   * entry from before the list said it has none. Any word is good here: an older app has to
+   * read what a newer one wrote. `givenBy` has the words.
+   */
+  by?: string
   command: PastCommand
   /** Null when the answer was never written down: the command may or may not have been carried out. */
   outcome: CommandOutcome | null
@@ -405,6 +417,7 @@ export type RefusalReason =
   | "plan_changed"
   | "bad_limits"
   | "bad_money"
+  | "bad_account"
   | "lost_settings"
   | "old_bot"
   | "no_bot"

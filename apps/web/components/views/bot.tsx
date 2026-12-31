@@ -5,6 +5,7 @@ import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { BotIcon } from "lucide-react"
 import { ClearOrders } from "@/app/bot/actions"
+import { PickAccount } from "@/app/bot/pick-account"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
 import { type Tab, TABS } from "@/app/bot/tabs"
 import { Problems } from "@/components/held-back"
@@ -131,6 +132,7 @@ export function BotView({
         {tab === "setup" && (
           <div className="grid gap-10">
             {side === "paper" && <PaperRun reading={reading} />}
+            <PickAccount reading={reading} onCommand={onCommand} />
             <Settings {...told} />
             <BuyAlertSwitch />
             <div className={COLUMNS}>

@@ -19,6 +19,7 @@ import type {
   StopReason,
 } from "@ktrader/core"
 import {
+  accountName,
   COMES_BACK,
   DAY_PAUSE,
   isBotSilent,
@@ -1060,10 +1061,10 @@ function stakeWords({
 
 /** What each action will do, said before it is done. A paragraph each. */
 export function actionWords(
-  /** The Strategies page, the editor of the plan, and `setup-words.ts` say themselves what assigning does, `setup-words.ts` what starting over does, and `release.ts` what a move does. */
+  /** The Strategies page, the editor of the plan, and `setup-words.ts` say themselves what assigning does, `setup-words.ts` what starting over does, `kalshi-account.ts` what another account does, and `release.ts` what a move does. */
   action: Exclude<
     BotCommand["kind"],
-    "assign" | "assign_set" | "move" | "start_over"
+    "assign" | "assign_set" | "kalshi_account" | "move" | "start_over"
   >,
   reading: BotReading,
   now: number
@@ -1351,6 +1352,8 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
         return command.starts ? "Start the paper run" : "End the paper run"
       case "size":
         return `Change the order size to ${contractWords(qtyFromContracts(command.contracts))}`
+      case "kalshi_account":
+        return `Trade in ${accountName(command.subaccount)} at Kalshi`
       case "clear":
         return "Clear a lost order"
       case "move":

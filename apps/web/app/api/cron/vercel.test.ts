@@ -46,6 +46,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/track/route.ts": () => import("./track/route"),
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
   "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
+  "app/api/cron/shepherd/route.ts": () => import("./shepherd/route"),
 }
 
 describe("vercel.json", () => {
@@ -133,6 +134,15 @@ describe("vercel.json", () => {
     expect(others).toContain(55)
     expect(minutesOf(judge?.schedule ?? "")).toEqual([19, 49])
     for (const minute of [19, 49]) expect(others).not.toContain(minute)
+  })
+
+  it("asks four times an hour whether the shepherd has to wake", () => {
+    // An alarm of the watch waits a quarter of an hour at most, and a wake is over before the next question.
+    const shepherd = settings.crons.find(({ path }) =>
+      path.endsWith("/shepherd")
+    )
+    expect(shepherd?.schedule).toBe("9,24,39,54 * * * *")
+    expect(LONGEST).toBeLessThan(15 * 60)
   })
 
   it("looks for missing results a minute after the journal is copied", () => {
