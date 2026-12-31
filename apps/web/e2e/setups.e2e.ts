@@ -178,6 +178,12 @@ test.describe("Setups", () => {
     expect(await accessibilityProblems(page)).toEqual([])
     await form.getByRole("button", { name: "Save settings" }).click()
     await expect(form).toHaveCount(0)
+    // What was saved stands beside the button, and a phone has room for it too.
+    await expect(panel(main, "Trading settings")).toContainText(
+      "The trading settings are saved."
+    )
+    await expectNoSidewaysScroll(page)
+    await looksRight(page, "settings-saved")
     await change.click()
     await expect(moves).not.toBeChecked()
   })

@@ -112,7 +112,8 @@ export function ChangeSettings({
   const rule = ruleOf(reading.control)
   const sizing = SIZING_FIELDS[texts.sizing]
   return (
-    <div className="flex flex-wrap items-center justify-end gap-3">
+    // The head of a panel does not shrink this. So what was saved stands below the button until the panel has room for one line.
+    <div className="flex flex-col items-end gap-2 @2xl/panel:flex-row @2xl/panel:items-center @2xl/panel:gap-3">
       <Button
         onClick={() => {
           forget()
@@ -128,7 +129,10 @@ export function ChangeSettings({
       </Button>
       <p
         aria-live="polite"
-        className={cn("text-ui font-medium", done === null && "sr-only")}
+        className={cn(
+          "max-w-52 text-right text-ui font-medium @2xl/panel:max-w-none",
+          done === null && "sr-only"
+        )}
       >
         {done}
       </p>
