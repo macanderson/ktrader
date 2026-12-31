@@ -4,6 +4,7 @@
 // Map: kalshi.go REST, signing. track.go wanted and confirmed markets, holes. line.go one
 // connection and what it reads. commander.go what it asks for. wait.go how long before the
 // next try. segment.go files on disk. store.go the bucket. report.go health. watch.go when it is not ok. main.go joins them.
+// coins.go is `tape coins`, a recorder of Kraken and Bitstamp that shares files and bucket.
 package main
 
 import (
@@ -85,6 +86,17 @@ func readSettings(env func(string) string) (settings, error) {
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) > 1 && os.Args[1] == "coins" {
+		set, err := readCoinSettings(os.Getenv)
+		if err != nil {
+			log.Print(err)
+			os.Exit(badSettings)
+		}
+		if err := recordCoins(set); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	set, err := readSettings(os.Getenv)
 	if err != nil {
 		log.Print(err)
