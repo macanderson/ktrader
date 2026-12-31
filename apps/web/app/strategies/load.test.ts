@@ -13,7 +13,6 @@ import {
   bodyHash,
   findVersion,
   STRATEGY_VERSIONS,
-  versionName,
 } from "@ktrader/core/strategy/catalog"
 import {
   assignRule,
@@ -23,11 +22,9 @@ import {
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
-  publishDataset,
   recordTrial,
   saveBotHistory,
   saveRule,
-  saveShard,
   setBotMoney,
   startPaperRun,
   writeBotStatus,

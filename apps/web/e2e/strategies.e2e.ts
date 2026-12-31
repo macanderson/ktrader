@@ -152,14 +152,14 @@ test.describe("Strategies", () => {
       /Improving|Getting worse|No clear change|Too early/
     )
     await openRow(main, LEARNED_5)
-    const chart = line.getByRole("region", { name: "Is it improving?" })
+    const chart = line.getByRole("region", { name: /^Is it improving/ })
     await expect(chart).toContainText("in the last 4 weeks")
     // The arrow keys read out one week after the other.
     const weeks = chart.getByRole("slider")
     const newest = await weeks.getAttribute("aria-valuetext")
     expect(newest).toMatch(/^Week to /)
     await weeks.focus()
-    await page.keyboard.press("ArrowLeft")
+    await page.keyboard.press("Home")
     await expect(weeks).not.toHaveAttribute("aria-valuetext", newest ?? "")
     // One coin at a time.
     await chart.getByRole("button", { name: "Ethereum" }).click()
@@ -168,6 +168,8 @@ test.describe("Strategies", () => {
     ).toHaveCount(1)
     await looksRight(page, "strategies-trend")
     await expectNoSidewaysScroll(page)
+    // Closed again, so that only the strategies are items of the list.
+    await pressOf(line, LEARNED_5).click()
     const sort = main.getByRole("group", { name: "Sort by" })
     for (const name of await sort.getByRole("button").allTextContents()) {
       await sort.getByRole("button", { name }).click()
@@ -313,7 +315,7 @@ test.describe("Strategies", () => {
     context,
   }) => {
     const main = await open(page, context)
-    await main.getByRole("button", { name: "Suggestions (1)" }).click()
+    await main.getByRole("button", { name: /^Suggestions/ }).click()
     const proposal = main
       .getByRole("listitem")
       .filter({ hasText: "For the paper bot" })
@@ -399,10 +401,8 @@ test.describe("Strategies", () => {
       [LEARNED_2, "Ethereum", "Bitcoin"],
     ] as const) {
       const held = await openRow(main, title)
-      // The bot has it on this coin alone, and the line says so.
-      await expect(pressOf(held, title)).toContainText(
-        `${coin} 15-minute up or down`
-      )
+      // The line names every coin of its tests, and its details the one that the bot trades.
+      await expect(pressOf(held, title)).toContainText(coin)
       await expect(held).toContainText("Assigned to the paper bot")
       await expect(paperOn(held, coin)).toHaveCount(1)
       await expect(paperOn(held, other)).toHaveCount(0)

@@ -27,7 +27,7 @@ export function StrategyTrend({
   const on = all.find(({ series }) => series === picked) ?? all[0]
   if (!on) return null
   return (
-    <section aria-label={TITLE} className="grid min-w-0 gap-3">
+    <section aria-label={`${TITLE} ${title}`} className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <div className="flex items-center gap-1">
           <h3 className="font-medium">{TITLE}</h3>

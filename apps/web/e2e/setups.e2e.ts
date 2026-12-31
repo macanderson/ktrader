@@ -12,6 +12,7 @@ import { expectNoSidewaysScroll } from "./news-flow.support"
 import { explained, seen, test } from "./support"
 
 const SEVEN = "Four coins, seven strategies"
+const ALONE = "Bitcoin favorites only"
 const FIVE = "Four coins, five strategies"
 const BOTH = "Bitcoin, both rules"
 
@@ -74,7 +75,7 @@ test.describe("Setups", () => {
     const setups = await openSetups(page, context, "choose")
     await forRealMoney(setups)
     // The same scores and the same order as on paper.
-    expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH])
+    expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH, ALONE])
     await expect(setup(setups, FIVE)).toContainText(
       "K Profit Score: 40 out of 100"
     )
@@ -169,7 +170,7 @@ test.describe("Setups", () => {
   }) => {
     const setups = await openSetups(page, context, "set")
     // Each one has the scores of its nightly test, and the highest K Profit Score stands first.
-    expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH])
+    expect(await order(setups)).toEqual([FIVE, SEVEN, BOTH, ALONE])
     expect(await explained(setups, "Setups")).toContain(
       "the highest K Profit Score first"
     )
