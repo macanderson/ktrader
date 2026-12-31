@@ -4,7 +4,8 @@
  *
  * A job is late in two ways. No run of it ended well for too long, or its runs end
  * well and what they are there for falls behind all the same. What the bot's server
- * learned in place of a job counts as behind (`standInFrom` of `Freshness`).
+ * learned in place of a job counts as behind (`standInFrom` of `Freshness`), and so
+ * does learning that goes on and takes in no finished market (`isUntaught`).
  *
  * Its parts, in this order:
  *  1. The limits: `LATE_AFTER_MS` for a job without a good run, then one for each
@@ -33,6 +34,7 @@ import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { NIGHT_LATE_MS, NIGHT_LEFT_MS, nightsHoldUntil } from "../nights"
 import type { OwnerNews } from "../owner-news"
 import { scoresDocument, setScoresDocument } from "../scores"
+import { isUntaught } from "../trust"
 import { lateUnderlyings, readUnderlyingsKept } from "../underlyings-kept"
 import { readWatchNews } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
@@ -355,8 +357,9 @@ export async function jobsHealth({
   ) as Record<JobName, JobHealth | null>
 
   // A bot's server can learn in place of a job. Then its work is done, and the job is late all the same.
-  const { standInFrom } = freshness
-  for (const [series, through] of Object.entries(freshness.learned))
+  const { standInFrom, taughtDay } = freshness
+  for (const [series, through] of Object.entries(freshness.learned)) {
+    const day = taughtDay[series]
     if (now - (standInFrom.learned[series] ?? through ?? 0) > LEARNING_LATE_MS)
       markLate(
         "minute",
@@ -366,6 +369,16 @@ export async function jobsHealth({
             ? `Learning from ${series} has only come to ${when(through)}.`
             : `The minute job has learned nothing from ${series} since ${when(standInFrom.learned[series] ?? through)}. The bot's server does it.`
       )
+    else if (
+      through !== null &&
+      day !== undefined &&
+      isUntaught(series, through, day)
+    )
+      markLate(
+        "minute",
+        `Learning from ${series} goes on, but no finished market has taught it anything since ${dateOf(day)}, so its weights grow old.`
+      )
+  }
   // The odds of the nightly numbers teach on their own, only until their newest night ends, and not before they have
   // begun. So it counts what could be learned as long ago as the usual limit: a night that comes late, or a trust that
   // begins late, opens many hours at once, and the job needs its time for them.

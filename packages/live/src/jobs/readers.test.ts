@@ -397,6 +397,7 @@ describe("the readers, after the jobs have run", () => {
       nightly: {},
       nightlyBegun: {},
       earlierDays: {},
+      taughtDay: {},
       nights: {},
       came: {},
       datasets: {},

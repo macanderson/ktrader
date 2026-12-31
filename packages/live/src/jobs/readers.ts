@@ -470,6 +470,8 @@ export interface Freshness {
   nightlyBegun: Record<string, number>
   /** By series: how far back the nights job has gone through the days before learning began. */
   earlierDays: Record<string, EarlierDays>
+  /** By series that has learned something: the UTC day of the newest market it took in (`isUntaught` in `trust.ts`). */
+  taughtDay: Record<string, number>
   /** By coin: midnight of the newest night whose numbers are there. */
   nights: Record<string, number>
   /** By coin: when its last nights came (`NightsState`). */
@@ -532,6 +534,12 @@ export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
     nightly: throughOf(nightly),
     nightlyBegun: momentsOf("begunTs", nightly),
     earlierDays,
+    taughtDay: Object.fromEntries(
+      usual.flatMap(([series, state]) => {
+        const day = state?.learned?.day
+        return day === undefined ? [] : [[series, day]]
+      })
+    ),
     nights: nights.nights,
     came: nights.came ?? {},
     datasets: history.through,

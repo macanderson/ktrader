@@ -20,6 +20,9 @@
  * A signal whose order did not leave for want of money counts too: as one contract
  * at the price the rule saw, held to the result. So a strategy that cannot trade
  * goes on showing whether its edge arrives, and its stakes can come back.
+ *
+ * A run can be deleted whole, and then nothing counts it any more. So each tally
+ * also keeps what each run added to it, and `takeOutRuns` takes it out.
  */
 import type {
   EdgeTally,
@@ -29,10 +32,17 @@ import type {
   Micros,
   Position,
   Qty,
+  SettledTrade,
   Side,
   UnboughtContract,
 } from "@ktrader/core"
-import { addTrade, CONTRACT, NO_TALLY, unboughtMade } from "@ktrader/core"
+import {
+  addTrade,
+  CONTRACT,
+  fadeTally,
+  NO_TALLY,
+  unboughtMade,
+} from "@ktrader/core"
 import { roundingIn, settlePosition } from "@ktrader/core/risk/account"
 
 /** What one run has bought on one market so far. */
@@ -54,6 +64,8 @@ export interface OpenEdge {
 export interface UnboughtSignal extends UnboughtContract {
   /** The tally that it will count in. */
   key: string
+  /** The run that it came to. A bot from before runs could be taken out saved none. */
+  runId?: string
   /**
    * Names the signal among those of its market, so that it counts once: the turn
    * it came in, or its side for a rule that does not buy in turns. Where a bot
@@ -69,11 +81,19 @@ export interface UnboughtSignal extends UnboughtContract {
   side: Side
   /** When its market closes. The signal waits for the result from then on, however often the bot's program starts again. */
   closeTs: number
+  /** The event of its market, to ask for the result by when the stream has not shown it. A signal that an older bot saved has none. */
+  eventTicker?: string
 }
 
 export interface EdgeBooks {
   /** By strategy and kind of money: the tally of its settled trades. */
   tallies: Record<string, EdgeTally>
+  /**
+   * By tally and then by run: the part of the tally that the run brought. The
+   * parts fade with the tally. A tally can hold more than its parts: what an
+   * older version of the bot summed, and parts that faded to nothing.
+   */
+  byRun?: Record<string, Record<string, EdgeTally>>
   /** By our own order id, for every order that opens: its tally, and the edge the rule expected of one contract when it was sent. Null when the rule had no odds for it. Kept as long as the order. */
   orders: Record<string, { key: string; edge: Micros | null }>
   /** By market and then by run, until the market has its result. */
@@ -209,6 +229,69 @@ export function unnoteUnbought(
   }
 }
 
+/** A tally or a part with fewer orders than this has faded to nothing, or is what rounding left of a sum. */
+const NEXT_TO_NOTHING = 0.001
+
+/**
+ * The parts of one tally with one more settled trade. All of them fade to the time
+ * of the trade, as the tally does, so that a part can be taken out of it exactly.
+ */
+function partsWith(
+  parts: Readonly<Record<string, EdgeTally>>,
+  runId: string | undefined,
+  trade: SettledTrade,
+  halfLifeDays: number
+): Record<string, EdgeTally> {
+  const next = Object.fromEntries(
+    Object.entries(parts).map(([id, part]) => [
+      id,
+      fadeTally(part, trade.ts, halfLifeDays),
+    ])
+  )
+  if (runId !== undefined)
+    next[runId] = addTrade(next[runId] ?? NO_TALLY, trade, halfLifeDays)
+  return Object.fromEntries(
+    Object.entries(next).filter(([, { orders }]) => orders >= NEXT_TO_NOTHING)
+  )
+}
+
+const lessPart = (tally: EdgeTally, part: EdgeTally): EdgeTally => ({
+  ts: tally.ts,
+  orders: tally.orders - part.orders,
+  expected: tally.expected - part.expected,
+  made: tally.made - part.made,
+  expectedMoney: tally.expectedMoney - part.expectedMoney,
+  madeMoney: tally.madeMoney - part.madeMoney,
+  contracts: tally.contracts - part.contracts,
+})
+
+/** The books without what these runs brought to the tallies. The same books when they brought nothing. */
+export function takeOutRuns(
+  books: EdgeBooks,
+  runIds: readonly string[]
+): EdgeBooks {
+  const gone = new Set(runIds)
+  const tallies = { ...books.tallies }
+  const byRun = { ...books.byRun }
+  let isSame = true
+  for (const [key, parts] of Object.entries(byRun)) {
+    const taken = Object.keys(parts).filter((id) => gone.has(id))
+    if (taken.length === 0) continue
+    isSame = false
+    const left = taken.reduce((tally, id) => {
+      const part = parts[id]
+      return part ? lessPart(tally, part) : tally
+    }, tallies[key] ?? NO_TALLY)
+    if (left.orders < NEXT_TO_NOTHING) delete tallies[key]
+    else tallies[key] = left
+    byRun[key] = Object.fromEntries(
+      Object.entries(parts).filter(([id]) => !gone.has(id))
+    )
+    if (Object.keys(byRun[key]).length === 0) delete byRun[key]
+  }
+  return isSame ? books : { ...books, tallies, byRun }
+}
+
 /**
  * Books the result of a market into the tallies.
  *
@@ -228,44 +311,53 @@ export function settleEdge(
   const { [ticker]: unbought, ...signals } = books.signals
   if (runs === undefined && unbought === undefined) return books
   const tallies = { ...books.tallies }
+  const byRun = { ...books.byRun }
+  const count = (
+    key: string,
+    runId: string | undefined,
+    trade: SettledTrade
+  ): void => {
+    tallies[key] = addTrade(tallies[key] ?? NO_TALLY, trade, halfLifeDays)
+    byRun[key] = partsWith(byRun[key] ?? {}, runId, trade, halfLifeDays)
+  }
   /** The strategies that bought there with a rule that does not buy in turns. */
   const bought = new Set<string>()
-  for (const [runId, one] of Object.entries(runs ?? {})) {
+  for (const [buyer, one] of Object.entries(runs ?? {})) {
     if (one.ids.length > 0 || one.mixed) bought.add(one.key)
-    const position = positions[runId]
+    const position = positions[buyer]
     if (one.mixed || position === undefined) continue
     // A run that is flat made what it made, whatever the result.
     const { realized, fees } = settlePosition(position, result ?? "yes")
-    tallies[one.key] = addTrade(
-      tallies[one.key] ?? NO_TALLY,
-      {
-        ts: now,
-        orders: one.ids.length,
-        qty: one.qty,
-        expected: one.expected,
-        made: realized - fees + one.rounding,
-      },
-      halfLifeDays
-    )
+    // A strategy of several buys as its run and its own id: `orderPrefix`. A run's id has no dash.
+    const [runId] = buyer.split("-", 1)
+    count(one.key, runId, {
+      ts: now,
+      orders: one.ids.length,
+      qty: one.qty,
+      expected: one.expected,
+      made: realized - fees + one.rounding,
+    })
   }
   for (const signal of unbought ?? []) {
     // Without a result nobody knows what the contract would have made.
     if (result === null) break
     // A rule that does not buy in turns asks until its order leaves. Once it has bought, the order is the signal.
     if (!signal.inTurns && bought.has(signal.key)) continue
-    tallies[signal.key] = addTrade(
-      tallies[signal.key] ?? NO_TALLY,
-      {
-        ts: now,
-        orders: 1,
-        qty: CONTRACT,
-        expected: signal.expected,
-        made: unboughtMade(signal, signal.side, result),
-      },
-      halfLifeDays
-    )
+    count(signal.key, signal.runId, {
+      ts: now,
+      orders: 1,
+      qty: CONTRACT,
+      expected: signal.expected,
+      made: unboughtMade(signal, signal.side, result),
+    })
   }
-  return { ...books, tallies, open, signals }
+  return {
+    ...books,
+    tallies,
+    open,
+    signals,
+    ...(Object.keys(byRun).length > 0 && { byRun }),
+  }
 }
 
 const isSide = (value: unknown): value is Side =>
@@ -419,11 +511,18 @@ export function edgeBooksOf(value: unknown): EdgeBooks {
   const signals = eachOf(value.signals, (saved) =>
     Array.isArray(saved) ? saved.map(withTurns) : saved
   )
+  const byRun = Object.fromEntries(
+    Object.entries(isRecord(value.byRun) ? value.byRun : {}).map(
+      ([key, parts]) => [key, only(parts, isTally)]
+    )
+  )
   return {
     tallies: only(value.tallies, isTally),
     orders: only(value.orders, isNoted),
     open: only(open, runs),
     // A bot from before signals were counted saved none.
     signals: only(signals, unbought),
+    // A bot from before runs could be taken out saved no parts.
+    ...(Object.keys(byRun).length > 0 && { byRun }),
   }
 }

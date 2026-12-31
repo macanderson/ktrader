@@ -139,6 +139,28 @@ describe("packing an hour", () => {
     ])
   })
 
+  it("ends a market's gap when the market is unfollowed", async () => {
+    const gap = (id: string, scope: string): Line => ({
+      t: "gap",
+      ...stamp(T + 100),
+      id,
+      cause: "sequence gap",
+      fromTs: T + 90,
+      scope,
+    })
+    const { packed } = await pack([
+      gap("a", "KXBTCD-A"),
+      gap("b", "KXBTCD-B"),
+      gap("c", "*"),
+      { t: "unfollow", ...stamp(T + 500), ticker: "KXBTCD-A" },
+    ])
+    expect(packed.stats.gaps.map(({ id, toTs }) => [id, toTs])).toEqual([
+      ["a", T + 500],
+      ["b", null],
+      ["c", null],
+    ])
+  })
+
   it("ends the gaps of the run before when the recorder starts again within the hour", async () => {
     const gap = (
       seenTs: number,

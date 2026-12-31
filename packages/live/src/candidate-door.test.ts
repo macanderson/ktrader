@@ -202,6 +202,14 @@ describe("candidateRuleProblem", () => {
     expect(candidateRuleProblem(ruleWith({ exit: { after: 30 } }))).toMatch(
       /It sells after 30 seconds/
     )
+    expect(candidateRuleProblem(ruleWith({ every: 30 }))).toMatch(
+      /It buys every 30 seconds/
+    )
+    expect(
+      candidateRuleProblem(
+        ruleWith({ filters: { secondsLeft: { min: 5, max: 45 } } })
+      )
+    ).toMatch(/It buys only between 5 and 45 seconds before the close/)
     expect(
       candidateRuleProblem(
         ruleWith({
