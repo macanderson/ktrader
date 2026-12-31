@@ -452,7 +452,7 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   they lose as much as the rule expected them to make, the stakes are at nothing after
   1,000.
 - **The bot never stops itself over it.** At a share of 0 it still buys a hundredth of a
-  contract on every signal. Such an order counts as much as a large one, so the share comes
+  contract on every signal, or the smallest trade when the owner set one. Such an order counts as much as a large one, so the share comes
   back once the edge does. It also comes back with time, as the old orders fade. In a set it
   buys that hundredth also where another strategy holds the same side, unless the others used
   up the whole stake there.

@@ -41,6 +41,7 @@ import { PAPER_RUN, paperRunStart } from "@ktrader/core/go-live/paper-run"
 import {
   DEFAULT_MONEY,
   edgeFollowing,
+  hasSmallestTrade,
   moneyWarnings,
 } from "@ktrader/core/money"
 import { contractsText } from "@ktrader/core/orders"
@@ -312,7 +313,7 @@ export function edgeWords({
         value: orders,
         note: "Older ones count less",
       },
-      stakeFigure(edge),
+      stakeFigure(edge, hasSmallestTrade(money)),
     ],
     line: edge.sentence,
     about: setting,
@@ -334,7 +335,10 @@ export const runFeesWords = ({
     : `Fees ${paidDollars(feesRun ?? feesTotal)}`
 
 /** What the measured edge does to a stake right now, as a figure. Both ends are said as they are, not as a rounded percent. */
-function stakeFigure({ follows, share }: EdgeStatus): Figure {
+function stakeFigure(
+  { follows, share }: EdgeStatus,
+  hasLeast: boolean
+): Figure {
   const label = "Stakes are at"
   if (!follows)
     return {
@@ -342,9 +346,13 @@ function stakeFigure({ follows, share }: EdgeStatus): Figure {
       value: "100%",
       note: "They do not follow the measured edge",
     }
-  // With none of the edge the bot still buys a hundredth of a contract on a signal: it never stops measuring.
+  // With none of the edge the bot still buys on a signal, a hundredth of a contract or the smallest trade: it never stops measuring.
   if (share <= 0)
-    return { label, value: "0.01 contracts", note: "On each signal" }
+    return {
+      label,
+      value: hasLeast ? "Your smallest trade" : "0.01 contracts",
+      note: "On each signal",
+    }
   return {
     label,
     value: share >= 1 ? "100%" : sharePercent(share),

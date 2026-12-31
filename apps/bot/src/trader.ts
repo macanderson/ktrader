@@ -95,6 +95,7 @@ import {
   endingOf,
   expectedEdge,
   followsEdge,
+  hasSmallestTrade,
   isOlder,
   isShortOfCash,
   isWrongSize,
@@ -3480,7 +3481,8 @@ export class Trader {
     const follows =
       money !== null && followsEdge(money) && sizes.followsEdge === true
     const reading = this.edgeOf(books, tally, now, from)
-    const sentence = edgeSentence(reading, follows, from)
+    const hasLeast = money !== null && hasSmallestTrade(money)
+    const sentence = edgeSentence(reading, follows, from, hasLeast)
     return { ...reading, follows, sentence }
   }
 

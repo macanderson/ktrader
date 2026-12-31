@@ -1673,6 +1673,17 @@ describe("the measured edge on the Setup tab", () => {
       value: "0.01 contracts",
       note: "On each signal",
     })
+    // The owner's smallest trade is more than that, and it holds for this stake too.
+    for (const least of [
+      { minTrade: 10_000_000 },
+      { shares: { minTrade: 0.01 } },
+    ])
+      expect(
+        words(
+          { edge: { ...edge, share: 0, measured: -0.2 } },
+          { money: { ...DEFAULT_MONEY, ...least } }
+        )?.figures[2]?.value
+      ).toBe("Your smallest trade")
     const stakes = (share: number) =>
       words({ edge: { ...edge, share, measured: share } })?.figures[2]?.value
     expect(stakes(1)).toBe("100%")

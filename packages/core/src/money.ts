@@ -424,6 +424,13 @@ export function tradeBounds(
   }
 }
 
+/** Whether the owner set a smallest trade, as a sum or as a share. `stakeQty` then raises every stake to it, also one that fell to nothing. */
+export const hasSmallestTrade = ({
+  minTrade,
+  shares = {},
+}: Pick<BotMoney, "minTrade" | "shares">): boolean =>
+  (shares.minTrade ?? minTrade) > 0
+
 /**
  * The limits that are in force right now, every one a sum or none. A loss limit
  * that is a share of the account is worked out from what the account was worth
@@ -462,7 +469,8 @@ export interface StakeShares {
    * The share of the expected edge that the strategy's own orders brought in, 0 to
    * 1: `readEdge` in `edge-track.ts`. Only a Kelly stake is multiplied by it, and
    * only while the owner has the stakes follow the edge. At 0 the bot still buys
-   * a hundredth of a contract on a signal, so it keeps measuring.
+   * a hundredth of a contract on a signal, or the owner's smallest trade, so it
+   * keeps measuring.
    */
   edge?: number
   /**
@@ -470,7 +478,7 @@ export interface StakeShares {
    * several at once. 1 is all of it, and more than 1 is allowed. The owner's
    * smallest and largest trade are for one order, so they are not multiplied. A
    * market that is to get nothing is left out: a part of 0 still buys a hundredth
-   * of a contract.
+   * of a contract, or the smallest trade.
    */
   share?: number
   /**
