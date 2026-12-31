@@ -1,6 +1,6 @@
 /** `shepherd_read` as the agent, MCP, the command line and HTTP get it. */
 import { ask, settle, take } from "@ktrader/capabilities/approval"
-import { beforeEach, expect, it } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import {
   saveShepherdState,
@@ -23,12 +23,13 @@ interface Read {
   mayCostDollarsAWake: number | null
   nextDayWakes: string
   problem: string | null
+  changesProblem: string | null
   older: string | null
   wakes: {
     wake: string
     report: string | null
     problem: string | null
-    changes: { summary: string; state: string; outcome: string | null }[]
+    changes: { summary: string; state: string; outcome: string | null }[] | null
   }[]
 }
 
@@ -57,6 +58,10 @@ let asker: Asker
 beforeEach(() => {
   tools = { ...testTools(), env: { SHEPHERD_WAKE_LIMIT_USD: "2" } }
   asker = { viewer: OWNER, tools, via: "mcp", conversation: null }
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 const answerTo = async (input: object) =>
@@ -91,6 +96,7 @@ it("says that the shepherd is off, how to switch it on, and that it never woke",
     // It is 28 December, 19:22 UTC.
     nextDayWakes: "2026-12-29T12:00:00.000Z",
     problem: null,
+    changesProblem: null,
     older: null,
     wakes: [],
   })
@@ -118,7 +124,7 @@ it("tells its newest wakes, each with the changes of its own", async () => {
   expect(
     newest.wakes.map(({ report, changes }) => [
       report,
-      changes.map(({ summary }) => summary),
+      changes?.map(({ summary }) => summary),
     ])
   ).toEqual([
     ["Report of three.", ["Change c."]],
@@ -195,6 +201,23 @@ it("says why a wake did not end well", async () => {
   expect((await read()).wakes).toMatchObject([
     { report: null, problem: problem.text },
   ])
+})
+
+it("tells the reports also when the log of changes is damaged, and says that the changes are not known", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined)
+  await saveWake(tools.store, OWNER, wakeAt(NOW - HOUR, "one"))
+  await change("a", "one", NOW - HOUR + 1_000)
+  await tools.store.write("agent/owner/approvals.json", "not json")
+  const all = await read()
+  expect(all.changesProblem).toContain("cannot be read")
+  expect(all.wakes).toMatchObject([
+    { report: "Report of one.", problem: null, changes: null },
+  ])
+  expect(await read<object>({ wake: all.wakes[0]?.wake })).toMatchObject({
+    report: "Report of one.",
+    changes: null,
+    changesProblem: all.changesProblem,
+  })
 })
 
 it("shows the others when one wake is damaged", async () => {

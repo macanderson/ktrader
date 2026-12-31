@@ -9,6 +9,7 @@ import {
   type ShepherdWake,
 } from "../shepherd/store"
 import { CUT_OFF, nextDayTs } from "../shepherd/wake"
+import { logError } from "../log"
 
 import { type Context, no, type Reader, yes } from "./handler"
 import { at } from "./plain"
@@ -17,25 +18,41 @@ import { changesBetween } from "./store"
 /** A run of its job is over by then. A wake that has no end yet was cut off. */
 const OVER_AFTER_MS = 15 * 60_000
 
-/** What these wakes changed. The log of changes has a wake's id as the conversation. */
+/** What these wakes changed, and what is wrong when nobody can tell: the reports are told all the same. */
+interface Changed {
+  changes: Approval[] | null
+  changesProblem: string | null
+}
+
+/** The log of changes has a wake's id as the conversation. */
 async function changesOf(
   wakes: readonly ShepherdWake[],
   { tools, viewer }: Context
-): Promise<Approval[]> {
-  if (wakes.length === 0) return []
+): Promise<Changed> {
+  if (wakes.length === 0) return { changes: [], changesProblem: null }
   const starts = wakes.map(({ startedTs }) => startedTs)
-  return changesBetween(
-    tools.store,
-    viewer,
-    Math.min(...starts),
-    Math.max(...starts) + OVER_AFTER_MS
-  )
+  try {
+    const changes = await changesBetween(
+      tools.store,
+      viewer,
+      Math.min(...starts),
+      Math.max(...starts) + OVER_AFTER_MS
+    )
+    return { changes, changesProblem: null }
+  } catch (error) {
+    logError("reading what the shepherd changed", error)
+    return {
+      changes: null,
+      changesProblem:
+        "The log of changes cannot be read, so nobody can tell what these wakes changed. The log of the app says why.",
+    }
+  }
 }
 
 const plainWake = (
   name: string,
   wake: ShepherdWake,
-  changes: readonly Approval[],
+  changes: readonly Approval[] | null,
   now: number
 ) => ({
   wake: name,
@@ -53,15 +70,16 @@ const plainWake = (
     wake.endedTs === null && now - wake.startedTs > OVER_AFTER_MS
       ? CUT_OFF
       : (wake.problem?.text ?? null),
-  changes: changes
-    .filter(({ conversation }) => conversation === wake.id)
-    .map((one) => ({
-      time: at(one.askedTs),
-      capability: one.capability,
-      summary: one.summary,
-      state: stateAt(one, now),
-      outcome: one.outcome,
-    })),
+  changes:
+    changes
+      ?.filter(({ conversation }) => conversation === wake.id)
+      .map((one) => ({
+        time: at(one.askedTs),
+        capability: one.capability,
+        summary: one.summary,
+        state: stateAt(one, now),
+        outcome: one.outcome,
+      })) ?? null,
   questions: wake.asked.length,
   costDollars: inWholeCents(wake.costUsd),
   countedDollars: inWholeCents(wake.countedUsd),
@@ -86,8 +104,10 @@ export const readShepherd: Reader<"shepherd_read"> = async (
         "no_wake",
         'There is no such wake, or it cannot be read. Take "wake" from the list, as it is.'
       )
+    const { changes, changesProblem } = await changesOf([wake], context)
     return yes({
-      ...plainWake(name, wake, await changesOf([wake], context), now),
+      ...plainWake(name, wake, changes, now),
+      changesProblem,
       asked: wake.asked,
       brief: wake.brief,
     })
@@ -96,7 +116,7 @@ export const readShepherd: Reader<"shepherd_read"> = async (
     readShepherdState(store, viewer),
     readWakes(store, viewer, { before, most }),
   ])
-  const changes = await changesOf(
+  const { changes, changesProblem } = await changesOf(
     wakes.flatMap(({ wake }) => (wake ? [wake] : [])),
     context
   )
@@ -107,6 +127,7 @@ export const readShepherd: Reader<"shepherd_read"> = async (
     mayCostDollarsAWake: power.isOn ? power.limitUsd : null,
     nextDayWakes: at(nextDayTs(now)),
     problem: state.problem,
+    changesProblem,
     older,
     wakes: wakes.map(({ name, wake }) =>
       wake
