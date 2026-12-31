@@ -87,3 +87,19 @@ func TestACrashLeavesAFileThatReadsToItsLastAnswer(t *testing.T) {
 		t.Fatalf("read back %+v", lines)
 	}
 }
+
+// The first start of a machine: nothing has made REFERENCE_DIR yet.
+func TestAFolderThatIsNotThereYetHoldsNoFiles(t *testing.T) {
+	found, err := recoverSegments(filepath.Join(t.TempDir(), "not-made-yet"))
+	if err != nil || len(found) != 0 {
+		t.Fatalf("a first start must find no files and no error: %v, %v", found, err)
+	}
+	// Anything else that stops the walk is still an error.
+	file := filepath.Join(t.TempDir(), "a-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recoverSegments(filepath.Join(file, "below")); err == nil {
+		t.Fatal("a folder below a file was read as empty")
+	}
+}

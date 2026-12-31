@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -324,5 +325,222 @@ func TestACursorThatComesBackEndsThePass(t *testing.T) {
 	}
 	if p := r.state.read("series"); p.Cursor != "" || p.Whole != 0 {
 		t.Fatalf("the next try must start at the first page: %+v", p)
+	}
+}
+
+// Decision 1 of the all-data plan: nothing that Kalshi sends is dropped without a word. An
+// answer's fields beside its list and its cursor are no objects of the list, so they get a
+// line of their own.
+func TestWhatAnAnswerHoldsBesideItsListIsKept(t *testing.T) {
+	fake := newFakeKalshi(t)
+	fake.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"events":[{"event_ticker":"KXMADEUP-1"}],"milestones":[{"id":"made-up-stone","n":2.50}],`+"\n"+`"field_of_tomorrow":"kept <&>","cursor":""}`)
+	})
+	dir := t.TempDir()
+	r := start(t, fake, dir, newClock())
+	if err := r.whole(t.Context(), wholeLists[1]); err != nil {
+		t.Fatal(err)
+	}
+	var beside []string
+	for _, w := range readFiles(t, dir) {
+		if w.Event == "unlisted" {
+			if w.stream != "events" || w.List != "events" {
+				t.Fatalf("the line stands in stream %s for the list %s", w.stream, w.List)
+			}
+			beside = append(beside, w.whole)
+		}
+	}
+	want := `{"type":"tape","event":"unlisted","list":"events","path":"/events","query":"limit=200","fields":{"field_of_tomorrow":"kept <&>","milestones":[{"id":"made-up-stone","n":2.50}]}}`
+	if !slices.Equal(beside, []string{want}) {
+		t.Fatalf("beside the list Kalshi sent milestones and field_of_tomorrow. Lines that keep them: %q, want %q", beside, want)
+	}
+	if got := r.unlisted(); !reflect.DeepEqual(got, map[string][]string{"events": {"field_of_tomorrow", "milestones"}}) {
+		t.Fatalf("/health would name %v", got)
+	}
+}
+
+func TestAnAnswerOfListAndCursorAloneGetsNoSuchLine(t *testing.T) {
+	fake, _ := exchange(t)
+	dir := t.TempDir()
+	r := start(t, fake, dir, newClock())
+	if err := r.wholeRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range readFiles(t, dir) {
+		if w.Event == "unlisted" {
+			t.Fatalf("a line for fields that were not there: %s", w.whole)
+		}
+	}
+	if got := r.unlisted(); len(got) != 0 {
+		t.Fatalf("/health would name %v", got)
+	}
+}
+
+// The mark of a list of changes is the start of its round. Set to its end, what changed
+// while a long round ran would be asked for by no later round.
+func TestWhatChangesDuringALongRoundIsAskedForByTheNext(t *testing.T) {
+	fake, _ := exchange(t)
+	dir, c := t.TempDir(), newClock()
+	r := start(t, fake, dir, c)
+	if err := r.changeRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.pass(time.Hour)
+	began := c.now().Unix()
+	long, changed := true, ""
+	fake.before = func(_ int, req *http.Request) (int, http.Header) {
+		if !long || req.URL.Path != "/markets" || !req.URL.Query().Has("min_updated_ts") {
+			return 0, nil
+		}
+		// Kalshi takes five minutes over this answer, longer than the overlap. A market changes
+		// in the middle of them, too late for the answer.
+		long = false
+		c.pass(5 * time.Minute)
+		after := func() {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			m := &fake.markets[0]
+			m.raw = strings.Replace(m.raw, `"status":"finalized"`, `"status":"amended"`, 1)
+			m.updated, changed = began+150, m.raw
+		}
+		// The fake holds its lock while this runs.
+		go after()
+		return 0, nil
+	}
+	if err := r.changeRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.state.read("markets-changed").Since; got < began || got > began+1 {
+		t.Fatalf("the mark is %d, want the start of the round, %d: the round ended at %d", got, began, began+300)
+	}
+	// The change is in Kalshi's list now, whatever the goroutine's turn was.
+	for range 1000 {
+		fake.mu.Lock()
+		done := changed != ""
+		fake.mu.Unlock()
+		if done {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	c.pass(time.Minute)
+	if err := r.changeRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	have := marketLines(t, dir)
+	if got := have[fake.markets[0].name]; len(got) == 0 || got[len(got)-1] != changed {
+		t.Fatalf("the market changed 150 seconds into a round of 300, and no later round wrote it: %q", got)
+	}
+}
+
+// A page in the middle of a whole list that Kalshi refuses: the next try starts at the
+// first page, each try waits twice as long as the one before, and `/health` says so.
+func TestAWholeListThatKalshiRefusesIsTriedEverMoreSeldomAndHealthSaysSo(t *testing.T) {
+	fake, _ := exchange(t)
+	refuses := true
+	fake.before = func(_ int, req *http.Request) (int, http.Header) {
+		q := req.URL.Query()
+		if refuses && req.URL.Path == "/markets" && q.Get("mve_filter") == "exclude" && q.Get("cursor") == "page-from-6" {
+			return http.StatusBadRequest, nil
+		}
+		return 0, nil
+	}
+	dir, c := t.TempDir(), newClock()
+	r := start(t, fake, dir, c)
+	h := &report{r: r, bucket: &store{}, behind: 30 * time.Minute, started: c.now()}
+	markets := wholeLists[2]
+	tries := func() int {
+		n := 0
+		for _, asked := range fake.requests("/markets") {
+			if strings.Contains(asked, "mve_filter=exclude") && !strings.Contains(asked, "cursor=") {
+				n++
+			}
+		}
+		return n
+	}
+	if err := r.wholeRound(t.Context()); err == nil {
+		t.Fatal("Kalshi refused a page and the round says nothing")
+	}
+	if p := r.state.read(markets.name); p.Cursor != "" || p.Began != 0 || p.Whole != 0 {
+		t.Fatalf("after a refusal the next try must start at the first page, and the list is not whole: %+v", p)
+	}
+	if tries() != 1 {
+		t.Fatalf("%d tries", tries())
+	}
+	if got := h.problems(c.now()); len(got) != 0 {
+		t.Fatalf("one refusal is no alarm yet: %v", got)
+	}
+	// A round a minute, as main.go runs them, for a day.
+	for range 24 * 60 {
+		c.pass(time.Minute)
+		_ = r.wholeRound(t.Context())
+		h.caughtUp.Store(c.now().UnixNano())
+	}
+	// 1, 2, 4, ... minutes apart up to 6 hours: 9 tries in the first 6 hours, then 3 more.
+	if got := tries(); got < 10 || got > 14 {
+		t.Fatalf("%d tries in a day, want each to wait twice as long as the one before, up to 6 hours", got)
+	}
+	if got := len(marketLines(t, dir)["KXMADEUP-27JAN01-T0"]); got > 14 {
+		t.Fatalf("the first page was written %d times in a day", got)
+	}
+	problems := h.problems(c.now())
+	if len(problems) != 1 || !strings.Contains(problems[0], "the whole list markets") {
+		t.Fatalf("a list that failed for a day: /health says %v", problems)
+	}
+	// Kalshi answers again: the next try makes the list whole, and the alarm ends.
+	fake.mu.Lock()
+	refuses = false
+	fake.mu.Unlock()
+	c.pass(6 * time.Hour)
+	if err := r.wholeRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if p := r.state.read(markets.name); p.Whole == 0 || p.Failures != 0 || p.Failing != 0 || p.Retry != 0 {
+		t.Fatalf("the list is whole now: %+v", p)
+	}
+	if got := h.problems(c.now()); len(got) != 0 {
+		t.Fatalf("all is well again and /health says %v", got)
+	}
+	have := marketLines(t, dir)
+	for i := range 8 {
+		if name := fmt.Sprintf("KXMADEUP-27JAN01-T%d", i); len(have[name]) == 0 {
+			t.Fatalf("%s has no line", name)
+		}
+	}
+}
+
+// A request that Kalshi answers with 5xx is asked again for ever, by design. `/health` must
+// say so, or a whole list stands still without a word.
+func TestARequestThatKalshiNeverAnswersIsNamedByHealth(t *testing.T) {
+	fake, _ := exchange(t)
+	dir, c := t.TempDir(), newClock()
+	r := start(t, fake, dir, c)
+	h := &report{r: r, bucket: &store{}, behind: 30 * time.Minute, started: c.now()}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	var first []string
+	asked := 0
+	fake.before = func(_ int, req *http.Request) (int, http.Header) {
+		if req.URL.Path != "/series" {
+			return 0, nil
+		}
+		asked++
+		h.caughtUp.Store(c.now().UnixNano())
+		if got := h.problems(c.now()); len(got) != 0 && first == nil {
+			first = got
+		}
+		if asked == 100 {
+			stop()
+		}
+		return http.StatusBadGateway, nil
+	}
+	if err := r.whole(ctx, wholeLists[0]); err == nil {
+		t.Fatal("the list ended without an answer")
+	}
+	if len(first) != 1 || !strings.Contains(first[0], "/series") {
+		t.Fatalf("Kalshi answered 502 a hundred times, for more than an hour: /health said %v", first)
+	}
+	if got := h.problems(c.now()); len(got) != 0 {
+		t.Fatalf("no request is under way any more and /health says %v", got)
 	}
 }

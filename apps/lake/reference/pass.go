@@ -31,6 +31,9 @@ type recorder struct {
 	pages, lines, failures atomic.Int64
 }
 
+// unlisted gives, for each list, the names of the fields that Kalshi sent beside the list.
+func (r *recorder) unlisted() map[string][]string { return nil }
+
 func (r *recorder) note(kind, event string, fields map[string]any) error {
 	return r.out.write(streamOf[kind], r.now().UnixNano(), [][]byte{note(event, fields)})
 }
