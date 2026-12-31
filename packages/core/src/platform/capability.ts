@@ -94,7 +94,7 @@ export interface CapabilityCall {
   /** The account it is for. It comes from the session or the credential, never from the request. */
   accountId: string
   /** The bot it acts on, as stored. Null for a capability that acts on no bot. */
-  bot: { id: string; realMoney: boolean } | null
+  bot: { id: string } | null
 }
 
 export interface CallRefusal {

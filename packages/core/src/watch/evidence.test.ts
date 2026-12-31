@@ -4,6 +4,7 @@ import { createRandom } from "../testing/random"
 import type { Random } from "../testing/random"
 import {
   addEvidence,
+  eDetectorLevel,
   isAlarm,
   runLengthFor,
   startEDetector,
@@ -69,12 +70,50 @@ describe("evidence that a stream has fallen below its line", () => {
   })
 
   it.each<[string, number, number]>([
-    ["a surplus above the largest there can be", 1.01, 1],
     ["a surplus that is no number", Number.NaN, 1],
     ["an endless loss", Number.NEGATIVE_INFINITY, 1],
     ["no largest surplus", 0.5, 0],
   ])("is refused for %s", (_name, surplus, most) => {
     expect(shortfallEvidence(surplus, most)).toBeNull()
+  })
+})
+
+describe("a surplus above the largest there was said to be", () => {
+  it("counts, and no bet falls below zero", () => {
+    expect(shortfallEvidence(2, 1)).toEqual(
+      BET_FRACTIONS.map((fraction) => 1 - 2 * fraction)
+    )
+    expect(shortfallEvidence(3, 1)?.slice(0, 2)).toEqual([0, 0.25])
+  })
+
+  it("is fair up to twice that limit and no longer beyond it", () => {
+    // Each stream is worth nothing on average, so fair evidence is expected to be 1.
+    for (const one of expectedOf([
+      [2 * DOLLAR, 1 / 3],
+      [-DOLLAR, 2 / 3],
+    ]))
+      expect(one).toBeCloseTo(1, 12)
+    const [largest, ...others] = expectedOf([
+      [3 * DOLLAR, 1 / 4],
+      [-DOLLAR, 3 / 4],
+    ])
+    expect(largest).toBeCloseTo(1.125, 12)
+    for (const one of others) expect(one).toBeCloseTo(1, 12)
+  })
+
+  it("lets a detector stay silent on a stream above its line", () => {
+    // +3 and -1 in turn: 1 a round. Without the rounds of +3 the alarm would ring within 50 rounds.
+    let detector = startEDetector(BET_PARTS)
+    let highest = 0
+    for (let round = 0; round < 2_000; round++) {
+      detector = addEvidence(
+        detector,
+        shortfallEvidence(round % 2 === 0 ? 3 : -1, 1)
+      )
+      highest = Math.max(highest, eDetectorLevel(detector))
+    }
+    expect(detector).toMatchObject({ seen: 2_000, refused: 0 })
+    expect(highest).toBeLessThan(2)
   })
 })
 
@@ -222,6 +261,8 @@ describe("a detector on the results of a rule", () => {
     // The price a few minutes later scatters far less, so the same loss shows far sooner there.
     expect(roundsToSee(0.02, 0.08, TEN_YEARS)).toBe(409)
     expect(roundsToSee(0, 0.5, TEN_YEARS)).toBe(Number.POSITIVE_INFINITY)
+    for (const runLength of [1, 0.5, 0, Number.NaN])
+      expect(roundsToSee(0.02, 0.5, runLength)).toBe(Number.POSITIVE_INFINITY)
   })
 })
 
