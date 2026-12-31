@@ -30,6 +30,7 @@ it("hands over the newest two nights of every coin and what was learned from the
   expect(await read()).toEqual({
     numbers: { nights: {}, learned: {} },
     through: {},
+    standInFrom: { nightly: {}, nights: {} },
   })
 
   await leaveNights(store, "BTC", [NIGHT - 2 * DAY, NIGHT - DAY, NIGHT])
@@ -50,6 +51,7 @@ it("hands over the newest two nights of every coin and what was learned from the
       learned: { KXBTC15M: learned },
     },
     through: { KXBTC15M: NIGHT + 5 },
+    standInFrom: { nightly: {}, nights: {} },
   })
 })
 
@@ -78,6 +80,30 @@ it("reads a coin's nights again only when there is a new one, and hands over the
   expect(third.numbers.nights["BTC"]?.[0]).toBe(
     first.numbers.nights["BTC"]?.[0]
   )
+})
+
+it("says what the bot's server has made in place of the web app, until that makes it again", async () => {
+  const { store } = watched()
+  await leaveNights(store, "BTC", [NIGHT - DAY])
+  await leaveNights(store, "ETH", [NIGHT - DAY])
+  await leaveNightlyTrust(store, "KXBTC15M", NIGHT)
+  const read = createNightlyReader(store)
+  const nobody = { nightly: {}, nights: {} }
+  expect((await read()).standInFrom).toEqual(nobody)
+  await leaveNights(store, "BTC", [NIGHT], true)
+  await leaveNights(store, "BTC", [NIGHT + DAY], true)
+  await leaveNightlyTrust(store, "KXBTC15M", NIGHT + DAY, NIGHT)
+  // A day of the index that does not load, and the night of another coin, say nothing about Bitcoin's.
+  const stuck = { BTC: { to: NIGHT + 2 * DAY, since: NIGHT + 2 * DAY } }
+  await rememberNights(store, { stuck })
+  await leaveNights(store, "ETH", [NIGHT])
+  expect((await read()).standInFrom).toEqual({
+    nightly: { KXBTC15M: NIGHT },
+    nights: { BTC: NIGHT - DAY },
+  })
+  await leaveNights(store, "BTC", [NIGHT + 2 * DAY])
+  await leaveNightlyTrust(store, "KXBTC15M", NIGHT + 2 * DAY)
+  expect((await read()).standInFrom).toEqual(nobody)
 })
 
 it("goes on with the nights it has when their document is lost", async () => {

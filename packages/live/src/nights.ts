@@ -17,6 +17,7 @@ import {
   isMoment,
   isNumber,
   listOf,
+  orMissing,
   recordOf,
   shape,
 } from "@ktrader/db/check"
@@ -24,7 +25,16 @@ import type { Check } from "@ktrader/db/check"
 
 import { midnightBefore } from "./nightly-odds"
 
-const DAY = 86_400_000
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** A night's numbers are there minutes after its midnight, and hold until the next one. An older one is late. */
+export const NIGHT_LATE_MS = 27 * HOUR
+/**
+ * The same for the last night that the web app made, where the bot's server makes them: two
+ * are missing. The job cannot make up for the first one, so that one says nothing about
+ * whether it works by now. The next midnight does.
+ */
+export const NIGHT_LEFT_MS = NIGHT_LATE_MS + DAY
 /** More than any rule that is replayed needs: the odds of older days are saved with their markets. */
 const NIGHTS = 200
 
@@ -128,11 +138,18 @@ export interface NightsState {
   nights: Record<string, number>
   /** By coin: the last day of its index that did not load, by its last midnight, and when that was first so. */
   stuck: Record<string, { to: number; since: number }>
+  /**
+   * By coin whose newest night was made by the bot's server in place of the web app: the
+   * last one that the web app had made before. Its next night takes the coin out. Missing
+   * when there is none.
+   */
+  standInFrom?: Record<string, number>
 }
 
 const isState = shape<NightsState>({
   nights: recordOf(isMoment),
   stuck: recordOf(shape({ to: isMoment, since: isMoment })),
+  standInFrom: orMissing(recordOf(isMoment)),
 })
 const stateDocument = jsonDocument<NightsState>("jobs/nights.json", (saved) =>
   isState(saved) ? saved : null
@@ -143,15 +160,28 @@ export const readNightsState = async (
 ): Promise<NightsState> =>
   (await stateDocument.load(store)).value ?? { nights: {}, stuck: {} }
 
-/** Adds to what the state says about single coins. */
+/** Adds to what the state says about single coins. `isStandIn` when the bot's server has made these nights. */
 export const rememberNights = (
   store: DocumentStore,
-  { nights, stuck }: Partial<NightsState>
+  { nights = {}, stuck }: Partial<Pick<NightsState, "nights" | "stuck">>,
+  isStandIn = false
 ): Promise<void> =>
-  updateDocument(store, stateDocument, (saved) => ({
-    nights: { ...saved?.nights, ...nights },
-    stuck: { ...saved?.stuck, ...stuck },
-  }))
+  updateDocument(store, stateDocument, (saved) => {
+    const known = saved?.standInFrom ?? {}
+    const others = Object.entries(known).filter(([coin]) => !(coin in nights))
+    // A coin that never had a night has none of the web app's. Its first one stands for that moment.
+    const mine = Object.entries(nights).map(
+      ([coin, ts]) => [coin, known[coin] ?? saved?.nights[coin] ?? ts] as const
+    )
+    const standInFrom = [...others, ...(isStandIn ? mine : [])]
+    return {
+      nights: { ...saved?.nights, ...nights },
+      stuck: { ...saved?.stuck, ...stuck },
+      ...(standInFrom.length > 0 && {
+        standInFrom: Object.fromEntries(standInFrom),
+      }),
+    }
+  })
 
 /** The midnight at which the newest night of a coin stops to hold. 0 when it has none. */
 export const nightsHoldUntil = (

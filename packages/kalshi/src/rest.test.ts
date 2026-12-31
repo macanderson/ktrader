@@ -280,6 +280,22 @@ describe("sending", () => {
     await expect(reading).rejects.toThrow("page closed")
     expect(requests).toHaveLength(1)
   })
+
+  it("stops every read when the whole client is called off, and lets orders go on", async () => {
+    const stop = new AbortController()
+    const { rest, requests } = connect(
+      () => {
+        stop.abort(new Error("told to end"))
+        return new Error("aborted")
+      },
+      { signal: stop.signal }
+    )
+    await expect(rest.read("/x")).rejects.toThrow("told to end")
+    expect(requests).toHaveLength(1)
+    const order = await rest.send({ method: "DELETE", path: "/orders" })
+    expect(order.message).toBe("The connection to Kalshi failed.")
+    expect(requests[1]?.init?.signal?.aborted).toBe(false)
+  })
 })
 
 describe("reading", () => {

@@ -3,7 +3,7 @@
  *
  * 1. a job without a good run: failing, stopped, never run
  * 2. work that falls behind although the runs end well: the saved days, the nightly
- *    numbers, the nightly tests, the test of a setup
+ *    numbers, what the bot's server does for a job, the nightly tests, the test of a setup
  * 3. the watch: its three hours, a sign that has not taken a saved day, a sign that
  *    read nothing
  * 4. the judge of the candidates: its three hours, a day that it has not taken, what
@@ -207,6 +207,53 @@ describe("jobsHealth", () => {
     expect(health.problems).toEqual([
       "The nightly numbers of Ethereum, Solana are old. The oldest are from 2026-12-26 00:00 UTC.",
     ])
+  })
+
+  it("names a job whose work the bot's server does, although nothing is behind", async () => {
+    // The server has learned about these windows for hours. The runs of the job end well all the same.
+    const { load } = fakePast({ since: TODAY - DAY })
+    const byServer = (now: number) =>
+      advanceTrust(store, "KXBTC15M", load, now, undefined, undefined, true)
+    const learnedAt = NOW - (NOW % (15 * MINUTE))
+    const later = learnedAt + 6 * HOUR
+    for (const series of PAST_SERIES)
+      while (
+        await (series === "KXBTC15M"
+          ? byServer(later)
+          : advanceTrust(store, series, load, later))
+      );
+    const minute = async (now: number) => {
+      await saveRun(store, "minute", { ts: now, failed: null })
+      const { late, problems } = await look(now)
+      return late.includes("minute")
+        ? problems.filter((one) => /minute|earn/.test(one))
+        : []
+    }
+    const says =
+      "The minute job has learned nothing from KXBTC15M since 2026-12-28 17:00 UTC. The bot's server does it."
+    expect(await minute(later)).not.toContain(says)
+    expect(await minute(later + 1)).toContain(says)
+    await advanceTrust(store, "KXBTC15M", load, later + 15 * MINUTE)
+    expect(await minute(later + 15 * MINUTE)).not.toContain(says)
+
+    // It has made the nights as well. One of them the job could not make up for.
+    const nights = (from: number) =>
+      store.write(
+        "jobs/nights.json",
+        JSON.stringify({
+          nights: { BTC: TODAY, ETH: TODAY },
+          stuck: {},
+          standInFrom: { BTC: from },
+        })
+      )
+    await nights(TODAY - DAY)
+    expect((await look()).late).not.toContain("nights")
+    await nights(TODAY - 2 * DAY)
+    const { late, problems } = await look()
+    expect(late).toContain("nights")
+    expect(problems).toContain(
+      "The nights job has made no nightly numbers for Bitcoin since those of 2026-12-26 00:00 UTC. The bot's server does it. Only the next midnight UTC shows whether the job works again."
+    )
   })
 
   it("names the datasets whose nightly tests are far behind", async () => {

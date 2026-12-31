@@ -361,6 +361,122 @@ describe("the learning that the bots trade by", () => {
     ])
     expect(look({ learning: { problem: null } })).toEqual([])
   })
+
+  const TOLD = "ktrader: the bot's server learns in place of the web app"
+  const BACK = "ktrader: the web app learns again"
+  /** What the bot's server learned last, each with the hours since the web app has. A name of letters alone is a coin's. */
+  const byServer = (hours, { isTraded = true, problem = null } = {}) => ({
+    learning: {
+      problem,
+      standIn: Object.entries(hours).map(([name, ago]) => {
+        const job = /^KX/.test(name) ? "minute" : "nights"
+        const ts = NOW - ago * HOUR
+        return { key: `${job} ${name}`, job, name, ts, isTraded }
+      }),
+    },
+  })
+  const WELL = byServer({})
+  const LONG = { KXBTC15M: 40, KXETH15M: 41 }
+  const byNobody = (hours) =>
+    byServer(hours, { problem: "Nothing new was learned." })
+
+  it("is told once when the web app is a day and a half behind the bot's server, and once when it learns again", () => {
+    const { look } = owner()
+    expect(look(WELL)).toEqual([])
+    expect(look(byServer({ KXBTC15M: 35 }))).toEqual([])
+    const [message, ...rest] = look(byServer(LONG))
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe(TOLD)
+    expect(message?.text).toMatch(
+      /^The web app's minute job has learned nothing about KXBTC15M and KXETH15M since 2026-12-26 23:00 UTC\.\n\n/
+    )
+    expect(look(byServer(LONG))).toEqual([])
+    // Between two runs nobody can tell.
+    expect(look({ learning: null })).toEqual([])
+    expect(look(byServer(LONG))).toEqual([])
+    // It has learned about one of them by itself, and not about the other.
+    expect(look(byServer({ KXETH15M: 41 }))).toEqual([])
+    const [back, ...more] = look(WELL)
+    expect(more).toEqual([])
+    expect(back).toMatchObject({
+      subject: BACK,
+      text: "The web app's minute job does its work again, and the bot's server has stopped doing it. You do not have to do anything.",
+    })
+    expect(look(WELL)).toEqual([])
+  })
+
+  it("is one message for each change, also when nobody learned for a while", () => {
+    const { look } = owner()
+    const next = (facts) => subjects(look(facts))
+    const old = ["ktrader: what the bots have learned is old or gone"]
+    const fresh = ["ktrader: the learning is up to date again"]
+    expect(next(byNobody(LONG))).toEqual(old)
+    expect(next(byServer(LONG))).toEqual([TOLD])
+    expect(next(byNobody(LONG))).toEqual(old)
+    // Who learns was told already.
+    expect(next(byServer(LONG))).toEqual(fresh)
+    expect(next(byNobody(LONG))).toEqual(old)
+    expect(next(WELL)).toEqual(fresh)
+    expect(next(WELL)).toEqual([])
+  })
+
+  it("names every job that has stopped, in one message when they stopped together", () => {
+    const { look } = owner()
+    // They stopped at ten in the evening. The newest night was that of the midnight before.
+    expect(look(byServer({ Bitcoin: 51, KXBTC15M: 29 }))).toEqual([])
+    const [both, ...rest] = look(byServer({ Bitcoin: 51.5, KXBTC15M: 29.5 }))
+    expect(rest).toEqual([])
+    expect(both?.text).toMatch(
+      /^The web app's minute job has learned nothing about KXBTC15M since \S+ \S+ UTC\. The web app's nights job has made no nightly numbers for Bitcoin since those of 2026-12-26 11:30 UTC\.\n\n/
+    )
+    expect(look(byServer({ Bitcoin: 62, KXBTC15M: 40 }))).toEqual([])
+    // The next night shows that the nights job works, a day after the minute job.
+    expect(look(byServer({ Bitcoin: 62 }))).toEqual([])
+    expect(look(WELL)).toMatchObject([
+      {
+        subject: BACK,
+        text: expect.stringMatching(
+          /^The web app's minute job and nights job do their work again, and/
+        ),
+      },
+    ])
+  })
+
+  it("is told of the second job when that stops while the first one is still away", () => {
+    const { look } = owner()
+    expect(subjects(look(byServer({ Bitcoin: 52 })))).toEqual([TOLD])
+    // The hourly contracts wait for hours for a result, so the server learns them along with the night.
+    expect(look(byServer({ Bitcoin: 76, KXBTCD: 5 }))).toEqual([])
+    const [second, ...rest] = look(byServer({ Bitcoin: 100, KXBTCD: 37 }))
+    expect(rest).toEqual([])
+    expect(second?.subject).toBe(TOLD)
+    expect(second?.text).toContain(
+      "minute job has learned nothing about KXBTCD"
+    )
+    expect(look(byServer({ Bitcoin: 101, KXBTCD: 38 }))).toEqual([])
+  })
+
+  it("is told nothing of a single night, which the web app could not make up for", () => {
+    const { look } = owner()
+    // The web app was away for a night. The day after nobody can tell whether it works by now.
+    expect(look(byServer({ Bitcoin: 28 }))).toEqual([])
+    expect(look(byServer({ Bitcoin: 48 }))).toEqual([])
+    // It has made the next night in time.
+    expect(look(WELL)).toEqual([])
+  })
+
+  it("says nothing about the web app when the bots trade something else by now", () => {
+    const { look } = owner()
+    expect(subjects(look(byServer({ Bitcoin: 900 })))).toEqual([TOLD])
+    const untraded = byServer({ Bitcoin: 900 }, { isTraded: false })
+    expect(look(untraded)).toEqual([])
+    expect(look(untraded)).toEqual([])
+    // The bots trade another coin whose nights the same job does not make.
+    expect(look(byServer({ Ethereum: 900 }))).toEqual([])
+    expect(subjects(look(WELL))).toEqual([BACK])
+    // What no bot trades is no news by itself.
+    expect(look(untraded)).toEqual([])
+  })
 })
 
 describe("a bot that halts", () => {

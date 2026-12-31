@@ -4,7 +4,8 @@
  * Every bot with real money has a thread of its own, and all paper bots share the first
  * one (`threads.ts`). One thread reads the list of bots and passes it on. Every bot with
  * real money says whether it is on and which series it trades, because the others need
- * that to know their part of the capital (`@ktrader/core/bots/capital`).
+ * that to know their part of the capital (`@ktrader/core/bots/capital`). It also says what
+ * it trades by, because the first thread has that learned for all (`self-learning.ts`).
  *
  * WHAT IS NOT KNOWN YET COUNTS AS TAKEN. A bot of the list that has said nothing so far
  * counts as on, with its share. So right after a start a bot may use less than its part,
@@ -15,10 +16,14 @@ import type { ListedBot } from "@ktrader/core/bots/list"
 import { inUse, withRealMoney } from "@ktrader/core/bots/list"
 import type { SavedBotList } from "@ktrader/db"
 
+import type { LearnedNames } from "./self-learning"
+
 /** What one bot with real money says of itself. */
 interface Word {
   isOn: boolean
   series: readonly string[]
+  /** What was learned that it trades by. Left out, nobody learns it in place of the web app. */
+  learned?: LearnedNames
 }
 
 /** A message between two threads. It holds plain data only. */
@@ -74,9 +79,9 @@ export class Crew {
   }
 
   /** A bot of this thread says how it is. Passed on when it is news. */
-  say(id: string, { isOn, series }: Word): void {
+  say(id: string, { isOn, series, learned }: Word): void {
     this.own.add(id)
-    const word = { isOn, series: [...series].sort() }
+    const word = { isOn, series: [...series].sort(), learned }
     const before = this.words.get(id)
     if (JSON.stringify(before) === JSON.stringify(word)) return
     this.words.set(id, word)
@@ -99,7 +104,11 @@ export class Crew {
         this.tell()
         return
       case "word":
-        this.words.set(news.id, { isOn: news.isOn, series: news.series })
+        this.words.set(news.id, {
+          isOn: news.isOn,
+          series: news.series,
+          learned: news.learned,
+        })
         return
       case "leave":
         this.isLeaving = true
@@ -127,6 +136,13 @@ export class Crew {
         series: [...series],
       }
     })
+  }
+
+  /** What the bots with real money trade by, whatever their thread. One that has said nothing yet is missing. */
+  learned(): LearnedNames[] {
+    return withRealMoney(this.saved?.bots ?? []).flatMap(
+      ({ id }) => this.words.get(id)?.learned ?? []
+    )
   }
 
   /**

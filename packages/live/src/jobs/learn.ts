@@ -8,6 +8,7 @@
  * turn (`learn-turns.ts`).
  */
 import type { MarketBars } from "@ktrader/core"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
@@ -48,17 +49,38 @@ const PLACE: Queued = {
   forMs: 90 * SECOND,
   headStartMs: 300 * SECOND,
 }
+/** The bot's server comes back a quarter of an hour later. Its time counts until then, and nobody waits for it. */
+const PLACE_OF_SERVER: Queued = { ...PLACE, forMs: 0 }
 /** How long after its end a run that never came back still blocks the next one. */
 const LEASE_MARGIN_MS = 30 * SECOND
 
-export interface LearnRequest {
+interface LearnTools {
   store: DocumentStore
   load: BarsLoader
-  viewer: Viewer
   clock: Clock
   /** Stop reading from Kalshi at this moment. */
   until: number
   signal?: AbortSignal
+}
+
+/** All of it, for every series: what the web app's minute job wants. */
+export interface LearnRequest extends LearnTools {
+  /** Whose strategies are followed. */
+  viewer: Viewer
+}
+
+/**
+ * Only the trust in our own odds, and only of these series: what a bot trades by. The
+ * strategies wait for the minute job, which makes up for them by itself.
+ */
+export interface LearnTrustRequest extends LearnTools {
+  trustOnly: {
+    usual: readonly PastSeries[]
+    /** By the odds of the nightly numbers. */
+    nightly: readonly PastSeries[]
+  }
+  /** Set by the bot's server when it learns in place of the web app. The trust then says so (`standInFrom` in `trust.ts`). */
+  isStandIn?: boolean
 }
 
 export interface LearnReport {
@@ -113,12 +135,17 @@ function rememberLast(load: BarsLoader): BarsLoader {
   }
 }
 
-export async function learn(request: LearnRequest): Promise<LearnReport> {
-  const { store, viewer, clock, until } = request
+export async function learn(
+  request: LearnRequest | LearnTrustRequest
+): Promise<LearnReport> {
+  const { store, clock, until } = request
   if (store.kind === "memory")
     return { steps: 0, state: "no_file_storage", between: 0, problem: null }
 
-  const turns = await readTurns(store)
+  // The bot's server says itself what is late. The turns are those of the minute job, which
+  // has the strategies to catch up with whatever the server has learned.
+  const turns = "trustOnly" in request ? null : await readTurns(store)
+  const place = turns ? PLACE : PLACE_OF_SERVER
   // Most minutes there is nothing new, and then nothing is written at all:
   // the leases are only taken when something has to be read.
   const leases = new Map<string, Lease>()
@@ -145,7 +172,7 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   const takeTurn = async (from: number): Promise<void> => {
     if (reading.hasTurn) return
     const now = clock.now()
-    if (turns.canWait(reading.series, from, now)) throw new NotNow()
+    if (turns?.canWait(reading.series, from, now)) throw new NotNow()
     const kalshi = leases.get(KALSHI_LEASE)
     if (kalshi && until - now < LONGEST_STEP_MS) {
       reading.stopped = "behind"
@@ -153,9 +180,9 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
       await kalshi.release()
     }
     await take(LEARNING_LEASE)
-    await take(KALSHI_LEASE, PLACE)
+    await take(KALSHI_LEASE, place)
     reading.hasTurn = true
-    await turns.begin(reading.series, now)
+    await turns?.begin(reading.series, now)
   }
   const report: LearnReport = {
     steps: 0,
@@ -199,16 +226,25 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   /** Asked anew each time: the time runs out while a step reads. */
   const isOver = (): boolean => signal.aborted
   const now = (): number => clock.now()
+  const isStandIn = "trustOnly" in request && request.isStandIn === true
   let nights: NightsState | null = null
+  /** The sides of a series that this run learns: the usual odds, those of the nightly numbers, or both. */
+  const sidesOf = (series: PastSeries): readonly Numbers[] =>
+    ([undefined, "nightly"] as const).filter(
+      (numbers) =>
+        !("trustOnly" in request) ||
+        request.trustOnly[numbers ?? "usual"].includes(series)
+    )
   // The strategies come right after the trust that they go by, while the markets are at
   // hand. The odds of the nightly numbers teach from the same markets once more, until
   // the end of the newest night: later ones do not have such odds yet.
-  const advances = PAST_SERIES.map((series) => ({
+  const wanted = PAST_SERIES.filter((series) => sidesOf(series).length > 0)
+  const advances = wanted.map((series) => ({
     series,
     advance: async (): Promise<boolean> => {
       let isBehind = false
       let isStopped = false
-      for (const numbers of [undefined, "nightly"] as const) {
+      for (const numbers of sidesOf(series)) {
         nights ??= await readNightsState(store)
         const until = numbers
           ? nightsHoldUntil(nights, coinOfTicker(series)?.id ?? "")
@@ -216,11 +252,20 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
         const ts = (): number => Math.min(now(), until)
         if (until === 0) continue
         try {
-          if (await advanceTrust(store, series, load, ts(), signal, numbers))
-            isBehind = true
+          const trust = advanceTrust(
+            store,
+            series,
+            load,
+            ts(),
+            signal,
+            numbers,
+            isStandIn
+          )
+          if (await trust) isBehind = true
+          if ("trustOnly" in request) continue
           const strategies = advanceStrategies(
             store,
-            viewer,
+            request.viewer,
             series,
             load,
             ts(),
@@ -252,14 +297,14 @@ export async function learn(request: LearnRequest): Promise<LearnReport> {
   try {
     for (let moved = true; moved;) {
       moved = false
-      for (const { series, advance } of turns.inOrder(advances)) {
+      for (const { series, advance } of turns?.inOrder(advances) ?? advances) {
         if (failed.has(series)) continue
         if (signal.aborted) return reportOf("behind")
         Object.assign(reading, { series, hasTurn: false })
         let isBehind: boolean
         try {
           isBehind = await advance()
-          if (reading.hasTurn) await turns.end(series, isBehind)
+          if (reading.hasTurn) await turns?.end(series, isBehind)
         } catch (error) {
           // The others may have saved days left to learn from.
           if (error instanceof NotNow) continue

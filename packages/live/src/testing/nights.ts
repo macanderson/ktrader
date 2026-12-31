@@ -31,27 +31,30 @@ export function nightOf(ts: number, lively = 1, coin = "BTC"): ModelNight {
   }
 }
 
-/** Leaves the nights of these midnights the way the nights job does: the nights first, then the note of the newest. */
+/** Leaves the nights of these midnights the way the nights job does: the nights first, then the note of the newest. With `isStandIn` the way the bot's server does. */
 export async function leaveNights(
   store: DocumentStore,
   coin: string,
-  midnights: readonly number[]
+  midnights: readonly number[],
+  isStandIn = false
 ): Promise<void> {
   const nights = midnights.map((ts) => nightOf(ts, 1, coin))
   await addNights(store, coin, nights)
-  await rememberNights(store, { nights: { [coin]: midnights.at(-1) ?? 0 } })
+  const newest = { [coin]: midnights.at(-1) ?? 0 }
+  await rememberNights(store, { nights: newest }, isStandIn)
 }
 
-/** Leaves what the minute job learns from the odds of the nights: our own odds get half of the say. `through` is as far as it has come. */
+/** Leaves what the minute job learns from the odds of the nights: our own odds get half of the say. `through` is as far as it has come. `standInFrom` where the bot's server has learned it last (`TrustState`). */
 export async function leaveNightlyTrust(
   store: DocumentStore,
   series: string,
-  through: number
+  through: number,
+  standInFrom?: number
 ): Promise<void> {
   const learned = learnedWith(0.5, 0.02, through)
   await store.write(
     `trust/nightly/${series}.json`,
-    JSON.stringify({ through, learned, nights: [] })
+    JSON.stringify({ through, learned, nights: [], standInFrom })
   )
 }
 

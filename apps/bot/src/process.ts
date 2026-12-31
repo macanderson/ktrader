@@ -16,6 +16,7 @@ import { quickRest } from "@ktrader/live/jobs/kalshi"
 import { openHub } from "@ktrader/live/open-hub"
 
 import { timePassed } from "./clock"
+import { selfLearningStarter } from "./self-learning-process"
 import { runBot } from "./start"
 import type { BotClients } from "./start"
 import { placeOf, runThreads } from "./threads"
@@ -32,6 +33,7 @@ const clients: BotClients = {
   clock: systemClock,
   passed: timePassed(),
   signals: process,
+  startSelfLearning: selfLearningStarter(process.env),
 }
 const wire = channelWire("ktrader-bot")
 const task = taskOfThread()

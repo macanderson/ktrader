@@ -56,11 +56,23 @@
  * @property {Doubt} jobs
  * @property {Doubt} recorder
  * @property {boolean} isLearningOld Whether the owner was told that the learning is old or gone.
+ * @property {Pick<StandIn, "key" | "job">[]} standsIn What the owner was told that the bot's server learns in place of the web app. Empty once the web app learns all of it again.
  * @property {Record<string, SideMemory>} bots By the ids of the bots (`@ktrader/core/bots/list`).
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
  * @property {string | null} ready The version that the owner was told of.
  * @property {string | null} failedMove
+ *
+ * @typedef {object} Learning What the bots trade by.
+ * @property {string | null} problem What is wrong with it. Null when it is up to date.
+ * @property {StandIn[]} [standIn] What the bot's server learned last because the web app does not.
+ *
+ * @typedef {object} StandIn One thing that is learned: the trust in the odds on a series, or the nights of a coin.
+ * @property {string} key Its name in the memory.
+ * @property {"minute" | "nights"} job The job of the web app that should learn it.
+ * @property {string} name The series, or the name of the coin.
+ * @property {number} ts How far that job had come when the server took over.
+ * @property {boolean} isTraded False when only the memory asks for it.
  *
  * @typedef {object} SideFacts
  * @property {BotStatus} status
@@ -74,13 +86,25 @@
  * @property {ServerFacts | null} server
  * @property {BotRelease | null} release
  * @property {Health | null} [health]
- * @property {{ problem: string | null } | null} [learning] What is wrong with the learning that the bots trade by. Null when no bot trades or nobody can tell.
+ * @property {Learning | null} [learning] Null when no bot trades or nobody can tell.
  */
 import { DAY_PAUSE } from "@ktrader/core/bot"
 import { DOLLAR } from "@ktrader/core/units"
+import { NIGHT_LEFT_MS } from "@ktrader/live/nights"
+
+import { LEARNING_OLD_MS, minuteOf } from "../../src/inputs"
+import { listed } from "../../src/nights"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+/** How far behind a job is when the owner hears that the bot's server does its work. */
+const LEFT_MS = { minute: LEARNING_OLD_MS, nights: NIGHT_LEFT_MS }
+/**
+ * That message names every job that has left its work to the server for this long. Jobs that
+ * stop at the same time are not as far behind at the same time: a night is up to a day older
+ * than the last contract. The other way round it is half a day at least.
+ */
+const LEFT_TOO_MS = DAY / 2
 /** The bot tries to put an end right again and again. After this long it needs a look. */
 const COMEBACK_LATE_MS = 10 * 60_000
 
@@ -105,6 +129,7 @@ const NOTHING = {
   jobs: { last: [], told: [] },
   recorder: { last: [], told: [] },
   isLearningOld: false,
+  standsIn: [],
   bots: {},
   server: null,
   restartedTs: 0,
@@ -425,7 +450,7 @@ const HEALTH_NAMES = {
   jobs: {
     bad: "ktrader: a scheduled job of the web app needs a look",
     good: "ktrader: the scheduled jobs are well again",
-    more: "The bots go on with what was learned last.",
+    more: "The bots trade on. When nothing new has been learned for hours, the bot's server learns by itself.",
   },
   recorder: {
     bad: "ktrader: the recorder needs a look",
@@ -477,6 +502,96 @@ function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
             },
           ],
   }
+}
+
+const LEARNING_JOBS = /** @type {const} */ (["minute", "nights"])
+
+/** What each job leaves to the bot's server, and since when, in a sentence each. @param {readonly StandIn[]} standIn */
+const leftToTheServer = (standIn) =>
+  LEARNING_JOBS.flatMap((job) => {
+    const own = standIn.filter((one) => one.job === job)
+    if (own.length === 0) return []
+    // The two kinds of odds on one series are learned apart. The newest moment is true of all.
+    const names = listed([...new Set(own.map(({ name }) => name))].sort())
+    const since = minuteOf(Math.max(...own.map(({ ts }) => ts)))
+    return [
+      job === "minute"
+        ? `The web app's minute job has learned nothing about ${names} since ${since}.`
+        : `The web app's nights job has made no nightly numbers for ${names} since those of ${since}.`,
+    ]
+  }).join(" ")
+
+/** @param {readonly ("minute" | "nights")[]} jobs */
+const doTheirWork = (jobs) =>
+  `The web app's ${listed(jobs.map((job) => `${job} job`))} ${jobs.length === 1 ? "does its" : "do their"} work again`
+
+/**
+ * One message at most. What the bot's server learned last says so, and how far the web app
+ * had come before (`apps/bot/src/self-learning.ts`). The owner hears of a job once it is far
+ * behind (`LEFT_MS`), and again once it has learned by itself what the server did for it.
+ * That a bot trades something else by now is no sign of that.
+ *
+ * @param {Learning} learning
+ * @param {Pick<Memory, "isLearningOld" | "standsIn">} memory
+ * @param {number} now
+ * @returns {{ memory: Pick<Memory, "isLearningOld" | "standsIn">, messages: Message[] }}
+ */
+function newsOfLearning(
+  { problem, standIn = [] },
+  { isLearningOld, standsIn: told },
+  now
+) {
+  const isOld = problem !== null
+  const toldJobs = LEARNING_JOBS.filter((job) =>
+    told.some((one) => one.job === job)
+  )
+  const traded = standIn.filter(({ isTraded }) => isTraded)
+  // While nobody learns, the server does not stand in. What was told of it stands.
+  const isNew =
+    !isOld &&
+    traded.some(
+      ({ job, ts }) => !toldJobs.includes(job) && now - ts > LEFT_MS[job]
+    )
+  const named = isNew ? traded.filter(({ ts }) => now - ts > LEFT_TOO_MS) : []
+  const jobs = [...toldJobs, ...named.map(({ job }) => job)]
+  const left = standIn.filter(({ job }) => jobs.includes(job))
+  const keys = new Map([...told, ...left].map(({ key, job }) => [key, job]))
+  const standsIn = isOld
+    ? told
+    : left.length === 0
+      ? []
+      : [...keys].map(([key, job]) => ({ key, job }))
+  /** @type {(id: string, subject: string, text: string) => Message[]} */
+  const say = (id, subject, text) => [
+    { id: `learning-${id}-${now}`, subject: `ktrader: ${subject}`, text },
+  ]
+  /** @type {Message[]} */
+  let messages = []
+  if (isOld && !isLearningOld)
+    messages = say(
+      "old",
+      "what the bots have learned is old or gone",
+      `${problem}\n\nAnother message comes when the learning is up to date again.`
+    )
+  else if (isNew)
+    messages = say(
+      "by-itself",
+      "the bot's server learns in place of the web app",
+      `${leftToTheServer(named)}\n\nThe bot's server has taken over the learning for what the bots trade, so they go by new numbers. The pages of the web app get no new results until its scheduled jobs work again.\n\n"What to do when an alarm goes off" in docs/operations.md has the steps. Another message comes when the web app learns again.`
+    )
+  else if (isLearningOld && !isOld)
+    messages = say(
+      "fresh",
+      "the learning is up to date again",
+      "The bots trade by what was learned from the newest results. You do not have to do anything."
+    )
+  else if (told.length > 0 && standsIn.length === 0)
+    messages = say(
+      "by-the-web-app",
+      "the web app learns again",
+      `${doTheirWork(toldJobs)}, and the bot's server has stopped doing it. You do not have to do anything.`
+    )
+  return { memory: { isLearningOld: isOld, standsIn }, messages }
 }
 
 /**
@@ -543,19 +658,9 @@ export function newsFor(
   }
 
   if (learning) {
-    next.isLearningOld = learning.problem !== null
-    if (learning.problem !== null && !memory.isLearningOld)
-      messages.push({
-        id: `learning-old-${now}`,
-        subject: "ktrader: what the bots have learned is old or gone",
-        text: `${learning.problem}\n\nAnother message comes when the learning is up to date again.`,
-      })
-    if (learning.problem === null && memory.isLearningOld)
-      messages.push({
-        id: `learning-fresh-${now}`,
-        subject: "ktrader: the learning is up to date again",
-        text: "The bots trade by what was learned from the newest results. You do not have to do anything.",
-      })
+    const news = newsOfLearning(learning, memory, now)
+    Object.assign(next, news.memory)
+    messages.push(...news.messages)
   }
 
   if (release) {

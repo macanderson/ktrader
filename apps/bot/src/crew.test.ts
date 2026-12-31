@@ -71,6 +71,26 @@ describe("a crew", () => {
     expect(late.claims()).toEqual(reader.claims())
   })
 
+  it("knows in every thread what the bots with real money trade by", () => {
+    const [first, one, late] = threads()
+    first.read(list)
+    expect(first.learned()).toEqual([])
+    const of = (series: string) => ({
+      usual: [series],
+      nightly: [],
+      nights: ["BTC"],
+    })
+    const said = { isOn: true, series: ["KXBTC15M"] }
+    one.say("real", { ...said, learned: of("KXBTC15M") })
+    expect(first.learned()).toEqual([of("KXBTC15M")])
+    // It trades something else at the same exchange from now on.
+    one.say("real", { ...said, learned: of("KXBTCD") })
+    late.hear({ kind: "word", id: "b00001", ...said, learned: of("KXETH15M") })
+    for (const crew of [first, one])
+      expect(crew.learned()).toEqual([of("KXBTCD")])
+    expect(late.learned()).toEqual([of("KXBTCD"), of("KXETH15M")])
+  })
+
   it("says only what is new", () => {
     const said: CrewNews[] = []
     const crew = new Crew((news) => said.push(news))

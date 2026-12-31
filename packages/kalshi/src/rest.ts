@@ -64,6 +64,8 @@ export interface RestOptions {
   tries?: number
   /** So many answers of "too many requests" do not count as tries. They pass in seconds, and an outage does not. */
   patience?: number
+  /** Ends every read that has no signal of its own. Orders go on. */
+  signal?: AbortSignal
 }
 
 type Query = Record<
@@ -259,9 +261,10 @@ export class KalshiRest {
     call: Pick<Call, "params" | "query" | "signal"> = {}
   ): Promise<Row> {
     const { tries = 4, patience = 0, random = Math.random } = this.options
+    const signal = call.signal ?? this.options.signal
     let refusals = 0
     for (let attempt = 1; ; attempt++) {
-      const answer = await this.send({ method: "GET", path, ...call })
+      const answer = await this.send({ method: "GET", path, ...call, signal })
       const { status, body } = answer
       if (isOk(answer) && body !== null) return asRow(body, path)
       if (status === 429) refusals++
@@ -272,7 +275,7 @@ export class KalshiRest {
       if (counted >= tries || !mayHelp)
         throw new KalshiError(answer.message, status, answer.code)
       const spread = Math.min(LONGEST_SPREAD_MS, 500 * 2 ** (attempt - 1))
-      await this.sleep(least + random() * spread, call.signal)
+      await this.sleep(least + random() * spread, signal)
     }
   }
 

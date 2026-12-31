@@ -95,6 +95,12 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   the 40 a second the project allows itself. Learning, the datasets, the archive, the nights
   and the recorder's nightly check share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
   bulk at a time. "Reading the past" says who is next.
+- **A bot's server can learn in their place.** While what a bot trades by is hours late, it
+  does the learning of the minute job and the nights job, with their functions, documents,
+  and lease ("Learning in place of the web app" in `docs/bot.md`). The results of strategies,
+  the datasets, and the archive wait for the jobs. Whoever finds the lease taken comes back
+  later. A run that died with it holds the others up until it runs out, 14 minutes after that
+  run began at most.
 - **Strangers use the same allowance.** A server can share its address, and Kalshi gives
   each address 600 tokens and 200 more a second, whoever asks. So it refuses requests however
   slowly the jobs ask, and nothing in this code can prevent that. A refusal costs time and
@@ -160,7 +166,7 @@ them and the recorder's check together against a Kalshi that refuses seven of ei
    for a series and `advanceStrategies` for its strategies, which use the prices that
    were just read. It does so for every series of `PAST_SERIES` (`bars.ts`):
    `KXBTC15M`, `KXBTCD`, and the up-or-down series of every other coin in the list of
-    coins (`packages/kalshi/src/series-rows.ts`), in turns. It goes round after round until
+   coins (`packages/kalshi/src/series-rows.ts`), in turns. It goes round after round until
    nothing is new or time is short. Most minutes there is nothing new, and then
    it reads nothing from Kalshi and writes nothing.
 
@@ -621,6 +627,10 @@ interface JobsHealth {
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
   a test of the strategies by more than 36 behind its dataset.
+- What the bot's server learns in place of a job hides nothing: the minute job is late when it
+  has learned nothing by itself for six hours, and the nights job when the server has made two
+  nights in a row (`standInFrom`). One night proves nothing, because the job cannot make it
+  again.
 - The watch is late as well when a gap sign is silent for a reason that no run notices
   (`silentSigns` in `jobs/health.ts`). A saved day that it has not taken ended more than
   four days ago, while its dataset is not behind: time and no count of days, because the
@@ -661,7 +671,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `journal-damaged/<day>/<hh-mm>.json`        | minute                   | Minutes that could not be copied. Removed after 30 days                                                                              |
 | `jobs/minute.json`                          | minute                   | `ResultsState`: events waiting for a result, and order sizes by series                                                               |
 | `jobs/tapes/<ticker>/<to>-<from>.json`      | minute                   | Trades of a contract that is not counted yet. Removed once it is                                                                     |
-| `trust/<series>.json`                       | minute                   | `TrustState`: what was learned. Changes when a market finishes                                                                       |
+| `trust/<series>.json`                       | minute                   | `TrustState`: what was learned. Changes when a market finishes. `standInFrom` in it: the bot's server learned last                   |
 | `trust/earlier/<series>.json`               | by hand                  | `Learned` of the days before learning began. Added once                                                                              |
 | `trust/nightly/<series>.json`               | history, minute          | `TrustState` of the odds of the nightly numbers. The nights job puts earlier days in front                                           |
 | `trust/nightly/earlier/<series>.json`       | nights                   | The same as `trust/earlier/`, learned on the odds of the nightly numbers. Grows backwards                                            |
@@ -677,7 +687,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/history.json`                         | history                  | `HistoryState`: `{ through, lockedFrom, nightly, strikes }` by dataset                                                               |
 | `index/<coin>/<yyyy-mm-dd>.json`            | nights                   | `IndexDay`: `{ to, moved, closes }`, by the minute. Kept 80 days, and what the next earlier day needs                                |
 | `model/nights/<coin>.json`                  | nights                   | `CoinNights`: `{ through, nights }`. A night never changes                                                                           |
-| `jobs/nights.json`                          | nights                   | `NightsState`: `{ nights, stuck }` by coin                                                                                           |
+| `jobs/nights.json`                          | nights                   | `NightsState`: `{ nights, stuck, standInFrom }` by coin. The last one names the coins whose night the bot's server made              |
 | `jobs/earlier-days.json`                    | nights                   | `EarlierDays` by series: `{ from, empty, failures }`, how far back it has come                                                       |
 | `archive/<series>/<day>.json.gz`            | archive                  | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                               |
 | `jobs/archive.json`                         | archive                  | `ArchiveState`: `{ through, days, cleanedTs }`                                                                                       |
@@ -729,18 +739,18 @@ A reader that takes `store` (`getDocuments()`) reads the Blob store. A reader th
 takes `db` (`getDb()`, null when there is none) reads Neon: keep its answer for a
 quarter of an hour, the data does not change faster.
 
-| Reader                                    | For           | Reads | Returns                                                                   |
-| ----------------------------------------- | ------------- | ----- | ------------------------------------------------------------------------- |
-| `loadNews(store)`                         | News          | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run   |
-| `loadRecentJournal(store, now, minutes?)` | Journal, Flow | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes           |
-| `loadJournal(db, now, query?)`            | Journal       | Neon  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                   |
-| `loadScores(db, now, query?)`             | Lab, Journal  | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                |
-| `loadFlowHistory(db, now, query?)`        | Flow          | Neon  | `{ from, totals, days, whales }`, without the sealed weeks                |
-| `loadWeights(store, now)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night         |
-| `loadDatasets(store)`                     | Backtest      | Blob  | `{ manifest, through }[]`                                                 |
-| `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                            |
-| `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                 |
-| `loadFreshness(store)`                    | jobs' health  | Blob  | `{ news, learned, nights, datasets, archive }`: how far each job has come |
+| Reader                                    | For           | Reads | Returns                                                                                |
+| ----------------------------------------- | ------------- | ----- | -------------------------------------------------------------------------------------- |
+| `loadNews(store)`                         | News          | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run                |
+| `loadRecentJournal(store, now, minutes?)` | Journal, Flow | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes                        |
+| `loadJournal(db, now, query?)`            | Journal       | Neon  | `JournalPage`: fits `JournalData`, plus `next` and `ts`                                |
+| `loadScores(db, now, query?)`             | Lab, Journal  | Neon  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
+| `loadFlowHistory(db, now, query?)`        | Flow          | Neon  | `{ from, totals, days, whales }`, without the sealed weeks                             |
+| `loadWeights(store, now)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
+| `loadDatasets(store)`                     | Backtest      | Blob  | `{ manifest, through }[]`                                                              |
+| `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                                         |
+| `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
+| `loadFreshness(store)`                    | jobs' health  | Blob  | `{ news, learned, nights, datasets, archive, standInFrom }`: how far each job has come |
 
 Readers that existed before and that the jobs keep fresh:
 

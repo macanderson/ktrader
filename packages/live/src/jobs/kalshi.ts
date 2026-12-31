@@ -65,12 +65,13 @@ const counted =
     return response
   }
 
-/** Keep one for the process: everything it reads comes out of the same allowance. */
-export const bulkRest = (): KalshiRest =>
+/** Keep one for the process: everything it reads comes out of the same allowance. `signal` ends all of it. */
+export const bulkRest = (signal?: AbortSignal): KalshiRest =>
   new KalshiRest({
     budget: createBudget(BULK_PACE),
     patience: BULK_PATIENCE,
     fetch: counted(answers.bulk),
+    signal,
   })
 
 /** Keep one of these as well. */

@@ -261,6 +261,64 @@ describe("learn", () => {
     expect(NOW - first * DAY).toBeGreaterThan(44 * DAY)
   })
 
+  it("learns only the trust of the series that a bot trades, and leaves the rest to the minute job", async () => {
+    const MIDNIGHT = Date.UTC(2026, 11, 28)
+    const until = NOW + 10 * MINUTE
+    const { load, asked } = fakePast({ ...SHORT, nightly: 0.6 })
+    const begun = async () => {
+      const store = blobLike()
+      await rememberNights(store, { nights: { BTC: MIDNIGHT, ETH: MIDNIGHT } })
+      for (const series of ["KXBTC15M", "KXETH15M"])
+        await beginNightlyTrust(
+          store,
+          series,
+          (async function* () {
+            const bars = [windowAt(MIDNIGHT, 0.7, 0.6)]
+            yield await Promise.resolve({ bars, through: MIDNIGHT })
+          })()
+        )
+      return store
+    }
+    const documents = async (store: DocumentStore, folder: string) => {
+      const { documents } = await store.list(folder, null)
+      const texts = documents.map(async ({ name }) => {
+        const body = (await store.read(name))?.body
+        return [name, new TextDecoder().decode(body)] as const
+      })
+      return Object.fromEntries(await Promise.all(texts))
+    }
+
+    const store = await begun()
+    const before = await documents(store, "trust/")
+    const trustOnly = { usual: ["KXETH15M"], nightly: ["KXBTC15M"] }
+    const report = await learn({
+      store,
+      load,
+      clock: clockAt(NOW),
+      until,
+      trustOnly,
+    })
+    expect(report).toMatchObject({ state: "up_to_date", problem: null })
+    expect(new Set(asked.map(({ series }) => series))).toEqual(
+      new Set(["KXBTC15M", "KXETH15M"])
+    )
+    expect(await documents(store, "strategies/")).toEqual({})
+    const after = await documents(store, "trust/")
+    const changed = Object.keys(after).filter(
+      (name) => after[name] !== before[name]
+    )
+    expect(changed.sort()).toEqual([
+      "trust/KXETH15M.json",
+      "trust/nightly/KXBTC15M.json",
+    ])
+
+    // The minute job writes the same, to the letter. A bot that runs reads its documents.
+    const whole = await begun()
+    await learn({ store: whole, load, viewer, clock: clockAt(NOW), until })
+    const theirs = await documents(whole, "trust/")
+    for (const name of changed) expect(after[name]).toBe(theirs[name])
+  })
+
   it("says how many markets were settled between yes and no", async () => {
     const past = fakePast(SHORT)
     let left = 2
@@ -541,6 +599,38 @@ describe("learn", () => {
     // Two minutes past midnight. The trust of the new day comes from what closed before.
     clock.pass(10 * MINUTE)
     expect(await run()).toBe(1)
+  })
+
+  it("learns in place of the web app without waiting for a turn, and leaves the turns to the minute job", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const past = fakePast(SHORT)
+    // One series is behind, so the minute job lets the others wait for three hours.
+    const down: BarsLoader = (request) =>
+      request.series === "KXSOL15M"
+        ? Promise.reject(new Error("Kalshi answered 503."))
+        : past.load(request)
+    const tools = () => ({
+      ...{ store, load: down, clock },
+      until: clock.now() + 10 * MINUTE,
+    })
+    const turns = async () => (await store.read("jobs/learning.json"))?.etag
+    const through = async () =>
+      ((await readTrust(store, "KXBTC15M"))?.through ?? 0) - NOW
+    await learn({ ...tools(), viewer })
+    clock.pass(15 * MINUTE)
+    await learn({ ...tools(), viewer })
+    expect(await through()).toBe(-20 * SECOND)
+    const before = await turns()
+    // Refused, it would report that nothing was new, and the bot would wait for hours again.
+    const report = await learn({
+      ...tools(),
+      trustOnly: { usual: ["KXBTC15M"], nightly: [] },
+      isStandIn: true,
+    })
+    expect(report).toMatchObject({ state: "up_to_date", problem: null })
+    expect(await through()).toBe(15 * MINUTE - 20 * SECOND)
+    expect(await turns()).toBe(before)
   })
 
   it("asks again after ten minutes for what closed by midnight and had no result yet", async () => {

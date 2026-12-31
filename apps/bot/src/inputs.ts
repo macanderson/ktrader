@@ -39,7 +39,7 @@ export const seriesOnNight = (legs: readonly TradedLeg[]): string[] => [
   ),
 ]
 
-const minuteOf = (ts: number): string =>
+export const minuteOf = (ts: number): string =>
   `${new Date(ts).toISOString().slice(0, 16).replace("T", " ")} UTC`
 
 /** One sentence for each `traded` series whose learning has stopped. */
@@ -52,7 +52,7 @@ export const oldLearning = (
     const ts = through[series]
     return ts !== undefined && now - ts > LEARNING_OLD_MS
       ? [
-          `Nothing new was learned about ${series} since ${minuteOf(ts)}. The bot trades on with the old weights, which do not follow an edge that has changed since then. Look at the web app's scheduled jobs: the minute job does the learning.`,
+          `Nothing new was learned about ${series} since ${minuteOf(ts)}. The web app's minute job does the learning, and the bot's server does it when that job is hours late. Until one of them has caught up, the bot trades on with the old weights. Look at the web app's scheduled jobs.`,
         ]
       : []
   })
@@ -65,7 +65,7 @@ export const oldLearning = (
  * an edge that slips. It is a report, and the bot trades on.
  */
 export function learnedNews(): (
-  read: Learning,
+  read: Pick<Learning, "learned" | "through">,
   traded: readonly string[],
   now: number
 ) => string | null {

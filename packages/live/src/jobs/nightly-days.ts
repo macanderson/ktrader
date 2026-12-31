@@ -20,7 +20,7 @@ import { type ChangedDays, changeSavedDays } from "./saved-days"
 const DAY = 86_400_000
 
 /** The first midnight of the days of the index that the forecasts of a day rest on: two days before it for a coin, and a week or more for a price that closes at night. */
-const indexFrom = ({ tradingHours }: Coin, dayEnd: number): number =>
+export const indexFrom = ({ tradingHours }: Coin, dayEnd: number): number =>
   Math.floor(
     tradingSince(tradingHours, dayEnd - DAY, TRADING_BEFORE_MS) / DAY
   ) * DAY

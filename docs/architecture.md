@@ -530,7 +530,9 @@ followed, before the result is known. When a contract settles it writes the
 `advanceTrust` in `packages/live/src/trust.ts` learns from finished contracts, for each
 series on its own. It needs no journal: like the strategies' results, everything it knows
 can be worked out again from Kalshi's past prices. A backtest learns the same way as it
-goes along, so on every day it knows only what was known then.
+goes along, so on every day it knows only what was known then. The minute job calls it, and
+the bot's server when that job has not for hours ("Learning in place of the web app" in
+`docs/bot.md`).
 
 `runScoreStrategies` (`packages/live/src/jobs/score-strategies.ts`) runs the Backtest
 page's test for every catalog strategy on every saved dataset, and the Strategies page

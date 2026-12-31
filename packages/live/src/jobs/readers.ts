@@ -445,6 +445,11 @@ export interface Freshness {
   datasets: Record<string, number>
   /** By series: every day that ended by then is in the archive. */
   archive: Record<string, number>
+  /**
+   * What the bot's server learned last in place of the minute job (by series) and the
+   * nights job (by coin): how far the job itself had come before.
+   */
+  standInFrom: Record<"learned" | "nights", Record<string, number>>
 }
 
 /** One look at how far every job has come, for `/api/jobs/health`. A few small reads from file storage. */
@@ -464,6 +469,15 @@ export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
     nights: nights.nights,
     datasets: history.through,
     archive: archive.through,
+    standInFrom: {
+      learned: Object.fromEntries(
+        PAST_SERIES.flatMap((series, i) => {
+          const from = trust[i]?.standInFrom
+          return from === undefined ? [] : [[series, from]]
+        })
+      ),
+      nights: nights.standInFrom ?? {},
+    },
   }
 }
 

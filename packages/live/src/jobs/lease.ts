@@ -11,7 +11,8 @@
  *   nightly check.
  * - `takeLease`, for one that asks again later. Learning does that every minute, and keeps
  *   its place in line until then (`Queued`). A job without a place gets the lease only when
- *   nobody waits: the days before learning began (`earlier-days.ts`).
+ *   nobody waits: the days before learning began (`earlier-days.ts`), and the bot's server when
+ *   it makes the nights (`self-learning.ts`).
  *
  * Whoever leaves without a turn and comes back under the same name within `KEPT_MS` has
  * waited all the time. Otherwise a job that never gets there in one run would never get there.
