@@ -1290,6 +1290,10 @@ doubt:
 - Orders and cancels arrive 250 milliseconds late and meet the book as it is
   by then.
 
+The paper exchange pays a market out when the stream shows its result. The stream
+does that for a few minutes only. A result that the bot looks up after that goes
+to the paper exchange too, when the books take it (`Venue.settle`).
+
 So a paper fill is never better than the true price. It can still be better
 than a real fill would have been: a real order moves the market, and the paper
 order does not. The trade record of the real-money bot is what shows the difference.

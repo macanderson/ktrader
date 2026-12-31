@@ -363,6 +363,8 @@ export interface Venue {
   /** For a gateway without a clock: the time, and by how much it was set back. */
   advance?(now: number): void
   setBack?(ms: number): void
+  /** For a gateway that fills on paper: a result that the books took. The stream shows one for a few minutes only. */
+  settle?(ticker: string, result: Ending, now: number): void
   /** For a gateway that goes by the live stream: since when it shows no prices. Null while it does. */
   quietSinceTs?(): number | null
   /** For a gateway that fills on paper: a book without what the bot's orders took of it. A real book shows that by itself. */
@@ -2606,6 +2608,8 @@ export class Trader {
       if (!canSettle(draft.ledger, ticker)) continue
       const before = draft.account
       draft.account = recordResult(before, ticker, result, ts)
+      // A venue that opens later takes it over with the books.
+      look.after.push(() => this.venue?.settle?.(ticker, result, now))
       this.bookedAt = now
       this.cash.want(now)
       draft.edge = settleEdge(
