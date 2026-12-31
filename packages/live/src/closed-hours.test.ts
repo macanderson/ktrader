@@ -9,7 +9,7 @@ import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { isTradingMinute, tradingSince } from "@ktrader/core/trading-hours"
 import { DOLLAR } from "@ktrader/core/units"
 import { listDatasets } from "@ktrader/db"
-import type * as Rows from "@ktrader/kalshi/coin-rows"
+import type * as Rows from "@ktrader/kalshi/series-rows"
 import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
 import { pauseOf } from "@ktrader/kalshi/tickers"
@@ -28,7 +28,7 @@ import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
 import { windowSpec } from "./testing/specs"
 
-vi.mock("@ktrader/kalshi/coin-rows", async (original) => {
+vi.mock("@ktrader/kalshi/series-rows", async (original) => {
   const rows = await original<typeof Rows>()
   return {
     ...rows,

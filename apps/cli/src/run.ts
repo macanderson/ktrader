@@ -30,7 +30,7 @@ const HELP = `ktrader <command> [--flag value]
 
   ktrader help              every command
   ktrader help <command>    what one takes
-  ktrader <command> --json '{"side":"paper"}'
+  ktrader <command> --json '{"bot":"paper"}'
 
 Every command happens at once, also with real money.
 Settings: KTRADER_TOKEN, the value of AGENT_ACCESS_TOKEN in Vercel. A cloud session

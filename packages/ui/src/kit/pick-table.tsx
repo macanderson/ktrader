@@ -4,6 +4,7 @@ import * as React from "react"
 
 import { DIRECTION_TEXT, DirectionMark } from "@ktrader/ui/kit/direction"
 import { EdgeChip } from "@ktrader/ui/kit/edge-chip"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { holds, PriceRow, rowsAround } from "@ktrader/ui/kit/ladder-table"
 import type { ContractRow } from "@ktrader/ui/lib/contract"
 import { cents, odds } from "@ktrader/ui/lib/format"
@@ -21,11 +22,12 @@ import {
 const PRICE_NOW = "hidden @min-[26rem]/picks:table-cell"
 const EDGE = "hidden @min-[31rem]/picks:table-cell"
 
-/** What is always said under the table, and what is said only while a row calls for it. */
-const NOTE =
-  "Buy at that price or less. Sell at that price or more, or hold to the result. A filled price is worth buying now."
-const BLOCKED_NOTE = "A word in place of a price says why to wait."
-const UNPROVEN_NOTE = "*\u00a0ktrader's own odds, which results do not back."
+/** How to read the table. It says the same whatever the rows say, so that nothing under it moves. */
+const HOW_TO_READ = [
+  "Buy at that price or less. Sell at that price or more, or hold to the result.",
+  "A filled price is worth buying now. A word in place of a price says why to wait.",
+  "A star marks ktrader's own odds, which results do not back.",
+]
 
 /*
  * The two columns that change with the market keep the width of their longest text, so that
@@ -70,8 +72,6 @@ export function PickTable({
 }) {
   const { rows, slot } = rowsAround(all, most, price)
   const kind = rows[0]?.spec.kind
-  const isUnproven = rows.some(({ plan }) => plan?.proven === false)
-  const isBlocked = rows.some(({ score, plan }) => blockOf(score, plan))
   return (
     <div className={cn("@container/picks", className)}>
       <div
@@ -122,28 +122,15 @@ export function PickTable({
           </tbody>
         </table>
       </div>
-      <div className="mt-3 text-xs text-muted-foreground">
-        <p>{NOTE}</p>
-        <Sometimes text={BLOCKED_NOTE} shown={isBlocked} />
-        <Sometimes text={UNPROVEN_NOTE} shown={isUnproven} />
+      <div className="mt-3 flex items-center gap-1 text-xs text-muted-foreground">
+        <p>*&nbsp;Not proven</p>
+        <Explain about="how to read the picks">
+          {HOW_TO_READ.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+        </Explain>
       </div>
     </div>
-  )
-}
-
-/**
- * A sentence that the odds bring and take by the second. It has a place of its own that
- * stays when it goes, so that it never moves what follows it. While it is away the style
- * sheet draws it unseen, so that nobody finds or hears it.
- */
-function Sometimes({ text, shown }: { text: string; shown: boolean }) {
-  return (
-    <p
-      data-text={text}
-      className="empty:invisible empty:before:content-[attr(data-text)]"
-    >
-      {shown && text}
-    </p>
   )
 }
 

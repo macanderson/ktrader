@@ -256,8 +256,10 @@ export interface Figure {
 export interface EdgeWords {
   /** What the trades made, how many there are, and what the stakes are at. Empty while the bot has measured nothing. */
   figures: Figure[]
-  /** What it does right now, and how it is set. */
-  lines: string[]
+  /** What it does right now. */
+  line: string
+  /** How it is set. Null where nothing is measured. */
+  about: string | null
 }
 
 /** Said in place of the measure by a bot from before there was one. */
@@ -276,7 +278,8 @@ export function edgeWords({
   status,
 }: Pick<BotReading, "control" | "status">): EdgeWords | null {
   if (!usesMoney(control)) return null
-  if (!knowsShares(status)) return { figures: [], lines: [OLD_FOR_EDGE] }
+  if (!knowsShares(status))
+    return { figures: [], line: OLD_FOR_EDGE, about: null }
   const { money } = settingsNow({ control })
   const { follows, priorOrders, halfLifeDays } = edgeFollowing(money)
   const setting =
@@ -289,10 +292,8 @@ export function edgeWords({
   if (!edge)
     return {
       figures: [],
-      lines: [
-        "The bot says what it measured once it trades a strategy.",
-        setting,
-      ],
+      line: "The bot says what it measured once it trades a strategy.",
+      about: setting,
     }
   const orders =
     edge.orders > 0 && edge.orders < 0.5
@@ -313,7 +314,8 @@ export function edgeWords({
       },
       stakeFigure(edge),
     ],
-    lines: [edge.sentence, setting],
+    line: edge.sentence,
+    about: setting,
   }
 }
 
@@ -419,6 +421,13 @@ export const OLD_FOR_OPEN_ENDS =
 export const OLD_FOR_SHARES =
   "The bot on your server is an older version. It reads sums in dollars only, and it does not measure the edge. Update the bot on its server, then try again."
 
+export const NO_SUCH_BOT =
+  "There is no bot with this id. Look at the list of your bots."
+
+/** The same for any bot but the two from before there was a list. */
+export const OLD_FOR_LIST =
+  "The bot on your server is an older version that runs two bots only. Move it to the newest version on the Bot page, then try again."
+
 /** The same for the paper run. */
 export const OLD_FOR_PAPER_RUN =
   "The bot on your server is an older version that cannot keep a paper run. Update the bot on its server, then start the run here."
@@ -499,7 +508,6 @@ export function paperRunWords(
     ]
   const left = PAPER_RUN.bankroll + profit
   return [
-    PAPER_RUN_TERMS,
     ...(isOpen === null
       ? [
           "How the run stands is not known, because there is no status from the bot.",
@@ -710,9 +718,9 @@ export function headline(reading: Reported, now: number): Headline {
 
   const stop = status.stopReason
   say(runningWords(reading))
-  // The bot says only which rule it trades, and the line before this says that better.
+  // The bot says only what it trades, and the line before this says that better.
   if (
-    !note.startsWith("Trading the rule ") &&
+    !/^Trading (the rule|\d+ strategies on) /.test(note) &&
     (stop === null || note !== STOP_WORDS[stop].detail)
   )
     say(note)
@@ -1251,7 +1259,10 @@ export function logWords({ line }: SignalEntry, cost?: SignalCost): LogWords {
 export interface CheckWords {
   ok: boolean
   title: string
+  /** What was read and compared. When the log is broken: what is wrong and what to do. */
   detail: string
+  /** What a check that passed leaves open: "2 more lines were written since." */
+  open: string | null
 }
 
 /**
@@ -1264,7 +1275,6 @@ export function checkWords(
   written: number | null
 ): CheckWords {
   const when = `at ${timeWithSeconds(check.ts)}`
-  const notes = check.notes.map((note) => ` ${note}`).join("")
   if (!check.ok)
     return {
       ok: false,
@@ -1272,18 +1282,22 @@ export function checkWords(
         check.at === null
           ? "The signal log is broken: lines are missing at the end"
           : `The signal log is broken at line ${check.at}`,
-      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you start the bot again.${notes}`,
+      detail: `${check.problem ?? "The chain does not add up."} Checked ${when}. From there on the log cannot be trusted. Find out what changed it before you start the bot again.${check.notes.map((note) => ` ${note}`).join("")}`,
+      open: null,
     }
   const lines = check.count.toLocaleString("en-US")
   const since =
     written !== null && written > check.head.seq
-      ? ` ${(written - check.head.seq).toLocaleString("en-US")} more ${written - check.head.seq === 1 ? "line was" : "lines were"} written since. Check again to include them.`
-      : ""
+      ? `${(written - check.head.seq).toLocaleString("en-US")} more ${written - check.head.seq === 1 ? "line was" : "lines were"} written since. Check again to include them.`
+      : null
+  const open =
+    [since, ...check.notes].filter((words) => words !== null).join(" ") || null
   if (check.count === 0)
     return {
       ok: true,
       title: "The signal log is empty",
-      detail: `Checked ${when}. The first line is written when a run starts.${since}${notes}`,
+      detail: `Checked ${when}. The first line is written when a run starts.`,
+      open,
     }
   const read =
     check.checkpoint !== null
@@ -1298,7 +1312,8 @@ export function checkWords(
   return {
     ok: true,
     title: "The chain check passed",
-    detail: `${read} read ${when}. Each follows the one before it and none was changed${check.expected ? ", and the log ends where the bot says it ends" : ". There is no status to compare its end with"}.${before}${since}${notes}`,
+    detail: `${read} read ${when}. Each follows the one before it and none was changed${check.expected ? ", and the log ends where the bot says it ends" : ". There is no status to compare its end with"}.${before}`,
+    open,
   }
 }
 

@@ -35,7 +35,7 @@ export function PickAccount({
   return (
     <Panel
       title="Kalshi account"
-      description="Where the bot trades with real money. Each account has its own cash, orders and contracts"
+      explain="Where the bot trades with real money. Each account has its own cash, orders and contracts."
     >
       <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
         <div className="grid max-w-md gap-4">

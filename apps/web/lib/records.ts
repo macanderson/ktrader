@@ -14,7 +14,8 @@ import { PARTS } from "@ktrader/core/learning/trust"
 import { MIN_DAYS, MIN_TRADES } from "@ktrader/core/sim/stats"
 import type { Night, PartTrust } from "@ktrader/core/learning/trust"
 import type { Micros } from "@ktrader/core/units"
-import { BITCOIN, coinOfTicker } from "@ktrader/kalshi/coins"
+import { coinOfTicker, seriesOf } from "@ktrader/kalshi/coins"
+import { factsOf } from "@ktrader/kalshi/contract-kinds"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import {
   dayOfYear,
@@ -78,7 +79,7 @@ export function pickWords({
 }: Pick<PickLine, "contracts" | "days" | "hasEnough" | "buying">): string {
   const bar = `It takes ${MIN_TRADES} over ${MIN_DAYS} days`
   if (!hasEnough)
-    return `Too little to go on: ${contractsOver({ contracts, days })}. ${bar} before these numbers say how good a pick is.`
+    return `Too little to go on: ${contractsOver({ contracts, days })}. ${bar}.`
   const { made, margin } = buying
   if (!buying.hasEnough || made === null || margin === null)
     return `There is enough to say how often the picks were right, and too little to judge their prices: ${contractsOver({ contracts: buying.bought, days: buying.days })} could be bought. ${bar}.`
@@ -109,22 +110,34 @@ const readTicker = (ticker: string) => {
   return market && coin && { ...market, coin }
 }
 
-/**
- * A contract's name when only its ticker is known, as in the bot's records. One on
- * Bitcoin does not say so: the pages were made for it, and most of what they list is on it.
- * One of a series that nobody here knows keeps its ticker.
- */
-export function tickerName(ticker: string): string {
-  const market = readTicker(ticker)
-  if (!market) return ticker
-  const { closeTs, strike: named, coin } = market
+/** "KXINXU-26DEC09H1500-T6899.9999": an hourly level of something that is no coin. Kalshi writes the hour with an H. */
+const LEVEL_TICKER =
+  /-\d\d[A-Z]{3}\d\dH?([01]\d|2[0-3])(?:00)?-T(\d+(?:\.\d+)?)$/
+
+/** "3 PM above 6,900", for whoever follows a market that `parseMarket` does not read. */
+function levelMoment(ticker: string): string | null {
+  const [, hour, level] = LEVEL_TICKER.exec(ticker) ?? []
+  if (hour === undefined || level === undefined) return null
+  // An index has points, so there is no dollar sign. The strike lies a hair below the level it means.
+  const points = Number(Number(level).toFixed(2)).toLocaleString("en-US")
+  const clock = Number(hour)
+  return `${((clock + 11) % 12) + 1} ${clock < 12 ? "AM" : "PM"} above ${points}`
+}
+
+/** Which contract of its type a ticker is: "3:45 – 4:00 PM", "4 PM above $50,300". For a list of one type alone. */
+export function tickerMoment(ticker: string): string {
+  const market = parseMarket(ticker)
+  if (!market)
+    return factsOf(seriesOf(ticker)).kind.id.startsWith("above")
+      ? (levelMoment(ticker) ?? ticker)
+      : ticker
+  const { closeTs, strike: named } = market
   // A ticker says no more than its coin, so a level has the decimals that the coin settles on.
-  const level = (value: number): string => strike(value, coin.decimals)
+  const level = (value: number): string =>
+    strike(value, coinOfTicker(ticker)?.decimals)
   switch (named.kind) {
-    case "updown": {
-      const window = timeRange(closeTs - QUARTER_HOUR, closeTs)
-      return coin === BITCOIN ? window : `${coin.name}, ${window}`
-    }
+    case "updown":
+      return timeRange(closeTs - QUARTER_HOUR, closeTs)
     case "above":
       return `${hourOfDay(closeTs)} above ${level(named.floor)}`
     case "range":
@@ -132,6 +145,16 @@ export function tickerName(ticker: string): string {
     case "tail":
       return `${hourOfDay(closeTs)} ${named.end === "lower" ? "below" : "above"} ${level(named.edge)}`
   }
+}
+
+/**
+ * A contract's name when only its ticker is known, as in the bot's records: "Bitcoin,
+ * 3:45 – 4:00 PM". What it is about comes first, because the bots trade many markets.
+ */
+export function tickerName(ticker: string): string {
+  const { asset, series } = factsOf(seriesOf(ticker))
+  // A series that is in no list has only its ticker for a name.
+  return asset.id === series ? ticker : `${asset.name}, ${tickerMoment(ticker)}`
 }
 
 /** The price that an hourly level asks about: "$50,300". Null for any other contract. */

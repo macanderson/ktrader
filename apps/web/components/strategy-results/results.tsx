@@ -4,6 +4,7 @@ import {
   directionOf,
   DirectionMark,
 } from "@ktrader/ui/kit/direction"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { ScrollBox } from "@ktrader/ui/kit/scroll-box"
 import {
   decimal,
@@ -148,7 +149,15 @@ export function StrategyResults({
               </span>
             </p>
           )}
-          <p>{testWords(row)}</p>
+          <div className="flex items-start gap-1">
+            <p>{testWords(row)}</p>
+            {followed && (
+              <Explain about="the test">
+                The test buys one contract at a time. The bots buy the size that
+                you set.
+              </Explain>
+            )}
+          </div>
           {scores !== null ? (
             <KScoresView scores={scores} />
           ) : (
@@ -224,12 +233,6 @@ export function StrategyResults({
           ))}
           {backtests !== null && (followed || isNightly) && (
             <p className="text-muted-foreground">{backtests}</p>
-          )}
-          {followed && (
-            <p className="text-muted-foreground">
-              The test buys one contract at a time. The bots buy the size that
-              you set.
-            </p>
           )}
         </div>
       </div>

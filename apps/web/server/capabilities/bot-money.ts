@@ -11,7 +11,6 @@ import { DOLLAR } from "@ktrader/core/units"
 import type { BotCommand, BotReading } from "../../app/bot/api"
 import { isLossShare, LIMIT_FIELDS, limitProblem } from "../../app/bot/limits"
 import { moneyProblem, needsShares, settingsNow } from "../../app/bot/money"
-import type { BotSide } from "../../app/bot/side"
 import { OLD_FOR_SHARES } from "../../app/bot/words"
 import type { Answer } from "../http"
 import { sizingOf } from "./backtests"
@@ -101,10 +100,11 @@ export const limitChanges = (
 
 /** The money settings as they will be, from what is there and what was asked. */
 export function nextMoney(
-  input: Parameters<Changes["bot_set_money"]["prepare"]>[0],
+  input: Omit<Parameters<Changes["bot_set_money"]["prepare"]>[0], "bot">,
   reading: BotReading
 ): Answer<Extract<BotCommand, { kind: "money" }>> {
-  const { side, sizing, followsEdge } = input
+  const { sizing, followsEdge } = input
+  const { side } = reading
   const now = settingsNow(reading)
   const newAccount = input.paperAccountDollars !== undefined
   if (newAccount && side === "real")
@@ -171,12 +171,11 @@ export function nextMoney(
  * shares of the account too, so the limits go with them.
  */
 export function nextLimits(
-  side: BotSide,
   asked: LimitsAsked,
   reading: BotReading
 ): Answer<Extract<BotCommand, { kind: "money" | "limits" }>> {
   if (usesMoney(reading.control) && knowsMoney(reading.status))
-    return nextMoney({ side, limits: asked }, reading)
+    return nextMoney({ limits: asked }, reading)
   const next = withLimits(settingsNow(reading), asked)
   if (!next.ok) return next
   return Object.keys(next.value.shares).length > 0

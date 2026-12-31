@@ -30,13 +30,13 @@ const says = (accounts: Partial<BotAccounts>) =>
     accounts: { ...ACCOUNTS, ...accounts },
   })
 const pick = (subaccount: number) =>
-  invoke("bot_set_kalshi_account", { side: "real", subaccount }, asker)
+  invoke("bot_set_kalshi_account", { bot: "real", subaccount }, asker)
 const picked = async () =>
   (await readBotControl(tools.store, REAL)).control.subaccount
 
 it("lets an agent move the bot with real money to another account at once", async () => {
   await says({})
-  const status = await invoke("bot_status", { side: "real" }, asker)
+  const status = await invoke("bot_status", { bot: "real" }, asker)
   expect(status).toMatchObject({
     ok: true,
     value: {
@@ -80,7 +80,7 @@ it("refuses what the page refuses, in the same words", async () => {
   expect(await refused(3)).toMatch(/still has orders, or contracts/)
   expect(await refused(4)).toMatch(/can't use subaccount 4/)
   expect(await refused(0)).toMatch(/in this account already/)
-  const paper = { side: "paper", subaccount: 3 }
+  const paper = { bot: "paper", subaccount: 3 }
   expect((await invoke("bot_set_kalshi_account", paper, asker)).ok).toBe(false)
   expect(await picked()).toBeUndefined()
 })

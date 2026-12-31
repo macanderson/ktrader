@@ -2,11 +2,11 @@
 export function SampleNote({ sample }: { sample: string | null }) {
   if (sample === null) return null
   return (
-    <p className="mb-6 rounded-xl bg-warn-wash px-4 py-3 md:w-fit">
-      <strong className="font-semibold">
-        These records are made up for a test.
-      </strong>{" "}
-      No number on this page came from a market.
+    <p
+      data-sample-note
+      className="mb-4 rounded-xl bg-warn-wash px-4 py-2 font-semibold md:mb-6 md:w-fit"
+    >
+      These records are made up for a test.
     </p>
   )
 }

@@ -162,7 +162,7 @@ describe("the choice of the account at Kalshi", () => {
     const page = drawn(shown)
     expect(page).toContain("You can pick another account once they have ended.")
     expect(page).toMatch(/<select[^>]* disabled=""/)
-    expect(page).not.toContain("<button")
+    expect(page).not.toContain("Trade in this account")
   })
 
   it("shows a choice that the bot has not followed yet, and lets it be taken back", () => {

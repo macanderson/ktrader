@@ -7,9 +7,11 @@ import {
 } from "@ktrader/core/go-live/paper-record"
 import { CONTRACT, DOLLAR } from "@ktrader/core/units"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { EndedPaperRuns } from "./paper-runs"
+
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
 const DAY = 86_400_000
 /** Monday 28 December 2026, 2:22 PM in New York. */
@@ -50,7 +52,7 @@ describe("the paper runs that ended", () => {
     })
     expect(text).toBe(
       [
-        "Paper runs that ended What each one had shown by then",
+        "Paper runs that ended What each one had shown by the time it ended.",
         "Dec 31, 2:22 PM to Jan 2, 2:22 PM",
         "−$60.00 after fees. 40 orders on 1 day. −1.50¢ a contract. Largest fall $60.",
         "Dec 28, 2:22 PM to Dec 30, 2:22 PM",

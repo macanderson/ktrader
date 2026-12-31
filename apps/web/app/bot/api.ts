@@ -179,6 +179,10 @@ export type Storage = "blob" | "folder" | "memory"
 
 /** The bot as it stands: its commands and its last status. Read again every few seconds. */
 export interface BotReading {
+  /** Its id on the list of bots. */
+  bot: string
+  /** Its name on the list. Null for the two from before the list: `side` says which. */
+  name: string | null
   /** Which of the two bots this is. */
   side: BotSide
   /** The stand-in that was read, by name. Null for the deployment's own storage. */
@@ -211,7 +215,7 @@ export interface BotReading {
   release: BotRelease | null
 }
 
-/** The newest nightly test of a setup of the card "Our best setup": one new account that trades all of it. */
+/** The newest nightly test of one of our setups: one new account that trades all of it. */
 export type SetupTest =
   | {
       /** How many days of prices it had, with the first open and the last close of them. */
@@ -405,6 +409,9 @@ export type RefusalReason =
   | "bad_price"
   | "not_lost"
   | "not_ready"
+  | "no_such_bot"
+  | "bad_bot"
+  | "series_taken"
 
 /** Why the server said no, in words for the person. */
 export interface Refusal {

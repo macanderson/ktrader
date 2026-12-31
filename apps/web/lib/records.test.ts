@@ -10,6 +10,7 @@ import {
   levelOf,
   pickWords,
   predictedContract,
+  tickerMoment,
   tickerName,
   tradeWords,
   utcDate,
@@ -60,7 +61,7 @@ describe("pickWords", () => {
 
   it("says plainly when there is too little, however good it looks", () => {
     expect(words(false, {}, 1)).toBe(
-      "Too little to go on: 1 contract over 1 day. It takes 100 over 20 days before these numbers say how good a pick is."
+      "Too little to go on: 1 contract over 1 day. It takes 100 over 20 days."
     )
     expect(words(true, { bought: 12, days: 3, hasEnough: false })).toContain(
       "too little to judge their prices: 12 contracts over 3 days could be bought"
@@ -128,23 +129,49 @@ it("recognizes Kalshi's own line among those core reports", () => {
 
 describe("names of contracts", () => {
   it("reads them off a ticker", () => {
-    expect(tickerName("KXBTC15M-26DEC091500-00")).toBe("2:45 – 3:00 PM")
-    expect(tickerName("KXBTCD-26DEC0915-T50299.99")).toBe("3 PM above $50,300")
-    expect(tickerName("KXBTC-26DEC0915-B50150")).toBe("3 PM around $50,150")
-    expect(tickerName("KXBTC-26DEC0915-T49400")).toBe("3 PM below $49,400")
-    expect(tickerName("KXBTC-26DEC0915-T50799.99")).toBe("3 PM above $50,800")
+    expect(tickerName("KXBTC15M-26DEC091500-00")).toBe(
+      "Bitcoin, 2:45 – 3:00 PM"
+    )
+    expect(tickerName("KXBTCD-26DEC0915-T50299.99")).toBe(
+      "Bitcoin, 3 PM above $50,300"
+    )
+    expect(tickerName("KXBTC-26DEC0915-B50150")).toBe(
+      "Bitcoin, 3 PM around $50,150"
+    )
+    expect(tickerName("KXBTC-26DEC0915-T49400")).toBe(
+      "Bitcoin, 3 PM below $49,400"
+    )
+    expect(tickerName("KXBTC-26DEC0915-T50799.99")).toBe(
+      "Bitcoin, 3 PM above $50,800"
+    )
   })
 
-  it("names the coin of a contract that is not on Bitcoin, which every page would take it for", () => {
+  it("names what the contract is about first, whatever it is", () => {
     expect(tickerName("KXETH15M-26DEC091500-00")).toBe(
       "Ethereum, 2:45 – 3:00 PM"
     )
     expect(tickerName("KXXRP15M-26DEC091500-00")).toBe("XRP, 2:45 – 3:00 PM")
+    // A list of one type alone leaves that out.
+    expect(tickerMoment("KXETH15M-26DEC091500-00")).toBe("2:45 – 3:00 PM")
   })
 
-  it("leaves a ticker it does not know as it is", () => {
-    expect(tickerName("KXETHD-26DEC0915-T3000")).toBe("KXETHD-26DEC0915-T3000")
-    // It would read as a window on Bitcoin, whose name is left out.
+  it("leaves a ticker it cannot read as it is, behind the name of what it is about", () => {
+    expect(tickerName("KXMADE-26DEC0915-T3000")).toBe("KXMADE-26DEC0915-T3000")
+    expect(tickerName("KXINXU-26DEC09-T6900")).toBe(
+      "S&P 500, KXINXU-26DEC09-T6900"
+    )
+  })
+
+  it("names an hourly level of an index in points", () => {
+    expect(tickerName("KXINXU-26DEC09H1500-T6899.9999")).toBe(
+      "S&P 500, 3 PM above 6,900"
+    )
+    expect(tickerMoment("KXINXU-26DEC09H1000-T6912.5")).toBe(
+      "10 AM above 6,912.5"
+    )
+  })
+
+  it("calls a window on something that nobody here knows by its ticker alone", () => {
     expect(tickerName("KXOIL15M-26DEC091500-00")).toBe(
       "KXOIL15M-26DEC091500-00"
     )

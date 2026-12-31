@@ -5,6 +5,7 @@ import {
   type Direction,
   DirectionMark,
 } from "@ktrader/ui/kit/direction"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 
 const statValue = cva("leading-none display", {
@@ -23,6 +24,7 @@ export function StatTile({
   value,
   unit,
   note,
+  explain,
   direction,
   size,
   className,
@@ -30,7 +32,10 @@ export function StatTile({
   label: string
   value: string | null
   unit?: string
+  /** A second number that belongs to it: "Breaks even at 71%". */
   note?: React.ReactNode
+  /** What the number means, behind an icon. Only where its name does not say it. */
+  explain?: React.ReactNode
   /** Colours the value and adds the matching mark. The value should carry its own sign as well. */
   direction?: Direction
   size?: "default" | "large"
@@ -38,7 +43,10 @@ export function StatTile({
 }) {
   return (
     <div className={cn("@container/stat min-w-0", className)}>
-      <dt className="truncate eyebrow text-muted-foreground">{label}</dt>
+      <dt className="flex items-center gap-0.5 eyebrow text-muted-foreground">
+        <span className="truncate">{label}</span>
+        {explain && <Explain about={label}>{explain}</Explain>}
+      </dt>
       <dd className="mt-2">
         <span
           className={cn(

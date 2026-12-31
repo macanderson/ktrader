@@ -11,7 +11,7 @@ import {
   type BotList,
   type ListedBot,
   OLD_BOTS,
-  withShare,
+  withShares,
 } from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import { ruleWith } from "@ktrader/core/sim/testing"
@@ -272,7 +272,7 @@ describe("two bots with real money on one account", () => {
       expect(ether.trader.state?.account.cash).toBe(400 * DOLLAR)
     })
     const run = ether.trader.state?.run?.id
-    share(withShare(crew.list?.bots ?? [], "b00001", 9_000))
+    share(withShares(crew.list?.bots ?? [], { b00001: 9_000 }))
     await until(() =>
       expect([
         bitcoin.trader.state?.account.cash,

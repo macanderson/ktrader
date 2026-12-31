@@ -1,8 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { CheckList } from "@ktrader/ui/kit/check-list"
 import type { CheckLine } from "@ktrader/ui/kit/check-list"
+
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
 const lines: CheckLine[] = [
   {

@@ -24,12 +24,10 @@ import type {
   TrialRecord,
 } from "@ktrader/core"
 import { endingAt } from "@ktrader/core"
-import { isBotId } from "@ktrader/core/bots/list"
-import { NAMED_RUN_LENGTH } from "@ktrader/core/bots/run-id"
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
 import type { LegTally } from "@ktrader/core/strategy/run-legs"
-import { newRuleToStore, readRule } from "@ktrader/core/strategy/upgrade"
+import { newRuleToStore } from "@ktrader/core/strategy/upgrade"
 import {
   and,
   asc,
@@ -37,11 +35,7 @@ import {
   desc,
   eq,
   getTableColumns,
-  gte,
   inArray,
-  like,
-  lt,
-  ne,
   sql,
   type SQL,
 } from "drizzle-orm"
@@ -49,6 +43,7 @@ import {
 import { planToStore } from "./bot"
 import type { Db } from "./client"
 import { isRule } from "./documents"
+import { seriesOfTicker } from "./left-out"
 import {
   newestFirst,
   olderThan,
@@ -59,6 +54,7 @@ import {
 } from "./paging"
 import { payoutsOf } from "./payouts"
 import { chunks, incoming, omit, ROWS_AT_ONCE } from "./rows"
+import { botIdOfRow, inShapeOfToday, isOfBot, planOfRun } from "./run-rows"
 import {
   alerts,
   apiCredentials,
@@ -139,27 +135,11 @@ export interface SavedRule {
   committedTs: number | null
 }
 
-/**
- * A row with its rule in the shape of today. The hash stays the one of the rule as it
- * was saved. A rule that cannot be read stays as it is: its owner still sees it in the
- * list, and the backtest refuses to run it.
- */
-function inShapeOfToday<T extends { rule: Rule }>(row: T): T {
-  const read = readRule(row.rule)
-  return read.ok ? { ...row, rule: read.rule } : row
-}
-
 /** What goes into the column. Its type is the rule of today, and storage keeps every shape there was. */
 const column = (rule: Rule): Rule => newRuleToStore(rule) as Rule
 
 /** The same for the plan of a run, with every rule as the bot's documents have it. */
 const planColumn = (plan: BotPlan): BotPlan => planToStore(plan) as BotPlan
-
-/** The plan of a run with every rule in the shape of today. One that cannot be read stays as it is. */
-const planOfRun = (plan: BotPlan): BotPlan =>
-  plan.kind === "set"
-    ? { ...plan, legs: plan.legs.map(inShapeOfToday) }
-    : inShapeOfToday(plan)
 
 /** Last changed first. */
 export async function listRules(
@@ -427,20 +407,6 @@ export async function saveBotHistory(
 /** Where a row of a run belongs, which whoever asked for it knows already. */
 const PLACE = ["userId", "accountId", "botId", "runId"] as const
 
-/** `botOfRun` as a condition: the runs of one bot of the list. */
-const isOfBot = (botId: string): SQL | undefined =>
-  isBotId(botId)
-    ? and(
-        gte(sql`length(${botRuns.id})`, NAMED_RUN_LENGTH),
-        like(botRuns.id, `%${botId}`)
-      )
-    : and(
-        lt(sql`length(${botRuns.id})`, NAMED_RUN_LENGTH),
-        botId === "paper"
-          ? eq(botRuns.mode, "paper")
-          : ne(botRuns.mode, "paper")
-      )
-
 /**
  * @param request `modes` leaves out the runs that traded other money, and `botId` those of
  * the other bots on the list. `botOfRun` says of a run whose it is.
@@ -473,6 +439,23 @@ export async function listRuns(
   return toPage(runs, size, ({ startedTs, id }) => ({ ts: startedTs, id }))
 }
 
+/** The newest run of every bot that ever ran, in no order. `botOfRun` says whose each is. */
+export async function listNewestRuns(
+  db: Db,
+  { userId }: Viewer
+): Promise<BotRun[]> {
+  const bot = botIdOfRow()
+  const rows = await db
+    .selectDistinctOn(
+      [bot],
+      omit(getTableColumns(botRuns), "userId", "accountId", "botId")
+    )
+    .from(botRuns)
+    .where(eq(botRuns.userId, userId))
+    .orderBy(bot, ...newestFirst(botRuns.startedTs, botRuns.id))
+  return rows.map((run) => ({ ...run, plan: planOfRun(run.plan) }))
+}
+
 /** One run with the rule it traded. Null when there is none with this id. */
 export async function getRun(
   db: Db,
@@ -490,7 +473,14 @@ export async function listOrders(
   db: Db,
   { userId }: Viewer,
   runId: string,
-  { cursor, limit }: PageRequest = {}
+  {
+    cursor,
+    limit,
+    series,
+  }: PageRequest & {
+    /** Only orders on markets of these series. Left out: on every market. */
+    series?: readonly string[]
+  } = {}
 ): Promise<Page<Order>> {
   const size = pageSize(limit)
   const rows = await db
@@ -500,6 +490,7 @@ export async function listOrders(
       and(
         eq(botOrders.userId, userId),
         eq(botOrders.runId, runId),
+        series && inArray(seriesOfTicker(botOrders.ticker), [...series]),
         olderThan(botOrders.createdTs, botOrders.clientId, cursor)
       )
     )
@@ -601,14 +592,16 @@ async function withPayouts<T extends TradeTally>(
  * with the result of the market once the journal has it. Newest first, up to
  * 5,000. Postgres adds the fills up, so that only one line a market is sent.
  * For a market that was settled between yes and no the result is what one YES
- * contract paid. `noted` are the payouts that are not in the database yet.
+ * contract paid. `noted` are the payouts that are not in the database yet, and
+ * `botId` is the bot on the list whose runs count alone (`botOfRun`).
  */
 export async function listTradeTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
   limit = 5_000,
-  noted: ReadonlyMap<string, Price> = new Map()
+  noted: ReadonlyMap<string, Price> = new Map(),
+  botId?: string
 ): Promise<RunTally[]> {
   const { ticker, runId } = botFills
   const columns = tallyColumns()
@@ -620,7 +613,13 @@ export async function listTradeTallies(
       and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
-    .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
+    .where(
+      and(
+        eq(botFills.userId, userId),
+        eq(botRuns.mode, mode),
+        botId === undefined ? undefined : isOfBot(botId)
+      )
+    )
     .groupBy(runId, ticker, outcomes.result)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId))
     .limit(pageSize(limit, 5_000))
@@ -633,13 +632,20 @@ export async function listTradeTallies(
  * `@ktrader/core/strategy/run-legs` does that. A run of one rule has one line a
  * market, as in `listTradeTallies`. In a run of several strategies, a line
  * without one is the sale of everything after a stop.
+ *
+ * Every line there is: totals and the record of the tests are made of them, and a sum of
+ * the newest only would be wrong without a word.
+ *
+ * @param request `botId` leaves out the runs of the other bots on the list, as in `listRuns`.
  */
 export async function listLegTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
-  limit = 5_000,
-  noted: ReadonlyMap<string, Price> = new Map()
+  {
+    botId,
+    noted = new Map(),
+  }: { botId?: string; noted?: ReadonlyMap<string, Price> } = {}
 ): Promise<LegTally[]> {
   const { ticker, runId } = botFills
   const columns = tallyColumns()
@@ -652,26 +658,34 @@ export async function listLegTallies(
       and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
-    .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
+    .where(
+      and(
+        eq(botFills.userId, userId),
+        eq(botRuns.mode, mode),
+        botId === undefined ? undefined : isOfBot(botId)
+      )
+    )
     .groupBy(runId, ticker, outcomes.result, leg)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId), asc(leg))
-    .limit(pageSize(limit, 5_000))
   return withPayouts(db, tallies, noted)
 }
 
-/** What became of the orders of every run in this mode, a line for each run. */
+/** What became of the orders of every run in this mode, or of those of one bot on the list, a line for each run and each series that it had orders on. */
 export function listOrderTallies(
   db: Db,
   { userId }: Viewer,
-  mode: RunMode
-): Promise<(OrderTally & { runId: string })[]> {
-  const { runId, status, qty, filledQty } = botOrders
+  mode: RunMode,
+  botId?: string
+): Promise<(OrderTally & { runId: string; series: string })[]> {
+  const { runId, status, qty, filledQty, ticker } = botOrders
+  const series = seriesOfTicker(ticker)
   const isOpen = sql`${status} in ('pending', 'resting', 'unknown')`
   const count = (where: SQL) =>
     sql`count(*) filter (where ${where})`.mapWith(Number)
   return db
     .select({
       runId,
+      series: series.mapWith(String),
       sent: sql`count(*)`.mapWith(Number),
       filled: count(sql`not ${isOpen} and ${filledQty} = ${qty}`),
       partly: count(
@@ -687,8 +701,14 @@ export function listOrderTallies(
       botRuns,
       and(eq(botRuns.userId, botOrders.userId), eq(botRuns.id, runId))
     )
-    .where(and(eq(botOrders.userId, userId), eq(botRuns.mode, mode)))
-    .groupBy(runId)
+    .where(
+      and(
+        eq(botOrders.userId, userId),
+        eq(botRuns.mode, mode),
+        botId === undefined ? undefined : isOfBot(botId)
+      )
+    )
+    .groupBy(runId, series)
 }
 
 /** The most points of one curve: more only repeat pixels of the chart. */
