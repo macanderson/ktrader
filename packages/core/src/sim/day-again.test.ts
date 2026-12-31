@@ -34,6 +34,8 @@ const ODDS = { kind: "edge", minEdge: 1, odds: "model" } as const
 const EVERY_TURN: Rule = { ...EVERY_MINUTE, entry: ODDS }
 const turns = (changes: Partial<Rule>): Rule => ({ ...EVERY_TURN, ...changes })
 const ONCE = ruleWith({ entry: ODDS })
+/** Bids for so short a time that no bar ends before it is over: no bid ever trades here. */
+const BIDS = turns({ order: { kind: "take", maxSlippage: 10, bidFirst: 5 } })
 const PERCENT = { sizing: { kind: "percent", percent: 2 } } as const
 
 /** Markets of one day whose price walks at random, with odds that know a little of the result. */
@@ -242,6 +244,10 @@ describe("a day that is traded again in an account of another size", () => {
         ],
         offer: 60,
       },
+    ],
+    [
+      "has two strategies that bid before they buy, and the second finds what the first leaves",
+      { rules: [BIDS, BIDS], offer: 60 },
     ],
     [
       "sells before the result",

@@ -321,6 +321,40 @@ describe("an order that is held to the book", () => {
         ["yes", 10],
       ])
     })
+
+    it("buys what the others left of the look by then", () => {
+      // Bids take nothing, so each turn can still have its 20 of the 25. The third one finds none.
+      const settings = wants(20, 25)
+      const { orders, account, days } = play([bids, bids, bids], settings, [
+        dips(false),
+      ])
+      expect(orders).toEqual([
+        [0, 60, "yes", 20],
+        [1, 60, "yes", 20],
+        [2, 60, "yes", 20],
+        [0, 120.25, "yes", 20],
+        [1, 120.25, "yes", 5],
+      ])
+      // The third one had the money. No order of it bought anything, so it is in no count.
+      expect(account).toMatchObject({ orders: 2, cutToBook: 1 })
+      expect(account).toMatchObject({ skipped: 0, unstaked: 0, trimmed: 0 })
+      const { start } = settings
+      expect(days.again(0, start)).toBe(account.end - start)
+    })
+
+    it("buys together no more than the look in an account of another size", () => {
+      const start = 100 * DOLLAR
+      const sizing = { kind: "percent", percent: 5 } as const
+      const settings = { ...wants(1, 25, { sizing }), start }
+      const { orders, days } = play([bids, bids], settings, [dips(false)])
+      expect(orders).toHaveLength(4)
+      // Every contract makes 48.25¢ after its fee of 1.75¢. The second one finds what the first one leaves.
+      for (const scale of [2, 10, 1_000, 1e6])
+        expect(days.again(0, scale * start) / DOLLAR).toBeCloseTo(
+          25 * 0.4825,
+          2
+        )
+    })
   })
 
   it("goes out with what the book offers, also below the smallest trade", () => {

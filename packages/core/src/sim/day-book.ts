@@ -56,6 +56,8 @@ interface OrderRow extends Pick<OrderRequest, "book" | "price" | "postOnly"> {
   ts: number
   /** The ask that it buys for, or what the ask has left. Null for a sale. */
   ask: number | null
+  /** Of an order that buys at once what the bid of its turn left: the orders that take from the look before it, by then. Null for any other. */
+  ahead: readonly number[] | null
   /** Whether the account of the test let it go. */
   isSent: boolean
   /** When it was over, and the price that all of it traded at. Null when it bought nothing. */
@@ -171,7 +173,7 @@ const newDay = (): Day => ({
   },
   orders: {
     ...{ spot: [], ts: [], book: [], price: [], postOnly: [] },
-    ...{ ask: [], isSent: [], overTs: [], met: [] },
+    ...{ ask: [], ahead: [], isSent: [], overTs: [], met: [] },
   },
   results: [],
   events: [],
@@ -185,6 +187,9 @@ const newDay = (): Day => ({
 })
 
 const NOBODY: readonly number[] = []
+/** The numbers of these orders in their day. */
+const numbersOf = (takers: readonly Taker[]): readonly number[] =>
+  takers.length === 0 ? NOBODY : takers.map(({ order }) => order.at)
 
 /** What a day makes of an account: what it is worth at the end of the day, given what it is worth at the start. */
 export type DayOutcome = (worth: number) => number
@@ -219,6 +224,8 @@ interface Average {
 
 type NewDayOrder = Pick<OrderRow, "ts" | "book" | "price" | "postOnly"> & {
   ask: DayAsk | null
+  /** See `ahead` of an `OrderRow`. */
+  takers?: readonly Taker[] | undefined
 }
 
 export interface DayBook {
@@ -307,7 +314,7 @@ export function dayBook(
   const addOrder = (
     seat: DaySeat,
     contract: DayContract,
-    { ask, ...order }: NewDayOrder,
+    { ask, takers, ...order }: NewDayOrder,
     isSent: boolean
   ): DayOrder => {
     const spot = spotOf(seat, contract)
@@ -315,6 +322,7 @@ export function dayBook(
     const at = addRow(day.orders, {
       ...order,
       ...{ spot, ask: ask?.at ?? null, isSent, overTs: Infinity, met: null },
+      ahead: takers ? numbersOf(takers) : null,
     })
     write(day, 2 * at)
     return { at, day, isSale: ask === null }
@@ -352,9 +360,7 @@ export function dayBook(
             sinceTurn(every * 1_000, closeTs, ts) +
             turnPause(every, cooldown) * 1_000
       const offer = look?.offer ?? null
-      const takers = look?.takers ?? []
-      const ahead =
-        takers.length === 0 ? NOBODY : takers.map(({ order }) => order.at)
+      const ahead = numbersOf(look?.takers ?? [])
       const row = { ...ask, spot, againTs, offer, ahead }
       return { at: addRow(spot.day.asks, row), look }
     },

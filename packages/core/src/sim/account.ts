@@ -30,7 +30,8 @@
  *   The size of a trade is held against the look before anything else is, as the bot
  *   does with its book (`withinBook`): that is the whole order, also the part that sets off
  *   what is held, and for a rule that bids first all that the turn buys. An order that waits
- *   for somebody takes nothing from a book, so it is not held to one. For a series
+ *   for somebody takes nothing from a book, so it is not held to one. What a bid left is bought
+ *   when its time is over, from what the others have left of the look by then. For a series
  *   without a look no order is cut, and the result counts the orders that were larger than
  *   the best price usually offers.
  * - Markets that are open at the same time share the cash. At the same moment the
@@ -656,22 +657,28 @@ export function playSetAccount(input: SetAccountInput): {
           sum - madeOn(counted) + madeOn(position),
         worth
       )
-    /** Writes down an order that does not go out: an account of another size may send it. */
+    /**
+     * Writes down an order that does not go out: an account of another size may send it.
+     *
+     * @param later The look of this moment, for what the bid of a turn left.
+     */
     const notSent = (
       ask: DayAsk,
       order: TakeOrder | null,
-      ts: number
+      ts: number,
+      later: BookLook | null = null
     ): void => {
       // Nobody knows when a rule would have sold what it did not buy.
       if (order === null || !holdsToResult(part.rule)) return
       const met = stepsOf().meets(order)
       if (met === null) return
       const { book, price, ticker } = order
-      const one = { ts, book, price, postOnly: false, ask }
+      const takers = later?.takers
+      const one = { ts, book, price, postOnly: false, ask, takers }
       const over = { overTs: met.ts, met: met.price }
       const left = byDay.notSent(day, on(ticker).day, one, over)
       const taker = { order: left, qty: 0, overTs: met.ts, met: met.price }
-      ask.look?.takers.push(taker)
+      ;(later ?? ask.look)?.takers.push(taker)
     }
     return {
       sizeOf(...asked) {
@@ -754,7 +761,7 @@ export function playSetAccount(input: SetAccountInput): {
             (madeOn(counted) - counted.cost),
           0
         )
-        const { goes, wanted, opens, cut } = letOut(
+        const allowed = letOut(
           order,
           {
             own,
@@ -767,13 +774,30 @@ export function playSetAccount(input: SetAccountInput): {
           },
           { most, minTrade }
         )
+        const { wanted, cut } = allowed
         // A rule that does not buy in turns opens a position or sells what it holds.
         const answer = inTurns || wanted > 0 ? notes.answers[side] : undefined
         const ask = answer?.ask ?? null
+        // What the bid of a turn left goes out later than the turn asked. By then others may have
+        // taken from its look: the bot asks for all of it, and the exchange has only the rest.
+        const asked = postOnly ? null : (ask?.look ?? null)
+        const isLater = asked !== null && asked.ts !== ts
+        const later = isLater ? lookOn(books, side, ts) : null
+        const goes =
+          asked === null || later === null
+            ? allowed.goes
+            : Math.min(
+                allowed.goes,
+                leftOf({ ...later, offer: asked.offer }, takenBy)
+              )
+        const isShort = goes < allowed.goes
+        // What sets off what is held goes first.
+        const opens = Math.max(0, allowed.opens - (allowed.goes - goes))
         const send = (buys: Sent["buys"]): Qty => {
           // Its turn had the money after all, even where the bid was refused.
           if (inTurns) notes.unbought.delete(signalOf(side, ts))
-          const one = { ts, book, price, postOnly, ask }
+          const takers = later?.takers
+          const one = { ts, book, price, postOnly, ask, takers }
           const sent = byDay.out(day, books.day, one)
           notes.sent.set(clientId, { order: sent, buys })
           if (!postOnly) {
@@ -791,8 +815,14 @@ export function playSetAccount(input: SetAccountInput): {
           notSent(
             answer.ask,
             postOnly ? answer.take : { ticker, book, price },
-            ts
+            ts,
+            later
           )
+        // It had the money and found nothing, which is in no count.
+        if (goes === 0 && isShort) {
+          if (inTurns) notes.unbought.delete(signalOf(side, ts))
+          return 0
+        }
         const edge = answer?.edge ?? null
         if (wanted === 0) {
           if (goes === 0) return 0
@@ -829,7 +859,7 @@ export function playSetAccount(input: SetAccountInput): {
               worth: worthNow(),
             },
             // The book is no reason to keep an order back: the bot sends what it offers, however little that is.
-            cut: cut ?? (answer?.isCut ? "book" : null),
+            cut: cut ?? (answer?.isCut || isShort ? "book" : null),
             isBeyond: !ask?.look && opens > offered,
           },
         })

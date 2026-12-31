@@ -7,7 +7,7 @@
  *
  * `packages/core/src/sim/book-looks.test.ts` has the cases of the backtest one by one.
  */
-import type { AccountSettings, MarketBars } from "@ktrader/core"
+import type { AccountSettings, MarketBars, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { expect, it } from "vitest"
@@ -15,6 +15,7 @@ import { expect, it } from "vitest"
 import type { BuyOrder, SetPart } from "./testing/replay-backtest"
 import {
   accountWith,
+  filled,
   fillsOf,
   linesOf,
   runBoth,
@@ -34,6 +35,11 @@ const ruleOf = (id: string) => {
 /** Both buy in turns. They go by different odds, so on one market they often want different sides. */
 const EVERY_PRICE = ruleOf("learned-odds@2")
 const FAVORITES = ruleOf("learned-odds@10")
+/** The same as the first, and every turn waits at the best bid for five seconds first. */
+const BIDS: Rule = {
+  ...EVERY_PRICE,
+  order: { kind: "take", maxSlippage: 10, bidFirst: 5 },
+}
 
 const days = madeUpDays({ seed: 1, windows: 24 })
 const feed = { between: "line", depth: DEPTH } as const
@@ -152,6 +158,36 @@ it(
       holds.set(ticker, before + sign * filledQty)
     }
     expect(against).toContain(DEPTH)
+  },
+  LONG
+)
+
+it(
+  "buys together no more than a look when two strategies bid first, and the second gets what the first leaves",
+  async () => {
+    const part = { rule: BIDS, days, share: 0.5 }
+    const { backtest, bot } = await runSetBoth(
+      [
+        { id: "one", ...part },
+        { id: "two", ...part },
+      ],
+      held(accountWith({ kind: "contracts", contracts: 40 }, 1_000)),
+      { depth: DEPTH }
+    )
+    /** What each order got. The bot asks for all that its turn wanted and the exchange gives it the rest of the book, so the sizes that they ask for differ. */
+    const got = (orders: readonly BuyOrder[]) =>
+      filled(orders).map(({ leg, ticker, ts, book, filledQty, filledAt }) => ({
+        ...{ leg, ticker, book, filledAt, minute: Math.floor(ts / MINUTE) },
+        contracts: filledQty / CONTRACT,
+      }))
+    expect(got(bot.orders)).toEqual(got(backtest.orders))
+    expect(bot.end).toBe(backtest.account.end)
+    const taken = got(bot.orders).filter(({ leg }) => leg === "two")
+    // Each wants 20 of the 25, and at the moment of the bids each can have them.
+    expect(taken.map(({ contracts }) => contracts)).toContain(DEPTH - 20)
+    expect(Math.max(...taken.map(({ contracts }) => contracts))).toBe(
+      DEPTH - 20
+    )
   },
   LONG
 )
