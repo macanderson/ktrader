@@ -307,6 +307,14 @@ function hourListed(closeTs: number): boolean {
   return weekday !== 4 || hour < 2 || hour > 5
 }
 
+/**
+ * Whether the weekly maintenance leaves room for an event of a series that closes then.
+ * Any hourly series will do, also one that is not followed: see `formatEvent`. Closed
+ * nights are not looked at, since they belong to the coin.
+ */
+export const isListed = (series: string, closeTs: number): boolean =>
+  upDownOf(series) ? !inMaintenance(closeTs) : hourListed(closeTs)
+
 const SPACING = { hour: 100, day: 250, week: 500 }
 const HOURS_OPEN = { hour: 1, day: 25, week: 169 }
 

@@ -3,6 +3,7 @@ import type { ModelNight } from "@ktrader/core/pricing/nightly"
 import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
 import { BITCOIN, UPDOWN_SERIES, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
+import { KalshiError } from "@ktrader/kalshi/rest"
 import type { MarketRow } from "@ktrader/kalshi/rest"
 import { parseEvent, parseMarket } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
@@ -60,6 +61,8 @@ interface FakeOptions {
   change?: (spec: MarketSpec) => Partial<MarketRow>
   archivedBefore?: number
   missingCharts?: boolean
+  /** When the timetable has no event, so that Kalshi knows no chart. */
+  noEventAt?: (closeTs: number) => boolean
   /** What the coin costs, and how many decimals a reading of its index has. Bitcoin's unless told otherwise. */
   costs?: (ts: number) => number
   indexDecimals?: number
@@ -71,6 +74,7 @@ function kalshi({
   change = () => ({}),
   archivedBefore = 0,
   missingCharts = false,
+  noEventAt = () => false,
   costs = price,
   indexDecimals = 2,
 }: FakeOptions = {}) {
@@ -98,7 +102,10 @@ function kalshi({
   }
   const rest: BarsRest = {
     read: (path, call) => {
-      charts.push(call?.params?.event_ticker ?? "")
+      const event = call?.params?.event_ticker ?? ""
+      charts.push(event)
+      if (noEventAt(parseEvent(event)?.closeTs ?? NaN))
+        return Promise.reject(new KalshiError("No such event.", 404, null))
       return read(path, call)
     },
     cutoff: () =>
@@ -343,6 +350,22 @@ describe("createBarsLoader", () => {
   it("fails when the index does not load, so that no hole is kept for good", async () => {
     const { rest } = kalshi({ missingCharts: true })
     await expect(createBarsLoader(rest)(lastWindow)).rejects.toThrow("index")
+  })
+
+  it("loads the day after the weekly maintenance, in which no event closes", async () => {
+    // Thursday, 24 December: nothing hourly closes at 2, 3, 4 and 5 AM in New York.
+    const [two, five] = [7, 10].map((hour) => Date.UTC(2026, 11, 24, hour))
+    const { rest, charts } = kalshi({
+      noEventAt: (ts) => ts >= (two ?? 0) && ts <= (five ?? 0),
+    })
+    const close = Date.UTC(2026, 11, 24, 20)
+    const bars = await createBarsLoader(rest)({
+      series: "KXBTC15M",
+      from: close,
+      to: close,
+    })
+    expect(bars).toHaveLength(1)
+    expect(charts.length).toBeGreaterThan(0)
   })
 
   it("wants nothing more of a day of which one part has failed", async () => {
