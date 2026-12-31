@@ -29,6 +29,8 @@ import {
   defaultPlan,
   type BotPlan,
   type BotStatusDetails,
+  isSubaccount,
+  knowsAccounts,
   type EquityPoint,
   knowsMoney,
   knowsShares,
@@ -100,6 +102,7 @@ import {
   saveOwnTrade,
   setBotLimits,
   setBotMoney,
+  setKalshiAccount,
   startOver,
   startPaperRun,
   stopBot,
@@ -141,6 +144,7 @@ import type {
   TradeRecord,
 } from "../../bot/api"
 import { accountsOf } from "../../bot/accounts"
+import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { limitsProblem } from "../../bot/limits"
 import { moneyProblem, needsShares } from "../../bot/money"
 import {
@@ -912,6 +916,13 @@ function parseCommand(
           }
         : BAD_REQUEST
     }
+    case "kalshi_account": {
+      const { subaccount } = sent
+      // Paper money is in no account at Kalshi.
+      return side === "real" && isSubaccount(subaccount)
+        ? { kind: "kalshi_account", subaccount }
+        : BAD_REQUEST
+    }
     case "clear": {
       const { clientId } = sent
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
@@ -936,6 +947,7 @@ const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
   limits: false,
   money: false,
   paper_run: false,
+  kalshi_account: false,
   // Without the order in its books the bot can be started again.
   clear: false,
   move: false,
@@ -1270,6 +1282,19 @@ async function carryOut(
       await (plan.kind === "rule"
         ? assignRule(store, viewer, now, plan.rule, onlyOn(command.onPlan))
         : assignSet(store, viewer, now, plan.legs, onlyOn(command.onPlan)))
+      break
+    }
+    case "kalshi_account": {
+      const { subaccount } = command
+      await controlNow(store, viewer)
+      const status = await readBotStatus(store, viewer)
+      if (!knowsAccounts(status)) {
+        const no = withoutAccounts({ status, statusUnreachable: false })
+        throw new Refused(no.reason, no.error)
+      }
+      const problem = accountProblem(status.accounts, subaccount)
+      if (problem !== null) throw new Refused("bad_account", problem)
+      await setKalshiAccount(store, viewer, now, subaccount)
       break
     }
     case "clear": {

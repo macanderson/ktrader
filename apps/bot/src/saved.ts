@@ -14,6 +14,7 @@ import type {
   Qty,
   RiskLimits,
 } from "@ktrader/core"
+import { isSubaccount } from "@ktrader/core"
 import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
 import { readEndedPaperRuns } from "@ktrader/core/go-live/ended-paper-runs"
 import type { PaperRecord } from "@ktrader/core/go-live/paper-record"
@@ -30,6 +31,7 @@ import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
 
 import type { Shares } from "./books"
+import type { VenueSwitches } from "./config"
 import { gainsOf, isOrderOf, partsOf } from "./legs"
 import type { LegGains, Parts } from "./legs"
 import { edgeBooksOf } from "./edge"
@@ -130,6 +132,10 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
   groups: string[]
   /** Which of Kalshi's exchanges these books are about: `MarketSpec.shard` of the markets that the bot trades. Read it with `shardOf`. Left out until the bot went to another one than `CRYPTO_SHARD`. */
   shard?: number
+  /** Which account at Kalshi these books are about, once one was picked (`BotControl.subaccount`). Read it with `kalshiAccountOf`. */
+  subaccount?: number
+  /** True from the moment that the books go to another account or exchange until the first balance there: `account.cash` is still what lay in the place before. Left out otherwise. */
+  awaitsCash?: true
   /** What the rule expected of the bot's trades and what they made: `edge.ts`. */
   edge: EdgeBooks
   /** How many turns were taken and what came of them. Null before the first one. */
@@ -141,6 +147,12 @@ export interface Books extends Omit<BotSaved, "run" | "unsaved"> {
 /** The one of Kalshi's exchanges that these books are about. Without a meaning on paper. */
 export const shardOf = ({ shard }: Pick<Books, "shard">): number =>
   shard ?? CRYPTO_SHARD
+
+/** The account at Kalshi that these books are about: the one that was picked, or else the one that the server names. Without a meaning on paper. */
+export const kalshiAccountOf = (
+  { subaccount }: Pick<Books, "subaccount">,
+  { tradeSubaccount = 0 }: Pick<VenueSwitches, "tradeSubaccount">
+): number => subaccount ?? tradeSubaccount
 
 /** Which of these runs an order id belongs to. An order that sells what a stopped run held has an x after the run's id. */
 export const runIdOf = (
@@ -162,6 +174,8 @@ type Unread = Record<
   | "signalOf"
   | "groups"
   | "shard"
+  | "subaccount"
+  | "awaitsCash"
   | "edge"
   | "counts"
   | "speed",
@@ -332,12 +346,14 @@ export function booksOf(saved: BotSaved): { books: Books; lost: number } {
     })
   const { orders, fills } = saved.unsaved
   const unsaved = { orders: known(orders), fills: known(fills) }
-  const { shard, ...others } = more
+  const { shard, subaccount, awaitsCash, ...others } = more
   const { shares, byHand } = sharesOf(saved, more)
   return {
     books: {
       ...others,
       ...(isShard(shard) && { shard }),
+      ...(isSubaccount(subaccount) && { subaccount }),
+      ...(awaitsCash === true && { awaitsCash }),
       run: runOf(saved.run),
       unsaved,
       pastRuns,
