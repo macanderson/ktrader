@@ -15,6 +15,7 @@ start others with `coding-session`.
 | `src/sessions.ts`        | The sessions: places, messages, stop, going on after a restart, waking       |
 | `src/messages.ts`        | How messages get into a turn: in its prompt, or while it runs                |
 | `src/turn.ts`            | One turn of `stella`, and what its events mean                               |
+| `src/cost.ts`            | What an answer counts, also when nobody said its cost                        |
 | `src/watch.ts`           | What GitHub says about a pull request: checks, conflict, deploys             |
 | `src/checkout.ts`        | A session's checkout, made again from its branch when it is gone             |
 | `src/door.ts`            | The two doors: one with the password behind CloudFront, one for the sessions |
@@ -87,6 +88,12 @@ or after a fault: `terraform/run.sh stella apply -replace=aws_instance.stella`. 
 sessions moves to the new one, and CloudFront follows. The server is silent for about four minutes,
 and the whole apply takes about 12.
 
+## When a turn hangs
+
+`CODING_TURN_MINUTES` in `deploy/units/stella.service` ends a turn that runs longer. Its session is
+then `failed` with "The turn timed out", its place goes to the next one, and `tidy` may delete its
+checkout. A message lets it go on where it stopped.
+
 ## When it is silent
 
 The alarm comes when `/healthz` failed or a disk was 95% full for ten of fifteen minutes.
@@ -112,4 +119,5 @@ Public prices for us-east-2 on 31 December 2026, a month:
 | Two disks, 140 GB `gp3` together | $11   |
 | One public IPv4 address          | $4    |
 
-The models come on top, and each session shows what it spent.
+The models come on top, and each session shows what it spent. An answer whose cost nobody reported
+counts at a cautious price, and `isCostReported` of the session is false from then on.

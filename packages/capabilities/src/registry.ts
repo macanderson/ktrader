@@ -1206,7 +1206,7 @@ export const CAPABILITIES = {
   coding_list: capability({
     title: "List the coding sessions",
     description:
-      'Every coding session on Stella\'s server, newest first: its state, branch, model, cost, and its pull request with CI and deploy. "lacks" says what the server still needs before a session can work.',
+      'Every coding session on Stella\'s server, newest first: its state, branch, model, cost, and its pull request with CI and deploy. "isCostReported" is false when part of the cost is a cautious guess. "lacks" says what the server still needs before a session can work.',
     needs: "signed_in",
     effect: "read",
     input: nothing,
