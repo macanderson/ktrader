@@ -5,7 +5,8 @@
 -- kind: `order_created`, `order_changed`, `order_deleted` or `book`. side: `buy` or `sell` (Bitstamp says `order_type`
 -- 0 or 1, and `bids` or `asks` in the whole book). qty: what is left of the order.
 -- part: place in `bids` or `asks` of the whole book, from 1, else 0. A whole book without an order still gets one
--- row, with side NULL. A whole book names no pair (pair is ''): read it by `stream`.
+-- row, with side NULL. pair of a whole book is the recorder's `pair` beside `book`. A recorder from before
+-- all-data R1 names none: pair is then '', and `stream` says which coin it is.
 -- To follow the book: start at a whole book and drop the changes whose ts_us is not later than its ts_us.
 SELECT
     recv_ns,
@@ -67,7 +68,7 @@ FROM
         recv_ns, node, src_key, src_line, stream,
         toUInt32(o.2) AS part,
         ifNull(under_bitstamp_micros(d, 'timestamp'), 0) AS ts_us,
-        '' AS pair,
+        under_key(body, 'pair') AS pair,
         CAST(if(part = 0, NULL, o.1) AS Nullable(String)) AS side,
         -- An order is `["<price>","<amount>","<order id>"]`. In any other form it stays whole under `_level`.
         if(JSONType(o.3) = 'Array' AND JSONLength(o.3) = 3 AND under_text_decimal(o.3, 2) IS NOT NULL
@@ -84,7 +85,7 @@ FROM
         CAST(NULL AS Nullable(String)) AS order_source,
         under_extra(
             under_left(d, map('bids', 1, 'asks', 1, 'microtimestamp', ts_us != 0, 'timestamp', ts_us != 0)),
-            under_left(body, map('type', 1, 'event', 1, 'book', 1)),
+            under_left(body, map('type', 1, 'event', 1, 'book', 1, 'pair', pair != '')),
             if(part = 0 OR price IS NOT NULL, '', o.3)) AS extra
     FROM
     (

@@ -28,3 +28,5 @@
 
 1893456005000000002	{"again_after_ms":1000,"event":"disconnected","type":"tape","why":"the exchange asked for a new connection"}
 
+1893456005000000001	{"book":{"timestamp":"1893456005","microtimestamp":"1893456005250000","bids":[["50000.10","0.25000000","9000000000000101"]],"asks":[["50010.00","0.50000000","9000000000000201"],["50011.00","1.00000000","9000000000000202"]]},"event":"book","pair":"btcusd","type":"tape"}
+

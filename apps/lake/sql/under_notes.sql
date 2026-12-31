@@ -7,6 +7,9 @@
 --     counts only from its next whole book after `connected`;
 --   what an exchange says beside prices: Kraken's `heartbeat` and `status` (its channel), its answer to `subscribe` and
 --     `unsubscribe` (its method, with `success` in the body), and Bitstamp's events that start with `bts:`;
+--   `instrument`: Kraken's list of every asset and pair, with the steps of price and size, the status and how much
+--     of a share one token is (the stream `kraken-instrument`: whole at `snapshot`, what changed at `update`). No
+--     table of the contract takes it, and `body` has all of it: read it with the JSON functions;
 --   `lake: unknown type`: a kind of message that no table takes, or a known kind in a shape that no row can give back.
 --     Somebody has to look;
 --   `lake: unreadable`: not `<time in ns>\t<JSON object>`, or an object with a name twice. `body` is then the whole
@@ -26,6 +29,7 @@ SELECT
         under_key(body, 'type') = 'tape' AND event_name NOT IN ('', 'book'), event_name,
         startsWith(event_name, 'bts:'), event_name,
         channel IN ('heartbeat', 'status'), channel,
+        channel = 'instrument' AND under_key(body, 'type') IN ('snapshot', 'update') AND JSONType(body, 'data') = 'Object', channel,
         under_key(body, 'method') IN ('subscribe', 'unsubscribe') AND JSONHas(body, 'success'), under_key(body, 'method'),
         'lake: unknown type') AS event,
     stream,

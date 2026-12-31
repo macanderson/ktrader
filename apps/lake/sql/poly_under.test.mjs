@@ -671,6 +671,7 @@ const UNDER_BACK = {
         {
           type: "tape",
           event: "book",
+          pair: key(first.pair),
           book: fields(
             {
               timestamp: seconds(first.ts_us),
@@ -1231,8 +1232,12 @@ test("columns hold what the frame says: single orders of Bitstamp and its whole 
     ).side,
     "sell"
   )
+  // The recorder from before all-data R1 names no pair beside `book`: pair is '' then.
   const whole = rows.under_orders.filter(
-    (row) => inFile("bitstamp-BTC", false)(row) && row.kind === "book"
+    (row) =>
+      inFile("bitstamp-BTC", false)(row) &&
+      row.kind === "book" &&
+      row.pair === ""
   )
   assert.deepEqual(
     whole
@@ -1299,6 +1304,35 @@ test("columns hold what the frame says: single orders of Bitstamp and its whole 
         `${T0}450000`,
       ],
     ]
+  )
+  // R1's recorder names the pair beside `book`: `{"type":"tape","event":"book","pair":…,"book":…}`.
+  assert.deepEqual(
+    rows.under_orders
+      .filter((row) => row.kind === "book" && row.pair !== "")
+      .map((row) => [
+        row.pair,
+        row.side,
+        row.part,
+        row.price,
+        row.qty,
+        row.order_id,
+        row.extra,
+      ]),
+    [
+      ["btcusd", "buy", 1, "50000.1", "0.25", "9000000000000101", "{}"],
+      ["btcusd", "sell", 1, "50010", "0.5", "9000000000000201", "{}"],
+      ["btcusd", "sell", 2, "50011", "1", "9000000000000202", "{}"],
+    ]
+  )
+  // A pair that is no text stays in `extra`, and the column says nothing.
+  const numbered = only(
+    "under_orders",
+    (row) => row.ts_us === `${T0 + 306}250000`,
+    "the whole book whose pair is a number"
+  )
+  assert.deepEqual(
+    [numbered.pair, parse(numbered.extra)],
+    ["", { _frame: { pair: num(7) } }]
   )
   const none = only(
     "under_orders",
@@ -1690,9 +1724,26 @@ test("notes: the recorder's own lines and what an exchange says beside prices, w
       (row) => row.extra === "{}" && row.ts_ms === "0" && row.sent_ms === "0"
     )
   )
+  // Kraken's list of assets and pairs (R1's stream) is a kind that is known, with the frame whole in `body`.
+  const instruments = rows.under_notes
+    .filter((row) => row.stream === "kraken-instrument")
+    .sort((a, b) => a.src_line - b.src_line)
+  assert.deepEqual(
+    instruments.map((row) => [row.event, parse(row.body).type ?? null]),
+    [
+      ["connected", "tape"],
+      ["instrument", "snapshot"],
+      ["instrument", "update"],
+    ]
+  )
+  assert.ok(
+    instruments[1].body.includes('"multiplier":0.5') &&
+      instruments[1].body.includes('"margin_rate":0.025000'),
+    "body is the frame's own text"
+  )
   assert.ok(
     rows.under_notes.every((row) =>
-      ["kraken-BTC", "bitstamp-BTC"].includes(row.stream)
+      ["kraken-BTC", "bitstamp-BTC", "kraken-instrument"].includes(row.stream)
     )
   )
   assert.equal(
