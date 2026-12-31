@@ -16,6 +16,8 @@ export const SAMPLE_NAMES = [
   "news-quiet",
   "journal",
   "lab",
+  "shepherd",
+  "shepherd-off",
   "loading",
 ] as const
 

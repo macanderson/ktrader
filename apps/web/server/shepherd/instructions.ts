@@ -18,13 +18,41 @@ const REPORT = {
     "what only new code can do, such as a new kind of contract, a source of prices or a fault. Describe it so that a coding agent can start from it.",
 } as const
 
+const NAMES = Object.keys(REPORT).join("|")
 /** A line that begins with the name of a part, with or without its colon, and not with a sentence such as "You are right". */
 const NAMED_PART = new RegExp(
-  String.raw`^\W*(?:${Object.keys(REPORT).join("|")})\b(?![ \t]+[a-z])`,
+  String.raw`^\W*(?:${NAMES})\b(?![ \t]+[a-z])`,
   "m"
+)
+/** The same with the name, and with the colon and the marks of a heading that stand behind it. */
+const EVERY_PART = new RegExp(
+  String.raw`^\W*(${NAMES})\b(?![ \t]+[a-z])[ \t]*[:*_]*`,
+  "gm"
 )
 /** Whether the last words of a model are its report. One that stopped at "Let me look at the bots first." wrote none. */
 export const isReport = (text: string): boolean => NAMED_PART.test(text)
+
+export interface ReportPart {
+  /** One of the names in `REPORT`. Null for words that stand before the first of them. */
+  name: string | null
+  text: string
+}
+/** A report as the page shows it: each part by its name, in the order they were written. */
+export function reportParts(report: string): ReportPart[] {
+  const parts: ReportPart[] = [{ name: null, text: "" }]
+  let from = 0
+  for (const found of report.matchAll(EVERY_PART)) {
+    const last = parts.at(-1)
+    if (last) last.text = report.slice(from, found.index)
+    parts.push({ name: found[1] ?? null, text: "" })
+    from = found.index + found[0].length
+  }
+  const last = parts.at(-1)
+  if (last) last.text = report.slice(from)
+  return parts
+    .map(({ name, text }) => ({ name, text: text.trim() }))
+    .filter(({ name, text }) => name !== null || text !== "")
+}
 
 export const INSTRUCTIONS = `You are the shepherd of ktrader. ktrader trades contracts on Kalshi for its owner with bots, with real money and on paper. You look after it by yourself. You wake once a day and at every alarm, see how everything stands, change what has to change and write a report. Nobody answers while you are awake, so do not ask: decide.
 

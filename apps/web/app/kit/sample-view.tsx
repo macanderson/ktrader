@@ -28,6 +28,7 @@ import {
   sampleTiers,
   sampleTrials,
 } from "@/app/kit/samples"
+import { sampleShepherd, shepherdNeverAwake } from "@/app/kit/shepherd-samples"
 import type { SampleName } from "@/app/kit/sample-names"
 import { contractName, contractPath } from "@/app/trading/contracts"
 import { NOT_TRADED } from "@/app/trading/model"
@@ -51,6 +52,11 @@ import {
 import { LabHeader, LabSkeleton, LabView } from "@/components/views/lab"
 import { MarketList, MarketsSkeleton } from "@/components/views/markets"
 import { NewsHeader, NewsSkeleton, NewsView } from "@/components/views/news"
+import {
+  ShepherdHeader,
+  ShepherdSkeleton,
+  ShepherdView,
+} from "@/components/views/shepherd"
 
 const [blendedScore] = sampleScoreLines
 const DAY = 86_400_000
@@ -147,6 +153,18 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
       <LabView scores={sampleScoreLines} />
     </>
   ),
+  shepherd: (
+    <>
+      <ShepherdHeader />
+      <ShepherdView reading={sampleShepherd} />
+    </>
+  ),
+  "shepherd-off": (
+    <>
+      <ShepherdHeader />
+      <ShepherdView reading={shepherdNeverAwake} />
+    </>
+  ),
   loading: (
     <div className="grid gap-16">
       <UpDownLive />
@@ -158,6 +176,7 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
       <NewsSkeleton />
       <JournalSkeleton />
       <LabSkeleton />
+      <ShepherdSkeleton />
     </div>
   ),
 }
