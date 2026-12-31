@@ -38,13 +38,16 @@ const ownerUrl = (env: Env): string | undefined =>
 /** Exported for its test. */
 export async function onServer(
   env: Env,
-  newDatabase = false
+  args: readonly string[] = []
 ): Promise<void> {
   const url = ownerUrl(env)
   if (!url)
     throw new Error("Set DATABASE_OWNER_URL, or DATABASE_URL, and try again.")
   const isMain = env.KTRADER_BRANCH === "main"
-  const missing = await runDeploy(url, { onlyLook: !isMain, newDatabase })
+  const missing = await runDeploy(url, {
+    onlyLook: !isMain,
+    newDatabase: args.includes("--new-database"),
+  })
   if (missing > 0)
     throw new Error(
       "Only an image that was built from main applies them: merge this branch, and take the image of main."
@@ -77,7 +80,7 @@ async function onVercel(env: Env): Promise<void> {
 const started = process.argv[1]
 if (started && realpathSync(started) === fileURLToPath(import.meta.url))
   (process.argv.includes("--server")
-    ? onServer(process.env, process.argv.includes("--new-database"))
+    ? onServer(process.env, process.argv)
     : onVercel(process.env)
   ).catch((error: unknown) => {
     process.stderr.write(

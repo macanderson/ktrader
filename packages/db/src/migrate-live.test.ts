@@ -104,6 +104,7 @@ it("is nothing that Vercel runs: the backend's server applies the migrations", (
 
 describe("on our own server", () => {
   const MAIN = { KTRADER_BRANCH: "main" }
+  const NEW = ["--server", "--new-database"]
 
   it("stops when the migrations cannot be applied, and does not show the login", () => {
     const { status, said } = run(
@@ -150,7 +151,8 @@ describe("on our own server", () => {
 
   it("refuses a database that is not ktrader's, unless it is said to be new", async () => {
     const { deploy, runDeploy } = await import("../scripts/migrate")
-    const { db, close } = await openTestDatabase()
+    const test = await openTestDatabase()
+    const { db } = test
     try {
       // The real step, in the test's database instead of the one behind the address.
       vi.mocked(runDeploy).mockImplementation((_, options) =>
@@ -158,27 +160,30 @@ describe("on our own server", () => {
       )
       // All that the server gives it: the address, and the branch of the image.
       const env = { ...MAIN, DATABASE_URL: at(1) }
-      await expect(onServer(env)).rejects.toThrow("none of ktrader's migrations")
+      await expect(onServer(env)).rejects.toThrow(
+        "none of ktrader's migrations"
+      )
       expect(await appliedMigrations(db)).toEqual([])
 
       // Another branch does not make the tables, whatever it is told.
       await expect(
-        onServer({ ...env, KTRADER_BRANCH: "try-this" }, true)
+        onServer({ ...env, KTRADER_BRANCH: "try-this" }, NEW)
       ).rejects.toThrow("merge this branch")
       expect(await appliedMigrations(db)).toEqual([])
 
-      await onServer(env, true)
+      await onServer(env, NEW)
       expect(await appliedMigrations(db)).toHaveLength(MIGRATIONS.length)
       // From now on it is ktrader's own, and needs no word.
       await onServer(env)
     } finally {
-      await close()
+      await test.close()
     }
   })
 
   it("brings ktrader's own database up to date without the word", async () => {
     const { deploy, runDeploy } = await import("../scripts/migrate")
-    const { db, close } = await openTestDatabase()
+    const test = await openTestDatabase()
+    const { db } = test
     try {
       vi.mocked(runDeploy).mockImplementation((_, options) =>
         deploy(db, { ...options, say: () => undefined })
@@ -187,7 +192,7 @@ describe("on our own server", () => {
       await onServer({ ...MAIN, DATABASE_URL: at(1) })
       expect(await appliedMigrations(db)).toHaveLength(MIGRATIONS.length)
     } finally {
-      await close()
+      await test.close()
     }
   })
 })
