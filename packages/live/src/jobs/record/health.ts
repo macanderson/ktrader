@@ -99,7 +99,7 @@ export interface HealthInput {
 
 export interface RecorderHealth {
   checkedTs: number
-  /** True when at least one shift is recording and nothing is missing. */
+  /** True when at least one shift is recording, with a usable key and no forbidden exchange. A second copy or a secret that is not set up is only in `missing`. */
   recording: boolean
   /** What is not set up, one sentence each: the key, the store, the secret, the second copy. */
   missing: string[]

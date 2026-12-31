@@ -117,18 +117,18 @@ set. **Without the Blob store** both jobs do nothing and say what to connect.
 `Authorization: Bearer <CRON_SECRET>`. Anyone else gets `401`.
 The answer is JSON and is never cached:
 
-| Field                          | What it says                                                                                                                                   |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `recording`                    | True when at least one shift is recording and nothing is missing                                                                               |
-| `missing`                      | What is not set up, one sentence each: the key, the store, the secret, the second copy                                                         |
-| `problems`                     | What went wrong lately, one sentence each. A connection that Kalshi refused shows here                                                         |
-| `shiftMinutes`, `shiftsAtOnce` | How long a shift records and how many record at once at that length                                                                            |
-| `kalshiConnections`            | How many connections to Kalshi the shifts hold at most                                                                                         |
-| `secondCopy`                   | Whether a second store is set                                                                                                                  |
-| `shiftsAlive`, `shifts`        | The shifts of the last half hour: when each began, whether it is alive and connected, its counts                                               |
-| `streams`                      | For each family, `INDEX` and `SPOT`: shifts alive, age of the newest part, parts and hours waiting to be packed, hours packed, hours with gaps |
-| `server`                       | The last report of a recorder on a server, or null. When it is there, the whole answer is about that recorder (`docs/recorder-on-aws.md`)      |
-| `nightly`                      | The last nightly line, its day and whether the webhook took it                                                                                 |
+| Field                          | What it says                                                                                                                                              |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recording`                    | True when at least one shift is recording, with a usable key and no forbidden exchange. A second copy or a secret that is not set up is only in `missing` |
+| `missing`                      | What is not set up, one sentence each: the key, the store, the secret, the second copy                                                                    |
+| `problems`                     | What went wrong lately, one sentence each. A connection that Kalshi refused shows here                                                                    |
+| `shiftMinutes`, `shiftsAtOnce` | How long a shift records and how many record at once at that length                                                                                       |
+| `kalshiConnections`            | How many connections to Kalshi the shifts hold at most                                                                                                    |
+| `secondCopy`                   | Whether a second store is set                                                                                                                             |
+| `shiftsAlive`, `shifts`        | The shifts of the last half hour: when each began, whether it is alive and connected, its counts                                                          |
+| `streams`                      | For each family, `INDEX` and `SPOT`: shifts alive, age of the newest part, parts and hours waiting to be packed, hours packed, hours with gaps            |
+| `server`                       | The last report of a recorder on a server, or null. When it is there, the whole answer is about that recorder (`docs/recorder-on-aws.md`)                 |
+| `nightly`                      | The last nightly line, its day and whether the webhook took it                                                                                            |
 
 It holds times, counts and sentences. It never holds a market, a price, a key
 or a token. Every string passes through `withoutSecrets`.

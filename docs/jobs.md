@@ -96,10 +96,11 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
-  the 40 a second the project allows itself. Learning, the datasets, the archive and
-  the nights share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
-  bulk at a time. All but learning wait up to five minutes for their
-  turn, and say in the lease that somebody waits. Learning then starts no new step,
+  the 40 a second the project allows itself. Learning, the earlier days, the
+  datasets, the archive, the nights and the recorder's nightly check share one lease,
+  `jobs/leases/kalshi.json`, so only one of them reads in bulk at a time. The datasets, the
+  archive and the nights wait up to five minutes for their turn, and say in the lease that
+  somebody waits. The other three only take a lease that is free. Learning then starts no new step,
   so they get in between two steps. A job whose turn did not come reports `busy` and
   tries again on its next run. A lease runs out by itself soon after its job's time
   is up. The days before learning began come last of all: they are read only while
@@ -712,15 +713,15 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/archive.json`                         | archive           | `ArchiveState`: `{ through, days, cleanedTs }`                                                                                       |
 | `jobs/repair.json`                          | repair            | `{ through }`: how far it has looked for missing results                                                                             |
 | `jobs/runs/<job>.json`                      | every job         | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                               |
-| `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until }`: who reads Kalshi's past right now                                                                               |
+| `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until, wantedUntil }`: who reads Kalshi's past right now                                                                  |
 | `watch/gap-signs.json`                      | watch             | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                              |
-| `jobs/leases/watch.json`                    | watch             | `{ holder, until }`: which run feeds the gap signs right now                                                                         |
+| `jobs/leases/watch.json`                    | watch             | `{ holder, until, wantedUntil }`: which run feeds the gap signs right now                                                            |
 | `watch/candidates.json`                     | `candidate_write` | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                         |
 | `watch/candidate-tests.json`                | candidates        | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out |
-| `jobs/leases/candidates.json`               | candidates        | `{ holder, until }`: which run judges the candidates right now                                                                       |
+| `jobs/leases/candidates.json`               | candidates        | `{ holder, until, wantedUntil }`: which run judges the candidates right now                                                          |
 | `agent/<userId>/shepherd/state.json`        | shepherd          | `ShepherdState`: the reasons that are over, the wake that is open, and why the last one ended badly                                  |
 | `agent/<userId>/shepherd/wakes/<name>.json` | shepherd          | `ShepherdWake`: why it woke, what it knew and asked, its report and its cost. The newest name comes first. Never removed             |
-| `jobs/leases/shepherd.json`                 | shepherd          | `{ holder, until }`: which run is awake right now                                                                                    |
+| `jobs/leases/shepherd.json`                 | shepherd          | `{ holder, until, wantedUntil }`: which run is awake right now                                                                       |
 
 Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.
