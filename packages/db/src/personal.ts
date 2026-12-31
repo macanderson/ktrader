@@ -43,6 +43,7 @@ import {
 import { planToStore } from "./bot"
 import type { Db } from "./client"
 import { isRule } from "./documents"
+import { seriesOfTicker } from "./left-out"
 import {
   newestFirst,
   olderThan,
@@ -472,7 +473,14 @@ export async function listOrders(
   db: Db,
   { userId }: Viewer,
   runId: string,
-  { cursor, limit }: PageRequest = {}
+  {
+    cursor,
+    limit,
+    series,
+  }: PageRequest & {
+    /** Only orders on markets of these series. Left out: on every market. */
+    series?: readonly string[]
+  } = {}
 ): Promise<Page<Order>> {
   const size = pageSize(limit)
   const rows = await db
@@ -482,6 +490,7 @@ export async function listOrders(
       and(
         eq(botOrders.userId, userId),
         eq(botOrders.runId, runId),
+        series && inArray(seriesOfTicker(botOrders.ticker), [...series]),
         olderThan(botOrders.createdTs, botOrders.clientId, cursor)
       )
     )
@@ -623,13 +632,20 @@ export async function listTradeTallies(
  * `@ktrader/core/strategy/run-legs` does that. A run of one rule has one line a
  * market, as in `listTradeTallies`. In a run of several strategies, a line
  * without one is the sale of everything after a stop.
+ *
+ * Every line there is: totals and the record of the tests are made of them, and a sum of
+ * the newest only would be wrong without a word.
+ *
+ * @param request `botId` leaves out the runs of the other bots on the list, as in `listRuns`.
  */
 export async function listLegTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
-  limit = 5_000,
-  noted: ReadonlyMap<string, Price> = new Map()
+  {
+    botId,
+    noted = new Map(),
+  }: { botId?: string; noted?: ReadonlyMap<string, Price> } = {}
 ): Promise<LegTally[]> {
   const { ticker, runId } = botFills
   const columns = tallyColumns()
@@ -642,27 +658,34 @@ export async function listLegTallies(
       and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
-    .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
+    .where(
+      and(
+        eq(botFills.userId, userId),
+        eq(botRuns.mode, mode),
+        botId === undefined ? undefined : isOfBot(botId)
+      )
+    )
     .groupBy(runId, ticker, outcomes.result, leg)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId), asc(leg))
-    .limit(pageSize(limit, 5_000))
   return withPayouts(db, tallies, noted)
 }
 
-/** What became of the orders of every run in this mode, or of those of one bot on the list, a line for each run. */
+/** What became of the orders of every run in this mode, or of those of one bot on the list, a line for each run and each series that it had orders on. */
 export function listOrderTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
   botId?: string
-): Promise<(OrderTally & { runId: string })[]> {
-  const { runId, status, qty, filledQty } = botOrders
+): Promise<(OrderTally & { runId: string; series: string })[]> {
+  const { runId, status, qty, filledQty, ticker } = botOrders
+  const series = seriesOfTicker(ticker)
   const isOpen = sql`${status} in ('pending', 'resting', 'unknown')`
   const count = (where: SQL) =>
     sql`count(*) filter (where ${where})`.mapWith(Number)
   return db
     .select({
       runId,
+      series: series.mapWith(String),
       sent: sql`count(*)`.mapWith(Number),
       filled: count(sql`not ${isOpen} and ${filledQty} = ${qty}`),
       partly: count(
@@ -685,7 +708,7 @@ export function listOrderTallies(
         botId === undefined ? undefined : isOfBot(botId)
       )
     )
-    .groupBy(runId)
+    .groupBy(runId, series)
 }
 
 /** The most points of one curve: more only repeat pixels of the chart. */

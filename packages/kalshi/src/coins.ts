@@ -1,16 +1,17 @@
 /**
  * What the rest of the code asks about the coins and their series of up-or-down
- * contracts. The facts themselves are the rows of `coin-rows.ts`: a new coin or
- * a series of another length is a row there, and nothing here changes. A row that
- * cannot be used stops the load of this file.
- * Safe in the browser.
+ * contracts: all that is heard, kept, learned from and offered to a bot. The facts
+ * themselves are the rows of `series-rows.ts`: a new coin or a series of another
+ * length is a row there, and nothing here changes. A row that cannot be used stops
+ * the load of this file. What a series of any asset is called is in
+ * `contract-kinds.ts`. Safe in the browser.
  */
 import { tradingHoursProblem } from "@ktrader/core/trading-hours"
 
-import { COINS as COIN_ROWS, UPDOWN_SERIES as SERIES_ROWS } from "./coin-rows"
-import type { Coin } from "./coin-rows"
+import { ASSETS, COINS as COIN_ROWS, KALSHI_SERIES } from "./series-rows"
+import type { Coin } from "./series-rows"
 
-export type { Coin } from "./coin-rows"
+export type { Coin } from "./series-rows"
 
 /** One series of contracts on whether a coin ends a window at or above where it began. */
 export interface UpDownSeries {
@@ -38,14 +39,16 @@ const isFollowed = ({ source, settlesOn }: Coin): boolean =>
 
 /** A row that cannot be used is a mistake in the list, and nothing may run on it. */
 function need<T>(found: T | undefined, what: string): T {
-  if (found === undefined) throw new Error(`coin-rows.ts has no ${what}.`)
+  if (found === undefined) throw new Error(`series-rows.ts has no ${what}.`)
   return found
 }
 
 for (const { name, tradingHours } of COIN_ROWS) {
   const problem = tradingHoursProblem(tradingHours)
   if (problem !== null)
-    throw new Error(`The trading hours of ${name} in coin-rows.ts: ${problem}`)
+    throw new Error(
+      `The trading hours of ${name} in series-rows.ts: ${problem}`
+    )
 }
 
 /** Every coin that is followed, Bitcoin first. */
@@ -61,19 +64,19 @@ const fits = ({ tradingHours }: Coin, minutes: number): boolean =>
     .some(([from, to]) => (Math.ceil(from / minutes) + 1) * minutes <= to)
 
 /** Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one first. */
-export const UPDOWN_SERIES: readonly UpDownSeries[] = SERIES_ROWS.flatMap(
-  ({ series, coin: id, minutes, title, tested = false }) => {
+export const UPDOWN_SERIES: readonly UpDownSeries[] = KALSHI_SERIES.flatMap(
+  ({ series, asset, kind, minutes, title, tested = false }) => {
     need(
-      COIN_ROWS.find((one) => one.id === id),
-      `coin ${id}, which ${series} names`
+      [...COIN_ROWS, ...ASSETS].find(({ id }) => id === asset),
+      `asset ${asset}, which ${series} names`
     )
-    const coin = BY_ID.get(id)
-    if (!coin) return []
+    const coin = BY_ID.get(asset)
+    if (!coin || kind !== "updown") return []
     if (!fits(coin, minutes))
       throw new Error(
-        `The trading hours of ${coin.name} in coin-rows.ts have no room for a contract of ${series}.`
+        `The trading hours of ${coin.name} in series-rows.ts have no room for a contract of ${series}.`
       )
-    const dataset = `${id.toLowerCase()}-${minutes}m`
+    const dataset = `${asset.toLowerCase()}-${minutes}m`
     return [{ series, coin, minutes, title, dataset, tested }]
   }
 )

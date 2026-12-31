@@ -64,7 +64,7 @@ How to use it:
 4. **Show the number.** "5¢ cheap" beats "great value."
 5. **Count the fee.** Every edge we show is after fees. Say so.
 6. **Say wait with pride.** Most of the time there is no good trade. That is the product working.
-7. **Explain a term once.** "Edge is the gap between our odds and the price."
+7. **Explain a term once, behind the icon beside it.** "Edge is the gap between our odds and the price." The page itself shows the number.
 8. **Write headings and buttons in sentence case.** No all caps. No exclamation points.
 9. **Go easy on emoji.** None in the app. One at most in a social post.
 10. **Let slang belong to the reader.** Reply in kind, but don't borrow it to sound young.

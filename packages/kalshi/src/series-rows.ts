@@ -1,15 +1,24 @@
 /**
- * The underlyings, which are the prices that contracts are about, and the series of
- * contracts that ask whether such a price ends a stretch of minutes at or above where
- * it began. Safe in the browser.
+ * The one list of Kalshi's series: what each is about, which class that belongs
+ * to, what its contracts ask and how long they last. With the underlyings behind
+ * them, which are the prices that contracts are about. Safe in the browser.
  *
- * This file is data and nothing else. Tickers, datasets, what the app learns,
- * live prices, trading hours and what a bot may trade all follow from it. To follow
- * another underlying, add its row to `COINS` and the row of its series to
- * `UPDOWN_SERIES`. A series of another length, such as five minutes, is one more row
- * of `UPDOWN_SERIES`. `coins.ts` has the questions that the rest of the code asks.
+ * This file is data and nothing else. Two things follow from it:
  *
- * A row is followed only when its settling price is one that code here reads
+ * - **What the pages and the agent call a contract, and group it by**, for every
+ *   row of `KALSHI_SERIES` (`contract-kinds.ts`). A new kind of contract is one row.
+ *   What it is about is a row of `COINS`, or one of `ASSETS`.
+ * - **What is heard, kept, learned from and may be traded**, for the rows that
+ *   are up-or-down contracts of a row of `COINS`, and for them alone
+ *   (`UPDOWN_SERIES` in `coins.ts`): datasets, live prices, trading hours. A row of
+ *   `ASSETS` is a name and no more: nothing reads its price, and no bot trades it.
+ *
+ * So another underlying is its row in `COINS` and the row of its series. It leaves
+ * `ASSETS` when it gets one. A series of another length, such as five minutes, is one
+ * more row of `KALSHI_SERIES`. `coins.ts` has the questions that the rest of the code
+ * asks.
+ *
+ * A row of `COINS` is followed only when its settling price is one that code here reads
  * (`isFollowed` in `coins.ts`). Any other is a row and nothing more: its contracts get
  * no odds and no order, and nothing takes them for a coin's.
  *
@@ -19,10 +28,29 @@
  * draws the index from `GET /live_data/events/<event>`, and the decimals of a
  * result from the strikes and results of the series' settled markets.
  *
- * A row here says nothing about what a rule earns on it. What a rule made
+ * A row here says nothing about what a rule earns on a series. What a rule made
  * in its tests is on the pages that show results.
  */
 import type { TradingHours } from "@ktrader/core/trading-hours"
+
+/** The classes of what a contract is about, in the order of the pages. */
+export const CLASSES = [
+  { id: "crypto", name: "Crypto" },
+  { id: "currencies", name: "Currencies" },
+  { id: "stock-indexes", name: "Stock indexes" },
+  { id: "commodities", name: "Commodities" },
+  { id: "interest-rates", name: "Interest rates" },
+] as const
+export type ClassId = (typeof CLASSES)[number]["id"]
+
+/** Something with a price that nothing here reads yet. Pages can name it. */
+export interface Asset {
+  /** A short name of its own, also different from every `Coin.id`: "EURUSD". It stands in addresses. */
+  id: string
+  /** What a person reads: "Euro". */
+  name: string
+  class: ClassId
+}
 
 /**
  * One underlying. All of them are coins today, and stored markets call its id
@@ -33,6 +61,8 @@ export interface Coin {
   id: string
   /** What a person reads: "Ethereum". */
   name: string
+  /** The class that its contracts are grouped under. Left out: crypto. */
+  class?: ClassId
   /** What its price counts. A currency, a metal and oil are in dollars like a coin. */
   unit: "dollars" | "points" | "percent"
   /**
@@ -75,20 +105,31 @@ export interface Coin {
   estimateChecked?: boolean
 }
 
-/** One series of contracts on whether a price ends a window at or above where it began. */
-export interface UpDownSeries {
+/**
+ * What the contracts of a series ask: whether a price ends at or above where it
+ * began, whether it ends above a level, or whether it ends within a range.
+ */
+export type ContractKind = "updown" | "above" | "range"
+
+/** One of Kalshi's series of contracts. */
+export interface KalshiSeries {
   /** Kalshi's ticker of the series: "KXETH15M". */
   series: string
-  /** `Coin.id` of what it is about: the series is one of its families. */
-  coin: string
-  /** How long one contract trades. Contracts close on every multiple of it. */
+  /** `Coin.id` or `Asset.id` of what it is about. */
+  asset: string
+  kind: ContractKind
+  /**
+   * The time from one close to the next. An up-or-down contract trades just as
+   * long, and closes on a multiple of it. Levels and ranges can trade for longer.
+   */
   minutes: number
   /** Kalshi's title of the series, which its links are made from. */
   title: string
   /**
    * True when a rule was tested on this series' own history. Left out: none
-   * was yet. Every series is heard, kept and learned from either way:
-   * `TESTED_SERIES` in `coins.ts` is the list for whoever offers series to trade.
+   * was yet. An up-or-down series of a coin is heard, kept and learned from
+   * either way: `TESTED_SERIES` in `coins.ts` is the list for whoever offers
+   * series to trade.
    */
   tested?: boolean
 }
@@ -218,39 +259,169 @@ export const COINS: readonly Coin[] = [
   },
 ]
 
+/** Everything else that a series here is about. */
+export const ASSETS: readonly Asset[] = [
+  { id: "EURUSD", name: "Euro", class: "currencies" },
+  { id: "SPX", name: "S&P 500", class: "stock-indexes" },
+  { id: "NDX", name: "Nasdaq-100", class: "stock-indexes" },
+  { id: "GOLD", name: "Gold", class: "commodities" },
+  { id: "SILVER", name: "Silver", class: "commodities" },
+  { id: "WTI", name: "US oil", class: "commodities" },
+  { id: "BRENT", name: "Brent oil", class: "commodities" },
+  { id: "US10Y", name: "10-year Treasury", class: "interest-rates" },
+]
+
 /** Bitcoin's 15-minute series first: it is the series for whoever names none. */
-export const UPDOWN_SERIES: readonly UpDownSeries[] = [
+export const KALSHI_SERIES: readonly KalshiSeries[] = [
   {
     series: "KXBTC15M",
-    coin: "BTC",
+    asset: "BTC",
+    kind: "updown",
     minutes: 15,
     title: "BTC 15 min",
     tested: true,
   },
   {
     series: "KXETH15M",
-    coin: "ETH",
+    asset: "ETH",
+    kind: "updown",
     minutes: 15,
     title: "ETH 15 min",
     tested: true,
   },
   {
     series: "KXSOL15M",
-    coin: "SOL",
+    asset: "SOL",
+    kind: "updown",
     minutes: 15,
     title: "SOL 15 min",
     tested: true,
   },
   {
     series: "KXXRP15M",
-    coin: "XRP",
+    asset: "XRP",
+    kind: "updown",
     minutes: 15,
     title: "XRP 15 min",
     tested: true,
   },
-  { series: "KXDOGE15M", coin: "DOGE", minutes: 15, title: "DOGE 15 min" },
-  { series: "KXHYPE15M", coin: "HYPE", minutes: 15, title: "HYPE 15 min" },
-  { series: "KXBNB15M", coin: "BNB", minutes: 15, title: "BNB 15 min" },
-  { series: "KXZEC15M", coin: "ZEC", minutes: 15, title: "Zcash 15min" },
-  { series: "KXNEAR15M", coin: "NEAR", minutes: 15, title: "NEAR 15m" },
+  {
+    series: "KXDOGE15M",
+    asset: "DOGE",
+    kind: "updown",
+    minutes: 15,
+    title: "DOGE 15 min",
+  },
+  {
+    series: "KXHYPE15M",
+    asset: "HYPE",
+    kind: "updown",
+    minutes: 15,
+    title: "HYPE 15 min",
+  },
+  {
+    series: "KXBNB15M",
+    asset: "BNB",
+    kind: "updown",
+    minutes: 15,
+    title: "BNB 15 min",
+  },
+  {
+    series: "KXZEC15M",
+    asset: "ZEC",
+    kind: "updown",
+    minutes: 15,
+    title: "Zcash 15min",
+  },
+  {
+    series: "KXNEAR15M",
+    asset: "NEAR",
+    kind: "updown",
+    minutes: 15,
+    title: "NEAR 15m",
+  },
+  {
+    series: "KXBTCD",
+    asset: "BTC",
+    kind: "above",
+    minutes: 60,
+    title: "Bitcoin price Above/below",
+  },
+  {
+    series: "KXBTC",
+    asset: "BTC",
+    kind: "range",
+    minutes: 60,
+    title: "Bitcoin range",
+  },
+  {
+    series: "KXEURUSD15M",
+    asset: "EURUSD",
+    kind: "updown",
+    minutes: 15,
+    title: "15-minute EURUSD",
+  },
+  {
+    series: "KXEURUSDAH",
+    asset: "EURUSD",
+    kind: "above",
+    minutes: 60,
+    title: "EURUSD hourly",
+  },
+  {
+    series: "KXINX15M",
+    asset: "SPX",
+    kind: "updown",
+    minutes: 15,
+    title: "S&P 500 15-minute",
+  },
+  {
+    series: "KXINXU",
+    asset: "SPX",
+    kind: "above",
+    minutes: 60,
+    title: "S&P 500 above/below",
+  },
+  {
+    series: "KXNDQ15M",
+    asset: "NDX",
+    kind: "updown",
+    minutes: 15,
+    title: "Nasdaq 100 15-minute",
+  },
+  {
+    series: "KXGOLD15M",
+    asset: "GOLD",
+    kind: "updown",
+    minutes: 15,
+    title: "Gold 15-minute",
+  },
+  {
+    series: "KXSILVER15M",
+    asset: "SILVER",
+    kind: "updown",
+    minutes: 15,
+    title: "Silver 15-minute",
+  },
+  {
+    series: "KXWTI15M",
+    asset: "WTI",
+    kind: "updown",
+    minutes: 15,
+    title: "WTI 15-minute",
+  },
+  {
+    series: "KXBRENT15M",
+    asset: "BRENT",
+    kind: "updown",
+    minutes: 15,
+    title: "Brent 15-minute",
+  },
+  {
+    series: "KX10YRRATE15M",
+    asset: "US10Y",
+    kind: "updown",
+    minutes: 15,
+    title: "10-year Treasury yield 15-minute",
+  },
 ]

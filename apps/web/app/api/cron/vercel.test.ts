@@ -43,6 +43,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/pack/route.ts": () => import("./pack/route"),
   "app/api/cron/repair/route.ts": () => import("./repair/route"),
   "app/api/cron/scores/route.ts": () => import("./scores/route"),
+  "app/api/cron/track/route.ts": () => import("./track/route"),
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
   "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
   "app/api/cron/shepherd/route.ts": () => import("./shepherd/route"),
@@ -79,6 +80,12 @@ describe("vercel.json", () => {
   it("tests the strategies twice an hour, after the data has its new day", () => {
     const scores = settings.crons.find(({ path }) => path.endsWith("/scores"))
     expect(scores?.schedule).toBe("27,57 * * * *")
+  })
+
+  it("writes the track of the strategies down once an hour, after a start of their tests", () => {
+    // The score of a line is the newest one, and a run of the tests that has something to do ends in the hour.
+    const track = settings.crons.find(({ path }) => path.endsWith("/track"))
+    expect(track?.schedule).toBe("31 * * * *")
   })
 
   it("feeds the watch twice an hour, five minutes after the history job starts", () => {

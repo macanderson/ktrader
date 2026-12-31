@@ -604,14 +604,26 @@ describe("the bot's record", () => {
       expect(sum((part) => part.fees)).toBe(fees)
       expect(Math.max(...parts.map((part) => part.ts))).toBe(ts)
     }
-    expect(await personal.listLegTallies(db, first, "paper", 3)).toHaveLength(3)
+    // A bot of the list has its name at the end of its runs. The others are of the old one.
+    const named = "rmjq2x0abb0000z"
+    await save(named, {
+      fills: [bought(window, sent(named, "btc", window, 1))],
+    })
+    const of = async (botId: string) =>
+      (await personal.listLegTallies(db, first, "paper", { botId })).length
+    expect(await of("b0000z")).toBe(1)
+    expect(await of("paper")).toBe(8)
     expect(await personal.listLegTallies(db, first, "demo")).toEqual([])
     expect(await personal.listLegTallies(db, second, "paper")).toEqual([])
   })
 
-  it("counts what became of the orders of each run", async () => {
-    const ended = (id: string, status: Order["status"], filledQty: number) =>
-      order({ clientId: id, status, qty: 300, filledQty })
+  it("counts what became of the orders of each run, on each series by itself", async () => {
+    const ended = (
+      id: string,
+      status: Order["status"],
+      filledQty: number,
+      ticker = "KXBTC15M-1"
+    ) => order({ clientId: id, status, qty: 300, filledQty, ticker })
     await save("run-1", {
       orders: [
         ended("a", "filled", 300),
@@ -619,11 +631,14 @@ describe("the bot's record", () => {
         ended("c", "canceled", 0),
         ended("d", "rejected", 0),
         ended("e", "resting", 100),
+        ended("f", "filled", 300, "KXEURUSD15M-1"),
       ],
     })
-    expect(await personal.listOrderTallies(db, first, "paper")).toEqual([
+    const found = await personal.listOrderTallies(db, first, "paper")
+    expect(found.sort((a, b) => (a.series < b.series ? -1 : 1))).toEqual([
       {
         runId: "run-1",
+        series: "KXBTC15M",
         sent: 5,
         filled: 1,
         partly: 1,
@@ -631,6 +646,10 @@ describe("the bot's record", () => {
         open: 1,
         qty: 1_500,
         filledQty: 500,
+      },
+      {
+        ...{ runId: "run-1", series: "KXEURUSD15M", sent: 1, filled: 1 },
+        ...{ partly: 0, unfilled: 0, open: 0, qty: 300, filledQty: 300 },
       },
     ])
     expect(await personal.listOrderTallies(db, first, "live")).toEqual([])
@@ -673,6 +692,33 @@ describe("the bot's history", () => {
     expect((await personal.listRuns(db, first)).rows).toEqual([
       run({ pnl: 5, updatedTs: NOW + 10, endedTs: NOW + 10 }),
     ])
+  })
+
+  it("lists the orders on some series alone, page by page", async () => {
+    const tickers = [
+      "KXBTC15M-1",
+      "KXEURUSD15M-1",
+      "KXEURUSDAH-1",
+      "KXBTC15M-2",
+    ]
+    await save({
+      orders: tickers.map((ticker, at) =>
+        order({ clientId: `order-${at}`, ticker, createdTs: NOW + at })
+      ),
+    })
+    const listed = async (series: string[], cursor: string | null = null) => {
+      const { rows, next } = await personal.listOrders(db, first, "run-1", {
+        ...{ series, cursor, limit: 1 },
+      })
+      return { tickers: rows.map(({ ticker }) => ticker), next }
+    }
+    const page = await listed(["KXBTC15M"])
+    expect(page.tickers).toEqual(["KXBTC15M-2"])
+    const last = await listed(["KXBTC15M"], page.next)
+    expect(last).toEqual({ tickers: ["KXBTC15M-1"], next: null })
+    // A series whose name only begins the same way is another one.
+    expect((await listed(["KXEURUSD15M"])).next).toBeNull()
+    expect((await listed([])).tickers).toEqual([])
   })
 
   it("keeps the first version of a fill and of a point in time", async () => {

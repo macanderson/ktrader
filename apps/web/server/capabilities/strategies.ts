@@ -1,6 +1,7 @@
 /**
  * What an agent reads of the strategies: a list that says which is best for each kind of
- * contract (`strategies_list`), and one strategy with every number (`strategy_read`).
+ * contract (`strategies_list`), one strategy with every number (`strategy_read`), and what
+ * each made beside what its test had promised (`strategies_record`).
  *
  * The list has to stay far below what a model is given of an answer (`forModel`). With every
  * number of every strategy it was several times as long, so a model saw the first few
@@ -13,6 +14,7 @@ import {
   findVersion,
   versionName,
 } from "@ktrader/core/strategy/catalog"
+import { isProven, type Standing } from "@ktrader/core/strategy/proven"
 import {
   edgeOf,
   type RecentDays,
@@ -27,10 +29,19 @@ import {
 } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
+import { standingWords } from "../../app/strategies/standing-words"
+import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 
 import { plainMarkets } from "./bot-sets"
 import { no, type Readers, yes } from "./handler"
-import { at, inCents, plainMoney, plainRule, plainStats } from "./plain"
+import {
+  at,
+  inCents,
+  inDollars,
+  plainMoney,
+  plainRule,
+  plainStats,
+} from "./plain"
 
 /* The list */
 
@@ -61,13 +72,16 @@ interface OnSeries {
   scores: KScores | null
   /** Why it has no scores, where it has none. */
   unscored: string
+  /** Null where the night does not test it. */
+  standing: Standing | null
 }
 
 function onEverySeries(row: StrategyRow): OnSeries[] {
-  const tested = row.nightly.map(({ series, market, line }): OnSeries => {
+  const tested = row.nightly.map((night): OnSeries => {
+    const { series, market, line, standing } = night
     const account = line && "account" in line ? line.account : null
     return {
-      ...{ series, row, contracts: market },
+      ...{ series, row, contracts: market, standing },
       scores: account?.kScores ?? null,
       unscored:
         line === null
@@ -82,7 +96,7 @@ function onEverySeries(row: StrategyRow): OnSeries[] {
   const others = row.coins
     .filter(({ series }) => !tested.some((one) => one.series === series))
     .map(({ series, name }) => ({
-      ...{ series, row, contracts: name },
+      ...{ series, row, contracts: name, standing: null },
       scores: null,
       unscored: "The night does not test it",
     }))
@@ -98,13 +112,14 @@ const byScores = (a: OnSeries, b: OnSeries): number =>
 const isOnDuty = ({ assigned, trading }: StrategyRow): boolean =>
   assigned.length > 0 || trading.length > 0
 
-function plainOnSeries({ series, row, scores, unscored }: OnSeries) {
+function plainOnSeries({ series, row, scores, unscored, standing }: OnSeries) {
   const coin = row.coins.find((one) => one.series === series)
   return {
     ref: row.ref,
     ...(scores
       ? { kProfitScore: scores.profit, kSafetyScore: scores.safety }
       : { unscored }),
+    passesTheBar: standing !== null && isProven(standing),
     test: lastDays(coin?.followed?.recent),
     withRealMoney: lastDays(coin?.traded.real?.recent),
     onPaper: lastDays(coin?.traded.paper?.recent),
@@ -145,6 +160,7 @@ const plainName = (row: StrategyRow) => ({
   ref: row.ref,
   name: nameOf(row),
   note: row.note ?? undefined,
+  isOffered: row.isOffered ? undefined : false,
   assignedTo: row.assigned,
   tradedNowBy: row.trading,
   stakesNow: row.stakes.length > 0 ? row.stakes : undefined,
@@ -196,7 +212,7 @@ const plainProposal = (proposal: Proposal) => ({
 })
 
 const HOW_TO_READ =
-  'Every kind of contract has its strategies best first, by the K Profit Score of the nightly test. "1.21 ± 0.95 cents, 140 trades" is what one contract made on average after fees, how far chance can move that average (95 times out of 100), and how many trades it comes from. test is the replay on Kalshi\'s prices, withRealMoney and onPaper are the trades of the bots. assignedTo says which bot has the strategy, on some kind of contract: bot_status says on which. strategy_read has every number of one strategy.'
+  'Every kind of contract has its strategies best first, by the K Profit Score of the nightly test. "1.21 ± 0.95 cents, 140 trades" is what one contract made on average after fees, how far chance can move that average (95 times out of 100), and how many trades it comes from. test is the replay on Kalshi\'s prices, withRealMoney and onPaper are the trades of the bots. passesTheBar says that its test there made something and that its K Profit Score is within a tenth of the best, by itself or as a part of one of our setups. A strategy with isOffered false is not offered on the pages any more. assignedTo says which bot has the strategy, on some kind of contract: bot_status says on which. strategy_read has every number of one strategy.'
 
 /* One strategy */
 
@@ -207,6 +223,7 @@ const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
 })
 
 const plainResults = (row: StrategyRow) => ({
+  isOffered: row.isOffered,
   assignedTo: row.assigned,
   tradedNowBy: row.trading,
   coins: row.coins.map(({ series, name, followed, traded }) => ({
@@ -223,9 +240,11 @@ const plainResults = (row: StrategyRow) => ({
     tradedWithRealMoney: traded.real && plainTraded(traded.real),
   })),
   stakesNow: row.stakes,
-  nightlyTests: row.nightly.map(({ series, market, line }) => ({
+  nightlyTests: row.nightly.map(({ series, market, line, standing }) => ({
     series,
     coin: market,
+    passesTheBar: isProven(standing),
+    why: standingWords(standing),
     ...(line === null
       ? { none: "No night has tested it yet" }
       : {
@@ -253,9 +272,38 @@ const plainResults = (row: StrategyRow) => ({
 const plainRecent = (recent: readonly RecentEdge[]) =>
   recent.map(({ days, stats }) => ({ lastDays: days, ...plainStats(stats) }))
 
+/* What each made beside its test */
+
+const plainTrack = (track: NamedTrack) => ({
+  bot: track.side,
+  strategy: track.title,
+  series: track.series,
+  assetClass: track.facts.class.name,
+  asset: track.facts.asset.name,
+  contracts: track.facts.kind.name,
+  firstDay: track.from,
+  newestDay: track.through,
+  ...plainStats(track.live),
+  test: track.test && {
+    trades: track.test.trades,
+    days: track.test.days,
+    centsAContractAfterFees: inCents(track.test.net),
+    plusOrMinusCents: inCents(track.test.margin),
+  },
+  against: {
+    result: track.comparison.kind,
+    centsAContractMoreThanTheTest:
+      "difference" in track.comparison
+        ? inCents(track.comparison.difference)
+        : null,
+    madeDollars: track.against && inDollars(track.against.made),
+    promisedDollars: track.against && inDollars(track.against.promised),
+  },
+})
+
 export const strategyReaders: Pick<
   Readers,
-  "strategies_list" | "strategy_read"
+  "strategies_list" | "strategies_record" | "strategy_read"
 > = {
   async strategies_list({ series, most }, { tools }) {
     const [paper, real] = await Promise.all([
@@ -295,6 +343,16 @@ export const strategyReaders: Pick<
         .slice(0, MOST_OTHERS)
         .map((row) => ({ ref: row.ref, name: nameOf(row) })),
       moreRulesWithoutResults: Math.max(0, others.length - MOST_OTHERS),
+    })
+  },
+
+  async strategies_record({ money }, { tools }) {
+    const { tracks, problem } = await readTracks(await tools.bot("paper"))
+    return yes({
+      strategies: (tracks ?? [])
+        .filter(({ side }) => money === undefined || side === money)
+        .map(plainTrack),
+      problem,
     })
   },
 

@@ -38,6 +38,7 @@ import {
 } from "./plain"
 import { readChanges } from "./store"
 import { plainSpeed, plainTiming, signalTiming } from "./timings"
+import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
 const MOST_LINES = 40
@@ -63,6 +64,7 @@ export const recordReaders: Pick<
   | "journal_read"
   | "lab_read"
   | "watch_read"
+  | "trading_overview"
   | "accounts_read"
   | "bot_status"
   | "bot_history"
@@ -127,6 +129,12 @@ export const recordReaders: Pick<
 
   watch_read: async ({ days }, { tools }) =>
     yes(await readWatchStanding(tools.store, days)),
+
+  trading_overview: async ({ contract }, { tools }) =>
+    readOverview(
+      { paper: await tools.bot("paper"), real: await tools.bot("real") },
+      contract
+    ),
 
   async accounts_read(_, { tools }) {
     const answer = await readAccounts(

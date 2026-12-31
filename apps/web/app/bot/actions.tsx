@@ -36,7 +36,6 @@ import {
   canStop,
   mustStartWait,
   noBotForReal,
-  SIDE_WORDS,
   START_WAITS,
   startStrategyName,
 } from "./words"
@@ -187,9 +186,6 @@ export function BotActions({
           </Button>
         )}
       </div>
-      <p className="max-w-[62ch] text-ui text-muted-foreground">
-        {SIDE_WORDS[reading.side]}
-      </p>
       {startWaits && (
         <p className="max-w-[62ch] text-ui text-muted-foreground">
           {START_WAITS}

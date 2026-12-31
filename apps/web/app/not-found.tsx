@@ -24,7 +24,7 @@ export default function NotFound() {
             href="/"
             className={cn(buttonVariants({ variant: "outline" }), "h-11 px-4")}
           >
-            Back to Now
+            Back to Home
           </Link>
         }
       />

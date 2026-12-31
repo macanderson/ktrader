@@ -1,5 +1,4 @@
 import type { DayTally } from "@ktrader/core/sim/stats"
-import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { recentEdges } from "@ktrader/core/strategy/recent"
 import { sampleDays } from "@ktrader/live/testing/strategies"
 import { describe, expect, it } from "vitest"
@@ -9,8 +8,8 @@ import type { Proposal } from "@/app/strategies/proposals"
 
 import {
   edgeCell,
-  firstGroups,
   moveWords,
+  proposalSums,
   proposalTitle,
   proposalWords,
   recentGroups,
@@ -22,29 +21,21 @@ const test = (days: number, trades: number, wins: (day: number) => number) =>
 const NONE = recentEdges([] as DayTally[], NOW)
 
 type Coin = StrategyRow["coins"][number]
-/** Only what the words read. */
-const row = (
-  ref: string,
+/** A strategy on one contract type. Only what the words read. */
+const on = (
+  name: string,
   recent: ReturnType<typeof test>,
   bots: Partial<Record<"real" | "paper", ReturnType<typeof test>>> = {}
-): StrategyRow =>
+): Coin =>
   ({
-    ref,
-    name: ref,
-    note: "",
-    rule: EVERY_MINUTE,
-    coins: [
-      {
-        series: "KXBTC15M",
-        name: "Bitcoin",
-        followed: { recent },
-        traded: {
-          real: bots.real ? { recent: bots.real } : null,
-          paper: bots.paper ? { recent: bots.paper } : null,
-        },
-      } as unknown as Coin,
-    ],
-  }) as unknown as StrategyRow
+    series: name,
+    name,
+    followed: { recent },
+    traded: {
+      real: bots.real ? { recent: bots.real } : null,
+      paper: bots.paper ? { recent: bots.paper } : null,
+    },
+  }) as unknown as Coin
 
 describe("the table of the last days", () => {
   it("puts the surest edge first and what the bots bought under its test", () => {
@@ -52,39 +43,21 @@ describe("the table of the last days", () => {
     const few = test(28, 2, (day) => (day % 2 === 0 ? 2 : 1))
     const many = test(28, 40, (day) => (day % 2 === 0 ? 31 : 29))
     const groups = recentGroups({
-      strategies: [],
-      own: [
-        row("few", few),
-        row("nothing", NONE),
-        row("many", many, { paper: NONE, real: test(3, 4, () => 3) }),
+      ref: "version:learned-odds@12",
+      coins: [
+        on("few", few),
+        on("nothing", NONE),
+        on("many", many, { paper: NONE, real: test(3, 4, () => 3) }),
       ],
     })
     expect(
-      groups.map((group) => group.map(({ name, bot }) => [name, bot]))
+      groups.map((group) => group.map(({ coin, bot }) => [coin, bot]))
     ).toEqual([
       [
         ["many", null],
         ["many", "real"],
       ],
       [["few", null]],
-    ])
-  })
-
-  it("shows the ten surest at first, and every one that a bot bought with", () => {
-    const own = Array.from({ length: 14 }, (_, n) =>
-      // The later in the list, the less it made. A bot bought with the last one.
-      row(
-        `r${n}`,
-        test(28, 40, () => 36 - n),
-        n === 13 ? { paper: test(2, 3, () => 1) } : {}
-      )
-    )
-    const names = firstGroups(recentGroups({ strategies: [], own })).map(
-      ([line]) => line?.name
-    )
-    expect(names).toEqual([
-      ...Array.from({ length: 10 }, (_, n) => `r${n}`),
-      "r13",
     ])
   })
 
@@ -134,6 +107,10 @@ describe("a proposal in words", () => {
     )
     expect(words).toContain("Learned odds 4 lost $32.40 there.")
     expect(words).toContain("In the last 90 days: $22.40 against −$33.60.")
+    // The row itself only sets both sums against each other.
+    expect(proposalSums(proposal)).toEqual([
+      "Bitcoin, last 28 days: +$20.60 against −$32.40",
+    ])
     // A shorter test is not called one of 90 days.
     const short = proposal.coins.map((coin) => ({ ...coin, held: 41 }))
     expect(proposalWords({ ...proposal, coins: short })[0]).toContain(

@@ -4,9 +4,10 @@ import { cost, qtyFromContracts } from "@ktrader/core/units"
 
 import { useSteady } from "@ktrader/ui/hooks/use-steady"
 import { FINAL_MINUTE } from "@ktrader/ui/kit/countdown"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { LampCard, type Tone } from "@ktrader/ui/kit/lamp-card"
 import { PlanStrip } from "@ktrader/ui/kit/plan-strip"
-import { reasonWords, TitleAndDetail } from "@ktrader/ui/kit/reason-text"
+import { reasonWords } from "@ktrader/ui/kit/reason-text"
 import { ContractButton, TradeButton } from "@ktrader/ui/kit/trade-button"
 import type {
   MarketName,
@@ -232,11 +233,14 @@ export function CallCard({
         proven={plan?.proven}
         reason={
           text && (
-            // Room for the longest text, so that the buttons below stay where they are.
-            <TitleAndDetail
-              {...text}
-              className="max-w-[46ch] text-sm [&>p:first-child]:text-lg [&>p:first-child]:tracking-tight [&>p:last-child]:min-h-[3lh] @min-[21rem]/call:[&>p:last-child]:min-h-[2lh]"
-            />
+            <div className="flex items-center gap-1">
+              <p className="text-lg font-semibold tracking-tight">
+                {text.title}
+              </p>
+              <Explain about={`"${text.title}"`} className="text-(--lamp-soft)">
+                {text.detail}
+              </Explain>
+            </div>
           )
         }
       >

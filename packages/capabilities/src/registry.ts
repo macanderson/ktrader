@@ -431,7 +431,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "The best strategies for each kind of contract, with their K Profit Score and K Safety Score of the nightly test, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot each is assigned to. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. strategy_read has every number of one strategy.",
+      "The best strategies for each kind of contract, with their K Profit Score and K Safety Score of the nightly test, whether they pass the bar there, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot each is assigned to. One that ktrader does not offer any more is listed only while a bot has it. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. strategy_read has every number of one strategy.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -451,6 +451,19 @@ export const CAPABILITIES = {
         .describe(
           "How many strategies of each kind, best first. One that a bot has is always there."
         ),
+    }),
+  }),
+  strategies_record: capability({
+    title: "Compare strategies with their tests",
+    description:
+      "What the first two bots, paper and real, made with each strategy on each series, beside what the strategy's test had promised for the same contracts. Under against stands ahead, in_line or behind, or that there are too few trades to tell. Promised is by what the test had shown before each day began, so a later test changes nothing. Written down once an hour: bot_status has what happened since. strategy_runs has the runs of every bot.",
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      money: z
+        .enum(["paper", "real"])
+        .optional()
+        .describe("Paper or real money alone. Left out: both."),
     }),
   }),
   strategy_read: capability({
@@ -598,6 +611,22 @@ export const CAPABILITIES = {
   }),
 
   /* The bots */
+  trading_overview: capability({
+    title: "What the bots trade",
+    description:
+      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all. Give contract for one contract type alone with its newest trades and every strategy that passes the bar there, whether or not a bot trades it. bots_list has every other bot.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      contract: z
+        .string()
+        .max(40)
+        .optional()
+        .describe(
+          'One contract type, by its Kalshi series ("KXETH15M") or its address on the Markets page ("eth-updown-15"). Left out: all of them.'
+        ),
+    }),
+  }),
   bots_list: capability({
     title: "List the bots",
     description:
@@ -1053,6 +1082,7 @@ export const CAPABILITIES = {
         "pack",
         "repair",
         "scores",
+        "track",
         "watch",
         "candidates",
         "shepherd",

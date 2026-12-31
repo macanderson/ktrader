@@ -218,7 +218,7 @@ export function VersionPanel({ reading, now, onCommand }: Told) {
   return (
     <Panel
       title="Version"
-      description="New versions reach the server by themselves. You decide when the bots move to one"
+      explain="New versions reach the server by themselves. You decide when the bots move to one."
       action={
         previous && (
           <Button
