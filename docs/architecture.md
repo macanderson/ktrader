@@ -502,7 +502,7 @@ a bot then does. The pages about what the bots trade read the same results throu
 
 ## The agent
 
-`docs/agent.md` describes it, with MCP, the command line, cloud sessions, and the two guards of agents.
+`docs/agent.md` describes it, with MCP, the command line, cloud sessions, and the one guard of agents.
 
 ## Records and learning
 

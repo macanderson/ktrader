@@ -625,7 +625,7 @@ export const CAPABILITIES = {
   bot_create: capability({
     title: "Make a bot",
     description:
-      "Makes one more bot. On paper it gets a paper account of its own, and there can be as many as you like. With real money it trades one contract type that no other bot trades with real money, and uses its share of the capital: the others keep their proportions in what is left, so that all of the capital is always in use. With real money only our best strategies.",
+      "Makes one more bot. On paper it gets a paper account of its own, and there can be as many as you like. With real money it trades one contract type that no other bot trades with real money, and uses its share of the capital: the others keep their proportions in what is left, so that all of the capital is always in use.",
     needs: "practice_bot",
     effect: "power",
     input: z
@@ -845,7 +845,7 @@ export const CAPABILITIES = {
   bot_assign_strategy: capability({
     title: "Assign a strategy",
     description:
-      "Puts a strategy on duty for a bot. With real money only one of our best, which bot_status lists under bestSetups. A bot that is on changes over at once. On paper it ends a paper run for good.",
+      "Puts a strategy on duty for a bot. strategies_list has the K Profit Score and the K Safety Score of each. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
     input: z.strictObject({ bot, strategy, onPlan }),
@@ -853,7 +853,7 @@ export const CAPABILITIES = {
   bot_assign_strategies: capability({
     title: "Assign several strategies",
     description:
-      "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. With real money only our best strategies: bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
+      "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
     input: z.strictObject({ bot, strategies, onPlan }),
@@ -910,7 +910,7 @@ export const CAPABILITIES = {
         .max(200)
         .nullable()
         .default(null)
-        .describe("The same for real money: only one of our best."),
+        .describe("The same for real money."),
     }),
   }),
   bot_run_delete: capability({

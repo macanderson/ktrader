@@ -86,15 +86,10 @@ it("only prepares in the way in, and leaves the rest to carry.ts", () => {
   expect(invoke.match(/\bcarry\(/g)).toHaveLength(1)
 })
 
-it("asks both guards of agents where a change comes in", () => {
+it("asks the guard of agents where a change comes in", () => {
   expect(texts.get("apps/web/server/capabilities/invoke.ts")).toContain(
     "agentProblem("
   )
-  // Whatever chooses a strategy asks whether it is one of our best.
-  const runs = texts.get("apps/web/server/capabilities/bot-runs.ts") ?? ""
-  expect(runs.match(/\? notOurBest\(|= notOurBest\(/g)).toHaveLength(4)
-  const list = texts.get("apps/web/server/capabilities/bot-list.ts") ?? ""
-  expect(list.match(/\? notOurBest\(/g)).toHaveLength(1)
 })
 
 it("refuses programs and other sites where the owner writes to the agent", () => {

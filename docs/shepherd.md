@@ -37,7 +37,8 @@ The same message asks for a command line, an MCP server and an API over one arch
 dynamic threshold", that can "survive losing an edge" and research a new one, with "an agent to the system in
 charge of being its shepherd", which users can ask for "financial progress reports on the trades".
 
-Later the same day the owner took the guards back, but for two:
+Later the same day the owner took the guards back, but for two. The day after, asked whether agents should be
+limited to our best strategies with real money, the answer was "not in any system way". So one is left:
 
 > I want the system to be fully autonomous I just want to prevent an agent from being able to send my money to
 > someone else and prevent them from trading strategies that are not the best most profitable ones. I dont want
@@ -49,12 +50,12 @@ How this document reads those words, the later ones first:
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | "fully autonomous"                        | An agent does whatever the app can do, at once. No approval, no mandate, no range                                                                   |
 | "send my money to someone else"           | The effect `money` is `PERSON_ONLY` in `capability.ts`. A customer's Kalshi key that could move money out is refused: `docs/platform.md`, D2        |
-| "strategies that are not the best"        | An agent gives the bot with real money only what is on `BEST_SETUPS` (`docs/agent.md`, "The two guards"). On paper it tries anything                |
+| "not in any system way"                   | No code limits which strategy an agent chooses. Every choice shows both K scores instead                                                            |
 | "everything you can configure in the app" | The app itself sets things through the list of capabilities, so nothing in it can lack one                                                          |
 | "manipulate the data collected for a run" | The database refuses it to everybody, and booked money is compared with Kalshi's own account. A whole run on paper can be deleted, no part of a run |
 
-Both guards bind agents and take nothing from a signed-in person. So the rule "The owner's choices" in
-`AGENTS.md` leaves them standing. Only a decision of the owner adds or removes one.
+The guard binds agents and takes nothing from a signed-in person. So the rule "The owner's choices" in
+`AGENTS.md` leaves it standing. Only a decision of the owner adds or removes one.
 
 ## 1. Capabilities
 
@@ -77,17 +78,17 @@ So nothing that a program holds can send money away.
 Each capability has exactly one effect. A command that can do two is two capabilities, or it takes the one
 further down.
 
-| Effect       | What it does                                                                           | An agent                           |
-| ------------ | -------------------------------------------------------------------------------------- | ---------------------------------- |
-| `ask`        | Asks: what may I do, will you decide this proposal                                     | yes                                |
-| `read`       | Shows something of the account                                                         | yes                                |
-| `study`      | Research that touches no bot: a backtest, a saved rule, a candidate                    | yes                                |
-| `setting`    | Changes how a bot trades or how the account is set up                                  | yes                                |
-| `strategy`   | Chooses what a bot trades                                                              | yes, with real money only our best |
-| `power`      | Starts, stops, arms, restarts, or moves a bot to another version                       | yes                                |
-| `permission` | Changes what somebody may do: a key, a member, access, a gate                          | yes                                |
-| `money`      | Sends money to anybody but the account's owner, or gives anybody else a way to take it | never                              |
-| `record`     | Writes, changes or removes something saved                                             | yes                                |
+| Effect       | What it does                                                                           | An agent |
+| ------------ | -------------------------------------------------------------------------------------- | -------- |
+| `ask`        | Asks: what may I do, will you decide this proposal                                     | yes      |
+| `read`       | Shows something of the account                                                         | yes      |
+| `study`      | Research that touches no bot: a backtest, a saved rule, a candidate                    | yes      |
+| `setting`    | Changes how a bot trades or how the account is set up                                  | yes      |
+| `strategy`   | Chooses what a bot trades                                                              | yes      |
+| `power`      | Starts, stops, arms, restarts, or moves a bot to another version                       | yes      |
+| `permission` | Changes what somebody may do: a key, a member, access, a gate                          | yes      |
+| `money`      | Sends money to anybody but the account's owner, or gives anybody else a way to take it | never    |
+| `record`     | Writes, changes or removes something saved                                             | yes      |
 
 A person does all of them. The launch gates for customers are a rule of their own and stay with an operator
 (`docs/platform.md`).
@@ -237,7 +238,7 @@ Three loops, from fast to slow. None changes a published rule.
 | -------- | -------------------- | ----------------------------------------------------------------- | -------------------------------------- |
 | Stakes   | Every settled order  | The stake follows the share of the expected edge that arrived     | The bot, by the owner's setting        |
 | Weights  | Every learning step  | How far the odds lean on the model and on the price               | The learner, inside the published rule |
-| The rule | When the watch rings | A new version at the end of the catalog replaces the assigned one | An agent, once it is one of our best   |
+| The rule | When the watch rings | A new version at the end of the catalog replaces the assigned one | An agent                               |
 
 How a new rule earns its place:
 
@@ -314,8 +315,8 @@ How a new rule earns its place:
      looks for a market.
 4. **Used.** A candidate's way to its bar is counted in doublings of its wealth, as a sign's way to its
    alarm is (`wayToItsPlace`). When its wealth reaches its bar, the shepherd adds it to the catalog and to
-   `BEST_SETUPS` in a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then an
-   agent can put it on the bot with real money.
+   `BEST_SETUPS` in a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. It is then in the list
+   "Setups" and under `bestSetups`.
 
 Data that is held back for a test stays held back for research as well. The owner's rule names the test and
 the date.
@@ -329,7 +330,7 @@ What it does when it wakes, by a timer or by an alarm:
 
 1. **Read.** The levels of the watch, the heartbeat of every part, the comparison with Kalshi's account.
 2. **Find the cause.** Which sign rang first: the inputs, the orders, the chances, the odds or the results.
-3. **Act.** It changes what has to change: a setting, a start, a stop, another one of our best strategies.
+3. **Act.** It changes what has to change: a setting, a start, a stop, another strategy.
 4. **Research.** New papers and changes of the exchanges, a candidate with its entry, a backtest, a replay.
 5. **Report.** What it saw and did, with the evidence, to the trail.
 

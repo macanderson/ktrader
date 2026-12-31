@@ -117,9 +117,8 @@ for real money and for paper alike.
   through a capability (`docs/agent.md`).
 - An agent may start, stop and restart a run, move a bot to another version, choose its
   strategies and set its money and limits, with real money and on paper, without a yes (the
-  owner's decision of 30 December 2026). With real money it assigns only our best strategies.
-  It does so as an act of its own that is written down, never as a side effect: no merge,
-  deploy, migration, timer or script does it.
+  owner's decision of 30 December 2026). It does so as an act of its own that is written
+  down, never as a side effect: no merge, deploy, migration, timer or script does it.
   `pnpm bot:run` and `pnpm bot:update` write nothing down, so an agent uses the capabilities.
 - A strategy version that was published never changes. A change is a new version.
 - What a running bot reads and writes stays readable for it: documents, tables, addresses
@@ -203,10 +202,9 @@ cannot show it, do not merge.
   a real order in a test, a script or a check.
 - **Agent.** Whatever the backend can do has a capability in `packages/capabilities`, and
   the agent, MCP and the CLI get it from there. ktrader runs by itself: every change happens at once
-  and is written down. Two guards bind agents, and nothing else: an agent cannot send the owner's money
-  to anybody else, and it gives the bot with real money only strategies of `BEST_SETUPS`. Do not add an
-  approval, a mandate or a limit for agents (the owner's decision of 30 December 2026,
-  `docs/agent.md`). To read or run the live app from a cloud session:
+  and is written down. One guard binds agents, and nothing else: an agent cannot send the owner's money
+  to anybody else. Do not add an approval, a mandate, a limit or a list of allowed strategies for agents
+  (the owner's decisions of 30 and 31 December 2026, `docs/agent.md`). To read or run the live app from a cloud session:
   `node apps/cli/bin/ktrader.mjs help`.
 - **Run data.** Nobody changes what was recorded of a run, and no part of a run is deleted. A run
   on paper can be deleted whole, a run on an exchange never (the owner's decision of
