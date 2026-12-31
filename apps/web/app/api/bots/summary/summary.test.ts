@@ -292,7 +292,7 @@ describe("readBotsSummary", () => {
 
   it("answers in the shape that the widgets read", async () => {
     const file = new URL(
-      "../../../../../../widget/Tests/summary.json",
+      "../../../../../widget/Tests/summary.json",
       import.meta.url
     )
     const expected = JSON.parse(await readFile(file, "utf8")) as BotsSummary

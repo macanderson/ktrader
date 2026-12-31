@@ -1,0 +1,26 @@
+<!-- ClickHouse on the lake's server. install.sh puts the names of the buckets and the region in and
+     writes it to /etc/clickhouse-server/config.d/ktrader.xml. Everything else is as the package has it. -->
+<clickhouse>
+    <!-- This machine only: no port is open, and people come through Session Manager. -->
+    <listen_host replace="replace">127.0.0.1</listen_host>
+
+    <!-- S3 with the machine's own role, and no key anywhere. An entry counts for addresses that begin
+         with its `endpoint`, so write a bucket in this form in every table, view and question. -->
+    <s3>
+        <lake>
+            <endpoint>https://LAKE_BUCKET.s3.REGION.amazonaws.com/</endpoint>
+            <region>REGION</region>
+            <use_environment_credentials>true</use_environment_credentials>
+        </lake>
+        <tape>
+            <endpoint>https://TAPE_BUCKET.s3.REGION.amazonaws.com/</endpoint>
+            <region>REGION</region>
+            <use_environment_credentials>true</use_environment_credentials>
+        </tape>
+        <market>
+            <endpoint>https://MARKET_BUCKET.s3.REGION.amazonaws.com/</endpoint>
+            <region>REGION</region>
+            <use_environment_credentials>true</use_environment_credentials>
+        </market>
+    </s3>
+</clickhouse>

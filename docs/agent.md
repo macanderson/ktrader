@@ -188,25 +188,12 @@ Anthropic with medium effort.
    was not done, and the command says why, or that the connection broke before the answer: then
    it says to look first, because the command may be done.
 
-   `node scripts/agent-access.mjs`, typed in the checkout on the owner's computer, does the work
-   in Vercel for this step and the next: it makes both passwords, saves them in `.env.local` at
-   the root, sets them on the project and deploys production again. Then:
-   `node --env-file=.env.local apps/cli/bin/ktrader.mjs bot_status --bot paper`. With `--new` it
-   replaces both. It cannot save the network secrets of a cloud environment, a person does that.
-
 5. **A cloud session** (Claude Code on the web). It uses the same command and never sees the
    token: the environment keeps it, and the network of the session adds it to each request.
-   In the settings of the environment, save a network secret for `ktrader-alpha.vercel.app`, as a
+   In the settings of the environment, save a network secret for `api.ktrader.app`, as a
    bearer token with the value of `AGENT_ACCESS_TOKEN`. That also lets the session reach the
    host. Do not set `KTRADER_TOKEN` there, and save no file. A session can show the form for it by itself, with its
    tool `request_credential`. Never paste the token into a chat.
-
-   When Vercel's own login (Deployment Protection) stands before the site, the token alone does
-   not get through. In Vercel, add a secret under Settings, Deployment Protection, Protection
-   Bypass for Automation. Save it as a second network secret for the same host, in the header
-   `x-vercel-protection-bypass` and without a word before it. This is done in the settings of the
-   environment, because the form in a session cannot use that header. On your own computer, set
-   it as `VERCEL_AUTOMATION_BYPASS_SECRET`. MCP clients send the same header.
 
    The command says what is missing: "did not answer" is a host that the network does not allow,
    and "does not know this caller" is a token that is missing, wrong or shorter than 32 characters.

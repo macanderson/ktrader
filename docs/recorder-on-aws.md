@@ -182,7 +182,7 @@ After the day has started, and not before:
 **To take a job out,** remove all of this in one pull request. If something stays, CI fails, and
 `/api/jobs/health` would call the job late for ever:
 
-- its lines under `crons` and `functions` in `apps/web/vercel.json`,
+- its line in `apps/web/jobs.json` and the one under `functions` in `apps/web/vercel.json`,
 - its folder `apps/web/app/api/cron/<job>`, and the files of that folder in `EXCEPTIONS` in
   `packages/eslint-config/boundaries.js`,
 - its name in `JOBS` (`packages/live/src/jobs/runs.ts`), in `LATE_AFTER_MS`

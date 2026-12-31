@@ -23,9 +23,9 @@ with its report.
 | `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm         |
 | `/api/cron/underlying-values` | at 26 and 56 past      | 800 s | Saves the prices of Kalshi's other underlyings           |
 
-The schedules and limits are in `apps/web/vercel.json`. A test
-(`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
-On our own server systemd's timers start them: `docs/web-on-aws.md`.
+The schedules are in `apps/web/jobs.json` and the limits in `apps/web/vercel.json`. A test
+(`apps/web/app/api/cron/vercel.test.ts`) fails when these files and the routes disagree.
+systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel starts none.
 
 ## What every job has in common
 
@@ -1223,7 +1223,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<the app>/api/cron/minute
 ## `vercel.json`
 
 `apps/web` is the project's root directory on Vercel, so the file is
-`apps/web/vercel.json`. It has the crons of the table at the top, the time limit of
+`apps/web/vercel.json`. It has no crons, the redirect from the old address, the time limit of
 every function (the same number each route exports as `maxDuration`), and
 `supportsCancellation` for `/api/stream` and `/api/agent/turn`, so each hears when its
 reader is gone.

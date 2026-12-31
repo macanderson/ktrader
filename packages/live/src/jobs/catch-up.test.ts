@@ -76,7 +76,7 @@ const NOTHING_PACKED: PackSummary = {
   problems: [],
 }
 
-/** The jobs on their schedule in `apps/web/vercel.json`. */
+/** The jobs on their schedule in `apps/web/jobs.json`. */
 function schedule(store: DocumentStore): {
   everyMinute(): void
   /** For each run of the pack job that has asked for a turn, whether it got one. */
