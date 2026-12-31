@@ -5,6 +5,7 @@
  */
 import type { CalendarEvent, SourceStatus } from "@ktrader/core"
 import type { Learned } from "@ktrader/core/learning/trust"
+import type { NightlyNumbers } from "@ktrader/core/pricing/nightly"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 
 import type { StartData } from "@/lib/live/start"
@@ -51,6 +52,7 @@ export interface StartSources {
     events: CalendarEvent[]
     statuses: SourceStatus[]
   }>
+  nightly: () => Promise<NightlyNumbers>
   learned: () => Promise<Record<string, Learned>>
   settings: Readonly<Record<string, string | undefined>>
 }
@@ -91,6 +93,15 @@ export function createStart(
     return { data: { events }, statuses }
   }
 
+  async function readNightly(now: number): Promise<Part> {
+    const nightly = await sources.nightly()
+    const error =
+      Object.keys(nightly.nights).length === 0
+        ? "There are no nightly numbers yet, so a strategy that goes by them has no odds."
+        : null
+    return { data: { nightly }, statuses: [{ ...NIGHTLY, okTs: now, error }] }
+  }
+
   async function readLearned(now: number): Promise<Part> {
     const learned = await sources.learned()
     const error =
@@ -104,6 +115,7 @@ export function createStart(
     const parts = await Promise.all([
       attempt(HISTORY, readHistory(now)),
       attempt(CALENDAR, readCalendar(now)),
+      attempt(NIGHTLY, readNightly(now)),
       attempt(LEARNED, readLearned(now)),
     ])
     return {
@@ -118,6 +130,7 @@ export function createStart(
 
 const HISTORY = { id: "history", label: "Bitcoin price history" }
 const CALENDAR = { id: "calendar", label: "Calendar" }
+const NIGHTLY = { id: "nightly", label: "Nightly numbers" }
 const LEARNED = { id: "learned", label: "What was learned so far" }
 
 /** Never fails and never keeps the other parts waiting. What went wrong stays here: it can carry an address or a key. */

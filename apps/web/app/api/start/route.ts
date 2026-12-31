@@ -2,6 +2,7 @@ import { can, getDocuments, getViewer } from "@ktrader/db"
 import { loadCalendar } from "@ktrader/feeds/calendar/load"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { createMinuteHistory } from "@ktrader/live/history"
+import { createNightlyReader } from "@ktrader/live/nightly-numbers"
 import { readLearned } from "@ktrader/live/trust"
 import { connection } from "next/server"
 
@@ -11,9 +12,16 @@ import { createStart } from "./start"
 
 export const maxDuration = 30
 
+/** Kept, because it remembers the nights that it has read. */
+let readNightly: ReturnType<typeof createNightlyReader> | null = null
+
 const readStart = createStart({
   history: createMinuteHistory(new KalshiRest()),
   calendar: (now) => loadCalendar({ now, contact: process.env.SOURCE_CONTACT }),
+  nightly: async () => {
+    readNightly ??= createNightlyReader(getDocuments())
+    return (await readNightly()).numbers
+  },
   learned: () => readLearned(getDocuments()),
   settings: process.env,
 })

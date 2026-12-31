@@ -57,7 +57,7 @@ const spec = market({ ticker: TICKER, openTs: OPEN, closeTs: CLOSE })
 const ZEROS = "0".repeat(64)
 
 /** What the rule makes of these prices, by the bot's own code. */
-const seen = (ts: number, bid: number, ask: number, chance: number) =>
+const seen = (ts: number, bid: number, ask: number, chance: number | null) =>
   readingNow(rule, {
     ts,
     spec,
@@ -265,18 +265,12 @@ describe("the call on the contract that trades now", () => {
     expect(view.call.kind).toBe("none")
   })
 
-  it("says that only the bot has the odds of a strategy on nightly numbers", () => {
-    const view = viewWith({ call: null })
-    expect(liveWords(view)).toMatch(/^There are no live prices/)
-    const rule = {
-      ...EVERY_MINUTE,
-      entry: {
-        ...{ kind: "edge", minEdge: 1, odds: "blended" },
-        numbers: "nightly",
-      },
-    } as const
-    expect(liveWords({ ...view, rule })).toMatch(
-      /^Only the bot has the nightly numbers/
+  it("says that a strategy on nightly numbers has no odds while the page has no night", () => {
+    // Such a reading comes from the worker while `nightTs` is null (`onNight`).
+    const view = viewWith({ call: seen(NOW, 5_300, 5_500, null) })
+    expect(view.call.kind).not.toBe("buy")
+    expect(liveWords(view)).toBe(
+      "Right now the rule would not buy: there are no odds or no price."
     )
   })
 

@@ -148,7 +148,7 @@ import type {
   TradedLeg,
 } from "@ktrader/core/plan-legs"
 import type { Tails } from "@ktrader/core/pricing/fair-value"
-import { numbersOf } from "@ktrader/core/pricing/nightly"
+import { numbersOf, onNight } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import {
   countSpeed,
@@ -320,7 +320,7 @@ import type { LegGain, LegGains, LegRun } from "./legs"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
-import { nightsProblem, onNight } from "./nights"
+import { nightsProblem } from "./nights"
 import { recordWith } from "./paper-record"
 import {
   booksOf,
@@ -3569,7 +3569,7 @@ export class Trader {
     const found = this.options.engine.view(spec.ticker, now, numbers, tails)
     if (!found) return null
     if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
-    const seen = numbers ? onNight(found) : found
+    const seen = onNight(numbers, found)
     const { ticker } = spec
     const orders = openOrders(draft.ledger).map((one) => this.sent.dated(one))
     if (run && leg !== null)

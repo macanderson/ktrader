@@ -435,6 +435,26 @@ export const numbersOf = ({ entry }: Pick<Rule, "entry">): Numbers =>
   entry.kind === "edge" ? entry.numbers : undefined
 
 /**
+ * What a rule with these numbers sees of a live contract. Without a night the engine
+ * lets the fixed numbers stand in (`nightTs` is null then). A rule that goes by the
+ * nightly ones was never tested on them, so here it has no odds: it buys nothing and
+ * takes back the bids that wait. What it holds it still sells at its prices.
+ */
+export const onNight = <
+  View extends {
+    nightTs?: number | null
+    model: number | null
+    blended: number | null
+  },
+>(
+  numbers: Numbers,
+  seen: View
+): View =>
+  numbers === "nightly" && seen.nightTs == null
+    ? { ...seen, model: null, blended: null }
+    : seen
+
+/**
  * A past market with the odds from the numbers of each night in place of the usual
  * ones. Null when they are not at hand. One that has them in place already is given
  * back as it is.

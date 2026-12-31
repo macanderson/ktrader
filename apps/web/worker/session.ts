@@ -4,7 +4,8 @@
  */
 import type { Desk, ParentOrder, Rule } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
-import { numbersOf } from "@ktrader/core/pricing/nightly"
+import { numbersOf, onNight } from "@ktrader/core/pricing/nightly"
+import { tailsOf } from "@ktrader/core/rules/ladder"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import { BITCOIN_15M } from "@ktrader/kalshi/coins"
@@ -77,16 +78,13 @@ export function startSession(options: SessionOptions): Session {
     settings.backgroundAlerts ||
     Date.now() - hiddenSince < AWAY_MS
 
-  /**
-   * What the rule that is followed makes of the current contract. Null for one on nightly
-   * numbers: this engine has only the fixed ones, so its odds are not those of the bot.
-   */
+  /** What the rule that is followed makes of the current contract, on the odds that the bot sees (`lookOf` in apps/bot/src/trader.ts). */
   function callOf(rule: Rule, now: number): TurnReading | null {
     const spec = desk?.current?.spec
     if (spec?.kind !== rule.market || spec.status !== "open") return null
-    if (numbersOf(rule) === "nightly") return null
-    const view = engine.view(spec.ticker, now)
-    return view && readingNow(rule, view)
+    const numbers = numbersOf(rule)
+    const view = engine.view(spec.ticker, now, numbers, tailsOf(rule))
+    return view && readingNow(rule, onNight(numbers, view))
   }
 
   function stop(): void {
