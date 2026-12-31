@@ -5,11 +5,13 @@ import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { BotScene } from "./bot-samples"
 import {
   ask,
+  assignElsewhere,
   looksRight,
   openAt as openBot,
   openRow as openTraded,
   panel,
   show,
+  refusedOnce,
 } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
 import { explained, seen, test } from "./support"
@@ -575,6 +577,37 @@ test.describe("Strategies", () => {
       row(all, name).getByText("Real money has it, not running")
     await expect(has(LEARNED_10)).toHaveCount(1)
     await expect(has(LEARNED_12)).toHaveCount(0)
+  })
+
+  test("does not undo a change that came after the page, and shows it", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    const main = await open(page, context)
+    const wanted = await openRow(main, LEARNED_12)
+    await wanted
+      .getByRole("button", {
+        name: `Assign to the real-money bot: ${LEARNED_12}`,
+      })
+      .click()
+    await assignElsewhere(page, "real", "version:learned-odds@10")
+    const dialog = page.getByRole("dialog")
+    await dialog.getByRole("button", { name: /^Trade/ }).click()
+    await expect(dialog.getByRole("alert")).toContainText(
+      "have changed since this was prepared, so nothing was changed"
+    )
+    const now = dialog.getByRole("region", { name: "What the bot trades now" })
+    await expect(now).toContainText(LEARNED_10)
+    await looksRight(page, "strategies-plan-changed")
+    // The question now is about that plan, and the same press goes through.
+    await expect(dialog).toContainText(
+      "The real-money bot has a strategy already. This one takes its place."
+    )
+    await dialog.getByRole("button", { name: /^Trade/ }).click()
+    await expect(dialog).toBeHidden()
+    await expect(wanted).toContainText("Assigned to the real-money bot")
+    await refusedOnce(problems)
   })
 
   test("asks before one strategy takes the place of several", async ({

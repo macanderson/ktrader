@@ -5,6 +5,7 @@ import { openDesk, openKalshiDesk } from "./bot-desk"
 import { SET_LEGS } from "./bot-set"
 import {
   ask,
+  assignElsewhere,
   botSwitch,
   BITCOIN,
   looksRight,
@@ -17,6 +18,7 @@ import {
   settled,
   show,
   traded,
+  refusedOnce,
 } from "./bot.support"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import {
@@ -1421,6 +1423,41 @@ test.describe("Bot", () => {
     await expect(panel(main, "Commands")).toContainText(
       `Assign 2 strategies on Bitcoin and ${HOURS}`
     )
+  })
+
+  test("keeps what was entered when the strategies changed elsewhere, and shows what the bot trades now", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    await ask(context, "set", true)
+    const main = await openAt(page, "/bot?side=paper&tab=setup")
+    await main.getByRole("button", { name: "Change strategies" }).click()
+    const form = page.getByRole("dialog", { name: "Change strategies" })
+    await form.getByRole("button", { name: "Add a strategy" }).click()
+    const share = form
+      .getByRole("listitem", { name: "Strategy 3" })
+      .getByLabel("Share of the stake", { exact: true })
+    await share.fill("15")
+    await assignElsewhere(page, "paper", "version:learned-odds@12")
+    const assign = { name: "Assign these strategies" }
+    const asks = page.getByRole("dialog", { name: "Trade these strategies?" })
+    await form.getByRole("button", assign).click()
+    await asks.getByRole("button", assign).click()
+    // Back in the editor, with the plan of now above the button.
+    await expect(asks).toHaveCount(0)
+    await expect(form.getByRole("alert")).toContainText(
+      "have changed since this was prepared, so nothing was changed"
+    )
+    const now = form.getByRole("region", { name: "What the bot trades now" })
+    await expect(now.getByRole("listitem")).toHaveText([/Learned odds 12/])
+    await expect(share).toHaveValue("15")
+    await looksRight(page, "bot-plan-changed")
+    await form.getByRole("button", assign).click()
+    await asks.getByRole("button", assign).click()
+    await expect(form).toHaveCount(0)
+    await expect(panel(main, "Strategies").getByRole("listitem")).toHaveCount(3)
+    await refusedOnce(problems)
   })
 
   test("shows what each of several strategies made, adds one on another coin, and goes back to one", async ({

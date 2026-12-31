@@ -5,6 +5,9 @@
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
+import { PATHS } from "../app/bot/api"
+import { type BotSide, withBot } from "../app/bot/side"
+
 import type { BotScene } from "./bot-samples"
 import { accessibilityProblems, seen, test } from "./support"
 
@@ -26,6 +29,29 @@ export async function ask(
     { name: "ktrader-sample", value: name, url: baseURL },
   ])
   return name
+}
+
+/** Assigns a strategy the way another device or an agent does, while the page stays as it is. */
+export async function assignElsewhere(
+  page: Page,
+  side: BotSide,
+  strategy: string
+): Promise<void> {
+  const answer = await page.request.post(withBot(PATHS.commands, side), {
+    data: { kind: "assign", strategy },
+    headers: { "sec-fetch-site": "same-origin" },
+  })
+  expect(answer.status()).toBe(200)
+}
+
+/** The one refusal of a test that uses `assignElsewhere` is no error of the page. Anything else that went wrong stays one. */
+export async function refusedOnce(problems: string[]): Promise<void> {
+  const known = /^409: .*\/api\/bot\/commands\?|^console: .* status of 409 /
+  await expect
+    .poll(() => problems.filter((one) => known.test(one)))
+    .toHaveLength(2)
+  const others = problems.filter((one) => !known.test(one))
+  problems.splice(0, problems.length, ...others)
 }
 
 /** What the paper bot does right now. The page itself opens on the profit and loss of its run. */
