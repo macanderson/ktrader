@@ -7,12 +7,17 @@
  * A proposal puts another version of the same strategy in one place of the bot's plan.
  * Everything else of the plan stays: the other strategies, the coins, the shares, and
  * the money settings. No markup.
+ *
+ * What gets no proposal gets a reason: `no-proposal.ts`.
  */
 import { type BotPlan, defaultPlan, planFor } from "@ktrader/core"
 import { EVERY_SERIES, legsOf, rulesOf } from "@ktrader/core/plan-legs"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import {
   type ProposalEvidence,
+  type ProposalPlace,
+  type ProposalVersion,
+  type ProposeInput,
   proposeSwaps,
   type SwapProposal,
 } from "@ktrader/core/strategy/propose"
@@ -57,11 +62,47 @@ export type ProposalReading = Pick<BotReading, "controlProblem" | "lost"> & {
   status: { engine?: number } | null
 }
 
-/** Whether nobody can tell what the bot trades: then nothing is proposed for it. */
-const isUnknown = (reading: ProposalReading): boolean =>
-  Boolean(reading.lost?.includes("plan")) ||
-  reading.controlProblem === "damaged" ||
-  reading.controlProblem === "unreachable"
+/** Why nobody can tell what may take a place in a bot's plan, so that nothing is proposed for any of them. */
+export type NoPlaces = "unreadable" | "plan_lost" | "unknown_rule"
+
+/** The places of the plan that the bot has. */
+export function placesOf(
+  reading: ProposalReading | null
+): ProposalPlace[] | NoPlaces {
+  if (
+    reading === null ||
+    reading.controlProblem === "damaged" ||
+    reading.controlProblem === "unreachable"
+  )
+    return "unreadable"
+  if (reading.lost?.includes("plan")) return "plan_lost"
+  const plan = reading.control.plan ?? defaultPlan()
+  const places = legsOf(plan, DEFAULT_SERIES).flatMap(
+    ({ id, rule, markets }) => {
+      const hash = hashOf(rule)
+      const series = markets
+        .map((market) => market.series)
+        .filter((one) => one !== EVERY_SERIES)
+      return hash === null ? [] : [{ legId: id, hash, rule, series }]
+    }
+  )
+  // What such a rule buys, nobody can tell. So nobody can tell what may stand beside it.
+  return places.length < rulesOf(plan).length ? "unknown_rule" : places
+}
+
+/** What `proposeSwaps` and `judgePlaces` go by, for a bot whose places are known. */
+export const askFor = (
+  places: readonly ProposalPlace[],
+  reading: ProposalReading,
+  evidence: ProposalEvidence,
+  gone: ReadonlySet<string>
+): ProposeInput<(typeof STRATEGY_VERSIONS)[number]> => ({
+  places,
+  catalog: STRATEGY_VERSIONS,
+  evidence,
+  canTrade: (rule) => engineGap(reading.status, rule) === null,
+  isDeleted: ({ hash }: ProposalVersion) => gone.has(hash),
+})
 
 /**
  * The same plan with the proposed version in its place. A plan of one rule gets the
@@ -114,37 +155,23 @@ export function proposalsFor(
   evidence: ProposalEvidence,
   gone: ReadonlySet<string> = new Set()
 ): Proposal[] {
-  if (reading === null || isUnknown(reading)) return []
+  const places = placesOf(reading)
+  if (reading === null || typeof places === "string") return []
   const { plan } = reading.control
-  const places = legsOf(plan ?? defaultPlan(), DEFAULT_SERIES).flatMap(
-    ({ id, rule, markets }) => {
-      const hash = hashOf(rule)
-      const series = markets
-        .map((market) => market.series)
-        .filter((one) => one !== EVERY_SERIES)
-      return hash === null ? [] : [{ legId: id, hash, rule, series }]
-    }
+  return proposeSwaps(askFor(places, reading, evidence, gone)).map(
+    (proposal) => ({
+      key: `${side} ${proposal.legId ?? ""} ${proposal.to.id}`,
+      side,
+      from: versionName(proposal.from),
+      to: versionName(proposal.to),
+      coins: proposal.series.map(({ series, from, to, held }) => ({
+        name: marketName(series, proposal.to.rule),
+        from,
+        to,
+        held,
+      })),
+      command: commandOf(plan, proposal),
+      plan: planAfter(plan, proposal),
+    })
   )
-  // What such a rule buys, nobody can tell. So nobody can tell what may stand beside it.
-  if (places.length < rulesOf(plan ?? defaultPlan()).length) return []
-  return proposeSwaps({
-    places,
-    catalog: STRATEGY_VERSIONS,
-    evidence,
-    canTrade: (rule) =>
-      engineGap(reading.status, rule) === null && !gone.has(hashOf(rule) ?? ""),
-  }).map((proposal) => ({
-    key: `${side} ${proposal.legId ?? ""} ${proposal.to.id}`,
-    side,
-    from: versionName(proposal.from),
-    to: versionName(proposal.to),
-    coins: proposal.series.map(({ series, from, to, held }) => ({
-      name: marketName(series, proposal.to.rule),
-      from,
-      to,
-      held,
-    })),
-    command: commandOf(plan, proposal),
-    plan: planAfter(plan, proposal),
-  }))
 }

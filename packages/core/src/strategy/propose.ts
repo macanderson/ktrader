@@ -192,7 +192,8 @@ function compare(
   for (const one of series) {
     const pair = evidence(hash, to.hash, one)
     if (pair === "too_old") {
-      gap = { kind: "tests_too_old", series: one }
+      if (gap?.kind !== "tests_too_old")
+        gap = { kind: "tests_too_old", series: one }
       continue
     }
     const held = pair?.held ?? 0

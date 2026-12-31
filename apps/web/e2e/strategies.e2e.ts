@@ -361,6 +361,11 @@ test.describe("Strategies", () => {
     await expect(row(main, LEARNED_5)).not.toContainText("Paper has it")
     // The better version is on duty: nothing is left to propose for this bot.
     await expect(proposal).toHaveCount(0)
+    await expect(
+      main.getByRole("list", { name: "Bots without a suggestion" })
+    ).toContainText(
+      /No suggestion for the paper bot\. None of the \d+ (other )?versions/
+    )
     // What the press did stays in view after its card is gone.
     await expect(
       main.getByText("is assigned. The next start trades it.")
