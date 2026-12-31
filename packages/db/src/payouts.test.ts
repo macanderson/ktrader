@@ -41,7 +41,9 @@ afterEach(() => test.close())
 /** The result of the one trade in the record, as a page reads it. */
 const result = async () => {
   const noted = await notedPayouts(store)
-  const [one] = await listTradeTallies(test.db, viewer, "paper", 10, noted)
+  const [one] = await listTradeTallies(test.db, viewer, "paper", {
+    noted,
+  })
   return one?.result
 }
 const trade = () =>

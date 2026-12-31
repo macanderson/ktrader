@@ -4,8 +4,10 @@ import {
   choiceIn,
   choiceKey,
   choiceOf,
+  choiceProblem,
   choiceWords,
   EVERY_CONTRACT,
+  FACETS,
   isChosen,
   isEveryContract,
   optionsAmong,
@@ -13,6 +15,7 @@ import {
   searchWith,
   seriesChosen,
 } from "./contract-choice"
+import { SERIES_FACTS } from "./contract-kinds"
 
 const BITCOIN = "KXBTC15M-27JAN051530-30"
 const LEVEL = "KXBTCD-27JAN0515-T50199.99"
@@ -57,7 +60,7 @@ describe("which contracts a choice means", () => {
 
   it("puts every contract into exactly one class, asset and kind, so that parts make the whole", () => {
     const options = optionsAmong(ALL, EVERY_CONTRACT)
-    for (const facet of ["class", "asset", "kind"] as const)
+    for (const facet of FACETS)
       expect(
         options[facet].flatMap(({ id }) => chosen({ [facet]: id })).sort()
       ).toEqual([...new Set(ALL)].sort())
@@ -85,6 +88,50 @@ describe("a choice in an address", () => {
   })
 })
 
+describe("a choice that a program asks for", () => {
+  it.each([
+    {},
+    { class: "crypto,currencies", asset: "", kind: ["updown-15"] },
+    { class: "other", asset: "BTC,KXHIGHNY", kind: "other" },
+  ])("is taken when each id names something: %j", (params) => {
+    expect(choiceProblem(params)).toBeNull()
+  })
+
+  it("is refused with the ids there are, and never read as every contract", () => {
+    expect(choiceProblem({ class: "crypto,metals" })).toBe(
+      'There is no class "metals". These are: crypto, currencies, stock-indexes, commodities, interest-rates, other.'
+    )
+    expect(choiceProblem({ asset: "Bitcoin" })).toMatch(
+      /^There is no asset "Bitcoin"\. These are: BTC, ETH, .* A series that is not in the list is chosen by its ticker\.$/
+    )
+    expect(choiceProblem({ kind: "updown" })).toMatch(/updown-15, above-60/)
+    expect(choiceProblem({ asset: "<b>" })).toMatch(/no asset "<b>"/)
+  })
+
+  it("is refused for the ticker of a series in the list, with what to ask for", () => {
+    expect(choiceProblem({ asset: "ETH,KXBTCD" })).toBe(
+      '"KXBTCD" is a series and no asset. Its contracts are those of asset "BTC" with kind "above-60".'
+    )
+    expect(choiceProblem({ kind: "KXBTC15M" })).toMatch(
+      /^"KXBTC15M" is a series and no kind\./
+    )
+    for (const { series, asset, kind } of SERIES_FACTS) {
+      expect(choiceProblem({ asset: series }), series).toContain(
+        `asset "${asset.id}" with kind "${kind.id}"`
+      )
+      expect(choiceProblem({ asset: asset.id, kind: kind.id })).toBeNull()
+    }
+  })
+
+  it("is taken for each id that is offered", () => {
+    const offered = optionsAmong(ALL, EVERY_CONTRACT)
+    for (const facet of FACETS)
+      expect(
+        choiceProblem({ [facet]: offered[facet].map(({ id }) => id) })
+      ).toBeNull()
+  })
+})
+
 describe("what can be chosen", () => {
   it("is what the contracts have, once each and in the order of the list", () => {
     const { class: classes, asset, kind } = optionsAmong(ALL, EVERY_CONTRACT)
@@ -103,6 +150,21 @@ describe("what can be chosen", () => {
     expect(names(options.class)).toEqual(["Crypto", "Currencies", "Other"])
     expect(names(options.asset)).toEqual(["Euro", "Gold"])
     expect(names(options.kind)).toEqual(["15-minute up or down"])
+  })
+
+  it("has what is chosen already under its own id and its one name, whatever it is", () => {
+    const choice = choiceOf({
+      ...{ class: "other", asset: "BTC,KXBTCD,KXHIGHNY", kind: "other" },
+    })
+    const other = [{ id: "other", name: "Other" }]
+    expect(optionsAmong([], choice)).toEqual({
+      class: other,
+      // The ticker of a series with a row is no asset, so it does not pass for Bitcoin.
+      asset: ["Bitcoin", "KXBTCD", "KXHIGHNY"].map((name) => ({
+        ...{ id: name === "Bitcoin" ? "BTC" : name, name },
+      })),
+      kind: other,
+    })
   })
 })
 
@@ -138,6 +200,12 @@ describe("a choice in words", () => {
     ).toBe("Bitcoin, Euro and Gold, 15-minute up or down")
     expect(choiceWords(choiceOf({ asset: "KXHIGHNY", kind: "no-such" }))).toBe(
       "KXHIGHNY, no-such"
+    )
+    expect(choiceWords(choiceOf({ class: "crypto", kind: "other" }))).toBe(
+      "Crypto, Other"
+    )
+    expect(choiceWords(choiceOf({ asset: "BTC,KXBTCD" }))).toBe(
+      "Bitcoin and KXBTCD"
     )
   })
 })
