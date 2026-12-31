@@ -115,7 +115,7 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
   /** The first thing that went wrong while answering. It ends the turn. */
   const broken: Error[] = []
   /** The calls of tools that began. A change that one of them makes is carried out to its end. */
-  const calls: Promise<void>[] = []
+  const calls: Promise<unknown>[] = []
   const work = (job: Promise<void>): void => {
     job.catch((error: unknown) => {
       broken.push(error instanceof Error ? error : new Error(String(error)))
@@ -135,7 +135,9 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
       return
     }
     emit({ type: "tool", id: request, name, state: "started" })
-    const answer = await callTool(name, input, signal)
+    const call = callTool(name, input, signal)
+    calls.push(call)
+    const answer = await call
     emit({
       type: "tool",
       id: request,
@@ -179,12 +181,9 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
         case "provider_request":
           work(answerModel(frame.request_id, frame.request))
           break
-        case "tool_request": {
-          const call = answerTool(frame.request_id, frame.name, frame.input)
-          calls.push(call)
-          work(call)
+        case "tool_request":
+          work(answerTool(frame.request_id, frame.name, frame.input))
           break
-        }
         case "turn_complete":
           isComplete = true
           if (frame.outcome.status === "completed")
