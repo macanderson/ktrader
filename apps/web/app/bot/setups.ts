@@ -1,5 +1,5 @@
 /**
- * The setups of the card "Our best setup" (`BEST_SETUPS` in the catalog) as plans of one
+ * The setups of the Strategies page (`BEST_SETUPS` in the catalog) as plans of one
  * bot, and the command that gives it one. No markup.
  */
 import {

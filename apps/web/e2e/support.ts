@@ -2,14 +2,22 @@ import AxeBuilder from "@axe-core/playwright"
 import { expect, test as base } from "@playwright/test"
 import type { Locator, Page } from "@playwright/test"
 
-/** The pages that show live data, as the navigation names them. */
+/** The page of Bitcoin's 15-minute contract, which has the clock and the call in the status bar. */
+export const UP_DOWN = "/markets/btc-updown-15"
+/** The page of its hourly price levels. */
+export const LEVELS = "/markets/btc-above-60"
+
+/** The pages that show live prices. */
 export const PAGES = [
-  { name: "Now", path: "/", loading: "Loading prices" },
-  { name: "Markets", path: "/markets", loading: "Loading contracts" },
-  { name: "Levels", path: "/levels", loading: "Loading prices" },
+  { name: "Up or down", path: UP_DOWN, loading: "Loading this market" },
+  { name: "Levels", path: LEVELS, loading: "Loading this market" },
+  {
+    name: "Ranges",
+    path: "/markets/btc-range-60",
+    loading: "Loading this market",
+  },
   { name: "Flow", path: "/flow", loading: "Loading trades" },
 ] as const
-export type LivePage = (typeof PAGES)[number]
 
 export const SCHEMES = ["light", "dark"] as const
 
@@ -51,11 +59,34 @@ export const test = base.extend<{ problems: string[] }>({
 export const seen = (locator: Locator): Locator =>
   locator.filter({ visible: true })
 
+/** Every button that does something. The icons of `Explain` only say what a name means. */
+export const buttons = (within: Locator): Locator =>
+  within.getByRole("button", { name: /^(?!About )/ })
+
+/**
+ * The words behind the icon beside a name (`Explain` in packages/ui/src/kit/explain.tsx).
+ * They are in no page until somebody opens it, so this opens it, reads and closes it again.
+ */
+export async function explained(
+  within: Locator,
+  about: string
+): Promise<string> {
+  await within
+    .getByRole("button", { name: `About ${about}`, exact: true })
+    .click()
+  const words = within.page().getByRole("dialog", { name: about, exact: true })
+  await expect(words).toBeVisible()
+  const text = await words.innerText()
+  await within.page().keyboard.press("Escape")
+  await expect(words).toHaveCount(0)
+  return text
+}
+
 /** The bar at the top of every page. */
 export const statusBar = (page: Page): Locator =>
   seen(page.getByRole("banner")).first()
 
-/** Bitcoin's price in the status bar, for example "$49,228.67". */
+/** Bitcoin's price in the status bar, for example "$49,228.67". Only the pages above have it. */
 export const bitcoin = (page: Page): Locator =>
   statusBar(page).getByText(/^\$\d{1,3}(,\d{3})*\.\d{2}$/)
 
@@ -112,7 +143,9 @@ export async function openPracticeAt(
 /** The page has left the connecting state and says that its prices are made up. */
 export async function expectLive(page: Page): Promise<void> {
   await expect(statusBar(page).getByText("Practice mode.")).toBeVisible()
-  await expect(bitcoin(page)).toBeVisible()
+  const { pathname } = new URL(page.url())
+  if (PAGES.some(({ path }) => path === pathname))
+    await expect(bitcoin(page)).toBeVisible()
   await expect(statusBar(page).getByText("Connecting")).toHaveCount(0)
   // The placeholders of every page are marked as a status.
   await expect(seen(page.getByRole("main").getByRole("status"))).toHaveCount(0)

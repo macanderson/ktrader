@@ -24,7 +24,7 @@ import {
 } from "@/app/news/schedule"
 import { useClock } from "@/components/live-provider"
 import { PageHeader } from "@/components/page-header"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 
 const COLUMNS =
   "grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]"
@@ -88,7 +88,7 @@ export function NewsView({
   )
   return (
     <div className={COLUMNS}>
-      <Panel title="Headlines" description="Newest first">
+      <Panel title="Headlines">
         {items.length > 0 ? (
           <Headlines items={items} now={now} />
         ) : (
@@ -101,7 +101,7 @@ export function NewsView({
       <div className="grid min-w-0 content-start gap-10">
         <Panel
           title="Scheduled"
-          description="No new calls in the quiet time around each"
+          explain="ktrader makes no new calls in the quiet time around each event."
         >
           {events.length > 0 ? (
             <Calendar events={events} now={now} />
@@ -284,7 +284,7 @@ export function NewsHeader() {
   return (
     <PageHeader
       title="News"
-      description="What can move Bitcoin from outside the market. Around scheduled events ktrader waits."
+      explain="What can move Bitcoin from outside the market. Around scheduled events ktrader waits."
     />
   )
 }

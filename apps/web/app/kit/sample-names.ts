@@ -1,10 +1,10 @@
 /** The pages that can be looked at with sample data, at /kit/<name>. */
 export const SAMPLE_NAMES = [
-  "now",
-  "now-closing",
-  "now-closed",
-  "now-practice",
-  "levels",
+  "up-down",
+  "up-down-closing",
+  "up-down-closed",
+  "up-down-practice",
+  "hour",
   "flow",
   "flow-unknown",
   "markets",

@@ -26,7 +26,7 @@ export function TrustChecks({
   return (
     <Panel
       title="Can it be trusted?"
-      description="The same rule on the same days, asked in other ways. None of it counts as a try."
+      explain="The same rule on the same days, asked in other ways. None of it counts as a try."
     >
       {checks === "working" ? (
         <p role="status" className="text-ui text-muted-foreground">

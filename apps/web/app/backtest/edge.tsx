@@ -18,14 +18,17 @@ export function EdgePanel({
   return (
     <Panel
       title="The edge over time"
-      description={`What a contract made over the ${window} days up to each day, after fees. On the dashed line it broke even.`}
+      explain={
+        <>
+          <p>
+            What a contract made over the {window} days up to each day, after
+            fees. On the dashed line it broke even.
+          </p>
+          {story.fall && <p>{story.fall}</p>}
+        </>
+      }
     >
-      <div className="mb-5 grid max-w-[70ch] gap-1">
-        <p className="font-medium">{story.sentence}</p>
-        {story.fall && (
-          <p className="text-ui text-muted-foreground">{story.fall}</p>
-        )}
-      </div>
+      <p className="mb-5 max-w-[70ch] font-medium">{story.sentence}</p>
       <EdgeChart points={story.points} days={window} />
     </Panel>
   )

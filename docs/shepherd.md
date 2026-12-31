@@ -299,7 +299,7 @@ How a new rule earns its place:
      one falls at once, but a market of this one may be open then, half known and tied to the other's result.
      So a bar that falls between two of its rounds is met at the close of the next one, or not. While every
      series has markets of one length, all rounds close together and this changes nothing. A series of another
-     length is one row away (`UPDOWN_SERIES` in `packages/kalshi/src/coin-rows.ts`).
+     length is one row away (`KALSHI_SERIES` in `packages/kalshi/src/series-rows.ts`).
    - **A day counts for a candidate** only when every market of it can be replayed as the rule would have
      traded it: with the odds of the nightly numbers for a rule that goes by them, with the trust that our
      odds had when the market opened for a rule that reads it, and with what a bot knew that day of the news

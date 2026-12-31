@@ -28,16 +28,7 @@ import {
   jsonDocument,
   type Viewer,
 } from "@ktrader/db"
-import {
-  isAmount,
-  isCount,
-  isId,
-  isInteger,
-  isMoment,
-  isText,
-  listOf,
-  shape,
-} from "@ktrader/db/check"
+import { isCount, isId, isMoment, listOf, shape } from "@ktrader/db/check"
 import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import {
@@ -49,6 +40,7 @@ import {
   RESULT_WAIT_MS,
   stepOf,
 } from "./bars"
+import { isDayTally } from "./track"
 import { readTrust, type TrustState } from "./trust"
 
 /** Raise this when the same prices would lead to other results than before. */
@@ -98,21 +90,7 @@ const isSaved = shape<Saved>({
     shape<VersionRecord>({
       hash: isId,
       from: isMoment,
-      days: listOf(
-        shape<DayTally>({
-          day: isText,
-          trades: isCount,
-          markets: isCount,
-          wins: isCount,
-          losses: isCount,
-          qty: isCount,
-          squares: isAmount,
-          worstLoss: isAmount,
-          paid: isAmount,
-          fees: isAmount,
-          pnl: isInteger,
-        })
-      ),
+      days: listOf(isDayTally),
     })
   ),
 })

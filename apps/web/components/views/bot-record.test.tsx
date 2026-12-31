@@ -6,11 +6,17 @@ import {
 } from "@ktrader/core/records/bot-trades"
 import { CONTRACT, DOLLAR } from "@ktrader/core/units"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import type { TradeRecord } from "@/app/bot/api"
 
 import { BotRecord } from "./bot-record"
+
+// An explanation is only in the page once its icon is open. This one shows all of them.
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
+
+const MEANING =
+  "Dollars won for each dollar lost. Above 1 the trades made money."
 
 /** Ten contracts of YES at 50 cents without a fee for each result: $5.00 won or lost. */
 const recordOf = (results: Ending[]): TradeRecord => {
@@ -47,12 +53,12 @@ const profitFactor = (...results: Ending[]): string | undefined =>
 
 describe("the profit factor of the trade record", () => {
   it("counts the wins of a bot that never lost", () => {
-    expect(profitFactor("yes", "yes")).toBe("∞ $10.00 won, nothing lost yet")
+    expect(profitFactor("yes", "yes")).toBe(
+      `${MEANING} ∞ $10.00 won, nothing lost yet`
+    )
   })
 
   it("is what was won for each dollar lost from the first loss on", () => {
-    expect(profitFactor("yes", "yes", "no")).toBe(
-      "2.00 Dollars won for each dollar lost"
-    )
+    expect(profitFactor("yes", "yes", "no")).toBe(`${MEANING} 2.00`)
   })
 })

@@ -21,6 +21,8 @@ const STEPS = 12
 
 /** How far our odds lean from the price toward the result they expect. */
 const LEAN = 0.08
+/** The same for the numbers of each night. ktrader's strategies buy favorites by them, and there is less left to lean. */
+const NIGHTLY_LEAN = 0.5
 
 const cents = (price: number): number => Math.round(price / CENT) * CENT
 
@@ -85,13 +87,18 @@ function contract(
   // Right a little more often than wrong, one time for the whole contract.
   const isRight = random.uniform() < 0.5 + knowing
   const target = isYes === isRight ? 9_900 : 100
-  market.odds.set(
+  const leaning = (lean: number): Uint16Array =>
     market.bid.map((bid) => {
       const middle = bid + CENT / 2
-      return Math.round(middle + LEAN * (target - middle))
+      return Math.round(middle + lean * (target - middle))
     })
-  )
-  return { market: { ...market, result: isYes ? "yes" : "no" }, last: index }
+  market.odds.set(leaning(LEAN))
+  const { expectedMove, lastWindowSd } = market
+  const nightly = { odds: leaning(NIGHTLY_LEAN), expectedMove, lastWindowSd }
+  return {
+    market: { ...market, nightly, result: isYes ? "yes" : "no" },
+    last: index,
+  }
 }
 
 /** The same number of contracts on each UTC day, the last one closing at its last midnight. */
