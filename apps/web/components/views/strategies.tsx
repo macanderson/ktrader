@@ -79,7 +79,6 @@ export function StrategiesView({
   tracks,
   setupTests,
   readings,
-  now,
   ...assigning
 }: StrategiesPage) {
   const [choice, setChoice] = useContractChoice()
@@ -122,7 +121,7 @@ export function StrategiesView({
         </Panel>
       )}
       <TrackRecord tracks={tracks} choice={choice} />
-      <Setups readings={readings} tests={setupTests} now={now} />
+      <Setups readings={readings} tests={setupTests} />
       <Own rows={own} assigning={assigning} />
     </div>
   )

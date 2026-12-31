@@ -642,13 +642,20 @@ export async function listTradeTallies(
  * `@ktrader/core/strategy/run-legs` does that. A run of one rule has one line a
  * market, as in `listTradeTallies`. In a run of several strategies, a line
  * without one is the sale of everything after a stop.
+ *
+ * Every line there is: totals and the record of the tests are made of them, and a sum of
+ * the newest only would be wrong without a word.
+ *
+ * @param request `botId` leaves out the runs of the other bots on the list, as in `listRuns`.
  */
 export async function listLegTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
-  limit = 5_000,
-  noted: ReadonlyMap<string, Price> = new Map()
+  {
+    botId,
+    noted = new Map(),
+  }: { botId?: string; noted?: ReadonlyMap<string, Price> } = {}
 ): Promise<LegTally[]> {
   const { ticker, runId } = botFills
   const columns = tallyColumns()
@@ -661,10 +668,15 @@ export async function listLegTallies(
       and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
-    .where(and(eq(botFills.userId, userId), eq(botRuns.mode, mode)))
+    .where(
+      and(
+        eq(botFills.userId, userId),
+        eq(botRuns.mode, mode),
+        botId === undefined ? undefined : isOfBot(botId)
+      )
+    )
     .groupBy(runId, ticker, outcomes.result, leg)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId), asc(leg))
-    .limit(pageSize(limit, 5_000))
   return withPayouts(db, tallies, noted)
 }
 

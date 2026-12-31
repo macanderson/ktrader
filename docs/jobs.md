@@ -381,11 +381,14 @@ trade.
   wait for that: it gives `readTrack` the runs that were deleted.
 - **What the test had shown** is by the days before the line's own day, so it knows nothing
   of that day or later. It is written once and stays, also when the strategy is tested again
-  with other numbers. A line that found no test gets one as soon as there is one.
+  with other numbers. A line gets it only once the test has been through every day before it:
+  results come up to hours after the close, and a version that is new in the catalog makes
+  every version on its series read weeks again.
 - **The K Profit Score** is only in lines that were written on their own day. The scores of
   earlier nights are not kept, so nobody could say later what they were.
-- A run of the job reads the newest 5,000 fills of each mode, by run, strategy and market.
-  Days before that keep the line that they have.
+- **Every fill** is read each time, added up by the database for each run, strategy and market.
+- It is about the two bots from before the list of bots. Another paper bot can trade the same
+  strategy on the same market at the same time, and one line would count both trades as one.
 
 No bot reads these documents, and the job changes nothing that a bot wrote.
 

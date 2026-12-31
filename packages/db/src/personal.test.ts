@@ -575,7 +575,15 @@ describe("the bot's record", () => {
       expect(sum((part) => part.fees)).toBe(fees)
       expect(Math.max(...parts.map((part) => part.ts))).toBe(ts)
     }
-    expect(await personal.listLegTallies(db, first, "paper", 3)).toHaveLength(3)
+    // A bot of the list has its name at the end of its runs. The others are of the old one.
+    const named = "rmjq2x0abb0000z"
+    await save(named, {
+      fills: [bought(window, sent(named, "btc", window, 1))],
+    })
+    const of = async (botId: string) =>
+      (await personal.listLegTallies(db, first, "paper", { botId })).length
+    expect(await of("b0000z")).toBe(1)
+    expect(await of("paper")).toBe(8)
     expect(await personal.listLegTallies(db, first, "demo")).toEqual([])
     expect(await personal.listLegTallies(db, second, "paper")).toEqual([])
   })

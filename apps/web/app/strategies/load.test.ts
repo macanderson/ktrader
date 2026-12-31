@@ -198,7 +198,9 @@ describe("the Strategies page", () => {
         .find(({ ref }) => ref === `version:${id}`)
         ?.nightly.find(({ series }) => series === "KXBTC15M")?.standing
     expect(standing(best.id)).toEqual({ kind: "alone", setups: [] })
-    expect(standing(behind.id)).toEqual({ kind: "behind", best: 60 })
+    expect(standing(behind.id)).toEqual({
+      ...{ kind: "behind", best: 60, bestHash: best.hash },
+    })
     expect(standing(untested.id)).toEqual({ kind: "no_score" })
   })
 

@@ -107,7 +107,15 @@ test.describe("Setups", () => {
 
     // Nothing is started, and nothing else has changed.
     const main = await openReal(page)
-    await expect(panel(main, "Bot status")).toContainText("Nothing trades now.")
+    const status = panel(main, "Bot status")
+    await expect(status).toContainText("Nothing trades now.")
+    // Kalshi keeps some of the cash where the bot cannot use it.
+    await expect(status).toContainText(
+      "Another $25.00 is in your Kalshi account, outside the part for crypto. The bot can't use it there."
+    )
+    await expect(
+      status.getByRole("link", { name: "Move it on Kalshi" })
+    ).toHaveAttribute("href", "https://kalshi.com/account/exchange-indexes")
     await expect(
       main.getByRole("button", { name: "Start the bot" })
     ).toBeVisible()
@@ -202,6 +210,28 @@ test.describe("Setups", () => {
     await expect(await newest()).toContainText(
       "Start over with $100 on 2 strategies on Bitcoin"
     )
+  })
+
+  test("follows a bot that was changed somewhere else while the page is open", async ({
+    page,
+    context,
+  }) => {
+    const setups = await openSetups(page, context, "set")
+    const both = setup(setups, BOTH)
+    await expect(both).not.toContainText("The bot is on with this.")
+    const other = await context.newPage()
+    const elsewhere = await backToSetups(other)
+    await openSetup(elsewhere, BOTH)
+    await setup(elsewhere, BOTH)
+      .getByRole("button", { name: `Start over with $100 on ${BOTH}` })
+      .click()
+    await expect(elsewhere).toContainText("The bot is started on 2 strategies.")
+    await other.close()
+    // The page asks again when somebody comes back to it.
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange"))
+    )
+    await expect(both).toContainText("The bot is on with this.")
   })
 
   test("says that a bot is too old for a setup, and offers no button that the server would refuse", async ({

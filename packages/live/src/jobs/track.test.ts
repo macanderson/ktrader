@@ -68,10 +68,10 @@ function deskOf(userId: string, now = NOW) {
       )
       if (known.length > 0) await test.db.insert(outcomes).values(known)
     },
-    /** One night's scores and `days` days of the test, up to `now`. */
-    tested: async (days: number, wins = 15) => {
+    /** One night's scores and `days` days of the test, which was read up to `through`. */
+    tested: async (days: number, wins = 15, through = now) => {
       await saveStrategies(store, viewer, "KXBTC15M", {
-        through: now,
+        through,
         versions: [
           {
             ...{ hash: HASH, from: now - days * DAY },
@@ -210,29 +210,28 @@ describe("the track job", () => {
     expect(await desk.lines()).toMatchObject([{ runs: ["p6"] }])
   })
 
-  it("keeps the days that lie before what it can read, but none of a deleted run", async () => {
-    const desk = deskOf("long")
-    const at = (days: number) => NOW - days * DAY
+  it("waits for a test that has not been through every day before", async () => {
+    const desk = deskOf("behind")
     await desk.trade("p7", "paper", [
-      { ticker: "KXBTC15M-LONG-1", ts: at(4), result: "yes" },
+      { ticker: "KXBTC15M-BEHIND-1", ts: NOW - HOUR, result: "yes" },
     ])
-    await desk.trade("p8", "paper", [
-      { ticker: "KXBTC15M-LONG-2", ts: at(3), result: "yes" },
-      { ticker: "KXBTC15M-LONG-3", ts: at(2), result: "yes" },
-      { ticker: "KXBTC15M-LONG-4", ts: at(1), result: "yes" },
-    ])
+    // Weeks are read again when a version is new in the catalog. This far it has come.
+    await desk.tested(10, 15, NOW - 2 * DAY)
     await desk.look()
-    expect(await desk.lines()).toHaveLength(4)
-    // The newest two fills of the database: the older of the two days may lack some.
-    expect((await desk.look({ mostTallies: 2 })).did).toMatchObject({
-      ...{ lines: 4, written: [] },
-    })
-    await deletePaperRun(test.db, desk.viewer, "p7")
-    await desk.look({ mostTallies: 2 })
+    expect(await desk.lines()).toMatchObject([{ test: null }])
+    await desk.tested(10)
+    await desk.look()
+    expect(await desk.lines()).toMatchObject([{ test: { days: 10 } }])
+  })
+
+  it("keeps the runs of another paper bot out of the line of the old one", async () => {
+    const desk = deskOf("others")
+    const both = { ticker: "KXBTC15M-OTHERS-1", ts: NOW - HOUR }
+    await desk.trade("p8", "paper", [{ ...both, result: "yes" }])
+    await desk.trade("rmjq2x0abb0000z", "paper", [both])
+    await desk.look()
     expect(await desk.lines()).toMatchObject([
-      { runs: ["p8"] },
-      { runs: ["p8"] },
-      { runs: ["p8"] },
+      { runs: ["p8"], live: { trades: 1, qty: 300 } },
     ])
   })
 

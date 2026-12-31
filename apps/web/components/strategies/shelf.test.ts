@@ -11,7 +11,7 @@ import { seriesOnShelves, shelvesOf } from "./shelf"
 
 const START = 100 * DOLLAR
 const PASSES: Standing = { kind: "alone", setups: [] }
-const BEHIND: Standing = { kind: "behind", best: 50 }
+const BEHIND: Standing = { kind: "behind", best: 50, bestHash: "best" }
 
 /** What a night made of a strategy. Null as a score where it could not be scored. */
 const night = (

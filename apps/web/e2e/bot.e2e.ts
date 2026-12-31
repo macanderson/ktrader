@@ -182,6 +182,9 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-running-setup")
 
     await show(main, "History")
+    const reads = main.getByRole("list", { name: "What the bot reads" })
+    await expect(reads).toContainText("Live prices from Kalshi: newest")
+    await expect(reads).toContainText(/Positions checked \d+ s ago/)
     // Every order of the run, each with its reason.
     const orders = panel(main, "Orders")
       .getByRole("group", { name: "Orders of the run" })

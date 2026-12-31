@@ -11,21 +11,20 @@ import { BestSetup } from "@/app/bot/best-setup"
 import { setupWords } from "@/app/bot/setup-words"
 import { type BotSide, SIDES } from "@/app/bot/side"
 import { sendTo } from "@/app/strategies/actions"
+import { useReading } from "@/app/strategies/use-reading"
 
 /** Strategies that were tested together in one account, and that a bot takes over with one press. */
 export function Setups({
   readings,
   tests,
-  now,
 }: {
   readings: Record<BotSide, BotReading | null>
   tests: SetupTests | null
-  now: number
 }) {
   const router = useRouter()
   const [side, setSide] = React.useState<BotSide>("paper")
-  const reading = readings[side]
-  const words = reading && setupWords(reading, now, tests)
+  const reading = useReading(readings, side)
+  const words = reading && setupWords(reading, reading.now, tests)
   return (
     <Panel
       title="Setups"
@@ -43,7 +42,7 @@ export function Setups({
         <EmptyState
           size="small"
           title="This bot could not be read"
-          description="Load the page again in a minute."
+          description="The page tries again every few seconds."
         />
       ) : (
         <BestSetup

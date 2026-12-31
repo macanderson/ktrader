@@ -58,7 +58,7 @@ import { standingsFrom } from "@ktrader/live/standings"
 import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
-import { type BotTools, MOST_TRADES, readBot } from "../api/bot/service"
+import { type BotTools, readBot } from "../api/bot/service"
 import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading, SetupTests } from "../bot/api"
@@ -233,10 +233,11 @@ async function readDatabase(
   ): Promise<{ runs: Runs[]; fills: LegTally[] }> => {
     const modes = MODES_OF[side]
     const [{ rows }, filled] = await Promise.all([
-      listRuns(db, viewer, { limit: NEWEST, modes }),
+      // The two bots from before the list, as on every page: `side` is the id of each.
+      listRuns(db, viewer, { limit: NEWEST, modes, botId: side }),
       Promise.all(
         modes.map((mode) =>
-          listLegTallies(db, viewer, mode, MOST_TRADES, noted)
+          listLegTallies(db, viewer, mode, { botId: side, noted })
         )
       ),
     ])
@@ -615,7 +616,6 @@ export interface StrategiesPage extends StrategiesRead {
   setupTests: SetupTests | null
   /** What each bot says, for the setups that it can take. */
   readings: Record<BotSide, BotReading | null>
-  now: number
 }
 
 export async function readStrategiesPage(
@@ -636,7 +636,6 @@ export async function readStrategiesPage(
     proposals,
     problems,
     readings,
-    now,
   } = everything
   return {
     strategies,
@@ -647,7 +646,7 @@ export async function readStrategiesPage(
     testedTs,
     proposals,
     problems: problem === null ? problems : [...problems, problem],
-    ...{ tracks, setupTests, readings, now },
+    ...{ tracks, setupTests, readings },
   }
 }
 

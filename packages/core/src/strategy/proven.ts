@@ -44,8 +44,12 @@ export type Standing =
   /** It passes by itself. `setups` are those that pass with it too. */
   | { kind: "alone"; setups: readonly string[] }
   | { kind: "in_setup"; setups: readonly string[] }
-  /** It made something, but less than nine tenths of `best`. */
-  | { kind: "behind"; best: Profit }
+  /**
+   * It made something, but less than nine tenths of `best`, the score of the strategy
+   * `bestHash`. That one can be retired: then nothing that is listed has the best score,
+   * and whoever reads this has to be told which one does.
+   */
+  | { kind: "behind"; best: Profit; bestHash: string }
   | { kind: "made_nothing" }
   | { kind: "no_score" }
 
@@ -118,8 +122,11 @@ export function standingsOf(
     if (passesBar(profit, top)) return { kind: "alone", setups: names }
     if (names.length > 0) return { kind: "in_setup", setups: names }
     if (profit === null) return { kind: "no_score" }
-    return profit <= MADE_NOTHING || top === null
+    const first = versions.find(
+      (one) => one.series === series && one.profit === top
+    )
+    return profit <= MADE_NOTHING || top === null || first === undefined
       ? { kind: "made_nothing" }
-      : { kind: "behind", best: top }
+      : { kind: "behind", best: top, bestHash: first.hash }
   }
 }

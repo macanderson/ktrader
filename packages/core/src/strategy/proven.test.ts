@@ -66,7 +66,9 @@ describe("how a strategy stands", () => {
     )
     expect(standing("best", "A")).toEqual({ kind: "alone", setups: [] })
     expect(standing("near", "A").kind).toBe("alone")
-    expect(standing("far", "A")).toEqual({ kind: "behind", best: 60 })
+    expect(standing("far", "A")).toEqual({
+      ...{ kind: "behind", best: 60, bestHash: "best" },
+    })
     expect(standing("nothing", "A").kind).toBe("made_nothing")
     expect(standing("untested", "A").kind).toBe("no_score")
     expect(standing("far", "B").kind).toBe("alone")

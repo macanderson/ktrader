@@ -2,11 +2,16 @@
  * Writes down how every strategy does with paper and with real money, beside what its test
  * had promised (`../track.ts`). Once an hour, and safe to run at any time and twice.
  *
- * What the bots made is worked out again from the database at every run, so a result that
- * came late and a run that was deleted are right an hour later. What a test had shown is
- * written once and stays: it is by the days before that day, so it is the same whether the
- * line is written that evening or a month later. Only a line that is written on its own day
+ * What the bots made is worked out again from the database at every run, all of it, so a
+ * result that came late and a run that was deleted are right an hour later. What a test had
+ * shown is written once and stays: it is by the days before that day, so it is the same
+ * whether the line is written that evening or a month later. It waits until the test has
+ * been through all of those days (`isReadUpTo`). Only a line that is written on its own day
  * also gets the K Profit Score, because the scores of earlier nights are not kept.
+ *
+ * It is about the two bots from before the list of bots (`@ktrader/core/bots/list`), which
+ * the pages show. Another paper bot can trade the same strategy on the same market at the
+ * same time, and one line for both would count two trades as one.
  *
  * It only reads what the bots wrote, and no bot reads what it writes.
  */
@@ -14,6 +19,7 @@ import { type BotSide, newYorkDay, type RunMode } from "@ktrader/core"
 import type { DayTally } from "@ktrader/core/sim/stats"
 import { legRuns } from "@ktrader/core/strategy/run-legs"
 import {
+  type KnownTest,
   testBefore,
   trackKey,
   type TrackLine,
@@ -23,7 +29,6 @@ import {
 import {
   type Db,
   type DocumentStore,
-  listDeletedRuns,
   listLegTallies,
   listRuns,
   notedPayouts,
@@ -41,17 +46,12 @@ import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { reportOf } from "./report"
 
-/** Fills of one mode that are read, a line for each run, strategy and market. More is years of trading. */
-const MOST_TALLIES = 5_000
-
 export interface TrackRequest extends JobTools {
   /** Whose bots these are, and where the lines go. */
   viewer: Viewer
   openDb: () => Promise<Db | null>
   /** Whose money the runs of each bot traded. */
   modes: Readonly<Record<BotSide, readonly RunMode[]>>
-  /** For tests. */
-  mostTallies?: number
 }
 
 export interface TrackDid {
@@ -91,33 +91,26 @@ export async function runTrack(
       did.state = "no_database"
       return done("There is no database to read the trades of the bots from.")
     }
-    const [read, deleted, months] = await Promise.all([
+    const [traded, months] = await Promise.all([
       readBots(db, request),
-      listDeletedRuns(db, viewer),
       trackMonths(store, viewer),
     ])
-    const known = await readTests(store, viewer, read.days)
+    const known = await readTests(store, viewer, traded)
     const today = newYorkDay(startedTs)
-    const gone = new Set(deleted.map(({ runId }) => runId))
     for (const month of new Set([
       ...months,
-      ...read.days.map(({ live }) => monthOf(live.day)),
+      ...traded.map(({ live }) => monthOf(live.day)),
     ])) {
-      const fresh = read.days.filter(({ live }) => monthOf(live.day) === month)
+      const fresh = traded.filter(({ live }) => monthOf(live.day) === month)
       const now = { lines: 0, isNew: false }
       await updateDocument(
         store,
         trackDocument(viewer, month),
         (saved, isDamaged) => {
-          const lines = linesOf(saved?.lines ?? [], fresh, {
-            keep: (line) =>
-              isBeforeRead(line, read.wholeAfter) &&
-              !line.runs.some((run) => gone.has(run)),
-            test: (day) => ({
-              test: testBefore(known.daysOf(day), day.live.day),
-              profit: day.live.day === today ? known.profitOf(day) : null,
-            }),
-          })
+          const lines = linesOf(saved?.lines ?? [], fresh, (day) => ({
+            test: known.before(day),
+            profit: day.live.day === today ? known.profitOf(day) : null,
+          }))
           now.lines = lines.length
           now.isNew =
             isDamaged ||
@@ -142,18 +135,10 @@ export async function runTrack(
 function linesOf(
   saved: readonly TrackLine[],
   fresh: readonly TradedDay[],
-  {
-    keep,
-    test,
-  }: {
-    /** Whether a saved line stays that the database did not give again. */
-    keep: (line: TrackLine) => boolean
-    test: (day: TradedDay) => Pick<TrackLine, "test" | "profit">
-  }
+  test: (day: TradedDay) => Pick<TrackLine, "test" | "profit">
 ): TrackLine[] {
   const before = new Map(saved.map((line) => [trackKey(line), line]))
   const lines = new Map<string, TrackLine>()
-  for (const line of saved) if (keep(line)) lines.set(trackKey(line), line)
   for (const day of fresh) {
     const old = before.get(trackKey(day))
     const now = test(day)
@@ -166,63 +151,45 @@ function linesOf(
   return [...lines].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, line]) => line)
 }
 
-/** Whether a day lies before what the database was asked for. Its line is then all that is known of it. */
-const isBeforeRead = (
-  { side, live }: TradedDay,
-  wholeAfter: BotDays["wholeAfter"]
-): boolean => live.day <= (wholeAfter[side] ?? "")
-
-interface BotDays {
-  days: TradedDay[]
-  /** Every trade after this day was read. Null when all of them were. */
-  wholeAfter: Readonly<Record<BotSide, string | null>>
-}
-
+/** What each bot made, every day of it. */
 async function readBots(
   db: Db,
-  { store, viewer, modes, mostTallies = MOST_TALLIES }: TrackRequest
-): Promise<BotDays> {
+  { store, viewer, modes }: TrackRequest
+): Promise<TradedDay[]> {
   const noted = await notedPayouts(store)
   const readBot = async (side: BotSide) => {
     const [runs, filled] = await Promise.all([
-      allRuns(db, viewer, modes[side]),
+      allRuns(db, viewer, side, modes[side]),
       Promise.all(
         modes[side].map((mode) =>
-          listLegTallies(db, viewer, mode, mostTallies, noted)
+          listLegTallies(db, viewer, mode, { botId: side, noted })
         )
       ),
     ])
-    // The oldest day of a list that was cut can lack some of its trades.
-    const cut = filled
-      .filter((tallies) => tallies.length >= mostTallies)
-      .map((tallies) => newYorkDay(Math.min(...tallies.map(({ ts }) => ts))))
-    const wholeAfter = cut.sort().at(-1) ?? null
     const split = legRuns(runs, filled.flat())
-    return {
-      days: tradedDays(
-        side,
-        split.runs,
-        split.tallies,
-        (ticker) => factsOf(ticker).series
-      ).filter(({ live }) => live.day > (wholeAfter ?? "")),
-      wholeAfter,
-    }
+    return tradedDays(
+      side,
+      split.runs,
+      split.tallies,
+      (ticker) => factsOf(ticker).series
+    )
   }
-  const [paper, real] = await Promise.all([readBot("paper"), readBot("real")])
-  return {
-    days: [...real.days, ...paper.days],
-    wholeAfter: { paper: paper.wholeAfter, real: real.wholeAfter },
-  }
+  return (await Promise.all([readBot("real"), readBot("paper")])).flat()
 }
 
-async function allRuns(db: Db, viewer: Viewer, modes: readonly RunMode[]) {
+async function allRuns(
+  db: Db,
+  viewer: Viewer,
+  botId: BotSide,
+  modes: readonly RunMode[]
+) {
   const runs = []
   let cursor = undefined
   do {
     const page: Awaited<ReturnType<typeof listRuns>> = await listRuns(
       db,
       viewer,
-      { cursor, limit: 500, modes }
+      { cursor, limit: 500, modes, botId }
     )
     runs.push(...page.rows)
     cursor = page.next ?? undefined
@@ -230,8 +197,22 @@ async function allRuns(db: Db, viewer: Viewer, modes: readonly RunMode[]) {
   return runs
 }
 
+interface FollowedTest {
+  days: readonly DayTally[]
+  /** Everything that closed until then is in `days`. */
+  through: number
+}
+
+/**
+ * Whether a test has been through every day before this one. Results come up to hours after
+ * the close, and a version that is new in the catalog makes all of them read weeks again.
+ */
+const isReadUpTo = ({ through }: FollowedTest, day: string): boolean =>
+  newYorkDay(through) >= day
+
 interface Tests {
-  daysOf: (part: TradedDay) => readonly DayTally[]
+  /** By the days before that one. Null without any, and while the test has not been through all of them. */
+  before: (part: TradedDay) => KnownTest | null
   profitOf: (part: TradedDay) => number | null
 }
 
@@ -245,7 +226,7 @@ async function readTests(
     traded.some((one) => one.series === series)
   )
   const key = (strategy: string, series: string) => `${strategy} ${series}`
-  const days = new Map<string, readonly DayTally[]>()
+  const tests = new Map<string, FollowedTest>()
   const profits = new Map<string, number>()
   await Promise.all([
     ...wanted.flatMap((series) =>
@@ -253,7 +234,10 @@ async function readTests(
         const record = await readStrategies(store, viewer, series, numbers)
         // A version is in one of the two documents.
         for (const version of record?.versions ?? [])
-          days.set(key(version.hash, series), version.days)
+          tests.set(key(version.hash, series), {
+            days: version.days,
+            through: record?.through ?? 0,
+          })
       })
     ),
     ...DATASETS.filter(({ series }) => wanted.includes(series)).map(
@@ -268,7 +252,10 @@ async function readTests(
     ),
   ])
   return {
-    daysOf: ({ strategy, series }) => days.get(key(strategy, series)) ?? [],
+    before: ({ strategy, series, live: { day } }) => {
+      const test = tests.get(key(strategy, series))
+      return test && isReadUpTo(test, day) ? testBefore(test.days, day) : null
+    },
     profitOf: ({ strategy, series }) =>
       profits.get(key(strategy, series)) ?? null,
   }
