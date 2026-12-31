@@ -67,7 +67,8 @@ role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath
 2. `sudo apps/web/deploy/aws/ktrader-web.sh setup`. The timers tick from now on, and every job
    answers that it does not run here.
 3. `sudo ktrader-web update <commit>`. It fetches `ghcr.io/macanderson/ktrader-web:<commit>`,
-   applies the migrations, starts it, and takes it back when it does not answer.
+   applies the migrations, starts it, and takes it back when it does not answer. It refuses a database
+   that has none of ktrader's migrations. Only for a new, empty one, add `--new-database` behind the commit, once.
 
 The health check of the load balancer is `GET /sign-in`, which needs no session, no database and no
 store. Its idle timeout is 900 seconds (`terraform/live/backend`), because a capability or an MCP tool

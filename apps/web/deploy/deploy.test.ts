@@ -330,6 +330,22 @@ describe("ktrader-web", () => {
       expect(steps()).toEqual(["migrate", "ktrader-web:next", "restart"])
     })
 
+    it("is told of a new database by the word alone, and by nothing else", () => {
+      docker(true)
+      fake("curl", "")
+      /** What stands behind `--server` in the call of the deploy step. */
+      const words = (): string | undefined =>
+        /migrate-live\.ts --server(.*)$/m.exec(calls())?.[1]
+      expect(run("update", COMMIT).status).toBe(0)
+      expect(words()).toBe("")
+      rmSync(at("calls"))
+      expect(run("update", COMMIT, "--new-database").status).toBe(0)
+      expect(words()).toBe(" --new-database")
+      rmSync(at("calls"))
+      expect(run("update", COMMIT, "--new-databse").status).toBe(1)
+      expect(calls()).toBe("")
+    })
+
     it("does not go live when they fail, or when it is of another commit", () => {
       docker(false)
       expect(run("update", COMMIT).status).toBe(1)

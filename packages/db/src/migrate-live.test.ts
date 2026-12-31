@@ -8,6 +8,9 @@ import { describe, expect, it, vi } from "vitest"
 
 import type * as Migrate from "../scripts/migrate"
 import { onServer } from "../scripts/migrate-live"
+import { appliedMigrations, ensureSchema } from "./client"
+import { MIGRATIONS } from "./migrations"
+import { openTestDatabase } from "./testing/database"
 
 // Only for `onServer` in this process. The programs that `run` starts have the real one.
 vi.mock("../scripts/migrate", async (original) => ({
@@ -139,6 +142,52 @@ describe("on our own server", () => {
     const work = onServer({ DATABASE_URL: at(1), ...env })
     if (onlyLook) await expect(work).rejects.toThrow("merge this branch")
     else await work
-    expect(runDeploy).toHaveBeenCalledExactlyOnceWith(at(1), { onlyLook })
+    expect(runDeploy).toHaveBeenCalledExactlyOnceWith(at(1), {
+      onlyLook,
+      newDatabase: false,
+    })
+  })
+
+  it("refuses a database that is not ktrader's, unless it is said to be new", async () => {
+    const { deploy, runDeploy } = await import("../scripts/migrate")
+    const { db, close } = await openTestDatabase()
+    try {
+      // The real step, in the test's database instead of the one behind the address.
+      vi.mocked(runDeploy).mockImplementation((_, options) =>
+        deploy(db, { ...options, say: () => undefined })
+      )
+      // All that the server gives it: the address, and the branch of the image.
+      const env = { ...MAIN, DATABASE_URL: at(1) }
+      await expect(onServer(env)).rejects.toThrow("none of ktrader's migrations")
+      expect(await appliedMigrations(db)).toEqual([])
+
+      // Another branch does not make the tables, whatever it is told.
+      await expect(
+        onServer({ ...env, KTRADER_BRANCH: "try-this" }, true)
+      ).rejects.toThrow("merge this branch")
+      expect(await appliedMigrations(db)).toEqual([])
+
+      await onServer(env, true)
+      expect(await appliedMigrations(db)).toHaveLength(MIGRATIONS.length)
+      // From now on it is ktrader's own, and needs no word.
+      await onServer(env)
+    } finally {
+      await close()
+    }
+  })
+
+  it("brings ktrader's own database up to date without the word", async () => {
+    const { deploy, runDeploy } = await import("../scripts/migrate")
+    const { db, close } = await openTestDatabase()
+    try {
+      vi.mocked(runDeploy).mockImplementation((_, options) =>
+        deploy(db, { ...options, say: () => undefined })
+      )
+      await ensureSchema(db, MIGRATIONS.slice(0, -1))
+      await onServer({ ...MAIN, DATABASE_URL: at(1) })
+      expect(await appliedMigrations(db)).toHaveLength(MIGRATIONS.length)
+    } finally {
+      await close()
+    }
   })
 })

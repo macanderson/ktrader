@@ -48,11 +48,12 @@ The first line waits for the connection string and does not show it: paste it an
 press Enter. `--check` only looks, and lists what is still to apply. The next line
 applies it. Running it twice does no harm. Both say first which database they are in.
 
-**A database without ktrader's migrations is refused**, by these two lines, by every
-build and by `ktrader-web migrate`, and nothing in it is changed: a wrong connection string would else make ktrader's
-tables in a database that belongs to something else. Only for a database that is new and
-meant for ktrader, add `--new-database` to both lines, once. Never add it to get past a
-refusal that you did not expect: check the connection string.
+**A database without ktrader's migrations is refused**, by these two lines and by an update
+of the backend, and nothing in it is changed: a wrong connection string would else make
+ktrader's tables in a database that belongs to something else. Only for a database that is new
+and meant for ktrader, add `--new-database`, once: to both lines, or on the server
+`ktrader-web update <commit> --new-database`. Never add it to get past a refusal that you did
+not expect: check the connection string.
 
 It stops, and changes nothing, when the two lists do not agree. The message names
 the migration:

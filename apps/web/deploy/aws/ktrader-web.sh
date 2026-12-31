@@ -122,7 +122,8 @@ call() {
 }
 
 # Applies the migrations of an image, "latest" unless another one is named. It only looks
-# when the image was not built from main, and fails when one is missing.
+# when the image was not built from main, and fails when one is missing. A database that has none
+# of ktrader's migrations is refused, unless --new-database is given behind the image.
 migrate() {
   secrets
   docker run --rm --name ktrader-web-migrate --network host --read-only --tmpfs /tmp \
@@ -130,7 +131,7 @@ migrate() {
     --env-file "$SETTINGS" \
     --volume "$SECRETS:$SECRETS:ro" --volume "$ETC/ca:/etc/ktrader/ca:ro" \
     --workdir /app/packages/db "ktrader-web:${1:-latest}" \
-    node --env-file="$SECRETS" --import tsx scripts/migrate-live.ts --server
+    node --env-file="$SECRETS" --import tsx scripts/migrate-live.ts --server ${2:+"$2"}
 }
 
 # The sign-in page needs no session, no database and no store.
@@ -143,11 +144,12 @@ healthy() {
   return 1
 }
 
-# Changes to the image that CI made of a commit. The tables come first, as on Vercel: a
-# version whose migrations fail does not go live. One that does not answer is taken back.
+# Changes to the image that CI made of a commit. The tables come first: a version whose
+# migrations fail does not go live. One that does not answer is taken back.
 update() {
-  local commit=${1:-} image
+  local commit=${1:-} new=${2:-} image
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "name the whole commit, 40 characters."
+  [[ -z $new || $new == --new-database ]] || fail "behind the commit only --new-database can stand."
   image=$IMAGES:$commit
   exec 9>"$RUN/web-update.lock"
   flock --nonblock 9 || fail "another update is under way."
@@ -155,7 +157,7 @@ update() {
   [[ $(docker image inspect --format '{{index .Config.Labels "commit"}}' "$image") == "$commit" ]] ||
     fail "the image was made from another commit. Nothing was changed."
   docker tag "$image" ktrader-web:next
-  migrate next || fail "the migrations of $commit were not applied. Nothing was changed."
+  migrate next "$new" || fail "the migrations of $commit were not applied. Nothing was changed."
   docker tag ktrader-web:latest ktrader-web:before 2>/dev/null || true
   docker tag ktrader-web:next ktrader-web:latest
   systemctl restart ktrader-web
@@ -192,6 +194,7 @@ help() {
   cat <<'HELP'
 ktrader-web setup            Put the script, the units and the timers in place
 ktrader-web update <commit>  Migrate, change to that version, and go back when it does not answer
+                             --new-database behind it: only for a database that is new and still empty
 ktrader-web migrate          Apply the migrations of the version that runs
 ktrader-web call <job>       Run a scheduled job now and wait for it
 ktrader-web job <job>        The same without waiting. The timers use it

@@ -1,6 +1,6 @@
 /**
  * The deploy step: brings the tables to what this code needs, before the code is
- * live. Nothing else changes a table. The build on Vercel runs it through
+ * live. Nothing else changes a table. An update of the backend's server runs it through
  * migrate-live.ts. README.md in this folder says how to run it by hand.
  *
  *   DATABASE_OWNER_URL=... pnpm --filter @ktrader/db migrate [--check] [--new-database]
@@ -56,7 +56,7 @@ export async function deploy(
   if (!newDatabase && missing.length > 0 && missing[0] === migrations[0])
     throw new Error(
       `The database "${name}" has none of ktrader's migrations, so nothing was changed. ` +
-        "If it is a new database for ktrader, run the deploy step by hand with --new-database " +
+        "If it is a new database for ktrader, say so once with --new-database " +
         "(packages/db/scripts/README.md). If not, correct the connection string."
     )
   if (missing.length === 0) {
