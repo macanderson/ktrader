@@ -957,6 +957,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   if (!isReport(saved)) return null
   const {
     turns,
+    ownPositions,
     counts,
     speed,
     clockGapMs,
@@ -980,6 +981,8 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
   return {
     ...rest,
     ...(turns !== undefined && listOf(isTurn)(turns) && { turns }),
+    ...(ownPositions !== undefined &&
+      listOf(isPosition)(ownPositions) && { ownPositions }),
     ...(report && { counts: report }),
     ...(measured && { speed: measured }),
     ...(isInteger(clockGapMs) && { clockGapMs }),
