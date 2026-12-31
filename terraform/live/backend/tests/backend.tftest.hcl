@@ -1,0 +1,91 @@
+# The files, planned against a made-up AWS and Vercel: `terraform test`. It needs no account.
+mock_provider "vercel" {}
+mock_provider "aws" {
+  # A made-up policy is no JSON, and the roles refuse that.
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{}" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+}
+
+variables {
+  commit = "0123456789abcdef0123456789abcdef01234567"
+}
+
+run "the_app_is_reached_only_through_the_load_balancer_with_tls" {
+  command = plan
+  assert {
+    condition = (
+      aws_vpc_security_group_ingress_rule.app.cidr_ipv4 == null &&
+      aws_vpc_security_group_ingress_rule.app.cidr_ipv6 == null &&
+      aws_vpc_security_group_ingress_rule.https.from_port == 443 &&
+      aws_vpc_security_group_ingress_rule.https.to_port == 443
+    )
+    error_message = "With KTRADER_BALANCER=on the app believes the caller's address that the load balancer adds, so nobody else may reach its port."
+  }
+  assert {
+    condition     = one(aws_lb_listener.https.default_action).type == "fixed-response"
+    error_message = "Only the hosts of ktrader are passed on to the app."
+  }
+}
+
+run "the_jobs_run_nowhere_until_someone_says_so" {
+  command = plan
+  assert {
+    condition     = alltrue([for machine in aws_instance.backend : strcontains(machine.user_data, "KTRADER_JOBS=off")])
+    error_message = "While Vercel runs the jobs, a new machine must not."
+  }
+}
+
+run "the_jobs_never_run_on_two_machines" {
+  command = plan
+  variables {
+    are_jobs_on = true
+  }
+  assert {
+    condition     = length([for machine in aws_instance.backend : machine if strcontains(machine.user_data, "KTRADER_JOBS=on")]) == 1
+    error_message = "Two machines that do the same job write over each other."
+  }
+}
+
+run "a_machine_reads_no_key_but_its_own_and_destroys_no_document" {
+  command = plan
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.backend.statement :
+      alltrue([for r in s.resources : can(regex("parameter/ktrader/(web(/\\*)?|database/CA)$", r))])
+      if s.effect != "Deny" && anytrue([for a in s.actions : startswith(a, "ssm:")])
+    ])
+    error_message = "A machine may read only what is below /ktrader/web, and the certificate of the database."
+  }
+  assert {
+    condition = anytrue([
+      for s in data.aws_iam_policy_document.backend.statement :
+      s.effect == "Deny" && contains(s.actions, "ssm:GetParameter") && contains(s.actions, "ssm:GetParameters")
+    ])
+    error_message = "AWS's policy for sessions allows every parameter, the bot's keys among them. It needs this refusal."
+  }
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.backend.statement :
+      !contains(s.actions, "s3:DeleteObjectVersion") && !contains(s.actions, "s3:*")
+    ])
+    error_message = "Whoever takes a machine over must not be able to destroy the old versions of documents."
+  }
+}
+
+run "the_owner_hears_when_it_is_down" {
+  command = plan
+  variables {
+    alarm_topic = "arn:aws:sns:us-east-2:123456789012:alarms"
+  }
+  assert {
+    condition = alltrue([
+      for alarm in aws_cloudwatch_metric_alarm.unwell :
+      alarm.treat_missing_data == "breaching" && alarm.alarm_actions == toset([var.alarm_topic])
+    ]) && length(aws_cloudwatch_metric_alarm.unwell) == 2
+    error_message = "A backend that is silent has to mail the owner."
+  }
+}
