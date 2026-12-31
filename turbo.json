@@ -25,6 +25,8 @@
     "OWNER_ACCESS_KEY",
     "OWNER_LOCK",
     "BOT_*",
+    "CODING_*",
+    "PATH",
     "E2E_*",
     "RECORDER_*",
     "SOURCE_CONTACT",
