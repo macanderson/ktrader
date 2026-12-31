@@ -749,7 +749,7 @@ interface JobsHealth {
 - The underlying-values job is late as well when the newest saved price of an underlying is
   too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
   hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
-  of which nothing is saved is late once Kalshi has nothing older, and not before: after the
+  of which nothing is saved is late once Kalshi has nothing older or has an error for two of its events, and not before: after the
   first deploy it can take a week. The job is late too while it has saved no state, as when it
   never gets its turn at the lease: such runs count as good.
 - A day with missing events is listed in `incompleteDays` and does not change `ok`:

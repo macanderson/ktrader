@@ -121,6 +121,9 @@ export const hasAllOf = (row: UnderlyingChart, own: KeptUnderlying): boolean =>
 /** How much trading time may pass before the newest value of an underlying is too old. */
 const LATE_AFTER_MS = 5 * HOUR
 
+/** With so many failed events and no value yet, Kalshi's errors are the reason and not the way that is still to go. One alone can be chance. */
+const FAILED_EVENTS_ARE_LATE = 2
+
 /**
  * The underlyings whose newest value is too old while their market is open: only time in
  * which it trades counts. Where charts draw minutes alone, a chart comes when it is whole,
@@ -129,7 +132,8 @@ const LATE_AFTER_MS = 5 * HOUR
  * One without a value is not late while the job still goes back in time with it: the first
  * chart can take a week, and an alarm that lasts so long hides a break of another job
  * (`newsOfHealth` in `apps/bot/deploy/aws/messages.mjs`). It is late once Kalshi has nothing
- * older. So is one of which no state is saved: the job never had its turn then, and nothing
+ * older, or answers for two of its events with an error, because a price whose charts all
+ * fail would go back in time for ever. So is one of which no state is saved: the job never had its turn then, and nothing
  * else says so, because a run that finds Kalshi taken by another job counts as a good one.
  */
 export function lateUnderlyings(
@@ -140,7 +144,10 @@ export function lateUnderlyings(
   return rows.flatMap((row) => {
     const own = kept[row.id]
     const newestTs = own?.newestTs ?? null
-    if (own && newestTs === null && !hasAllOf(row, own)) return []
+    if (own && newestTs === null) {
+      const failures = Object.keys(own.failed).length
+      if (failures < FAILED_EVENTS_ARE_LATE && !hasAllOf(row, own)) return []
+    }
     const covered =
       row.seconds === null
         ? tradingMs(row.tradingHours, now - row.minutes.spanMs, now)

@@ -137,6 +137,22 @@ describe("lateUnderlyings", () => {
     expect(isLate("GOLD", now, { ...nothing, open })).toBe(false)
   })
 
+  it("names one without a value when Kalshi has an error for two of its events", () => {
+    const now = utc(12, 29, 20)
+    const nothing = {
+      newestTs: null,
+      firstTs: null,
+      seconds: wayBack("2026-12-29"),
+      minutes: wayBack("2026-12-29"),
+    }
+    const one = { "KXGOLD15M-26DEC291100": now + HOUR }
+    const two = { ...one, "KXGOLD15M-26DEC291000": now + HOUR }
+    expect(isLate("GOLD", now, { ...nothing, failed: one })).toBe(false)
+    expect(isLate("GOLD", now, { ...nothing, failed: two })).toBe(true)
+    // With a value it goes by the age of that.
+    expect(isLate("GOLD", now, { newestTs: now, failed: two })).toBe(false)
+  })
+
   it("names every one while the job has saved no state, as when it never got its turn", () => {
     expect(
       lateUnderlyings(
