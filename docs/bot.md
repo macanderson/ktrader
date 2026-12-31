@@ -102,6 +102,18 @@ the ids `real` and `paper`. They stay on it. Every other bot has an id like `b0a
 **Paper bots.** Each has an account of its own, and any of them may trade the same
 markets. They share the first thread of the process.
 
+**Every strategy version has a paper bot of its own**, so that its trades on prices of the day can
+be held against its tests (the owner's decision of 30 December 2026). `versionBots` in
+`apps/web/app/bots/each-version.ts` says which bots are missing. A version has one when a paper bot in use
+trades it and nothing else, whoever made that bot and also while it is stopped. The list notes the
+version that a bot was made for, and when it is put away the one that it traded alone last (`ListedBot.version`):
+nobody makes a bot for that one again. A version that the
+owner deleted gets none. Such a bot trades every contract type that its version is tested on and a bot can be
+given, each with a whole stake.
+The missing ones are made with one button on the Bots page, or by an agent: `bots_list` has the call for
+each under `versionsWithoutPaperBot`, and the shepherd carries them out. No timer, deploy or migration
+makes or starts one.
+
 **Bots with real money** share the account at Kalshi:
 
 - **A share of the capital.** The capital is the cash at Kalshi plus what the open
@@ -701,7 +713,8 @@ share of the capital or its paper account, and what its newest run made. Beside 
 stands how many trades the run found against how many the tests expect (`1.47×`, 44 of 30) and
 whether its profit is better or worse than tested. Here a bot is made ("New bot") and the
 capital is shared out ("Change shares"). The form for a bot with real money offers only
-contract types that no other bot has (`taken` in `GET /api/bots`). Bots that were put away
+contract types that no other bot has (`taken` in `GET /api/bots`). Beside "Paper" stands how many
+strategy versions have no paper bot, with a button that makes and starts them (`toMake`). Bots that were put away
 stand below, with their runs.
 
 ## The Bot page

@@ -11,7 +11,8 @@ export const maxDuration = 60
 
 const often = sharedLimiter({
   name: "bots",
-  most: 30,
+  // The button for the missing paper bots makes one for each strategy version in one go.
+  most: 120,
   withinMs: 60_000,
   now: () => Date.now(),
   store: getDocuments,
