@@ -22,7 +22,7 @@ customers' bots.
 | `apps/web`                      | Next.js 16 App Router: UI, Route Handlers, scheduled jobs, the Web Worker that runs the engine. Sign-in, checkout and admin for customers                                        |
 | `apps/engine`                   | Market work on AWS: reads Kalshi and the price sources once, runs every model, saves and publishes signals                                                                       |
 | `apps/stream`                   | Sends each signed-in customer the signals they pay for, as server-sent events                                                                                                    |
-| `apps/bot`                      | The trading process: one bot with real money and one on paper. For customers: workers that each run many bots, one isolated trader per bot                                       |
+| `apps/bot`                      | The trading process: any number of bots, those with real money each in a thread of its own. For customers: workers that each run many bots, one isolated trader per bot          |
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
 | `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. Only reads. Outside the pnpm workspace                                                                          |
 | `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |

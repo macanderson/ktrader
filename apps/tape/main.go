@@ -259,15 +259,19 @@ func drain(frames <-chan frame, w *tapeWriter) error {
 // a list that is cut short must not stop a recording.
 func keepListing(ctx context.Context, kalshi rest, mve string, every time.Duration, of func(string) *line) {
 	for {
-		count := 0
-		began := time.Now()
-		err := kalshi.listMarkets(ctx, mve, func(page []market) {
-			count += len(page)
-			for _, m := range page {
-				of(m.Ticker).follow(m.Ticker)
-			}
-		})
-		log.Printf("list %s: %d markets in %s, problem: %v", mve, count, time.Since(began).Round(time.Second), err)
+		// Those that do not trade yet too: a window that is first asked for by the list after
+		// its opening has lost up to `every` of its book.
+		for _, status := range []string{"open", "unopened"} {
+			count := 0
+			began := time.Now()
+			err := kalshi.listMarkets(ctx, status, mve, func(page []market) {
+				count += len(page)
+				for _, m := range page {
+					of(m.Ticker).follow(m.Ticker)
+				}
+			})
+			log.Printf("list %s %s: %d markets in %s, problem: %v", mve, status, count, time.Since(began).Round(time.Second), err)
+		}
 		if !sleep(ctx, every) {
 			return
 		}
