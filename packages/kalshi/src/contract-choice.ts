@@ -1,8 +1,9 @@
 /**
  * Which contracts somebody wants to look at: one or several classes, assets and
- * kinds of the one list of series. The Bot, the Journal and the Strategies page
- * and what an agent reads all ask here, so the same choice means the same
- * contracts everywhere. Safe in the browser.
+ * kinds of the one list of series. The Strategies page asks here, and so does
+ * everything that reads the bot's record for a program: `askedContracts` in
+ * `apps/web/app/api/bot/service.ts`. The Journal and the Lab always show every
+ * contract. Safe in the browser.
  *
  * Nothing chosen is everything. Two assets are the contracts of either, and an
  * asset with a kind are the contracts that are both.
@@ -33,23 +34,6 @@ const fits = (
 /** Whether a series, an event or a market is among the chosen ones, read off its ticker. */
 export const isChosen = (choice: ContractChoice, ticker: string): boolean =>
   FACETS.every((facet) => fits(choice, factsOf(ticker), facet))
-
-/**
- * The tickers of the chosen series, for whoever asks a table that names the series of
- * every row: those of the list, and one that is not in it when it was chosen by its
- * own ticker. The class of all such series together cannot be told this way.
- */
-export const seriesChosen = (choice: ContractChoice): string[] => [
-  ...SERIES_FACTS.flatMap(({ series }) =>
-    isChosen(choice, series) ? [series] : []
-  ),
-  ...choice.asset.filter(
-    (id) =>
-      !SERIES_FACTS.some(({ asset }) => asset.id === id) &&
-      placeOf(id) === SERIES_FACTS.length &&
-      isChosen(choice, id)
-  ),
-]
 
 /** An id of the list, or the ticker of a series that is not in it. */
 const ID = /^[A-Za-z0-9._-]{1,40}$/
@@ -125,10 +109,6 @@ export function searchWith(
     else next.set(facet, choice[facet].join(","))
   return next
 }
-
-/** One text for one choice, to compare it and to keep what was read for it. Empty for everything. */
-export const choiceKey = (choice: ContractChoice): string =>
-  searchWith(new URLSearchParams(), choice).toString()
 
 /** An id with its name. One that no contract has names itself. */
 const namedOf = (facet: Facet, id: string): Named =>

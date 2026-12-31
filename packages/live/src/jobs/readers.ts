@@ -49,13 +49,6 @@ import {
   SCORED_SECONDS_LEFT,
   sumTiers,
 } from "@ktrader/db"
-import {
-  type ContractChoice,
-  EVERY_CONTRACT,
-  isChosen,
-  isEveryContract,
-  seriesChosen,
-} from "@ktrader/kalshi/contract-choice"
 
 import { PAST_SERIES } from "../bars"
 import type { PastSeries } from "../bars"
@@ -184,8 +177,6 @@ export interface ScoresQuery {
   kind?: MarketKind
   /** See `SCORED_SECONDS_LEFT`. */
   secondsLeft?: { min: number; max: number }
-  /** Which contracts count. All of them unless said otherwise. */
-  choice?: ContractChoice
 }
 
 export interface Scores {
@@ -197,10 +188,6 @@ export interface Scores {
   bins: CalibrationBin[]
   /** Predictions with a result that were read for this. */
   scored: number
-  /** `score` over every contract. The same one while the choice leaves nothing out. */
-  everyScore: ScoreLine | null
-  /** The series of every contract with a result in these days, chosen or not. */
-  series: string[]
 }
 
 /**
@@ -211,14 +198,8 @@ export interface Scores {
 export async function loadScores(
   db: Db,
   now: number,
-  {
-    days = 30,
-    kind,
-    secondsLeft = SCORED_SECONDS_LEFT,
-    choice = EVERY_CONTRACT,
-  }: ScoresQuery = {}
+  { days = 30, kind, secondsLeft = SCORED_SECONDS_LEFT }: ScoresQuery = {}
 ): Promise<Scores> {
-  // All of them are read whatever is chosen: the score of the whole stands beside it.
   const settled: JournalEntry[] = []
   let cursor: string | null = null
   for (let page = 0; page < MOST_PAGES; page++) {
@@ -236,39 +217,18 @@ export async function loadScores(
     cursor = next
     if (cursor === null) break
   }
-  const chosen = settled.filter(({ prediction }) =>
-    isChosen(choice, prediction.seriesTicker)
-  )
-  const resolved = resolvedOf(chosen)
-  const scores = scoreboard(resolved)
-  const score = blendedOf(scores)
-  return {
-    scores: scores.length > 0 ? scores : null,
-    score,
-    bins: calibrationBins(resolved, "blended"),
-    scored: chosen.length,
-    everyScore: isEveryContract(choice)
-      ? score
-      : blendedOf(scoreboard(resolvedOf(settled))),
-    series: [
-      ...new Set(settled.map(({ prediction }) => prediction.seriesTicker)),
-    ],
-  }
-}
-
-const resolvedOf = (settled: readonly JournalEntry[]) =>
-  joinOutcomes(
+  const resolved = joinOutcomes(
     settled.map(({ prediction }) => prediction),
     settled.flatMap(({ outcome }) => outcome ?? [])
   )
-
-/** The line of the combined odds, the ones the calls are based on. */
-const blendedOf = (scores: readonly ScoreLine[]): ScoreLine | null =>
-  scores.find(({ source }) => source === "blended") ?? null
-
-/** What a question to Postgres says about the choice. Undefined for every contract. */
-const seriesIn = (choice: ContractChoice): string[] | undefined =>
-  isEveryContract(choice) ? undefined : seriesChosen(choice)
+  const scores = scoreboard(resolved)
+  return {
+    scores: scores.length > 0 ? scores : null,
+    score: scores.find(({ source }) => source === "blended") ?? null,
+    bins: calibrationBins(resolved, "blended"),
+    scored: settled.length,
+  }
+}
 
 /**
  * How the picks on the card turned out, from Postgres. For the Journal page.
@@ -281,16 +241,12 @@ const seriesIn = (choice: ContractChoice): string[] | undefined =>
 export async function loadPicks(
   db: Db,
   now: number,
-  {
-    days = 30,
-    choice = EVERY_CONTRACT,
-  }: Pick<ScoresQuery, "days" | "choice"> = {}
+  { days = 30 }: Pick<ScoresQuery, "days"> = {}
 ): Promise<PickRecord | null> {
   return scorePicks(
     await listSettledPicks(db, {
       from: now - days * DAY,
       kind: "updown",
-      series: seriesIn(choice),
       secondsLeft: SCORED_SECONDS_LEFT,
       leftOut: sealedSeries(now),
     })
@@ -303,10 +259,7 @@ export interface JournalQuery extends ScoresQuery {
 }
 
 /** Fits `JournalData` of the Journal page as it is. */
-export interface JournalPage extends Pick<
-  Scores,
-  "score" | "bins" | "everyScore" | "series"
-> {
+export interface JournalPage extends Pick<Scores, "score" | "bins"> {
   /** Newest first. A prediction about a sealed contract comes without its result. */
   entries: JournalLine[]
   /** For the next page of entries. Null on the last one. */
@@ -329,17 +282,16 @@ export async function loadJournal(
   now: number,
   { entries, ...query }: JournalQuery = {}
 ): Promise<JournalPage> {
-  const { days = 30, kind, choice = EVERY_CONTRACT } = query
-  const series = seriesIn(choice)
+  const { days = 30, kind } = query
   const [scores, picks, listed, tiers, newest] = await Promise.all([
     loadScores(db, now, query),
-    loadPicks(db, now, { days, choice }),
+    loadPicks(db, now, { days }),
     listPredictions(db, {
-      ...{ limit: 200, features: false, kind, series },
+      ...{ limit: 200, features: false, kind },
       ...entries,
     }),
     sumTiers(db, {
-      ...{ from: now - days * DAY, kind, series },
+      ...{ from: now - days * DAY, kind },
       leftOut: sealedSeries(now),
     }),
     listPredictions(db, { limit: 1, features: false }),
@@ -350,8 +302,6 @@ export async function loadJournal(
   )
   return {
     score: scores.score,
-    everyScore: scores.everyScore,
-    series: scores.series,
     bins: scores.bins,
     picks,
     entries: withPayouts(lines, await payoutsOf(db, [...new Set(open)])),

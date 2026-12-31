@@ -19,7 +19,6 @@ import {
 import type { Viewer } from "@ktrader/db/viewer"
 import { loadCalendar } from "@ktrader/feeds/calendar/load"
 import { pollNews } from "@ktrader/feeds/news/poll"
-import { choiceOf } from "@ktrader/kalshi/contract-choice"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { PAST_SERIES } from "../bars"
@@ -246,10 +245,7 @@ describe("the readers, after the jobs have run", () => {
     expect(every.scored).toBe(10)
     expect(every.score?.days).toBe(1)
     // Nothing of that kind has finished, and nothing is that new.
-    const nothing = {
-      ...{ scores: null, score: null, bins: [], scored: 0 },
-      ...{ everyScore: null, series: [] },
-    }
+    const nothing = { scores: null, score: null, bins: [], scored: 0 }
     expect(await loadScores(db, OPENED, { kind: "range" })).toEqual(nothing)
     expect((await loadScores(db, OPENED + 2 * DAY, { days: 1 })).scores).toBe(
       null
@@ -405,8 +401,6 @@ describe("loadJournal, on rows of its own", () => {
       await ensureSchema(empty.db)
       expect(await loadJournal(empty.db, END)).toEqual({
         score: null,
-        everyScore: null,
-        series: [],
         bins: [],
         picks: null,
         entries: [],
@@ -423,66 +417,6 @@ describe("loadJournal, on rows of its own", () => {
       })
     } finally {
       await empty.close()
-    }
-  })
-
-  it("shows the contracts of a choice alone, with the score of all beside theirs", async () => {
-    const other = await openTestDatabase()
-    try {
-      await ensureSchema(other.db)
-      const rows = memoryStore()
-      const closeTs = END - MINUTE
-      const tickers = {
-        BTC: "KXBTC15M-1",
-        ETH: "KXETH15M-1",
-        ETH2: "KXETH15M-2",
-      }
-      const seriesTicker = (ticker: string) => ticker.split("-")[0]
-      await recordMinute(rows, END, {
-        predictions: Object.values(tickers).map((ticker) =>
-          prediction({
-            ...{ ticker, seriesTicker: seriesTicker(ticker), closeTs },
-            ...{ eventTicker: ticker, ts: closeTs - 330 * SECOND },
-          })
-        ),
-        outcomes: Object.values(tickers).map((ticker) =>
-          outcome({ ticker, seriesTicker: seriesTicker(ticker), closeTs })
-        ),
-        tierResults: Object.values(tickers).map((ticker) =>
-          tierResult("whale", { ticker, closeTs })
-        ),
-      })
-      await flushJournal(rows, END, () => Promise.resolve(other.db))
-
-      const shown = async (asset: string) => {
-        const choice = choiceOf({ asset })
-        const page = await loadJournal(other.db, END, { choice })
-        return {
-          listed: page.entries
-            .map(({ prediction: { ticker } }) => ticker)
-            .sort(),
-          scored: page.score?.n ?? 0,
-          picks: page.picks?.all.contracts ?? 0,
-          markets: page.tiers[0]?.markets ?? 0,
-          all: page.everyScore?.n,
-          series: page.series.sort(),
-        }
-      }
-      const whole = { all: 3, series: ["KXBTC15M", "KXETH15M"] }
-      const one = { listed: [tickers.BTC], scored: 1, picks: 1, markets: 1 }
-      const two = {
-        ...{ listed: [tickers.ETH, tickers.ETH2], scored: 2 },
-        ...{ picks: 2, markets: 2 },
-      }
-      expect(await shown("BTC")).toEqual({ ...one, ...whole })
-      expect(await shown("ETH")).toEqual({ ...two, ...whole })
-      expect(await shown("EURUSD")).toEqual({
-        ...{ listed: [], scored: 0, picks: 0, markets: 0 },
-        ...whole,
-      })
-      expect(await shown("")).toMatchObject({ scored: 3, picks: 3, markets: 3 })
-    } finally {
-      await other.close()
     }
   })
 
