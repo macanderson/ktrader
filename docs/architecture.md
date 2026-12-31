@@ -780,7 +780,8 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 `tradingOf` in `apps/web/app/trading/model.ts` joins what the bots trade with the tests,
 once, for all of these pages, and each shows another part. So two pages never disagree about
 a number, and none is a copy of another: before you put a block on a second page, link to the
-page that has it.
+page that has it. It counts the trades of the first two bots alone, like the track job
+(`docs/jobs.md`). The strategy pages count those of every bot.
 
 ### Explanations
 

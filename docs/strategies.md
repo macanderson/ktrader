@@ -205,6 +205,11 @@ The numbers of `load.ts` are worked out anew at every look, against the test as 
 record is what was known at the time, so a test that is made again cannot make a bot look better
 or worse than it was.
 
+What the bots made is the same in both. The record and the trading pages are about the two bots
+from before the list of bots (`tradedBy` of `load.ts`), and the Strategies page counts every bot
+(`StrategyRow.coins`). `apps/web/app/strategies/tracks-agree.test.ts` holds `strategies_record`
+and `trading_overview` against each other on the same trades.
+
 ## The K Profit Score and the K Safety Score
 
 Two numbers from 1 to 100. They sort the list, and never say what a bot trades: a person and
