@@ -131,7 +131,7 @@ export function ChangeStrategies({
           if (!next && !isSending) setDraft(null)
         }}
       >
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto data-nested-dialog-open:opacity-0 sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>Change strategies</DialogTitle>
             <Words lines={lines} />

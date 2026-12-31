@@ -31,7 +31,7 @@ export function KScore({
 }) {
   const tone = scoreTone(value)
   return (
-    <span className="inline-grid w-20 gap-1">
+    <span className="inline-grid w-16 gap-1 sm:w-20">
       <span className={cn(TONE_TEXT[tone], className)}>
         {value}
         <span className="sr-only"> out of 100,</span>{" "}

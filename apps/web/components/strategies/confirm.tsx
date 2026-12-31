@@ -42,11 +42,11 @@ export function PickedStrategies({
       <thead className="text-muted-foreground">
         <tr className="[&>th]:pb-1 [&>th]:text-left [&>th]:font-medium">
           <th scope="col">Strategy</th>
-          <th scope="col" className="w-24 pl-4">
+          <th scope="col" className="w-18 pl-2 sm:w-24 sm:pl-4">
             <span aria-hidden="true">Profit</span>
             <span className="sr-only">{K_PROFIT}</span>
           </th>
-          <th scope="col" className="w-24 pl-4">
+          <th scope="col" className="w-18 pl-2 sm:w-24 sm:pl-4">
             <span aria-hidden="true">Safety</span>
             <span className="sr-only">{K_SAFETY}</span>
           </th>
@@ -75,12 +75,12 @@ export function PickedStrategies({
                 </span>
               </th>
               {scores === null ? (
-                <td colSpan={2} className="pl-4 text-muted-foreground">
+                <td colSpan={2} className="pl-2 text-muted-foreground sm:pl-4">
                   {book === null ? "Not read yet" : "No scores yet"}
                 </td>
               ) : (
                 (["profit", "safety"] as const).map((one) => (
-                  <td key={one} className="pl-4">
+                  <td key={one} className="pl-2 sm:pl-4">
                     <KScore
                       value={scores[one]}
                       className="text-lg font-semibold"
@@ -140,21 +140,29 @@ export function ConfirmStrategies({
       }}
     >
       {ask !== null && (
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
+        <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>{ask.title}</DialogTitle>
             <Words lines={ask.lines} />
           </DialogHeader>
-          {ask.together && (
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-xl border bg-card p-4">
-              <p className="font-medium">All of them in one account</p>
-              <KScorePair
-                scores={ask.together.scores}
-                unscored="No scores yet"
-              />
-            </div>
-          )}
-          <PickedStrategies plan={ask.plan} scores={ask.scores} />
+          {/* Only the list scrolls, so the question and the buttons are always in view. */}
+          <div
+            role="group"
+            aria-label="What the bot trades then"
+            tabIndex={0}
+            className="grid min-h-0 content-start gap-4 overflow-y-auto rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            {ask.together && (
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-xl border bg-card p-4">
+                <p className="font-medium">All of them in one account</p>
+                <KScorePair
+                  scores={ask.together.scores}
+                  unscored="No scores yet"
+                />
+              </div>
+            )}
+            <PickedStrategies plan={ask.plan} scores={ask.scores} />
+          </div>
           <Problem problem={problem} />
           <DialogFooter>
             <NotNow />

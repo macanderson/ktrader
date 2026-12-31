@@ -7,7 +7,15 @@ import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
 import type { BotScene } from "./bot-samples"
-import { ask, looksRight, open, openReal, panel, show } from "./bot.support"
+import {
+  ask,
+  looksRight,
+  open,
+  openReal,
+  panel,
+  SCREENS,
+  show,
+} from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
 import { explained, seen, test } from "./support"
 
@@ -106,7 +114,15 @@ test.describe("Setups", () => {
     await expect(dialog).toContainText("All of them in one account")
     // The head of the asset class, and a line for each strategy.
     await expect(dialog.getByRole("rowheader")).toHaveCount(8)
+    // The list is longer than a phone, and the question and the buttons are in view all the same.
+    await expect(dialog.getByRole("heading")).toBeInViewport()
+    await expect(
+      dialog.getByRole("button", { name: "Trade this setup" })
+    ).toBeInViewport()
     await looksRight(page, "setups-confirm")
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/setups-confirm-view.png`,
+    })
     await confirmSetup(page, "Trade this setup")
 
     await expect(setups).toContainText(
