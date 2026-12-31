@@ -28,6 +28,8 @@ import ladders  # noqa: E402
 import near_ladder  # noqa: E402
 import official_index  # noqa: E402
 import spot  # noqa: E402
+import trade_sample  # noqa: E402
+import window_tapes  # noqa: E402
 import window_quotes  # noqa: E402
 from kalshi_api import Kalshi, Refused, Stream  # noqa: E402
 
@@ -449,3 +451,40 @@ def test_a_rewards_tape_has_every_page_and_a_killed_write_leaves_no_file(tmp_pat
     with pytest.raises(KeyboardInterrupt):
         rewards.quotes("sample", s, 1)
     assert not list((tmp_path / "sample-minutes").glob("*.parquet"))
+
+
+def test_a_sealed_day_is_not_fetched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fetched: list[tuple[str, str]] = []
+    monkeypatch.setattr(kalshi_trades, "get_cutoffs", lambda _: argparse.Namespace(trades_created=dt.datetime.min, market_settled=dt.datetime.min))
+    monkeypatch.setattr(kalshi_trades, "load_or_list_markets", lambda *_: [])
+    monkeypatch.setattr(kalshi_trades, "fetch_day", lambda _c, _o, series, day, *_: fetched.append((series, str(day))))
+    monkeypatch.setattr(kalshi_trades.signal, "signal", lambda *_: None)
+    argv = ["fetch", "--series", "KXBTC15M", "KXETH15M", "--start", "2026-12-05", "--end", "2026-12-06", "--out", str(tmp_path)]
+    assert kalshi_trades.main(argv) == 0
+    assert fetched == [("KXBTC15M", "2026-12-05"), ("KXETH15M", "2026-12-06"), ("KXETH15M", "2026-12-05")]
+
+
+def test_a_sealed_day_on_disk_is_not_read(tmp_path: Path) -> None:
+    (tmp_path / "KXBTC15M").mkdir()
+    for day in ("2026-12-05", "2026-12-06"):
+        pd.DataFrame({"day": [day]}).to_parquet(tmp_path / "KXBTC15M" / f"{day}.parquet")
+    assert list(kalshi_trades.load_days(tmp_path, "KXBTC15M")["day"]) == ["2026-12-05"]
+
+
+def test_a_sealed_window_gets_no_tape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    closes = pd.to_datetime(["2026-12-06T00:00Z", "2026-12-06T00:15Z"])
+    pd.DataFrame({"ticker": ["OPEN", "SEALED"], "close_time": closes, "volume": 1.0}).to_parquet(tmp_path / "KXBTC15M_markets.parquet")
+    asked: list[str] = []
+    api = argparse.Namespace(get=lambda _: {"trades_created_ts": "2026-11-01T00:00:00Z"}, told=lambda: "")
+    monkeypatch.setattr(window_tapes, "Kalshi", lambda **_: api)
+    monkeypatch.setattr(window_tapes, "tape", lambda _a, market, _c: asked.append(market.ticker) or [])
+    monkeypatch.setattr(sys, "argv", ["window_tapes.py", "--series", "KXBTC15M", "--share", "1", "--lists", str(tmp_path), "--out-dir", str(tmp_path / "out")])
+    (tmp_path / "out" / "KXBTC15M").mkdir(parents=True)
+    window_tapes.main()
+    assert asked == ["OPEN"]
+
+
+def test_the_trade_sample_draws_no_sealed_window() -> None:
+    closes = pd.to_datetime(["2026-12-06T00:00Z", "2026-12-06T00:15Z"])
+    markets = pd.DataFrame({"ticker": ["OPEN", "SEALED"], "close_time": closes, "result": "yes", "volume": 1.0})
+    assert list(trade_sample.draw_order(markets)["ticker"]) == ["OPEN"]
