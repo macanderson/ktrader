@@ -289,9 +289,8 @@ bot stops in every case.
 
 ### Which strategy a bot trades
 
-The page **Strategies** lists the strategy versions that pass the bar ("The bar" in
-`docs/strategies.md`), each under the asset classes that it is proven on, the best one first.
-A version that does not pass is there only while a bot trades it or will. The owner's saved
+The page **Strategies** lists every strategy version that the owner did not delete ("The list and
+what the owner deletes" in `docs/strategies.md`), each under its asset classes, the best one first. The owner's saved
 rules, and any other rule that a bot has traded or was given, have a list of their own.
 A row opens to its results, and a button in it assigns the strategy to the real-money bot or to
 the paper bot. `docs/strategies.md` says how the results are worked out.
