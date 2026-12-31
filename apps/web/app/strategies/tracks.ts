@@ -13,7 +13,7 @@ import { readTrack } from "@ktrader/live/track"
 
 import { logError } from "../../server/log"
 import type { BotTools } from "../api/bot/service"
-import { hashOf } from "./names"
+import { hashOf } from "./hash"
 
 export interface NamedTrack extends Track {
   /** "Learned odds 2: every minute", or the name of a rule of the owner's own. */

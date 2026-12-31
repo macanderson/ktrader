@@ -35,7 +35,7 @@ export function StrategyDetails({
   assigning: Assigning
   deleting: Deleting
 }) {
-  const { note, ref, rule, assigned, title } = row
+  const { note, ref, rule, title } = row
   const savedId = ref.startsWith("saved:") ? ref.slice("saved:".length) : null
   return (
     <div className="grid min-w-0 gap-5 rounded-xl border bg-card p-4 [--results-surface:var(--card)] md:p-6">
@@ -69,12 +69,7 @@ export function StrategyDetails({
           <TestLink strategy={ref} />
         </div>
       </div>
-      <AssignButtons
-        strategy={ref}
-        label={title}
-        assigned={assigned}
-        {...assigning}
-      />
+      <AssignButtons row={row} {...assigning} />
       <StrategyTrend row={row} first={first} />
       <StrategyResults row={row} title={title} />
       <RecentEdges row={row} />

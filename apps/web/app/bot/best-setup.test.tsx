@@ -154,6 +154,7 @@ const drawn = (one: BotReading, tests: SetupTests | null = {}): string => {
       <BestSetup
         side={one.side}
         words={words}
+        scores={{}}
         onCommand={() => Promise.reject(new Error("Nobody pressed it."))}
       />
     </>

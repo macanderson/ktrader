@@ -15,7 +15,10 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { ChevronDownIcon } from "lucide-react"
 
 import type { BotSide } from "@/app/bot/side"
-import { KScoreCell } from "@/components/strategy-results/k-scores"
+import {
+  KScorePair,
+  KScoresInline,
+} from "@/components/strategy-results/k-scores"
 
 import type { Deleting } from "./deleting"
 import { type Assigning, StrategyDetails } from "./details"
@@ -114,8 +117,8 @@ function Row({
 }
 
 /**
- * What a row says without being opened. A phone has room for one number: the one that the
- * list is sorted by, or the K Profit Score.
+ * What a row says without being opened. Where there is room for less, what one contract
+ * made takes the place of the K scores while the list is sorted by it.
  */
 function Line({
   each: { row, lines, bots },
@@ -125,40 +128,26 @@ function Line({
   order: Order
 }) {
   const [best] = lines
-  const scores = best?.scores ?? null
   const each = best?.each ?? null
   const isByEach = order === "each" && each !== null
   return (
-    <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2.5 md:grid-cols-[minmax(0,1fr)_13.5rem_4rem_5rem] lg:grid-cols-[minmax(0,1fr)_13.5rem_4rem_4rem_5rem]">
+    <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2.5 md:grid-cols-[minmax(0,1fr)_13.5rem_11.25rem] lg:grid-cols-[minmax(0,1fr)_13.5rem_11.25rem_5rem]">
       <span className="grid min-w-0 gap-1">
         <span className="font-semibold text-pretty">{row.title}</span>
         <Contracts lines={lines} />
         <Duty bots={bots} />
       </span>
-      {best && <LineTrend line={best} />}
-      <span
-        className={cn(
-          "col-start-2 row-start-1 md:col-start-3 md:block",
-          isByEach && "hidden",
-          scores === null &&
-            "max-w-36 text-right text-ui text-muted-foreground md:max-w-none md:text-left md:text-xs lg:col-span-2"
-        )}
-      >
-        {scores === null ? (
-          best?.unscored
-        ) : (
-          <KScoreCell of="profit" value={scores.profit} />
-        )}
+      <LineTrend line={best} />
+      <span className={isByEach ? "hidden lg:contents" : "contents"}>
+        <KScorePair
+          scores={best?.scores ?? null}
+          unscored={best?.unscored ?? "No scores yet"}
+        />
       </span>
-      {scores !== null && (
-        <span className="hidden lg:block">
-          <KScoreCell of="safety" value={scores.safety} />
-        </span>
-      )}
       {each !== null && (
         <span
           className={cn(
-            "col-start-2 row-start-1 justify-items-start md:col-start-4 md:grid lg:col-start-5",
+            "col-start-2 row-start-1 justify-items-start md:col-start-3 lg:col-start-4 lg:grid",
             isByEach ? "grid" : "hidden"
           )}
         >
@@ -178,10 +167,12 @@ function Line({
 }
 
 /** The last weeks as small bars, and in a word whether they got better. */
-function LineTrend({ line: { trend, facts } }: { line: ShelfLine }) {
-  if (trend === null) return null
+function LineTrend({ line }: { line: ShelfLine | undefined }) {
+  // The place stays, so that the scores of every row stand below each other.
+  if (!line?.trend) return <span className="max-md:hidden" />
+  const { trend, facts } = line
   return (
-    <span className="col-span-2 flex items-center gap-3 md:col-span-1 md:col-start-2 md:row-start-1">
+    <span className="col-span-2 flex items-center gap-3 md:col-span-1">
       <TrendBars weeks={trend.weeks} newest={NEW_WEEKS} />
       <span className="grid text-ui">
         <TrendWord kind={trend.trend.kind} />
@@ -199,7 +190,7 @@ function LineTrend({ line: { trend, facts } }: { line: ShelfLine }) {
 /** So many contract types stand in a row. The others are in its details. */
 const MOST_NAMED = 4
 
-/** The contract types that it is tested on, each with its own score where there are several. */
+/** The contract types that it is tested on, each with its own scores where there are several. */
 const Contracts = ({ lines }: { lines: readonly ShelfLine[] }) => (
   <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-ui text-soft">
     {lines
@@ -211,10 +202,10 @@ const Contracts = ({ lines }: { lines: readonly ShelfLine[] }) => (
             <span className="text-muted-foreground"> {kind.name}</span>
           ) : (
             scores !== null && (
-              <span className="font-medium text-foreground tabular-nums">
+              <>
                 {" "}
-                {scores.profit}
-              </span>
+                <KScoresInline scores={scores} />
+              </>
             )
           )}
         </span>

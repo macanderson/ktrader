@@ -1,6 +1,6 @@
 "use client"
 
-import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
+import { DEFAULT_ACCOUNT, FAIR_SCORE, GOOD_SCORE } from "@ktrader/core/account"
 import { Button } from "@ktrader/ui/components/button"
 import {
   Collapsible,
@@ -17,6 +17,7 @@ import * as React from "react"
 
 import { Proposals } from "@/app/strategies/actions"
 import type { StrategiesPage, StrategyRow } from "@/app/strategies/load"
+import { scoreBook } from "@/app/strategies/picked"
 import {
   ContractChoiceBar,
   useContractChoice,
@@ -44,9 +45,13 @@ import {
   shelvesOf,
 } from "@/components/strategies/shelf"
 import { ShelfList } from "@/components/strategies/shelf-list"
+import { KScorePair } from "@/components/strategy-results/k-scores"
 import {
   K_PROFIT,
   K_SAFETY,
+  lacks,
+  newestTest,
+  scoresOf,
   testWords,
 } from "@/components/strategy-results/words"
 
@@ -63,9 +68,10 @@ export function StrategiesHeader() {
           </p>
           <p>
             Both scores run from 1 to 100, higher is better. The {K_PROFIT} says
-            how much the test made of the money, the {K_SAFETY} how surely. A
-            strategy that trades rarely can make much on each contract and still
-            have a low {K_PROFIT}.
+            how much the test made of the money, the {K_SAFETY} how surely. From{" "}
+            {GOOD_SCORE} on a score is green, from {FAIR_SCORE} on amber, and
+            below that red. A strategy that trades rarely can make much on each
+            contract and still have a low {K_PROFIT}.
           </p>
           <p>
             The bars show the last weeks of the test: above the line it made
@@ -111,6 +117,7 @@ export function StrategiesView({
     .flatMap((one) => one.rows)
     .filter(({ ref }) => !deleting.isHidden(ref))
   const shelves = shelvesOf(rows, choice, order)
+  const scores = scoreBook([...rows, ...own])
   // One that trades two asset classes stands on two shelves.
   const listed = new Set(
     shelves.flatMap((shelf) => shelf.rows.map(({ row }) => row))
@@ -167,7 +174,12 @@ export function StrategiesView({
         )}
       </div>
       <TrackRecord tracks={tracks} choice={choice} />
-      <Setups readings={readings} tests={setupTests} gone={gone} />
+      <Setups
+        readings={readings}
+        tests={setupTests}
+        gone={gone}
+        scores={scores}
+      />
       <Own
         rows={own.filter(({ ref }) => !deleting.isHidden(ref))}
         assigning={assigning}
@@ -178,6 +190,7 @@ export function StrategiesView({
           <Proposals
             proposals={proposals}
             paperRunEnds={assigning.paperRunEnds}
+            scores={scores}
           />
         </Folded>
       )}
@@ -213,11 +226,15 @@ function Own({
           {rows.map((row) => (
             <li key={row.ref}>
               <Collapsible>
-                <CollapsibleTrigger className="group flex w-full items-start gap-4 py-3.5 text-left hover:bg-muted/40">
-                  <span className="grid min-w-0 flex-1 gap-0.5">
+                <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]">
+                  <span className="grid min-w-0 gap-0.5">
                     <span className="font-semibold">{row.title}</span>
                     <span className="text-ui text-soft">{testWords(row)}</span>
                   </span>
+                  <KScorePair
+                    scores={scoresOf(row)}
+                    unscored={lacks(newestTest(row)?.account ?? null)}
+                  />
                   <ChevronDownIcon
                     aria-hidden="true"
                     className="mt-1 size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"

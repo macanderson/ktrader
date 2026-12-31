@@ -1,3 +1,4 @@
+import { defaultPlan } from "@ktrader/core"
 import type { DayTally } from "@ktrader/core/sim/stats"
 import { recentEdges } from "@ktrader/core/strategy/recent"
 import { sampleDays } from "@ktrader/live/testing/strategies"
@@ -88,12 +89,12 @@ describe("a proposal in words", () => {
         held: 200,
       },
     ],
-    isOurBest: true,
     command: {
       kind: "assign",
       strategy: "version:learned-odds@12",
       onPlan: "none",
     },
+    plan: defaultPlan(),
   }
 
   it("says what changes, what both made, and which bot the press moves", () => {

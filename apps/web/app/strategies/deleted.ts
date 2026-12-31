@@ -22,7 +22,8 @@ import {
 import { isId, isMoment, isText, listOf, shape } from "@ktrader/db/check"
 
 import type { Answer, BotTools } from "../api/bot/service"
-import { hashOf, isStrategyRef, ruleOf, type StrategyRef } from "./names"
+import { hashOf } from "./hash"
+import { isStrategyRef, ruleOf, type StrategyRef } from "./names"
 
 export interface DeletedStrategy {
   hash: string

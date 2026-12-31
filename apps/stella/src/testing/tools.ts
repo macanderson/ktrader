@@ -46,29 +46,48 @@ export function openBench({
     answers: new Map<string, unknown>(),
     /** Every address that it was asked for. */
     asked: [] as string[],
+    /** What happens while it is asked. */
+    meanwhile: (): void => undefined,
   }
+  /** What a write to the disk does before it is done. */
+  const disk = { write: (): void => undefined }
+  /** What the deletion of a checkout waits for. */
+  const removal = { until: Promise.resolve() }
+  const store = openStore(dir)
   const keys: { now: Secrets } = {
     now: { ...NO_SECRETS, models: { ANTHROPIC_API_KEY: "key" } },
   }
   let ids = 0
   const sessions: Sessions = openSessions({
-    store: openStore(dir),
+    store: {
+      ...store,
+      save: (session) => {
+        disk.write()
+        return store.save(session)
+      },
+      log: (...entry) => {
+        disk.write()
+        store.log(...entry)
+      },
+    },
     checkouts: {
       folder: (id) => `/trees/${id}`,
       prepare: () => Promise.resolve(),
       remove: (id) => {
         removed.push(id)
-        return Promise.resolve()
+        return removal.until
       },
     },
     github: {
       isSignedIn: () => github.isSignedIn,
-      get: <T>(address: string) => {
+      get: async <T>(address: string) => {
         github.asked.push(address)
+        await Promise.resolve()
+        github.meanwhile()
         const answer = [...github.answers].find(([start]) =>
           address.startsWith(start)
         )?.[1]
-        return Promise.resolve((answer ?? null) as T | null)
+        return (answer ?? null) as T | null
       },
     },
     secrets: () => keys.now,
@@ -126,6 +145,8 @@ export function openBench({
     clock,
     github,
     keys,
+    disk,
+    removal,
     stateOf: (id: string) => sessions.read(id, 0).session.state,
   }
 }

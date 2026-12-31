@@ -50,6 +50,7 @@ export function sampleTrading(reading: BotReading): Traded {
   return {
     contracts: [{ lines }],
     gone: [],
+    scores: {},
     classes: byClass(lines, ({ facts }) => facts).map(({ of, members }) => {
       const both = compareTogether(
         members.map(() => ({ days: LIVE, test: TEST }))

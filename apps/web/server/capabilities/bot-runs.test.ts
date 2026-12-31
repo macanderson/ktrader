@@ -401,11 +401,6 @@ it("starts over with a new account, until the owner stops it", async () => {
 describe("the bot with real money", () => {
   const BEST = "version:learned-odds@12"
   const OTHER = "version:learned-odds@1"
-  const REFUSED = {
-    ok: false,
-    status: 403,
-    refusal: { reason: "not_our_best" },
-  }
   const on = (strategy: string, series = "KXBTC15M") => ({
     strategy,
     markets: [{ series }],
@@ -416,45 +411,22 @@ describe("the bot with real money", () => {
     writeBotStatus(tools.store, REAL, { ...botStatus("live"), ...NEWEST })
   )
 
-  it("takes from an agent only our best strategies, by every way in", async () => {
-    const before = await control(REAL)
+  it("takes any strategy from an agent, by every way in", async () => {
     const one = { bot: "real", strategy: OTHER }
-    expect(await invoke("bot_assign_strategy", one, asker)).toMatchObject(
-      REFUSED
-    )
-    expect(await assign("real", on(BEST), on(OTHER))).toMatchObject(REFUSED)
-    for (const real of ["learned-odds@1", "nothing@1"])
-      expect(
-        await invoke("bot_move", { commit: "b".repeat(40), real }, asker)
-      ).toMatchObject(REFUSED)
-    expect(await control(REAL)).toEqual(before)
-
-    expect((await assign("real", on(BEST))).ok).toBe(true)
+    expect((await invoke("bot_assign_strategy", one, asker)).ok).toBe(true)
+    expect((await assign("real", on(BEST), on(OTHER))).ok).toBe(true)
+    expect((await assign("real", on(OTHER, "KXETH15M"))).ok).toBe(true)
+    const { plan } = await control(REAL)
+    expect(plan).toMatchObject({
+      kind: "set",
+      legs: [{ markets: [{ series: "KXETH15M" }] }],
+    })
   })
 
-  it("takes a good rule only on the contracts where it is one of the best", async () => {
-    // The rule for smaller edges was tested with Bitcoin alone.
-    const smaller = "version:learned-odds@13"
-    expect((await assign("real", on(smaller))).ok).toBe(true)
-    expect(await assign("real", on(smaller, "KXETH15M"))).toMatchObject(REFUSED)
-  })
-
-  it("does not start with the strategy it falls back on when a better one is there", async () => {
+  it("starts with the strategy it falls back on", async () => {
     const start = { bot: "real", minutes: null }
-    expect(await invoke("bot_start", start, asker)).toMatchObject(REFUSED)
-    expect((await assign("real", on(BEST))).ok).toBe(true)
     expect((await invoke("bot_start", start, asker)).ok).toBe(true)
-  })
-
-  it("keeps and starts what the owner chose, whatever it is", async () => {
-    // As the Strategies page stores it.
-    expect((await assign("paper", on(OTHER))).ok).toBe(true)
-    const { plan } = await control(PAPER)
-    await changeBotControl(tools.store, REAL, NOW - 500, () => ({ plan }))
-
-    expect((await invoke("bot_start", { bot: "real" }, asker)).ok).toBe(true)
-    expect((await assign("real", on(OTHER), on(BEST))).ok).toBe(true)
-    expect(await assign("real", on(OTHER, "KXETH15M"))).toMatchObject(REFUSED)
+    expect(await control(REAL)).toMatchObject({ enabled: true })
   })
 })
 

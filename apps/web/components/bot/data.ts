@@ -1,6 +1,7 @@
 /** What the Bot page is given and what it can be asked to do. */
 import { type SendCommand } from "@/app/bot/actions"
 import type { BotHistory, BotReading, LogCheck } from "@/app/bot/api"
+import type { ScoreBook } from "@/app/strategies/picked"
 import type { ClassEdge, TradedLine } from "@/app/trading/model"
 import type { DeleteRunHandler } from "@/components/views/delete-run"
 
@@ -11,6 +12,7 @@ export interface Traded {
   contracts: readonly { lines: readonly TradedLine[] }[]
   classes: readonly ClassEdge[]
   gone: readonly string[]
+  scores: ScoreBook
 }
 
 export interface BotData {

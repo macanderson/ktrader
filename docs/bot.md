@@ -248,7 +248,8 @@ setup has no scores, all of them stand in the order of the list. Nothing else de
 `readSetupTests` in `apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the
 agent's `bot_status`.
 
-Each setup has one button, which sends the strategies that the card shows (`commandOfSetup` in
+Each setup has one button. It opens the list of those strategies with their K scores
+(`docs/strategies.md`, "The K Profit Score and the K Safety Score"), and the button there sends them (`commandOfSetup` in
 `apps/web/app/bot/setups.ts`):
 
 - **On paper** it sends `start_over`, so one click opens one new account that all of them trade.

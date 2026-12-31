@@ -87,7 +87,7 @@ export function BotView({
     <LiveViewProvider reading={reading} history={history} now={now}>
       <div className="grid gap-4 md:gap-6">
         <Problems problems={problems} />
-        <NewVersion {...told} />
+        <NewVersion {...told} scores={trading?.scores ?? null} />
         <Status
           {...told}
           edge={<ClassVerdicts side={side} trading={trading} />}
@@ -141,6 +141,7 @@ export function BotView({
                 <Strategy
                   reading={reading}
                   gone={trading?.gone ?? []}
+                  scores={trading?.scores ?? null}
                   onCommand={onCommand}
                 />
               </div>

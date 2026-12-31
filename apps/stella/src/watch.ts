@@ -19,6 +19,8 @@ export interface Look {
 
 /** A merge can take this long to start its CI and its deploys. */
 const STARTS_WITHIN_MS = 15 * 60_000
+/** A push can take this long to start its CI. After that the repository has none. */
+const CHECKS_WITHIN_MS = 5 * 60_000
 
 interface CheckRun {
   name: string
@@ -51,13 +53,24 @@ const BAD = new Set([
   "timed_out",
   "action_required",
   "startup_failure",
+  // GitHub also cancels a job that took too long.
+  "cancelled",
 ])
 
 const NOTHING: Look = { pull: null, key: "", news: null, isOver: true }
 
 export async function lookAt(
   { get }: Pick<GitHub, "get">,
-  { repository, branch }: { repository: string; branch: string },
+  {
+    repository,
+    branch,
+    updatedTs,
+  }: {
+    repository: string
+    branch: string
+    /** The end of its last turn, which made the last push. */
+    updatedTs: number
+  },
   now: number
 ): Promise<Look> {
   const at = `/repos/${repository}`
@@ -82,6 +95,10 @@ export async function lookAt(
   const isYoung =
     pull.merged_at !== null &&
     now - Date.parse(pull.merged_at) < STARTS_WITHIN_MS
+  const isUnchecked =
+    state === "open" &&
+    checks.result === "none" &&
+    now - updatedTs > CHECKS_WITHIN_MS
   const failed = [...checks.failed, ...deploy.failed]
   const isRunning = checks.result === "running" || deploy.result === "running"
   const it = `Pull request #${pull.number}`
@@ -96,8 +113,12 @@ export async function lookAt(
       return state === "open"
         ? `CI failed on ${it}, commit ${sha.slice(0, 7)}:\n${list}\nRead the logs, find the cause, fix it and push.`
         : `${it} is merged, and this failed on commit ${sha.slice(0, 7)} of ${pull.base.ref}:\n${list}\nFind the cause. When it comes from your change, start your branch again from the newest ${pull.base.ref}, fix it and open a new pull request.`
-    if (state === "open" && checks.result === "good")
-      return `CI is green on ${it}, commit ${sha.slice(0, 7)}. Answer what is open in its reviews. Then merge it, if the rules of the repository let you merge and the task does not say otherwise.`
+    if (state === "open" && (checks.result === "good" || isUnchecked))
+      return `${
+        isUnchecked
+          ? `No check runs on ${it}, commit ${sha.slice(0, 7)}. Make sure yourself that it works.`
+          : `CI is green on ${it}, commit ${sha.slice(0, 7)}.`
+      } Answer what is open in its reviews. Then merge it, if the rules of the repository let you merge and the task does not say otherwise.`
     return null
   }
 
@@ -120,6 +141,7 @@ export async function lookAt(
       checks.result,
       deploy.result,
       isStuck ? "conflict" : "",
+      isUnchecked ? "unchecked" : "",
       ...failed.map(({ name }) => name).sort(),
     ].join(" "),
     news: newsOf(),
@@ -141,17 +163,21 @@ async function checksOf(get: Get, at: string, sha: string): Promise<Part> {
       statuses: { context: string; state: string; target_url: string | null }[]
     }>(`${at}/commits/${sha}/status?per_page=100`),
   ])
+  const all = runs?.check_runs ?? []
   return together([
-    ...(runs?.check_runs ?? []).map(
-      ({ name, status, conclusion, html_url }): [Result, Failure] => [
+    ...all
+      .filter((run) => !isReplaced(run, all))
+      .map(({ name, status, conclusion, html_url }): [Result, Failure] => [
         status !== "completed"
           ? "running"
           : BAD.has(conclusion ?? "")
             ? "bad"
             : "good",
-        { name, url: html_url },
-      ]
-    ),
+        {
+          name: conclusion === "cancelled" ? `${name} (cancelled)` : name,
+          url: html_url,
+        },
+      ]),
     ...(old?.statuses ?? []).map(
       ({ context, state, target_url }): [Result, Failure] => [
         state === "pending" ? "running" : state === "success" ? "good" : "bad",
@@ -160,6 +186,13 @@ async function checksOf(get: Get, at: string, sha: string): Promise<Part> {
     ),
   ])
 }
+
+/** Cancelled, because another run of the same check took its place. */
+const isReplaced = (run: CheckRun, all: readonly CheckRun[]): boolean =>
+  run.conclusion === "cancelled" &&
+  all.some(
+    ({ name, conclusion }) => name === run.name && conclusion !== "cancelled"
+  )
 
 async function deploysOf(get: Get, at: string, sha: string): Promise<Part> {
   const deploys =

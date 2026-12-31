@@ -31,7 +31,6 @@ import {
   type Readers,
   yes,
 } from "./handler"
-import { notOurBest } from "./our-best"
 import { at, inDollars } from "./plain"
 import { plainBot, plainLedger, plainLine } from "./plain-runs"
 
@@ -93,7 +92,7 @@ const share = (percent: number): number => Math.round(percent * 100)
 
 type Create = Extract<BotListChange, { kind: "create" }>
 
-/** The change that the page would send for the same bot, once an agent may make it. */
+/** The change that the page would send for the same bot. */
 async function creationOf(
   input: InputOf<"bot_create">,
   tools: BotTools
@@ -103,9 +102,7 @@ async function creationOf(
   const status = await readBotStatus(tools.store, old)
   const wanted = await planOfWanted(strategies, null, status, tools)
   if (!wanted.ok) return wanted
-  const { legs, plan: trades } = wanted.value
-  const refused = side === "real" ? notOurBest(trades, null, status) : null
-  if (refused) return refused
+  const { legs } = wanted.value
   return yes({
     ...{ kind: "create", name: name.trim(), side, series, legs, starts },
     share: sharePercent === null ? null : share(sharePercent),

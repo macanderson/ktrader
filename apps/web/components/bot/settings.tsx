@@ -47,6 +47,7 @@ import {
   strategyNow,
   updateCommand,
 } from "@/app/bot/words"
+import type { ScoreBook } from "@/app/strategies/picked"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { RuleSummary } from "@/components/views/backtest"
@@ -387,11 +388,14 @@ export function Limits({
 export function Strategy({
   reading,
   gone,
+  scores,
   onCommand,
 }: {
   reading: BotReading
   /** `Trading.gone`. Empty until that was read. */
   gone: readonly string[]
+  /** Null until they have been read. */
+  scores: ScoreBook | null
   onCommand: SendCommand
 }) {
   const { control, controlProblem, status, checksum, planProblem } = reading
@@ -427,6 +431,7 @@ export function Strategy({
       plan={plan}
       gone={gone}
       lines={planEditLines(reading)}
+      scores={scores}
       onCommand={onCommand}
     />
   ) : (

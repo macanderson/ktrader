@@ -18,6 +18,8 @@ import path from "node:path"
 
 import type { CodingEntry, CodingSession } from "@ktrader/agent/sessions"
 
+import type { Message } from "./messages"
+
 export interface Saved extends CodingSession {
   version: 1
   /** The branch it starts from. Null for the default branch. */
@@ -25,7 +27,7 @@ export interface Saved extends CodingSession {
   /** The conversation's name at Stella. Null until the model answered once. */
   stella: string | null
   /** Messages for the turn that runs or comes next. Emptied when the model has read them. */
-  next: string[]
+  next: Message[]
   /** Since when it waits for a place. */
   queuedTs: number
   /** Whether CI and deploys of its pull request are looked at. */
@@ -33,6 +35,8 @@ export interface Saved extends CodingSession {
   /** How CI and the deploys stood at the last look, and what Stella was last told of them. */
   seen: string | null
   told: string | null
+  /** Whether the session that started it knows how it ended. */
+  isReported: boolean
 }
 
 export interface Store {

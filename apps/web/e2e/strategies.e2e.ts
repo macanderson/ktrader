@@ -326,6 +326,9 @@ test.describe("Strategies", () => {
       "Paper has it, not running"
     )
     await proposal.getByRole("button", { name: /^Move the paper bot/ }).click()
+    const dialog = page.getByRole("dialog", { name: "Trade this version?" })
+    await expect(dialog.getByRole("table")).toContainText(LEARNED_10)
+    await dialog.getByRole("button", { name: /^Move the paper bot/ }).click()
     await expect(row(main, LEARNED_10)).toContainText(
       "Paper has it, not running"
     )
@@ -349,6 +352,21 @@ test.describe("Strategies", () => {
         name: `Assign to the real-money bot: ${LEARNED_12}`,
       })
       .click()
+    // First every asset class with what the bot trades then, each with both scores.
+    const dialog = page.getByRole("dialog", { name: "Trade this strategy?" })
+    const picked = dialog.getByRole("table")
+    await expect(picked).toContainText("Crypto")
+    await expect(picked).toContainText(LEARNED_12)
+    await expect(picked).toContainText(/\d+ out of 100, (Good|Fair|Bad)/)
+    await looksRight(page, "strategies-confirm")
+    await dialog.getByRole("button", { name: "Not now" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(favorites).not.toContainText("Assigned to the real-money bot")
+    await favorites
+      .getByRole("button", { name: /^Assign to the real-money bot/ })
+      .click()
+    await dialog.getByRole("button", { name: "Trade this strategy" }).click()
+    await expect(dialog).toBeHidden()
     await expect(favorites).toContainText(
       "is assigned. The next start trades it."
     )
@@ -505,10 +523,11 @@ test.describe("Strategies", () => {
     const has = (name: string): Locator =>
       row(main, name).getByText("Real money has it, not running")
     const dialog = page.getByRole("dialog")
-    // Nobody chose a strategy for this bot yet, so there is nothing to ask.
+    // Nobody chose a strategy for this bot yet, so there is none to lose.
     await assign(LEARNED_12)
-    await expect(has(LEARNED_12)).toHaveCount(1)
+    await dialog.getByRole("button", { name: "Trade this strategy" }).click()
     await expect(dialog).toBeHidden()
+    await expect(has(LEARNED_12)).toHaveCount(1)
     await assign(LEARNED_10)
     await expect(dialog).toContainText(
       "The real-money bot has a strategy already. This one takes its place."
