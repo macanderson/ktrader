@@ -32,7 +32,8 @@ sudo ktrader-web update <commit>
 ## The jobs run on one machine
 
 Machine `a` has `KTRADER_JOBS=on` in `/etc/ktrader/web.env`, `b` has `off`. When `a` is gone for long: set `on` at `b`
-and `sudo systemctl restart ktrader-web` there. First be sure that `a` cannot come back with `on`: stop it, or set it to `off`.
+and `sudo systemctl restart ktrader-web` there. First be sure that `a` cannot come back with `on`: stop it, or set it to `off`
+and give it `KTRADER_ADDRESS=http://<private address of b>:3000`. `b` has such a line for `a`, which counts only while `b` has `off`.
 A machine that Terraform makes anew has `off`, unless `-var are_jobs_on=true` is given and it is `a`.
 
 ## When it is unwell

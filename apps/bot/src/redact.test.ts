@@ -3,7 +3,7 @@ import { closeSync, openSync } from "node:fs"
 import { devNull } from "node:os"
 import { fileURLToPath } from "node:url"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { jsonLog, reasonOf } from "./log"
 import { redact } from "./redact"
@@ -49,6 +49,20 @@ describe("keys in a text", () => {
     })
     expect(clean).toContain("[a secret was here]")
     expect(clean).not.toMatch(/made-up|bWFk/)
+  })
+
+  it.each([
+    "getaddrinfo ENOTFOUND made-up-documents-123456789012.s3.us-east-2.amazonaws.com",
+    "No access to arn:aws:s3:::made-up-documents-123456789012/bot/status.json",
+  ])("hides the bucket, whose name holds the AWS account: %s", (text) => {
+    vi.stubEnv("DOCUMENTS_BUCKET", "made-up-documents-123456789012")
+    try {
+      const reason = reasonOf(new Error(text))
+      expect(reason).toContain("[a secret was here]")
+      expect(reason).not.toContain("123456789012")
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("leaves settings that are not secret, and values too short to be one", () => {

@@ -5,6 +5,7 @@
 import { spawnSync } from "node:child_process"
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -153,6 +154,8 @@ describe("ktrader-web", () => {
           PATH: `${at("bin")}:${process.env.PATH}`,
           KTRADER_ETC: at("etc"),
           KTRADER_RUN: at("run"),
+          KTRADER_PROGRAMS: at("programs"),
+          KTRADER_UNITS: at("units"),
         },
       }
     )
@@ -168,7 +171,8 @@ describe("ktrader-web", () => {
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "ktrader-web-"))
-    for (const folder of ["bin", "etc", "run"]) mkdirSync(at(folder))
+    for (const folder of ["bin", "etc", "run", "programs", "units"])
+      mkdirSync(at(folder))
     writeFileSync(at("etc/aws.conf"), 'REGION="us-east-2"\n')
     writeFileSync(at("etc/web.env"), "PORT=3123\nKTRADER_JOBS=on\n")
     fake(
@@ -297,6 +301,28 @@ describe("ktrader-web", () => {
   })
 
   describe("a new version", () => {
+    const NEWS = "ktrader-web-job@news.timer"
+    /** The files in the image of a version: those of this commit until a test changes them. */
+    const inImage = (tag: string, file: string): string =>
+      at(`images/${tag}/${file}`)
+    const onServer = (file: string): string =>
+      readFileSync(at(`units/${file}`), "utf8")
+    /** Moves the job news to another minute in the image of the version. */
+    const moveNews = (tag: string): string => {
+      const moved = read(`aws/${NEWS}`).replace(
+        /^OnCalendar=.*$/m,
+        "OnCalendar=*:07:00"
+      )
+      writeFileSync(inImage(tag, NEWS), moved)
+      return moved
+    }
+    const timersOnServer = (): string[] =>
+      readdirSync(at("units")).filter((file) => file.endsWith(".timer"))
+    beforeEach(() => {
+      for (const tag of ["next", "before"])
+        cpSync(AWS, at(`images/${tag}`), { recursive: true })
+    })
+
     /** `migrates`: the deploy step ends well. `label`: the commit that the image says it is of. */
     const docker = (migrates: boolean, label = COMMIT): void =>
       fake(
@@ -304,6 +330,11 @@ describe("ktrader-web", () => {
         `case "$1 $2" in
         "image inspect") echo ${label} ;;
         "run --rm") exit ${migrates ? 0 : 1} ;;
+        "create ktrader-web:"*) echo "made-of-\${2#*:}" ;;
+        "cp made-of-"*)
+          [[ $2 == *:/app/apps/web/deploy/aws/. ]] || exit 1
+          from=\${2%%:*}
+          cp -r "${at("images")}/\${from#made-of-}/." "$3" ;;
         esac`
       )
     /** The order in which the tables and the app were changed. */
@@ -313,7 +344,7 @@ describe("ktrader-web", () => {
         .flatMap((call) =>
           call.includes("migrate-live.ts --server")
             ? ["migrate"]
-            : call.startsWith("systemctl restart")
+            : call === "systemctl restart ktrader-web"
               ? ["restart"]
               : / tag (\S+) ktrader-web:latest/.exec(call)
                 ? [/ tag (\S+) /.exec(call)?.[1] ?? ""]
@@ -338,6 +369,66 @@ describe("ktrader-web", () => {
       docker(true, "f".repeat(40))
       expect(run("update", COMMIT).status).toBe(1)
       expect(steps()).toEqual([])
+    })
+
+    it("brings its script, its unit and its timers along", () => {
+      expect(run("setup").status).toBe(0)
+      expect(timersOnServer()).toContain(NEWS)
+      rmSync(at("calls"))
+      const moved = moveNews("next")
+      writeFileSync(inImage("next", "ktrader-web-job@fresh.timer"), "fresh\n")
+      rmSync(inImage("next", "ktrader-web-job@books.timer"))
+      writeFileSync(inImage("next", "ktrader-web.service"), "another unit\n")
+      const script = `${read("aws/ktrader-web.sh")}# of the new version\n`
+      writeFileSync(inImage("next", "ktrader-web.sh"), script)
+      docker(true)
+      fake("curl", "")
+
+      expect(run("update", COMMIT).status).toBe(0)
+      expect(onServer(NEWS)).toBe(moved)
+      expect(onServer("ktrader-web.service")).toBe("another unit\n")
+      expect(readFileSync(at("programs/ktrader-web"), "utf8")).toBe(script)
+      expect(timersOnServer()).toContain("ktrader-web-job@fresh.timer")
+      expect(timersOnServer()).not.toContain("ktrader-web-job@books.timer")
+
+      const systemd = calls()
+        .split("\n")
+        .filter((call) => call.startsWith("systemctl "))
+      const place = (call: string): number => {
+        expect(systemd).toContain(call)
+        return systemd.indexOf(call)
+      }
+      place("systemctl disable --now ktrader-web-job@books.timer")
+      place("systemctl enable --now ktrader-web-job@fresh.timer")
+      // The app starts by the new unit. Of the timers only the one that moved starts again.
+      expect(place("systemctl daemon-reload")).toBeLessThan(
+        place("systemctl restart ktrader-web")
+      )
+      expect(
+        systemd.filter((call) => call.startsWith("systemctl restart"))
+      ).toEqual([`systemctl restart ${NEWS}`, "systemctl restart ktrader-web"])
+    })
+
+    it("changes nothing when its files cannot be read", () => {
+      expect(run("setup").status).toBe(0)
+      rmSync(at("calls"))
+      rmSync(at("images/next"), { recursive: true })
+      docker(true)
+      const { status, said } = run("update", COMMIT)
+      expect(status).toBe(1)
+      expect(said).toContain("Nothing was changed.")
+      expect(steps()).toEqual([])
+    })
+
+    it("leaves its timers behind when it is taken back", () => {
+      expect(run("setup").status).toBe(0)
+      moveNews("next")
+      writeFileSync(inImage("next", "ktrader-web-job@fresh.timer"), "fresh\n")
+      docker(true)
+      fake("curl", "exit 7")
+      expect(run("update", COMMIT).status).toBe(1)
+      expect(onServer(NEWS)).toBe(read(`aws/${NEWS}`))
+      expect(timersOnServer()).not.toContain("ktrader-web-job@fresh.timer")
     })
 
     it("is taken back when it does not answer", () => {

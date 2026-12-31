@@ -49,9 +49,15 @@ describe("GET /api/jobs/health", () => {
       expect(await lateWith(env)).toEqual(
         expect.arrayContaining(["news", "record", "pack"])
       )
-    const late = await lateWith({ KTRADER_JOBS: "on" })
-    expect(late).toContain("news")
-    for (const job of ["record", "pack"]) expect(late).not.toContain(job)
+    // Machine a runs the jobs and b names it. The load balancer asks either.
+    for (const env of [
+      { KTRADER_JOBS: "on" },
+      { KTRADER_JOBS: "off", KTRADER_ADDRESS: "http://jobs.ktrader.test:3000" },
+    ] as Record<string, string>[]) {
+      const late = await lateWith(env)
+      expect(late).toContain("news")
+      for (const job of ["record", "pack"]) expect(late).not.toContain(job)
+    }
   })
 
   it("answers in words, without a secret, when the store is away", async () => {
