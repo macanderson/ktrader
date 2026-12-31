@@ -93,7 +93,8 @@ resource "aws_iam_instance_profile" "coins" {
 
 resource "aws_instance" "coins" {
   ami = data.aws_ssm_parameter.linux.value
-  # 4 GB: each of the 44 streams compresses with a window of its own.
+  # 4 GB. The recorder held 1.4 GB with these lists: each of its 44 streams compresses with a window of its
+  # own (zstd in apps/tape/segment.go). coins.sh.tpl tells Go to stay under 3 GB.
   instance_type          = "t4g.medium"
   subnet_id              = data.aws_subnet.public.id
   vpc_security_group_ids = [data.aws_security_group.outbound_only.id]

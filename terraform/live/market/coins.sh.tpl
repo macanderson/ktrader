@@ -31,6 +31,8 @@ Environment=TAPE_KRAKEN_PAIRS=${kraken_pairs}
 Environment=TAPE_BITSTAMP_PAIRS=${bitstamp_pairs}
 Environment=TAPE_KRAKEN_TOKEN_CONNECTIONS=${kraken_token_connections}
 Environment=TAPE_DIR=/var/lib/ktrader-coins/files
+# The machine has 4 GB. Near this, Go frees memory more often, before the system ends the process.
+Environment=GOMEMLIMIT=3GiB
 ExecStart=/usr/local/bin/ktrader-tape coins
 Restart=always
 RestartSec=5
