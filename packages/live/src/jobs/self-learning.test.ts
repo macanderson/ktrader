@@ -20,9 +20,10 @@ import { beginNightlyTrust, readTrust } from "../trust"
 import { readHistoryState, runHistory } from "./history"
 import { BULK_PACE } from "./kalshi"
 import { learn } from "./learn"
-import { KALSHI_LEASE, takeLease } from "./lease"
+import { KALSHI_LEASE, takeLease, takeTurns } from "./lease"
 import { runNights } from "./nights"
 import type { NightsRequest } from "./nights"
+import { sleep } from "./report"
 import { runSelfLearning, selfLearningReaders } from "./self-learning"
 import type { SelfLearningOrder } from "./self-learning"
 import { blobLike } from "./testing/market"
@@ -396,24 +397,66 @@ describe("a turn of learning by the bot's server", () => {
     expect((await store.read(LEASE))?.etag).toBe(lease)
   })
 
-  it("goes away when somebody else has the lease, and goes on when it has run out", async () => {
+  it("waits for three minutes while somebody else has the lease, and goes on when it has run out", async () => {
+    vi.useFakeTimers({ now: NOW })
     const store = await left()
     const before = await textsIn(store)
     const { load, asked } = past()
     const { openIndex, asked: days } = index()
-    const clock = clockAt(NOW)
+    vi.setSystemTime(NOW)
     // A job that died has it until its time is over.
     await takeLease(store, KALSHI_LEASE, NOW, NOW + 10 * MINUTE)
-    const turn = (changes?: Partial<SelfLearningOrder>) => {
-      const order = orderAt(clock.now(), changes)
-      return runSelfLearning({ store, clock, order, load, openIndex })
+    const turn = async (
+      ms: number,
+      changes?: Partial<SelfLearningOrder>
+    ): Promise<string> => {
+      const order = orderAt(Date.now(), changes)
+      const clock = systemClock
+      const ended = runSelfLearning({ store, clock, order, load, openIndex })
+      await vi.advanceTimersByTimeAsync(ms)
+      return (await ended).state
     }
-    expect((await turn()).state).toBe("busy")
-    expect((await turn({ nights: [] })).state).toBe("busy")
+    // The night has waited for it. What comes after that does not wait once more.
+    expect(await turn(190 * SECOND)).toBe("busy")
+    expect(await turn(190 * SECOND, { nights: [] })).toBe("busy")
     expect([asked, days]).toEqual([[], []])
     expect(await textsIn(store)).toEqual(before)
-    clock.pass(10 * MINUTE)
-    expect((await turn()).state).toBe("up_to_date")
+    vi.setSystemTime(NOW + 10 * MINUTE - SECOND)
+    expect(await turn(10 * SECOND)).toBe("up_to_date")
+  })
+
+  it("gets its turn from a job that gives the lease back while somebody waits", async () => {
+    vi.useFakeTimers({ now: NOW })
+    for (const order of [
+      orderAt(NOW),
+      orderAt(NOW, { nights: [] }),
+      orderAt(NOW, { nights: [], nightly: [HOURS] }),
+    ]) {
+      vi.setSystemTime(NOW)
+      const store = await left()
+      vi.setSystemTime(NOW)
+      const history = await takeTurns({
+        ...{ store, job: KALSHI_LEASE, name: "history", clock: systemClock },
+        until: NOW + 13 * MINUTE,
+      })
+      const ended = runSelfLearning({
+        ...{ store, clock: systemClock, order, load: past().load },
+        openIndex: index().openIndex,
+      })
+      // The history job reads one piece after the other all the time.
+      const works = (async () => {
+        for (let piece = 0; piece < 38; piece++) {
+          await history?.next()
+          await sleep(systemClock, 10 * SECOND)
+        }
+      })()
+      await vi.advanceTimersByTimeAsync(400 * SECOND)
+      expect(await ended).toMatchObject({
+        state: "up_to_date",
+        moved: { usual: { [WINDOWS]: NOW + 9 * MINUTE - 15 * MINUTE } },
+      })
+      await works
+    }
   })
 
   it("learns from saved days while another job has the lease, whatever else waits for it", async () => {

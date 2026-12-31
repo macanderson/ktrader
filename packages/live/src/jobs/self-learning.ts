@@ -31,7 +31,7 @@ import type { Lessons } from "../trust"
 import { DATASETS } from "./history"
 import { bulkRest } from "./kalshi"
 import { learn, sentenceOf } from "./learn"
-import { KALSHI_LEASE, takeLease } from "./lease"
+import { KALSHI_LEASE, SERVER_PLACE, waitForLease } from "./lease"
 import { indexFrom } from "./nightly-days"
 import { NIGHTLY_COINS, runNights } from "./nights"
 import type { NightsRequest } from "./nights"
@@ -42,6 +42,12 @@ const SECOND = 1_000
 /** For giving the lease back and for the report. */
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
+/**
+ * So much of a turn is left for learning when the wait for the lease was in vain, and for
+ * reading when it was not. Of a turn of the bot (`TURN_MS` in `apps/bot/src/self-learning.ts`)
+ * three minutes are for the wait then: a job that takes turns gives the lease back after two.
+ */
+const LEFT_AFTER_WAIT_MS = 215 * SECOND
 
 /** What is late, and how much time there is for it. */
 export interface SelfLearningOrder {
@@ -68,7 +74,7 @@ export interface SelfLearningReport {
     | "up_to_date"
     /** There is more to learn than fits into one turn, or something failed. The next turn goes on. */
     | "behind"
-    /** Another job reads Kalshi's past right now, or waits for its turn. Saved days were learned from all the same. */
+    /** Another job reads Kalshi's past, and this one waited for its turn in vain. Saved days were learned from all the same. */
     | "busy"
   /** What went wrong, in plain sentences. */
   problem: string | null
@@ -121,6 +127,8 @@ export async function runSelfLearning(
 ): Promise<SelfLearningReport> {
   const { store, clock, order, load, openIndex, signal } = request
   const { until, usual, nightly, nights } = order
+  // One wait for the whole turn, whatever asks for the lease first.
+  const waitUntil = until - LEFT_AFTER_WAIT_MS
   const before = await progressOf(store, order)
   const problems: string[] = []
   const reportOf = async (
@@ -144,6 +152,7 @@ export async function runSelfLearning(
       coins: NIGHTLY_COINS.filter(({ id }) => nights.includes(id)),
       deadline: until,
       isStandIn: true,
+      waitUntil,
     })
     if (did.state === "busy") isBusy = true
     else if (did.state !== "up_to_date") isBehind = true
@@ -151,7 +160,7 @@ export async function runSelfLearning(
   }
 
   try {
-    if ((await beginMissing(request)) === "busy") isBusy = true
+    if ((await beginMissing(request, waitUntil)) === "busy") isBusy = true
   } catch (error) {
     problems.push(sentenceOf(error))
   }
@@ -164,6 +173,7 @@ export async function runSelfLearning(
     signal,
     trustOnly: { usual, nightly },
     isStandIn: true,
+    waitUntil,
   })
   if (problem !== null) problems.push(problem)
   if (state === "busy") isBusy = true
@@ -209,22 +219,19 @@ function movedSince(
  * whoever holds it may replace the days that are read here, and one that is gone would be
  * passed over in silence.
  */
-async function beginMissing({
-  store,
-  clock,
-  order: { nightly, until },
-  signal,
-}: SelfLearningRequest): Promise<"done" | "busy"> {
+async function beginMissing(
+  { store, clock, order: { nightly, until }, signal }: SelfLearningRequest,
+  waitUntil: number
+): Promise<"done" | "busy"> {
   const missing: PastSeries[] = []
   for (const series of nightly)
     if (!(await readTrust(store, series, "nightly"))) missing.push(series)
   if (missing.length === 0) return "done"
-  const lease = await takeLease(
-    store,
-    KALSHI_LEASE,
-    clock.now(),
-    until + LEASE_MARGIN_MS
-  )
+  const lease = await waitForLease({
+    ...{ store, clock, signal, waitUntil, job: KALSHI_LEASE },
+    until: until + LEASE_MARGIN_MS,
+    ...SERVER_PLACE,
+  })
   if (!lease) return "busy"
   const isOver = (): boolean =>
     signal?.aborted === true || clock.now() > until - END_MARGIN_MS

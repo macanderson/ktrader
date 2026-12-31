@@ -23,7 +23,13 @@ import type { NightsState } from "../nights"
 import { advanceStrategies } from "../strategies"
 import { advanceTrust } from "../trust"
 import { readTurns } from "./learn-turns"
-import { KALSHI_LEASE, takeLease } from "./lease"
+import {
+  HEAD_START_MS,
+  KALSHI_LEASE,
+  SERVER_PLACE,
+  takeLease,
+  waitForLease,
+} from "./lease"
 import type { Lease, Queued } from "./lease"
 import { abortAt, problemOf } from "./report"
 
@@ -39,18 +45,12 @@ const SECOND = 1_000
 const LONGEST_STEP_MS = 200 * SECOND
 /** Held for a whole run, so that a run started in the meantime does not learn the same. */
 const LEARNING_LEASE = "learning"
-/**
- * Learning is asked for again within the minute, and keeps its place in line until then.
- * What it learns is what the bot trades by, so it comes before a job that has not waited
- * for five minutes yet.
- */
+/** The minute job asks again within the minute, and keeps its place in line until then. The bot's server waits instead. */
 const PLACE: Queued = {
   name: "learning",
   forMs: 90 * SECOND,
-  headStartMs: 300 * SECOND,
+  headStartMs: HEAD_START_MS,
 }
-/** The bot's server comes back a quarter of an hour later. Its time counts until then, and nobody waits for it. */
-const PLACE_OF_SERVER: Queued = { ...PLACE, forMs: 0 }
 /** How long after its end a run that never came back still blocks the next one. */
 const LEASE_MARGIN_MS = 30 * SECOND
 
@@ -81,6 +81,8 @@ export interface LearnTrustRequest extends LearnTools {
   }
   /** Set by the bot's server when it learns in place of the web app. The trust then says so (`standInFrom` in `trust.ts`). */
   isStandIn?: boolean
+  /** Until when it waits for its turn at Kalshi: `waitUntil` of `waitForLease`. */
+  waitUntil?: number
 }
 
 export interface LearnReport {
@@ -145,7 +147,9 @@ export async function learn(
   // The bot's server says itself what is late. The turns are those of the minute job, which
   // has the strategies to catch up with whatever the server has learned.
   const turns = "trustOnly" in request ? null : await readTurns(store)
-  const place = turns ? PLACE : PLACE_OF_SERVER
+  /** When a lease runs out that this run did not give back. */
+  const end = until + LEASE_MARGIN_MS
+  const { signal, cancel } = abortAt(clock, until, request.signal)
   // Most minutes there is nothing new, and then nothing is written at all:
   // the leases are only taken when something has to be read.
   const leases = new Map<string, Lease>()
@@ -157,17 +161,27 @@ export async function learn(
     /** Whether Kalshi was asked for it in this step. */
     hasTurn: boolean
   } = { stopped: null, series: "", hasTurn: false }
-  const take = async (job: string, queued?: Queued): Promise<void> => {
+  const take = async (
+    job: string,
+    ask = () => takeLease(store, job, clock.now(), end)
+  ): Promise<void> => {
     if (leases.has(job)) return
     if (reading.stopped !== null) throw new NotNow()
-    const end = until + LEASE_MARGIN_MS
-    const lease = await takeLease(store, job, clock.now(), end, queued)
+    const lease = await ask()
     if (!lease) {
       reading.stopped = "busy"
       throw new NotNow()
     }
     leases.set(job, lease)
   }
+  const takeKalshi = (): Promise<Lease | null> =>
+    "trustOnly" in request
+      ? waitForLease({
+          ...{ store, clock, signal, job: KALSHI_LEASE, until: end },
+          ...SERVER_PLACE,
+          waitUntil: request.waitUntil,
+        })
+      : takeLease(store, KALSHI_LEASE, clock.now(), end, PLACE)
   /** `from` is the first close that is wanted. 0 for somebody who does not know yet where to begin. */
   const takeTurn = async (from: number): Promise<void> => {
     if (reading.hasTurn) return
@@ -180,7 +194,7 @@ export async function learn(
       await kalshi.release()
     }
     await take(LEARNING_LEASE)
-    await take(KALSHI_LEASE, place)
+    await take(KALSHI_LEASE, takeKalshi)
     reading.hasTurn = true
     await turns?.begin(reading.series, now)
   }
@@ -222,7 +236,6 @@ export async function learn(
     }
   )
 
-  const { signal, cancel } = abortAt(clock, until, request.signal)
   /** Asked anew each time: the time runs out while a step reads. */
   const isOver = (): boolean => signal.aborted
   const now = (): number => clock.now()

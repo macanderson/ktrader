@@ -103,8 +103,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 - **A bot's server can learn in their place.** While what a bot trades by is hours late, it
   does the learning of the minute job and the nights job, with their functions, documents,
   and lease ("Learning in place of the web app" in `docs/bot.md`). The results of strategies,
-  the datasets, and the archive wait for the jobs. Whoever finds the lease taken comes back
-  later. A run that died with it holds the others up until it runs out, 14 minutes after that
+  the datasets, and the archive wait for the jobs. While the lease is taken it learns from
+  saved days and waits for its turn. A run that died with it holds the others up until it runs out, 14 minutes after that
   run began at most.
 - **Strangers use the same allowance.** A server can share its address, and Kalshi gives
   each address 600 tokens and 200 more a second, whoever asks. So it refuses requests however
@@ -152,9 +152,11 @@ them and the recorder's check together against a Kalshi that refuses seven of ei
   recorder's nightly check wait up to five minutes for a turn. A job whose turn did not come
   reports `busy`, or `behind` when it had one, and its next run within two hours counts as having
   waited since then. So the check, which asks once an hour, gets its turn after a few hours at
-  the latest. A lease runs out by itself soon after its job's time is up.
+  the latest. A lease runs out by itself soon after its job's time is up. Each job has a name
+  of its own in the line. Under the name of another one it would end that one's place.
 - **Learning comes a little earlier.** It asks once a minute, keeps its place until the next
-  run, and stands before everybody who has waited for less than five minutes. The days
+  run, and stands before everybody who has waited for less than five minutes. So does the
+  bot's server (`SERVER_PLACE`), which waits up to three minutes in each of its turns. The days
   before learning began come last of all: they are read only while nobody else waits.
 - **Every series gets its turn at learning.** The one that was read longest ago is next
   (`jobs/learn-turns.ts`), and the order of `PAST_SERIES` decides between equals. While a

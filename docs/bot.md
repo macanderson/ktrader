@@ -1035,9 +1035,10 @@ functions (`runSelfLearning` in `packages/live/src/jobs/self-learning.ts`), only
 series and coins that the bots of this server trade. There is one process at a time for all of
 them, because the container has no memory for one a bot: the first thread starts it, and each
 bot with real money tells it what it trades by (`Crew.learned`). So its lines are in the live
-log of the paper bots. A turn takes 400 seconds at most. The next one comes
+log of the paper bots. A turn takes 400 seconds at most. For up to three minutes of them it
+waits for its turn at Kalshi, and what the datasets hold it learns without one. The next one comes
 two minutes later while there is more to learn, a quarter of an hour later when something
-went wrong or the lease was taken, and otherwise when something is four hours late again.
+went wrong or the wait was in vain, and otherwise when something is four hours late again.
 `apps/bot/src/self-learning.ts` decides when, by what that thread reads every minute anyway:
 nothing more is read, and while the jobs work nothing starts.
 

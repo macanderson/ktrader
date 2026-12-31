@@ -43,7 +43,7 @@ export const LATE_MS = 4 * HOUR
 export const FIRST_WAIT_MS = 15 * MINUTE
 /** What has waited this long goes along with what is late. Otherwise it would soon need a turn of its own. */
 const ALONG_MS = HOUR
-/** A turn can hold the lease for this long, and a job that comes back waits for it. */
+/** Waiting for its turn at Kalshi is in it. A turn can hold the lease for the rest, and a job that comes back waits for it. */
 export const TURN_MS = 400 * SECOND
 /** This long after its turn a process is told to end, and then it is killed. */
 export const GRACE_MS = 30 * SECOND
@@ -176,7 +176,7 @@ export function createSelfLearning({
   let hasStopped = false
   /** What was learned in place of the web app and not by the web app since, by `keyOf`. */
   const standsIn = new Set<string>()
-  const told = { done: -Infinity, problem: -Infinity }
+  const told = { done: -Infinity, problem: -Infinity, busy: -Infinity }
   const onceAnHour = (what: keyof typeof told, tell: () => void): void => {
     if (clock.now() - told[what] < HOUR) return
     told[what] = clock.now()
@@ -259,6 +259,14 @@ export function createSelfLearning({
         log(
           "warn",
           `The bot's server tried to learn in place of the web app and could not do all of it. It tries again in ${LONG_PAUSE_MS / MINUTE} minutes, and the bot trades on with what was learned last. ${problem}`,
+          about
+        )
+      )
+    else if (report?.state === "busy")
+      onceAnHour("busy", () =>
+        log(
+          "info",
+          `The bot's server waited in vain for its turn to learn in place of the web app: another job reads Kalshi's past. It keeps its place, tries again in ${LONG_PAUSE_MS / MINUTE} minutes, and the bot trades on with what was learned last.`,
           about
         )
       )

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { systemClock } from "../clock"
 import {
   LEASE_PATIENCE_MS,
+  SERVER_PLACE,
   takeLease,
   takeTurns,
   TURN_MS,
@@ -137,6 +138,28 @@ describe("waitForLease", () => {
     stop.abort()
     await vi.advanceTimersByTimeAsync(5 * SECOND)
     expect(await stopped).toBeNull()
+  })
+
+  it("waits until the moment that it was told, and with its head start before one that came a little earlier", async () => {
+    const store = memoryStore()
+    const held = await takeLease(store, "kalshi", NOW, NOW + 20 * MINUTE)
+    const tools = { store, job: "kalshi", clock: systemClock }
+    const until = NOW + 20 * MINUTE
+    const short = waitForLease({ ...tools, until, waitUntil: NOW + MINUTE })
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(await short).toBeNull()
+
+    const archive = wait(store)
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    const server = waitForLease({ ...tools, until, ...SERVER_PLACE })
+    await vi.advanceTimersByTimeAsync(SECOND)
+    await held?.release()
+    await vi.advanceTimersByTimeAsync(10 * SECOND)
+    const lease = await server
+    expect(lease).not.toBeNull()
+    await lease?.release()
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    expect(await archive).not.toBeNull()
   })
 
   it("serves those who wait in the order in which they came", async () => {

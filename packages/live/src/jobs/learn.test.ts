@@ -601,7 +601,7 @@ describe("learn", () => {
     expect(await run()).toBe(1)
   })
 
-  it("learns in place of the web app without waiting for a turn, and leaves the turns to the minute job", async () => {
+  it("learns in place of the web app whenever it is told to, and leaves the turns to the minute job", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
     const past = fakePast(SHORT)
@@ -704,6 +704,28 @@ describe("learn", () => {
     }
     expect((await learn(request)).state).toBe("busy")
     expect(asked).toEqual([])
+  })
+
+  it("keeps its place in line when the bot's server asks right after it", async () => {
+    const store = blobLike()
+    const { load, asked } = fakePast(SHORT)
+    const clock = clockAt(NOW)
+    const held = await takeLease(store, KALSHI_LEASE, NOW, NOW + 20 * MINUTE)
+    const until = NOW + 4 * MINUTE
+    const tools = { store, load, clock, until }
+    expect((await learn({ ...tools, viewer })).state).toBe("busy")
+    clock.pass(SECOND)
+    const trustOnly = { usual: ["KXBTC15M"], nightly: [] }
+    const server = { ...tools, trustOnly, isStandIn: true, waitUntil: NOW }
+    expect((await learn(server)).state).toBe("busy")
+    await held?.release()
+    // The minute job comes back within the minute. Whoever has no place waits for it.
+    const now = NOW + 30 * SECOND
+    expect(await takeLease(store, KALSHI_LEASE, now, now + MINUTE)).toBeNull()
+    clock.pass(MINUTE)
+    expect(asked).toEqual([])
+    await learn({ ...tools, viewer })
+    expect(asked).not.toEqual([])
   })
 
   it("leaves the reading to a run that is already at it", async () => {

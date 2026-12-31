@@ -41,7 +41,7 @@ import {
   rememberNights,
 } from "../nights"
 import { DATASETS } from "./history"
-import { KALSHI_LEASE, takeLease, waitForLease } from "./lease"
+import { KALSHI_LEASE, SERVER_PLACE, waitForLease } from "./lease"
 import type { Lease } from "./lease"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -72,10 +72,12 @@ export interface NightsRequest extends JobTools {
   coins?: readonly Coin[]
   /**
    * Set by the bot's server when it makes the nights in place of the web app
-   * (`self-learning.ts`). The note of the nights then says so. And it does not wait for its
-   * turn while another job reads Kalshi's past: it looks again later.
+   * (`self-learning.ts`). The note of the nights then says so, and it stands in line under
+   * the server's name.
    */
   isStandIn?: boolean
+  /** Until when it waits for its turn at Kalshi: `waitUntil` of `waitForLease`. */
+  waitUntil?: number
 }
 
 export interface NightsDid {
@@ -141,13 +143,12 @@ export async function runNights(
       if ((state.nights[coin.id] ?? 0) < newest)
         work.push(await workFor(store, coin, newest))
     if (work.some(({ missing }) => missing.length > 0)) {
-      const [job, until] = [KALSHI_LEASE, end + LEASE_MARGIN_MS]
-      lease = isStandIn
-        ? await takeLease(store, job, clock.now(), until)
-        : await waitForLease({
-            ...{ store, job, clock, until, signal },
-            name: "nights",
-          })
+      lease = await waitForLease({
+        ...{ store, clock, signal, job: KALSHI_LEASE },
+        until: end + LEASE_MARGIN_MS,
+        ...(isStandIn ? SERVER_PLACE : { name: "nights" }),
+        waitUntil: request.waitUntil,
+      })
       if (!lease) did.state = "busy"
     }
     const turnEnd = Math.min(end - LONGEST_STEP_MS, clock.now() + TURN_MS)

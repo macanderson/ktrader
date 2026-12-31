@@ -409,29 +409,42 @@ describe("runNights", () => {
     expect(asked).toEqual([])
   })
 
-  it("goes away at once when another job reads there and it is not to wait", async () => {
+  it("waits for as long as it was told in place of the web app, and in a line of its own", async () => {
+    vi.useFakeTimers({ now: NOW })
     const store = await lastNight(ETHER)
-    const clock = clockAt(NOW)
-    const { openIndex, asked } = index(clock)
-    await takeLease(store, KALSHI_LEASE, NOW, NOW + 20 * MINUTE)
-    const held = (await store.read("jobs/leases/kalshi.json"))?.etag
-    const request = {
-      store,
-      clock,
-      openIndex,
-      coins: ETHER,
-      deadline: NOW + 800 * SECOND,
-      isStandIn: true,
-    }
-    // The clock never moves, so a run that waited would never end.
-    expect((await runNights(request)).did.state).toBe("busy")
+    vi.setSystemTime(NOW)
+    const held = await takeLease(store, KALSHI_LEASE, NOW, NOW + HOUR)
+    const asked: number[] = []
+    const run = () =>
+      runNights({
+        store,
+        clock: systemClock,
+        openIndex: (coin) => (to) => {
+          asked.push(to)
+          return Promise.resolve(dayOf(coin, to))
+        },
+        coins: ETHER,
+        deadline: Date.now() + 800 * SECOND,
+        isStandIn: true,
+        waitUntil: Date.now() + 2 * MINUTE,
+      })
+    const first = run()
+    await vi.advanceTimersByTimeAsync(2 * MINUTE)
+    expect((await first).did.state).toBe("busy")
     expect(asked).toEqual([])
-    // And the job that is at it does not have to hurry for somebody who has gone.
-    expect((await store.read("jobs/leases/kalshi.json"))?.etag).toBe(held)
-    clock.pass(20 * MINUTE)
-    const deadline = clock.now() + 800 * SECOND
-    const { did } = await runNights({ ...request, deadline })
-    expect(did).toMatchObject({ state: "up_to_date", nights: { ETH: 1 } })
+
+    // Nobody without a place gets there before it. The nights job, which waits as well, came later.
+    const second = run()
+    await vi.advanceTimersByTimeAsync(SECOND)
+    await held?.release()
+    expect(
+      await takeLease(store, KALSHI_LEASE, Date.now(), Date.now() + MINUTE)
+    ).toBeNull()
+    await vi.advanceTimersByTimeAsync(10 * SECOND)
+    expect((await second).did).toMatchObject({
+      state: "up_to_date",
+      nights: { ETH: 1 },
+    })
   })
 
   it("says that it needs file storage", async () => {

@@ -7,12 +7,11 @@
  * came first. There are three ways to it:
  * - `takeTurns`, for a job that waits for its turn and gives the lease back in between
  *   whenever somebody waits: the datasets and the archive.
- * - `waitForLease`, for one that waits and then keeps it: the nights, and the recorder's
- *   nightly check.
+ * - `waitForLease`, for one that waits and then keeps it: the nights, the recorder's
+ *   nightly check, and the bot's server (`self-learning.ts`).
  * - `takeLease`, for one that asks again later. Learning does that every minute, and keeps
  *   its place in line until then (`Queued`). A job without a place gets the lease only when
- *   nobody waits: the days before learning began (`earlier-days.ts`), and the bot's server when
- *   it makes the nights (`self-learning.ts`).
+ *   nobody waits: the days before learning began (`earlier-days.ts`).
  *
  * Whoever leaves without a turn and comes back under the same name within `KEPT_MS` has
  * waited all the time. Otherwise a job that never gets there in one run would never get there.
@@ -45,6 +44,16 @@ export const LEASE_PATIENCE_MS = 300 * SECOND
  * up. The rarest job comes once an hour (the pack job), and not always at the same minute.
  */
 const KEPT_MS = 7_200 * SECOND
+/**
+ * What learning reads is what the bots trade by. So it comes before a job that has not
+ * waited for this long yet.
+ */
+export const HEAD_START_MS = 300 * SECOND
+/**
+ * The place of the bot's server, for all that it reads. The name is its own: whoever asks
+ * under the name of another job renews that job's place, or ends it.
+ */
+export const SERVER_PLACE = { name: "bot-server", headStartMs: HEAD_START_MS }
 /** How long a job reads that takes turns before it looks whether somebody waits. */
 export const TURN_MS = 120 * SECOND
 
@@ -192,6 +201,10 @@ export interface WaitForLease {
   until: number
   /** The same in every run, so that the next one keeps the place of this one. */
   name?: string
+  /** So much earlier than it came does the job stand in line. */
+  headStartMs?: number
+  /** Nobody waits after this moment. Left out, a job waits for `LEASE_PATIENCE_MS`. */
+  waitUntil?: number
   signal?: AbortSignal
 }
 
@@ -202,16 +215,17 @@ export async function waitForLease({
   clock,
   until,
   name = randomUUID(),
+  headStartMs = 0,
+  waitUntil = clock.now() + LEASE_PATIENCE_MS,
   signal,
 }: WaitForLease): Promise<Lease | null> {
-  const since = clock.now()
+  const since = clock.now() - headStartMs
   for (;;) {
     const now = clock.now()
     const place = { name, since, until: now + WANTED_MS }
     const lease = await take(store, job, now, until, place)
     if (lease) return lease
-    if (signal?.aborted || now + LOOK_AGAIN_MS > since + LEASE_PATIENCE_MS)
-      return null
+    if (signal?.aborted || now + LOOK_AGAIN_MS > waitUntil) return null
     await standInLine(store, job, now, place)
     await sleep(clock, LOOK_AGAIN_MS)
   }

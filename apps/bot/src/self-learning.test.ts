@@ -437,14 +437,23 @@ describe("a turn that goes wrong", () => {
     expect(bot.turns).toHaveLength(1)
   })
 
-  it("leaves the work to whoever holds the lease, without a word", async () => {
+  it("says once an hour that it waited for its turn in vain, and tries again every quarter of an hour", async () => {
     const bot = await late()
-    bot.turn().finish({ state: "busy" })
-    await bot.pass(LONG_PAUSE_MS - MINUTE)
-    expect(bot.turns).toHaveLength(1)
-    await bot.pass(2 * MINUTE)
-    expect(bot.turns).toHaveLength(2)
-    expect(bot.lines).toEqual([])
+    let ends = 0
+    await bot.pass(2 * HOUR, () => {
+      if (bot.turns.length === ends) return
+      ends = bot.turns.length
+      bot.turn().finish({ state: "busy" }, "the report")
+    })
+    expect(bot.turns.length).toBeGreaterThanOrEqual(7)
+    expect(bot.turns.length).toBeLessThanOrEqual(9)
+    const line = {
+      level: "info",
+      message:
+        "The bot's server waited in vain for its turn to learn in place of the web app: another job reads Kalshi's past. It keeps its place, tries again in 15 minutes, and the bot trades on with what was learned last.",
+      detail: "the report",
+    }
+    expect(bot.lines).toEqual([line, line])
   })
 
   it("does not hurry when a whole turn was not enough for anything", async () => {
