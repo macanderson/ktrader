@@ -185,6 +185,10 @@ resource "aws_route53_zone" "internal" {
   vpc {
     vpc_id = data.aws_vpc.main.id
   }
+  # The bot's network is added in bot.tf.
+  lifecycle {
+    ignore_changes = [vpc]
+  }
 }
 
 resource "aws_route53_record" "database" {

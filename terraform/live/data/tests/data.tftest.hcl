@@ -4,6 +4,12 @@ mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{}" }
   }
+  mock_data "aws_vpc" {
+    defaults = { cidr_block = "10.0.0.0/16" }
+  }
+  mock_data "aws_instance" {
+    defaults = { vpc_security_group_ids = ["sg-0123456789abcdef0"] }
+  }
 }
 
 run "the_owner_hears_when_the_database_is_unwell" {
@@ -30,6 +36,13 @@ run "nobody_outside_reaches_the_database" {
       aws_vpc_security_group_ingress_rule.postgres.to_port == 5432
     )
     error_message = "Only machines of the group ktrader-database-clients may reach Postgres."
+  }
+  assert {
+    condition = (
+      aws_vpc_security_group_ingress_rule.bot.cidr_ipv4 == null &&
+      aws_vpc_security_group_ingress_rule.bot.referenced_security_group_id == "sg-0123456789abcdef0"
+    )
+    error_message = "From the default network only the bot's server may reach Postgres, not the whole network."
   }
 }
 

@@ -4,6 +4,7 @@
 #
 #   terraform/run.sh plan             the recorders: live/platform
 #   terraform/run.sh stella plan      Stella's server: live/stella
+#   terraform/run.sh backend plan     the web app as a server: live/backend
 set -euo pipefail
 # Terraform reads the first name, the AWS CLI the second.
 export AWS_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2
@@ -43,4 +44,6 @@ if [[ -z $TF_VAR_alarm_topic ]]; then
 fi
 
 terraform init -input=false -reconfigure -lockfile=readonly -backend-config="bucket=$state" >/dev/null
+# The provider of Vercel wants this name. `backend` keeps its DNS records there.
+export VERCEL_API_TOKEN="${VERCEL_API_TOKEN:-${VERCEL_TOKEN:-}}"
 exec terraform "$@"

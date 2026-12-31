@@ -208,9 +208,10 @@ cannot show it, do not merge.
   (the owner's decisions of 30 and 31 December 2026, `docs/agent.md`). To read or run the live app from a cloud session:
   `node apps/cli/bin/ktrader.mjs help`.
 - **Run data.** Nobody changes what was recorded of a run, and no part of a run is deleted. A run
-  on paper can be deleted whole, a run on an exchange never (the owner's decision of
-  30 December 2026). Whatever counts, shows or trains on the signal log goes through `withoutRuns`
-  in `packages/db/src/deleted-runs.ts`, or data of a deleted run comes back.
+  on paper can be deleted whole (the owner's decision of 30 December 2026), and so can a run on an
+  exchange once it has ended (the owner's decision of 31 December 2026, in place of "never" of the
+  day before: Kalshi keeps its own record). Whatever counts, shows or trains on the signal log goes
+  through `withoutRuns` in `packages/db/src/deleted-runs.ts`, or data of a deleted run comes back.
 - **The owner's choices.** Never add a limit, a lock, a waiting time, a warning or a text whose purpose is to
   protect the owner from the owner's own choices, and remove one where you find it (the owner's decision of
   30 December 2026). Sizes and limits that the owner sets are the owner's settings, and they follow the account
