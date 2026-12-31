@@ -52,15 +52,18 @@ it("never touches a database from a preview, and passes without one", () => {
 })
 
 it("has its scripts inside the type check", () => {
-  const listed = spawnSync(
-    process.execPath,
-    [
-      createRequire(import.meta.url).resolve("typescript/bin/tsc"),
-      "--noEmit",
-      "--listFilesOnly",
-    ],
-    { cwd: inPackage("."), encoding: "utf8" }
-  ).stdout
+  const tsc = (flag: string) =>
+    spawnSync(
+      process.execPath,
+      [createRequire(import.meta.url).resolve("typescript/bin/tsc"), flag],
+      { cwd: inPackage("."), encoding: "utf8" }
+    ).stdout
+  // `allowJs` alone lists a .mjs script and reports no type error in it.
+  const { compilerOptions } = JSON.parse(tsc("--showConfig")) as {
+    compilerOptions: { checkJs?: boolean }
+  }
+  expect(compilerOptions.checkJs).toBe(true)
+  const listed = tsc("--listFilesOnly")
   for (const script of readdirSync(inPackage("scripts")))
     if (/\.[cm]?[jt]s$/.test(script))
       expect(listed).toContain(`/packages/db/scripts/${script}`)
