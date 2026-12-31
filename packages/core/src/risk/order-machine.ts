@@ -297,14 +297,6 @@ export const ordersToRenew = (
       : []
   })
 
-/** Forgets orders that ended before `ts`, so that a long run does not carry all of them along. */
-export const forgetOrders = (ledger: OrderLedger, ts: number): OrderLedger =>
-  Object.fromEntries(
-    Object.entries(ledger).filter(
-      ([, { order }]) => !isOver(order) || order.updatedTs >= ts
-    )
-  )
-
 /** As far ahead as an order may expire, in whole seconds, but not longer than the rule wants it. */
 const nextExpiry = (until: number, now: number): number =>
   Math.min(until, Math.ceil((now + MAX_ORDER_LIFE_MS) / 1_000) * 1_000)

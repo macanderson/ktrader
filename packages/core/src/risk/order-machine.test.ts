@@ -13,7 +13,6 @@ import {
   isHopeless,
   commandsOf,
   endOrder,
-  forgetOrders,
   newClientId,
   noteFill,
   noteOrder,
@@ -266,21 +265,6 @@ describe("the life of an order", () => {
       expect(
         canSettle(noteOrder(pending, orderWith({ status })), "TEST-1")
       ).toBe(true)
-  })
-
-  it("forgets what ended long ago and nothing else", () => {
-    let ledger = started()
-    for (const [clientId, status, updatedTs] of [
-      ["run-2", "filled", NOW - 1],
-      ["run-3", "canceled", NOW],
-      ["run-4", "resting", NOW - 9_999],
-    ] as const)
-      ledger = noteOrder(ledger, orderWith({ clientId, status, updatedTs }))
-    expect(Object.keys(forgetOrders(ledger, NOW))).toEqual([
-      "run-1",
-      "run-3",
-      "run-4",
-    ])
   })
 })
 

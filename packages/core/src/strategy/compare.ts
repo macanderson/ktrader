@@ -230,18 +230,6 @@ export function talliesByStrategy<T extends TradeTally & { runId: string }>(
   return groups
 }
 
-/** `liveStats` for every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
-export const liveByStrategy = (
-  runs: readonly { id: string; rule: Rule }[],
-  tallies: readonly (TradeTally & { runId: string })[]
-): Map<string, BacktestStats> =>
-  new Map(
-    Array.from(talliesByStrategy(runs, tallies), ([hash, group]) => [
-      hash,
-      liveStats(group),
-    ])
-  )
-
 /** What a bot did in one part of the markets that a strategy trades: the contracts of one coin, for example. */
 export interface LivePart {
   /** `liveStats` of its trades there. */
@@ -253,8 +241,8 @@ export interface LivePart {
 }
 
 /**
- * `liveByStrategy` for every part of a strategy's markets by itself, so that the trades
- * on one coin are held against the test on that coin. `partOf` names the part that a
+ * What each rule that the runs traded did, by its `bodyHash`, for every part of its markets
+ * by itself, so that the trades on one coin are held against the test on that coin. `partOf` names the part that a
  * ticker belongs to. A part without a fill is not in the answer.
  */
 export const liveByPart = (

@@ -12,8 +12,8 @@ import {
   compareWithTest,
   liveDays,
   liveByPart,
-  liveByStrategy,
   liveStats,
+  talliesByStrategy,
 } from "./compare"
 
 const DAY = 86_400_000
@@ -231,7 +231,7 @@ describe("the average of a bot's trades", () => {
       ...EVERY_MINUTE,
       size: { kind: "contracts", contracts: 100 },
     } as const
-    const found = liveByStrategy(
+    const found = talliesByStrategy(
       [
         { id: "a", rule: EVERY_MINUTE },
         { id: "b", rule: larger },
@@ -247,7 +247,7 @@ describe("the average of a bot's trades", () => {
       ]
     )
     expect([...found.keys()]).toEqual([bodyHash(EVERY_MINUTE)])
-    expect(found.get(bodyHash(EVERY_MINUTE))).toMatchObject({
+    expect(liveStats(found.get(bodyHash(EVERY_MINUTE)) ?? [])).toMatchObject({
       trades: 2,
       pnl: 0.17 * DOLLAR,
     })
@@ -294,13 +294,7 @@ describe("the average of a bot's trades", () => {
       each: { trades: 1, pnl: -0.61 * DOLLAR },
     })
     // The parts of a strategy add up to the whole of it.
-    const whole = liveByStrategy(
-      [{ id: "a", rule: EVERY_MINUTE }],
-      [
-        { ...tally("BTC-1", "yes"), runId: "a" },
-        { ...tally("ETH-1", "no"), runId: "a" },
-      ]
-    ).get(bodyHash(EVERY_MINUTE))
+    const whole = liveStats([tally("BTC-1", "yes"), tally("ETH-1", "no")])
     const parts = liveByPart(
       [{ id: "a", rule: EVERY_MINUTE }],
       [
@@ -311,7 +305,7 @@ describe("the average of a bot's trades", () => {
     ).get(bodyHash(EVERY_MINUTE))
     expect(
       [...(parts?.values() ?? [])].reduce((sum, { each }) => sum + each.pnl, 0)
-    ).toBe(whole?.pnl)
+    ).toBe(whole.pnl)
     expect([...(found.get(bodyHash(LEARNED_ODDS))?.keys() ?? [])]).toEqual([
       "SOL",
     ])

@@ -23,8 +23,8 @@ export interface AccountSettings {
   /**
    * The most contracts one order buys: the bot's own largest order. Null for no
    * bound. Then the sizes follow the account however far it grows, and an order
-   * stops only where its fee can no longer be worked out exactly, at about half a
-   * million contracts.
+   * stops only at `MOST_QTY` (units.ts), about nine billion contracts, where what it
+   * pays out can no longer be counted to the millionth.
    */
   mostContracts: number | null
   /**

@@ -140,7 +140,7 @@ Rules that every use of the watch keeps:
   ones: each of these functions takes `numbers` and reads only those, so a sign belongs to one of the two and
   says nothing about a rule that trades on the other. The kind of a day is how far the coin was expected to
   move. `gapDayCuts` fixes the two cut points once, from the days that only fill the sign's past, and
-  `gapSignDays` gives the days that `addSignDay` takes. The bot's signal log is no source for the gap: it has a
+  `gapDayReading` reads a day by them. The bot's signal log is no source for the gap: it has a
   line only when the rule wants to buy, so it can count the signals of a day and says nothing about the gap in
   every other minute.
 - **What a gap sign keeps between two days is `GapSign` in `gap-sign.ts`, and `addGapDay` is its one step.**
