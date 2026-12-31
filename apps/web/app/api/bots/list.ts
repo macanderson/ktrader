@@ -88,7 +88,7 @@ function lineOf(
     account:
       status === null
         ? null
-        : sharedCapital(status)
+        : reading.side === "paper" || sharedCapital(status)
           ? (status.worth ?? accountValue(status.cash, status.positions))
           : predictionsBalance(status),
     run,
