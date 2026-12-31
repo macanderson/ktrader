@@ -352,14 +352,24 @@ jobs:
         run: |
           tf() { docker run --rm -v "$PWD:/repo:ro" -v "$PWD/terraform:/repo/terraform" -w "/repo/terraform/$1" hashicorp/terraform:1.17.2 "${@:2}"; }
           tf . fmt -check -recursive -diff
-          for root in live/platform live/stella live/data live/market live/backend live/frontend; do
+          for root in live/platform live/stella live/data live/market live/backend live/frontend live/lake; do
             tf "$root" init -backend=false -input=false -lockfile=readonly
             tf "$root" validate
             tf "$root" test
           done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh .github/checks/tape-*.sh
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh .github/checks/tape-*.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
+
+  lake-server:
+    name: The lake's server boots from an empty disk
+    # The server in AWS has the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Amazon Linux with systemd in a container, a file as the disk, the real ClickHouse, no AWS.
+      - run: bash terraform/live/lake/tests/boot.sh
 
   widgets:
     # Swift, for iPhone and Mac (apps/widget). Nothing is signed here: that needs the owner's Apple Account.
@@ -503,6 +513,7 @@ jobs:
       - secrets
       - recorder-image
       - tape
+      - lake-server
       - lake-reference
       - widgets
       - bot-image
