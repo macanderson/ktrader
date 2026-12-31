@@ -11,7 +11,8 @@
  * 7. /api/cron/track
  * 8. /api/cron/candidates
  * 9. /api/cron/watch
- * 10. /api/cron/history, /api/cron/archive and /api/cron/nights
+ * 10. /api/cron/shepherd
+ * 11. /api/cron/history, /api/cron/archive and /api/cron/nights
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -44,6 +45,8 @@ import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { ShepherdDid } from "../../../server/shepherd/job"
+
 const { openHub } = vi.hoisted(() => ({
   openHub: vi.fn<typeof OpenHubModule.openHub>(),
 }))
@@ -74,6 +77,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   track: () => import("./track/route"),
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
+  shepherd: () => import("./shepherd/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -377,6 +381,35 @@ describe("GET /api/cron/watch", () => {
       "eth-15m",
     ])
     expect(offline).not.toHaveBeenCalled()
+  })
+})
+
+describe("GET /api/cron/shepherd", () => {
+  it("wakes nobody while no one has said what a wake may cost", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<ShepherdDid>("shepherd")
+    expect(status).toBe(200)
+    expect(report.did.wake).toBeNull()
+    expect(report.left).toContain("SHEPHERD_WAKE_LIMIT_USD")
+    expect((await store.list("agent/")).documents).toEqual([])
+    expect(offline).not.toHaveBeenCalled()
+  })
+
+  it("wakes the shepherd for the day, and answers 500 with what it lacks to think", async () => {
+    vi.stubEnv("SHEPHERD_WAKE_LIMIT_USD", "2")
+    vi.stubEnv("STELLA_URL", "")
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<ShepherdDid>("shepherd")
+    expect(status).toBe(500)
+    expect(report.failed).toContain("STELLA_URL")
+    expect(report.did.wake).toMatchObject({ day: "2026-12-28", tries: 1 })
+    // What it had read by then is kept.
+    const { documents } = await store.list("agent/")
+    expect(
+      documents.filter(({ name }) => name.includes("/shepherd/wakes/"))
+    ).toHaveLength(1)
   })
 })
 

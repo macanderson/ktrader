@@ -20,9 +20,11 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { ChevronDownIcon } from "lucide-react"
 import * as React from "react"
 
-import { KScoreCell, KScoresView } from "@/components/strategy-results/k-scores"
+import type { ScoreBook } from "@/app/strategies/picked"
+import { ConfirmStrategies } from "@/components/strategies/confirm"
+import { KScorePair, KScoresView } from "@/components/strategy-results/k-scores"
 
-import { Problem, type SendCommand, useSend } from "./actions"
+import { type SendCommand, useSend } from "./actions"
 import {
   SETUP_BUTTONS,
   type SetupButton,
@@ -55,7 +57,7 @@ function Setup({
   return (
     <li>
       <Collapsible>
-        <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-start gap-x-4 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_7rem_auto]">
+        <CollapsibleTrigger className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 py-3.5 text-left hover:bg-muted/40 md:grid-cols-[minmax(0,1fr)_auto_auto]">
           <span className="grid min-w-0 gap-1">
             <span className="font-semibold text-pretty">{name}</span>
             {has !== null && (
@@ -64,18 +66,7 @@ function Setup({
               </Badge>
             )}
           </span>
-          {scores !== null ? (
-            <>
-              <KScoreCell of="profit" value={scores.profit} />
-              <span className="hidden md:block">
-                <KScoreCell of="safety" value={scores.safety} />
-              </span>
-            </>
-          ) : (
-            <span className="text-right text-ui text-muted-foreground md:col-span-2">
-              No scores yet
-            </span>
-          )}
+          <KScorePair scores={scores} unscored="No scores yet" />
           <ChevronDownIcon
             aria-hidden="true"
             className="mt-1 size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"
@@ -129,18 +120,24 @@ function Setup({
 export function BestSetup({
   side,
   words,
+  scores,
   onCommand,
 }: {
   side: BotSide
   /** Null when there is nothing to offer (`setupWords`). */
   words: SetupWords | null
+  /** Of each strategy by itself, for the question before a setup goes to the bot. */
+  scores: ScoreBook
   onCommand: SendCommand
 }) {
   const [done, setDone] = React.useState<string | null>(null)
-  const [pressed, setPressed] = React.useState<string | null>(null)
-  const { isSending, problem, send } = useSend(onCommand, (sent) =>
+  // As it was pressed. The page reads on, and the question must not change under a finger.
+  const [pressed, setPressed] = React.useState<SetupChoice | null>(null)
+  const [isAsking, setAsking] = React.useState(false)
+  const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
+    setAsking(false)
     setDone(sent.text)
-  )
+  })
   const button = SETUP_BUTTONS[side]
   return (
     <div className="grid gap-3">
@@ -168,21 +165,45 @@ export function BestSetup({
                 replaces={words.replaces}
                 isFirst={at === 0}
                 isSending={
-                  !isSending ? null : pressed === choice.name ? "this" : "other"
+                  !isSending
+                    ? null
+                    : pressed?.name === choice.name
+                      ? "this"
+                      : "other"
                 }
                 onPress={
                   words.canTrade
                     ? () => {
                         setDone(null)
-                        setPressed(choice.name)
-                        void send(choice.command)
+                        forget()
+                        setPressed(choice)
+                        setAsking(true)
                       }
                     : null
                 }
               />
             ))}
           </ul>
-          <Problem problem={problem} />
+          <ConfirmStrategies
+            ask={
+              pressed && {
+                title: button.asks,
+                lines: [words.replaces ?? words.lines[0] ?? pressed.note],
+                plan: pressed.plan,
+                scores,
+                together: pressed,
+                yes: button.text,
+                sending: button.sending,
+              }
+            }
+            isOpen={isAsking}
+            isBusy={isSending}
+            problem={problem}
+            close={() => setAsking(false)}
+            onYes={() => {
+              if (pressed !== null) void send(pressed.command)
+            }}
+          />
           {words.newer !== null && (
             <p className="max-w-[75ch] text-ui font-medium">{words.newer}</p>
           )}

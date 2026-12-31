@@ -145,7 +145,9 @@ it("shows the two scores of the newest backtest, with words for a screen reader"
   )
   expect(shown).toContain("K Profit Score")
   expect(shown).toContain("K Safety Score")
-  expect(shown).toMatch(/62<span class="sr-only"> out of 100</)
+  expect(shown).toMatch(
+    /62<span class="sr-only"> out of 100,<\/span> <span[^>]*>Fair</
+  )
   expect(shown).toContain("$100 became $1,740 in 90 days")
 })
 

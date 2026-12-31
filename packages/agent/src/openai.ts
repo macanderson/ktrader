@@ -47,6 +47,8 @@ export function askOpenAi({
       clearTimeout(timer)
       timer = setTimeout(() => silence.abort(), silenceMs)
     }
+    // A refusal costs nothing. An answer that began and broke off does.
+    let hasBegun = false
     try {
       const answer = await send(`${endpoint}/chat/completions`, {
         method: "POST",
@@ -78,14 +80,18 @@ export function askOpenAi({
           { waitMs: waitFrom(answer.headers) }
         )
       }
+      hasBegun = true
       return await readAnswer(answer.body, model, { key, onText, heard, kept })
     } catch (error) {
       if (error instanceof ModelError) throw error
       signal.throwIfAborted()
+      const wasSilent = silence.signal.aborted
       throw new ModelError(
-        silence.signal.aborted
+        wasSilent
           ? `${model} took too long.`
-          : `The connection to ${model} broke.`
+          : `The connection to ${model} broke.`,
+        "down",
+        { cost: hasBegun || wasSilent ? null : 0 }
       )
     } finally {
       clearTimeout(timer)
@@ -175,11 +181,13 @@ async function readAnswer(
     heard()
     if (data === "[DONE]") break
     const chunk = JSON.parse(data) as Chunk
+    usage = chunk.usage ?? usage
     if (chunk.error)
       throw new ModelError(
-        `${model}: ${saidWithout(key, chunk.error.message ?? "failed")}`
+        `${model}: ${saidWithout(key, chunk.error.message ?? "failed")}`,
+        "down",
+        { cost: usage?.cost ?? null }
       )
-    usage = chunk.usage ?? usage
     const [choice] = chunk.choices ?? []
     finish = choice?.finish_reason ?? finish
     const {

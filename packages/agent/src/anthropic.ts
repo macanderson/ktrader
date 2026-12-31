@@ -64,7 +64,8 @@ export function askAnthropic({
 
   const askOnce = async (
     request: CompletionRequest,
-    { text, signal }: Parameters<AskModel>[1]
+    { text, signal }: Parameters<AskModel>[1],
+    begins: () => void
   ): Promise<Anthropic.Message> => {
     const { system, messages } = conversation(request.messages, kept)
     const stream = client.messages.stream(
@@ -85,19 +86,27 @@ export function askAnthropic({
       },
       { signal }
     )
+    stream.on("connect", begins)
     stream.on("text", text)
     return stream.finalMessage()
   }
 
   return async (request, on) => {
+    // A refusal costs nothing. An answer that began and broke off does.
+    let hasBegun = false
+    const begins = (): void => {
+      hasBegun = true
+    }
     try {
-      const answer = await askOnce(request, on).catch((error: unknown) => {
-        // The thoughts no longer fit when Stella has shortened the turn. It goes on without them.
-        if (!(error instanceof Anthropic.BadRequestError) || kept.size === 0)
-          throw error
-        kept.clear()
-        return askOnce(request, on)
-      })
+      const answer = await askOnce(request, on, begins).catch(
+        (error: unknown) => {
+          // The thoughts no longer fit when Stella has shortened the turn. It goes on without them.
+          if (!(error instanceof Anthropic.BadRequestError) || kept.size === 0)
+            throw error
+          kept.clear()
+          return askOnce(request, on, begins)
+        }
+      )
       const read = readAnswer(answer, model)
       const [first] = read.tool_calls
       if (first) kept.set(first.call_id, answer.content)
@@ -105,7 +114,7 @@ export function askAnthropic({
     } catch (error) {
       if (error instanceof ModelError) throw error
       on.signal.throwIfAborted()
-      throw problemOf(error, model, where.key)
+      throw problemOf(error, { model, key: where.key, hasBegun })
     }
   }
 }
@@ -165,9 +174,13 @@ function readAnswer(
   }
 }
 
-function problemOf(error: unknown, model: string, key: string): ModelError {
+function problemOf(
+  error: unknown,
+  { model, key, hasBegun }: { model: string; key: string; hasBegun: boolean }
+): ModelError {
   if (error instanceof Anthropic.APIConnectionTimeoutError)
-    return new ModelError(`${model} took too long.`)
+    return new ModelError(`${model} took too long.`, "down", { cost: null })
+  const cost = hasBegun ? null : 0
   if (error instanceof Anthropic.APIError && error.status !== undefined) {
     const { status, headers, apiMessage, message } = error as InstanceType<
       typeof Anthropic.APIError
@@ -175,11 +188,11 @@ function problemOf(error: unknown, model: string, key: string): ModelError {
     return new ModelError(
       `${model} answered ${status}: ${saidWithout(key, apiMessage ?? message)}`,
       refusalKind(status ?? 0),
-      { waitMs: waitFrom(headers) }
+      { cost, waitMs: waitFrom(headers) }
     )
   }
   // Nothing of the error itself: it can hold the request, and with it the key.
-  return new ModelError(`The connection to ${model} broke.`)
+  return new ModelError(`The connection to ${model} broke.`, "down", { cost })
 }
 
 const FOR_THE_CACHE = { type: "ephemeral" } as const

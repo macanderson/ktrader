@@ -15,7 +15,7 @@ function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
   const entries: CodingEntry[] = []
   const read: string[] = []
   let cost = 0
-  let steered = 0
+  const steered: string[] = []
   const turn = runTurn(
     {
       command: [process.execPath, STAND_IN],
@@ -30,7 +30,7 @@ function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
     {
       onRead: (id) => read.push(id),
       onEntry: (entry) => entries.push(entry),
-      onSteered: () => (steered += 1),
+      onSteered: (text) => steered.push(text),
       onCost: (usd) => (cost += usd),
     }
   )
@@ -39,7 +39,7 @@ function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
     entries,
     read,
     cost: () => cost,
-    steered: () => steered,
+    steered,
     asked: () =>
       JSON.parse(readFileSync(log, "utf8")) as {
         args: string[]
@@ -60,7 +60,7 @@ it("tells what a turn said, did and cost, with the work of a subagent as one lin
   ])
   expect(read).toEqual(["ses-1-2"])
   expect(cost()).toBe(0.75)
-  expect(steered()).toBe(1)
+  expect(steered).toEqual(["[whistle — steering from another session] more"])
   expect(asked().args).toEqual([
     "run",
     "--output-format",
@@ -79,6 +79,13 @@ it("goes on with a turn that was cut off, without a message", async () => {
   expect(turn.stella()).toBe("ses-7")
   expect(asked().args.slice(-2)).toEqual(["--resume", "ses-7"])
   expect(asked().prompt).toBe("")
+})
+
+it("says when a turn has to go on before Stella takes a prompt", async () => {
+  const cut = await run("say x", { resume: "ses-cut" }).turn.ended
+  expect(cut).toMatchObject({ ok: false, isPartway: true })
+  const rest = await run(null, { resume: "ses-cut" }).turn.ended
+  expect(rest).toEqual({ ok: true, problem: null })
 })
 
 it("says why a turn failed", async () => {

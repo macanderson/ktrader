@@ -207,7 +207,8 @@ or worse than it was.
 
 ## The K Profit Score and the K Safety Score
 
-Two numbers from 1 to 100. They decide what is listed ("The bar"), and never what a bot trades. `packages/core/src/sim/k-scores.ts`
+Two numbers from 1 to 100. They decide what is listed ("The bar"), and never what a bot trades: a person and
+an agent can give any strategy to any bot. `packages/core/src/sim/k-scores.ts`
 works them out, from the same test with an account as the rest of the result: 2,000
 replays of 90 days, each drawn from the test's days drawn again, so that a short test gives
 replays that lie far apart.
@@ -216,6 +217,16 @@ replays that lie far apart.
   the start, 100 for a hundred times or more.
 - **The K Safety Score** is the share of replays that ended above the start, lowered by how far the
   middle replay fell from a high on the way.
+
+Everywhere in the app a score has the colour of a traffic light, with a word beside it: from 67 on green and
+"Good", from 34 on amber and "Fair", below that red and "Bad" (`scoreTone` in
+`packages/core/src/account.ts`). **Before a bot gets a strategy, the app asks once** (`ConfirmStrategies`
+in `apps/web/components/strategies/confirm.tsx`): it lists all that the bot would trade then, asset class
+by asset class, with both scores beside each strategy on each contract type. Every place where a person
+picks a strategy opens it: the lists of the Strategies page, "Setups", a proposal, the Backtest page and
+"Change strategies" on the Bot page. "Move both bots" has the same list in its own window. A new place
+where strategies are picked opens it too (the owner's decision of 31 December 2026). It informs: its button
+always works.
 
 A run of the Backtest page with too few days to draw again has none, and neither has a run
 from before the scores.
@@ -439,12 +450,13 @@ still tested on the past, or after the nightly job has failed for days.
   between them, one that waits for its minute (`entry.waitsForMinute`) and one that does not
   can buy in the same turn, because they decide it by other odds. So such a pair is never
   proposed.
-- **Nothing moves a bot by itself.** A proposal is worked out when the page is read, and
+- **A proposal moves no bot.** It is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made
   for (`onPlan`), and the server refuses it once the bot has another one, so an old page never
   undoes a later change. During a paper run the page asks first. Agents read the same proposals in
-  `strategies_list`, with the input that carries one out. The owner decides on it.
+  `strategies_list`. An agent, the shepherd among them, may carry one out by itself, as an act of its own
+  that is written down (`docs/agent.md`).
 
 ## Size and limits
 

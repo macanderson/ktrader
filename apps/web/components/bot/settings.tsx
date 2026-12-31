@@ -47,6 +47,7 @@ import {
   strategyNow,
   updateCommand,
 } from "@/app/bot/words"
+import type { ScoreBook } from "@/app/strategies/picked"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { RuleSummary } from "@/components/views/backtest"
@@ -386,9 +387,12 @@ export function Limits({
 /** What this bot trades: one strategy version, or several side by side, each on its coin with its share of the stake. */
 export function Strategy({
   reading,
+  scores,
   onCommand,
 }: {
   reading: BotReading
+  /** Null until they have been read. */
+  scores: ScoreBook | null
   onCommand: SendCommand
 }) {
   const { control, controlProblem, status, checksum, planProblem } = reading
@@ -423,6 +427,7 @@ export function Strategy({
     <ChangeStrategies
       plan={plan}
       lines={planEditLines(reading)}
+      scores={scores}
       onCommand={onCommand}
     />
   ) : (

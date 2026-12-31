@@ -20,6 +20,7 @@ export const JOBS = [
   "record",
   "repair",
   "scores",
+  "shepherd",
   "track",
   "watch",
 ] as const

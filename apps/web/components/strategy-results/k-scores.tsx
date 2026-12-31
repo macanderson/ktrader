@@ -1,14 +1,27 @@
 /**
- * The K Profit Score and the K Safety Score, the same wherever a strategy stands.
- * The number says it all: the bar beside it only draws it, in one colour.
+ * The K Profit Score and the K Safety Score, the same wherever a strategy stands: in the
+ * colours of a traffic light, with a word that says the same without the colour.
  */
-import type { KScores } from "@ktrader/core/account"
+import { type KScores, scoreTone, type ScoreTone } from "@ktrader/core/account"
 import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 
-import { K_PROFIT, K_SAFETY, kScoreWords } from "./words"
+import type { TwoScores } from "@/app/strategies/picked"
 
-/** One score from 1 to 100 with its thin bar. */
+import { K_PROFIT, K_SAFETY, kScoreWords, TONE_WORDS } from "./words"
+
+const TONE_TEXT: Record<ScoreTone, string> = {
+  good: "tabular-nums text-up",
+  fair: "tabular-nums text-warn",
+  bad: "tabular-nums text-down",
+}
+const TONE_BAR: Record<ScoreTone, string> = {
+  good: "bg-up-mark",
+  fair: "bg-warn-solid",
+  bad: "bg-down-mark",
+}
+
+/** One score from 1 to 100 with its word and its thin bar. */
 export function KScore({
   value,
   className,
@@ -16,15 +29,17 @@ export function KScore({
   value: number
   className?: string
 }) {
+  const tone = scoreTone(value)
   return (
-    <span className={cn("inline-grid w-16 gap-1", className)}>
-      <span className="tabular-nums">
+    <span className="inline-grid w-16 gap-1 sm:w-20">
+      <span className={cn(TONE_TEXT[tone], className)}>
         {value}
-        <span className="sr-only"> out of 100</span>
+        <span className="sr-only"> out of 100,</span>{" "}
+        <span className="text-xs font-medium">{TONE_WORDS[tone]}</span>
       </span>
       <span aria-hidden="true" className="h-1 overflow-hidden rounded bg-muted">
         <span
-          className="block h-full bg-foreground"
+          className={cn("block h-full", TONE_BAR[tone])}
           style={{ width: `${value}%` }}
         />
       </span>
@@ -32,20 +47,54 @@ export function KScore({
   )
 }
 
-/** A score with its short name above it, for a row that is folded up. */
-export const KScoreCell = ({
-  of,
-  value,
+const SCORES = [
+  { of: "profit", short: "Profit", name: K_PROFIT },
+  { of: "safety", short: "Safety", name: K_SAFETY },
+] as const
+
+/** Both scores with their short names above them, for a row that is folded up. On a phone they stand below its name. */
+export const KScorePair = ({
+  scores,
+  unscored,
 }: {
-  of: "profit" | "safety"
-  value: number
-}) => (
-  <span className="grid justify-items-start">
-    <span className="text-xs text-muted-foreground">
-      <span aria-hidden="true">{of === "profit" ? "Profit" : "Safety"}</span>
-      <span className="sr-only">{of === "profit" ? K_PROFIT : K_SAFETY}: </span>
+  scores: TwoScores | null
+  /** What stands there without scores. */
+  unscored: string
+}) =>
+  scores === null ? (
+    <span className="max-w-44 text-ui text-muted-foreground max-md:order-last max-md:col-span-full md:text-right">
+      {unscored}
     </span>
-    <KScore value={value} className="text-xl font-semibold" />
+  ) : (
+    <span className="flex gap-5 max-md:order-last max-md:col-span-full">
+      {SCORES.map(({ of, short, name }) => (
+        <span key={of} className="grid justify-items-start">
+          <span className="text-xs text-muted-foreground">
+            <span aria-hidden="true">{short}</span>
+            <span className="sr-only">{name}: </span>
+          </span>
+          <KScore value={scores[of]} className="text-xl font-semibold" />
+        </span>
+      ))}
+    </span>
+  )
+
+/** Both scores as small numbers beside a name: "84 / 54". */
+export const KScoresInline = ({ scores }: { scores: TwoScores }) => (
+  <span className="font-medium">
+    {SCORES.map(({ of, name }, at) => {
+      const tone = scoreTone(scores[of])
+      return (
+        <span key={of}>
+          {at > 0 && <span aria-hidden="true"> / </span>}
+          <span className="sr-only">
+            {" "}
+            {name} {TONE_WORDS[tone].toLowerCase()}:{" "}
+          </span>
+          <span className={TONE_TEXT[tone]}>{scores[of]}</span>
+        </span>
+      )
+    })}
   </span>
 )
 

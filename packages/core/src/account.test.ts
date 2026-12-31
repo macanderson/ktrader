@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { byKProfit, type KScores, profitPoints } from "./account"
+import { byKProfit, type KScores, profitPoints, scoreTone } from "./account"
 import { DOLLAR } from "./units"
 
 const scored = (profit: number, safety: number, middle: number): KScores => ({
@@ -34,4 +34,9 @@ describe("the order by K Profit Score", () => {
     ])
     expect(order(scored(1, 1, 0), scored(1, 2, 0))).toEqual([1, 0])
   })
+})
+
+it("lights a third of the scale each in red, amber and green", () => {
+  const tones = [1, 33, 34, 66, 67, 100].map(scoreTone)
+  expect(tones).toEqual(["bad", "bad", "fair", "fair", "good", "good"])
 })

@@ -32,5 +32,5 @@ export const POST = route(
     limit: { by: often, spares: ({ kind }) => takesRiskAway(kind) },
   },
   ({ viewer, query, body }) =>
-    onAskedBot(query, viewer, (tools) => sendCommand(tools, body))
+    onAskedBot(query, viewer, (tools) => sendCommand(tools, body, "page"))
 )

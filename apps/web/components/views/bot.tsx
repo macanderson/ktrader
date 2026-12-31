@@ -5,6 +5,7 @@ import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { BotIcon } from "lucide-react"
 import { ClearOrders } from "@/app/bot/actions"
+import { PickAccount } from "@/app/bot/pick-account"
 import { NewVersion, VersionPanel } from "@/app/bot/release-notice"
 import { type Tab, TABS } from "@/app/bot/tabs"
 import { Problems } from "@/components/held-back"
@@ -86,7 +87,7 @@ export function BotView({
     <LiveViewProvider reading={reading} history={history} now={now}>
       <div className="grid gap-4 md:gap-6">
         <Problems problems={problems} />
-        <NewVersion {...told} />
+        <NewVersion {...told} scores={trading?.scores ?? null} />
         <Status
           {...told}
           edge={<ClassVerdicts side={side} trading={trading} />}
@@ -131,12 +132,17 @@ export function BotView({
         {tab === "setup" && (
           <div className="grid gap-10">
             {side === "paper" && <PaperRun reading={reading} />}
+            <PickAccount reading={reading} onCommand={onCommand} />
             <Settings {...told} />
             <BuyAlertSwitch />
             <div className={COLUMNS}>
               <div className="grid min-w-0 content-start gap-10">
                 <MeasuredEdge reading={reading} />
-                <Strategy reading={reading} onCommand={onCommand} />
+                <Strategy
+                  reading={reading}
+                  scores={trading?.scores ?? null}
+                  onCommand={onCommand}
+                />
               </div>
               <div className="grid min-w-0 content-start gap-10">
                 <Stops reading={reading} now={now} />
