@@ -964,6 +964,17 @@ describe("a market of which only the best prices are known", () => {
     desk.quote([30, 100], [50, 10])
     expect(deals(desk.order({ ...buy, contracts: 10 }))).toEqual([[50, 10]])
   })
+
+  it("is one again on a new connection, until a book comes", () => {
+    const desk = quoted([20, 50], [60, 100])
+    desk.paper.push(bookAt(START, [[20, 50]], [[60, 100]]), START)
+    const hello = { type: "hello", mode: "socket", lifetimeMs: 1 } as const
+    desk.paper.push({ ...hello, now: START }, START)
+    desk.quote([20, 50], [60, 100])
+    desk.quote([22, 3], [60, 100])
+    const sale = { book: "ask", price: 1_500, tif: "ioc" } as const
+    expect(deals(desk.order({ ...sale, contracts: 8 }))).toEqual([[22, 3]])
+  })
 })
 
 describe("a clock that is set back", () => {
