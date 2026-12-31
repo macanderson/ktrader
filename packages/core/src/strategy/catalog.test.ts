@@ -358,13 +358,17 @@ describe("the list of strategies", () => {
       120: "sells after 2 minutes",
     }
     const early = STRATEGY_VERSIONS.filter(
-      ({ rule }) => rule.exit.after !== null || rule.exit.onReversal
+      ({ rule: { exit } }) =>
+        exit.after !== null || exit.beforeClose !== null || exit.onReversal
     )
     expect(early.length).toBeGreaterThan(0)
     for (const { id, note, rule } of early) {
-      const { after, onReversal } = rule.exit
+      const { after, beforeClose, onReversal } = rule.exit
       if (after !== null)
         expect(note, id).toContain(told[after] ?? `${after} seconds`)
+      // In these rules a holding time is over by then, so only without one does the close show.
+      else if (beforeClose !== null)
+        expect(note, id).toContain(`${beforeClose} seconds before the close`)
       if (onReversal) expect(note, id).toContain("when the signal turns")
     }
   })

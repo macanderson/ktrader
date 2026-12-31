@@ -302,7 +302,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys against the last window's large move as the next one opens, then takes 10¢ or stops at 10¢.",
+        note: "Buys against the last window's large move as the next one opens, then takes 10¢, stops at 10¢ or sells 60 seconds before the close.",
         rule: IDEAS["after-a-big-window"],
       },
     ]
