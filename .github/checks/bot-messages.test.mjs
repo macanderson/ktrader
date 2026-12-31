@@ -238,7 +238,7 @@ describe("the health of the jobs and the recorder", () => {
     says(
       "jobs",
       503,
-      '{"ok":false,"late":["news"],"problems":["Late."],"jobs":{}}'
+      '{"ok":false,"late":["news"],"problems":["Late."],"news":[{"id":"books-1"}],"jobs":{}}'
     )
     says(
       "web-recorder",
@@ -273,12 +273,14 @@ describe("the health of the jobs and the recorder", () => {
     assert.ok(Math.abs(ts - Date.now()) < 60_000)
     assert.equal(jobs.status, 503)
     assert.deepEqual(jobs.body.late, ["news"])
+    assert.deepEqual(jobs.body.news, [{ id: "books-1" }])
     assert.deepEqual(recorder, {
       status: 200,
       body: {
         ok: null,
         late: null,
         problems: null,
+        news: null,
         recording: true,
         server: { ok: true },
       },

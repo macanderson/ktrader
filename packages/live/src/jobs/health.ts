@@ -11,6 +11,7 @@
  *  2. What the answer holds: `JobsHealth`.
  *  3. The checks that read more than one document: `incompleteDays`, `staleScores`,
  *     `hasStaleSet`, `silentSigns` for the watch and `silentJudge` for the candidates.
+ *     What the check of the books found is `news` and no problem of a job (`books-news.ts`).
  *  4. `jobsHealth` puts them together, one sentence for each thing that is wrong.
  */
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
@@ -26,8 +27,10 @@ import type { JournalSpace } from "@ktrader/db/journal"
 import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-gaps"
 import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
+import type { OwnerNews } from "../owner-news"
 import { readScores, readSetScores } from "../scores"
 import { ARCHIVE_SERIES } from "./archive"
+import { booksNews, readBooksFound } from "./books-news"
 import { readCandidatesDue } from "./candidates"
 import { DATASETS, newestDay, newestFullDay } from "./history"
 import { NIGHTLY_COINS } from "./nights"
@@ -56,6 +59,7 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   pack: 2 * HOUR + 30 * MINUTE,
   nights: 3 * HOUR,
   repair: 3 * HOUR,
+  books: 3 * HOUR,
   archive: 3 * HOUR,
   scores: 3 * HOUR,
   shepherd: 3 * HOUR,
@@ -135,6 +139,11 @@ export interface JobsHealth {
   jobs: Record<JobName, JobHealth | null>
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /**
+   * What the owner has to hear of once, and what is no fault of a job: it leaves `ok` as it
+   * is. The bots' server asks here and sends each one by its id.
+   */
+  news: OwnerNews[]
 }
 
 export interface HealthRequest {
@@ -297,6 +306,7 @@ export async function jobsHealth({
       >,
       journal: null,
       freshness: null,
+      news: [],
     }
 
   const [runs, journal, freshness, results, manifests] = await Promise.all([
@@ -428,5 +438,6 @@ export async function jobsHealth({
     jobs,
     journal,
     freshness,
+    news: booksNews(await readBooksFound(store, viewer), now),
   }
 }

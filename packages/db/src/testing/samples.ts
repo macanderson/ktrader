@@ -17,6 +17,7 @@ import { DEFAULT_LIMITS } from "@ktrader/core"
 import { predictionId } from "@ktrader/core/records/prediction"
 
 import type { BotRun } from "../personal"
+import type { predictions } from "../schema"
 
 const MINUTE = 60_000
 /** A quarter past eight in the morning in New York, on a winter Monday. */
@@ -56,6 +57,18 @@ export const prediction = (changes: Partial<Prediction> = {}): Prediction => {
     ...changes,
   }
 }
+
+/** A row that makes ktrader's journal follow a contract, so that its result has to be there one day. */
+export const followed = (
+  ticker: string,
+  ts = NOW
+): typeof predictions.$inferInsert => ({
+  ...{ ticker, ts, eventTicker: "TEST", seriesTicker: "TESTS" },
+  ...{ closeTs: ts + 5 * MINUTE, minute: Math.floor(ts / MINUTE) },
+  ...{ kind: "updown", indexSource: "estimate", verdict: "fair_price" },
+  ...{ model: 0.5, blended: 0.5, features: [] },
+  ...{ featureVersion: 1, modelVersion: "test-1" },
+})
 
 export const outcome = (changes: Partial<Outcome> = {}): Outcome => {
   const closeTs = changes.closeTs ?? NOW + 5 * MINUTE

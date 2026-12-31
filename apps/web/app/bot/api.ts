@@ -31,6 +31,10 @@ import type {
 } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
 import type {
+  BooksAgreement,
+  BooksCheck,
+} from "@ktrader/core/records/books-check"
+import type {
   BotTrade,
   OrderStats,
   TradeStats,
@@ -373,6 +377,12 @@ export interface OwnPrice {
   price: number | null
 }
 
+/** What the daily check of the books against Kalshi's found. */
+export type BooksReading =
+  /** The newest days, newest first. `agreement` covers every day that is kept. */
+  | ({ state: "ready"; agreement: BooksAgreement | null } & BooksCheck)
+  | { state: "unreachable" }
+
 /** Everything that is looked up on demand and not every few seconds. */
 export interface BotHistory {
   now: number
@@ -395,6 +405,8 @@ export interface BotHistory {
   commands: CommandList
   /** Null in an answer that only brings older orders. */
   own: OwnTradeList | null
+  /** Null in an answer that only brings older orders. */
+  books: BooksReading | null
 }
 
 /** The bot's live log, as far as it is kept. */

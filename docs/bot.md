@@ -193,19 +193,20 @@ bots share a command, a book or a log. The owner's own prices are about contract
 list of them, beside the paper bot's documents. Shapes are in `packages/core/src/bot.ts`
 and `packages/db/src/bot*.ts`. In the database, runs with real money have the mode `live`.
 
-| Document                       | Written by   | Holds                                                                |
-| ------------------------------ | ------------ | -------------------------------------------------------------------- |
-| `control.json`                 | the owner    | `BotControl`: on or off, mode, plan, limits, money, the permission   |
-| `status.json`                  | the bot      | `BotStatus`: what it is doing, its numbers, why it is stopped        |
-| `state.json`                   | the bot      | `BotSaved`: the lease, the books, every order, the log's end         |
-| `signals/<first seq>.jsonl`    | the bot      | The signal log, 200 lines to a file                                  |
-| `signals/months/*.jsonl.gz`    | the bot      | The signal log of past months, one compressed file for each          |
-| `signals/checkpoints.json`     | a check      | How far the signal log was checked                                   |
-| `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
-| `commands/<year>-<month>.json` | the web app  | The list of commands: who told the bot what, and the outcome         |
-| `bots.json`                    | the Bot page | The list of bots, and which commands are new. One for all of them    |
-| `list-changes/<month>.json`    | the Bot page | What was done to the list, and the outcome. One for all of them      |
-| `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
+| Document                       | Written by    | Holds                                                                |
+| ------------------------------ | ------------- | -------------------------------------------------------------------- |
+| `control.json`                 | the owner     | `BotControl`: on or off, mode, plan, limits, money, the permission   |
+| `status.json`                  | the bot       | `BotStatus`: what it is doing, its numbers, why it is stopped        |
+| `state.json`                   | the bot       | `BotSaved`: the lease, the books, every order, the log's end         |
+| `signals/<first seq>.jsonl`    | the bot       | The signal log, 200 lines to a file                                  |
+| `signals/months/*.jsonl.gz`    | the bot       | The signal log of past months, one compressed file for each          |
+| `signals/checkpoints.json`     | a check       | How far the signal log was checked                                   |
+| `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
+| `commands/<year>-<month>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
+| `bots.json`                    | the Bot page  | The list of bots, and which commands are new. One for all of them    |
+| `list-changes/<month>.json`    | the Bot page  | What was done to the list, and the outcome. One for all of them      |
+| `own-trades.json`              | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
+| `books-check.json`             | the books job | What the comparison with Kalshi found. No bot ever reads it          |
 
 The list of commands is the web app's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it, and ends its run as `stopped_by_owner` after any stop that it is told, also one by
@@ -828,6 +829,16 @@ together, so the curve of a choice is made of its results (`listLegTallies` of t
 `records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
 lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
 
+**Checked against Kalshi.** A job of the web app compares every finished day with Kalshi
+("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the
+account, on paper the results that the trade record goes by, and for both what each run made.
+The days are about all bots with real money together, or all on paper. The cash is that of the
+bot itself: its part of the account when it shares that.
+The panel says when that was last done and up to which day both sides agree, and lists both
+sides of every difference of the last 30 days. `bot_history` says the same to an agent, and a
+report of results quotes it. A difference changes nothing in the books and does not stop a bot.
+The server of the bots mails each one once.
+
 **Deleting a run.** A run on paper that has ended can be deleted in the list of runs on the first
 tab, for example when a mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
 and its profit curve, and nothing counts it any more. Nobody can delete or change a part of
@@ -1413,6 +1424,9 @@ that the bot could not trade with yet stands below the choice. With only one acc
   bot whose status has `accounts`, and `withoutAccounts` says why there is none: no bot has
   reported yet, or it is an older one. A bot that is moved back to such a version after a choice
   trades nothing until it is moved to a newer one, and its contracts have to end before.
+- **The books job follows the choice.** It compares the cash of each bot in the account that its
+  status names, and the trades of all bots in every account that the web app's read key can see.
+  So that key must not be locked to one subaccount, unless all of them trade there.
 - **The demo exchange** always uses the main account of the demo key.
 
 You make the subaccount yourself. Neither the bot nor the web app does any of these steps.

@@ -40,7 +40,7 @@
  *
  * @typedef {object} HealthAnswer What one health address said.
  * @property {number} status The HTTP status, and 0 when nobody answered.
- * @property {{ ok?: unknown, late?: unknown, problems?: unknown, recording?: unknown, server?: { ok?: unknown } | null } | null} body
+ * @property {{ ok?: unknown, late?: unknown, problems?: unknown, news?: unknown, recording?: unknown, server?: { ok?: unknown } | null } | null} body
  *
  * @typedef {object} Health The answers of one round. Null for one that was not asked.
  * @property {number} ts
@@ -55,6 +55,7 @@
  * @property {number} healthTs The round that was looked at last.
  * @property {Doubt} jobs
  * @property {Doubt} recorder
+ * @property {string[]} heard Which news of the web app the owner was told of, by id: the newest `HEARD`.
  * @property {boolean} isLearningOld Whether the owner was told that the learning is old or gone.
  * @property {Record<string, SideMemory>} bots By the ids of the bots (`@ktrader/core/bots/list`).
  * @property {ServerFacts | null} server
@@ -104,6 +105,7 @@ const NOTHING = {
   healthTs: 0,
   jobs: { last: [], told: [] },
   recorder: { last: [], told: [] },
+  heard: [],
   isLearningOld: false,
   bots: {},
   server: null,
@@ -484,6 +486,45 @@ function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
   }
 }
 
+/** More than the web app names at once: one for each bot and day of a week and a half, and for its cash. */
+const HEARD = 100
+
+/**
+ * What the web app has to tell the owner that is no fault of a job, such as a day whose books
+ * differ from Kalshi's. The web app says what is news and in which words (`OwnerNews` in
+ * packages/live/src/owner-news.ts), and each one is sent once by its id. So a second one is
+ * told while the first one stands, and one that the web app no longer names is not called over.
+ *
+ * @param {HealthAnswer} answer
+ * @param {readonly string[]} heard
+ * @returns {{ heard: string[], messages: Message[] } | null} Null when this answer names no news, also not that there is none.
+ */
+function newsOfWebApp({ body }, heard) {
+  if (!Array.isArray(body?.news)) return null
+  /** @type {Message[]} */
+  const all = body.news.flatMap((/** @type {unknown} */ one) => {
+    const { id, title, text } = /** @type {Record<string, unknown>} */ (
+      one ?? {}
+    )
+    return typeof id === "string" &&
+      typeof title === "string" &&
+      typeof text === "string"
+      ? [
+          {
+            id: `web-${id}`.replaceAll(/[^\w.-]/g, "-"),
+            subject: `ktrader: ${title}`,
+            text,
+          },
+        ]
+      : []
+  })
+  return {
+    // An answer that lacks one for once does not bring it a second time.
+    heard: [...new Set([...heard, ...all.map(({ id }) => id)])].slice(-HEARD),
+    messages: all.filter(({ id }) => !heard.includes(id)),
+  }
+}
+
 /**
  * The messages for what is new since `memory`, and what to remember for the next look.
  * Without a memory it tells what stands still now, and nothing about what is over.
@@ -544,6 +585,11 @@ export function newsFor(
       const news = newsOfHealth(what, one, memory[what], health.ts)
       next[what] = news.memory
       messages.push(...news.messages)
+    }
+    const told = health.jobs && newsOfWebApp(health.jobs, memory.heard)
+    if (told) {
+      next.heard = told.heard
+      messages.push(...told.messages)
     }
   }
 
