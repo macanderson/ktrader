@@ -114,6 +114,8 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
 
   /** The first thing that went wrong while answering. It ends the turn. */
   const broken: Error[] = []
+  /** The calls of tools that began. A change that one of them makes is carried out to its end. */
+  const calls: Promise<void>[] = []
   const work = (job: Promise<void>): void => {
     job.catch((error: unknown) => {
       broken.push(error instanceof Error ? error : new Error(String(error)))
@@ -177,9 +179,12 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
         case "provider_request":
           work(answerModel(frame.request_id, frame.request))
           break
-        case "tool_request":
-          work(answerTool(frame.request_id, frame.name, frame.input))
+        case "tool_request": {
+          const call = answerTool(frame.request_id, frame.name, frame.input)
+          calls.push(call)
+          work(call)
           break
+        }
         case "turn_complete":
           isComplete = true
           if (frame.outcome.status === "completed")
@@ -198,6 +203,8 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
     over.abort()
     // Without a reader Stella would drop the turn by itself, only later.
     if (!isComplete) await stella.cancel(turn).catch(() => undefined)
+    // Whoever waits for this turn may be stopped right after it, and a call with it.
+    await Promise.allSettled(calls)
   }
 }
 
