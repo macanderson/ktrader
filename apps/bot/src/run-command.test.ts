@@ -123,6 +123,15 @@ describe("a run started and stopped without the web app", () => {
     expect((await readBotControl(store, real)).problem).toBe("missing")
   })
 
+  it("starts for every part of an hour that it is given", async () => {
+    const store = memoryStore()
+    // 1.1 times 3,600,000 is no whole number for a computer.
+    const { ok } = await runCommand(store, ["start", "real", "1.1"], OPEN)
+    expect(ok).toBe(true)
+    const { control } = await readBotControl(store, real)
+    expect(control.armedUntil).toBe(OPEN + 3_960_000)
+  })
+
   it("names every command when it does not understand one", async () => {
     expect(await runCommand(memoryStore(), ["go"], OPEN)).toEqual({
       ok: false,
