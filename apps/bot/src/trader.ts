@@ -197,6 +197,7 @@ import {
   givenUp,
   isHopeless,
   isOver,
+  isSaleOrder,
   noteFill,
   noteOrder,
   openOrders,
@@ -2025,7 +2026,8 @@ export class Trader {
     this.bookedAt = now
     this.cash.want(now)
     look.hasNews = true
-    const isSale = draft.ledger[clientId]?.order.reduceOnly ?? false
+    const filled = draft.ledger[clientId]
+    const isSale = filled !== undefined && isSaleOrder(filled)
     this.trace(
       look,
       "order",
@@ -2357,7 +2359,8 @@ export class Trader {
     const { draft } = look
     const { clientId, ticker, filledQty, expiresTs } = order
     const spec = draft.markets[ticker]
-    if (!spec || order.reduceOnly) return
+    const tracked = draft.ledger[clientId]
+    if (!spec || isSaleOrder(tracked ?? { order })) return
     const runId = this.runOf(draft, clientId)
     const { run } = draft
     if (runId === null || !run || runId !== run.id) return
@@ -2370,11 +2373,11 @@ export class Trader {
         return one ? marketKey(rule, one) === marketKey(rule, spec) : false
       }
       const isFirst = !Object.values(draft.ledger).some(
-        ({ order: other }) =>
+        ({ order: other, isSale }) =>
           isSameMarket(other.ticker) &&
           other.clientId !== clientId &&
           other.filledQty > 0 &&
-          !other.reduceOnly &&
+          !isSaleOrder({ order: other, isSale }) &&
           isOver(other) &&
           this.runOf(draft, other.clientId) === runId &&
           legOfOrder(run, other) === leg
@@ -3872,7 +3875,8 @@ export class Trader {
               request,
               (check.ok ? null : afforded.short) ?? refusal,
               leg,
-              !check.ok && check.forMoney
+              !check.ok && check.forMoney,
+              isSale
             )
           if (outcome !== null)
             outcome = isOld ? "old_price" : check.ok ? "exchange" : "limit"
@@ -3880,15 +3884,17 @@ export class Trader {
           continue
         }
         // An id that was used before is never sent again, whatever asks for it.
-        const ledger = startOrder(draft.ledger, afforded.command, now)
+        const ledger = startOrder(draft.ledger, afforded.command, now, isSale)
         if (ledger === null) continue
         draft.ledger = ledger
         draft.markets = { ...draft.markets, [ticker]: spec }
-        if (!request.reduceOnly) {
+        // What waits for the log before it leaves has its line there: a sale that waits at the target too.
+        if (!request.reduceOnly) this.signal(look, view, request, leg.id)
+        // That sale opens nothing, although it goes without `reduceOnly`.
+        if (!isSale) {
           // A rule without turns tries again by itself after a short pause.
           if (turn !== null)
             this.tries.set(request.clientId, { memory, before, turn })
-          this.signal(look, view, request, leg.id)
           this.count(look, window, leg.id, "ordered")
           // The bid of the turn was refused, and a look later there is money for the turn after all.
           if (turn !== null) {
@@ -4360,8 +4366,10 @@ export class Trader {
     const { clientId, ticker } = request
     const spec = saved?.markets[ticker] ?? this.specs.get(ticker)
     if (!saved || !spec) return
+    const reduceOnly = isSaleOrder(saved.ledger[clientId] ?? { order: request })
+    const text = sentWords(spec, { ...request, reduceOnly })
     this.options.trace?.(
-      { level: "info", kind: "order", ticker, text: sentWords(spec, request) },
+      { level: "info", kind: "order", ticker, text },
       this.runOf(saved, clientId)
     )
   }
@@ -4482,6 +4490,7 @@ export class Trader {
    * A signal that the limits turned down is written down once for each reason, not at every try. A rule that buys in turns decides anew in each, so there it is once for each turn.
    *
    * @param forMoney Whether money alone stood in the way. Then the signal still counts in the measure of the edge.
+   * @param isSale Whether it is a sale that waits at the target. It buys nothing, whatever stood in the way.
    */
   private refuse(
     look: Look,
@@ -4489,11 +4498,12 @@ export class Trader {
     request: OrderRequest,
     reason: string,
     leg: TradedLeg,
-    forMoney = false
+    forMoney = false,
+    isSale = false
   ): void {
     const { ticker, closeTs } = view.spec
     const side = request.book === "bid" ? "yes" : "no"
-    if (forMoney) this.countUnbought(look, view, side, leg)
+    if (forMoney && !isSale) this.countUnbought(look, view, side, leg)
     const { every } = leg.rule
     const turn =
       every === undefined
@@ -4511,7 +4521,11 @@ export class Trader {
       look,
       "order",
       ticker,
-      refusedWords(view.spec, request, sentence(reason)),
+      refusedWords(
+        view.spec,
+        { ...request, reduceOnly: isSale },
+        sentence(reason)
+      ),
       "warn"
     )
     const seq = this.line(look, {

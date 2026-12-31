@@ -11,6 +11,7 @@ import {
   givenUp,
   hopelessFrom,
   isHopeless,
+  isSaleOrder,
   commandsOf,
   endOrder,
   newClientId,
@@ -48,6 +49,28 @@ const started = (changes: Partial<OrderRequest> = {}): OrderLedger => {
 
 const only = (ledger: OrderLedger): Order | undefined =>
   Object.values(ledger)[0]?.order
+
+describe("an order that sells", () => {
+  it("says so where the exchange is not told, and is no sale in books from before the mark", () => {
+    const tracked = (reduceOnly: boolean, isSale?: boolean) => {
+      const request = requestWith({ reduceOnly })
+      const order = { request, until: null }
+      return startOrder({}, order, NOW, isSale)?.[request.clientId]
+    }
+    const [waits, buys, closes] = [
+      tracked(false, true),
+      tracked(false),
+      tracked(true, true),
+    ]
+    expect(waits?.isSale).toBe(true)
+    expect(waits && isSaleOrder(waits)).toBe(true)
+    expect(buys && isSaleOrder(buys)).toBe(false)
+    expect(closes && isSaleOrder(closes)).toBe(true)
+    // Only a sale that needs the mark carries it.
+    expect(buys).not.toHaveProperty("isSale")
+    expect(closes).not.toHaveProperty("isSale")
+  })
+})
 
 describe("from intents to orders", () => {
   it("numbers the orders of a step and keeps their order", () => {
