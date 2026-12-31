@@ -9,7 +9,7 @@ with its report.
 | ----------------------------- | ---------------------- | ----- | -------------------------------------------------------- |
 | `/api/cron/minute`            | every minute           | 300 s | Learns, writes this minute's odds down, looks up results |
 | `/api/cron/news`              | every minute           | 60 s  | Headlines and scheduled dates for the News page          |
-| `/api/cron/history`           | at 7, 22, 37, 52 past  | 800 s | Adds finished days to the data that backtests run on     |
+| `/api/cron/history`           | at 7, 22, 37, 52 past  | 800 s | Adds finished days, then earlier ones, for backtests     |
 | `/api/cron/nights`            | at 2, 17, 32, 47 past  | 800 s | Learns the numbers of the price model again every night  |
 | `/api/cron/archive`           | at 13, 28, 43, 58 past | 800 s | Saves finished days of all crypto markets, and tidies up |
 | `/api/cron/record`            | every 5 minutes        | 800 s | One shift of the recorder: 11 minutes of order books     |
@@ -23,9 +23,9 @@ with its report.
 | `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm         |
 | `/api/cron/underlying-values` | at 26 and 56 past      | 800 s | Saves the prices of Kalshi's other underlyings           |
 
-The schedules and limits are in `apps/web/vercel.json`. A test
-(`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
-On our own server systemd's timers start them: `docs/web-on-aws.md`.
+The schedules are in `apps/web/jobs.json` and the limits in `apps/web/vercel.json`. A test
+(`apps/web/app/api/cron/vercel.test.ts`) fails when these files and the routes disagree.
+systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel starts none.
 
 ## What every job has in common
 
@@ -348,6 +348,39 @@ results keep the decimals of the coin's row.
   `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:
   nothing after it could be saved either.
 
+### The days from before a dataset began
+
+`fillEarlierDatasets` in `jobs/earlier-datasets.ts`, called by the same address with the time
+that the history job leaves of a run. It goes back until the series begins, so that a backtest
+can cover all of it.
+
+- **A list of its own.** These days are in `datasets/earlier/<id>.json` and never in the
+  dataset's manifest. Whoever learns, scores, follows or trades reads the manifest, so their
+  numbers and a running bot stay as they are. Only the Backtest page and the backtest
+  capabilities join the two (`backtestHistory` in `jobs/backtest-history.ts`, the one place that knows where history lies). A look at the locked
+  weeks, and the name of a rule's one look, go by the manifest alone.
+- **Two sources.** Learning goes back through the same archive (below), so it keeps the markets
+  of each day (`keepEarlierDay`). This job leaves those series to it, and reads the days that it
+  went through without keeping them, the coins that learning leaves out, and the hourly levels.
+- **The order.** The 15-minute series first, the newest day of any of them first. A day of
+  hourly levels costs about ten times as much, so they come last, and each one after the
+  windows of its date, whose strikes it gets.
+- **Its place in the line** is the last one: it takes the lease only while nobody has it or
+  waits, for two minutes at a time, and leaves it alone for a minute after that. It reads
+  nothing in a run in which the history job lacks the time for the newest days. A dataset
+  that Kalshi refuses holds up its own earlier days and no others. Its pace is that of all jobs (`jobs/kalshi.ts`).
+- **A day in parts.** The parts are under `jobs/parts/earlier-<id>/`, so a day may take
+  longer than a run.
+- **The end.** Seven days in a row for which Kalshi has no market. A day whose
+  index does not load for six hours is read without nightly odds: the index can begin after the
+  contracts. A day whose markets do not load for as long is written down as unread (`isUnread`). It is a hole that the page tells, and never one of
+  those seven.
+- **What a backtest covers.** Days count back from the dataset without a gap, up to the first one
+  that was not read yet. `beginsWithTheSeries` in `backtest_setup` says whether that is the first
+  day of the series. The page and `backtest_run` begin with the newest 30 open days
+  (`DAYS_OF_A_BACKTEST`), because a run loads all of its days first. All open days are one click
+  or one `firstDay` away.
+
 ## The nights job
 
 `runNights` in `jobs/nights.ts`. The price model has one set of numbers for each coin,
@@ -394,7 +427,8 @@ in `packages/core/src/pricing/nightly.ts`.
 the nights leave of a run. The trust in the odds of the nightly numbers begins with the
 saved days, and a rule that goes by it buys too little until enough days have come in. So
 this goes back from the first of those days, one day at a time, and puts what each one
-taught in front (`addEarlierDay` in `trust.ts`). In the end the trust is the same as if the app had
+taught in front (`addEarlierDay` in `trust.ts`). The markets of the day are kept for
+backtests (above). In the end the trust is the same as if the app had
 watched all along.
 
 - **A day** is a series' markets from Kalshi's archive, on the odds of the night in which
@@ -1019,7 +1053,8 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/news.json`                            | news                     | What the poller remembers between runs                                                                                                           |
 | `news/days/<yyyy-mm-dd>.json`               | news                     | `NewsDay`: `{ readings: { ts, events }[] }`, what the calendar said of the day and from when. Never removed                                      |
 | `datasets/manifests/<id>.json`              | history                  | `DatasetManifest`: `{ info, shards, emptyDays, retired }`                                                                                        |
-| `datasets/shards/<id>/<hash>.bin`           | history                  | One day of markets, packed (`unpackBars`). Never changes: a day that gets something later is a new file                                          |
+| `datasets/earlier/<id>.json`                | history, nights          | `DatasetManifest` of the days from before the dataset began, for backtests alone. Grows backwards                                                |
+| `datasets/shards/<id>/<hash>.bin`           | history, nights          | One day of markets, packed (`unpackBars`). Never changes: a day that gets something later is a new file                                          |
 | `jobs/history.json`                         | history                  | `HistoryState`: `{ through, lockedFrom, nightly, strikes }` by dataset                                                                           |
 | `index/<coin>/<yyyy-mm-dd>.json`            | nights                   | `IndexDay`: `{ to, moved, closes }`, by the minute. Kept 80 days, and what the next earlier day needs                                            |
 | `model/nights/<coin>.json`                  | nights                   | `CoinNights`: `{ through, nights }`. A night never changes                                                                                       |
@@ -1033,6 +1068,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/underlying-values.json`               | underlying-values        | `UnderlyingsKept`: `{ pausedUntil, kept }`, how far it has come with each underlying                                                             |
 | `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                                           |
 | `jobs/leases/kalshi.json`                   | bulk readers             | `{ holder, until, wantedUntil, line }`: who reads Kalshi's past right now, and who waits                                                         |
+| `jobs/earlier-datasets.json`                | history                  | `FilledDay` by dataset: `{ coin, to, failures }`, the earlier day that is next                                                                   |
 | `jobs/leases/<job>.json`                    | minute, history, archive | `{ holder, until }` under `learning`, `history` and `archive`: which run of the job is at work                                                   |
 | `jobs/learning.json`                        | minute                   | By series: `{ ts, isBehind }`, when learning last read it from Kalshi                                                                            |
 | `jobs/parts/<dataset>/<end>.json`           | minute, history          | `{ bars, waiting }`: a part of a day that is in no dataset yet, also from a bot's server. The history job removes it                             |
@@ -1107,7 +1143,7 @@ Neon still has, so while that is down only old days are missing.
 | `loadScores(db, store, now, query?)`      | Lab, Journal  | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
 | `loadFlowHistory(db, store, now, query?)` | Flow          | both  | `{ from, totals, days, whales }`, without the sealed weeks                             |
 | `loadWeights(store, now)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
-| `loadDatasets(store)`                     | Backtest      | Blob  | `{ manifest, through }[]`                                                              |
+| `backtestHistory(store)`                  | Backtest      | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
 | `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                                         |
 | `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
 | `loadFreshness(store)`                    | jobs' health  | Blob  | `{ news, learned, nights, datasets, archive, standInFrom }`: how far each job has come |
@@ -1187,7 +1223,7 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<the app>/api/cron/minute
 ## `vercel.json`
 
 `apps/web` is the project's root directory on Vercel, so the file is
-`apps/web/vercel.json`. It has the crons of the table at the top, the time limit of
+`apps/web/vercel.json`. It has no crons, the redirect from the old address, the time limit of
 every function (the same number each route exports as `maxDuration`), and
 `supportsCancellation` for `/api/stream` and `/api/agent/turn`, so each hears when its
 reader is gone.

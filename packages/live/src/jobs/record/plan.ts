@@ -16,7 +16,7 @@ export const SHIFT_MINUTES = 11
 export const SHORTEST_MINUTES = 5
 /** A longer one would not end before the function's limit of 800 seconds. */
 export const LONGEST_MINUTES = 12
-/** How often Vercel starts a shift. `apps/web/vercel.json` says the same. */
+/** How often a shift starts. `apps/web/jobs.json` says the same. */
 export const STARTS_EVERY = 5 * MINUTE
 
 /** The shift has stopped recording this long before the function is cut off, to write its last parts. */

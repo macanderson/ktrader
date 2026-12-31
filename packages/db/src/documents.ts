@@ -22,6 +22,7 @@ import { readRule, ruleToStore } from "@ktrader/core/strategy/upgrade"
 import { packBars } from "./bars"
 import type { DocumentStore } from "./blob"
 import {
+  isBoolean,
   type Check,
   isCount,
   isId,
@@ -184,6 +185,8 @@ export interface EmptyDay {
   to: number
   /** All events that close on it. */
   missingEvents: number
+  /** It could not be read, so nobody knows whether it had markets. */
+  isUnread?: boolean
 }
 
 export interface DatasetManifest {
@@ -240,6 +243,7 @@ const isManifest = shape<DatasetManifest>({
         from: isMoment,
         to: isMoment,
         missingEvents: isCount,
+        isUnread: orMissing(isBoolean),
       })
     )
   ),
@@ -249,6 +253,13 @@ const isManifest = shape<DatasetManifest>({
 const MANIFESTS = "datasets/manifests/"
 const manifestOf = (id: string): JsonDocument<DatasetManifest> =>
   jsonDocument(`${MANIFESTS}${id}.json`, parseWith(isManifest))
+/**
+ * The days from before a dataset began. They have a list of their own because whoever
+ * learns, scores or trades reads the dataset itself, and more days there would change what
+ * they do. Only backtests read both (`jobs/kept-days.ts` in packages/live).
+ */
+const earlierOf = (id: string): JsonDocument<DatasetManifest> =>
+  jsonDocument(`datasets/earlier/${id}.json`, parseWith(isManifest))
 const shardsOf = (id: string): string => `datasets/shards/${id}/`
 
 const fingerprint = (contents: string | Uint8Array): string =>
@@ -258,6 +269,12 @@ export const loadDataset = async (
   store: DocumentStore,
   id: string
 ): Promise<DatasetManifest | null> => (await manifestOf(id).load(store)).value
+
+/** The days from before the dataset began, as far as they were read. Null when there are none yet. */
+export const loadEarlierDataset = async (
+  store: DocumentStore,
+  id: string
+): Promise<DatasetManifest | null> => (await earlierOf(id).load(store)).value
 
 export async function listDatasets(
   store: DocumentStore
@@ -293,6 +310,71 @@ export async function saveShard(
   }
 }
 
+/** What a dataset is, without what its shards say. */
+type AboutDataset = Pick<
+  DatasetInfo,
+  "id" | "title" | "kind" | "stepMs" | "lockedFrom" | "source"
+>
+
+const inOrder = (shards: readonly DatasetShard[]): DatasetShard[] =>
+  [...new Map(shards.map((s) => [s.name, s])).values()].sort(
+    (a, b) => a.from - b.from || a.to - b.to
+  )
+
+/** The two lists hold at least one day together. Its times are those of the markets, and of the empty days while there are none. */
+function infoOf(
+  about: AboutDataset,
+  ordered: readonly DatasetShard[],
+  emptyDays: readonly EmptyDay[] = []
+): DatasetInfo {
+  const days = ordered.length > 0 ? ordered : emptyDays
+  const total = (of: (shard: DatasetShard) => number): number =>
+    ordered.reduce((sum, shard) => sum + of(shard), 0)
+  return {
+    ...about,
+    markets: total((shard) => shard.markets),
+    from: Math.min(...days.map(({ from }) => from)),
+    to: Math.max(...days.map(({ to }) => to)),
+    version: fingerprint(ordered.map(({ name }) => name).join()),
+    bytes: total((shard) => shard.bytes),
+  }
+}
+
+/**
+ * Adds days to those from before a dataset began. Two jobs do that at the same time, so
+ * each one adds its days to what is there. A day that is there stays as it is: `isSameDay`
+ * tells whether two entries are about one day.
+ */
+export async function addToEarlierDataset(
+  store: DocumentStore,
+  about: AboutDataset,
+  shards: readonly DatasetShard[],
+  emptyDays: readonly EmptyDay[],
+  isSameDay: (a: { to: number }, b: { to: number }) => boolean
+): Promise<void> {
+  await updateDocument(store, earlierOf(about.id), (saved, isDamaged) => {
+    // Written over, a year of days would be read from Kalshi once more.
+    if (isDamaged)
+      throw new Error(`The earlier days of ${about.id} cannot be read.`)
+    const before = saved ?? { shards: [], emptyDays: [] }
+    const known = [...before.shards, ...(before.emptyDays ?? [])]
+    const isNew = (one: { to: number }): boolean =>
+      !known.some((other) => isSameDay(one, other))
+    if (![...shards, ...emptyDays].some(isNew)) return null
+    const all = inOrder([...before.shards, ...shards.filter(isNew)])
+    const empty = [
+      ...(before.emptyDays ?? []),
+      ...emptyDays.filter(isNew),
+    ].sort((a, b) => a.from - b.from)
+    return {
+      info: infoOf(about, all, empty),
+      shards: all,
+      emptyDays: empty,
+      retired: [],
+    }
+  })
+}
+
 /**
  * Makes these shards the contents of a dataset, in one step: a browser sees the
  * old set or the new one, never a mixture. The shards of the version before stay
@@ -301,10 +383,7 @@ export async function saveShard(
  */
 export async function publishDataset(
   store: DocumentStore,
-  about: Pick<
-    DatasetInfo,
-    "id" | "title" | "kind" | "stepMs" | "lockedFrom" | "source"
-  >,
+  about: AboutDataset,
   shards: readonly DatasetShard[],
   emptyDays: readonly EmptyDay[] = []
 ): Promise<DatasetManifest> {
@@ -313,27 +392,14 @@ export async function publishDataset(
     throw new Error(
       `The dataset ${about.id} has no markets, so it was not published. Save at least one shard for it first.`
     )
-  const ordered = [...new Map(shards.map((s) => [s.name, s])).values()].sort(
-    (a, b) => a.from - b.from || a.to - b.to
-  )
+  const ordered = inOrder(shards)
   const names = ordered.map((shard) => shard.name)
   const stored = new Set(await namesUnder(store, shardsOf(about.id)))
   const gone = names.find((name) => !stored.has(name))
   if (gone) throw new Error(`shard ${gone} is not in the store`)
 
-  const total = (of: (shard: DatasetShard) => number): number =>
-    ordered.reduce((sum, shard) => sum + of(shard), 0)
-  const info: DatasetInfo = {
-    ...about,
-    markets: total((shard) => shard.markets),
-    from: Math.min(...ordered.map((shard) => shard.from)),
-    to: Math.max(...ordered.map((shard) => shard.to)),
-    version: fingerprint(names.join()),
-    bytes: total((shard) => shard.bytes),
-  }
-
   const contents = {
-    info,
+    info: infoOf(about, ordered),
     shards: ordered,
     emptyDays: [...emptyDays].sort((a, b) => a.from - b.from),
   }

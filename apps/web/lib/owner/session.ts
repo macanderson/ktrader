@@ -169,3 +169,16 @@ export async function carriesAgentToken(
   if (token.length < SHORTEST_TOKEN) return false
   return sameText(authorization ?? "", `Bearer ${token}`)
 }
+
+/**
+ * Whether a request carries the token of the widgets on the owner's phone and Mac. It opens
+ * the summary of the bots and nothing else, so a lost phone can change nothing.
+ */
+export async function carriesWidgetToken(
+  authorization: string | null,
+  settings: Readonly<Record<string, string | undefined>>
+): Promise<boolean> {
+  const token = settings.KTRADER_WIDGET_TOKEN?.trim() ?? ""
+  if (token.length < SHORTEST_TOKEN) return false
+  return sameText(authorization ?? "", `Bearer ${token}`)
+}
