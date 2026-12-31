@@ -24,6 +24,7 @@ import type {
   TrialRecord,
 } from "@ktrader/core"
 import { endingAt } from "@ktrader/core"
+import { WAITING_AT_TARGET } from "@ktrader/core/orders"
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
 import type { LegTally } from "@ktrader/core/strategy/run-legs"
@@ -548,6 +549,23 @@ function tallyColumns() {
   }
 }
 
+/** The part of `tallyColumns` that orders which closed a position made (`isSaleOrder`). A fill whose order was never saved is a purchase. */
+function closedColumns() {
+  const { book, price, qty } = botFills
+  const { reduceOnly, reason } = botOrders
+  const total = (value: SQL, side: BookSide) =>
+    sql`coalesce(sum(${value}) filter (where ${book} = ${side} and (${reduceOnly} or ${reason} = ${WAITING_AT_TARGET})), 0)`.mapWith(
+      Number
+    )
+  const value = sql`${price}::bigint * ${qty}`
+  return {
+    yesQty: total(sql`${qty}`, "bid"),
+    yesValue: total(value, "bid"),
+    noQty: total(sql`${qty}`, "ask"),
+    noValue: total(value, "ask"),
+  }
+}
+
 /**
  * The strategy that sent the order of a fill, read off the order's own id the way
  * `legIdOf` of `@ktrader/core/plan-legs` reads it: what stands between the run's
@@ -656,15 +674,23 @@ export async function listLegTallies(
   mode: RunMode,
   { noted = new Map(), ...runs }: TalliedRuns & Noted = {}
 ): Promise<LegTally[]> {
-  const { ticker, runId } = botFills
+  const { ticker, runId, clientId } = botFills
   const columns = tallyColumns()
   const leg = legOfFill()
   const tallies = await db
-    .select({ ...columns, leg })
+    .select({ ...columns, leg, closed: closedColumns() })
     .from(botFills)
     .innerJoin(
       botRuns,
       and(eq(botRuns.userId, botFills.userId), eq(botRuns.id, runId))
+    )
+    .leftJoin(
+      botOrders,
+      and(
+        eq(botOrders.userId, botFills.userId),
+        eq(botOrders.runId, runId),
+        eq(botOrders.clientId, clientId)
+      )
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
     .where(
@@ -672,7 +698,13 @@ export async function listLegTallies(
     )
     .groupBy(runId, ticker, outcomes.result, leg)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId), asc(leg))
-  return withPayouts(db, tallies, noted)
+  return withPayouts(
+    db,
+    tallies.map(({ closed, ...tally }): LegTally =>
+      closed && closed.yesQty + closed.noQty > 0 ? { ...tally, closed } : tally
+    ),
+    noted
+  )
 }
 
 /** What became of the orders of the runs in this mode, a line for each run and each series that it had orders on. */

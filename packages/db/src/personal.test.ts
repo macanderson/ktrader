@@ -1,4 +1,5 @@
 import type { Alert, Fill, Order, RunMode } from "@ktrader/core"
+import { WAITING_AT_TARGET } from "@ktrader/core/orders"
 import { legIdOf, orderPrefix } from "@ktrader/core/plan-legs"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { botOfRun, newRunId } from "@ktrader/core/bots/run-id"
@@ -475,6 +476,35 @@ describe("the bot's record", () => {
       )
     }
     expect(await personal.listTradeTallies(db, first, "paper")).toHaveLength(2)
+  })
+
+  it("tells the contracts that a strategy sold from those that it bought", async () => {
+    const sale = (id: string, changes: Partial<Order>, price: number) => ({
+      orders: [order({ clientId: id, book: "ask", ...changes })],
+      fills: [fill({ id, clientId: id, book: "ask", price, qty: 100 })],
+    })
+    const stopped = sale("stop", { reduceOnly: true }, 7_400)
+    const target = sale("target", { reason: WAITING_AT_TARGET }, 7_500)
+    // The same side of the book, and a purchase of NO.
+    const opened = sale("no", {}, 7_000)
+    const all = [stopped, target, opened]
+    await save("run-1", {
+      orders: [order(), ...all.flatMap(({ orders }) => orders)],
+      fills: [
+        fill({ price: 7_000, qty: 200 }),
+        ...all.flatMap(({ fills }) => fills),
+      ],
+    })
+    const [tally] = await personal.listLegTallies(db, first, "paper")
+    expect(tally).toMatchObject({
+      ...{ yesQty: 200, noQty: 300 },
+      closed: { yesQty: 0, yesValue: 0, noQty: 200, noValue: 1_490_000 },
+    })
+    await save("run-2", { orders: [order()], fills: [fill()] })
+    const [plain] = await personal.listLegTallies(db, first, "paper", {
+      runId: "run-2",
+    })
+    expect(plain).not.toHaveProperty("closed")
   })
 
   it("adds the fills of a market up and names its result once it is known", async () => {
