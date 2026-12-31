@@ -13,6 +13,7 @@ catalog:
   "@types/ws": ^8.18.2
   https-proxy-agent: ^9.1.1
   drizzle-orm: ^0.45.4
+  "@aws-sdk/client-s3": ^3.1197.0
 
   # The platform for customers. Exact versions: these handle sign-in, money and keys.
   better-auth: 1.7.32

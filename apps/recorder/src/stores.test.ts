@@ -3,13 +3,13 @@ import { join } from "node:path"
 
 import { blobStore, folderStore, memoryStore } from "@ktrader/db/blob"
 import { createBlobService, TEST_TOKEN } from "@ktrader/db/testing/blob-service"
+import { fakeS3 } from "@ktrader/db/testing/fake-s3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { openStore, StoreSettingError } from "./open-store"
 import { s3Files } from "./s3"
 import { documentFiles, fileChecksum, folderFiles, sha256 } from "./stores"
 import type { FileStore } from "./stores"
-import { fakeS3 } from "./testing/fake-s3"
 import { cleanFolders, tempFolder } from "./testing/files"
 
 beforeEach(() => {

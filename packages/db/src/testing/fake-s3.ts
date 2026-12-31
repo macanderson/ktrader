@@ -1,5 +1,5 @@
 /**
- * S3 as far as the recorder uses it: put, get, list and delete, in memory. The
+ * S3 as far as ktrader uses it: put, get, list and delete, in memory. The
  * real client talks to it, so its requests and the answers' XML are part of the
  * tests. Only the network is left out.
  */

@@ -23,6 +23,7 @@
     "migrate-live": "tsx scripts/migrate-live.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "catalog:",
     "@ktrader/core": "workspace:*",
     "@vercel/blob": "^3.0.1",
     "@vercel/functions": "^4.0.8",
