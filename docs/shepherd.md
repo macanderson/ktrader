@@ -172,9 +172,10 @@ Rules that every use of the watch keeps:
   or by the model's own, has none on its odds. The first signal of a round counts for the odds, with the odds and the prices that the
   log wrote down before the result was known. What a ring means is `RESULT_SIGN_SAYS` there, for every text that
   tells of one: the sign on the odds rings when the truth lies part of the way from our odds to the price, so
-  also while ours are the better ones and the orders earn. They read the logs of `paper` and `real` (`SIDES` in
-  `jobs/watch-results.ts`). A bot that was made for the list (`bot_create`) keeps its log in a folder of its own,
-  so it has none of these signs.
+  also while ours are the better ones and the orders earn. They read the log of every bot on the list, also of one
+  that was made with `bot_create`, those with real money first (`watchedBots` in `jobs/watch-results.ts`). A bot
+  that was put away is read for 30 more days. Every stream shares the owner's number, so with more bots each sign
+  rings less often by chance and a little later when an edge is lost.
 - **A round goes to these signs when nothing more will be known of it:** its orders are over and Kalshi has given
   every result, or a day has passed. Until then it holds back the later rounds of its own stream, so the
   order is the order of the closes. `watchWaitsUntil` holds for them as well: of Bitcoin's 15-minute windows they

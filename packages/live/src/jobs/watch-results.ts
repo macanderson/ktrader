@@ -2,17 +2,19 @@
  * Feeds the signs of the watch that read a running bot (`../result-signs.ts`): the part
  * of the watch job (`watch.ts`) that asks the database and Kalshi.
  *
- * It reads each bot's signal log from the line that the last run came to, asks Kalshi how
- * the markets of the closed rounds ended, and hands each round to both signs. It only
- * reads what the bot wrote. Lines of a run that a person deleted are left out, and a
+ * It reads the signal log of each bot on the list from the line that the last run came to,
+ * asks Kalshi how the markets of the closed rounds ended, and hands each round to both
+ * signs. The bots with real money come first in all of it. It only reads what the bot wrote. Lines of a run that a person deleted are left out, and a
  * stream that had taken some of them begins again.
  *
  * When the database or Kalshi does not answer, no round is taken and every one waits for
- * the next run. When the time is up, the rounds whose results are in are taken, oldest
- * first, and the next run carries on: a log that is read again from its first line can
+ * the next run. When the time is up, the rounds whose results are in are taken, those with
+ * real money first and then the oldest, and the next run carries on: a log that is read again from its first line can
  * need more than one run.
  */
-import type { BotSide, Ending, Rule, SignalEntry } from "@ktrader/core"
+import type { Ending, Rule, SignalEntry } from "@ktrader/core"
+import { OLD_BOTS } from "@ktrader/core/bots/list"
+import type { BotList, ListedBot } from "@ktrader/core/bots/list"
 import { endingOf } from "@ktrader/core/market"
 import { legsOf } from "@ktrader/core/plan-legs"
 import type { WatchChoice } from "@ktrader/core/watch/false-alarms"
@@ -28,6 +30,8 @@ import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import {
   getRun,
   listDeletedRuns,
+  ownerOfBot,
+  readBotList,
   readSettings,
   readSignals,
   updateDocument,
@@ -47,6 +51,8 @@ import {
   resultSignDocuments,
   ROUND_PATIENCE_MS,
   roundsOf,
+  STREAM_LIVES_MS,
+  streamBotOf,
   streamKey,
   takeRounds,
   wantsRound,
@@ -61,7 +67,8 @@ import type {
   WaitsUntil,
 } from "../result-signs"
 
-const SIDES: readonly BotSide[] = ["paper", "real"]
+const NO_BOT_LIST =
+  "The list of the bots is damaged. Only the signs of the two old bots were fed, and those of the others wait."
 /** Kalshi's most for one question. */
 const TICKERS_AT_ONCE = 100
 
@@ -84,50 +91,72 @@ export interface ResultsDid {
 }
 
 /** The new part of a bot's log. */
-type Log = Pick<LogPart, "side" | "from"> & { entries: SignalEntry[] }
+type Log = Pick<LogPart, "bot" | "from"> & { entries: SignalEntry[] }
 
 export interface ResultSurvey {
   records: ResultRecords
   logs: Log[]
   /** Whether a round has closed that no sign has been past. */
   hasWork: boolean
+  /** Whether the time was up before every log was read. */
+  isCut: boolean
+  /** Why some bots were left out, for the report. */
+  problem: string | null
 }
+
+const isReal = ({ side }: Pick<ListedBot, "side">): number =>
+  side === "real" ? 1 : 0
+
+/**
+ * The bots that the signs read, those with real money first. One that was put away is
+ * read for as long as its streams share the owner's number: its last rounds still close.
+ */
+const watchedBots = (bots: BotList, now: number): ListedBot[] =>
+  bots
+    .filter(
+      ({ archivedTs }) =>
+        archivedTs === null || archivedTs > now - STREAM_LIVES_MS
+    )
+    .toSorted((a, b) => isReal(b) - isReal(a))
 
 /** The lines after `place`, or all of them when the log there is another one: the bot puts a broken log aside and begins at line 1. */
 async function readLog(
   store: DocumentStore,
   viewer: Viewer,
-  side: BotSide,
+  listed: ListedBot,
   place: LogPlace | null
 ): Promise<Log> {
-  const owner = { ...viewer, side }
+  const owner = ownerOfBot(viewer, listed)
+  const bot = streamBotOf(listed)
   if (place) {
     const [first, ...entries] = await readSignals(store, owner, place.seq)
     if (first?.seq === place.seq && first.hash === place.hash)
-      return { side, from: place, entries }
+      return { bot, from: place, entries }
   }
-  return { side, from: null, entries: await readSignals(store, owner) }
+  return { bot, from: null, entries: await readSignals(store, owner) }
 }
 
 /** What there is to do, by the store alone: a run without a closed round wakes no database. */
 export async function surveyResults(
   store: DocumentStore,
   { viewer, waitsUntil = watchWaitsUntil }: ResultTools,
-  now: number
+  now: number,
+  isOver: () => boolean
 ): Promise<ResultSurvey> {
-  const records = await readResultSigns(store)
-  const logs = await Promise.all(
-    SIDES.map((side) =>
-      readLog(
-        store,
-        viewer,
-        side,
-        firstPlace(
-          RESULT_SIGNS.map((sign) => readsFrom(records[sign], side, waitsUntil))
-        )
-      )
+  const [records, list] = await Promise.all([
+    readResultSigns(store),
+    readBotList(store, viewer),
+  ])
+  const bots = watchedBots(list?.bots ?? OLD_BOTS, now)
+  const logs: Log[] = []
+  for (const listed of bots) {
+    if (isOver()) break
+    const bot = streamBotOf(listed)
+    const place = firstPlace(
+      RESULT_SIGNS.map((sign) => readsFrom(records[sign], bot, waitsUntil))
     )
-  )
+    logs.push(await readLog(store, viewer, listed, place))
+  }
   return {
     records,
     logs,
@@ -136,6 +165,8 @@ export async function surveyResults(
         ({ line }) => line.kind === "signal" && isDueRound(line.closeTs, now)
       )
     ),
+    isCut: logs.length < bots.length,
+    problem: list === null ? NO_BOT_LIST : null,
   }
 }
 
@@ -190,11 +221,11 @@ async function endingsOf(
   )
 }
 
-/** The markets of these rounds, those of the oldest rounds first. */
+/** The markets of these rounds: those with real money first, and among them those of the oldest rounds. */
 const tickersOf = (rounds: readonly StreamRound[]): string[] => [
   ...new Set(
     rounds
-      .toSorted((a, b) => a.closeTs - b.closeTs)
+      .toSorted((a, b) => isReal(b) - isReal(a) || a.closeTs - b.closeTs)
       .flatMap(({ signals }) => signals.map(({ line }) => line.ticker))
   ),
 ]
@@ -271,7 +302,7 @@ export interface FeedAnswer {
   did: ResultsDid
   /** How many detectors share the half of the owner's number for these signs now. */
   resultDetectors: number
-  /** Whether the time was up before Kalshi was asked about every round. */
+  /** Whether the time was up before every log was read and Kalshi was asked about every round. */
   isCut: boolean
 }
 
@@ -282,7 +313,7 @@ export async function feedResults({
   viewer,
   rest,
   waitsUntil = watchWaitsUntil,
-  survey: { records, logs },
+  survey: { records, logs, isCut },
   choice,
   now,
   isOver,
@@ -304,11 +335,11 @@ export async function feedResults({
   ])
   const ruleOf = (runId: string, leg: string | null): Rule | null =>
     rules.get(ruleKey(runId, leg)) ?? null
-  const parts: LogPart[] = kept.map(({ side, from, entries, lines }) => ({
-    side,
+  const parts: LogPart[] = kept.map(({ bot, from, entries, lines }) => ({
+    bot,
     from,
     entries,
-    rounds: roundsOf(side, lines, ruleOf),
+    rounds: roundsOf(bot, lines, ruleOf),
     again:
       lines.find(
         ({ line }) =>
@@ -360,5 +391,9 @@ export async function feedResults({
         if (ts > (lastTs ?? 0)) did.rang.push({ sign, stream, ts })
     }
   }
-  return { did, resultDetectors, isCut: endings.size < tickers.length }
+  return {
+    did,
+    resultDetectors,
+    isCut: isCut || endings.size < tickers.length,
+  }
 }

@@ -5,8 +5,7 @@
  * streams there are, which rounds of the signal log they take, and the document that
  * keeps each sign. `jobs/watch-results.ts` feeds them. They tell and stop nothing.
  *
- * A stream is one strategy on one series of contracts, with paper money or with real
- * money. The strategy goes by the name of its rule without its size (`bodyHash`), so a
+ * A stream is one strategy of one bot on one series of contracts. The strategy goes by the name of its rule without its size (`bodyHash`), so a
  * run with another size goes on with the stream, and another version begins one of its
  * own. Nothing here knows a kind of contract: the series is read off the ticker in the
  * signal log.
@@ -25,6 +24,8 @@
  */
 import type { BotSide, Rule, SignalEntry } from "@ktrader/core"
 import { signalCosts } from "@ktrader/core/bot"
+import { isOldBot } from "@ktrader/core/bots/list"
+import type { ListedBot } from "@ktrader/core/bots/list"
 import { bodyHash, versionOf } from "@ktrader/core/strategy/catalog"
 import { runLengthFor } from "@ktrader/core/watch/e-detector"
 import {
@@ -41,7 +42,7 @@ import type {
   RoundSignal,
 } from "@ktrader/core/watch/result-sign"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
-import { jsonDocument } from "@ktrader/db"
+import { botIdOf, jsonDocument } from "@ktrader/db"
 import {
   type Check,
   isBoolean,
@@ -50,8 +51,10 @@ import {
   isMoment,
   isNumber,
   isOdds,
+  isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   recordOf,
   shape,
@@ -78,15 +81,27 @@ export const ROUND_PATIENCE_MS = DAY
 /** A stream is one of the detectors that share the owner's number while its newest round is this young. */
 export const STREAM_LIVES_MS = 30 * DAY
 
-/** A strategy on a series. `streamKey` is its name in both documents. */
-export interface StreamId {
+/**
+ * Which bot a stream is of. The two bots from before there was a list go by their side
+ * alone, so what was saved of them before the others had signs holds as it is.
+ */
+export interface StreamBot {
   side: BotSide
+  /** For a bot that was made for the list: its id, and what people called it at its newest round. */
+  botId?: string
+  botName?: string
+}
+export const streamBotOf = ({ id, side, name }: ListedBot): StreamBot =>
+  isOldBot(id) ? { side } : { side, botId: id, botName: name }
+
+/** A strategy of a bot on a series. `streamKey` is its name in both documents. */
+export interface StreamId extends StreamBot {
   series: string
   /** `bodyHash` of the rule. */
   hash: string
 }
-export const streamKey = ({ side, series, hash }: StreamId): string =>
-  `${side} ${series} ${hash}`
+export const streamKey = ({ series, hash, ...bot }: StreamId): string =>
+  `${botIdOf(bot)} ${series} ${hash}`
 
 /** One round as a sign took it. */
 export interface ResultRound {
@@ -128,15 +143,15 @@ export interface LogPlace {
 }
 
 export interface ResultSignsRecord {
-  /** By bot: the last line of its log that no round to come needs. Left out for the whole log. */
-  read: Partial<Record<BotSide, LogPlace>>
+  /** By the id of the bot: the last line of its log that no round to come needs. Left out for the whole log. */
+  read: Record<string, LogPlace>
   /**
    * By bot and series, for each series that the watch waits with: the line before the
    * first round that was passed for that. Null when that round is the first of the log.
    * Once the wait has an end, the log is read again from there (`readsFrom`): the end is
    * written down only when it lies in the past, and the rounds since it are to be taken.
    */
-  waits: Partial<Record<BotSide, Record<string, LogPlace | null>>>
+  waits: Record<string, Record<string, LogPlace | null>>
   /** By `streamKey`. */
   streams: Record<string, SavedResultStream>
 }
@@ -145,17 +160,15 @@ const isSide = oneOf<BotSide>({ paper: true, real: true })
 const isPair: Check<[number, number]> = (value): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every(isNumber)
 const isPlace = shape<LogPlace>({ seq: isCount, hash: isId })
-const bySide =
-  <T>(check: Check<T>): Check<Partial<Record<BotSide, T>>> =>
-  (value): value is Partial<Record<BotSide, T>> =>
-    recordOf(check)(value) && Object.keys(value).every(isSide)
 
 const isRecord = shape<ResultSignsRecord>({
-  read: bySide(isPlace),
-  waits: bySide(recordOf(orNull(isPlace))),
+  read: recordOf(isPlace),
+  waits: recordOf(recordOf(orNull(isPlace))),
   streams: recordOf(
     shape<SavedResultStream>({
       side: isSide,
+      botId: orMissing(isId),
+      botName: orMissing(isText),
       series: isId,
       hash: isId,
       version: orNull(isId),
@@ -257,7 +270,7 @@ export type RuleOfSignal = (runId: string, leg: string | null) => Rule | null
  *   end of an order count for a signal among them.
  */
 export function roundsOf(
-  side: BotSide,
+  bot: StreamBot,
   entries: readonly SignalEntry[],
   ruleOf: RuleOfSignal
 ): StreamRound[] {
@@ -274,7 +287,7 @@ export function roundsOf(
     const hash = hashes.get(rule) ?? bodyHash(rule)
     hashes.set(rule, hash)
     const { closeTs, ticker, runId } = line
-    const id: StreamId = { side, series: seriesOf(ticker), hash }
+    const id: StreamId = { ...bot, series: seriesOf(ticker), hash }
     const key = `${streamKey(id)} ${closeTs}`
     const round = rounds.get(key) ?? {
       ...id,
@@ -316,10 +329,11 @@ export function isOpenRound(
 }
 
 const startStream = (
-  { side, series, hash, rule, closeTs }: StreamRound,
+  bot: StreamBot,
+  { series, hash, rule, closeTs }: StreamRound,
   sign: ResultSignName
 ): SavedResultStream => ({
-  side,
+  ...bot,
   series,
   hash,
   version: versionOf(rule)?.id ?? null,
@@ -421,7 +435,7 @@ export function isSettledRound(
 
 /** The part of one bot's log that is handed in. */
 export interface LogPart {
-  side: BotSide
+  bot: StreamBot
   /** The line before the first of `entries`. Null when they are the whole log. */
   from: LogPlace | null
   /** `roundsOf` that part. */
@@ -435,13 +449,14 @@ export interface LogPart {
 /** The line after which a sign has to read a bot's log now. Null for the whole log. */
 export function readsFrom(
   record: ResultSignsRecord | null,
-  side: BotSide,
+  bot: StreamBot,
   waitsUntil: WaitsUntil
 ): LogPlace | null {
-  const passed = Object.entries(record?.waits[side] ?? {}).flatMap(
+  const id = botIdOf(bot)
+  const passed = Object.entries(record?.waits[id] ?? {}).flatMap(
     ([series, place]) => (waitsUntil(series) === null ? [] : [place])
   )
-  return firstPlace([record?.read[side] ?? null, ...passed])
+  return firstPlace([record?.read[id] ?? null, ...passed])
 }
 
 /** The one that comes first in the log. */
@@ -468,11 +483,12 @@ export const firstPlace = (
 export function takeRounds(
   sign: ResultSignName,
   before: ResultSignsRecord,
-  { side, from, rounds, entries, again }: LogPart,
+  { bot, from, rounds, entries, again }: LogPart,
   endings: Endings,
   years: number,
   rules: TakeRules
 ): ResultSignsRecord {
+  const id = botIdOf(bot)
   const streams = { ...before.streams }
   const held = new Set<string>()
   /** The first line that a later run needs again. */
@@ -484,8 +500,9 @@ export function takeRounds(
     const until = rules.waitsUntil(series)
     if (closeTs <= Math.max(FIRST_ROUND_TS, until ?? 0)) continue
     const key = streamKey(round)
-    const found = streams[key] ?? startStream(round, sign)
-    const stream = { ...found, seenTs: Math.max(found.seenTs, closeTs) }
+    const found = streams[key] ?? startStream(bot, round, sign)
+    const seenTs = Math.max(found.seenTs, closeTs)
+    const stream = { ...found, ...bot, seenTs }
     streams[key] = stream
     if (until === null) {
       passed.set(series, Math.min(passed.get(series) ?? Infinity, first))
@@ -505,14 +522,14 @@ export function takeRounds(
   }
   const read = { ...before.read }
   const last = lineBefore(needed)
-  if (last) read[side] = last
-  else delete read[side]
+  if (last) read[id] = last
+  else delete read[id]
   const waits: Record<string, LogPlace | null> = {}
   for (const [series, first] of passed) waits[series] = lineBefore(first)
   // A place from an earlier run lies further up, or in a log that the bot has put aside
   // since. In that case this is the whole of the new one, and `passed` has all of it.
   if (from !== null)
-    for (const [series, place] of Object.entries(before.waits[side] ?? {}))
+    for (const [series, place] of Object.entries(before.waits[id] ?? {}))
       if (rules.waitsUntil(series) === null) waits[series] = place
-  return { streams, read, waits: { ...before.waits, [side]: waits } }
+  return { streams, read, waits: { ...before.waits, [id]: waits } }
 }

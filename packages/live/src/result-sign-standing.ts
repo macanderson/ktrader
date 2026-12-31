@@ -8,10 +8,10 @@
  * A sign's level starts again at zero when it rings: `wayToAlarm` says how far the
  * evidence has come since, and `rangAt` when it rang.
  */
-import type { BotSide } from "@ktrader/core"
 import { alarmShare, isInDoubt } from "@ktrader/core/watch/e-detector"
 import { RESULT_SIGNS, soonest } from "@ktrader/core/watch/result-sign"
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
+import { botIdOf } from "@ktrader/db"
 
 import { watchWaitsUntil } from "./gap-signs"
 import {
@@ -21,7 +21,7 @@ import {
   streamRunLength,
 } from "./result-signs"
 import type { ResultRecords, SavedResultStream } from "./result-signs"
-import { seriesWords, strategyWords } from "./watch-state"
+import { botWords, seriesWords, strategyWords } from "./watch-state"
 
 export interface ResultSignStanding {
   /** One bot's strategy on one series: the same for both signs of it. `streamKey`. */
@@ -33,8 +33,9 @@ export interface ResultSignStanding {
    * `RESULT_SIGN_SAYS` says what it means when one rings.
    */
   sign: ResultSignName
-  /** The bot: paper money or real money. */
-  bot: BotSide
+  /** The bot's id on the list of bots, and in words with its money. */
+  bot: string
+  botName: string
   /** The strategy in words. */
   strategy: string
   /** The id of its version, such as "learned-odds@12". Null for a rule of the owner's own. */
@@ -99,12 +100,13 @@ export function resultSignStanding(
   rounds: number,
   now: number
 ): ResultSignStanding {
-  const { side, series, version, state } = stream
+  const { series, version, state } = stream
   const runLength = streamRunLength(series, years)
   return {
     stream: streamKey(stream),
     sign,
-    bot: side,
+    bot: botIdOf(stream),
+    botName: botWords(stream),
     strategy: strategyWords(version),
     version,
     series,

@@ -51,11 +51,29 @@ const stageOf = (changes: Partial<SavedResultStream>, now = NOW) =>
   resultSignStanding("results", stream(changes), YEARS, 0, now).stage
 
 describe("resultSignStanding", () => {
+  it("tells which bot it is by its id on the list and in words", () => {
+    const made = { botId: "b00001", botName: "Alpha" }
+    const told = (changes: Partial<SavedResultStream>) => {
+      const one = resultSignStanding("odds", stream(changes), YEARS, 0, NOW)
+      return [one.bot, one.botName, one.stream.split(" ")[0]]
+    }
+    expect(told(made)).toEqual(["b00001", "the bot Alpha on paper", "b00001"])
+    expect(told({ ...made, side: "real" })[1]).toBe(
+      "the bot Alpha with real money"
+    )
+    expect(told({ side: "real" })).toEqual([
+      "real",
+      "the bot with real money",
+      "real",
+    ])
+  })
+
   it("tells a sign in plain words, with how long it takes to see a lost edge", () => {
     expect(resultSignStanding("odds", stream(), YEARS, 1, NOW)).toEqual({
       stream: streamKey(stream()),
       sign: "odds",
       bot: "paper",
+      botName: "the paper bot",
       strategy: strategyWords(versionOf(FAVORITES)?.id ?? null),
       version: versionOf(FAVORITES)?.id,
       series: "KXETH15M",
