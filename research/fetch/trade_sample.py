@@ -13,8 +13,8 @@ Design
   * Within a stratum the order is a fixed random permutation (seeded), so the set
     of markets on disk is a simple random sample *wherever the run is stopped*.
     Never sort the queue by size, date or outcome: that would break this property.
-  * A market is stored only when its tape is complete: the sum of trade sizes must
-    equal the market's reported volume.  Mismatches are recorded, not hidden.
+  * Every tape is stored.  ``complete`` in the ledger says whether its trade sizes add
+    up to the market's reported volume, and a reader has to keep only those.
 
 Output (git-ignored): ``data/kalshi/trades_sample/KXBTC15M/<ticker>.parquet`` with
 ``created_time, yes_price, count, taker_yes`` and ``_ledger.jsonl`` with one line per
