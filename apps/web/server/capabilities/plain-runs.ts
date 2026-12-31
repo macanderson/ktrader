@@ -93,6 +93,38 @@ export const plainLine = (line: RunLine) => ({
   againstTheTests: plainAgainst(line.against),
 })
 
+/**
+ * The newest run of a bot in `bots_list`, in few letters: a model sees the first 40,000 of an answer
+ * (`forModel`), and all bots have to fit. What says nothing is left out: the end of a run that goes
+ * on, and the mode where the bot's money says it. `bot_ledger` has every number of the same run.
+ */
+export const plainNewest = ({
+  id,
+  mode,
+  totals,
+  against,
+  ...line
+}: RunLine) => ({
+  run: id,
+  ...(mode === "demo" && { mode }),
+  started: at(line.startedTs),
+  ...(line.endedTs !== null && {
+    ended: at(line.endedTs),
+    stopReason: line.stopReason,
+  }),
+  profitDollars: inDollars(totals.stats.net),
+  tradesOver: totals.stats.settled,
+  winPercent: inPercent(totals.stats.winRate),
+  largestFallDollars: inDollars(totals.maxDrawdown),
+  againstTheTests: against && {
+    trades: against.trades?.verdict ?? null,
+    profit: against.profit.kind,
+    testsPromisedDollars: against.money
+      ? inDollars(against.money.promised)
+      : null,
+  },
+})
+
 const plainPart = (part: RunPart) => ({
   strategy: part.strategy,
   id: part.leg,
@@ -167,9 +199,9 @@ export const plainBot = ({
   onlySeries: bot.series,
   sharePercent: bot.share === null ? null : bot.share / 100,
   state: state.word,
-  trouble: state.trouble ? state.line : null,
+  ...(state.trouble && { trouble: state.line }),
   isAllowedToTrade: isOn,
   trades: strategy,
   accountDollars: inDollars(account),
-  newestRun: run && plainLine(run),
+  newestRun: run && plainNewest(run),
 })
