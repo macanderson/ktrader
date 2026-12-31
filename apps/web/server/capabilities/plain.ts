@@ -331,9 +331,9 @@ const counted = (tally: Tally): string => {
   return `${lookWords(sums)} ${orderWords(sums)}`
 }
 
-/** What the button of a setup sends, as the input of the capability that asks for the same. */
-function setupInput(command: SetupChoice["command"]) {
-  const what =
+/** What the button of a setup sends, as the input of the capability that asks for the same of this bot. */
+function setupInput(bot: string, command: SetupChoice["command"]) {
+  const strategies =
     "legs" in command
       ? {
           strategies: command.legs.map(({ id, strategy, markets }) => ({
@@ -343,13 +343,14 @@ function setupInput(command: SetupChoice["command"]) {
           })),
         }
       : { strategy: command.strategy }
+  const what = { bot, ...strategies }
   switch (command.kind) {
     case "start_over":
       return { inputOfBotStartOver: what }
     case "assign":
-      return { inputOfBotAssignStrategy: { bot: "real", ...what } }
+      return { inputOfBotAssignStrategy: what }
     case "assign_set":
-      return { inputOfBotAssignStrategies: { bot: "real", ...what } }
+      return { inputOfBotAssignStrategies: what }
   }
 }
 
@@ -412,7 +413,7 @@ export function plainReading(
             : { none: scoresLine },
           waits,
           botHasIt: has,
-          ...setupInput(command),
+          ...setupInput(reading.bot, command),
         })
       ),
       whatItDoes: best.lines,

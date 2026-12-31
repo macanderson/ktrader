@@ -101,6 +101,23 @@ describe("an agent", () => {
     expect(await enabled(ownerOfBot(OWNER, first))).toBe(true)
   })
 
+  it("reads each of our best setups as an input for the bot that it asked about", async () => {
+    await ask("bot_create", { ...PAPER, name: "Second paper" })
+    await ask("bot_create", real("Second real"))
+    for (const name of ["Second paper", "Second real"]) {
+      const id = await idOf(name)
+      const read = (await ask("bot_status", { bot: id })) as {
+        bestSetups: { setups: Record<string, unknown>[] } | null
+      }
+      const inputs = (read.bestSetups?.setups ?? []).map((setup) =>
+        Object.entries(setup).filter(([key]) => key.startsWith("inputOf"))
+      )
+      expect(inputs.length, name).toBeGreaterThan(0)
+      for (const input of inputs)
+        expect(input, name).toMatchObject([[expect.any(String), { bot: id }]])
+    }
+  })
+
   it("gives a bot with real money a contract type and a share, and the others keep the rest", async () => {
     const made = await ask("bot_create", real())
     expect(made.details).toContainEqual({
