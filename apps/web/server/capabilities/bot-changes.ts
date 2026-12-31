@@ -261,9 +261,11 @@ export const botChanges: Pick<
     async prepare({ runId }, { tools }) {
       const found = await deletableRun(await tools.bot("paper"), runId)
       if (!found.ok) return found
-      const { id, startedTs, endedTs, pnl } = found.value
+      const { id, mode, startedTs, endedTs, pnl } = found.value
       return plan(
-        "Delete a whole run on paper, with its orders, trades and profit. It cannot be undone.",
+        mode === "paper"
+          ? "Delete a whole run on paper, with its orders, trades and profit. It cannot be undone."
+          : `Delete a whole run ${mode === "live" ? "with real money" : "on the demo exchange"} from ktrader, with its orders, trades and profit. Kalshi keeps its own record. It cannot be undone.`,
         detail("Run", id),
         detail("Started", dayAndTime(startedTs)),
         detail("Ended", endedTs === null ? "Cut off" : dayAndTime(endedTs)),

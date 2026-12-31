@@ -1104,9 +1104,9 @@ export const CAPABILITIES = {
     }),
   }),
   bot_run_delete: capability({
-    title: "Delete a paper run",
+    title: "Delete a run",
     description:
-      "Deletes one whole run on paper, with its orders, trades and profit. It cannot be undone. A run that is still going on or that used an exchange cannot be deleted, and no part of a run can be changed or deleted. bot_history has the ids.",
+      "Deletes one whole run, with its orders, trades and profit. It cannot be undone. A run on paper that is still going on cannot be deleted, and neither can one with real money or on the demo exchange before it has ended. Kalshi keeps its own record of a run on an exchange. No part of a run can be changed or deleted. bot_history has the ids.",
     needs: "practice_bot",
     effect: "record",
     input: z.strictObject({ runId: z.string().min(1).max(200) }),
