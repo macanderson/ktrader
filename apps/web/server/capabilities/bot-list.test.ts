@@ -1,0 +1,234 @@
+/** The list of bots by the way that programs take: what an agent can make, what it is refused, and what it reads of a run. */
+import { planFor } from "@ktrader/core"
+import { newRunId } from "@ktrader/core/bots/run-id"
+import { BEST_SETUPS, findVersion } from "@ktrader/core/strategy/catalog"
+import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
+import {
+  ownerOfBot,
+  readBotControl,
+  readBotList,
+  saveBotHistory,
+  writeBotStatus,
+} from "@ktrader/db"
+import { ensureSchema } from "@ktrader/db/client"
+import { outcomes } from "@ktrader/db/schema"
+import { openTestDatabase } from "@ktrader/db/testing/database"
+import { fill, order, outcome, run } from "@ktrader/db/testing/samples"
+import { partsOfSetup } from "@ktrader/kalshi/setup-parts"
+import { beforeEach, describe, expect, it } from "vitest"
+
+import {
+  botStatus,
+  NOW,
+  OWNER,
+  type TestTools,
+  testTools,
+} from "../testing/tools"
+
+import { type Asker, invoke } from "./invoke"
+
+const HOUR = 3_600_000
+
+let tools: TestTools
+let asker: Asker
+beforeEach(async () => {
+  tools = testTools()
+  asker = { viewer: OWNER, tools, via: "cli", conversation: null }
+  // A program on the server that reads the list.
+  for (const side of ["real", "paper"] as const)
+    await writeBotStatus(tools.store, ownerOfBot(OWNER, { id: side, side }), {
+      ...botStatus(side === "real" ? "live" : "paper"),
+      ...{ engine: ENGINE_VERSION, grows: true, sets: true, shares: true },
+      listed: true,
+    })
+})
+
+const ask = async (name: string, input: object) => {
+  const answer = await invoke(name, input, asker)
+  if (!answer.ok) throw new Error(answer.refusal.error)
+  return answer.value.value as Record<string, unknown>
+}
+const refusal = async (name: string, input: object) => {
+  const answer = await invoke(name, input, asker)
+  if (answer.ok) throw new Error("It was not refused.")
+  return answer.refusal
+}
+const bots = async () => (await readBotList(tools.store, OWNER))?.bots ?? []
+const idOf = async (name: string) =>
+  (await bots()).find((bot) => bot.name === name)?.id ?? ""
+
+const on = (strategy: string, series: string) => ({
+  strategies: [{ strategy, markets: [{ series }] }],
+})
+const PAPER = {
+  ...{ name: "Above 98", money: "paper" },
+  ...on("version:above-98@1", "KXBTC15M"),
+}
+
+const ETHER = "KXETH15M"
+/** The strategy that our best setups have for Ethereum. */
+const best = (): string => {
+  const parts = BEST_SETUPS.flatMap((setup) => partsOfSetup(setup, null) ?? [])
+  const part = parts.find(({ market }) => market.series === ETHER)
+  if (!part) throw new Error("None of our best setups trades Ethereum.")
+  return `version:${part.version.id}`
+}
+const real = (name = "Mine") => ({
+  ...{ name, money: "real", series: ETHER, sharePercent: 40 },
+  ...on(best(), ETHER),
+})
+
+describe("an agent", () => {
+  it("makes as many bots on paper as it likes, each with its own commands", async () => {
+    await ask("bot_create", PAPER)
+    const made = await ask("bot_create", { ...PAPER, name: "Another" })
+    const id = await idOf("Another")
+    expect(made.done).toBe(
+      `Made the bot "Another" and started it. Its id is ${id}.`
+    )
+    expect(await bots()).toHaveLength(4)
+    const read = await ask("bot_status", { bot: id })
+    expect(read).toMatchObject({ id, name: "Another", side: "paper" })
+
+    await ask("bot_stop", { bot: id })
+    const owner = ownerOfBot(OWNER, { id, side: "paper" })
+    const first = { id: await idOf("Above 98"), side: "paper" as const }
+    const enabled = async (of: typeof owner) =>
+      (await readBotControl(tools.store, of)).control.enabled
+    expect(await enabled(owner)).toBe(false)
+    expect(await enabled(ownerOfBot(OWNER, first))).toBe(true)
+  })
+
+  it("gives a bot with real money a contract type and a share, and the others keep the rest", async () => {
+    const made = await ask("bot_create", real())
+    expect(made.details).toContainEqual({
+      label: "Share of the capital",
+      value: "40%",
+    })
+    const { bots: listed } = (await ask("bots_list", {})) as {
+      bots: { name: string; sharePercent: number | null }[]
+    }
+    expect(listed.map((bot) => [bot.name, bot.sharePercent])).toEqual([
+      ["Real money", 60],
+      ["Mine", 40],
+      ["Paper", null],
+    ])
+  })
+
+  it("gives a bot with real money only our best strategies", async () => {
+    const other = { ...real(), ...on("version:learned-odds@1", ETHER) }
+    expect((await refusal("bot_create", other)).reason).toBe("not_our_best")
+    expect(await bots()).toHaveLength(2)
+
+    await ask("bot_create", real())
+    const swap = {
+      bot: await idOf("Mine"),
+      ...on("version:learned-odds@1", ETHER),
+    }
+    expect((await refusal("bot_assign_strategies", swap)).reason).toBe(
+      "not_our_best"
+    )
+  })
+
+  it("hears why a bot cannot be made before anything is written down", async () => {
+    await ask("bot_create", real())
+    const taken = await refusal("bot_create", real("Twice"))
+    expect(taken.reason).toBe("series_taken")
+    const same = await refusal("bot_create", { ...PAPER, name: "mine" })
+    expect(same.error).toBe("There is a bot called mine already.")
+    const half = await refusal("bot_create", { ...real("Half"), series: null })
+    expect(half.error).toMatch(/needs series and sharePercent/)
+    expect(await bots()).toHaveLength(3)
+  })
+
+  it("shares out the capital, and reads what each had before", async () => {
+    await ask("bot_create", real())
+    const id = await idOf("Mine")
+    const done = await ask("bot_shares_set", {
+      shares: [{ bot: id, percent: 25 }],
+    })
+    expect(done.details).toEqual([
+      { label: "Money", value: "Real money, on your Kalshi account" },
+      { label: "Real money", value: "From 60% to 75%" },
+      { label: "Mine", value: "From 40% to 25%" },
+    ])
+    const twice = { bot: id, percent: 10 }
+    expect(
+      (await refusal("bot_shares_set", { shares: [twice, twice] })).error
+    ).toBe("Name each bot once.")
+    expect(
+      (
+        await refusal("bot_shares_set", {
+          shares: [
+            { bot: id, percent: 50 },
+            { bot: "real", percent: 60 },
+          ],
+        })
+      ).error
+    ).toMatch(/add up to 110%/)
+  })
+
+  it("renames a bot and puts it away, and its share goes back", async () => {
+    await ask("bot_create", real())
+    const id = await idOf("Mine")
+    await ask("bot_rename", { bot: id, name: "Ether" })
+    await ask("bot_put_away", { bot: id })
+    const read = await ask("bots_list", {})
+    expect(read.putAway).toMatchObject([{ bot: id, name: "Ether" }])
+    expect(read.bots).toMatchObject([{ bot: "real", sharePercent: 100 }, {}])
+    expect((await refusal("bot_put_away", { bot: id })).error).toMatch(
+      /put away already/
+    )
+  })
+
+  it("is told of a bot that is not on the list", async () => {
+    for (const name of ["bot_status", "bot_start", "bot_ledger"])
+      expect((await refusal(name, { bot: "b00000" })).reason, name).toBe(
+        "no_such_bot"
+      )
+  })
+})
+
+it("reads the ledger of a run: what was bought, and that it was held to the close", async () => {
+  const database = await openTestDatabase()
+  await ensureSchema(database.db)
+  const withDatabase = testTools(OWNER, () => Promise.resolve(database.db))
+  asker = { ...asker, tools: withDatabase }
+
+  const rule = findVersion("above-98@1")?.rule
+  if (!rule) throw new Error("The catalog has no above-98@1.")
+  const id = newRunId(false, NOW - 5 * HOUR)
+  const ticker = "KXBTC15M-26DEC281300-00"
+  const one = { clientId: `${id}-1`, ticker }
+  await saveBotHistory(database.db, OWNER, {
+    run: run({ id, plan: planFor(rule), startedTs: NOW - 5 * HOUR }),
+    orders: [order(one)],
+    fills: [
+      fill({
+        ...{ ...one, id: "1", price: 9_800, qty: 1_000, fee: 20_000 },
+        ts: NOW - 3 * HOUR,
+      }),
+    ],
+  })
+  await database.db.insert(outcomes).values({
+    ...outcome({ ticker, seriesTicker: "KXBTC15M", result: "yes" }),
+    recordedTs: NOW,
+  })
+
+  const read = await ask("bot_ledger", { bot: "paper" })
+  expect(read.run).toMatchObject({
+    ...{ run: id, profitDollars: 0.18, wins: 1, heldToTheClose: 1 },
+    trades: [
+      {
+        ...{ ticker, contract: "yes", ended: "held to the close", sold: null },
+        ...{ profitDollars: 0.18, paidOutDollars: 10 },
+        bought: { contracts: 10, averagePriceCents: 98, feesDollars: 0.02 },
+      },
+    ],
+  })
+  const { runs } = await ask("strategy_runs", {
+    strategy: "version:above-98@1",
+  })
+  expect(runs).toMatchObject([{ run: id, botName: "Paper" }])
+  await database.close()
+})
