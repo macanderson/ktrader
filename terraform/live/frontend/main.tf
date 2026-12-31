@@ -21,13 +21,18 @@ provider "vercel" {
   team = "ktrader"
 }
 
-# No repository is connected on purpose. The build in apps/web/vercel.json migrates the database and starts the
-# jobs, and the old project does both until the switch. Connect it when that file is the one for pages only.
+# A push to main builds the pages. apps/web/vercel.json starts no job and touches no database: the
+# backend does both (terraform/live/backend), and BACKEND_URL names it.
 resource "vercel_project" "ktrader" {
   name           = "ktrader"
   framework      = "nextjs"
   root_directory = "apps/web"
   node_version   = "22.x"
+  git_repository = {
+    type              = "github"
+    repo              = "macanderson/ktrader"
+    production_branch = "main"
+  }
   # The same place as the backend, us-east-2.
   resource_config = {
     function_default_regions = ["cle1"]
@@ -39,6 +44,18 @@ resource "vercel_project" "ktrader" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+resource "vercel_project_domain" "ktrader" {
+  project_id = vercel_project.ktrader.id
+  domain     = "ktrader.app"
+}
+
+resource "vercel_project_domain" "www" {
+  project_id           = vercel_project.ktrader.id
+  domain               = "www.ktrader.app"
+  redirect             = vercel_project_domain.ktrader.domain
+  redirect_status_code = 308
 }
 
 output "project" {
