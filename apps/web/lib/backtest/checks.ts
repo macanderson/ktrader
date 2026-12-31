@@ -67,7 +67,7 @@ function luckLine(
       ? `${all} runs are too few to tell luck from more${after}.`
       : `To be more than luck${after}, ${isEarly ? "the entries have" : "it has"} to beat ${needed.toLocaleString("en-US")} runs.`
   const settled = isEarly
-    ? `every trade as if it had been held to its result, also the ${early.toLocaleString("en-US")} of ${real.trades.toLocaleString("en-US")} that got out or sold before it. It settles each`
+    ? `every trade as if it had been held to its result, also the ${early.toLocaleString("en-US")} of ${real.trades.toLocaleString("en-US")} that got out or sold before it, with every fee the trade paid. It settles each`
     : "every trade and settles it"
   const made = isEarly
     ? `Held to the result, these entries ${madeEach(luck.real / qty)}. With its early exits the rule ${madeEach(real.net)}. What the exits added or took is not tested here.`

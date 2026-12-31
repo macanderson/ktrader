@@ -199,7 +199,7 @@ const leftEarly = ({ exit, sold }: BacktestTrade): boolean =>
 
 /**
  * Every entry as if it had been held to its market's real result: what was paid and
- * the fees stay, and the result pays for all of it.
+ * the fees stay, those of an early exit too, and the result pays for all of it.
  *
  * This is what the luck check may settle again. A stop leaves mostly winners to be
  * held, and a target mostly losers, so what a run holds to the end is no fair bet.

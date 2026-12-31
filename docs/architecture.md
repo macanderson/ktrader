@@ -424,7 +424,7 @@ it is no new try.
 - **Luck.** Every entry, held to its market's result, is settled again as a fair bet at the
   price it paid, a thousand times. Such a run loses its fees on average and nothing else.
   The check says how many of those runs the same entries beat at the real results. A trade
-  that got out or sold early is read as held too (`heldToResult`): a stop leaves mostly
+  that got out or sold early is read as held too, with every fee it paid (`heldToResult`): a stop leaves mostly
   winners to be held and a target mostly losers, so what is left is no fair bet. So the
   check does not test the exits. For a rule with such trades it does not hold while the
   rule made no money, and stays open where it made money with entries that did not beat

@@ -200,7 +200,7 @@ describe("luck in the results of a rule that gets out early", () => {
   // Held to their results the entries would have made $45, and with its exits the rule made $98.
   const luck = { ...checksWith().luck, early: 500, real: 45 * DOLLAR }
   const how =
-    "Each run takes every trade as if it had been held to its result, also the 500 of 900 that got out or sold before it. It settles each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made between a loss of $0.041 and a profit of $0.010. Held to the result, these entries made $0.050 a contract. With its early exits the rule made $0.11 a contract. What the exits added or took is not tested here. To be more than luck, the entries have to beat 976 runs."
+    "Each run takes every trade as if it had been held to its result, also the 500 of 900 that got out or sold before it, with every fee the trade paid. It settles each as a fair bet at the price it paid: a contract bought at 60¢ wins 6 times in 10. In 9 of 10 runs a contract made between a loss of $0.041 and a profit of $0.010. Held to the result, these entries made $0.050 a contract. With its early exits the rule made $0.11 a contract. What the exits added or took is not tested here. To be more than luck, the entries have to beat 976 runs."
 
   it("says that it tests the entries, and gives both sums", () => {
     expect(lineOf("luck", { luck })).toMatchObject({
