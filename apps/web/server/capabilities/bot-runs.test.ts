@@ -111,7 +111,8 @@ describe("while the bot is on the paper run", () => {
       plusOrMinusCents: 3.4,
     }
     const verdict = {
-      ...{ ...totals, ts: NOW, result: "passed", fall: 2_000_000 },
+      ...{ ...totals, ts: NOW, fall: 2_000_000 },
+      result: "passed",
       ...{ lines: { perContract: 10_000, fall: 3_000_000 }, since: totals },
     } as const
     const of = { totals, fall: 2_000_000, verdicts: [verdict] }

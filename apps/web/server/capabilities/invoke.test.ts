@@ -6,6 +6,7 @@ import {
   NAMES,
 } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
+import { market } from "@ktrader/core/sim/testing"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
 import { candidateSeriesOf } from "@ktrader/live/candidate-door"
 import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
@@ -447,6 +448,19 @@ describe("every capability", () => {
     const event = vi.spyOn(tools.rest, "event")
     await invoke("markets_list", { coin: "ETH" }, asker)
     expect(event.mock.calls[0]?.[0]).toMatch(/^KXETH15M-/)
+  })
+
+  it("reads what a contract paid that was settled between yes and no", async () => {
+    const ticker = "KXBTC15M-26DEC281430-30"
+    const quote = { ts: NOW, bid: null, bidQty: 0, ask: null, askQty: 0 }
+    const spec = market({ ticker, status: "settled", payout: 5_000 })
+    vi.spyOn(tools.rest, "markets").mockResolvedValue([
+      { spec, quote, volume: 0, openInterest: 0 },
+    ])
+    const answer = await invoke("market_read", { ticker }, asker)
+    expect(answer).toMatchObject({
+      value: { value: { ticker, result: { yesPaidCents: 50 } } },
+    })
   })
 
   it("lists every hourly event that is open, also the one of 5 PM", async () => {

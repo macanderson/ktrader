@@ -1,5 +1,5 @@
 /** The readers of the market: contracts, Bitcoin, odds, order flow and news. */
-import type { ParentOrder } from "@ktrader/core"
+import { endingOf, type ParentOrder } from "@ktrader/core"
 import type { TierTotal } from "@ktrader/db"
 import {
   BITCOIN,
@@ -39,9 +39,8 @@ const MOST_CONTRACTS = 24
 function seriesOf(kind: "updown" | "above" | "range", coin: string) {
   const updown = UPDOWN_SERIES.find((one) => one.coin.id === coin)
   if (kind === "updown") return updown && { of: updown }
-  return coin === BITCOIN.id
-    ? { hourly: BITCOIN_HOURLY[kind === "above" ? 0 : 1] }
-    : undefined
+  const hourly = BITCOIN_HOURLY[kind === "above" ? 0 : 1]
+  return coin === BITCOIN.id && hourly ? { hourly } : undefined
 }
 
 /** The Friday 5 PM event opens a week and an hour before it closes. No hourly event is open for longer. */

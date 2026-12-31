@@ -25,7 +25,7 @@ describe("packageNames", () => {
 })
 
 describe("loadContracts", () => {
-  it("loads the sample by its name, like the engine and the bot do", async () => {
+  it("loads the sample by its name, like the engine does", async () => {
     const registry = await loadContracts(["@ktrader/contracts/sample"])
     expect(registry.contractTypes.map(({ id }) => id)).toEqual([
       "sample-btc-15m",
