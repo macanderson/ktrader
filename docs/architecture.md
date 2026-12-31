@@ -276,7 +276,8 @@ that a look is about, and `stepRule` goes on with it (`docs/strategies.md`, "Hou
 above 98¢").
 
 **Backtests** run in a browser worker on datasets the deployment builds itself
-from Kalshi's public API and keeps in private storage. Two protections against
+from Kalshi's public API and keeps in private storage. They go back as far as each series
+does, one more day at a time ("The days from before a dataset began" in `docs/jobs.md`). Two protections against
 fooling ourselves:
 
 - The newest weeks are locked. A rule can be run on them once, after its owner commits to it.

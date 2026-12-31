@@ -11,6 +11,11 @@
  * - **How many runs there were.** A run is written into the record before its
  *   first day is handed out. Whether its page ever reports back does not matter.
  *
+ * The open days are those of the dataset and the ones from before it began
+ * (`jobs/kept-days.ts` in packages/live). A look at the locked weeks, and the name that a
+ * rule's one look goes by, know the dataset alone: older days that come in must not give a
+ * rule a second look.
+ *
  * Every function answers with a value or a refusal in plain words. None throws
  * for missing storage.
  */
@@ -50,8 +55,11 @@ import {
 import { lockedFromAt } from "@ktrader/live/jobs/history"
 import { readOffers } from "@ktrader/live/book-offers"
 import { isRunMoney, isStats, isVerdict } from "@ktrader/live/result-checks"
-import type { DatasetReading } from "@ktrader/live/jobs/history"
-import { loadDatasets } from "@ktrader/live/jobs/readers"
+import {
+  loadWholeDataset,
+  loadWholeDatasets,
+  type WholeDataset,
+} from "@ktrader/live/jobs/kept-days"
 
 import type {
   BacktestSetup,
@@ -226,17 +234,18 @@ async function hasLooked(
 }
 
 function datasetView(
-  { manifest, through }: DatasetReading,
+  { manifest, whole, isComplete, through }: WholeDataset,
   record: RunRecord | "damaged"
 ): DatasetView {
-  const days = manifest.shards.map(dayOf(manifest))
+  const days = whole.shards.map(dayOf(whole))
   const runs = record === "damaged" ? [] : record.runs
   const counted = tries(runs)
-  const nameOf = namesOn(days)
+  const nameOf = namesOn(manifest.shards.map(dayOf(manifest)))
   return {
-    info: manifest.info,
+    info: whole.info,
     days,
-    emptyDays: emptyDaysOf(manifest),
+    isComplete,
+    emptyDays: emptyDaysOf(whole),
     opensTs: days.some(({ locked }) => locked)
       ? opensAt(manifest.info.lockedFrom)
       : null,
@@ -284,7 +293,7 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
   if (store.kind === "memory") setup.missing.push("file_storage")
   else
     try {
-      const readings = await loadDatasets(store)
+      const readings = await loadWholeDatasets(store)
       const views = await Promise.all(
         readings.map(async (reading) =>
           datasetView(
@@ -393,13 +402,17 @@ export async function startRun(
   const request = isLockedStart(body) ? body : isOpenStart(body) ? body : null
   if (!request) return BAD_START
   if (store.kind === "memory") return NO_FILE_STORAGE
-  const manifest = await loadDataset(store, request.datasetId)
-  if (!manifest) return NO_DATASET
+  const [own, whole] = await Promise.all([
+    loadDataset(store, request.datasetId),
+    loadWholeDataset(store, request.datasetId),
+  ])
+  if (!own || !whole) return NO_DATASET
+  const manifest = request.locked ? own : whole
   const { info } = manifest
   const days = manifest.shards.map(dayOf(manifest))
   const emptyDays = emptyDaysOf(manifest)
   const open = days.filter(({ locked }) => !locked)
-  const nameOf = namesOn(days)
+  const nameOf = namesOn(own.shards.map(dayOf(own)))
 
   let run: RunView
   let load: DayView[]
@@ -551,7 +564,7 @@ export async function readDay(
   if (!can(viewer, "backtest")) return NOT_ALLOWED
   if (store.kind === "memory") return NO_FILE_STORAGE
   if (!isId(datasetId) || !isId(name)) return DATA_CHANGED
-  const manifest = await loadDataset(store, datasetId)
+  const manifest = await loadWholeDataset(store, datasetId)
   if (!manifest) return NO_DATASET
   const shard = manifest.shards.find((one) => one.name === name)
   if (!shard) return DATA_CHANGED
@@ -666,7 +679,7 @@ export async function finishRun(
       // The record in file storage has the result. The table is a second copy.
     }
   }
-  const reading = (await loadDatasets(store)).find(
+  const reading = (await loadWholeDatasets(store)).find(
     ({ manifest }) => manifest.info.id === datasetId
   )
   if (!reading) return NO_DATASET

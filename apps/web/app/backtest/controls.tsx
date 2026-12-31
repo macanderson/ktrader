@@ -258,7 +258,7 @@ export function Controls({
           hint={
             first &&
             last &&
-            `Open days: ${daysWords(first, last)}, in UTC. The first and the last day are both part of the run.`
+            `Open days: ${daysWords(first, last)}, in UTC. The first and the last day are both part of the run.${dataset.isComplete === false ? " ktrader adds older days by itself." : ""}`
           }
           fact={!first && "This data has no open days yet"}
           onChange={(firstDay) => onSettings({ ...settings, firstDay })}

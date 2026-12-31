@@ -96,6 +96,8 @@ export interface DatasetView {
   info: DatasetInfo
   /** Oldest first. */
   days: DayView[]
+  /** Whether the first of them is the first day of the series. Not when older ones are still to be read (`earlier-datasets.ts`). */
+  isComplete?: boolean
   /** The days in between that have no data at all, oldest first. */
   emptyDays: EmptyDayView[]
   /** When the oldest locked week opens. Null when nothing is locked. */

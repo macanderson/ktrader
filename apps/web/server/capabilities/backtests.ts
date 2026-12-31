@@ -84,6 +84,8 @@ const plainDataset = (one: DatasetView) => ({
   openDays: one.days.filter(({ locked }) => !locked).length,
   firstOpenDay: one.days.find(({ locked }) => !locked)?.day ?? null,
   lastOpenDay: one.days.filter(({ locked }) => !locked).at(-1)?.day ?? null,
+  /** False while the jobs still add older days. */
+  beginsWithTheSeries: one.isComplete ?? false,
   lockedDays: one.days.filter(({ locked }) => locked).length,
   lockedWeeksOpen: at(one.opensTs),
   runsThatCount: one.tries,

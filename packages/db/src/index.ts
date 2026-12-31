@@ -94,6 +94,7 @@ export {
   type WatchedSignal,
 } from "./bot-state"
 export {
+  addToEarlierDataset,
   type DatasetManifest,
   type DatasetShard,
   type EmptyDay,
@@ -102,6 +103,7 @@ export {
   jsonDocument,
   listDatasets,
   loadDataset,
+  loadEarlierDataset,
   type Loaded,
   publishDataset,
   readShard,
