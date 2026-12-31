@@ -208,7 +208,8 @@ describe("the minute job", () => {
   afterEach(() => vi.useRealTimers())
 
   it("writes down odds in the first contract after a weekend", async () => {
-    const now = MORNING + 5 * MINUTE
+    // No minute ends while the job listens, so the odds rest on the last one of the Friday.
+    const now = MORNING + 65_000
     vi.setSystemTime(now)
     const store = blobLike()
     const market = fakeMarket({ price: 3_010, of: ETHER })

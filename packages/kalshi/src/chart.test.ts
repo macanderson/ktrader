@@ -329,6 +329,28 @@ describe("createIndexHistory", () => {
     expect(minutes.at(-1)?.ts).toBe(NOW)
   })
 
+  it("leaves out what an interruption left of a chart, for a price that is made around the clock", async () => {
+    const zcash = coinOf("ZEC")
+    if (!zcash) throw new Error("ZEC is not followed")
+    // The chart of 2 PM goes on at 1:10 PM after a break. That of the next contract begins at 1:20 PM.
+    const [from, to] = [NOW - 80 * MINUTE, NOW - 70 * MINUTE]
+    const read = (_: string, call?: { params?: Record<string, string> }) => {
+      const closeTs = closeOf(call?.params?.event_ticker ?? "") ?? NaN
+      const details = chart(closeTs)
+      const timeseries = (details.timeseries as { t: number }[])
+        .slice(-3_601)
+        .filter(({ t }) => t < from || t >= to)
+      return Promise.resolve({
+        live_data: { details: { ...details, timeseries } },
+      })
+    }
+    const { minutes } = await createIndexHistory({ read }, zcash)(NOW, 3)
+    const known = new Set(minutes.map(({ ts }) => ts))
+    expect(known.has(from - 10 * MINUTE)).toBe(true)
+    expect(known.has(to + 5 * MINUTE)).toBe(false)
+    expect(known.has(to + 15 * MINUTE)).toBe(true)
+  })
+
   it("reads a finished chart once", async () => {
     const { rest, asked, state } = connect()
     const load = createIndexHistory(rest)
