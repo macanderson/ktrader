@@ -256,6 +256,7 @@ import type {
   DocumentStore,
   LogTail,
   RunLeg,
+  RunTurn,
   SavedRun,
   WatchedSignal,
 } from "@ktrader/db"
@@ -546,6 +547,8 @@ export interface TraderOptions {
   log?: Log
   /** Hears what the rule decides in every turn, and what becomes of every order. */
   trace?: (line: TraceLine, runId: string | null) => void
+  /** Hears once the state is saved what every turn is counted as, for the capture ledger. A turn that is taken again is told again. */
+  turns?: (turn: RunTurn) => void
   timing?: Partial<TraderTiming>
 }
 
@@ -4014,6 +4017,7 @@ export class Trader {
               : null
           const outcome = this.tell(look, view, leg, missed)
           if (outcome !== null) this.count(look, window, leg.id, outcome)
+          this.keepTurn(look, leg, missed, outcome)
           // What it holds can still go at its line. Whatever else the rule asks for below is not sent.
           if (!leavesAtLine(rule, before, view)) continue
         }
@@ -4213,7 +4217,20 @@ export class Trader {
       const isAgain = this.againAt.get(memory) === turn
       if (outcome !== null && !isAgain)
         this.count(look, window, leg.id, outcome)
+      this.keepTurn(look, leg, told, outcome)
     }
+  }
+
+  private keepTurn(
+    { draft: { run }, after }: Look,
+    { id }: TradedLeg,
+    told: ToldTurn | null,
+    outcome: TurnOutcome | null
+  ): void {
+    if (told === null || outcome === null || !run) return
+    const { ticker, turn } = told.reading
+    const kept = { runId: run.id, leg: id, ticker, turn, outcome }
+    after.push(() => this.options.turns?.(kept))
   }
 
   /** Tells what became of a turn, in the live log and on the page. Gives back what it counts as. */
@@ -4706,7 +4723,7 @@ export class Trader {
   }
 
   private signalLine(
-    { draft, now }: Look,
+    { draft, now, coming }: Look,
     view: MarketView & Pick<LiveView, "nightTs">,
     request: OrderRequest,
     leg: string | null
@@ -4745,6 +4762,8 @@ export class Trader {
       ...lateness(view),
       ...(view.nightTs != null && { nightTs: view.nightTs }),
       ...(through !== undefined && { through }),
+      worth:
+        accountValue(draft.account.cash, openPositions(draft.account)) + coming,
       order: null,
       refused: null,
     }

@@ -69,13 +69,11 @@ it("never touches a database from a frontend, also when it has a login", () => {
   expect(status).toBe(0)
 })
 
-it("is what Vercel runs, before the build and outside its cache", () => {
+it("is nothing that Vercel runs: the backend's server applies the migrations", () => {
   const { buildCommand } = JSON.parse(
     readFileSync(inPackage("../../apps/web/vercel.json"), "utf8")
   ) as { buildCommand: string }
-  expect(buildCommand).toMatch(
-    /^pnpm --filter @ktrader\/db migrate-live && .*turbo run build/
-  )
+  expect(buildCommand).not.toContain("migrate")
   const { scripts } = JSON.parse(
     readFileSync(inPackage("package.json"), "utf8")
   ) as { scripts: Record<string, string> }
