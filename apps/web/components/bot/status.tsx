@@ -1,6 +1,10 @@
 "use client"
 
-import { accountValue } from "@ktrader/core/money"
+import {
+  predictionsBalance,
+  predictionsCash,
+  sharedCapital,
+} from "@ktrader/core/predictions-balance"
 import { Badge } from "@ktrader/ui/components/badge"
 import { CroppedMark } from "@ktrader/ui/kit/brand"
 import { directionOf } from "@ktrader/ui/kit/direction"
@@ -11,12 +15,12 @@ import { ago, dollars } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { BotActions, type SendCommand } from "@/app/bot/actions"
 import type { BotReading } from "@/app/bot/api"
+import { CashElsewhere } from "@/app/bot/cash-elsewhere"
+import { worthOf } from "@/app/bot/money"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import {
-  elsewhereWords,
   headline,
   MODE_WORDS,
-  MOVE_CASH_URL,
   type Reported,
   updateCommand,
 } from "@/app/bot/words"
@@ -72,10 +76,11 @@ export function Status({
   const reported: Reported = { ...reading, status }
   const { word, dot, trouble, stop, lines } = headline(reported, now)
   const { limits } = status
-  const elsewhere = elsewhereWords(status)
-  const { capital } = status
   // The bot's books hold its part of the account alone (`bots/capital.ts` in the core).
-  const sharesOut = capital && capital.of < capital.whole ? capital : null
+  const isPart = sharedCapital(status) !== null
+  const balance = predictionsBalance(status)
+  const cash = predictionsCash(status)
+  const value = isPart ? worthOf(reported) : balance
   return (
     <section
       aria-label="Bot status"
@@ -140,29 +145,18 @@ export function Status({
         />
         <StatTile
           size="compact"
-          label={sharesOut ? "Its share" : "Account"}
-          value={dollars(accountValue(status.cash, status.positions))}
+          label={isPart ? "Its share" : "Account"}
+          value={value === null ? "–" : dollars(value)}
           note={aside(
-            sharesOut
-              ? `Of ${dollars(sharesOut.all)} at Kalshi`
-              : `${dollars(status.cash)} in cash`
+            balance === null || cash === null
+              ? "Not known yet"
+              : isPart
+                ? `Of ${dollars(balance)} at Kalshi`
+                : `${dollars(cash)} in cash`
           )}
         />
       </StatRow>
-      {elsewhere !== null && (
-        <p className="border-t pt-4 text-ui text-soft">
-          {elsewhere}{" "}
-          <a
-            href={MOVE_CASH_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium underline underline-offset-4 hover:text-foreground"
-          >
-            Move it on Kalshi
-            <span className="sr-only"> (opens in a new tab)</span>
-          </a>
-        </p>
-      )}
+      <CashElsewhere status={status} />
     </section>
   )
 }

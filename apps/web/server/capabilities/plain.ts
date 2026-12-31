@@ -12,6 +12,7 @@ import type {
 } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
 import type { MoneyShares } from "@ktrader/core/money"
+import { movesCash } from "@ktrader/core/money"
 import type {
   BotTrade,
   OrderStats,
@@ -19,8 +20,10 @@ import type {
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { ruleInWords } from "@ktrader/core/rules/describe"
+import { predictionsBalance } from "@ktrader/core/predictions-balance"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, MarketKind } from "@ktrader/core"
+import { canMoveCash } from "@ktrader/core/bot"
 import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
 import { sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
@@ -443,6 +446,9 @@ export function plainReading(
     size: sizingSentence(money.sizing),
     bounds: boundsSentence(money),
     followsItsEdge: followsSentence(money) || null,
+    /** Null for a bot that cannot. */
+    movesCash:
+      reading.side === "real" && canMoveCash(status) ? movesCash(money) : null,
     paperAccountStartDollars:
       reading.side === "paper" ? inDollars(money.bankroll) : null,
     limits: plainLimits(limits, money.shares),
@@ -483,6 +489,9 @@ export function plainReading(
       isSilent:
         reading.silentAfter !== null && reading.now > reading.silentAfter,
       run: status.runId,
+      /** All predictions cash and what is open at cost. This is the balance to tell the owner. */
+      balanceDollars: inDollars(predictionsBalance(status)),
+      /** What of it an order can spend right now. */
       cashDollars: inDollars(status.cash),
       cashOutOfReach: elsewhereWords(status),
       kalshiAccounts: status.accounts
@@ -492,6 +501,7 @@ export function plainReading(
             usable:
               status.accounts.usable?.map((one) => ({
                 subaccount: one.subaccount,
+                balanceDollars: inDollars(one.cash + one.cashElsewhere),
                 cashDollars: inDollars(one.cash),
                 cashElsewhereDollars: inDollars(one.cashElsewhere),
               })) ?? null,

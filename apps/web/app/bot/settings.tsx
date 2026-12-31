@@ -1,6 +1,11 @@
 "use client"
 
-import { knowsOpenEnds, knowsShares, ruleOf } from "@ktrader/core/bot"
+import {
+  knowsMoveCash,
+  knowsOpenEnds,
+  knowsShares,
+  ruleOf,
+} from "@ktrader/core/bot"
 import { DEFAULT_MONEY, moneyWarnings, opensAccount } from "@ktrader/core/money"
 import { Button } from "@ktrader/ui/components/button"
 import {
@@ -20,6 +25,7 @@ import { type AmountField, isLossShare, LIMIT_FIELDS, NO_LIMIT } from "./limits"
 import {
   BANKROLL_FIELD,
   HALF_LIFE_FIELD,
+  hasMoveCash,
   MAX_TRADE_FIELD,
   MIN_TRADE_FIELD,
   type MoneyProblems,
@@ -34,6 +40,7 @@ import {
   settingsNow,
   SIZING_FIELDS,
   SIZING_KINDS,
+  worthLabel,
   worthOf,
 } from "./money"
 import { NextTrades } from "./next-trade"
@@ -70,7 +77,11 @@ export function ChangeSettings({
   const hasAccount = reading.side === "paper"
   const mayBeOff = knowsOpenEnds(reading.status)
   const mayBeShare = knowsShares(reading.status)
-  const rules = { hasAccount, mayBeOff, mayBeShare }
+  // While the switch is hidden, what was set stays set.
+  const mayMoveCash = !hasAccount && knowsMoveCash(reading.status)
+  const showsMoveCash =
+    !hasAccount && hasMoveCash(reading.status, current.money)
+  const rules = { hasAccount, mayBeOff, mayBeShare, mayMoveCash }
   const [isOpen, setOpen] = React.useState(false)
   const [typed, setTyped] = React.useState<MoneyTexts | null>(null)
   const [startsOver, setStartsOver] = React.useState(false)
@@ -102,7 +113,8 @@ export function ChangeSettings({
   const rule = ruleOf(reading.control)
   const sizing = SIZING_FIELDS[texts.sizing]
   return (
-    <div className="flex flex-wrap items-center justify-end gap-3">
+    // The head of a panel does not shrink this. So what was saved stands below the button until the panel has room for one line.
+    <div className="flex flex-col items-end gap-2 @2xl/panel:flex-row @2xl/panel:items-center @2xl/panel:gap-3">
       <Button
         onClick={() => {
           forget()
@@ -118,7 +130,10 @@ export function ChangeSettings({
       </Button>
       <p
         aria-live="polite"
-        className={cn("text-ui font-medium", done === null && "sr-only")}
+        className={cn(
+          "max-w-52 text-right text-ui font-medium @2xl/panel:max-w-none",
+          done === null && "sr-only"
+        )}
       >
         {done}
       </p>
@@ -165,6 +180,17 @@ export function ChangeSettings({
                   hint="Your trade record stays."
                   checked={startsOver}
                   onChange={setStartsOver}
+                />
+              </fieldset>
+            )}
+            {showsMoveCash && (
+              <fieldset className="grid gap-4">
+                <legend className="mb-3 font-medium">Money at Kalshi</legend>
+                <SwitchField
+                  label="Use the cash in every part of the account"
+                  hint="Kalshi keeps your cash in separate parts, and the bot can only spend what is in the part where it trades. While it trades, it moves the rest there. Cash that you move to another part yourself stays there for a day. Money never leaves your account."
+                  checked={texts.movesCash}
+                  onChange={(movesCash) => change({ movesCash })}
                 />
               </fieldset>
             )}
@@ -310,13 +336,7 @@ export function ChangeSettings({
                   reading.status?.edge?.share
                 )}
                 rule={rule}
-                first={
-                  isNew
-                    ? "The new account"
-                    : known === null
-                      ? "An account of"
-                      : "The account now"
-                }
+                first={isNew ? "The new account" : worthLabel(reading)}
               />
             </div>
           )}

@@ -34,7 +34,7 @@
  * - **The history gets every row once it can.** What the database has not
  *   confirmed stays in the state document, with the run it belongs to.
  */
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 
 import type {
   ActivityLine,
@@ -48,6 +48,7 @@ import type {
   BotStatusDetails,
   BotSide,
   BotTurn,
+  CashSplit,
   EdgeFollowing,
   EdgeStatus,
   Ending,
@@ -104,6 +105,7 @@ import {
   hasOldSizes,
   moneyOf,
   moneySizer,
+  movesCash,
   needsTenths,
   NEW_RUN_SIZES,
   ruleSizer,
@@ -125,7 +127,8 @@ import { openPaperRecord, summaryOf } from "@ktrader/core/go-live/paper-record"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { Engine, LiveView } from "@ktrader/core/live/engine"
 import { waitForMinute } from "@ktrader/core/live/minute-wait"
-import type { Allotment } from "@ktrader/core/bots/capital"
+import { NO_PEERS } from "@ktrader/core/bots/capital"
+import type { Allotment, CashPeers } from "@ktrader/core/bots/capital"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import {
   growsFrom,
@@ -283,6 +286,9 @@ import {
   withUnbooked,
 } from "./books"
 import { CashWatch } from "./cash"
+import { cashWords, exchangeName, NO_MOVES } from "./cash-lists"
+import type { OpenMove } from "./cash-lists"
+import { CashMoves } from "./cash-moves"
 import { CLOCK_GAP_MS } from "./clock"
 import type { VenueSwitches } from "./config"
 import type { RunGain } from "./books"
@@ -499,6 +505,8 @@ export interface TraderOptions {
   indexes?: () => string | null
   /** What this bot has of the account that it shares, for the status alone: `shareCapital` works it out. Null before the first look at the account. Left out for an account of its own. */
   allotment?: () => Allotment | null
+  /** Where the other bots with real money in this account at Kalshi trade, and which bot brings cash: `cashPeers`. Left out for an account of its own. */
+  cashPeers?: (account: number) => CashPeers
   /** Whether the commands changed since the revision that was read. While they did not, they are read once in `quietControlMs`. Left out, they are read every time. */
   hasNewCommands?: (revision: number) => boolean
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
@@ -582,6 +590,8 @@ interface Look {
   limits: RiskLimits
   /** What was lost so far, as each of these limits counts it. */
   lost: LostSoFar
+  /** Cash of the account that is on its way here from another of Kalshi's exchanges: `Trader.coming`. */
+  coming: Micros
   sends: OrderRequest[]
   cancels: Order[]
   renews: { order: Order; expiresTs: number }[]
@@ -691,8 +701,21 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     clockGapMs: Math.sign(status.clockGapMs ?? 0),
   })
 
-/** How often the bot asks for the cash on Kalshi's other exchanges. Nothing is decided by it: it stands on the Bot page. */
-const ELSEWHERE_MS = 60_000
+/** Whether the cash is all that keeps an order from being sent. */
+function lacksCash(request: OrderRequest, context: OrderContext): boolean {
+  const { account } = context
+  const rich = withCash(account, account.cash + request.qty * PRICE_ONE)
+  return (
+    !checkOrder(request, context).ok &&
+    checkOrder(request, { ...context, account: rich }).ok
+  )
+}
+
+/** For an order that is smaller, or is none, while the bot brings more cash: `Look.coming`. */
+const moreWords = (coming: Micros): string =>
+  coming > 0
+    ? ` Another ${dollarWords(coming)} is on its way from another of Kalshi's exchanges.`
+    : ""
 
 /** How often it asks for the accounts of its key at Kalshi, for the same reason. */
 const ACCOUNTS_MS = 60_000
@@ -886,8 +909,8 @@ export class Trader {
   private bookedAt = -Infinity
   /** When the cash at the exchange is asked for, and what a refusal for lack of money said about it. */
   private cash = new CashWatch()
-  /** Cash of the account on Kalshi's other exchanges, for the status alone. Null until the exchange has said. */
-  private cashElsewhere: Micros | null = null
+  /** The cash of the account on Kalshi's other exchanges, and what brings it here. */
+  private moves = new CashMoves()
   /** The accounts that the key may use, for the status alone. Null until Kalshi has said. */
   private usableAccounts: KalshiAccount[] | null = null
   /** Since when the books and the exchange hold something else on a market the bot follows. Null while they agree. */
@@ -1076,6 +1099,7 @@ export class Trader {
     this.historyRetryAt -= ms
     this.bookedAt -= ms
     this.cash.setBack(ms)
+    this.moves.setBack(ms)
     if (this.apartSince !== null) this.apartSince -= ms
     if (this.differedAt !== null) this.differedAt -= ms
     if (this.positionsCheckedTs !== null) this.positionsCheckedTs -= ms
@@ -1196,6 +1220,7 @@ export class Trader {
       held: [...this.held],
       limits: this.control.limits,
       lost: bookedLosses(this.saved.account, now),
+      coming: 0,
       sends: [],
       cancels: [],
       renews: [],
@@ -1221,6 +1246,7 @@ export class Trader {
         this.isDue(`renew:${order.clientId}`, now, AGAIN_MS)
       )
     } else this.windDown(look)
+    this.bringCash(look)
     this.countIdle(look)
     this.drawPoint(look)
     this.watchSignals(look)
@@ -1460,9 +1486,8 @@ export class Trader {
     this.venue?.gateway.stop()
     this.venue = null
     this.cash = new CashWatch()
-    this.cashElsewhere = null
-    // The next place to trade is asked for it at once.
-    this.asked.delete("elsewhere")
+    // The next place to trade is asked for the cash on the other exchanges at once.
+    this.moves = new CashMoves()
     this.fresh = null
     this.venueState = "none"
     this.venueProblem = why
@@ -2287,6 +2312,7 @@ export class Trader {
     const { draft, now } = look
     const fees = draft.markets[order.ticker]?.fees ?? STANDARD_FEES
     this.cash.refuse(now, stakeOf(order, fees))
+    if (this.venue?.gateway.cashMover) this.moves.ranShort()
     this.giveTurnBack(look, order)
     this.trace(
       look,
@@ -2616,16 +2642,27 @@ export class Trader {
     this.line(look, { kind: "limits", ts: now, runId: run.id, limits })
   }
 
-  /** The limits in force at that moment, and what was lost so far as each of them counts it. */
+  /**
+   * The limits in force at that moment, and what was lost so far as each of them
+   * counts it. Cash that is on its way here is part of what the account is worth
+   * right now. The losses count in the money that is in the books, and cash that
+   * arrives is money paid in there (`followMoney`).
+   */
   private limitsOf(
-    { account, lossBase }: Books,
+    books: Books,
     now: number
-  ): Pick<Look, "limits" | "lost"> {
+  ): Pick<Look, "limits" | "lost" | "coming"> {
+    const { account, lossBase } = books
     const money = moneyOf(this.control)
     const worth = accountWorth(account, now, lossBase)
+    const coming = this.coming(books, now)
     return {
-      limits: limitsInForce(this.control.limits, money, worth),
+      limits: limitsInForce(this.control.limits, money, {
+        ...worth,
+        now: worth.now + coming,
+      }),
       lost: lossesCounted(account, money, worth, now),
+      coming,
     }
   }
 
@@ -3206,7 +3243,7 @@ export class Trader {
     this.isLeaving = false
     this.openElsewhere(look, "exchange_changed", [
       `Kalshi lists the next contracts on its exchange number ${next}.`,
-      "The bot trades there from now on, with the cash that lies there.",
+      "The bot trades there from now on.",
     ])
   }
 
@@ -3347,7 +3384,138 @@ export class Trader {
     })
   }
 
-  private mayTrade({ draft, started, isMoving }: Look): boolean {
+  /**
+   * Brings the cash of the account on Kalshi's other exchanges to the one that the
+   * bot trades on, as `cash-moves.ts` says. The move is in the saved books before it
+   * is asked for, so a process that ends in between asks for the same one again.
+   * What arrives is cash like any that was paid in: `takeCash` books it.
+   */
+  private bringCash(look: Look): void {
+    const { draft, now } = look
+    // What the old exchange said is not about the one that the books are about from this look on.
+    if (!this.venue?.gateway.cashMover || look.isMoving) return
+    const { moves } = this
+    const before = draft.cashMoves ?? NO_MOVES
+    const step = moves.decide(
+      before,
+      shardOf(draft),
+      now,
+      this.mayTrade(look) && this.isBringer,
+      randomUUID(),
+      this.peers.shards
+    )
+    if (canonicalJson(step.books) !== canonicalJson(before))
+      draft.cashMoves = step.books
+    const { send, arrived, problem } = step
+    look.after.push(() => {
+      moves.done(step, now)
+      if (problem !== null) this.say("warn", "cash_not_moved", problem)
+      if (arrived) {
+        this.cash.want(now)
+        this.say(
+          "info",
+          "cash_moved",
+          `Moved ${cashWords(arrived.amount)} from ${exchangeName(arrived.from)} to ${exchangeName(arrived.to)}. The bot trades with it from now on.`
+        )
+      }
+      if (send) this.askForCash(send)
+    })
+  }
+
+  private askForCash(move: OpenMove): void {
+    const { moves, venue } = this
+    venue?.gateway.cashMover
+      ?.bring({ clientId: move.id, from: move.from, amount: move.amount })
+      .then(
+        (why) => moves.heard(move, why === null ? null : sentence(why)),
+        (error: unknown) => moves.unheard(move, sentence(reasonOf(error)))
+      )
+  }
+
+  /** The account at Kalshi that it trades in, also before its books have been read. */
+  private get kalshiAccount(): number {
+    return kalshiAccountOf(this.saved ?? {}, this.options.switches)
+  }
+
+  /** Whether Kalshi lets a bot move cash where this one trades: `Portfolio.bring`. Known before the first start. */
+  private get canMoveCash(): boolean {
+    return this.kalshiAccount === 0
+  }
+
+  /** Why a bot that may trade brings no cash here. Null when it does. */
+  private get whyCashStays(): string | null {
+    if (!this.canMoveCash)
+      return "Kalshi lets a bot move cash in the main account only, and this one trades in a numbered subaccount."
+    if (!movesCash(moneyOf(this.control)))
+      return "Moving it is switched off in the trading settings."
+    return this.isLeaving || this.closingOnly !== null
+      ? "The bot moves it when it opens new trades again."
+      : null
+  }
+
+  private get peers(): CashPeers {
+    return this.options.cashPeers?.(this.kalshiAccount) ?? NO_PEERS
+  }
+
+  /** Whether this bot is the one that brings cash. Of several on one account only one does: two would ask for the same cash, or take it from each other. */
+  private get isBringer(): boolean {
+    const { isUnclear, bringsTo } = this.peers
+    return this.whyCashStays === null && !isUnclear && bringsTo === null
+  }
+
+  /** What the other bots on the account need to know about this one's cash. Null before its books and its commands have been read. */
+  get cashPlace(): { shard: number; bringsCash: boolean } | null {
+    const { saved, reading } = this
+    if (saved === null || reading === null) return null
+    return {
+      shard: shardOf(saved),
+      bringsCash:
+        this.whyCashStays === null &&
+        this.mayTrade({ draft: saved, started: false, isMoving: false }),
+    }
+  }
+
+  /** Why the cash on Kalshi's other exchanges stays there, for the page. */
+  private cashStuck(saved: Books, now: number): string | null {
+    if (this.whyCashStays !== null) return this.whyCashStays
+    if (!this.mayTrade({ draft: saved, started: false, isMoving: false }))
+      return "The bot moves it once it trades."
+    const { isUnclear, bringsTo, shards } = this.peers
+    if (isUnclear)
+      return "The bot moves it once it knows where your other bots trade."
+    // The other one brings it to the exchange that both trade on.
+    if (bringsTo === shardOf(saved)) return null
+    if (bringsTo !== null)
+      return `Another of your bots brings cash that is free to ${exchangeName(bringsTo)}, where it trades.`
+    return this.moves.stuckWords(
+      saved.cashMoves ?? NO_MOVES,
+      shardOf(saved),
+      now,
+      shards
+    )
+  }
+
+  /**
+   * The cash that the bot is bringing here and that no order can use yet. Nothing while
+   * something keeps it where it is: then nobody knows when it comes. Nothing either while
+   * another bot is on: only a part of it will be this one's, and that shows once it is here.
+   */
+  private coming(books: Books, now: number): Micros {
+    if (this.peers.isSharing) return 0
+    return this.venue?.gateway.cashMover && this.cashStuck(books, now) === null
+      ? this.moves.coming(
+          books.cashMoves ?? NO_MOVES,
+          shardOf(books),
+          books.account.cash
+        )
+      : 0
+  }
+
+  private mayTrade({
+    draft,
+    started,
+    isMoving,
+  }: Pick<Look, "draft" | "started" | "isMoving">): boolean {
     return (
       this.phase === "holding" &&
       draft.run?.endedTs === null &&
@@ -3612,6 +3780,25 @@ export class Trader {
   }
 
   /**
+   * What the account is worth for the size of an order: its cash, what is open at what
+   * it cost, and the cash that is on its way here. That last part only where the order
+   * is cut to the cash that is here (`afford`). Anywhere else it would be refused.
+   */
+  private stakesFrom(
+    { draft, coming }: Look,
+    run: SavedRun,
+    { entry }: Rule
+  ): Micros {
+    const { cash } = draft.account
+    const isCut =
+      sizesOf(run).hundredths === true &&
+      !(entry.kind === "always" && entry.side === "both")
+    return (
+      accountValue(cash, openPositions(draft.account)) + (isCut ? coming : 0)
+    )
+  }
+
+  /**
    * What a strategy may buy on a market: the owner's stake, times the share that it
    * gets there. One result pays or takes everything that the account holds on a
    * market. So the stake also counts what other strategies hold and have on order
@@ -3625,7 +3812,7 @@ export class Trader {
    * @param held What the account holds there.
    */
   private stakeOf(
-    { draft, now }: Look,
+    look: Look,
     run: TradedRun,
     {
       leg,
@@ -3635,11 +3822,12 @@ export class Trader {
     view: MarketView,
     held: Position
   ): EntrySizer | undefined {
+    const { draft, now } = look
     const money = moneyOf(this.control)
     const sizes = sizesOf(run)
     if (money === null) return shareSizer(ruleSizer(sizes), market.share)
     const { ticker } = held
-    const worth = accountValue(draft.account.cash, openPositions(draft.account))
+    const worth = this.stakesFrom(look, run, leg.rule)
     const from = growsFrom(market)
     const follows = followsEdge(money) && sizes.followsEdge === true
     const { edge, share } = stakeShares(
@@ -3760,8 +3948,9 @@ export class Trader {
         isOld || isPartial
           ? "old_price"
           : (this.venue?.gateway.problem ?? this.positionsProblem) !== null ||
-              // An order was refused for lack of money, and the balance that says what is there is on its way.
-              this.cash.isShort
+              // An order was refused for lack of money, and the answers that say what is here and what is elsewhere are on their way.
+              this.cash.isShort ||
+              this.moves.isShort
             ? "exchange"
             : null
       // What the bid of a turn left waits for the same things. Sent now, the order would be refused and the turn used up.
@@ -4013,20 +4202,21 @@ export class Trader {
     const { account, run } = look.draft
     const { minTrade } = tradeBounds(
       money,
-      accountValue(account.cash, openPositions(account))
+      run
+        ? this.stakesFrom(look, run, leg.rule)
+        : accountValue(account.cash, openPositions(account))
     )
     const { spec, quoteAgeMs } = view
     const { request } = command
-    const fitted = fitOrder(
-      request,
-      this.contextOf(look, spec, quoteAgeMs),
-      this.stepOn(run, spec.ticker)
-    )
+    const context = this.contextOf(look, spec, quoteAgeMs)
+    const fitted = fitOrder(request, context, this.stepOn(run, spec.ticker))
     if (!fitted.ok || fitted.qty === request.qty) return command
     const smaller = { ...request, qty: fitted.qty }
     // Only the room for rounding came off: no limit to name, and no smallest trade that it falls below.
     if (fitted.cut === null) return { ...command, request: smaller }
-    const why = sentence(fitted.cut)
+    const why =
+      sentence(fitted.cut) +
+      (lacksCash(request, context) ? moreWords(look.coming) : "")
     const cost = stakeOf(smaller, spec.fees)
     if (cost < minTrade) {
       this.refuse(
@@ -4067,23 +4257,21 @@ export class Trader {
   ): { command: NewOrder; short: string | null } {
     const { request } = command
     const context = this.contextOf(look, spec, quoteAgeMs)
-    if (checkOrder(request, context).ok) return { command, short: null }
     // Only the cash is this step's business. What a limit of the owner's refuses stays refused.
+    if (!lacksCash(request, context)) return { command, short: null }
     const { account } = context
-    const rich = withCash(account, account.cash + request.qty * PRICE_ONE)
-    if (!checkOrder(request, { ...context, account: rich }).ok)
-      return { command, short: null }
     const fitted = fitOrder(request, context, step)
     if (fitted.ok)
       return {
         command: { ...command, request: { ...request, qty: fitted.qty } },
         short: null,
       }
+    const more = moreWords(look.coming)
     const { cash } = look.draft.account
     if (account.cash < cash)
       return {
         command,
-        short: `Kalshi refuses the order for lack of money, and the account shows ${dollarWords(cash)}. An order that someone has waiting holds money back.`,
+        short: `Kalshi refuses the order for lack of money, and the account shows ${dollarWords(cash)}. An order that someone has waiting holds money back.${more}`,
       }
     // Rounded so that the text never shows enough money for the order.
     const cent = DOLLAR / 100
@@ -4101,7 +4289,7 @@ export class Trader {
     const smallest = step === 1 ? "a hundredth of a contract" : "one contract"
     return {
       command,
-      short: `${there} The smallest order, ${smallest}, costs ${dollarWords(Math.ceil(least / cent) * cent)} with its fee.`,
+      short: `${there} The smallest order, ${smallest}, costs ${dollarWords(Math.ceil(least / cent) * cent)} with its fee.${more}`,
     }
   }
 
@@ -4810,13 +4998,28 @@ export class Trader {
       if (now - askedAt > HOUR_MS) this.asked.delete(what)
   }
 
+  /** Asks what lies on each of Kalshi's exchanges, and then what was moved between them: so every move behind that cash is in the list. */
+  private async askForPlaces(
+    gateway: OrderGateway,
+    moves: CashMoves
+  ): Promise<void> {
+    let split: CashSplit | null = null
+    try {
+      split = (await gateway.cashSplit?.()) ?? null
+      moves.answered(split, (await gateway.cashMover?.transfers()) ?? null)
+    } catch (error) {
+      moves.missed(split, sentence(reasonOf(error)), this.lookedAt)
+    }
+  }
+
   /** Asks the exchange for what only it knows: the positions, and results that the stream no longer shows. */
   private askAround({ draft, now }: Look): void {
     const venue = this.venue
     const isOpen = this.venueState === "ready" || this.venueState === "watching"
     if (!isOpen || !venue) return
     const { gateway } = venue
-    if (this.isCashDue(draft, now)) {
+    const isCashDue = this.isCashDue(draft, now)
+    if (isCashDue) {
       if (this.isAskingPositions) {
         this.cash.miss()
         this.missedPositions("The last question has no answer yet.")
@@ -4847,14 +5050,10 @@ export class Trader {
         }
       )
     }
-    if (gateway.cashElsewhere && this.isDue("elsewhere", now, ELSEWHERE_MS))
-      gateway.cashElsewhere().then(
-        (cash) => {
-          if (this.venue === venue) this.cashElsewhere = cash
-        },
-        // The last number stays. Nothing is decided by it, and the next question is a minute away.
-        () => undefined
-      )
+    const isApart = gateway.cashSplit !== undefined
+    const moves = draft.cashMoves ?? NO_MOVES
+    if (isApart && this.moves.isDue(now, moves, isCashDue))
+      void this.askForPlaces(gateway, this.moves)
     this.askAccounts(venue, now)
     const { findResult } = this.options
     if (!findResult) return
@@ -5077,6 +5276,23 @@ export class Trader {
     return null
   }
 
+  private elsewhereStatus(
+    saved: Books,
+    now: number
+  ): Pick<BotStatusDetails, "cashElsewhere" | "movesCash" | "cashStuck"> {
+    const isReal = this.options.viewer.side === "real"
+    const cash = this.moves.elsewhere(
+      saved.cashMoves ?? NO_MOVES,
+      shardOf(saved)
+    )
+    const stuck = isReal && cash > 0 ? this.cashStuck(saved, now) : null
+    return {
+      ...(isReal && { movesCash: this.canMoveCash }),
+      ...(cash > 0 && { cashElsewhere: cash }),
+      ...(stuck !== null && { cashStuck: stuck }),
+    }
+  }
+
   /** The accounts at Kalshi. The cash of the one in use is that of the books, which are newer than the list. */
   private accountsStatus(saved: Books): BotAccounts {
     const used = kalshiAccountOf(saved, this.options.switches)
@@ -5102,7 +5318,7 @@ export class Trader {
     const orders = openOrders(ledger)
     const [first] = signals.outbox
     const isActive = run?.endedTs === null
-    const { limits, lost } = this.limitsOf(saved, now)
+    const { limits, lost, coming } = this.limitsOf(saved, now)
     const nights =
       isActive && this.nights.size > 0 ? Object.fromEntries(this.nights) : null
     const commands =
@@ -5145,8 +5361,8 @@ export class Trader {
       engine: ENGINE_VERSION,
       // The page puts them beside the profit as it was booked.
       limits: limitsBeside(bookedLosses(account, now), limits, lost),
-      worth: accountValue(account.cash, openPositions(account)),
-      ...(this.cashElsewhere && { cashElsewhere: this.cashElsewhere }),
+      worth: accountValue(account.cash, openPositions(account)) + coming,
+      ...this.elsewhereStatus(saved, now),
       ...(saved.mode === "live" && { accounts: this.accountsStatus(saved) }),
       ...(allotment && {
         capital: { all: allotment.capital, ...allotment.part },

@@ -864,7 +864,13 @@ async function writeScene(
     return writeBotStatus(store, viewer, { ...REAL_OFF, revision })
   if (scene === "choose") {
     await writeSetupTests(store, viewer)
-    const newest = { ...REAL_OFF, ...TODAY, cashElsewhere: 25 * DOLLAR }
+    const newest = {
+      ...REAL_OFF,
+      ...TODAY,
+      cashElsewhere: 25 * DOLLAR,
+      movesCash: true,
+      cashStuck: "The bot moves it once it trades.",
+    }
     return writeBotStatus(store, viewer, { ...newest, revision })
   }
   if (scene === "nokey") {

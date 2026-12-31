@@ -5,6 +5,7 @@
  */
 import { CONTRACT, DOLLAR } from "@ktrader/core"
 import type { BotMoney, MarketSpec } from "@ktrader/core"
+import { cashPeers, sharersOf } from "@ktrader/core/bots/capital"
 import type { Allotment } from "@ktrader/core/bots/capital"
 import {
   addBot,
@@ -65,9 +66,16 @@ const NEW_BOT = {
  * $1,000 on one account, the old bot on Bitcoin with 60 percent and a new one on Ether with 40.
  * `switches` names the account that they trade in until one is picked.
  */
-async function account(switches: VenueSwitches = { allowDemo: false }) {
+async function account(
+  switches: VenueSwitches = { allowDemo: false },
+  paidIn: "where they trade" | "elsewhere" = "where they trade"
+) {
   const desk = await setUp("real")
-  desk.exchange.floor.open(1_000 * DOLLAR, 0)
+  const { floor } = desk.exchange
+  if (paidIn === "elsewhere") {
+    floor.open(0, 0)
+    floor.deposit(1_000 * DOLLAR, 0)
+  } else floor.open(1_000 * DOLLAR, 0)
   desk.list(ETHER)
   const crew = new Crew()
   const share = (bots: BotList): void => crew.read({ bots, changed: {} })
@@ -90,11 +98,16 @@ async function account(switches: VenueSwitches = { allowDemo: false }) {
       ),
       series: { updown: series, ladder: series },
       allotment: () => allotment,
+      cashPeers: (at) => cashPeers(sharersOf(crew.claims(), id, at), id),
       log: (_, text) => void words.push(`${id}: ${text}`),
     })
     const say = (): void => {
       const { state } = trader
-      if (state) crew.say(id, wordOf(state, [series], switches))
+      if (state)
+        crew.say(id, {
+          ...wordOf(state, [series], switches),
+          ...trader.cashPlace,
+        })
     }
     return {
       trader,
@@ -234,6 +247,36 @@ describe("two bots with real money on one account", () => {
     await until(() =>
       expect(positionOf(ether.trader, E) / CONTRACT).toBeGreaterThan(900)
     )
+  })
+
+  it("bring cash from another of Kalshi's exchanges once, and share it like the rest", async () => {
+    const { desk, bitcoin, ether, until, words } = await account(
+      { allowDemo: false },
+      "elsewhere"
+    )
+    await bitcoin.turn(true)
+    await ether.turn(true)
+    await until(() => {
+      isOn(bitcoin)
+      isOn(ether)
+    })
+    await until(async () => {
+      desk.clock.jump(100)
+      expect([
+        bitcoin.trader.state?.account.cash,
+        ether.trader.state?.account.cash,
+      ]).toEqual([600 * DOLLAR, 400 * DOLLAR])
+      expect((await ether.status())?.worth).toBe(400 * DOLLAR)
+    })
+    const moves = desk.exchange.requests.filter(
+      ({ call }) => call === "POST /portfolio/intra_exchange_instance_transfer"
+    )
+    expect(moves).toHaveLength(1)
+    expect(words.filter((one) => one.includes("could not be moved"))).toEqual(
+      []
+    )
+    expect((await bitcoin.status())?.pnlTotal).toBe(0)
+    expect((await ether.status())?.pnlTotal).toBe(0)
   })
 
   it("share only while they trade in the same account at Kalshi", async () => {
