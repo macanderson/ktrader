@@ -1,11 +1,12 @@
 /**
- * The coins in the bar at the top: what each costs, what its open 15-minute contract costs
- * on Kalshi, and how likely ktrader thinks UP is. The browser reads Bitcoin by itself, so
+ * The 15-minute contracts of the bar at the top: what each coin costs, what its open
+ * contract costs on Kalshi, and how likely UP is. The browser reads Bitcoin by itself, so
  * for the others, and until its own prices are there, the server is asked (`load.ts`).
+ * `open-markets.ts` makes the list under the bar's chip from them.
  */
 import type { Price } from "@ktrader/core"
 import { decisionsOf } from "@ktrader/core/records/decisions"
-import { TESTED_SERIES } from "@ktrader/kalshi/coins"
+import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 export interface CoinNow {
   /** Kalshi's series: "KXETH15M". */
@@ -16,15 +17,21 @@ export interface CoinNow {
   name: string
   /** In dollars. Null when no source has answered. */
   price: number | null
+  /** When the contract that the rest is about closes. Null while none is open. */
+  closeTs: number | null
   /** The best prices of YES, which is UP. Null without a contract or without an offer. */
   bid: Price | null
   ask: Price | null
-  /** How likely UP is by ktrader's newest odds, 0 to 1. Null when it has none for this contract. */
+  /** Kalshi's prices could not be read just now, so nobody knows whether there is an offer. */
+  isUnread: boolean
+  /** How likely UP is, 0 to 1. Null when nobody has odds for this contract. */
   up: number | null
+  /** Whose odds `up` is. Kalshi's price stands in for Bitcoin while ktrader has none of its own. */
+  by: "ktrader" | "kalshi"
 }
 
-/** The 15-minute series of the bar, Bitcoin's first. */
-export const BAR_SERIES = TESTED_SERIES.filter(({ minutes }) => minutes === 15)
+/** Every 15-minute series that is followed, Bitcoin's first. */
+export const BAR_SERIES = UPDOWN_SERIES.filter(({ minutes }) => minutes === 15)
 
 type Turns = Parameters<typeof decisionsOf>[1]["turns"]
 
@@ -45,12 +52,22 @@ export interface Prediction {
   price: Price | null
 }
 
-/** The side that ktrader thinks is more likely. Without its odds, UP and its price. */
-export function predictionOf({
-  up,
+/** What one contract of each side costs now. Null where nobody offers it. */
+export const costsOf = ({
   bid,
   ask,
+}: Pick<CoinNow, "bid" | "ask">): Record<"yes" | "no", Price | null> => ({
+  yes: ask,
+  no: bid === null ? null : 10_000 - bid,
+})
+
+/** The side that is more likely. Without odds, UP and its price. */
+export function predictionOf({
+  up,
+  ...quote
 }: Pick<CoinNow, "up" | "bid" | "ask">): Prediction {
-  if (up === null || up >= 0.5) return { side: "yes", odds: up, price: ask }
-  return { side: "no", odds: 1 - up, price: bid === null ? null : 10_000 - bid }
+  const { yes, no } = costsOf(quote)
+  return up === null || up >= 0.5
+    ? { side: "yes", odds: up, price: yes }
+    : { side: "no", odds: 1 - up, price: no }
 }
