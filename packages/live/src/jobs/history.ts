@@ -182,6 +182,17 @@ export const lockedFromAt = (now: number): number =>
 export const newestDay = ({ series }: DatasetPlan, now: number): number =>
   Math.min(newestFullDay(now), sealedFrom(series, now))
 
+/**
+ * Whether a dataset has days to come. One that has not begun does, wherever it begins. The
+ * trust in the nightly numbers begins only from one that has none: learning would have to
+ * read those days from Kalshi once more.
+ */
+export const isDatasetBehind = (
+  { through }: HistoryState,
+  plan: DatasetPlan,
+  now: number
+): boolean => (through[plan.id] ?? 0) < newestDay(plan, now)
+
 /** The end of the last day whose results are in, for whoever saves whole days. */
 export const newestFullDay = (now: number): number =>
   dayStart(now - RESULT_WAIT_MS)
@@ -284,10 +295,9 @@ export async function runHistory(
   }
   try {
     let state = await readHistoryState(store)
-    // A dataset that has not begun is behind, wherever it begins.
     const through = (plan: DatasetPlan): number => state.through[plan.id] ?? 0
     const isBehind = (plan: DatasetPlan): boolean =>
-      through(plan) < newestDay(plan, clock.now())
+      isDatasetBehind(state, plan, clock.now())
     const isStale = (plan: DatasetPlan): boolean =>
       state.lockedFrom[plan.id] !== undefined &&
       state.lockedFrom[plan.id] !== lockedFrom
@@ -490,7 +500,6 @@ export async function runHistory(
         (saved, from) =>
           addNightlyOdds(store, coinOfPlan(plan), saved, from, until, isOver),
         async (saved) => {
-          // From a dataset with days to come, learning would have to read those from Kalshi once more.
           if (!isBehind(plan))
             await beginNightlyTrust(store, plan.series, savedDays(store, saved))
         }

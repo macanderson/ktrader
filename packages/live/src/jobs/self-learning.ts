@@ -28,7 +28,7 @@ import { withNightlyOdds } from "../nightly-odds"
 import { createNightsOf, readNights, readNightsState } from "../nights"
 import { beginNightlyTrust, readLearning, readTrust } from "../trust"
 import type { Lessons } from "../trust"
-import { DATASETS } from "./history"
+import { DATASETS, isDatasetBehind, readHistoryState } from "./history"
 import { bulkRest } from "./kalshi"
 import { learn, sentenceOf } from "./learn"
 import { KALSHI_LEASE, SERVER_PLACE, waitForLease } from "./lease"
@@ -160,7 +160,8 @@ export async function runSelfLearning(
   }
 
   try {
-    if ((await beginMissing(request, waitUntil)) === "busy") isBusy = true
+    if ((await beginMissing(request, waitUntil, problems)) === "busy")
+      isBusy = true
   } catch (error) {
     problems.push(sentenceOf(error))
   }
@@ -217,15 +218,25 @@ function movedSince(
  * Begins the trust in the odds of the nightly numbers where there is none, from the days
  * that the history job has saved. It takes the lease although it asks Kalshi for nothing:
  * whoever holds it may replace the days that are read here, and one that is gone would be
- * passed over in silence.
+ * passed over in silence. A series whose dataset has days to come begins later, as it does
+ * for the history job, and is told in `problems`.
  */
 async function beginMissing(
   { store, clock, order: { nightly, until }, signal }: SelfLearningRequest,
-  waitUntil: number
+  waitUntil: number,
+  problems: string[]
 ): Promise<"done" | "busy"> {
   const missing: PastSeries[] = []
-  for (const series of nightly)
-    if (!(await readTrust(store, series, "nightly"))) missing.push(series)
+  const history = await readHistoryState(store)
+  for (const series of nightly) {
+    if (await readTrust(store, series, "nightly")) continue
+    const plan = planOf(series)
+    if (plan && isDatasetBehind(history, plan, clock.now()))
+      problems.push(
+        `The history job has not saved all days of ${series}, so its trust in the nightly numbers has not begun.`
+      )
+    else missing.push(series)
+  }
   if (missing.length === 0) return "done"
   const lease = await waitForLease({
     ...{ store, clock, signal, waitUntil, job: KALSHI_LEASE },
@@ -249,6 +260,9 @@ async function beginMissing(
   }
 }
 
+const planOf = (series: PastSeries) =>
+  DATASETS.find((one) => one.series === series)
+
 /**
  * The saved days of a series that its coin's nights cover, oldest first. A day that the
  * history job has not given their odds yet gets them here, for this lesson only: the trust
@@ -261,7 +275,7 @@ async function* daysOf(
 ): AsyncGenerator<Lessons> {
   const coin = coinOfTicker(series)
   if (!coin) return
-  const plan = DATASETS.find((one) => one.series === series)
+  const plan = planOf(series)
   const manifest = plan && (await loadDataset(store, plan.id))
   const known = await readNights(store, coin.id)
   if (!manifest || !known) return

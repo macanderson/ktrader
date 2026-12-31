@@ -17,7 +17,7 @@ import { fakePast, windowAt } from "../testing/fake-past"
 import { kalshiAnswers } from "../testing/kalshi-answers"
 import { indexDayOf, nightOf } from "../testing/nights"
 import { beginNightlyTrust, readTrust } from "../trust"
-import { readHistoryState, runHistory } from "./history"
+import { DATASETS, readHistoryState, runHistory } from "./history"
 import { BULK_PACE } from "./kalshi"
 import { learn } from "./learn"
 import { KALSHI_LEASE, takeLease, takeTurns } from "./lease"
@@ -175,6 +175,15 @@ async function left(): Promise<DocumentStore> {
     trustOnly: { usual: [WINDOWS], nightly: [WINDOWS] },
   })
   return store
+}
+
+/** As if the history job had saved every finished day. A trust in the nightly numbers can begin then. */
+async function saveNoDaysToCome(store: DocumentStore): Promise<void> {
+  const through = Object.fromEntries(DATASETS.map(({ id }) => [id, MIDNIGHT]))
+  await store.write(
+    "jobs/history.json",
+    JSON.stringify({ through, lockedFrom: {} })
+  )
 }
 
 /** Both jobs of the web app, one after the other. */
@@ -434,6 +443,7 @@ describe("a turn of learning by the bot's server", () => {
     ]) {
       vi.setSystemTime(NOW)
       const store = await left()
+      await saveNoDaysToCome(store)
       vi.setSystemTime(NOW)
       const history = await takeTurns({
         ...{ store, job: KALSHI_LEASE, name: "history", clock: systemClock },
@@ -469,6 +479,7 @@ describe("a turn of learning by the bot's server", () => {
     ]) {
       vi.setSystemTime(NOW)
       const store = await left()
+      await saveNoDaysToCome(store)
       await takeLease(store, KALSHI_LEASE, NOW, NOW + HOUR)
       const { load, asked } = past()
       const ended = runSelfLearning({
@@ -588,6 +599,23 @@ describe("a turn of learning by the bot's server", () => {
       problem: `There was no time to read all saved days of ${WINDOWS}, so its trust in the nightly numbers has not begun.`,
     })
     expect(await textsIn(start)).toEqual(before)
+    // A day later its dataset lacks a day. Begun from it, the trust would have to read that one from Kalshi once more.
+    const late = await copyOf(start)
+    const day = NOW + DAY
+    expect(
+      await runSelfLearning({
+        store: late,
+        clock: clockAt(day),
+        order: orderAt(day, { usual: [], nights: [] }),
+        load: onIndex,
+        openIndex: index().openIndex,
+      })
+    ).toMatchObject({
+      state: "behind",
+      problem: `The history job has not saved all days of ${WINDOWS}, so its trust in the nightly numbers has not begun.`,
+      moved: { nightly: {} },
+    })
+    expect(await textsIn(late)).toEqual(before)
     expect(await turn(NOW + 400 * SECOND)).toEqual({
       state: "up_to_date",
       problem: null,
