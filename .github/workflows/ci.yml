@@ -338,7 +338,7 @@ jobs:
         run: |
           tf() { docker run --rm -v "$PWD:/repo:ro" -v "$PWD/terraform:/repo/terraform" -w "/repo/terraform/$1" hashicorp/terraform:1.17.2 "${@:2}"; }
           tf . fmt -check -recursive -diff
-          for root in live/platform live/stella live/data live/market; do
+          for root in live/platform live/stella live/data live/market live/backend; do
             tf "$root" init -backend=false -input=false -lockfile=readonly
             tf "$root" validate
             tf "$root" test

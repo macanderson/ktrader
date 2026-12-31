@@ -8,6 +8,8 @@ profile `ktrader`, or keys in the environment. Each folder of `live/` has a stat
 - `live/data`: the database server and the buckets. `terraform/run.sh data plan`, and `live/data/README.md`.
 - `live/market`: past trades of the price sources, and the recorder of their order books.
   `terraform/run.sh market plan`, and "The coins" in `apps/tape/README.md`.
+- `live/backend`: the web app as ktrader's backend, and the DNS records of its two addresses.
+  `terraform/run.sh backend plan`, and `live/backend/README.md`.
 
 State lives in a bucket of the account, with S3's own lock. GitHub has
 no access to AWS: CI checks the format and the schema, and plans the files against a
