@@ -529,10 +529,10 @@ function paceProblem(
   )
     return `It could fill with less than ${minSecondsToClose} seconds left.`
   if (maxOpenOrders !== null && orders.length >= maxOpenOrders)
-    return `There are already ${orders.length} open orders. The limit is ${maxOpenOrders}.`
+    return `There ${orders.length === 1 ? "is already 1 open order" : `are already ${orders.length} open orders`}. The limit is ${maxOpenOrders}.`
   const recent = sentTimes.filter((ts) => !(ts <= now - 60_000)).length
   return maxOrdersPerMinute !== null && recent >= maxOrdersPerMinute
-    ? `${recent} orders went out in the last minute. The limit is ${maxOrdersPerMinute}.`
+    ? `${recent} ${recent === 1 ? "order" : "orders"} went out in the last minute. The limit is ${maxOrdersPerMinute}.`
     : null
 }
 

@@ -26,8 +26,11 @@ public endpoints and continue where they stopped. They need `httpx`, `pandas`,
 
 - Kalshi's allowance is shared by everything on one address: 600 tokens to start
   with, 200 more a second. Archived candles cost 50 a market, a page of trades or a
-  chart 10. Stay below 40 a second. The scheduled jobs plan with 38 between them
-  (`docs/jobs.md`).
+  chart 10. The programs in `fetch/` use up to 150 a second, which is right only
+  on an address of their own. Beside the recorder, the bot or the app's jobs stay below
+  40 a second: the jobs plan with 38 between them (`docs/jobs.md`). `KALSHI_TOKENS=30`
+  slows down whatever goes through `kalshi_api.py`, and `exchange_sample.py` and
+  `tapes.py` take `--tokens 30`.
 - For any coin: `official_index.py` (the index, one value a second),
   `window_quotes.py` (5-minute and 15-minute markets and their quotes),
   `window_tapes.py` (their trades), `ladders.py` (price-level ladders) and
@@ -36,6 +39,7 @@ public endpoints and continue where they stopped. They need `httpx`, `pandas`,
   quiets them all for a time that doubles up to a minute. One quiet stream gets more
   answers than many impatient ones.
   `test_fetch.py` checks them without the network.
+  `study/test_study.py` and `model/test_export_coins.py` do the same for single rules there.
 - `GET /historical/trades` reads `ticker` and ignores `series_ticker` without a word.
 - Batch candles reach back about 45 to 57 days. After that only the slower archive
   has them.

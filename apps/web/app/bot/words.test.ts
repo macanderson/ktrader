@@ -1109,7 +1109,7 @@ describe("what could not be read", () => {
     expect(readingProblems(reading())).toEqual([])
   })
 
-  it("says that damaged commands read as off", () => {
+  it("says that a running bot goes on with its last commands when they are damaged", () => {
     expect(
       readingProblems({
         controlProblem: "damaged",
@@ -1117,7 +1117,7 @@ describe("what could not be read", () => {
         statusUnreachable: false,
       })
     ).toEqual([
-      "The bot's commands in file storage are damaged. They read as off, so the bot opens nothing. The strategy, the trade size and the limits that you chose are lost. Assign a strategy on the Strategies page and save the trading settings again. Then start the bot.",
+      "The bot's commands in file storage are damaged. A bot that is running goes on with the last ones it read, until you stop it. The strategy, the trade size and the limits that you chose are lost. Assign a strategy on the Strategies page and save the trading settings again. Then start the bot.",
     ])
   })
 
@@ -1691,6 +1691,17 @@ describe("the measured edge on the Setup tab", () => {
       value: "0.01 contracts",
       note: "On each signal",
     })
+    // The owner's smallest trade is more than that, and it holds for this stake too.
+    for (const least of [
+      { minTrade: 10_000_000 },
+      { shares: { minTrade: 0.01 } },
+    ])
+      expect(
+        words(
+          { edge: { ...edge, share: 0, measured: -0.2 } },
+          { money: { ...DEFAULT_MONEY, ...least } }
+        )?.figures[2]?.value
+      ).toBe("Your smallest trade")
     const stakes = (share: number) =>
       words({ edge: { ...edge, share, measured: share } })?.figures[2]?.value
     expect(stakes(1)).toBe("100%")

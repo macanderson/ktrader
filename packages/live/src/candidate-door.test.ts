@@ -4,7 +4,8 @@
  * 1. `seriesCountsFrom` and `entryCountsFrom`: from when on markets count
  * 2. `candidateSeriesOf`: which series are open or have no saved day
  * 3. `readCandidateDoor`: the same as the store stands
- * 4. `candidateSeriesProblem`: what a refusal says, for each reason and for several at once
+ * 4. `candidateRuleProblem`: which rules the saved days cannot answer
+ * 5. `candidateSeriesProblem`: what a refusal says, for each reason and for several at once
  */
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
@@ -13,6 +14,7 @@ import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import {
+  candidateRuleProblem,
   candidateSeriesOf,
   candidateSeriesProblem,
   entryCountsFrom,
@@ -168,6 +170,66 @@ describe("readCandidateDoor", () => {
     )
     expect(asked).toEqual(read)
     expect(changed).toEqual([])
+  })
+})
+
+describe("candidateRuleProblem", () => {
+  it("takes every rule that one price a minute can answer", () => {
+    for (const rule of [
+      ALWAYS,
+      BY_NIGHTLY,
+      BY_FIXED,
+      ruleWith({
+        entry: { kind: "price_move", move: 1, seconds: 60, stance: "follow" },
+        exit: { after: 60 },
+      }),
+    ])
+      expect(candidateRuleProblem(rule)).toBeNull()
+    // `addCandidate` says what is wrong with it.
+    expect(candidateRuleProblem("buy low")).toBeNull()
+  })
+
+  it("refuses a rule that acts between two prices of a saved day", () => {
+    expect(
+      candidateRuleProblem(
+        ruleWith({
+          entry: { kind: "price_move", move: 1, seconds: 10, stance: "follow" },
+        })
+      )
+    ).toBe(
+      "This data has one price every 60 seconds, too few for this rule. Its signal looks back 10 seconds."
+    )
+    expect(candidateRuleProblem(ruleWith({ exit: { after: 30 } }))).toMatch(
+      /It sells after 30 seconds/
+    )
+    expect(
+      candidateRuleProblem(
+        ruleWith({
+          entry: { kind: "always", side: "both" },
+          order: {
+            kind: "wait",
+            offset: 0,
+            cancelAfter: 60,
+            cancelOnMove: null,
+          },
+        })
+      )
+    ).toMatch(/which of two quotes would fill first/)
+  })
+
+  it("refuses a rule that goes by large orders, which no saved day holds", () => {
+    expect(
+      candidateRuleProblem(
+        ruleWith({
+          entry: {
+            kind: "big_orders",
+            dollars: 100,
+            seconds: 300,
+            stance: "follow",
+          },
+        })
+      )
+    ).toMatch(/do not say how large orders were/)
   })
 })
 

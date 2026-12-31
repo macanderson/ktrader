@@ -16,7 +16,7 @@ export const slugify = (title: string): string =>
     .trim()
     .replace(/[\s-]+/g, "-")
 
-/** What Kalshi puts in the path for the series of our list: made from the title it gives each of them. */
+/** What Kalshi puts in the path for the series of our list: made from the title that `series-rows.ts` has of each. */
 const SLUGS: Record<string, string> = Object.fromEntries(
   KALSHI_SERIES.map(({ series, title }) => [series, slugify(title)])
 )
@@ -36,29 +36,26 @@ const beforeDash = (ticker: string, dash: number): string =>
 /**
  * Opens the event with this exact contract already picked in the order ticket.
  *
- * Pass the series title from the API when there is one: Kalshi builds its
- * address from it, has renamed one of these series before, and a wrong address
- * can lose the contract on the way. For a series whose title we do not know, the
- * link goes through Kalshi's own lookup by ticker instead.
+ * Kalshi builds its address from the title of the series and has renamed one of ours
+ * before. A wrong address can lose the contract on the way, so correct the title in
+ * `series-rows.ts` then. For a series whose title we do not know, the link goes
+ * through Kalshi's own lookup by ticker instead.
  */
-export function contractUrl(target: LinkTarget, seriesTitle?: string): string {
+export function contractUrl(target: LinkTarget): string {
   const { ticker } = target
-  const page = eventUrl(target, seriesTitle)
+  const page = eventUrl(target)
   return page === null
     ? `${SITE}/markets_by_ticker/${segment(ticker)}`
     : `${page}?${new URLSearchParams({ op_market_ticker: ticker }).toString()}`
 }
 
 /** The event page alone, with nothing picked: the fallback if the contract link misbehaves. Null when the series title is unknown. */
-export function eventUrl(
-  target: LinkTarget,
-  seriesTitle?: string
-): string | null {
+export function eventUrl(target: LinkTarget): string | null {
   const { ticker } = target
   const event =
     target.eventTicker ?? beforeDash(ticker, ticker.lastIndexOf("-"))
   const series = target.seriesTicker ?? beforeDash(ticker, ticker.indexOf("-"))
-  const slug = seriesTitle ? slugify(seriesTitle) : SLUGS[series]
+  const slug = SLUGS[series]
   return slug
     ? `${SITE}/markets/${segment(series)}/${slug}/${segment(event)}`
     : null

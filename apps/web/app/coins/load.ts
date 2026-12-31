@@ -18,7 +18,7 @@ export interface CoinSources {
 /** Every open page asks every two seconds, and they share one answer for so long. */
 const SHARED_MS = 1_500
 
-type Read = Omit<CoinNow, "up"> & { ticker: string | null }
+type Read = Omit<CoinNow, "up" | "by"> & { ticker: string | null }
 
 /** One that keeps its last answer for `SHARED_MS`. A source that fails leaves its numbers out. */
 export function createCoinReader({ market, prices }: CoinSources) {
@@ -38,13 +38,19 @@ export function createCoinReader({ market, prices }: CoinSources) {
           : market(open.eventTicker, open.ticker).catch(failed(open.ticker))
       }),
     ])
-    return BAR_SERIES.map((of, at) => ({
-      ...{ series: of.series, id: of.coin.id, name: of.coin.name },
-      ticker: currentWindow(now, of)?.ticker ?? null,
-      price: dollars?.get(of.coin.id) ?? null,
-      bid: markets[at]?.bid ?? null,
-      ask: markets[at]?.ask ?? null,
-    }))
+    return BAR_SERIES.map((of, at) => {
+      const open = currentWindow(now, of)
+      const quote = markets[at] ?? null
+      return {
+        ...{ series: of.series, id: of.coin.id, name: of.coin.name },
+        ticker: open?.ticker ?? null,
+        closeTs: open?.closeTs ?? null,
+        price: dollars?.get(of.coin.id) ?? null,
+        bid: quote?.bid ?? null,
+        ask: quote?.ask ?? null,
+        isUnread: open !== null && quote === null,
+      }
+    })
   }
 
   return async (
@@ -56,6 +62,7 @@ export function createCoinReader({ market, prices }: CoinSources) {
     return (await last.answer).map(({ ticker, ...coin }) => ({
       ...coin,
       up: ticker === null ? null : upOdds(ticker, turns),
+      by: "ktrader",
     }))
   }
 }

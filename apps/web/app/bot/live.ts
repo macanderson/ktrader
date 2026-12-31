@@ -49,7 +49,7 @@ import { kindOf, tradeWords } from "../../lib/records"
 import type { BotHistory, BotReading } from "./api"
 import { isSilent, strategyNow } from "./words"
 
-/** The bot goes by no older price either: its limit is the same two seconds. */
+/** A price older than this may be gone. The bot goes by a limit that its owner sets. */
 export const FRESH_MS = 2_000
 /** When this browser's own prices have not moved on for so long, they have stopped. */
 const STOPPED_MS = 5_000

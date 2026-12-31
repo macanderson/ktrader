@@ -25,7 +25,33 @@ export interface TradeTally {
   noQty: Qty
   noValue: Micros
   fees: Micros
+  /**
+   * The part of the four sums above that only closed what was held: the sale at a target or
+   * a stop. It is in the money, but it is no contract that was bought. Missing when nothing
+   * was sold, and where nobody asked for it.
+   */
+  closed?: BoughtAndSold
 }
+
+/** Contracts and money on both sides of the book. */
+export type BoughtAndSold = Pick<
+  TradeTally,
+  "yesQty" | "yesValue" | "noQty" | "noValue"
+>
+
+/** Two of them as one, and undefined where neither is there. */
+export const joinClosed = (
+  a: BoughtAndSold | undefined,
+  b: BoughtAndSold | undefined
+): BoughtAndSold | undefined =>
+  a && b
+    ? {
+        yesQty: a.yesQty + b.yesQty,
+        yesValue: a.yesValue + b.yesValue,
+        noQty: a.noQty + b.noQty,
+        noValue: a.noValue + b.noValue,
+      }
+    : (a ?? b)
 
 export interface BotTrade {
   ticker: string
@@ -122,6 +148,7 @@ export function mergeTallies(tallies: readonly TradeTally[]): TradeTally[] {
   const merged = new Map<string, TradeTally>()
   for (const tally of tallies) {
     const known = merged.get(tally.ticker)
+    const closed = joinClosed(known?.closed, tally.closed)
     merged.set(
       tally.ticker,
       known
@@ -134,6 +161,7 @@ export function mergeTallies(tallies: readonly TradeTally[]): TradeTally[] {
             noQty: known.noQty + tally.noQty,
             noValue: known.noValue + tally.noValue,
             fees: known.fees + tally.fees,
+            ...(closed && { closed }),
           }
         : tally
     )

@@ -295,4 +295,19 @@ describe("what lies on an hour already", () => {
     const lying = lyingOnHour(books, { id: "run" }, null, false, isOfHour)
     expect(lying).toEqual({ own: { yes: 9.9 * DOLLAR, no: null } })
   })
+
+  it("is what the bot paid where a person's trades only changed the account's price", () => {
+    for (const [qty, side] of [
+      [10, "yes"],
+      [-10, "no"],
+    ] as const) {
+      const books = {
+        ...empty,
+        account: accountWith(held(high, qty, 6)),
+        shares: { [high]: { run: held(high, qty, 3) } },
+      }
+      const lying = lyingOnHour(books, { id: "run" }, null, false, isOfHour)
+      expect(lying).toEqual({ own: { ...NOTHING, [side]: 3 * DOLLAR } })
+    }
+  })
 })

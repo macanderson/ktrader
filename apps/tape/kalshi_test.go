@@ -73,3 +73,41 @@ func TestAMarketIsFollowedBeforeItOpens(t *testing.T) {
 		t.Fatalf("followed %v", asked)
 	}
 }
+
+// Kalshi sends no news when a market goes from unopened to open, so only the list of open
+// markets says that one it turned down before can be asked for again.
+func TestTheListOfOpenMarketsAsksAgainForARefusedOne(t *testing.T) {
+	served := "unopened"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("status") == served {
+			fmt.Fprint(w, `{"markets":[{"ticker":"NEW"},{"ticker":"HELD"}],"cursor":""}`)
+			return
+		}
+		fmt.Fprint(w, `{"markets":[],"cursor":""}`)
+	}))
+	defer server.Close()
+	kalshi := rest{client: server.Client(), url: server.URL, pace: &pacer{}}
+	l := newLine("books-00", credentials{}, &pacer{})
+	round := func() []string {
+		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		keepListing(ctx, kalshi, "exclude", time.Hour, func(ticker string) *line {
+			if ticker == "HELD" {
+				stop()
+			}
+			return l
+		})
+		return l.books.missing(9)
+	}
+
+	l.follow("NEW", "HELD")
+	l.books.confirmed([]string{"HELD"})
+	l.books.refuse("NEW")
+	if got := round(); len(got) != 0 {
+		t.Fatalf("the list of unopened markets asks for %v", got)
+	}
+	served = "open"
+	if got := round(); !slices.Equal(got, []string{"NEW"}) {
+		t.Fatalf("the list of open markets asks for %v", got)
+	}
+}

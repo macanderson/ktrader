@@ -131,6 +131,11 @@ export class Archive {
     primary: new Set(),
     second: new Set(),
   }
+  /** Names whose last try failed, the one that waits longest first. They go last. */
+  private readonly behind: Record<Copy, Set<string>> = {
+    primary: new Set(),
+    second: new Set(),
+  }
   private readonly failures: Record<Copy, number> = { primary: 0, second: 0 }
   private readonly trouble: Record<Copy, string | null> = {
     primary: null,
@@ -448,24 +453,41 @@ export class Archive {
     })
   }
 
+  /**
+   * One pass over all that a store lacks. It ends at its first error, so that a
+   * store that is down is asked once and not for every file. What failed goes
+   * behind everything else in the next pass, so that one file that can never be
+   * copied holds up no other.
+   */
   private async ship(copy: Copy, store: FileStore): Promise<void> {
     const { log, clock, random } = this.options
+    const behind = this.behind[copy]
+    const send = async (name: string): Promise<void> => {
+      try {
+        const day = parseName(name)?.day ?? ""
+        if (name === manifestName(day))
+          await this.sendManifest(copy, store, day)
+        else await this.copyOne(copy, store, name)
+        behind.delete(name)
+      } catch (error) {
+        behind.delete(name)
+        behind.add(name)
+        throw error
+      }
+    }
     try {
+      const late = [...behind]
       for (const name of [...this.todo[copy]].sort()) {
         if (this.stopped) return
-        await this.copyOne(copy, store, name)
+        if (!behind.has(name)) await send(name)
       }
       for (const day of [...this.stale[copy]].sort()) {
         if (this.stopped) return
-        // Taken off the list first: a change made while it travels puts it back.
-        this.stale[copy].delete(day)
-        try {
-          await store.putFile(manifestName(day), this.pathOf(manifestName(day)))
-        } catch (error) {
-          this.stale[copy].add(day)
-          throw error
-        }
-        this.forget(day)
+        if (!behind.has(manifestName(day))) await send(manifestName(day))
+      }
+      for (const name of late) {
+        if (this.stopped) return
+        await send(name)
       }
       if (this.failures[copy] > 0)
         log("info", `Copying to the ${store.label} works again.`)
@@ -488,6 +510,22 @@ export class Archive {
         this.kick(copy)
       })
     }
+  }
+
+  private async sendManifest(
+    copy: Copy,
+    store: FileStore,
+    day: string
+  ): Promise<void> {
+    // Taken off the list first: a change made while it travels puts it back.
+    this.stale[copy].delete(day)
+    try {
+      await store.putFile(manifestName(day), this.pathOf(manifestName(day)))
+    } catch (error) {
+      this.stale[copy].add(day)
+      throw error
+    }
+    this.forget(day)
   }
 
   private async copyOne(

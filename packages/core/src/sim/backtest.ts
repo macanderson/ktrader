@@ -432,6 +432,28 @@ export function marketsFor(
 }
 
 /**
+ * Why bars with one price every `step` seconds cannot answer a rule, in words for its
+ * owner. Null when they can. It acts between two bars, or needs to know what came first in one.
+ */
+export function barsProblem(
+  { entry, order, exit }: Pick<Rule, "entry" | "order" | "exit">,
+  step: number
+): string | null {
+  const times: [words: string, seconds: number | null][] = [
+    ["Its signal looks back", "seconds" in entry ? entry.seconds : null],
+    ["Its orders wait", order.kind === "wait" ? order.cancelAfter : null],
+    ["It sells after", exit.after],
+    ["Before the close it leaves itself", exit.beforeClose],
+  ]
+  for (const [words, seconds] of times)
+    if (seconds !== null && seconds < step)
+      return `This data has one price every ${step} seconds, too few for this rule. ${words} ${seconds} seconds.`
+  if (entry.kind === "always" && entry.side === "both" && step > COARSE)
+    return `This data has one price every ${step} seconds. That does not show which of two quotes would fill first.`
+  return null
+}
+
+/**
  * Why a rule cannot be tested on these markets, in words for its owner. Null when
  * it can. A rule that acts between two bars would get an answer that means nothing.
  * With an account, also why that account cannot trade the rule.
@@ -458,19 +480,12 @@ export function backtestProblem(
       return "Sizing by the edge needs ktrader's own odds, and this data comes without them. Choose another size for the trades."
   }
 
-  const { entry, order, exit } = rule
-  const step = markets.reduce((ms, one) => Math.max(ms, one.stepMs), 0) / 1_000
-  const times: [words: string, seconds: number | null][] = [
-    ["Its signal looks back", "seconds" in entry ? entry.seconds : null],
-    ["Its orders wait", order.kind === "wait" ? order.cancelAfter : null],
-    ["It sells after", exit.after],
-    ["Before the close it leaves itself", exit.beforeClose],
-  ]
-  for (const [words, seconds] of times)
-    if (seconds !== null && seconds < step)
-      return `This data has one price every ${step} seconds, too few for this rule. ${words} ${seconds} seconds.`
-  if (entry.kind === "always" && entry.side === "both" && step > COARSE)
-    return `This data has one price every ${step} seconds. That does not show which of two quotes would fill first.`
+  const { entry, order } = rule
+  const unanswered = barsProblem(
+    rule,
+    markets.reduce((ms, one) => Math.max(ms, one.stepMs), 0) / 1_000
+  )
+  if (unanswered !== null) return unanswered
 
   const watchesBitcoin =
     entry.kind === "bitcoin_move" ||

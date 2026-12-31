@@ -140,7 +140,7 @@ Rules that every use of the watch keeps:
   ones: each of these functions takes `numbers` and reads only those, so a sign belongs to one of the two and
   says nothing about a rule that trades on the other. The kind of a day is how far the coin was expected to
   move. `gapDayCuts` fixes the two cut points once, from the days that only fill the sign's past, and
-  `gapSignDays` gives the days that `addSignDay` takes. The bot's signal log is no source for the gap: it has a
+  `gapDayReading` reads a day by them. The bot's signal log is no source for the gap: it has a
   line only when the rule wants to buy, so it can count the signals of a day and says nothing about the gap in
   every other minute.
 - **What a gap sign keeps between two days is `GapSign` in `gap-sign.ts`, and `addGapDay` is its one step.**
@@ -252,7 +252,8 @@ How a new rule earns its place:
    of the entry before it, before any round. An entry never changes and is never taken out, and the same rule on
    the same series gets no second place. The list is one stored document
    (`packages/live/src/candidate-store.ts`): two writers get two places, and a document that cannot be read is
-   left as it is. An entry names only series on which it can be judged, because an entry that never takes a
+   left as it is. A rule that the saved days cannot answer, one that acts between two minutes or goes by large
+   orders, gets no place (`candidateRuleProblem`). An entry names only series on which it can be judged, because an entry that never takes a
    round has lost its place: `packages/live/src/candidate-door.ts` says which those are, and why a rule for the
    price levels of an hour has no judge yet. An entry counts the markets that open from its own time on. In one
    series they count from a later day: Bitcoin's 15-minute markets belong to a test of the strategy until then

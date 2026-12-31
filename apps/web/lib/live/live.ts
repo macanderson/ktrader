@@ -35,7 +35,6 @@ const OFF: Record<Problem, Live> = {
   unsupported: { state: "off", problem: "unsupported" },
   broken: { state: "off", problem: "broken" },
 }
-const NO_ALERTS: readonly Alert[] = []
 const NO_ORDERS: readonly ParentOrder[] = []
 
 /** Prices come first: a desk that is there is shown, whatever went wrong before. */
@@ -84,8 +83,6 @@ export function fixedSource(live: Live): LiveSource {
 export const deskOf = (live: Live): Desk | null =>
   live.state === "ready" ? live.desk : null
 /** Newest first. Empty while there is no desk: what they are about is not on the page either. */
-export const alertsOf = (live: Live): readonly Alert[] =>
-  live.state === "ready" ? live.alerts : NO_ALERTS
 export const ordersOf = (live: Live): readonly ParentOrder[] =>
   live.state === "ready" ? live.orders : NO_ORDERS
 export const callOf = (live: Live): TurnReading | null =>

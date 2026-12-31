@@ -416,7 +416,7 @@ describe("what the line says is missing", () => {
     )
   })
 
-  it("names an hour that stops short, as after a crash", async () => {
+  it("names an hour that stops short", async () => {
     const { report } = await check({
       manifest: entriesOf("SPOT", (entry) => {
         if (entry.hour === hourOfDay(7) && entry.stats)
@@ -1173,6 +1173,36 @@ describe("other gaps around Kalshi's weekly maintenance", () => {
     ).toBe("1 gap, 3 h 54 min (lost connection)")
   })
 
+  it("counts the hours after the maintenance when its own gap is the only one", () => {
+    // The connection was never open again, so nothing broke that could have a gap of its own.
+    expect(found(gap("m", at(8), at(14), "maintenance"))).toEqual({
+      lost: "1 gap, 3 h 55 min (after maintenance)",
+      note: "KXBTC15M: 2 h 5 min of Kalshi's weekly maintenance",
+    })
+    // A few minutes to connect again are part of it.
+    expect(found(gap("m", at(8), at(10, 8), "maintenance")).lost).toBeNull()
+  })
+
+  it("counts a maintenance gap that lasts into the next day there too", () => {
+    const friday = thursday + DAY
+    const { finding, note } = gapFindings(
+      FAMILY,
+      [
+        {
+          hour: "2027-01-08T00",
+          stats: {
+            ...stats,
+            gaps: [gap("m", at(8), friday + 30 * MINUTE, "maintenance")],
+          },
+        },
+      ],
+      friday,
+      friday + DAY
+    )
+    expect(finding?.text).toBe("1 gap, 30 min (after maintenance)")
+    expect(note).toBeNull()
+  })
+
   it("lets the maintenance of one part excuse nothing in the rest", () => {
     expect(
       found(
@@ -1180,5 +1210,39 @@ describe("other gaps around Kalshi's weekly maintenance", () => {
         gap("a", at(8), at(8, 4))
       ).lost
     ).toBe("1 gap, 4 min (lost connection)")
+  })
+})
+
+describe("gaps that several files know", () => {
+  const day = dayStart("2027-01-05")
+  const entry = (hour: string, ...gaps: GapStat[]) => ({
+    hour: `2027-01-05T${hour}`,
+    stats: { ...hourCounter(`2027-01-05T${hour}`).done(), gaps },
+  })
+  const lost = (...entries: ReturnType<typeof entry>[]) =>
+    gapFindings(FAMILY, entries, day, day + DAY).finding?.text
+
+  it("counts one that goes on over the hours once", () => {
+    const from = day + 5 * HOUR + 50 * MINUTE
+    expect(
+      lost(
+        entry("05", gap("a", from, null)),
+        entry("06", gap("a", from, from + 20 * MINUTE))
+      )
+    ).toBe("1 gap, 20 min (lost connection)")
+  })
+
+  it("keeps two apart that began without a known time and so have the same name", () => {
+    // Every file without a file before it begins with a gap of this name.
+    const first = (hour: number): GapStat => ({
+      id: "restart-first",
+      seenTs: day + hour * HOUR,
+      cause: "restart",
+      fromTs: null,
+      toTs: day + hour * HOUR + MINUTE,
+    })
+    expect(
+      lost(entry("00", first(0)), entry("06", first(6)), entry("15", first(15)))
+    ).toBe("3 gaps, 3 min (restart)")
   })
 })

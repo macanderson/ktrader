@@ -11,6 +11,8 @@ export interface TestStore extends FileStore {
   damaging: boolean
   /** How often a file was sent, by name. */
   readonly puts: Map<string, number>
+  /** How many calls failed because the store was down. */
+  refusals: number
 }
 
 /** A store in memory that can be taken down. */
@@ -18,7 +20,9 @@ export function testStore(label: string): TestStore {
   const inner = documentFiles(memoryStore())
   const puts = new Map<string, number>()
   const check = (): void => {
-    if (store.down) throw new Error(`${label} is not reachable`)
+    if (!store.down) return
+    store.refusals += 1
+    throw new Error(`${label} is not reachable`)
   }
   const store: TestStore = {
     kind: "memory",
@@ -26,6 +30,7 @@ export function testStore(label: string): TestStore {
     down: false,
     damaging: false,
     puts,
+    refusals: 0,
     async putFile(name, path) {
       check()
       puts.set(name, (puts.get(name) ?? 0) + 1)

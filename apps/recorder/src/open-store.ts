@@ -2,6 +2,8 @@
  * The settings that say where the two copies go. Apart from `stores.ts`, so that
  * the web app, which uses the stores, does not carry the client for S3.
  */
+import { resolve } from "node:path"
+
 import { S3Client } from "@aws-sdk/client-s3"
 import { blobStore, memoryStore } from "@ktrader/db/blob"
 
@@ -43,7 +45,8 @@ export function openStore(
     throw new StoreSettingError(
       `${variable} is ${JSON.stringify(value)}, which is not a place to keep files. ${how} The folder must be a full path.`
     )
-  return folderFiles(folder)
+  // One place, one name: without a slash at the end.
+  return folderFiles(resolve(folder))
 }
 
 /** A bucket's name, and the folder inside it, which may be left out. */

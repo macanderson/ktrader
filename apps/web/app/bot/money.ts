@@ -499,7 +499,6 @@ export function presetTexts(
     : { value: 0 }
   // Shares need no account value, so a field that is still wrong there does not stand in the way.
   if ("problem" in bankroll && !mayBeShare) return null
-  // What was typed for the limits that a preset leaves alone stays.
   const typed = parseLimits(texts.limits, true, mayBeShare)
   const preset = moneyPreset(
     name,
@@ -510,6 +509,14 @@ export function presetTexts(
   const filled = moneyTexts(preset.money, preset.limits)
   return {
     ...filled,
+    // What was typed for the limits that a preset leaves alone stays, whatever the other fields hold.
+    limits: {
+      ...filled.limits,
+      maxOpenOrders: texts.limits.maxOpenOrders,
+      maxOrdersPerMinute: texts.limits.maxOrdersPerMinute,
+      maxQuoteAgeMs: texts.limits.maxQuoteAgeMs,
+      minSecondsToClose: texts.limits.minSecondsToClose,
+    },
     // A preset says nothing about the account, the other ways to size, the edge following, or moving cash.
     bankroll: texts.bankroll,
     amounts: { ...texts.amounts, kelly: filled.amounts.kelly },

@@ -15,6 +15,7 @@
 import type { ExitReason } from "../backtest"
 import type { Intent, MarketView } from "../engine"
 import type { Side } from "../market"
+import { WAITING_AT_TARGET } from "../orders"
 import type { Order, OrderRequest } from "../orders"
 import { turnPause } from "../rule"
 import type { Entry, Filters, Rule } from "../rule"
@@ -724,7 +725,7 @@ function workTarget(
     postOnly: true,
     reduceOnly: false,
     expiresTs: spec.closeTs - (exit.beforeClose ?? 0) * 1_000,
-    reason: "Waiting at the profit target.",
+    reason: WAITING_AT_TARGET,
   })
 }
 

@@ -64,7 +64,6 @@ export interface KalshiFeedStatus {
 
 interface Listing {
   nextTs: number
-  lastTs: number
   running: boolean
   failures: number
   problem: string | null
@@ -135,7 +134,6 @@ export class KalshiFeed {
     for (const family of families)
       this.listings.set(family, {
         nextTs: now(),
-        lastTs: now(),
         running: false,
         failures: 0,
         problem: null,
@@ -322,7 +320,6 @@ export class KalshiFeed {
         log("info", `The list of ${family} markets can be read again.`)
       listing.failures = 0
       listing.problem = null
-      listing.lastTs = askedTs
       listing.nextTs = this.following.nextList(family, now(), listMs)
       if (askedTs < this.recheckAt)
         listing.nextTs = Math.min(listing.nextTs, this.recheckAt)

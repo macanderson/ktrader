@@ -280,7 +280,7 @@ export function ChangeSettings({
                 <legend className="mb-3 font-medium">Measured edge</legend>
                 <SwitchField
                   label="Let the stake follow the measured edge"
-                  hint="The bot holds what its settled trades made against what the strategy expected of them. Each stake is multiplied by the share that arrived, from 0% to 100%. At 0% the bot still buys a hundredth of a contract on a signal when the cash covers it, so it keeps measuring and comes back by itself."
+                  hint="The bot holds what its settled trades made against what the strategy expected of them. Each stake is multiplied by the share that arrived, from 0% to 100%. At 0% the bot still buys a hundredth of a contract on a signal, or your smallest trade when you set one, when the cash covers it, so it keeps measuring and comes back by itself."
                   checked={texts.follows}
                   onChange={(follows) => change({ follows })}
                   className="sm:col-span-2"

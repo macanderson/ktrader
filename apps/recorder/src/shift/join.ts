@@ -721,6 +721,8 @@ export function* joinBlocks(
   if (kind === "spot") {
     const keys = new Set([
       ...views.flatMap((view) => [...view.kept.keys()]),
+      // One that never sent a price has its gap only.
+      ...views.flatMap((view) => [...view.whole.keys()]),
       ...(carry?.scopes ?? []),
     ])
     for (const gap of carry?.gaps ?? [])
@@ -740,24 +742,27 @@ export function* joinBlocks(
           const seenTs = shift.seen.at(lines.at(at))
           if (isFresh ? seenTs >= piece.from : seenTs > piece.from) break
         }
+        const last = at > 0 ? lines.at(at - 1) : null
+        /** What this shift itself said last. */
+        let state: string | null = null
+        for (const [line, why] of halts)
+          if (last !== null && line <= last) state = why
+        const sayHalt = (seenTs: number): void => {
+          if (state === halted) return
+          const [venue = "", coin = ""] = key.split(":")
+          put(seenTs, AFTER, {
+            t: "halt",
+            ts: null,
+            seenTs,
+            venue,
+            coin,
+            halted: state,
+          })
+          halted = state
+        }
         if (!isFresh) {
           // Taking over in mid-flight: say how things stand with this shift.
-          const last = at > 0 ? lines.at(at - 1) : null
-          let state: string | null = null
-          for (const [line, why] of halts)
-            if (last !== null && line <= last) state = why
-          if (state !== halted) {
-            const [venue = "", coin = ""] = key.split(":")
-            put(piece.from, AFTER, {
-              t: "halt",
-              ts: null,
-              seenTs: piece.from,
-              venue,
-              coin,
-              halted: state,
-            })
-            halted = state
-          }
+          sayHalt(piece.from)
           // A price from before a halt says nothing any more.
           if (last !== null && !halts.has(last)) {
             const quote = readLine(shift.texts.at(last))
@@ -769,7 +774,9 @@ export function* joinBlocks(
           const seenTs = shift.seen.at(line)
           if (seenTs > piece.to) break
           const why = halts.get(line)
-          if (why !== undefined) halted = why
+          if (why !== undefined) halted = state = why
+          // A price of a shift that knows of no halt shows that the halt is over.
+          else if (state === null) sayHalt(seenTs)
           out.copy(seenTs, AFTER, shift, line)
         }
         yield NOTHING

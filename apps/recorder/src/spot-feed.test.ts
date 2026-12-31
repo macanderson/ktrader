@@ -301,6 +301,44 @@ describe("recording the best prices on Kraken and Bitstamp", () => {
     ])
   })
 
+  it("says that a halt is over when the connection was lost in between", () => {
+    const test = run()
+    const first = test.socket(KRAKEN, "BTC/USD")
+    first.say(krakenTicker("BTC/USD", 64_000.1, 64_000.2))
+    test.lines.length = 0
+    first.say(krakenStatus("maintenance"))
+    first.emit("close")
+    vi.advanceTimersByTime(1_000)
+    test.open()
+    const second = test.socket(KRAKEN, "BTC/USD")
+    second.say(krakenStatus("online"))
+    second.say(krakenStatus("online"))
+    second.say(krakenTicker("BTC/USD", 64_000.5, 64_000.6))
+    expect(test.lines).toEqual([
+      expect.objectContaining({ t: "halt", halted: "maintenance" }),
+      expect.objectContaining({ t: "gap", cause: "lost connection" }),
+      expect.objectContaining({ t: "halt", halted: null }),
+      expect.objectContaining({ t: "resume" }),
+      expect.objectContaining({ t: "spot", bid: 64_000.5 }),
+    ])
+  })
+
+  it("says that a halt is over when it ended while recording was paused", () => {
+    const test = run()
+    const socket = test.socket(KRAKEN, "BTC/USD")
+    socket.say(krakenTicker("BTC/USD", 64_000.1, 64_000.2))
+    socket.say(krakenStatus("maintenance"))
+    test.feed.pause("slow consumer")
+    socket.say(krakenStatus("online"))
+    test.feed.unpause()
+    test.lines.length = 0
+    socket.say(krakenTicker("BTC/USD", 64_000.5, 64_000.6))
+    expect(test.lines.map(({ t }) => t)).toEqual(["halt", "resume", "spot"])
+    expect(only(test.lines, "halt")).toEqual([
+      expect.objectContaining({ halted: null }),
+    ])
+  })
+
   it("starts the connection again when the exchange refuses the subscription", () => {
     const test = run(["XRP"])
     const first = test.socket(KRAKEN, "XRP/USD")

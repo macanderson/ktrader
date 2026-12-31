@@ -55,6 +55,15 @@ describe("one turn in numbers", () => {
     expect(down?.odds).toBeCloseTo(0.1)
   })
 
+  it("names the limit of the order after the bid for a rule that bids first", () => {
+    const reading = read(
+      { model: 0.9, bid: 7_800, ask: 8_000 },
+      { ...EDGE, order: { kind: "take", maxSlippage: 0, bidFirst: 5 } }
+    )
+    // The bid is at 78¢. The order for the rest follows seconds later and pays up to 80¢.
+    expect(reading.limit).toBe(8_000)
+  })
+
   it("gives the price of DOWN and not that of UP when it buys DOWN", () => {
     expect(read({ model: 0.1 })).toMatchObject({
       side: "no",

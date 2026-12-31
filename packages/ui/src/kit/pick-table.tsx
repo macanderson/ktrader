@@ -225,12 +225,13 @@ function Pick({
       </td>
       <td>
         <span className="inline-block min-w-11">
-          {plan === null || plan.buyUpTo === null ? (
-            <Missing />
-          ) : plan.sellFrom === null ? (
+          {/* A contract that is not worth buying can still be worth selling. */}
+          {plan?.sellFrom != null ? (
+            cents(plan.sellFrom)
+          ) : plan?.buyUpTo != null ? (
             "Hold"
           ) : (
-            cents(plan.sellFrom)
+            <Missing />
           )}
         </span>
       </td>

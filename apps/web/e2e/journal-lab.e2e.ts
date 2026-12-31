@@ -9,7 +9,7 @@ import { accessibilityProblems, explained, seen, test } from "./support"
  * A test asks for them by name in a cookie, which only this test server reads.
  */
 const SCREENS = "test-results/screens"
-type Sample = "sealed" | "behind" | "opened" | "failed"
+type Sample = "sealed" | "opened" | "failed"
 
 async function ask(context: BrowserContext, sample: Sample): Promise<void> {
   const { baseURL } = test.info().project.use
@@ -163,7 +163,9 @@ test.describe("Journal", () => {
     const first = await list.getByRole("row").nth(1).innerText()
     await main.getByRole("link", { name: "Older" }).click()
     await expect(page).toHaveURL(/\/journal\?show=all&before=/)
-    await expect(list.getByRole("row").nth(1)).not.toHaveText(first)
+    await expect(list.getByRole("row").nth(1)).not.toHaveText(first, {
+      useInnerText: true,
+    })
     await main.getByRole("link", { name: "Newest" }).click()
     await expect(page).toHaveURL(/\/journal\?show=all$/)
   })

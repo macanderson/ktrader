@@ -58,6 +58,11 @@ export const PATHS = {
 export interface AccountTotal {
   /** Cash, and what is open at what it cost. Null while the bot has not said it yet. */
   total: Micros | null
+  /**
+   * The part of `total` that Kalshi keeps where the bot cannot use it yet: `cashElsewhere` of
+   * its status. To explain `total` with, never to add to it. Only in `Accounts`.
+   */
+  elsewhere?: Micros
   /** When the bot said so. Null while it never has. */
   ts: number | null
   /** The bot has gone quiet, or its status could not be read just now. The total may be out of date. */
@@ -141,8 +146,6 @@ export type BotCommand =
    * strategy, unless `strategies` names a version of the catalog for it.
    */
   | { kind: "move"; commit: string; strategies: StrategyPicks }
-
-export type CommandKind = BotCommand["kind"]
 
 /**
  * A command in the list. An older list also has some that are no longer given: the

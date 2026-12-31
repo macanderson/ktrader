@@ -49,7 +49,11 @@ import {
   shape,
 } from "@ktrader/db/check"
 
-import { candidateSeriesProblem, readCandidateDoor } from "./candidate-door"
+import {
+  candidateRuleProblem,
+  candidateSeriesProblem,
+  readCandidateDoor,
+} from "./candidate-door"
 import type { CandidateDoor } from "./candidate-door"
 
 export interface CandidateListRecord {
@@ -137,7 +141,11 @@ async function refusalOf(
     wish,
     door ?? (await readCandidateDoor(store))
   )
-  return problem === null ? null : { ok: false, error: "bad_series", problem }
+  if (problem !== null) return { ok: false, error: "bad_series", problem }
+  const unanswered = candidateRuleProblem(wish.rule)
+  return unanswered === null
+    ? null
+    : { ok: false, error: "bad_rule", problem: unanswered }
 }
 
 /** What the list as it stands answers to a wish at `ts`, the time that its entry would get. */

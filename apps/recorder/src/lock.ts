@@ -100,11 +100,14 @@ export function takeLock(dir: string, now: number): Lock {
       throw new LockError(
         `Another recorder is already writing to ${dir}${owner ? ` (process ${owner.pid} on ${owner.host})` : ""}. Stop it first, or give this one its own RECORDER_DATA_DIR.`
       )
-    // Moving it away works for exactly one of those who try, so nobody takes over twice.
     try {
       const aside = `${folder}.${mine.token}.old`
       renameSync(folder, aside)
-      rmSync(aside, { recursive: true, force: true })
+      // Another process can have taken over since the owner was read. Then this is its
+      // living lock: it goes back, and the next round finds it alive.
+      if (readOwner(aside)?.token === owner?.token)
+        rmSync(aside, { recursive: true, force: true })
+      else renameSync(aside, folder)
     } catch (error) {
       if (codeOf(error) !== "ENOENT") throw error
     }

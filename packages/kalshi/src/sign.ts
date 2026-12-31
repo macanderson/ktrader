@@ -38,18 +38,23 @@ export function parsePrivateKey(raw: string): KeyObject {
     )
   }
 
-  let key: KeyObject
-  try {
-    key = createPrivateKey({
-      key: Buffer.from(body, "base64"),
-      format: "der",
-      type: pem?.[1] === "RSA PRIVATE KEY" ? "pkcs1" : "pkcs8",
-    })
-  } catch {
+  // Only the BEGIN line says which form the block has. Without one, both are tried.
+  const read = (type: "pkcs1" | "pkcs8"): KeyObject | null => {
+    try {
+      const der = Buffer.from(body, "base64")
+      return createPrivateKey({ key: der, format: "der", type })
+    } catch {
+      return null
+    }
+  }
+  const isPkcs1 = pem?.[1] === "RSA PRIVATE KEY"
+  const key = isPkcs1
+    ? read("pkcs1")
+    : (read("pkcs8") ?? (pem === null ? read("pkcs1") : null))
+  if (key === null)
     throw new CredentialError(
       "The private key could not be read. Part of it may be missing."
     )
-  }
   if (key.asymmetricKeyType !== "ed25519" && key.asymmetricKeyType !== "rsa") {
     throw new CredentialError("Kalshi accepts only Ed25519 and RSA keys.")
   }

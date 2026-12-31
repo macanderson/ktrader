@@ -28,7 +28,7 @@ export function totalOf({
 export function accountsOf(real: BotReading, paper: BotReading): Accounts {
   const followed = real.permission.ok ? real : paper
   return {
-    real: totalOf(real),
+    real: { ...totalOf(real), elsewhere: real.status?.cashElsewhere ?? 0 },
     paper: totalOf(paper),
     signal: {
       side: followed.side,

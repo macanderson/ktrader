@@ -38,10 +38,7 @@ import type { Row } from "./wire"
 
 export interface SeriesInfo {
   ticker: string
-  /** Kalshi builds its web address from this: pass it to `contractUrl`. */
-  title: string
   fees: FeeSchedule
-  shard: number
 }
 
 const FEE_KINDS: readonly FeeSchedule["kind"][] = [
@@ -63,12 +60,10 @@ export function seriesFrom(value: unknown): SeriesInfo {
   const row = asRow(value, "series")
   return {
     ticker: readText(row, "ticker"),
-    title: readText(row, "title"),
     fees: feesFrom(
       readText(row, "fee_type"),
       readNumber(row, "fee_multiplier")
     ),
-    shard: optional(readNumber, row, "exchange_index") ?? 0,
   }
 }
 

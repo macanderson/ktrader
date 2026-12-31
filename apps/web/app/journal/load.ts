@@ -40,6 +40,24 @@ export interface JournalRead {
   storage: Sources["store"]["kind"]
 }
 
+/**
+ * What an empty list says. One that could not be read says nothing about what was written.
+ * A page of chosen contracts reads ten packed days at most (`MOST_OPENED` in
+ * `packages/db/src/journal-queries.ts`), so it can be empty while older days have some.
+ */
+export function emptyList(
+  { show, before }: Pick<JournalRequest, "show" | "before">,
+  { problems, older }: Pick<JournalRead, "problems" | "older">
+): string {
+  if (problems.length > 0) return "The journal could not be read just now."
+  if (older !== null)
+    return "There is no prediction of this kind on these days. There may be older ones: choose Older."
+  if (before !== null) return "There are no older predictions of this kind."
+  return show === "calls"
+    ? "ktrader has not said buy yet. Wait is the normal answer."
+    : "No prediction of this kind has been written yet."
+}
+
 /** Rows in the list. */
 const MOST = 200
 const MINUTE = 60_000
@@ -70,14 +88,14 @@ export type ReadDatabase = (
 export async function journalFromDatabase(
   { openDb, store }: Permanent,
   quarter: number,
-  { show, before, choice }: JournalRequest
+  { show, before, choice, most = MOST }: JournalRequest
 ): Promise<JournalPage | null> {
   const db = await openDb()
   if (!db) return null
   return loadJournal(db, store, quarter, {
     choice,
     entries: {
-      limit: MOST,
+      limit: most,
       cursor: before,
       ...(show === "scored" && { secondsLeft: SCORED_SECONDS_LEFT }),
       ...(show === "calls" && { trades: true }),

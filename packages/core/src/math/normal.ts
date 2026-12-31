@@ -1,5 +1,5 @@
 /**
- * Standard normal distribution: density, cumulative distribution, survival
+ * Standard normal distribution: cumulative distribution, survival
  * function and quantile, all in double precision.
  *
  * These sit under every probability the engine produces (the chance that the
@@ -8,12 +8,6 @@
  */
 
 const SQRT_2PI = 2.5066282746310002
-const INV_SQRT_2PI = 0.3989422804014327
-
-/** Density of the standard normal distribution at `x`. */
-export function normPdf(x: number): number {
-  return INV_SQRT_2PI * Math.exp(-0.5 * x * x)
-}
 
 /** Beyond this many standard deviations the continued fraction takes over. */
 const TAIL_SWITCH = 3

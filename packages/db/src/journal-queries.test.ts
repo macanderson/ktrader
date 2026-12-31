@@ -9,9 +9,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { memoryStore } from "./blob"
 import { type Db, ensureSchema } from "./client"
-import { insertMinute, type Minute, readMinutes, recordMinute } from "./journal"
 import {
-  listNews,
+  insertMinute,
+  isForPostgres,
+  type Minute,
+  readMinutes,
+  recordMinute,
+  SCORED_SECONDS_LEFT,
+} from "./journal"
+import {
   listPredictions,
   listSettledPicks,
   listTierDays,
@@ -22,7 +28,6 @@ import {
 import type { Page } from "./paging"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
-  newsItem,
   NOW,
   outcome,
   prediction,
@@ -433,7 +438,7 @@ describe("listTierDays", () => {
   })
 })
 
-describe("listWhaleOrders and listNews", () => {
+describe("listWhaleOrders", () => {
   const orders = Array.from({ length: 7 }, (_, i) =>
     whaleOrder({
       id: `print-${i}`,
@@ -444,23 +449,13 @@ describe("listWhaleOrders and listNews", () => {
       msToClose: 2 - i,
     })
   )
-  const news = Array.from({ length: 5 }, (_, i) =>
-    newsItem({
-      id: `news-${i}`,
-      ts: NOW + Math.floor(i / 2) * MINUTE,
-      topics: i === 0 ? [] : ["network", "politics"],
-    })
-  )
-  beforeAll(() => save({ whaleOrders: orders, news }))
+  beforeAll(() => save({ whaleOrders: orders }))
 
   it("page through everything, newest first, exactly as recorded", async () => {
     const found = await all((cursor) =>
       listWhaleOrders(db, documents, { limit: 2, cursor })
     )
     expect(found.flat()).toEqual(orders.toReversed())
-    expect(
-      (await all((cursor) => listNews(db, { limit: 2, cursor }))).flat()
-    ).toEqual(news.toReversed())
   })
 
   it("can be limited to one contract", async () => {
@@ -510,7 +505,7 @@ describe("listWhaleOrders and listNews", () => {
 
 describe("listSettledPicks", () => {
   const FROM = NOW + 40 * 24 * HOUR
-  const LEFT = { min: 300, max: 359 }
+  const LEFT = SCORED_SECONDS_LEFT
   const pick = {
     finish: "yes",
     side: "no",
@@ -577,6 +572,33 @@ describe("listSettledPicks", () => {
     expect(found[1]?.quotes).toHaveLength(4)
     expect(found[1]?.quotes[0]).toMatchObject({ bid: null, ask: null })
   })
+
+  it.each([0, 1, 400, 999, 1_000, 12_400, 59_999])(
+    "gives one when the job writes %i ms after the minute",
+    async (lateMs) => {
+      const ticker = `LATE${lateMs}-A`
+      const seriesTicker = `LATE${lateMs}`
+      const made = contract(ticker, {
+        seriesTicker,
+        kind: "above",
+      })
+      const kept = made
+        .map((row) => ({ ...row, ts: row.ts + lateMs }))
+        .filter(isForPostgres)
+      // The scored one and the one before it.
+      expect(kept).toHaveLength(2)
+      await save({
+        predictions: kept,
+        outcomes: [{ ...settled(ticker), seriesTicker }],
+      })
+      const { rows: scored } = await listPredictions(db, documents, {
+        ticker,
+        settled: true,
+        secondsLeft: SCORED_SECONDS_LEFT,
+      })
+      expect(scored).toHaveLength(1)
+    }
+  )
 
   it("has no prices for a pick of the last minute", async () => {
     const found = await listSettledPicks(db, documents, {

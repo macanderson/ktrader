@@ -10,9 +10,10 @@ import { beforeAll, describe, expect, it } from "vitest"
 
 import { sampleSources } from "../../e2e/journal-lab-samples"
 
-import { journalPath, journalRequest } from "./address"
+import { journalPath, journalRequest, type Show } from "./address"
 import {
   DATABASE_PROBLEM,
+  emptyList,
   type JournalRead,
   OLD_DAYS_PROBLEM,
   readJournal,
@@ -382,5 +383,37 @@ describe("where the pages read from", () => {
     expect(quarterOf(OPENING - 1)).toBe(OPENING - 15 * MINUTE)
     expect(quarterOf(OPENING)).toBe(OPENING)
     expect(quarterOf(OPENING + 14 * MINUTE + 59_999)).toBe(OPENING)
+  })
+})
+
+describe("what an empty list says", () => {
+  const says = (
+    show: Show,
+    read: Partial<Pick<JournalRead, "problems" | "older">> = {},
+    before: string | null = null
+  ) => emptyList({ show, before }, { problems: [], older: null, ...read })
+
+  it("does not call the record empty when it could not be read", () => {
+    for (const show of ["calls", "all"] as const)
+      for (const older of [null, "cursor"])
+        expect(says(show, { problems: [DATABASE_PROBLEM], older })).toBe(
+          "The journal could not be read just now."
+        )
+    expect(says("calls")).toMatch(/has not said buy yet/)
+    expect(says("all")).toMatch(/^No prediction/)
+  })
+
+  it("never says that nothing was written while there is an older page", () => {
+    for (const show of ["scored", "calls", "all"] as const)
+      for (const before of [null, "cursor"])
+        expect(says(show, { older: "cursor" }, before)).toBe(
+          "There is no prediction of this kind on these days. There may be older ones: choose Older."
+        )
+  })
+
+  it("says after the last older page that there are no more", () => {
+    expect(says("calls", {}, "cursor")).toBe(
+      "There are no older predictions of this kind."
+    )
   })
 })

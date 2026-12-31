@@ -20,7 +20,8 @@ const closes = Array.from({ length: 2_880 }, (_, i) => ({
   ts: NOW - (2_880 - i) * MINUTE,
   close: i % 2 ? 50_000 : 50_030,
 }))
-const start: StartData = { closes, events: [], learned: {} }
+const nightly = { nights: {}, learned: {} }
+const start: StartData = { closes, events: [], nightly, learned: {} }
 
 let open: Source | null = null
 beforeEach(() => {
@@ -87,7 +88,18 @@ function connect(answer: StartData = start, of = BITCOIN_15M) {
         },
       })
   }
-  return { source, streams, sockets, asked, read, wait, say, socket, prices }
+  return {
+    source,
+    engine,
+    streams,
+    sockets,
+    asked,
+    read,
+    wait,
+    say,
+    socket,
+    prices,
+  }
 }
 
 const hello = (now = Date.now()): LiveEvent => ({
@@ -235,6 +247,28 @@ describe("the server's stream", () => {
   })
 })
 
+it("asks for the time again when this device's clock was set back", async () => {
+  const { streams, say, wait } = connect()
+  say(hello(), markets(window))
+  // The server's clock goes on, whatever this device's does.
+  let behind = 0
+  const server = () => Date.now() + behind
+  for (let s = 0; s < 10; s++) {
+    say(official(50_000 + s, server()))
+    await wait(SECOND)
+  }
+  vi.setSystemTime(Date.now() - 60 * SECOND)
+  behind = 60 * SECOND
+  await wait(250)
+  expect(streams).toHaveLength(2)
+  say(hello(server()), markets(window))
+  say(official(50_100, server()))
+  const desk = await wait(SECOND)
+  expect(desk.index?.value).toBe(50_100)
+  expect(desk.ts).toBe(server())
+  expect(streams).toHaveLength(2)
+})
+
 describe("the exchanges", () => {
   it("fill in for the official index, dated by the server's clock", async () => {
     const { say, prices, wait } = connect()
@@ -253,6 +287,28 @@ describe("the exchanges", () => {
     say(official(50_123, Date.now() + behind))
     prices(50_000, 50_010)
     expect((await wait(SECOND)).index?.value).toBe(50_123)
+  })
+
+  it("keep the odds going without a break when the official index falls silent", async () => {
+    const { source, engine, say, prices } = connect()
+    say(hello(), markets(window))
+    const sources: string[] = []
+    // The official index stops after ten seconds. The exchanges go on.
+    for (let quarter = 0; quarter < 80; quarter++) {
+      if (quarter % 4 === 0) {
+        prices(50_045, 50_055)
+        if (quarter <= 40) say(official(50_050))
+      }
+      const now = source.advance(null)
+      const { index } = engine.read(now).desk
+      if (quarter > 8) {
+        sources.push(index?.source ?? "none")
+        const odds = engine.view(window.ticker, now)?.model
+        expect(odds, `quarter ${quarter}`).toEqual(expect.any(Number))
+      }
+      await vi.advanceTimersByTimeAsync(250)
+    }
+    expect([...new Set(sources)]).toEqual(["official", "estimate"])
   })
 
   it("wait for the server to say what time it is", async () => {

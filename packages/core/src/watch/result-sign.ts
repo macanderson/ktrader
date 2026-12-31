@@ -23,7 +23,7 @@ import type { SignalCost, SignalLine } from "../bot"
 import { paidFor } from "../market"
 import type { Ending } from "../market"
 import type { Rule } from "../rule"
-import { opposite, priceToProbability } from "../units"
+import { opposite, PRICE_ONE } from "../units"
 import {
   addEvidence,
   alarmShare,
@@ -114,7 +114,7 @@ export type Endings = ReadonlyMap<string, Ending | null>
 
 /** The middle of bid and ask at the signal, as the chance of YES. Null when one side had no price. */
 const middleOf = ({ quote: { bid, ask } }: RoundSignal["line"]) =>
-  bid === null || ask === null ? null : priceToProbability((bid + ask) / 2)
+  bid === null || ask === null ? null : (bid + ask) / 2 / PRICE_ONE
 
 const mean = (values: readonly number[]): number =>
   values.reduce((sum, value) => sum + value, 0) / values.length
@@ -147,8 +147,8 @@ function readResults(
     return ending === null
       ? null
       : shortfallEvidence(
-          priceToProbability(paidFor(side, ending) - withFee),
-          priceToProbability(opposite(paid))
+          (paidFor(side, ending) - withFee) / PRICE_ONE,
+          opposite(paid) / PRICE_ONE
         )
   })
   const measured = bought.flatMap(({ line, withFee }) => {
@@ -157,7 +157,7 @@ function readResults(
     const middle = line.side === "yes" ? yes : 1 - yes
     return [
       {
-        drop: priceToProbability(withFee) - middle,
+        drop: withFee / PRICE_ONE - middle,
         spread: Math.sqrt(middle * (1 - middle)),
       },
     ]

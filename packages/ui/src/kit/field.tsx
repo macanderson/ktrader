@@ -148,17 +148,28 @@ export function TextField({
 }
 
 const textOf = (value: number | null): string =>
-  value === null ? "" : String(value)
+  value === null || Number.isNaN(value) ? "" : String(value)
 
-/** What was typed as a number, or null when it is none. */
-const numberOf = (text: string): number | null => {
-  const number = text.trim() === "" ? Number.NaN : Number(text)
-  return Number.isFinite(number) ? number : null
+/** "1,000" or "12,500.50". "1,5" is none: it can mean 1.5, so nobody guesses. */
+const WITH_THOUSANDS = /^[+-]?\d{1,3}(,\d{3})+(\.\d*)?$/
+
+/** What was typed as a number: null when nothing was, NaN when it is no number. */
+export function numberOf(text: string): number | null {
+  const typed = text.trim()
+  if (typed === "") return null
+  const number = Number(
+    WITH_THOUSANDS.test(typed) ? typed.replaceAll(",", "") : typed
+  )
+  return Number.isFinite(number) ? number : Number.NaN
 }
 
+const isSame = (a: number | null, b: number | null): boolean =>
+  a === b || (Number.isNaN(a) && Number.isNaN(b))
+
 /**
- * A number with its unit. Empty, or anything that is no number, is null: the
- * owner of the value says whether that is allowed.
+ * A number with its unit. Empty is null, and the owner of the value says whether
+ * that is allowed. Anything that is no number is NaN, which the owner has to refuse:
+ * where empty means "no limit", a typing error must not mean the same.
  */
 export function NumberField({
   value,
@@ -177,7 +188,7 @@ export function NumberField({
 }) {
   // What was typed stays as typed, "1." and "abc" included, for as long as it means the value.
   const [typed, setTyped] = React.useState(() => textOf(value))
-  const text = numberOf(typed) === value ? typed : textOf(value)
+  const text = isSame(numberOf(typed), value) ? typed : textOf(value)
   return (
     <Field {...field}>
       {(control) => (

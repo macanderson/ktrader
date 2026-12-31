@@ -1,7 +1,7 @@
 import type { Chart, ChartSeries } from "@ktrader/capabilities/chart"
 import { expect, it } from "vitest"
 
-import { inUnit, readAt, tableOf } from "./chart-words"
+import { inUnit, readAt, secondOf, tableOf, underPointer } from "./chart-words"
 
 const NOON = Date.UTC(2026, 11, 28, 17)
 const MINUTE = 60_000
@@ -28,6 +28,18 @@ it("reads the moment under the pointer, and the last one without it", () => {
   expect(readAt(line, "dollars", NOON + MINUTE)).toBe("–")
   expect(readAt(line, "dollars", null)).toBe("$90,100.50")
   expect(readAt(line, "dollars", NOON - 1)).toBe("–")
+})
+
+it("reads the point under the pointer when it lies between two seconds", () => {
+  const points = [1, 2, 3].map((value) => ({
+    ts: NOON + value * MINUTE + 214,
+    value,
+  }))
+  expect(
+    points.map(({ ts }) =>
+      readAt({ ...line, points }, "dollars", underPointer(secondOf(ts)))
+    )
+  ).toEqual(["$1.00", "$2.00", "$3.00"])
 })
 
 it("puts every series into one table, newest first", () => {

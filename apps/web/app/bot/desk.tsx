@@ -3,7 +3,8 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import * as React from "react"
 
-import { useClock } from "@/components/live-provider"
+import { createClock, useNow } from "@ktrader/ui/hooks/use-now"
+
 import { BotView } from "@/components/views/bot"
 import type { RunLedger } from "@/app/bots/api"
 import { usePicks } from "@/app/strategies/use-picks"
@@ -19,6 +20,9 @@ import { withBot } from "./side"
 import { createDesk, type Reply } from "./store"
 import { runAddress, type Tab, tabAddress, tabOf } from "./tabs"
 import { readingProblems } from "./words"
+
+/** This device's clock as it is, which is the one that `heardAt` was read from. `useClock` is put right by the server's, so the two differ on a device whose clock is wrong. */
+const device = createClock()
 
 /**
  * The Bot page once the server has read the documents of a bot
@@ -45,9 +49,11 @@ export function Desk({
     })
   )
   const state = React.useSyncExternalStore(desk.subscribe, desk.get, desk.get)
+  // A page that comes back gets a newer one with the way there.
+  React.useEffect(() => desk.take(initial), [desk, initial])
   React.useEffect(() => desk.start(), [desk])
   const ledger = useLater(withBot("/api/bots/run", initial.bot), first)
-  const clock = useClock()
+  const clock = useNow(device)
   const { reading, heardAt } = state
   // The server's clock at the reading, plus the time that has passed here since it arrived.
   const now =

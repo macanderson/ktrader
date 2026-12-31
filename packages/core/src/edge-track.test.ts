@@ -411,6 +411,9 @@ describe("the share of a part that grows", () => {
     expect(say(570, 430)).toBe(
       "Its stakes fell to nothing. They began at 25%. The bot buys a hundredth of a contract on a signal until its trades earn them back."
     )
+    expect(edgeSentence(read(570, 430), true, 0.25, true)).toBe(
+      "Its stakes fell to nothing. They began at 25%. The bot buys your smallest trade on a signal until its trades earn them back."
+    )
   })
 })
 
@@ -431,6 +434,10 @@ describe("the sentence about it", () => {
     )
     expect(edgeSentence(read(570, 430), true)).toBe(
       "Trades brought in none of the edge the rule expected, so the bot buys a hundredth of a contract on a signal until they do."
+    )
+    // A smallest trade is more than that hundredth, and a stake of nothing is raised to it.
+    expect(edgeSentence(read(570, 430), true, 1, true)).toBe(
+      "Trades brought in none of the edge the rule expected, so the bot buys your smallest trade on a signal until they do."
     )
   })
 

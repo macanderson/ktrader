@@ -12,8 +12,9 @@ import {
 } from "./e2e/servers"
 
 /**
- * Tests in a real browser, on the production build. They run the app in
- * practice mode, so they need no key and no network.
+ * Tests in a real browser, on the production build. None needs a
+ * key. Most run the app in practice mode, which needs no network. The others read
+ * Kalshi's public API through the server.
  *
  *   pnpm --filter web e2e
  *

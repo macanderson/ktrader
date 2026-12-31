@@ -49,11 +49,14 @@ describe("parsePrivateKey", () => {
   })
 
   it.each(["pkcs1", "pkcs8"] as const)(
-    "reads an RSA key in %s form",
+    "reads an RSA key in %s form, also only the block in the middle",
     (type) => {
       const pem = rsa.privateKey.export({ format: "pem", type }).toString()
-      const signature = signRequest(parsePrivateKey(pem), 1, "GET", "/x")
-      expect(verifies(rsa.publicKey, "1GET/x", signature)).toBe(true)
+      const block = pem.trim().split("\n").slice(1, -1).join("\n")
+      for (const text of [pem, block]) {
+        const signature = signRequest(parsePrivateKey(text), 1, "GET", "/x")
+        expect(verifies(rsa.publicKey, "1GET/x", signature)).toBe(true)
+      }
     }
   )
 
