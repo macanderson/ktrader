@@ -8,7 +8,7 @@ import type { BacktestStats, BacktestTrade } from "../backtest"
 import { paidFor } from "../market"
 import type { Side } from "../market"
 import { mergeTallies, tradeOf } from "../records/bot-trades"
-import type { BotTrade, TradeTally } from "../records/bot-trades"
+import type { TradeTally } from "../records/bot-trades"
 import type { LedgerTrade } from "../records/run-ledger"
 import type { Rule } from "../rule"
 import { parseRule } from "../rules/schema"
@@ -132,49 +132,50 @@ export function compareTogether(parts: readonly Compared[]): Together {
   }
 }
 
-type Settled = BotTrade & {
-  pnl: NonNullable<BotTrade["pnl"]>
-  result: NonNullable<BotTrade["result"]>
+/** The fills that bought something. Without a purchase the sale stands for itself: it closed what an earlier run held. */
+const purchasesOf = (tally: TradeTally): TradeTally => {
+  const { closed, ...all } = tally
+  if (closed === undefined) return all
+  const bought = {
+    ...all,
+    yesQty: all.yesQty - closed.yesQty,
+    yesValue: all.yesValue - closed.yesValue,
+    noQty: all.noQty - closed.noQty,
+    noValue: all.noValue - closed.noValue,
+  }
+  return bought.yesQty + bought.noQty > 0 ? bought : all
 }
 
-/** A bot's trade in the shape of a tested one. The bot holds every contract to its result. */
-const asTested = ({
-  ticker,
-  ts,
-  side,
-  price,
-  qty,
-  fees,
-  pnl,
-  result,
-}: Settled): BacktestTrade => {
+/** The trade of a market in the shape of a tested one. It counts the contracts that were bought, as a test does, and what a sale brought is in `pnl`. */
+const asTested = (tally: TradeTally): BacktestTrade[] => {
+  const { ticker, ts, fees, pnl, result, qty: traded } = tradeOf(tally)
+  if (pnl === null || result === null || traded === 0) return []
+  const { side, qty, price, paid } = tradeOf(purchasesOf(tally))
   // Of a trade on both sides the one that won is shown, and YES where neither did.
   const shown: Side = side !== "both" ? side : result === "no" ? "no" : "yes"
-  return {
-    ticker,
-    side: shown,
-    entryTs: ts,
-    entryPrice: price,
-    exitTs: ts,
-    exitPrice: paidFor(shown, result),
-    exit: "result",
-    qty,
-    fees,
-    pnl,
-    waited: false,
-  }
+  const isSold = qty < traded
+  return [
+    {
+      ticker,
+      side: shown,
+      entryTs: ts,
+      entryPrice: price,
+      exitTs: ts,
+      exitPrice: isSold ? (paid + pnl + fees) / qty : paidFor(shown, result),
+      exit: "result",
+      qty,
+      fees,
+      pnl,
+      waited: false,
+    },
+  ]
 }
 
 /** A bot's trades with a result, in the shape of tested ones, the first one first. */
 const settledTrades = (tallies: readonly TradeTally[]): BacktestTrade[] =>
   mergeTallies(tallies)
-    .map(tradeOf)
-    .filter(
-      (trade): trade is Settled =>
-        trade.pnl !== null && trade.result !== null && trade.qty > 0
-    )
-    .sort((a, b) => a.ts - b.ts)
-    .map(asTested)
+    .flatMap(asTested)
+    .sort((a, b) => a.entryTs - b.entryTs)
 
 /** The same numbers for a bot's trades as for a test. Trades without a result are left out. */
 export const liveStats = (tallies: readonly TradeTally[]): BacktestStats =>
@@ -230,18 +231,6 @@ export function talliesByStrategy<T extends TradeTally & { runId: string }>(
   return groups
 }
 
-/** `liveStats` for every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
-export const liveByStrategy = (
-  runs: readonly { id: string; rule: Rule }[],
-  tallies: readonly (TradeTally & { runId: string })[]
-): Map<string, BacktestStats> =>
-  new Map(
-    Array.from(talliesByStrategy(runs, tallies), ([hash, group]) => [
-      hash,
-      liveStats(group),
-    ])
-  )
-
 /** What a bot did in one part of the markets that a strategy trades: the contracts of one coin, for example. */
 export interface LivePart {
   /** `liveStats` of its trades there. */
@@ -253,8 +242,8 @@ export interface LivePart {
 }
 
 /**
- * `liveByStrategy` for every part of a strategy's markets by itself, so that the trades
- * on one coin are held against the test on that coin. `partOf` names the part that a
+ * What each rule that the runs traded did, by its `bodyHash`, for every part of its markets
+ * by itself, so that the trades on one coin are held against the test on that coin. `partOf` names the part that a
  * ticker belongs to. A part without a fill is not in the answer.
  */
 export const liveByPart = (

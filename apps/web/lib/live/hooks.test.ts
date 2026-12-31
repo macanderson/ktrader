@@ -7,7 +7,6 @@ import { startSession } from "../../worker/session"
 import {
   fixedSource,
   LiveSourceContext,
-  useAlerts,
   useDesk,
   useLive,
   useLiveState,
@@ -40,11 +39,12 @@ function Words() {
   const state = useLiveState()
   const problem = useProblem()
   const close = useDesk((desk) => desk.current?.spec.closeTs ?? null)
-  const alerts = useAlerts().length
+  const live = useLive()
+  const alerts = live.state === "ready" ? live.alerts.length : 0
   const orders = useOrders().length
   return [
     state,
-    `all ${useLive().state}`,
+    `all ${live.state}`,
     `problem ${problem}`,
     `close ${close}`,
     `${alerts} alerts`,

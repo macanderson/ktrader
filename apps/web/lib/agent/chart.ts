@@ -17,7 +17,7 @@ import {
 
 import { readColors } from "@/lib/chart-colors"
 
-import { inUnit, momentWords } from "./chart-words"
+import { inUnit, momentWords, secondOf, underPointer } from "./chart-words"
 
 const COLORS = {
   text: "--muted-foreground",
@@ -34,7 +34,7 @@ const COLORS = {
 }
 const DAY = 86_400_000
 
-const seconds = (ts: number) => Math.floor(ts / 1_000) as UTCTimestamp
+const seconds = (ts: number) => secondOf(ts) as UTCTimestamp
 const faded = (color: string, alpha: number) =>
   color.replace(/[\d.]+\)$/, `${alpha})`)
 
@@ -223,7 +223,7 @@ export function drawChart(
   chart.panes()[0]?.setStretchFactor(panes.length > 1 ? 2 : 1)
   chart.timeScale().fitContent()
   chart.subscribeCrosshairMove(({ time }) =>
-    onRead(time === undefined ? null : Number(time) * 1_000)
+    onRead(time === undefined ? null : underPointer(Number(time)))
   )
   return () => chart.remove()
 }

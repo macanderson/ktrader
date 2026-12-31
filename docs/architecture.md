@@ -1,6 +1,6 @@
 # Architecture
 
-ktrader watches Kalshi's short contracts on coins and stock indexes, works out its own odds for each one,
+ktrader watches Kalshi's short contracts on coins, works out its own odds for each one,
 compares them with Kalshi's price after fees, and records every prediction with
 its real result. A rule that survives testing can be traded by a separate bot.
 
@@ -100,8 +100,10 @@ its live call shows.
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
 use the median of several exchanges (`estimate`), and the page says so. When the
 official index says nothing for more than two seconds, the estimate stands in until it
-is back. Odds need a reading that is at most two seconds old, so they go on without a
-break (`live/coin-price.ts`). The odds also rest on how much the coin moved in each
+is back. Odds need a reading that is at most two seconds old, so on the page they go on
+without a break (`live/coin-price.ts`). The hub that the server and the bot read makes its
+first estimate only after three seconds without the index (`estimateIndex` in
+`packages/live/src/hub.ts`), so their odds pause for one to two seconds. The odds also rest on how much the coin moved in each
 minute that has ended. A minute ends with the reading that is dated exactly on it, and
 it is in the odds as soon as that reading arrives. `minuteTs` of a view says which
 minute was the last one, and `waitForMinute` (`live/minute-wait.ts`) says how long a
@@ -482,8 +484,9 @@ web app. `docs/bot.md` has the settings, the documents and the commands.
 ## Strategies and their results
 
 The strategies and their versions are a list in the code
-(`packages/core/src/strategy/catalog.ts`). A version that never earned anything in the tests
-is taken out of it. A result belongs to the rule that made it, whatever the size
+(`packages/core/src/strategy/catalog.ts`). A version that does not pass the bar of
+`proven.ts` is marked `retired`: it stays in the list, because runs, orders and bots name it, and it is
+still tested each night, but it is no longer listed or offered. A result belongs to the rule that made it, whatever the size
 (`bodyHash`), so backtests and runs of any size count for the same version.
 
 `advanceStrategies` in `packages/live/src/strategies.ts` follows every version on Kalshi's
@@ -629,8 +632,8 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 `/api/session/sign-out`, Next's built files, the files listed in
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
-`CRON_SECRET` and without a cookie. `/api/recorder/health` needs a session or
-`CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
+`CRON_SECRET` and without a cookie. `/api/recorder/health` and
+`/api/jobs/health` need a session or `CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
 `AGENT_ACCESS_TOKEN` (`docs/agent.md`). The sample gallery under `/kit` does
 not exist on the production site: it answers `404` there, with a session too.
 Everywhere else it needs a session like any page. It shows made-up data, but it
@@ -738,7 +741,8 @@ dashboard and the Bot page, which show them larger themselves.
   function that the bot buys by. The rule is the one of the real-money bot while that
   is started, and else the one of the paper bot. The bot itself decides once in every
   turn of its rule and holds what it buys to the result, so that is what its results
-  are about.
+  are about. For a strategy on nightly numbers the bar says nothing here: the desk has
+  only the fixed ones, so its odds are not those of the bot.
 - **Real and paper:** what each account is worth: its cash, and what is open at
   what it cost. `GET /api/bot/accounts` reads it every ten seconds from the status of
   the two bots. When a bot has gone quiet, its last total stays with the time of it.
@@ -753,22 +757,24 @@ the sections of a page and its fields. Everything else follows from that list:
 the sidebar, the addresses (`/settings/<slug>`), the titles, the forms, the
 types, the defaults, what is read from storage and what the server accepts.
 
-| File                             | What it does                                                                  |
-| -------------------------------- | ----------------------------------------------------------------------------- |
-| `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                          |
-| `lib/settings/fields.ts`         | The kinds of field and what each accepts: money, choice, switch, info, custom |
-| `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                        |
-| `lib/settings/access.ts`         | What somebody's plan includes. Asked on the server                            |
-| `lib/settings/account.ts`        | Keeps the browser and the account in step                                     |
-| `components/settings/fields.tsx` | One renderer for each kind of field                                           |
-| `app/api/settings/`              | Reads and saves what belongs to the account                                   |
+| File                             | What it does                                                                           |
+| -------------------------------- | -------------------------------------------------------------------------------------- |
+| `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                                   |
+| `lib/settings/fields.ts`         | The kinds of field and what each accepts: money, percent, choice, switch, info, custom |
+| `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                                 |
+| `lib/settings/access.ts`         | What somebody's plan includes. Asked on the server                                     |
+| `lib/settings/who.ts`            | Whose settings this browser keeps, and when they are cleared                           |
+| `lib/settings/account.ts`        | Keeps the browser and the account in step                                              |
+| `components/settings/fields.tsx` | One renderer for each kind of field                                                    |
+| `app/api/settings/`              | Reads and saves what belongs to the account                                            |
 
 The page Agent is the exception: one `custom` field with a form and a Save button of its
 own (`components/settings/agent-provider.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
 
 **Where a choice is kept.** Every field has a `scope`. `device` stays in this
 browser: sound, notifications. `account` follows the person: the bankroll and
-the size. Both are in the browser's storage (`ktrader.settings`), because the
+the size. Both are in the browser's storage, under the id of the
+account (`ktrader.account.<id>.settings`), because the
 page and the worker go by that copy. A change there counts at once and without
 a network. Account settings are then saved through `POST /api/settings` in the
 `settings` table. When the browser and the account differ:
@@ -777,10 +783,11 @@ a network. Account settings are then saved through `POST /api/settings` in the
 2. Otherwise the account wins.
 3. Where the account holds nothing, a choice made here before is carried over.
 
-What could not be saved is remembered by name (`ktrader.settings.unsaved`),
+What could not be saved is remembered by name (`ktrader.account.<id>.unsaved`),
 shown on the page with "Try again", and sent the next time the account answers.
 Without `DATABASE_URL`, and in practice mode, everything stays in the browser
-and the page says so.
+and the page says so. A change made then is saved to the account the next time there is
+one to save to.
 
 **What a plan includes.** Every field names the `Feature` it needs, or null. The
 server asks `can(viewer, feature)` before it saves, and the page shows a locked
@@ -823,8 +830,9 @@ and a store that is down can be told apart. The answer to the browser never says
   nobody else can write into it.
 - **What it never holds.** `withoutSecrets` in `apps/web/server/secrets.ts` hides the
   value of every secret setting. The part of the address behind the question mark,
-  the body and the values of a query are left out. A new secret setting has to be
-  added to the list of names there. Next.js also prints an error that nobody caught,
+  the body and the values of a query are left out. A setting whose name ends
+  in `_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD` is hidden by itself. Add any other secret one, such as
+  an address with a password in it, to `SECRET_NAMES` there. Next.js also prints an error that nobody caught,
   in its own words and with nothing hidden. So catch what a store or a database
   throws, and call `logError`.
 - **Who writes them.** `logError` in `apps/web/server/log.ts`. `server/http.ts` calls
@@ -838,24 +846,30 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 
 ## Environment variables
 
-| Variable                                              | Where    | Needed for                                         |
-| ----------------------------------------------------- | -------- | -------------------------------------------------- |
-| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders          |
-| `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
-| `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first |
-| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | The account of real orders until one is picked     |
-| `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
-| `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
-| `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
-| `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
-| `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
-| `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
-| `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there  |
-| `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                 |
-| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings    |
-| `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
-| `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent         |
-| `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost           |
+| Variable                                              | Where    | Needed for                                                          |
+| ----------------------------------------------------- | -------- | ------------------------------------------------------------------- |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders                           |
+| `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange                          |
+| `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first                  |
+| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | The account of real orders until one is picked                      |
+| `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history                         |
+| `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |
+| `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                                 |
+| `CRON_SECRET`                                         | web      | Scheduled jobs                                                      |
+| `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                                  |
+| `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine                  |
+| `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there                   |
+| `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                                  |
+| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings                     |
+| `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                                            |
+| `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent                          |
+| `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                            |
+| `SOURCE_CONTACT`                                      | web      | News and release dates from BLS (`docs/jobs.md`)                    |
+| `JOURNAL_LIMIT_MB`                                    | web      | How far the database may fill (`docs/jobs.md`)                      |
+| `RECORDER_*`                                          | web      | The record and pack jobs (`docs/recorder-on-vercel.md`)             |
+| `BOT_SHIFT_MINUTES`                                   | bot      | A process that hands over after this long (`docs/bot.md`)           |
+| `BOT_JOURNAL_DIR`                                     | bot      | The journal on the server's own disk (`docs/bot-on-aws.md`)         |
+| `BOT_PLACE`                                           | bot      | Set by the server's unit only, never by hand (`docs/bot-on-aws.md`) |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

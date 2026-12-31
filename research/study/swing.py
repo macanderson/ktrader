@@ -1248,7 +1248,7 @@ def better_moment(d: Cache) -> None:
     """Is there a time or a price at which following a jump comes close to paying?"""
     j = d.jumps
     j = j[(j["source"] == "kalshi") & (j["size"] == 4) & (j["span"] == 1)]
-    price = np.clip(j["start"] + j["g"] * j["k_run"], 1, 99)  # after the jump
+    price = np.clip(j["start"] - j["g"] * j["k-1"], 1, 99)  # after the jump: ``start`` is the price one second before
     j = j.assign(ten=j["k10"] - j["k0.25"], sixty=j["k60"] - j["k0.25"], far=(price - 50).abs(),
                  cost=np.where((price > 10) & (price < 90), 1.0, 0.1) + 200 * c.taker_fee(price / 100),
                  left=15 - j["t"] / 60, hour=j["window"].map(d.info["hour_ny"]), weekend=(j["day"] + 3) % 7 >= 5)

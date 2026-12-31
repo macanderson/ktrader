@@ -100,6 +100,7 @@ import type { Micros, Qty } from "../units"
 import { kScoresOf } from "./k-scores"
 import { contractsOf, hourName } from "./ladder-hour"
 import type { ReplaySettings, ReplaySteps } from "./replay"
+import { sinceTurn } from "./rule-engine"
 
 /**
  * A balance moves in steps of a hundredth of a cent, so a fill can cost that much more
@@ -698,6 +699,18 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
     const { part } = player
     const { fees } = part
     const inTurns = part.rule.every !== undefined
+    const everyMs = (part.rule.every ?? 0) * 1_000
+    /** One signal is one entry in `unbought`, whichever order of its turn was refused: `signalName` in the bot. */
+    const signalOf = (side: Side, ts: number): string =>
+      inTurns ? String(ts - sinceTurn(everyMs, market.closeTs, ts)) : side
+    /** Writes down an order that goes out. Its turn had the money after all, even where the bid was refused. */
+    const send = (
+      order: Pick<Order, "clientId" | "book">,
+      sent: Sent
+    ): void => {
+      if (inTurns) notes.unbought.delete(signalOf(sideOf(order), sent.ts))
+      notes.sent.set(order.clientId, sent)
+    }
     const on = (ticker: string): ContractInAccount => {
       const books = contracts.find(({ bars }) => bars.ticker === ticker)
       if (!books) throw new Error(`${ticker} is no contract of this market.`)
@@ -764,7 +777,6 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         // A rule that does not buy in turns only sells what it holds, and no more than the account has left of it.
         if (order.qty <= ending && !inTurns) return freed
         const asked = order.qty - closing
-        const name = order.clientId
         const side = sideOf(order)
         const answer = notes.answers[side] ?? {
           qty: order.qty,
@@ -793,7 +805,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         const bought = Math.min(wanted, Math.floor(payable + NEARLY))
         const goes = freed + bought
         if (order.qty <= ending) {
-          notes.sent.set(name, { ts, qty: goes, edge: expects, opens: null })
+          send(order, { ts, qty: goes, edge: expects, opens: null })
           return goes
         }
         const cut: Cut =
@@ -808,17 +820,23 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
         const opened = goes - ending
         if (opened <= 0 || isBelow) {
           const left = isBelow ? 0 : goes
+          // It opens nothing, but it goes out, so the measured edge counts it. The bot does the same.
+          if (left > 0) {
+            notes.isRefused = false
+            send(order, { ts, qty: left, edge: expects, opens: null })
+            return left
+          }
           // What the bid of a turn left. The bid bought the rest of it, so the turn is no trade that was left out.
-          if (order.qty < answer.qty) return left
+          if (order.qty < answer.qty) return 0
           leaveOut(notes, "no cash")
           const signal = follows ? answer.unbought() : null
           if (signal !== null)
-            notes.unbought.set(inTurns ? String(ts) : side, {
+            notes.unbought.set(signalOf(side, ts), {
               ...signal,
               side,
               bars: books.bars,
             })
-          return left
+          return 0
         }
         notes.isRefused = false
         // How much of the size this order opens. The rest sets off what is held, or the bid of the turn has bought it.
@@ -837,7 +855,7 @@ export function runSetAccount(input: SetAccountInput): SetAccountResult {
           },
         }
         // Whether the order trades is not known yet. It is counted when it does.
-        notes.sent.set(name, {
+        send(order, {
           ts,
           qty: goes,
           edge: expects,

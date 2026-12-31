@@ -10,8 +10,8 @@ import { createBudget } from "@ktrader/kalshi/budget"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 
 /**
- * For reading the past in bulk: learning, the datasets and the archive. Only the
- * holder of `KALSHI_LEASE` reads, so this pace is all of them together.
+ * For reading the past in bulk. Only the holder of `KALSHI_LEASE` reads, so this pace is
+ * all of its jobs together: lease.ts names them.
  */
 export const BULK_PACE = { capacity: 100, perSecond: 20 }
 

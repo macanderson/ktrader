@@ -18,6 +18,8 @@ export interface JournalRequest {
   show: Show
   /** `older` of the page before. Null for the newest predictions. */
   before: string | null
+  /** How many rows a page of the permanent journal has. Left out, as many as the Journal page shows. */
+  most?: number
   /** The contracts that the list and every score are about. */
   choice: ContractChoice
 }

@@ -1,7 +1,7 @@
 /**
  * What the bot's process decides from its start to its end: whether it may run
  * at all, what it reads and where it trades, and how it goes when it is told to.
- * `main.ts` gives it the real environment and the real clients.
+ * `process.ts` gives it the real environment and the real clients.
  *
  * It runs the bots of the list (`crew.ts`): those that a thread is given, and by itself
  * all of them. One that is added to the list begins within seconds, and one that is put
@@ -360,8 +360,7 @@ export async function runBot(
     })
 
     const tellOfList = inputNews(log, "The list of your bots")
-    /** Reads the list of bots for all threads. A list that cannot be read changes nothing: the bots go on. */
-    const readList = async (): Promise<void> => {
+    const readListNow = async (): Promise<void> => {
       let problem: string | null = null
       try {
         const list = await readBotList(shared, viewer)
@@ -376,6 +375,15 @@ export async function runBot(
       }
       tellOfList(problem, clock.now())
     }
+    let listRead: Promise<void> | null = null
+    /**
+     * Reads the list of bots for all threads. A list that cannot be read changes nothing: the bots go on.
+     * One read at a time: a slow one that ended after a later one would bring the older list back.
+     */
+    const readList = (): Promise<void> =>
+      (listRead ??= readListNow().finally(() => {
+        listRead = null
+      }))
     /** Nobody can say which bots there are before the list has been read, and without the store none could trade. */
     const listKnown = async (): Promise<void> => {
       const isWaiting = (): boolean => crew.list === null && !crew.isToldToLeave
@@ -646,6 +654,7 @@ export async function runBot(
     const followed = new FollowedMarkets()
     /** One look. It never throws: what goes wrong is in the status. */
     const look = async (
+      bot: ListedBot,
       trader: Trader,
       page: ActivityLog,
       now: number
@@ -657,7 +666,7 @@ export async function runBot(
       void page.flush(now)
       const took = clock.now() - now
       if (took > SLOW_LOOK_MS)
-        logTo([page])(
+        logTo([page], prefixOf(bot))(
           "warn",
           `One look took ${Math.round(took / 1_000)} seconds.`,
           { event: "look_slow", runId: trader.state?.run?.id }
@@ -685,7 +694,7 @@ export async function runBot(
       const loop = lookLoop({
         clock,
         look: async (now) => {
-          await look(trader, page, now)
+          await look(bot, trader, page, now)
           const { state } = trader
           needed = new Set(state ? seriesNeeded(state) : [])
           if (state && bot.side === "real")

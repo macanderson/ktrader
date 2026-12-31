@@ -184,6 +184,7 @@ describe("the flags", () => {
       limits: { type: "object" },
       sells: { type: "boolean" },
       strategy: { type: "string" },
+      check: { anyOf: [{ type: "boolean" }, { type: "string", const: "all" }] },
     },
   }
 
@@ -212,6 +213,18 @@ describe("the flags", () => {
     expect(inputFrom(["--json", '{"ticker":"A"}'], schema)).toEqual({
       ticker: "A",
     })
+  })
+
+  it.each([
+    [["--check", "all"], { check: "all" }],
+    [["--check=all"], { check: "all" }],
+    [["--check", "true"], { check: true }],
+    [["--check=false"], { check: false }],
+    [["--check"], { check: true }],
+    [["--check", "--sells"], { check: true, sells: true }],
+    [["--strategy", "true"], { strategy: "true" }],
+  ])("read %j where a switch also takes a word", (words, input) => {
+    expect(inputFrom(words, schema)).toEqual(input)
   })
 
   it("say what is wrong with them", () => {

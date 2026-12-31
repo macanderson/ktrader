@@ -3,8 +3,8 @@
  * to the close, the edge that the bot saw when it bought, and what it made.
  *
  * One trade is one strategy on one side of one contract market, however many orders and
- * fills went into it. A bot that buys YES and later NO there has two trades: an order that
- * closes a position says so itself (`reduceOnly`), and only that is a sale.
+ * fills went into it. A bot that buys YES and later NO there has two trades: only an order
+ * that closes a position is a sale (`isSaleOrder` in `orders.ts`).
  *
  * Prices are those of the side that was bought. Profit is after fees everywhere.
  */
@@ -24,7 +24,7 @@ export interface LedgerFill extends Pick<
   "clientId" | "ticker" | "book" | "price" | "qty" | "fee" | "ts"
 > {
   runId: string
-  /** Its order could only close a position. */
+  /** Its order closed a position: `isSaleOrder`. */
   isSale: boolean
 }
 

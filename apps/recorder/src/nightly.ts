@@ -36,6 +36,7 @@ import {
 import type { GapCause } from "./format"
 import { reasonOf, sentence } from "./log"
 import type { Log } from "./log"
+import { syncFile } from "./stores"
 
 const pack = promisify(gzip)
 
@@ -47,6 +48,8 @@ const PIECE = 2 * HOUR
 const INDEX_SLACK = 30
 /** An exchange that sent nothing for this long was not recorded. */
 const SPOT_QUIET = 5 * MINUTE
+/** After Kalshi's maintenance it may take this long until the data is whole again. */
+const RECONNECT = 5 * MINUTE
 
 export interface NightlyOptions {
   /** The day to check, "2026-12-27" (UTC). */
@@ -286,7 +289,8 @@ const outside = (span: Span, others: readonly Span[]): Span[] =>
  * during Kalshi's weekly maintenance is expected, whatever else went wrong then:
  * a gap with another cause counts only for the time outside it. A maintenance gap
  * lasts until the data is whole again, which can be hours after Kalshi came back,
- * so it excuses other gaps only while the maintenance itself lasts.
+ * so it excuses other gaps only while the maintenance itself lasts. What it lasts
+ * longer is lost too, but for the few minutes it takes to connect again.
  */
 export function gapFindings(
   stream: string,
@@ -303,29 +307,47 @@ export function gapFindings(
     lastHourEnd: number
   }
   const gaps = new Map<string, Stretch>()
+  const over: Stretch[] = []
   for (const entry of entries) {
     const hourEnd = hourStart(entry.hour ?? "") + HOUR
     for (const gap of entry.stats?.gaps ?? []) {
-      const known = gaps.get(gap.id)
+      let known = gaps.get(gap.id)
+      if (known && known.toTs !== null) {
+        // It had ended, so this is another one: the first gap of every hour
+        // without an hour before it has the same id.
+        over.push(known)
+        known = undefined
+      }
       gaps.set(gap.id, {
         cause: gap.cause,
         scope: gap.scope,
         fromTs: known?.fromTs ?? gap.fromTs ?? gap.seenTs,
-        toTs: gap.toTs ?? known?.toTs ?? null,
+        toTs: gap.toTs,
         lastHourEnd: Math.max(hourEnd, known?.lastHourEnd ?? 0),
       })
     }
   }
-  const stretches = [...gaps.values()]
+  const stretches = [...over, ...gaps.values()]
     // A gap that was still open when its last file ended lasted at least until then.
     .map(({ cause, scope, fromTs, toTs, lastHourEnd }) => ({
       cause,
       scope,
       start: Math.max(from, fromTs),
       end: Math.min(to, toTs ?? lastHourEnd),
+      fromTs,
     }))
     .filter(({ start, end }) => end > start || (start >= from && start < to))
-  const maintenance = stretches.filter(({ cause }) => cause === "maintenance")
+  const maintenance = stretches
+    .filter(({ cause }) => cause === "maintenance")
+    .map((gap) => {
+      // Looked for from when the gap began, which can be the day before.
+      const ends = maintenanceBetween(gap.fromTs - 3 * HOUR, gap.end)
+        .filter((window) => window.end > gap.fromTs)
+        .map((window) => window.end)
+      const backTs = Math.max(gap.start, ...ends)
+      const isLate = ends.length > 0 && gap.end - backTs > RECONNECT
+      return { ...gap, backTs: isLate ? backTs : gap.end }
+    })
   const windows = maintenanceBetween(from, to)
   const excused = maintenance.flatMap(({ scope, ...gap }) =>
     windows.flatMap((window) => {
@@ -334,7 +356,7 @@ export function gapFindings(
       return end >= start ? [{ scope, start, end }] : []
     })
   )
-  const sum = (parts: readonly (Span & { cause: GapCause })[]) => {
+  const sum = (parts: readonly (Span & { cause: string })[]) => {
     let [count, ms, reach] = [0, 0, -Infinity]
     for (const { start, end } of parts.toSorted((a, b) => a.start - b.start)) {
       if (start > reach) count += 1
@@ -343,20 +365,26 @@ export function gapFindings(
     }
     return { count, ms, causes: [...new Set(parts.map(({ cause }) => cause))] }
   }
-  const lost = sum(
-    stretches
-      .filter(({ cause }) => cause !== "maintenance")
-      .flatMap(({ cause, scope, ...span }) =>
-        outside(
-          span,
-          // Maintenance of one part of the stream excuses nothing in the others.
-          excused.filter(
-            (one) => one.scope === undefined || one.scope === scope
-          )
-        ).map((piece) => ({ ...piece, cause }))
-      )
+  const others = stretches
+    .filter(({ cause }) => cause !== "maintenance")
+    .flatMap(({ cause, scope, start, end }) =>
+      outside(
+        { start, end },
+        // Maintenance of one part of the stream excuses nothing in the others.
+        excused.filter((one) => one.scope === undefined || one.scope === scope)
+      ).map((piece) => ({ ...piece, cause }))
+    )
+  const late = maintenance
+    .filter(({ backTs, end }) => backTs < end)
+    .flatMap(({ backTs, end }) => outside({ start: backTs, end }, others))
+    .filter(({ start, end }) => end - start > RECONNECT)
+    .map((piece) => ({ ...piece, cause: "after maintenance" }))
+  const lost = sum([...others, ...late])
+  const planned = sum(
+    maintenance
+      .map(({ start, backTs, cause }) => ({ start, end: backTs, cause }))
+      .filter(({ start, end }, i) => end > start || maintenance[i]?.end === end)
   )
-  const planned = sum(maintenance)
   return {
     finding:
       lost.count === 0
@@ -673,6 +701,8 @@ function lineOf(
 async function writeAtomic(path: string, body: string | Uint8Array) {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(`${path}.tmp`, body)
+  // Without this a power cut can leave an empty file under the final name.
+  await syncFile(`${path}.tmp`)
   await rename(`${path}.tmp`, path)
 }
 

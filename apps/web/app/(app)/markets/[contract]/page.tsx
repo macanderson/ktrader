@@ -54,7 +54,7 @@ async function Contract({ params }: Pick<Props, "params">) {
         <h1 className="sr-only">{contractName(facts)}</h1>
         <ContractSwitch facts={facts} />
       </header>
-      {/* The prices do not wait for what the bots did there. */}
+      {/* Only the header does not wait: the prices stand among what the bots did there. */}
       <Suspense
         fallback={
           <div className="grid gap-8">

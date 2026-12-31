@@ -140,6 +140,18 @@ export function Bench({
     }
     return null
   })
+  // The page outlives a change of its address, so another link to it names another rule here.
+  // A run that is under way goes on.
+  const [namedBefore, setNamedBefore] = React.useState(named)
+  if (named !== namedBefore) {
+    setNamedBefore(named)
+    const asked =
+      named &&
+      (settingsWith(named, datasets, rules) ??
+        // A rule that was saved since this page first asked is only in the newer answer.
+        settingsWith(named, datasets, setup.rules))
+    if (asked) setSettings(asked)
+  }
   /** Where the progress of a run stands, and what became of it. */
   const runRow = React.useRef<HTMLDivElement>(null)
   const dataset = datasets.find(({ info }) => info.id === settings?.datasetId)

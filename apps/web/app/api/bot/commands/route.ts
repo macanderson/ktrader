@@ -18,11 +18,10 @@ const often = sharedLimiter({
 })
 
 /**
- * Arm, disarm, stop now or new limits, for the bot that the address names.
- * Each is one change of its control document, written to its list of commands
- * first. No order is placed here:
- * the bot reads the document and acts on it. Disarming and stopping are never
- * held up, however often they are asked for.
+ * One command of `BotCommand` for the bot that the address names. It is written to the
+ * bot's list of commands first and then changes a document. No order is placed here: the
+ * bot reads the document and acts on it. What only takes risk away (`takesRiskAway`),
+ * such as a stop, is never held up, however often it is asked for.
  */
 export const POST = route(
   {

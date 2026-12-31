@@ -223,6 +223,21 @@ describe("what the rule makes of it", () => {
     })
   })
 
+  it("has no answer for a rule on nightly numbers, whose odds are not on the desk", () => {
+    const { desk, window } = deskAfter(300)
+    const cheap = priced(window, { odds: 0.9, bid: 49, ask: 50 })
+    const entry = {
+      kind: "edge",
+      minEdge: 1,
+      odds: "blended",
+      numbers: "nightly",
+    } as const
+    expect(ruleNow(EVERY_MINUTE, desk, cheap)).toMatchObject({ kind: "buy" })
+    expect(
+      ruleNow(ruleWith({ ...EVERY_MINUTE, entry }), desk, cheap)
+    ).toBeNull()
+  })
+
   it("has no answer for a rule of another market or one that looks back", () => {
     const { desk, window } = deskAfter(300)
     expect(

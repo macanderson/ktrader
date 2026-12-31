@@ -21,7 +21,7 @@ import { dollars } from "@ktrader/ui/lib/format"
 
 export type SizingKind = MoneySizing["kind"]
 
-/** What the fields hold. Null for one that is empty or holds no number. */
+/** What the fields hold. Null for one that is empty, NaN for one that holds no number. */
 export interface AccountDraft {
   /** In dollars. */
   start: number | null
@@ -97,8 +97,11 @@ export const FIRST_ACCOUNT: AccountDraft = accountDraft(DEFAULT_ACCOUNT)
 
 const NO_NUMBER = "Enter a number."
 
+const numberOr = (typed: number | null, other: number): number =>
+  typed === null || Number.isNaN(typed) ? other : typed
+
 function dollarsProblem(amount: number | null): string | null {
-  if (amount === null) return NO_NUMBER
+  if (amount === null || Number.isNaN(amount)) return NO_NUMBER
   if (inCents(amount) <= 0) return "Enter at least $0.01."
   return inCents(amount) > MOST_CASH
     ? `Enter at most ${dollars(MOST_CASH)}.`
@@ -108,6 +111,7 @@ function dollarsProblem(amount: number | null): string | null {
 /** The largest order, to the hundredth of a contract. Empty is an answer here: no bound. */
 function largestProblem(contracts: number | null): string | null {
   if (contracts === null) return null
+  if (Number.isNaN(contracts)) return NO_NUMBER
   const qty = qtyFromContracts(contracts)
   if (!(qty >= 1)) return `Enter at least ${contractsText(1)}.`
   return qty > MOST_QTY ? `Enter at most ${contractsText(MOST_QTY)}.` : null
@@ -194,8 +198,9 @@ export function checkAccount({
         sizing: sizingOf(sizing, amount),
         edge: {
           follows,
-          priorOrders: priorOrders ?? DEFAULT_EDGE.priorOrders,
-          halfLifeDays: halfLifeDays ?? DEFAULT_EDGE.halfLifeDays,
+          // Without a number only where nothing goes by it.
+          priorOrders: numberOr(priorOrders, DEFAULT_EDGE.priorOrders),
+          halfLifeDays: numberOr(halfLifeDays, DEFAULT_EDGE.halfLifeDays),
         },
       },
       mostContracts:

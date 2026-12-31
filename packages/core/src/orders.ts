@@ -42,6 +42,20 @@ export interface OrderRequest {
   reason: string
 }
 
+/**
+ * The reason of the sale that a rule leaves in the book at its target. It is the one sale
+ * that is not `reduceOnly`, which goes with `ioc` alone. Saved orders are told by these
+ * words (`isSaleOrder`), so they never change.
+ */
+export const WAITING_AT_TARGET = "Waiting at the profit target."
+
+/** Whether an order of a rule closes what it holds. An offer of YES that opens is a purchase of NO. */
+export const isSaleOrder = ({
+  reduceOnly,
+  reason,
+}: Pick<OrderRequest, "reduceOnly" | "reason">): boolean =>
+  reduceOnly || reason === WAITING_AT_TARGET
+
 export type OrderStatus =
   /** Created here, not yet acknowledged. */
   | "pending"

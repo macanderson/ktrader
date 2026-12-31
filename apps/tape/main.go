@@ -267,7 +267,11 @@ func keepListing(ctx context.Context, kalshi rest, mve string, every time.Durati
 			err := kalshi.listMarkets(ctx, status, mve, func(page []market) {
 				count += len(page)
 				for _, m := range page {
-					of(m.Ticker).follow(m.Ticker)
+					if l := of(m.Ticker); status == "open" {
+						l.reopen(m.Ticker)
+					} else {
+						l.follow(m.Ticker)
+					}
 				}
 			})
 			log.Printf("list %s %s: %d markets in %s, problem: %v", mve, status, count, time.Since(began).Round(time.Second), err)

@@ -6,7 +6,7 @@ import { newYork, newYorkDay, type Impact, type NewsItem } from "@ktrader/core"
 
 import { SourceError } from "../http"
 import { get, list, num, parseJson, text, time, webAddress } from "../json"
-import { words } from "./words"
+import { withoutBitcoinCash, words } from "./words"
 
 /*
  * Exchanges report every coin whose deposits are late, several a week. Only what can
@@ -61,7 +61,7 @@ export function readIncidents(
       webAddress(get(incident, "shortlink")) ??
       webAddress(get(get(page, "page"), "url"))
     if (id === null || name === null || url === null) return []
-    const impact = impactOf(name)
+    const impact = impactOf(withoutBitcoinCash(name))
     if (impact === null) return []
     return [
       {

@@ -199,5 +199,3 @@ export type Alert = { id: string; ts: number } & (
   | { kind: "event"; event: CalendarEvent }
   | { kind: "news"; item: NewsItem }
 )
-
-export type AlertKind = Alert["kind"]

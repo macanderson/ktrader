@@ -92,7 +92,7 @@ export interface ShiftReport {
   problems: string[]
 }
 
-export const PART_EVERY = 15 * SECOND
+const PART_EVERY = 15 * SECOND
 const TICK = 250
 /** This long before the end every order book is asked for once more, so the last seconds are checked too. */
 const LAST_CHECK = 5 * SECOND

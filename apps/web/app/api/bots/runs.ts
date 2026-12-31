@@ -101,13 +101,16 @@ type Reads = Pick<BotTools, "store" | "viewer" | "now">
 /**
  * Until when each run traded that nobody ended. A later run of its bot began after it. The
  * newest one goes on, or it was cut off, and then the bot's last sign of life was its end.
+ *
+ * @param among Every run that can be the later one, also those that nobody asked about.
  */
 async function lastSigns(
   { store, viewer, now }: Reads,
-  runs: readonly BotRun[]
+  runs: readonly BotRun[],
+  among: readonly BotRun[]
 ): Promise<(run: BotRun) => number> {
   const after = (run: BotRun): number | undefined =>
-    runs
+    among
       .filter(
         (one) =>
           botOfRun(one) === botOfRun(run) && one.startedTs > run.startedTs
@@ -133,11 +136,16 @@ async function lastSigns(
     )
 }
 
-/** Everything about these runs, in one question to the database and one read of each test. */
-export async function recordsOf(
+/**
+ * Everything about these runs, in one question to the database and one read of each test.
+ *
+ * @param among See `lastSigns`. Left out, no run of these bots lies between two of `runs`.
+ */
+async function recordsOf(
   reads: Reads,
   db: Db,
-  runs: readonly BotRun[]
+  runs: readonly BotRun[],
+  among = runs
 ): Promise<RunRecords> {
   const { store, viewer } = reads
   const [fills, testOn, untilOf] = await Promise.all([
@@ -150,7 +158,7 @@ export async function recordsOf(
       viewer,
       runs.flatMap(({ plan }) => seriesOfPlan(plan, DEFAULT_SERIES))
     ).catch(without("reading the tests of the strategies", null)),
-    lastSigns(reads, runs),
+    lastSigns(reads, runs, among),
   ])
   return {
     tradesOf: ({ id }, signals = []) =>
@@ -271,8 +279,13 @@ export async function readRunLedger(
     if (run !== null && (asked === null || botOfRun(asked) !== botIdOf(viewer)))
       return refused(404, "no_such_run", "This bot has no run with this id.")
     const all = asked === null || rows.includes(asked) ? rows : [...rows, asked]
+    // Between the newest runs and an older one can be more, and one of them says when it ended.
+    const among =
+      all === rows || asked?.endedTs !== null
+        ? all
+        : await everyRun(db, viewer, botIdOf(viewer))
     const [records, signals] = await Promise.all([
-      recordsOf(tools, db, all),
+      recordsOf(tools, db, all, among),
       asked === null
         ? []
         : readBotStatus(store, viewer)
@@ -321,14 +334,19 @@ export async function readRunLedger(
   })
 }
 
-async function everyRun(db: Db, viewer: BotTools["viewer"]): Promise<BotRun[]> {
+/** @param botId Those of one bot only. */
+async function everyRun(
+  db: Db,
+  viewer: BotTools["viewer"],
+  botId?: string
+): Promise<BotRun[]> {
   const runs: BotRun[] = []
   let cursor: string | null = null
   do {
     const page: Awaited<ReturnType<typeof listRuns>> = await listRuns(
       db,
       viewer,
-      { limit: 500, cursor }
+      { limit: 500, cursor, botId }
     )
     runs.push(...page.rows)
     cursor = page.next
@@ -364,7 +382,12 @@ export async function readVersionRuns(
     const runs = every.filter(({ plan }) =>
       legsOf(plan, DEFAULT_SERIES).some(({ rule }) => bodyHash(rule) === hash)
     )
-    const { tradesOf, partsOf, lineOf } = await recordsOf(tools, db, runs)
+    const { tradesOf, partsOf, lineOf } = await recordsOf(
+      tools,
+      db,
+      runs,
+      every
+    )
     return {
       ok: true,
       value: {
@@ -379,7 +402,9 @@ export async function readVersionRuns(
           return {
             ...line,
             botName: names.get(line.bot) ?? line.bot,
-            contracts: parts.map(({ series }) => marketName(series)).join(", "),
+            contracts: parts
+              .map(({ series }) => marketName(series, rule))
+              .join(", "),
           }
         }),
       },

@@ -159,10 +159,10 @@ describe("closeOf", () => {
     ["a followed contract", "KXSOL15M-27JAN051530-30", "2027-01-05T20:30:00Z"],
     ["an hourly rung", "KXBTCD-27JAN0515-T50199.99", "2027-01-05T20:00:00Z"],
     ["an event", "KXBTC15M-27JAN051530", "2027-01-05T20:30:00Z"],
-    // Neither is followed here. Whoever holds an order there still has to know when it is over.
+    // None of the others is followed here. Whoever holds an order there still has to know when it is over.
     [
-      "a coin without a row",
-      "KXDOGE15M-27JAN051530-30",
+      "a series that is not followed",
+      "KXLTC15M-27JAN051530-30",
       "2027-01-05T20:30:00Z",
     ],
     [
@@ -175,7 +175,7 @@ describe("closeOf", () => {
       "KXETHD-27JUL0517-T3000",
       "2027-07-05T21:00:00Z",
     ],
-    ["the second 1 AM", "KXDOGE15M-27NOV070130EST-30", "2027-11-07T06:30:00Z"],
+    ["the second 1 AM", "KXLTC15M-27NOV070130EST-30", "2027-11-07T06:30:00Z"],
     [
       "an H before the hour",
       "KXINXU-27JAN05H1600-T6899.9999",
@@ -188,8 +188,8 @@ describe("closeOf", () => {
 
   it.each([
     ["a ticker with a day and no time", "KXHIGHNY-27JAN05-B53.5"],
-    ["a day that does not exist", "KXDOGE15M-27FEB301530-30"],
-    ["an hour that does not exist", "KXDOGE15M-27JAN052430-30"],
+    ["a day that does not exist", "KXLTC15M-27FEB301530-30"],
+    ["an hour that does not exist", "KXLTC15M-27JAN052430-30"],
     ["a series alone", "KXBTC15M"],
     ["nothing", ""],
   ])("knows no close for %s", (_, ticker) => {

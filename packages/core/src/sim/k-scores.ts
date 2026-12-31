@@ -1,7 +1,9 @@
 /**
  * The K Profit Score and the K Safety Score: how much a strategy made of an
- * account in its test, and how surely, as two numbers from 1 to 100. They inform
- * and never decide: nothing is locked because of them. The app shows them as a traffic
+ * account in its test, and how surely, as two numbers from 1 to 100. The K
+ * Profit Score is what the bar for listing and offering a strategy measures
+ * (`strategy/proven.ts`, "The bar" in `docs/strategies.md`). Neither score decides
+ * what a bot trades, and nothing is locked because of them. The app shows them as a traffic
  * light (`scoreTone`), and once more before a bot gets a strategy.
  *
  * Each replay first draws the test's days again, as if the test had fallen on

@@ -421,6 +421,14 @@ describe("the parts of a rule", () => {
     expect(say("How often", { maxEntries: 1, every: 60 })).toBe(
       "Every 1 min while it holds, up to 1 order per contract"
     )
+    // A turn that bids first sends up to two orders, and counts only when it bought something.
+    const order = { kind: "take", maxSlippage: 0, bidFirst: 5 } as const
+    expect(say("How often", { maxEntries: 13, every: 60, order })).toBe(
+      "Every 1 min while it holds, up to 13 purchases per contract"
+    )
+    expect(say("How often", { maxEntries: 1, every: 60, order })).toBe(
+      "Every 1 min while it holds, up to 1 purchase per contract"
+    )
     // The pause ends at a turn.
     expect(say("How often", { maxEntries: 5, every: 60, cooldown: 90 })).toBe(
       "Every 1 min while it holds, up to 5 orders per contract, 2 min apart at least"

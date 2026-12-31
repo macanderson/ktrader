@@ -5,6 +5,10 @@ Run: uv run --with httpx --with pandas --with pyarrow --with scipy --with pytest
 
 from __future__ import annotations
 
+import argparse
+import datetime as dt
+import importlib.util
+import json
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -16,10 +20,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import httpx  # noqa: E402
+import kalshi_15m  # noqa: E402
 import kalshi_api  # noqa: E402
+import kalshi_hourly  # noqa: E402
+import kalshi_trades  # noqa: E402
 import ladders  # noqa: E402
 import near_ladder  # noqa: E402
 import official_index  # noqa: E402
+import spot  # noqa: E402
 import window_quotes  # noqa: E402
 from kalshi_api import Kalshi, Refused, Stream  # noqa: E402
 
@@ -189,3 +197,255 @@ def test_the_repeated_hour_of_the_clock_change_has_a_name_of_its_own() -> None:
     assert [near_ladder.event_of("KXBTCD", x) for x in (first, second)] == ["KXBTCD-26NOV0101", "KXBTCD-26NOV0101EST"]
     assert official_index.ticker("ETH", second) == "KXETHD-26NOV0101EST"
     assert official_index.ticker("ZEC", second) == "KXZEC15M-26NOV010100EST"
+    assert kalshi_hourly.hourly_event_ticker("KXBTCD", int(first.timestamp())) == "KXBTCD-26NOV0101"
+    assert kalshi_hourly.hourly_event_ticker("KXBTCD", int(second.timestamp())) == "KXBTCD-26NOV0101EST"
+
+
+class Listing:
+    """A stand-in for Kalshi's list of settled markets: newest first, ``size`` a page.  ``fail_after`` breaks a run off."""
+
+    def __init__(self, count: int, size: int = 2, series: str = "S") -> None:
+        self.count, self.size, self.series = count, size, series
+        self.fail_after: int | None = None
+        self.asked = 0
+
+    def market(self, i: int) -> dict:
+        close = pd.Timestamp("2026-10-01T00:00Z") + pd.Timedelta(hours=i)
+        return {"ticker": f"{self.series}-{i:04d}", "event_ticker": f"{self.series}-{i:04d}", "result": "yes", "strike_type": "greater",
+                "floor_strike": 1.0, "close_time": close.isoformat(), "open_time": (close - pd.Timedelta(hours=1)).isoformat()}
+
+    def page(self, cursor: str | None) -> dict:
+        if self.asked == self.fail_after:
+            raise ConnectionError("broken off")
+        self.asked += 1
+        top = int(cursor) if cursor else self.count  # a cursor stays at its market when newer ones come in
+        rows = [self.market(i) for i in range(top - 1, max(top - self.size, 0) - 1, -1)]
+        return {"markets": rows, "cursor": str(top - self.size) if top > self.size else ""}
+
+    def grow(self, count: int, fail_after: int | None = None) -> None:
+        self.count, self.fail_after, self.asked = count, fail_after, 0
+
+    def get_json(self, path: str, params: dict, label: str = "") -> dict:
+        return self.page(params.get("cursor")) if path == "/markets" else {"markets": [], "cursor": ""}
+
+    def pages(self, path: str, key: str, cursor: str | None = None, **_: object):
+        while True:
+            answer = self.get_json(path, {"cursor": cursor})
+            cursor = answer["cursor"]
+            yield answer[key], cursor
+            if not cursor:
+                return
+
+    def told(self) -> str:
+        return ""
+
+
+def test_a_broken_off_refresh_of_the_15_minute_list_leaves_no_hole(tmp_path: Path) -> None:
+    api, paths = Listing(4), argparse.Namespace(state=tmp_path / "state.json")
+
+    def run() -> set[str]:
+        store = kalshi_15m.MarketStore(tmp_path / "raw.jsonl")
+        kalshi_15m.sync_markets(api, store, kalshi_15m.load_state(paths, "S"), paths, lambda: False, ("live",))
+        return set(store.rows)
+
+    assert len(run()) == 4
+    api.grow(10, fail_after=1)
+    with pytest.raises(ConnectionError):
+        run()
+    api.grow(10)
+    assert len(run()) == 10
+    api.grow(10)
+    run()
+    assert api.asked == 1  # whole again, so one page is enough
+
+
+def test_a_broken_off_refresh_of_a_window_list_leaves_no_hole(tmp_path: Path) -> None:
+    api = Listing(4)
+
+    def run() -> int:
+        window_quotes.list_markets(api, "S", tmp_path)
+        return len(pd.read_parquet(tmp_path / "S_markets.parquet"))
+
+    assert run() == 4
+    api.grow(10, fail_after=1)
+    with pytest.raises(ConnectionError):
+        run()
+    api.grow(10)
+    assert run() == 10
+
+
+def ladder_options(tmp_path: Path, **more: object) -> argparse.Namespace:
+    return argparse.Namespace(**{"state_dir": tmp_path / "state", "out_dir": tmp_path / "out", "index_dir": tmp_path / "index", "start": "2024-01-01", "end": None, **more})
+
+
+def test_a_ladder_list_gets_what_is_new_and_what_is_older(tmp_path: Path) -> None:
+    api = Listing(48)
+
+    def run(start: str) -> int:
+        ladders.list_markets(api, "S", ladder_options(tmp_path, start=start))
+        return sum(len(pd.read_parquet(p)) for p in (tmp_path / "out/S_markets").glob("*.parquet"))
+
+    assert run("2026-10-02") == 26  # down to the first page that is behind the start
+    api.grow(54, fail_after=1)
+    with pytest.raises(ConnectionError):
+        run("2026-10-02")
+    api.grow(54)
+    assert run("2026-10-02") == 32
+    assert run("2026-09-01") == 54
+    api.grow(54)
+    assert run("2026-09-01") == 54
+    assert api.asked == 1
+
+
+def test_a_ladder_list_from_before_its_end_was_kept_is_read_again(tmp_path: Path) -> None:
+    api, o = Listing(6), ladder_options(tmp_path)
+    ladders.list_markets(api, "S", o)
+    (tmp_path / "state/S/state.json").write_text(json.dumps({"live": "complete", "historical": "complete"}))
+    api.grow(8)
+    ladders.list_markets(api, "S", o)
+    assert sum(len(pd.read_parquet(p)) for p in (tmp_path / "out/S_markets").glob("*.parquet")) == 8
+
+
+def test_a_price_outside_the_ladder_gives_only_real_strikes() -> None:
+    part = pd.DataFrame({"ticker": ["A", "B", "C"], "floor_strike": [10.0, 11.0, 12.0], "cap_strike": np.nan})
+    assert list(ladders.near(part, 5.0, 2)["ticker"]) == ["A", "B"]
+    assert list(ladders.near(part, 20.0, 2)["ticker"]) == ["C", "B"]
+
+
+def test_a_strike_that_only_the_name_has_is_found_and_an_event_without_one_stays_open(tmp_path: Path) -> None:
+    close = pd.Timestamp("2026-10-01T12:00Z")
+    raw = {"event_ticker": "KXDOGED-26OCT0108", "strike_type": "custom", "result": "no", "open_time": "2026-10-01T11:00:00Z",
+           "close_time": close.isoformat(), "volume_fp": "5", "expiration_value": "0.07"}
+    names = ["KXDOGED-26OCT0108-T0.0699999", "KXDOGED-26OCT0108-T0.0719999"]
+    frame = ladders.market_frame([{**raw, "ticker": t} for t in names], "KXDOGED", "historical")
+    assert list(frame["floor_strike"]) == [0.0699999, 0.0719999]
+    unnamed = ladders.market_frame([{**raw, "ticker": "KXDOGED-26OCT0109-X", "event_ticker": "KXDOGED-26OCT0109"}], "KXDOGED", "historical")
+    folder = tmp_path / "out/KXDOGED_markets"
+    folder.mkdir(parents=True)
+    # A file from before the name was read has no strike.
+    pd.concat([frame.assign(floor_strike=np.nan), unnamed]).to_parquet(folder / "2026-10.parquet")
+    asked: list[str] = []
+    api = argparse.Namespace(get=lambda path, **_: asked.append(path.split("/")[-2]), told=lambda: "")
+    ladders.quotes(api, ladder_options(tmp_path, series=["KXDOGED"], coin={"KXDOGED": "DOGE"}, step="archive", by="settled",
+                                       share=1.0, strikes=2, hours=1.0, period=1, workers=1))
+    assert sorted(asked) == names
+    lines = [json.loads(x) for x in (tmp_path / "out/KXDOGED/ledger.jsonl").read_text().splitlines()]
+    assert [(x["event"], x["strikes"]) for x in lines] == [("KXDOGED-26OCT0108", 2)]
+
+
+def test_no_recent_hour_is_no_ladder_and_no_error() -> None:
+    windows = pd.DataFrame({"close_time": pd.to_datetime([], utc=True)})
+    with ThreadPoolExecutor(1) as pool:
+        found = near_ladder.by_event(None, "KXBTCD", windows, pool)
+    assert found.empty
+    hours = pd.Series(pd.to_datetime(["2026-03-01T12:00Z"]))
+    assert not hours.isin(found["close_time"]).any()
+
+
+def test_an_event_fetched_by_name_does_not_end_the_walk(tmp_path: Path) -> None:
+    def event(i: int) -> dict:
+        close = (pd.Timestamp("2026-10-01T00:00Z") + pd.Timedelta(hours=i)).isoformat()
+        name = f"KXBTCD-{i:04d}"
+        return {"event_ticker": name, "strike_date": close, "markets": [
+            {"ticker": f"{name}-T1", "event_ticker": name, "status": "finalized", "strike_type": "greater", "floor_strike": 1, "close_time": close, "open_time": close, "expiration_value": "1"}]}
+
+    count = [4]
+
+    def get(path: str, params: dict, **_: object) -> dict:
+        top = int(params.get("cursor") or count[0])
+        return {"events": [event(i) for i in range(top - 1, max(top - 2, 0) - 1, -1)], "cursor": str(top - 2) if top > 2 else ""}
+
+    def run() -> int:
+        until = int(pd.Timestamp("2026-10-01T00:00Z").timestamp()) + count[0] * 3600
+        return len(kalshi_hourly.fetch_live_ladders(argparse.Namespace(get=get), "KXBTCD", tmp_path, 0, until, 2, 1))
+
+    assert run() == 4
+    row = kalshi_hourly.market_row(event(8)["markets"][0], "KXBTCD")
+    kalshi_hourly.write_parquet(kalshi_hourly.markets_frame([row]), tmp_path / "ladders_KXBTCD/listed_1.parquet")
+    count[0] = 12
+    assert run() == 12
+
+
+def test_a_market_list_from_before_the_day_ended_is_not_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    start, end = kalshi_trades.day_bounds(dt.date(2026, 10, 1))
+    now, listed = [end.timestamp() - 1800], []
+    monkeypatch.setattr(kalshi_trades.time, "time", lambda: now[0])
+    monkeypatch.setattr(kalshi_trades, "list_markets", lambda *_: listed.append(now[0]) or [])
+    for minutes in (0, 60, 90):
+        now[0] = end.timestamp() + 60 * (minutes - 30)
+        kalshi_trades.load_or_list_markets(None, tmp_path, "S", start, end, None, 90)
+    assert [(x - end.timestamp()) / 60 for x in listed] == [-30, 30]
+
+
+@pytest.mark.parametrize("ending", ["", "_dollars"])
+def test_candles_of_both_tiers_have_quotes(ending: str) -> None:
+    quote = {f"{k}{ending}": "0.4100" for k in ("open", "low", "high", "close")}
+    client = argparse.Namespace(get_json=lambda *_: {"candlesticks": [{"end_period_ts": 60, "yes_bid": quote, "yes_ask": quote}]})
+    old = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    cutoffs = kalshi_trades.Cutoffs(old, old + dt.timedelta(days=9))
+    assert (kalshi_trades.fetch_candles(client, "S", "T", old, old, cutoffs) == 0.41).all(axis=None)
+
+
+def bitstamp(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *args: str) -> pd.DataFrame:
+    monkeypatch.setattr(sys, "argv", ["spot.py", "--out-dir", str(tmp_path), *args])
+    monkeypatch.setattr(spot.time, "sleep", lambda _: None)
+    spot.main()
+    return pd.read_parquet(tmp_path / "bitstamp_btcusd_1m.parquet")
+
+
+def test_an_earlier_end_keeps_the_stored_minutes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ts = pd.date_range("2026-10-01", periods=3000, freq="min", tz="UTC").astype("datetime64[ns, UTC]")
+    pd.DataFrame({"ts": ts, **dict.fromkeys(spot.COLUMNS, 1.0)}).to_parquet(tmp_path / "bitstamp_btcusd_1m.parquet")
+    assert len(bitstamp(monkeypatch, tmp_path, "--end", "2026-10-02")) == 3000
+
+
+def test_a_cut_connection_to_bitstamp_is_tried_again_and_the_end_holds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    failures = [httpx.ReadTimeout("slow"), httpx.ConnectError("cut")]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if failures:
+            raise failures.pop()
+        start = int(request.url.params["start"])
+        return httpx.Response(200, json={"data": {"ohlc": [{"timestamp": str(start + 60 * i), **dict.fromkeys(spot.COLUMNS, "1")} for i in range(1000)]}})
+
+    real = httpx.Client
+    monkeypatch.setattr(spot.httpx, "Client", lambda **_: real(transport=httpx.MockTransport(answer)))
+    assert len(bitstamp(monkeypatch, tmp_path, "--start", "2026-10-01", "--end", "2026-10-02")) == 1440
+
+
+def test_the_index_is_not_asked_for_before_its_first_month_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def month(_api: object, _pool: object, _coin: str, start: pd.Timestamp, end: pd.Timestamp) -> tuple[pd.DataFrame, dict]:
+        asked.append(f"{start:%Y-%m}")
+        rows = 100 if start >= pd.Timestamp("2026-08-01T00Z") else 0
+        return pd.DataFrame(), {"month": f"{start:%Y-%m}", "to": end.isoformat(), "rows": rows, "missing": 100 - rows}
+
+    monkeypatch.setattr(official_index, "month", month)
+    monkeypatch.setattr(official_index, "Kalshi", lambda **_: argparse.Namespace(told=lambda: ""))
+    monkeypatch.setattr(sys, "argv", ["x", "--coins", "FOO", "--from", "2026-01", "--to", "2026-09", "--out-dir", str(tmp_path)])
+    for _ in range(2):
+        official_index.main()
+    assert asked == ["2026-09", "2026-08", "2026-07"]
+
+
+def test_a_rewards_tape_has_every_page_and_a_killed_write_leaves_no_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = importlib.util.spec_from_file_location("fetch_rewards", Path(__file__).parent / "rewards.py")  # the study has a rewards.py too
+    rewards = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rewards)
+    monkeypatch.setattr(rewards, "OUT", tmp_path)
+    trade = {"created_time": "2026-10-01T00:00:00Z", "yes_price_dollars": "0.5", "count_fp": "1", "taker_side": "yes"}
+    monkeypatch.setattr(rewards, "get", lambda *_, cursor="0", **__: {"trades": [trade] * 2, "cursor": {"0": "1", "1": "2"}.get(cursor, "")})
+    s = pd.DataFrame({"ticker": ["A", "B"], "start": pd.Timestamp("2026-10-01T00Z"), "end": pd.Timestamp("2026-10-01T05Z")})
+    rewards.tape("sample", s)
+    assert pd.read_parquet(tmp_path / "sample-tape.parquet")["ticker"].value_counts().to_dict() == {"A": 6, "B": 6}
+
+    def killed(_: pd.DataFrame, path: Path, **__: object) -> None:
+        Path(path).write_bytes(b"half")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(rewards, "candles", lambda *_: pd.DataFrame({"a": [1]}))
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", killed)
+    with pytest.raises(KeyboardInterrupt):
+        rewards.quotes("sample", s, 1)
+    assert not list((tmp_path / "sample-minutes").glob("*.parquet"))

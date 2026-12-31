@@ -49,6 +49,12 @@ COLUMNS = ["ticker", "event_ticker", "series_ticker", "strike_type", "floor_stri
            "expiration_value", "last_price", "volume", "open_interest", "source"]
 
 
+def with_strikes(markets: pd.DataFrame) -> pd.DataFrame:
+    """Some coins (Dogecoin) state no strike in the market's fields: then the end of its name has it."""
+    named = pd.to_numeric(markets["ticker"].str.extract(r"-T([0-9.]+)$", expand=False), errors="coerce").astype("float64")
+    return markets.assign(floor_strike=markets["floor_strike"].where(markets["floor_strike"].notna() | markets["cap_strike"].notna(), named))
+
+
 def market_frame(markets: list[dict], series: str, source: str) -> pd.DataFrame:
     settled = [m for m in markets if m.get("result") in ("yes", "no")]
     d = {k: [m.get(k) for m in settled] for k in ("ticker", "event_ticker", "strike_type", "result")}
@@ -58,34 +64,65 @@ def market_frame(markets: list[dict], series: str, source: str) -> pd.DataFrame:
     frame["series_ticker"], frame["source"] = series, source
     for k in TEXTS:
         frame[k] = frame[k].astype("string")
-    return frame[COLUMNS]
+    return with_strikes(frame)[COLUMNS]
 
 
 def list_markets(api: Kalshi, series: str, o: argparse.Namespace) -> None:
+    """Reads each list down to ``--from`` on the first run.  Later runs add what is new at the top, and go on at the
+    bottom when ``--from`` is earlier than before.
+
+    ``state.json`` has for each tier the cursor of an unfinished walk or "complete", and in ``<tier>_end`` where the
+    finished walk stopped: ``back_to`` is the oldest close it saw (null: the list ended) and ``cursor`` goes on from there.
+    """
     state_dir = o.state_dir / series
     state_dir.mkdir(parents=True, exist_ok=True)
     state = state_dir / "state.json"
     done = json.loads(state.read_text()) if state.exists() else {}
     since = pd.Timestamp(o.start, tz="UTC")
-    for tier, path, extra in (("live", "/markets", {"status": "settled"}), ("historical", "/historical/markets", {})):
-        if done.get(tier) == "complete":
-            continue
-        pages = api.pages(path, "markets", cursor=done.get(tier), series_ticker=series, limit=1000, **extra)
-        for markets, cursor in pages:
+
+    def pages(tier: str, path: str, cursor: str | None, extra: dict):
+        for markets, following in api.pages(path, "markets", cursor=cursor, series_ticker=series, limit=1000, **extra):
             wrong = {m["ticker"].split("-")[0] for m in markets} - {series}
             if wrong:
                 raise RuntimeError(f"{series}: the list also holds {sorted(wrong)[:5]}")
-            if markets:
-                frame = market_frame(markets, series, tier)
-                key = hashlib.sha1(markets[0]["ticker"].encode()).hexdigest()[:12]
-                atomic_write_parquet(frame, state_dir / f"{tier}-{key}.parquet")
-                last = min(m["close_time"] for m in markets)
-                print(f"{series} {tier}: {len(markets)} markets, back to {last}, {api.told()}", flush=True)
-                if pd.Timestamp(last) < since:
-                    cursor = ""
-            done[tier] = cursor or "complete"
+            last = min((m["close_time"] for m in markets), default=None)
+            print(f"{series} {tier}: {len(markets)} markets, back to {last}, {api.told()}", flush=True)
+            yield markets, market_frame(markets, series, tier), following, last
+
+    def keep(tier: str, markets: list[dict], frame: pd.DataFrame) -> None:
+        if markets:
+            key = hashlib.sha1(markets[0]["ticker"].encode()).hexdigest()[:12]
+            atomic_write_parquet(frame, state_dir / f"{tier}-{key}.parquet")
+
+    for tier, path, extra in (("live", "/markets", {"status": "settled"}), ("historical", "/historical/markets", {})):
+        if done.get(tier):  # not the first run: what settled since then is at the top
+            # Only this tier's files count: a market that has moved to the archive is read again there, for its ``source``.
+            known = {t for p in state_dir.glob(f"{tier}-*.parquet") for t in pd.read_parquet(p, columns=["ticker"])["ticker"]}
+            fresh = []
+            for markets, frame, _, _ in pages(tier, path, None, extra):
+                if set(frame["ticker"]) <= known:
+                    break
+                fresh.append((markets, frame))
+            for page in reversed(fresh):  # only now and oldest first: a run that is broken off must not leave known pages above unread ones
+                keep(tier, *page)
+        end = done.get(f"{tier}_end")
+        if done.get(tier) == "complete":
+            if end is None:  # written before the end was kept: read the list once more
+                cursor = None
+            elif end["back_to"] is not None and pd.Timestamp(end["back_to"]) >= since:
+                cursor = end["cursor"]
+            else:
+                continue
+        else:
+            cursor = done.get(tier)
+        for markets, frame, following, last in pages(tier, path, cursor, extra):
+            keep(tier, markets, frame)
+            enough = not following or (last is not None and pd.Timestamp(last) < since)
+            done[tier] = "complete" if enough else following
+            if enough:
+                done[f"{tier}_end"] = {"back_to": last if following else None, "cursor": following}
             state.write_text(json.dumps(done))
-            if not cursor:
+            if enough:
                 break
     parts = sorted(state_dir.glob("*.parquet"))
     if not parts:
@@ -102,7 +139,7 @@ def list_markets(api: Kalshi, series: str, o: argparse.Namespace) -> None:
 
 def ladders(series: str, o: argparse.Namespace) -> pd.DataFrame:
     d = pd.concat([pd.read_parquet(p) for p in sorted((o.out_dir / f"{series}_markets").glob("*.parquet"))], ignore_index=True)
-    d = d[d["close_time"] > pd.Timestamp(o.start, tz="UTC")]
+    d = with_strikes(d[d["close_time"] > pd.Timestamp(o.start, tz="UTC")])
     if o.end:
         d = d[d["close_time"] <= pd.Timestamp(o.end, tz="UTC")]
     return d
@@ -124,9 +161,10 @@ def event_candles(api: Kalshi, series: str, event: str, start: int, end: int, pe
 
 def near(part: pd.DataFrame, price: float, strikes: int) -> pd.DataFrame:
     """The markets whose level is among the closest ``strikes`` on each side of the price."""
-    level = part["floor_strike"].fillna(part["cap_strike"])
-    below = part[level <= price].assign(level=level).nlargest(strikes, "level")
-    above = part[level > price].assign(level=level).nsmallest(strikes, "level")
+    # The level goes in before the filter: assigned to an empty frame it would bring back every row, without a ticker.
+    d = part.assign(level=part["floor_strike"].fillna(part["cap_strike"]))
+    below = d[d["level"] <= price].nlargest(strikes, "level")
+    above = d[d["level"] > price].nsmallest(strikes, "level")
     return pd.concat([below, above])
 
 
@@ -183,6 +221,8 @@ def quotes(api: Kalshi, o: argparse.Namespace) -> None:
             return series, event, close, [], -1
         rows: list[tuple] = []
         chosen = near(part, price, o.strikes)
+        if chosen.empty:
+            return series, event, close, [], -1
         for t in chosen["ticker"]:
             answer = api.get(f"/historical/markets/{t}/candlesticks", start_ts=start, end_ts=end, period_interval=period)
             rows += [candle_row(t, c) for c in (answer or {}).get("candlesticks") or []]
@@ -207,7 +247,7 @@ def quotes(api: Kalshi, o: argparse.Namespace) -> None:
                 atomic_write_parquet(new, path)
             with (o.out_dir / series / "ledger.jsonl").open("a") as handle:
                 for _, event, close, rows, asked in group:
-                    if asked >= 0:  # without an index there was no price to choose by: a later run tries again
+                    if asked >= 0:  # no price to choose by, or no strike to choose: a later run tries again
                         handle.write(json.dumps({"event": event, "close": close.isoformat(), "strikes": asked, "candles": len(rows)}) + "\n")
 
     with ThreadPoolExecutor(o.workers) as pool:

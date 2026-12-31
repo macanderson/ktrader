@@ -27,7 +27,7 @@ export function importProblem(file, specifier) {
   const home = workspaceOf(file)
   const allowed = MAY_IMPORT[home]
   if (!allowed)
-    return `${home} is not in packages/platform-tests/boundaries/table.js. Say there what it may import.`
+    return `${home} is not in packages/platform-tests/boundaries/table.js. Say there, and in packages/eslint-config/boundaries.js, what it may import.`
 
   if (specifier.startsWith(PRIVATE_SCOPE))
     return "Private packages are never imported by name. The loader finds them through the setting CONTRACT_PACKAGES."
@@ -46,7 +46,7 @@ export function importProblem(file, specifier) {
   if (!isOurs || name === undefined) return null
   const target = folderOf(name)
   if (target !== home && !allowed.includes(name) && !TOOLS.includes(name))
-    return `${home} may not import ${specifier.startsWith(SCOPE) ? SCOPE : ""}${name}. The list is in packages/platform-tests/boundaries/table.js.`
+    return `${home} may not import ${specifier.startsWith(SCOPE) ? SCOPE : ""}${name}. The list is in packages/platform-tests/boundaries/table.js, and again in packages/eslint-config/boundaries.js.`
   return botOnlyProblem(file, target, `src/${path.join("/")}`)
 }
 

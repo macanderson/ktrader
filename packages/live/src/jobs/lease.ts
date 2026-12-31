@@ -3,9 +3,11 @@
  * that a second run started in the meantime leaves the work to the first one.
  * A lease runs out by itself: a run that crashed blocks nobody for long.
  *
- * Learning asks for the lease every minute, the datasets and the archive a few times
- * an hour. So these two wait for it (`waitForLease`), and while somebody waits nobody
- * else gets it. Without that, learning that is behind takes it every time.
+ * Learning asks for Kalshi's lease every minute, the datasets, the archive and the nights
+ * a few times an hour. So these three wait for it (`waitForLease`), and while somebody
+ * waits nobody else gets it. Without that, learning that is behind takes it every time.
+ * Learning, the earlier days and the recorder's nightly check only take it when it is
+ * free (`takeLease`).
  */
 import { randomUUID } from "node:crypto"
 
@@ -17,9 +19,9 @@ import type { Clock } from "../clock"
 import { sleep } from "./report"
 
 /**
- * The lease of every job that reads Kalshi's past in bulk: learning, the
- * datasets and the archive. Kalshi counts requests by address, so only one of
- * them reads at a time, and together they stay as slow as one.
+ * The lease of every job that reads Kalshi's past in bulk: the six named above. Kalshi
+ * counts requests by address, so only one of them reads at a time, and together they
+ * stay as slow as one.
  */
 export const KALSHI_LEASE = "kalshi"
 

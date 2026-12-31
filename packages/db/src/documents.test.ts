@@ -196,6 +196,27 @@ describe("datasets", () => {
     expect(await loadDataset(store, "windows")).toEqual(before)
   })
 
+  it("keep the shards of the version before when the answer of the store got lost", async () => {
+    const one = await saveShard(store, "windows", day(0))
+    const two = await saveShard(store, "windows", day(1))
+    const before = await publishDataset(store, about, [one])
+    let isLost = false
+    const losing: DocumentStore = {
+      ...store,
+      compareAndSwap: async (...write) => {
+        const etag = await store.compareAndSwap(...write)
+        if (isLost) return etag
+        isLost = true
+        return null
+      },
+    }
+    const manifest = await publishDataset(losing, about, [two])
+    expect(isLost).toBe(true)
+    expect(manifest.retired).toEqual([one.name])
+    expect(await loadDataset(store, "windows")).toEqual(manifest)
+    expect(await readShard(store, before, one)).not.toBeNull()
+  })
+
   it("cannot be published with a shard that is not there", async () => {
     const shard = await saveShard(store, "windows", day(0))
     await expect(

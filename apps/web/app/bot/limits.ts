@@ -89,7 +89,7 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
     ...count(
       "maxOrderContracts",
       "Most contracts in one order",
-      "On paper, a larger order is made smaller to fit."
+      "A larger order is made smaller to fit."
     ),
     kind: "contracts",
     min: 1 / CONTRACT,

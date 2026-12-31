@@ -96,6 +96,7 @@ import {
   endingOf,
   expectedEdge,
   followsEdge,
+  hasSmallestTrade,
   isOlder,
   isShortOfCash,
   isWrongSize,
@@ -151,7 +152,7 @@ import type {
   TradedLeg,
 } from "@ktrader/core/plan-legs"
 import type { Tails } from "@ktrader/core/pricing/fair-value"
-import { numbersOf } from "@ktrader/core/pricing/nightly"
+import { numbersOf, onNight } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import {
   countSpeed,
@@ -199,6 +200,7 @@ import {
   givenUp,
   isHopeless,
   isOver,
+  isSaleOrder,
   noteFill,
   noteOrder,
   openOrders,
@@ -326,7 +328,7 @@ import type { LegGain, LegGains, LegRun } from "./legs"
 import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
-import { nightsProblem, onNight } from "./nights"
+import { nightsProblem } from "./nights"
 import { recordWith } from "./paper-record"
 import {
   booksOf,
@@ -2049,7 +2051,8 @@ export class Trader {
     this.bookedAt = now
     this.cash.want(now)
     look.hasNews = true
-    const isSale = draft.ledger[clientId]?.order.reduceOnly ?? false
+    const filled = draft.ledger[clientId]
+    const isSale = filled !== undefined && isSaleOrder(filled)
     this.trace(
       look,
       "order",
@@ -2382,7 +2385,8 @@ export class Trader {
     const { draft } = look
     const { clientId, ticker, filledQty, expiresTs } = order
     const spec = draft.markets[ticker]
-    if (!spec || order.reduceOnly) return
+    const tracked = draft.ledger[clientId]
+    if (!spec || isSaleOrder(tracked ?? { order })) return
     const runId = this.runOf(draft, clientId)
     const { run } = draft
     if (runId === null || !run || runId !== run.id) return
@@ -2395,11 +2399,11 @@ export class Trader {
         return one ? marketKey(rule, one) === marketKey(rule, spec) : false
       }
       const isFirst = !Object.values(draft.ledger).some(
-        ({ order: other }) =>
+        ({ order: other, isSale }) =>
           isSameMarket(other.ticker) &&
           other.clientId !== clientId &&
           other.filledQty > 0 &&
-          !other.reduceOnly &&
+          !isSaleOrder({ order: other, isSale }) &&
           isOver(other) &&
           this.runOf(draft, other.clientId) === runId &&
           legOfOrder(run, other) === leg
@@ -2487,21 +2491,9 @@ export class Trader {
     // The gateway has just started, and what the last process left open is taken in. Or the account was read before the first start.
     const { shown } = look
     if (!shown) return
-    if (
-      shown.cash !== null &&
-      shown.positions !== null &&
-      draft.mode !== "paper"
-    )
+    // Nothing is shown on paper. At an exchange a person trades on the same account, also while the bot is not running. The lists that follow take what the account holds.
+    if (shown.cash !== null && shown.positions !== null)
       this.takeCash(look, shown.cash, now, shown.positions)
-    else if (shown.cash !== null && isClean(draft, look.held))
-      this.moveCash(look, shown.cash)
-    // At an exchange a person trades on the same account, also while the bot is not running. The lists that follow take what the account holds.
-    if (shown.positions !== null && draft.mode === "paper")
-      look.mismatch ??= positionMismatch(
-        draft.account,
-        shown.positions,
-        this.comparable(look, shown.positions, -Infinity)
-      )
   }
 
   /**
@@ -3648,7 +3640,8 @@ export class Trader {
     const follows =
       money !== null && followsEdge(money) && sizes.followsEdge === true
     const reading = this.edgeOf(books, tally, now, from)
-    const sentence = edgeSentence(reading, follows, from)
+    const hasLeast = money !== null && hasSmallestTrade(money)
+    const sentence = edgeSentence(reading, follows, from, hasLeast)
     return { ...reading, follows, sentence }
   }
 
@@ -3737,7 +3730,7 @@ export class Trader {
     const found = this.options.engine.view(spec.ticker, now, numbers, tails)
     if (!found) return null
     if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
-    const seen = numbers ? onNight(found) : found
+    const seen = onNight(numbers, found)
     const { ticker } = spec
     const orders = openOrders(draft.ledger).map((one) => this.sent.dated(one))
     if (run && leg !== null)
@@ -4016,7 +4009,10 @@ export class Trader {
           held
         )
         const opensNothing = isSale || isClosing
-        if (!mayOpen && !opensNothing) continue
+        if (!mayOpen && !opensNothing) {
+          this.freeTurn(look, spec, before, leg)
+          continue
+        }
         const fitted =
           money !== null && !opensNothing && isAlone
             ? this.fit(look, view, planned, money, leg)
@@ -4059,7 +4055,8 @@ export class Trader {
               request,
               (check.ok ? null : afforded.short) ?? refusal,
               leg,
-              !check.ok && check.forMoney
+              !check.ok && check.forMoney,
+              isSale
             )
           if (outcome !== null)
             outcome = isOld ? "old_price" : check.ok ? "exchange" : "limit"
@@ -4067,15 +4064,17 @@ export class Trader {
           continue
         }
         // An id that was used before is never sent again, whatever asks for it.
-        const ledger = startOrder(draft.ledger, afforded.command, now)
+        const ledger = startOrder(draft.ledger, afforded.command, now, isSale)
         if (ledger === null) continue
         draft.ledger = ledger
         draft.markets = { ...draft.markets, [ticker]: spec }
-        if (!request.reduceOnly) {
+        // What waits for the log before it leaves has its line there: a sale that waits at the target too.
+        if (!request.reduceOnly) this.signal(look, view, request, leg.id)
+        // That sale opens nothing, although it goes without `reduceOnly`.
+        if (!isSale) {
           // A rule without turns tries again by itself after a short pause.
           if (turn !== null)
             this.tries.set(request.clientId, { memory, before, turn })
-          this.signal(look, view, request, leg.id)
           this.count(look, window, leg.id, "ordered")
           // The bid of the turn was refused, and a look later there is money for the turn after all.
           if (turn !== null) {
@@ -4546,8 +4545,10 @@ export class Trader {
     const { clientId, ticker } = request
     const spec = saved?.markets[ticker] ?? this.specs.get(ticker)
     if (!saved || !spec) return
+    const reduceOnly = isSaleOrder(saved.ledger[clientId] ?? { order: request })
+    const text = sentWords(spec, { ...request, reduceOnly })
     this.options.trace?.(
-      { level: "info", kind: "order", ticker, text: sentWords(spec, request) },
+      { level: "info", kind: "order", ticker, text },
       this.runOf(saved, clientId)
     )
   }
@@ -4668,6 +4669,7 @@ export class Trader {
    * A signal that the limits turned down is written down once for each reason, not at every try. A rule that buys in turns decides anew in each, so there it is once for each turn.
    *
    * @param forMoney Whether money alone stood in the way. Then the signal still counts in the measure of the edge.
+   * @param isSale Whether it is a sale that waits at the target. It buys nothing, whatever stood in the way.
    */
   private refuse(
     look: Look,
@@ -4675,11 +4677,12 @@ export class Trader {
     request: OrderRequest,
     reason: string,
     leg: TradedLeg,
-    forMoney = false
+    forMoney = false,
+    isSale = false
   ): void {
     const { ticker, closeTs } = view.spec
     const side = request.book === "bid" ? "yes" : "no"
-    if (forMoney) this.countUnbought(look, view, side, leg)
+    if (forMoney && !isSale) this.countUnbought(look, view, side, leg)
     const { every } = leg.rule
     const turn =
       every === undefined
@@ -4697,7 +4700,11 @@ export class Trader {
       look,
       "order",
       ticker,
-      refusedWords(view.spec, request, sentence(reason)),
+      refusedWords(
+        view.spec,
+        { ...request, reduceOnly: isSale },
+        sentence(reason)
+      ),
       "warn"
     )
     const seq = this.line(look, {
@@ -4882,7 +4889,10 @@ export class Trader {
     if (!this.isDue("retire", now, 60_000)) return
     const open = new Set(openOrders(draft.ledger).map(({ ticker }) => ticker))
     const gone = new Set<string>()
-    const shared = new Set(sharedMarkets(draft.shares))
+    const shared = new Set([
+      ...sharedMarkets(draft.shares),
+      ...sharedMarkets(draft.parts),
+    ])
     for (const [ticker, spec] of Object.entries(draft.markets)) {
       if (now < spec.closeTs + this.timing.retireMs) continue
       if ((draft.account.positions[ticker]?.qty ?? 0) !== 0) continue
@@ -5057,10 +5067,11 @@ export class Trader {
     this.askAccounts(venue, now)
     const { findResult } = this.options
     if (!findResult) return
-    // Also where two runs hold opposite sides, so that the account holds nothing: each of them needs the result.
+    // Also where two runs, or two strategies of one run, hold opposite sides, so that the account holds nothing: each of them needs the result.
     const waiting = new Set([
       ...openPositions(draft.account).map(({ ticker }) => ticker),
       ...sharedMarkets(draft.shares),
+      ...sharedMarkets(draft.parts),
     ])
     for (const ticker of waiting) {
       const spec = draft.markets[ticker]

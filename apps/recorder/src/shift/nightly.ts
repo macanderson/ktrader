@@ -33,7 +33,7 @@ import { enterFile, FIRST_DAY, manifestOf } from "./packer"
 import { SHIFTS } from "./parts"
 
 /** The hour (UTC) from which the day before is checked. The pack job runs ten minutes past it. */
-export const NIGHTLY_UTC_HOUR = 6
+const NIGHTLY_UTC_HOUR = 6
 
 /** Where the newest nightly line is kept. It holds counts and hours, never a price or a market. */
 export const NIGHTLY_STATUS = `${SHIFTS}/nightly.json`

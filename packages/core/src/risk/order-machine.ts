@@ -41,7 +41,17 @@ export interface TrackedOrder {
    * closes. See `OpenOrder`.
    */
   readonly mayHaveClosed: Qty
+  /** Set for a sale that waits at the profit target, which goes without `reduceOnly`. Read it with `isSaleOrder`: books from before this mark have none. */
+  readonly isSale?: boolean
 }
+
+/** Whether an order sells what the bot holds, whatever the exchange was told of it. */
+export const isSaleOrder = ({
+  order,
+  isSale,
+}: Pick<TrackedOrder, "isSale"> & {
+  readonly order: Pick<Order, "reduceOnly">
+}): boolean => isSale === true || order.reduceOnly
 
 /** By our own order id. */
 export type OrderLedger = Readonly<Record<string, TrackedOrder>>
@@ -144,11 +154,16 @@ export function commandsOf(
   })
 }
 
-/** Notes an order that is about to be sent. Null when its id was used before: then it must not be sent. */
+/**
+ * Notes an order that is about to be sent. Null when its id was used before: then it must not be sent.
+ *
+ * @param isSale Whether it sells what is held. Only a waiting sale has to say so: `reduceOnly` says it of every other one.
+ */
 export function startOrder(
   ledger: OrderLedger,
   { request, until }: Pick<NewOrder, "request" | "until">,
-  now: number
+  now: number,
+  isSale = false
 ): OrderLedger | null {
   if (Object.hasOwn(ledger, request.clientId)) return null
   const order: Order = {
@@ -162,7 +177,13 @@ export function startOrder(
     updatedTs: now,
     error: null,
   }
-  const tracked = { order, until, booked: 0, mayHaveClosed: 0 }
+  const tracked: TrackedOrder = {
+    order,
+    until,
+    booked: 0,
+    mayHaveClosed: 0,
+    ...(isSale && !request.reduceOnly && { isSale }),
+  }
   return { ...ledger, [request.clientId]: tracked }
 }
 
@@ -296,14 +317,6 @@ export const ordersToRenew = (
       ? [{ order, expiresTs: nextExpiry(until, now) }]
       : []
   })
-
-/** Forgets orders that ended before `ts`, so that a long run does not carry all of them along. */
-export const forgetOrders = (ledger: OrderLedger, ts: number): OrderLedger =>
-  Object.fromEntries(
-    Object.entries(ledger).filter(
-      ([, { order }]) => !isOver(order) || order.updatedTs >= ts
-    )
-  )
 
 /** As far ahead as an order may expire, in whole seconds, but not longer than the rule wants it. */
 const nextExpiry = (until: number, now: number): number =>

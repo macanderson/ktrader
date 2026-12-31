@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { SESSION_MS } from "../owner/session"
 import { fakeStorage } from "./testing"
 import {
   accountCookie,
@@ -14,11 +15,16 @@ describe("the account's cookie", () => {
   it("is read back from what a page sees", () => {
     const line = accountCookie("owner", true)
     expect(line).toBe(
-      "ktrader-account=owner; Path=/; Max-Age=2592000; SameSite=Lax; Secure"
+      "ktrader-account=owner; Path=/; Max-Age=34560000; SameSite=Lax; Secure"
     )
     expect(accountIn(`theme=dark; ${line.split(";")[0]}; other=1`)).toBe(
       "owner"
     )
+  })
+
+  it("outlasts the session, whose end is not signing out", () => {
+    const [, seconds] = /Max-Age=(\d+)/.exec(accountCookie("owner", true)) ?? []
+    expect(Number(seconds) * 1_000).toBeGreaterThan(SESSION_MS)
   })
 
   it("ends with an empty value, and then names nobody", () => {

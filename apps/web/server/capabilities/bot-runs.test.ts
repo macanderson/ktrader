@@ -99,6 +99,49 @@ function expectSame(
 }
 
 describe("while the bot is on the paper run", () => {
+  it("reads what the run and those before it made in dollars, cents and contracts", async () => {
+    const totals = {
+      ...{ orders: 1_003, qty: 10_000, days: 98 },
+      ...{ pnl: 5_250_000, perContract: 52_500, margin: 34_000 },
+    }
+    const read = {
+      ...{ orders: 1_003, contracts: 100, days: 98 },
+      ...{ profitDollars: 5.25, centsAContractAfterFees: 5.25 },
+      plusOrMinusCents: 3.4,
+    }
+    const verdict = {
+      ...{ ...totals, ts: NOW, fall: 2_000_000 },
+      result: "passed",
+      ...{ lines: { perContract: 10_000, fall: 3_000_000 }, since: totals },
+    } as const
+    const of = { totals, fall: 2_000_000, verdicts: [verdict] }
+    const openedTs = NOW - 1_000
+    await writeBotStatus(tools.store, PAPER, {
+      ...{ ...botStatus("paper"), ...NEWEST, paperOpenedTs: openedTs },
+      paperRecord: { ...of, openedTs, nextLook: 2_500 },
+      endedPaperRuns: [{ ...of, openedTs: 0, endedTs: openedTs }],
+    })
+    const answer = await invoke("bot_status", { bot: "paper" }, asker)
+    if (!answer.ok) throw new Error(answer.refusal.error)
+    const { bot } = answer.value.value as { bot: Record<string, unknown> }
+    const run = {
+      ...{ ...read, largestFallDollars: 2 },
+      verdicts: [
+        {
+          ...{ ...read, result: "passed", largestFallDollars: 2 },
+          time: new Date(NOW).toISOString(),
+          ...{ passesAboveCentsAContract: 1, deepFallDollars: 3 },
+          ordersSinceTheLastVerdict: read,
+        },
+      ],
+    }
+    expect(bot.paperRun).toEqual({
+      ...{ ...run, since: new Date(openedTs).toISOString() },
+      nextVerdictAtOrders: 2_500,
+    })
+    expect(bot.endedPaperRuns).toMatchObject([run])
+  })
+
   /** No order of it has a result yet. */
   const ENDS =
     "This ends the paper run, which cannot be taken up again, and opens a new paper account with $100 and the standard trading settings. The trade record stays."

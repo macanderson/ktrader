@@ -335,7 +335,7 @@ def build_quotes(state: State) -> dict[str, pd.DataFrame]:
 
 
 def slice_sources() -> list[Path]:
-    return sorted((KALSHI / "exchange/slices").glob("part-*.parquet")) + QUOTE_SOURCES[2:]
+    return sorted((KALSHI / "exchange/slices").glob("part-*.parquet")) + [KALSHI / "kxbtc15m_markets.parquet", *QUOTE_SOURCES[2:]]
 
 
 def build_prints(state: State) -> dict[str, pd.DataFrame]:

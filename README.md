@@ -18,7 +18,8 @@
 </p>
 
 ktrader watches Kalshi's short contracts, asset class by asset class: 15-minute
-up/down markets and hourly price levels on coins and stock indexes.
+up/down markets and hourly price levels on coins. Contracts on stock indexes and
+other prices have a page so far, and no odds.
 ktrader works out its own odds, compares them with Kalshi's
 price and takes off the costs. What's left is the edge. When there isn't enough
 left, ktrader says wait.
@@ -155,10 +156,15 @@ This is a [pnpm](https://pnpm.io) workspace, built with
 and `packages/core` imports no other part of ktrader. The one exception: the web
 app also runs the recorder in short shifts.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme/packages-dark.png">
-  <img src="docs/brand/readme/packages-light.png" alt="Four layers. Programs: apps/web, apps/bot and apps/recorder. Shared parts: packages/ui and packages/live. Connections: packages/kalshi, packages/feeds and packages/db. Engine: packages/core." width="100%">
-</picture>
+| Layer        | Workspaces                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Programs     | `apps/web`, `apps/bot`, `apps/engine`, `apps/stream`, `apps/recorder`, `apps/cli`, `apps/stella`                                      |
+| Shared parts | `packages/ui`, `packages/live`, `packages/contracts`, `packages/capabilities`, `packages/agent`, `packages/billing`, `packages/vault` |
+| Connections  | `packages/kalshi`, `packages/feeds`, `packages/db`                                                                                    |
+| Engine       | `packages/core`                                                                                                                       |
+
+[`packages/eslint-config/boundaries.js`](packages/eslint-config/boundaries.js) says for each one what
+it may import. `apps/tape` is written in Go and stands outside the workspace.
 
 ### Where to make a change
 
@@ -180,16 +186,16 @@ app also runs the recorder in short shifts.
 
 ## Commands
 
-| Command                            | What it does                                          |
-| ---------------------------------- | ----------------------------------------------------- |
-| `pnpm --filter web dev`            | Starts the web app                                    |
-| `pnpm --filter bot dev`            | Starts the bot, and restarts it when its code changes |
-| `pnpm dev`                         | Starts both                                           |
-| `pnpm check`                       | Runs lint, type checks and unit tests everywhere      |
-| `pnpm --filter @ktrader/core test` | Runs the unit tests of one package                    |
-| `pnpm build`                       | Builds the web app for production                     |
-| `pnpm --filter web e2e`            | Builds the app and tests it in a real browser         |
-| `pnpm format`                      | Formats every file                                    |
+| Command                            | What it does                                           |
+| ---------------------------------- | ------------------------------------------------------ |
+| `pnpm --filter web dev`            | Starts the web app                                     |
+| `pnpm --filter bot dev`            | Starts the bot, and restarts it when its code changes  |
+| `pnpm dev`                         | Starts the web app, the bot, the engine and the stream |
+| `pnpm check`                       | Runs lint, type checks and unit tests everywhere       |
+| `pnpm --filter @ktrader/core test` | Runs the unit tests of one package                     |
+| `pnpm build`                       | Builds the web app for production                      |
+| `pnpm --filter web e2e`            | Builds the app and tests it in a real browser          |
+| `pnpm format`                      | Formats every file                                     |
 
 Run `pnpm check` and `pnpm build` one after the other, because they use the same
 build folder. Before the first browser test, install its browser:
@@ -223,7 +229,7 @@ up most:
 | [Platform](docs/platform.md)         | The design for many customers                         |
 | [Bot](docs/bot.md)                   | Settings, limits, commands and what the tests prove   |
 | [Agent](docs/agent.md)               | The in-app agent, MCP, the command line and its rules |
-| [Scheduled jobs](docs/jobs.md)       | The seven jobs and when they run                      |
+| [Scheduled jobs](docs/jobs.md)       | The scheduled jobs and when they run                  |
 | [Running it](docs/operations.md)     | What watches what, and what to do when it fails       |
 | [Recorder](apps/recorder/README.md)  | What is recorded, and how to run it                   |
 | [Decisions](docs/adr/README.md)      | What was decided, why, and what was turned down       |

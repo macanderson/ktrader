@@ -50,8 +50,6 @@ const SEALED = Date.UTC(2026, 11, 20, 17, 7)
 export const SAMPLE_CLOCKS = {
   /** In the sealed weeks. Some of what finished in the last 30 days is sealed, some is not. */
   sealed: SEALED,
-  /** The same records an hour on, when no job has run since. */
-  behind: SEALED + HOUR,
   /** When nothing has been sealed for weeks. */
   opened: LATER + 7 * MINUTE,
   /** No store answers. */
@@ -389,8 +387,6 @@ export async function sampleSources(name: string): Promise<Sources> {
       store: brokenStore,
       openDb: noAnswer,
     }
-  const { viewer, db, store } = await records(
-    name === "behind" ? "sealed" : name
-  )
+  const { viewer, db, store } = await records(name)
   return { sample: name, now, viewer, store, openDb: () => Promise.resolve(db) }
 }

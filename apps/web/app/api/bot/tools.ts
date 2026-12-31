@@ -94,7 +94,8 @@ export async function onList(
   const bot = list?.bots.find((listed) => listed.id === id)
   if (!bot) return NOT_ON_LIST
   const viewer = ownerOfBot(one.viewer, bot)
-  return { ok: true, value: { ...one, viewer, name: bot.name } }
+  const isAway = bot.archivedTs !== null
+  return { ok: true, value: { ...one, viewer, name: bot.name, isAway } }
 }
 
 /** What a route does with the bot that the request names. */

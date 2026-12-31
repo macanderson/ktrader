@@ -5,6 +5,7 @@
  */
 import type { CalendarEvent } from "@ktrader/core"
 import type { Learned } from "@ktrader/core/learning/trust"
+import type { NightlyNumbers } from "@ktrader/core/pricing/nightly"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 
 export interface StartData {
@@ -12,5 +13,7 @@ export interface StartData {
   closes?: MinuteClose[]
   /** What results have taught about our own odds, by series. */
   learned?: Record<string, Learned>
+  /** The newest nights of every coin, for a followed rule whose odds go by them. */
+  nightly?: NightlyNumbers
   events?: CalendarEvent[]
 }

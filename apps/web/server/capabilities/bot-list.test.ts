@@ -103,6 +103,23 @@ describe("an agent", () => {
     expect(await enabled(ownerOfBot(OWNER, first))).toBe(true)
   })
 
+  it("reads each of our best setups as an input for the bot that it asked about", async () => {
+    await ask("bot_create", { ...PAPER, name: "Second paper" })
+    await ask("bot_create", real("Second real"))
+    for (const name of ["Second paper", "Second real"]) {
+      const id = await idOf(name)
+      const read = (await ask("bot_status", { bot: id })) as {
+        bestSetups: { setups: Record<string, unknown>[] } | null
+      }
+      const inputs = (read.bestSetups?.setups ?? []).map((setup) =>
+        Object.entries(setup).filter(([key]) => key.startsWith("inputOf"))
+      )
+      expect(inputs.length, name).toBeGreaterThan(0)
+      for (const input of inputs)
+        expect(input, name).toMatchObject([[expect.any(String), { bot: id }]])
+    }
+  })
+
   it("gives a bot with real money a contract type and a share, and the others keep the rest", async () => {
     const made = await ask("bot_create", real())
     expect(made.details).toContainEqual({
@@ -254,6 +271,21 @@ describe("an agent", () => {
     const { newestChanges, bots: listed } = await ask("bots_list", {})
     expect(newestChanges).toEqual({ state: "unreachable" })
     expect(listed).toHaveLength(2)
+  })
+
+  it("cannot start or change a bot that was put away, and still reads it", async () => {
+    await ask("bot_create", PAPER)
+    const bot = await idOf("Above 98")
+    await ask("bot_put_away", { bot })
+    const other = { bot, strategy: "version:above-98@1" }
+    for (const [name, input] of [
+      ["bot_start", { bot, minutes: null }],
+      ["bot_assign_strategy", other],
+      ["bot_start_over", other],
+    ] as const)
+      expect((await refusal(name, input)).error, name).toMatch(/was put away/)
+    expect(await ask("bot_status", { bot })).toMatchObject({ id: bot })
+    await ask("bot_stop", { bot })
   })
 
   it("is told of a bot that is not on the list", async () => {

@@ -187,6 +187,7 @@ import {
   OLD_LONGEST_ARM_MS,
   oldForStrategy,
   PAPER_RUN_LIMITS_FIXED,
+  PUT_AWAY_BOT,
 } from "../../bot/words"
 import { marketName, nameInSentence } from "../../strategies/markets"
 import { isStrategyRef, ruleOf } from "../../strategies/names"
@@ -205,6 +206,8 @@ export interface BotTools {
   viewer: BotOwner
   /** What a bot of the list is called. Left out for the two from before the list. */
   name?: string
+  /** Whether it was put away: its past is still read, and it takes no command but a stop. Left out, it is in use. */
+  isAway?: boolean
   store: DocumentStore
   /** The database, or null when none is connected. Rejects when it cannot be reached. */
   openDb: () => Promise<Db | null>
@@ -268,6 +271,20 @@ const MODE_WORDS: Record<Exclude<RunMode, "live">, string> = {
 
 /** The bot as it stands. Missing storage and a bot that never ran are answers, not failures. */
 export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
+  const answer = await readFromFiles(tools)
+  if (!answer.ok) return answer
+  const { status } = answer.value
+  if (!status?.endedPaperRuns?.length) return answer
+  const endedPaperRuns = withoutDeleted(
+    status.endedPaperRuns,
+    await readDeleted(tools),
+    botIdOf(tools.viewer)
+  )
+  return yes({ ...answer.value, status: { ...status, endedPaperRuns } })
+}
+
+/** `readBot` from file storage alone: the ended paper runs can hold what the owner deleted. */
+async function readFromFiles(tools: BotTools): Promise<Answer<BotReading>> {
   const { viewer, store, sample } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const now = tools.now()
@@ -287,14 +304,6 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
     logError("reading the bot's status", error)
     statusUnreachable = true
   }
-  if (status?.endedPaperRuns?.length)
-    status = {
-      ...status,
-      endedPaperRuns: withoutDeleted(
-        status.endedPaperRuns,
-        await readDeleted(tools)
-      ),
-    }
   return yes(
     readingOf({
       side: sideOf(viewer),
@@ -314,12 +323,15 @@ export async function readBot(tools: BotTools): Promise<Answer<BotReading>> {
   )
 }
 
-/** What both accounts are worth, and which rule to follow by hand. */
+/** What both accounts are worth, and which rule to follow by hand. Every open page asks for it, so it never wakes the database. */
 export async function readAccounts(
   real: BotTools,
   paper: BotTools
 ): Promise<Answer<Accounts>> {
-  const [first, second] = await Promise.all([readBot(real), readBot(paper)])
+  const [first, second] = await Promise.all([
+    readFromFiles(real),
+    readFromFiles(paper),
+  ])
   if (!first.ok) return first
   return second.ok ? yes(accountsOf(first.value, second.value)) : second
 }
@@ -856,12 +868,12 @@ export async function deleteRun(
 /** The shortest permission that can be asked for. */
 const SHORTEST_ARM_MS = MINUTE
 
-/** What the page sent as a command for this bot, or the answer that says why it is none. */
 /** `planKey`, or nothing. A command with one that cannot be read is refused: it asked for a check. */
 const isPlanKey = (value: unknown): value is string | undefined =>
   value === undefined ||
   (typeof value === "string" && /^[\w-]{1,100}$/.test(value))
 
+/** What the page sent as a command for this bot, or the answer that says why it is none. */
 function parseCommand(
   body: unknown,
   side: BotSide
@@ -1398,6 +1410,9 @@ export async function sendCommand(
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const command = parseCommand(body, sideOf(viewer))
   if ("ok" in command) return command
+  // The bot's program runs only what is in use, so nothing would come of the command.
+  if (tools.isAway && !TAKES_RISK_AWAY[command.kind])
+    return no(409, "bad_bot", PUT_AWAY_BOT)
   if (store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
   const entry: CommandEntry = {

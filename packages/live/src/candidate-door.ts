@@ -1,16 +1,19 @@
 /**
- * The door of the list of candidate rules: on which series a candidate can be judged,
- * from when on, and which of them can stand together in one candidate.
+ * The door of the list of candidate rules: which rules the saved days can answer, on which
+ * series a candidate can be judged, from when on, and which of them can stand together in
+ * one candidate.
  * `candidate-store.ts` asks it for every entry.
  *
  * An entry can never be changed or taken out. One that names a series on which it can
  * never be judged would take no round at all, because a day counts for a candidate only
- * with all of its series (`judgeDay`), and its place would be lost. So the door is the
+ * with all of its series (`judgeDay`), and its place would be lost. One whose rule the saved
+ * days cannot answer would never trade, or be judged as another rule. So the door is the
  * only moment at which that can be put right.
  */
 import type { Rule, RuleMarket } from "@ktrader/core"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import { parseRule } from "@ktrader/core/rules/schema"
+import { barsProblem } from "@ktrader/core/sim/backtest"
 import { needsOf } from "@ktrader/core/watch/candidate-day"
 import type {
   CandidateEntry,
@@ -160,6 +163,22 @@ function togetherWords(
     return `The contracts of these series do not trade for the same time: ${groups.join(", ")}. A candidate is judged on contracts that open and close together. Name series of one length, and write a candidate down for each length.`
   }
   return null
+}
+
+/** A saved day has one price a minute (`barsOf` in bars.ts). */
+const SAVED_STEP_SECONDS = 60
+
+/**
+ * Why the days that the judge replays cannot answer the rule of a wish, in words for
+ * whoever asked. Null when they can, and for what is no rule: `addCandidate` refuses that
+ * in its own words. An entry that is listed already stays as it is.
+ */
+export function candidateRuleProblem(rule: unknown): string | null {
+  const parsed = parseRule(rule)
+  if (!parsed.ok) return null
+  if (parsed.rule.entry.kind === "big_orders")
+    return "The saved days do not say how large orders were, so this rule could never trade there. Write down one with another signal."
+  return barsProblem(parsed.rule, SAVED_STEP_SECONDS)
 }
 
 /**

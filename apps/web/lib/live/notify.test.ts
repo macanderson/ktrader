@@ -299,6 +299,10 @@ describe("browserBanner", () => {
     expect(notificationAccess()).toBe("default")
     expect(await browserBanner.ask()).toBe(true)
     expect(shown.map(({ title }) => title)).toEqual(["Notifications are on"])
+    // Calls and the bot's buys have a switch each, and either one asks.
+    expect(shown[0]?.options.body).toBe(
+      "The alerts you turned on show up here while you look elsewhere."
+    )
 
     browserBanner.show(edge("yes"))
     browserBanner.show(settled("yes"))

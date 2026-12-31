@@ -2,6 +2,13 @@ import { fileURLToPath } from "node:url"
 import { defineConfig } from "vitest/config"
 
 export default defineConfig({
+  test: {
+    setupFiles: [
+      fileURLToPath(
+        new URL("../../scripts/tests-stay-here.mjs", import.meta.url)
+      ),
+    ],
+  },
   // Next.js keeps JSX for its own compiler, so the tests have to turn it into code themselves.
   oxc: { jsx: { runtime: "automatic" } },
   resolve: {
