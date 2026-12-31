@@ -16,7 +16,7 @@ import { paidFor } from "../market"
 import type { Ending, Side } from "../market"
 import { isSaleOrder } from "../orders"
 import type { LedgerFill, LedgerTrade } from "../records/run-ledger"
-import type { TurnOutcome } from "../records/turn-counts"
+import type { KeptTurn, TurnOutcome } from "../records/turn-counts"
 import { bestOffer, onYesScale } from "../rules/side"
 import { CONTRACT } from "../units"
 import type { Micros } from "../units"
@@ -24,14 +24,6 @@ import { causeOfLine, causeOfTurn, MISS_CAUSES } from "./causes"
 import type { MissCause } from "./causes"
 import { capturedMarket, lookOf, profitOf } from "./signals"
 import type { CapturedVersion, PossibleSignal } from "./signals"
-
-/** What the bot counted one turn as. Kept by the bot, because its log has only the turns that wanted an order. */
-export interface KeptTurn {
-  leg: string | null
-  ticker: string
-  turn: number
-  outcome: TurnOutcome
-}
 
 /** What one run of the bot left of the day. */
 export interface CapturedRun {

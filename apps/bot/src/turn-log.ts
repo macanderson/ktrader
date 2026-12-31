@@ -81,12 +81,10 @@ export class TurnLog {
       const { saved, etag }: Hour =
         this.known?.hour === hour
           ? this.known
-          : await document
-              .load(store)
-              .then(({ value, etag }) => ({
-                saved: value ?? { runs: {} },
-                etag,
-              }))
+          : await document.load(store).then(({ value, etag }) => ({
+              saved: value ?? { runs: {} },
+              etag,
+            }))
       const merged = mergeTurns(saved, turns)
       const written = await document.replace(store, merged, etag)
       if (written !== null) {

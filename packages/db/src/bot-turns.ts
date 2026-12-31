@@ -9,9 +9,8 @@
  * Two processes can write while one hands over, so it is saved with compare and swap and
  * both are merged. A process that dies loses its last minute.
  */
-import type { KeptTurn } from "@ktrader/core/capture/ledger"
 import { TURN_OUTCOMES } from "@ktrader/core/records/turn-counts"
-import type { TurnOutcome } from "@ktrader/core/records/turn-counts"
+import type { KeptTurn, TurnOutcome } from "@ktrader/core/records/turn-counts"
 
 import type { DocumentStore } from "./blob"
 import { botFolder } from "./bot-owner"
