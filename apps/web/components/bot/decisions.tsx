@@ -31,6 +31,7 @@ import {
   minuteWords,
   nextWords,
   noCallWords,
+  sideRuleWords,
 } from "@/app/bot/live-words"
 import type { Sent } from "@/app/bot/store"
 import { updateCommand } from "@/app/bot/words"

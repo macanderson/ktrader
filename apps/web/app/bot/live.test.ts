@@ -26,7 +26,6 @@ import type { LiveView } from "./live"
 import {
   botWords,
   buyNews,
-  calledWords,
   comparedWords,
   contractWords,
   goalWords,
@@ -35,7 +34,6 @@ import {
   nextWords,
   noCallWords,
   partWords,
-  windowWords,
 } from "./live-words"
 import { readingOf } from "./reading"
 
@@ -540,7 +538,6 @@ describe("a bot that trades several strategies", () => {
       readsPrices: false,
       cells: [],
     })
-    expect(windowWords(view)).toBe("ktrader does not know these contracts")
     expect(botWords(view)).toBe("ktrader does not know these contracts.")
   })
 
@@ -548,7 +545,6 @@ describe("a bot that trades several strategies", () => {
     // Thursday, 4 AM in New York.
     const night = viewWith({ now: Date.parse("2026-12-10T09:00:00Z") })
     expect(night).toMatchObject({ window: null, pause: { why: "maintenance" } })
-    expect(windowWords(night)).toBe("Kalshi is closed for maintenance")
     expect(botWords(night)).toBe("Kalshi is closed for its weekly maintenance.")
 
     const closed: LiveView = {
@@ -556,7 +552,6 @@ describe("a bot that trades several strategies", () => {
       part: { ...night.part, series: "KXETH15M" },
       pause: { why: "closed", until: 0 },
     }
-    expect(windowWords(closed)).toBe("Ethereum is closed now")
     expect(botWords(closed)).toBe("Ethereum is closed now.")
   })
 
@@ -715,7 +710,6 @@ describe("a bot that trades whole hours", () => {
     expect(view.contract).toBeNull()
     expect(view.cells).toHaveLength(13)
     expect(view.cells.every(({ state }) => state === "ahead")).toBe(true)
-    expect(windowWords(view)).toBe("Hourly levels of 3 PM")
     expect(contractWords(view)).toBe(
       "Hourly levels of 3 PM, traded 2:45 – 3:00 PM"
     )
@@ -806,9 +800,6 @@ describe("a bot that trades whole hours", () => {
       ["btc", "bought at 2:46 PM for 55¢"],
       ["hour", "bought at 2:47 PM for 99¢"],
     ])
-    expect(calledWords(view)).toBe(
-      "Bitcoin, 3 PM above $50,000, called at 2:47 PM, and 1 more"
-    )
     const [, hourly] = buysNow(reading, null, now)
     expect(hourly && buyNews(hourly)).toEqual({
       ticker: levelAt(49_999.99),

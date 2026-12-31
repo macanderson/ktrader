@@ -38,18 +38,6 @@ function pauseWords({ part, pause }: Pick<LiveView, "part" | "pause">): string {
     : "Kalshi is closed for maintenance"
 }
 
-/** Beside the time that is left: what trades until then. */
-export function windowWords(
-  view: Pick<LiveView, "window" | "pause" | "part" | "kind">
-): string {
-  const { window, kind } = view
-  if (window === null) return pauseWords(view)
-  const { openTs, closeTs } = window
-  return kind === UPDOWN
-    ? `Contract ${timeRange(openTs, closeTs)}`
-    : `Hourly levels of ${hourOfDay(closeTs)}`
-}
-
 /** What the card is about: when it trades, and where its first side wins. */
 export function contractWords({
   window,
@@ -67,24 +55,6 @@ export function contractWords({
     return `${time}${target === null ? "" : `, UP wins at ${bitcoin(target, decimals)} or above`}`
   const level = contract === null ? null : levelOf(contract)
   return `Hourly levels of ${hourOfDay(window.closeTs)}, traded ${time}${level === null ? "" : `. YES wins at ${level} or above`}`
-}
-
-/** Beside the newest buy of all strategies: when it was called, and on what where the side alone does not say it. */
-export function calledWords({
-  calls,
-  parts,
-}: Pick<LiveView, "calls" | "parts">): string | null {
-  const [newest] = calls
-  if (newest === undefined) return null
-  const { ticker, turn } = newest
-  const name =
-    kindOf(ticker) !== UPDOWN
-      ? tickerName(ticker)
-      : parts.length > 1
-        ? (coinOfTicker(ticker)?.name ?? null)
-        : null
-  const more = calls.length > 1 ? `, and ${calls.length - 1} more` : ""
-  return `${name === null ? "Called" : `${name}, called`} at ${timeOfDay(turn)}${more}`
 }
 
 /** The title over the minutes of a window, and what each of their boxes shows. */

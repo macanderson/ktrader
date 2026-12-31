@@ -204,7 +204,12 @@ describe("a followed rule that goes by the nightly numbers", () => {
       })),
       ...inputs,
     })
-    push({ type: "hello", now: Date.now() })
+    push({
+      type: "hello",
+      mode: "poll",
+      now: Date.now(),
+      lifetimeMs: 290_000,
+    })
     push(markets(window))
     push(tick(50_060))
     push({
@@ -217,6 +222,7 @@ describe("a followed rule that goes by the nightly numbers", () => {
           ask: 5_900,
           bidQty: 10_000,
           askQty: 10_000,
+          last: null,
         },
       ],
     })
