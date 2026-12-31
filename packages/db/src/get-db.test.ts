@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
 
 import type * as Pg from "pg"
-import { expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { getDb, SchemaError } from "./client"
+import { getDb, poolLimits, SchemaError } from "./client"
 import { MIGRATIONS } from "./migrations"
 
 const { asked, log } = vi.hoisted(() => ({
@@ -73,4 +73,21 @@ it("only looks at which migrations there are, and refuses a database without the
     expect(question).toMatch(
       /^select "hash", "created_at" from "drizzle"\."ktrader_migrations"$/
     )
+})
+
+describe("the size of the pool", () => {
+  it("is the one for Neon and for functions unless a server asks for more", () => {
+    expect(poolLimits(undefined)).toEqual({ max: 3, idleTimeoutMillis: 5_000 })
+  })
+
+  it("is what a server of our own sets, and its connections outlive a quiet minute", () => {
+    const limits = poolLimits("10")
+    expect(limits).toMatchObject({ max: 10, keepAlive: true })
+    expect(limits.idleTimeoutMillis).toBeGreaterThan(60_000)
+  })
+
+  it("is refused when it is no number that makes sense", () => {
+    for (const size of ["", "0", "-1", "2.5", "many", "51"])
+      expect(() => poolLimits(size), size).toThrow("DATABASE_POOL_SIZE")
+  })
 })
