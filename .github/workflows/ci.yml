@@ -503,6 +503,7 @@ jobs:
       - secrets
       - recorder-image
       - tape
+      - widgets
       - lake-reference
       - bot-image
       - engine-image
