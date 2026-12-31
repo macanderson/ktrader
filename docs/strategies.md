@@ -154,8 +154,8 @@ pages and in the tests.
 
 - **A new idea is a new strategy version**, added at the end. Never change the rule of one
   that exists: its results would then belong to something else.
-- **What is in it** stays, because runs, orders and tests name it. What is listed and can be
-  picked is less: see "The bar" below.
+- **What is in it** stays, because runs, orders and tests name it. The owner deletes from the
+  lists, not from here: see "The list and what the owner deletes" below.
 - **Any rule can be traded**, also one that is not in the catalog. Commit it on the Backtest
   page, and the Strategies page lists it under "Your own".
 - **A bot that was assigned nothing** trades `learned-odds@5`: `defaultPlan` in
@@ -166,31 +166,31 @@ pages and in the tests.
 `packages/live` follows every strategy version on Kalshi's prices. `docs/architecture.md`
 says how.
 
-## The bar
+## The list and what the owner deletes
 
-ktrader lists and offers only strategies that made something in their tests and come within a
-tenth of the best one for the same contracts (the owner's decision of 30 December 2026).
-`packages/core/src/strategy/proven.ts` holds the rule. A strategy version passes in one of two ways:
+Every strategy version is listed, whatever it made, and so is every setup: the owner picks (the
+owner's decision of 31 December 2026). No page, no answer to an agent and no form hides one,
+marks it down or recommends one unasked. An agent says which is most likely the best when the
+owner asks.
 
-- **Alone:** its K Profit Score is above 1 and at least nine tenths of the best one on the
-  same series.
-- **In a setup:** it is a part of a setup that passes against the other setups of its asset
-  class. A setup is tested as one account, so it is judged as one.
+The owner deletes what they do not want (`apps/web/app/strategies/deleted.ts`), an agent with
+`strategy_delete`. A deleted strategy is in no list to pick from: the Strategies page, the
+markets, the forms of the Backtest and the Bot page, the setups that hold it, and the
+suggestions. `strategy_restore` or "Deleted" at the end of the page puts it back.
 
-Two things use the rule:
+- **A bot that has it keeps it.** Deleting writes one document of the web app and no command.
+- **A version stays in the catalog**, and the nights go on testing it, so its results have no gap
+  when it comes back. What a bot made with it keeps its name.
+- **A saved rule is deleted for good**, out of the database.
 
-- **`retired` in the catalog** marks a version that did not pass. `OFFERED_VERSIONS` leaves it
-  out, and every list and every form that offers a strategy reads that: the Strategies page, the
-  Backtest page, "Change strategies" and the proposals. A person or an agent sets the mark in a
-  pull request, after a look at the nightly scores. Nothing sets it by itself.
-- **`standingsFrom`** in `packages/live/src/standings.ts` says how each version stands by the
-  scores of last night. The Strategies page and `strategies_list` show it, so a version that has
-  fallen behind, or a retired one that would pass again, is seen the next morning.
+## Whether a strategy improves
 
-What the mark does not do: a bot that trades a retired version goes on with it, and an agent can
-still name it in a command. The Strategies page lists it while a bot trades it or will at its next
-start. The nights go on testing it. A setup marked `forOldBots` did not pass either. Only a bot
-whose engine is too old for every other setup is offered it (`offeredTo`).
+`trendOf` in `packages/core/src/strategy/trend.ts` holds the last 4 weeks of the followed test
+against the 8 before, by what one contract made after fees. It says `improving` or `fading` only
+when the difference is larger than chance allows and both parts have 30 trades on 5 days. The
+list draws the 12 weeks as small bars (`TrendBars`), an open row as a chart with the trades of
+each bot in the same weeks (`TrendChart`). A week ends on the day of the newest look, in New
+York, and not on a Sunday.
 
 ## The record of paper and real money against the tests
 
@@ -207,7 +207,7 @@ or worse than it was.
 
 ## The K Profit Score and the K Safety Score
 
-Two numbers from 1 to 100. They decide what is listed ("The bar"), and never what a bot trades: a person and
+Two numbers from 1 to 100. They sort the list, and never say what a bot trades: a person and
 an agent can give any strategy to any bot. `packages/core/src/sim/k-scores.ts`
 works them out, from the same test with an account as the rest of the result: 2,000
 replays of 90 days, each drawn from the test's days drawn again, so that a short test gives
@@ -422,13 +422,14 @@ York day counts as one observation. `readStrategyResults` in
 the rule with a `bodyHash`.
 
 `/backtest?rule=<name>` opens the Backtest page with a rule, by the same name that the
-commands use: `version:learned-odds@12` or `saved:<id>`. A retired version has no such link.
+commands use: `version:learned-odds@12` or `saved:<id>`.
 
 ## What the last days propose
 
 The page of a version shows what one contract made in the last 7, 28 and 90 days,
 in the test of the strategy and in what bots bought on paper and with real money (`recentEdges` in
-`packages/core/src/strategy/recent.ts`). What those days propose stands at the top of the Strategies page.
+`packages/core/src/strategy/recent.ts`). What those days propose stands
+folded up at the end of the Strategies page.
 
 **The test comes from the backtest engine, and no second one runs with the bot's code.** The
 followed days replay every market with one contract an order. The bot is held to that engine

@@ -611,6 +611,7 @@ function botSample({
           ledger: sampleLedger(reading),
           ledgerProblem: null,
           scores: {},
+          gone: [],
         }}
       />
     </>

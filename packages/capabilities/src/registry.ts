@@ -59,6 +59,7 @@ const strategy = z
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
   .max(200)
   .describe('A strategy as strategies_list names it in "ref".')
+const strategyRefs = z.array(strategy).min(1).max(100)
 /** How many strategies one request may name. The log of changes holds the lines of so many (`approval.ts`). */
 export const MOST_STRATEGIES = 40
 /** Several strategies in one account, side by side. `bot-sets.ts` in the web app reads them. */
@@ -452,7 +453,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "The best strategies for each kind of contract, with their K Profit Score and K Safety Score of the nightly test, whether they pass the bar there, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot each is assigned to. One that ktrader does not offer any more is listed only while a bot has it. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. strategy_read has every number of one strategy.",
+      "Every strategy for each kind of contract, best first, with its K Profit Score and K Safety Score of the nightly test, whether it improves, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot it is assigned to. The owner picks strategies alone: say which is most likely the best only when asked. Under deleted stands what strategy_restore puts back. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. strategy_read has every number of one strategy, week by week.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -570,6 +571,22 @@ export const CAPABILITIES = {
       rule: ruleSchema.optional(),
     }),
   }),
+  strategy_delete: capability({
+    title: "Delete strategies",
+    description:
+      "Deletes strategies from every list to pick from: the Strategies and the Backtest page, the pages of the markets, the setups and the proposals. A bot that trades one goes on, and what was recorded stays. strategy_restore puts them back, except a saved rule, which is gone.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({ strategies: strategyRefs }),
+  }),
+  strategy_restore: capability({
+    title: "Put deleted strategies back",
+    description:
+      "Puts strategies that were deleted back into every list. strategies_list names them under deleted.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({ strategies: strategyRefs }),
+  }),
   rule_delete: capability({
     title: "Delete a saved rule",
     description:
@@ -658,7 +675,7 @@ export const CAPABILITIES = {
   trading_overview: capability({
     title: "What the bots trade",
     description:
-      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all. Give contract for one contract type alone with its newest trades and every strategy that passes the bar there, whether or not a bot trades it. bots_list has every other bot.",
+      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all. Give contract for one contract type alone with its newest trades and every strategy that is tested there, whether or not a bot trades it. bots_list has every other bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({

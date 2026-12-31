@@ -6,7 +6,7 @@ import * as React from "react"
 import { useClock } from "@/components/live-provider"
 import { BotView } from "@/components/views/bot"
 import type { RunLedger } from "@/app/bots/api"
-import { useScores } from "@/app/strategies/use-scores"
+import { usePicks } from "@/app/strategies/use-picks"
 import { askForChange } from "@/components/bots/change"
 import { useLater } from "@/lib/fresh"
 import { ownerFetch } from "@/lib/owner/leave"
@@ -66,7 +66,9 @@ export function Desk({
   const query = useSearchParams()
   const tab = tabOf(query.get("tab"))
   // Strategies are picked on the settings tab, and beside a new version.
-  const scores = useScores(tab === "setup" || reading.release?.ready != null)
+  const { scores, gone } = usePicks(
+    tab === "setup" || reading.release?.ready != null
+  )
   // `useSearchParams` follows these, so the address is the one place that says what is shown.
   const goTo = (address: string): void =>
     window.history.replaceState(null, "", address)
@@ -91,6 +93,7 @@ export function Desk({
         ledger: ledger.value,
         ledgerProblem: ledger.problem,
         scores,
+        gone,
       }}
       now={now}
       tab={tab}

@@ -152,6 +152,7 @@ export function BotView({
               <div className="grid min-w-0 content-start gap-10">
                 <Strategy
                   reading={reading}
+                  gone={data.gone}
                   scores={data.scores}
                   onCommand={onCommand}
                 />

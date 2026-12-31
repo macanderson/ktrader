@@ -33,7 +33,7 @@ import {
   othersWords,
   readForm,
 } from "@/app/bots/new-bot"
-import { useScores } from "@/app/strategies/use-scores"
+import { usePicks } from "@/app/strategies/use-picks"
 import { ConfirmStrategies } from "@/components/strategies/confirm"
 
 import { type ChangeList, useListChange } from "./change"
@@ -49,6 +49,7 @@ export function NewBot({
   others,
   problem: closed,
   strategy,
+  gone,
   onChange,
 }: {
   others: Others
@@ -56,10 +57,12 @@ export function NewBot({
   problem: string | null
   /** The strategy that the page was asked for, as `strategyChoices` names it. The form then opens by itself. */
   strategy?: string
+  /** `BotsView.gone`. */
+  gone: readonly string[]
   onChange: ChangeList
 }) {
   const [form, setForm] = React.useState<NewBotForm | null>(() =>
-    strategy === undefined ? null : emptyForm(others, strategy)
+    strategy === undefined ? null : emptyForm(others, strategy, gone)
   )
   const [isChecked, setChecked] = React.useState(false)
   const [isAsking, setAsking] = React.useState(false)
@@ -67,8 +70,8 @@ export function NewBot({
     setAsking(false)
     setForm(null)
   })
-  const scores = useScores(form !== null)
-  const shown = form ?? emptyForm(others, strategy)
+  const { scores } = usePicks(form !== null)
+  const shown = form ?? emptyForm(others, strategy, gone)
   const read = readForm(shown, others)
   const wrong = isChecked && !read.ok ? read : null
   const makes = shown.starts ? "Make and start it" : "Make it"
@@ -82,7 +85,7 @@ export function NewBot({
         onClick={() => {
           forget()
           setChecked(false)
-          setForm(emptyForm(others, strategy))
+          setForm(emptyForm(others, strategy, gone))
         }}
         className="touch-target"
       >
@@ -121,7 +124,7 @@ export function NewBot({
               <SelectField
                 label="Strategy"
                 value={shown.strategy}
-                choices={newStrategies()}
+                choices={newStrategies(gone)}
                 onChange={(next) => change({ strategy: next })}
               />
               <SelectField

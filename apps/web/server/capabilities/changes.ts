@@ -5,11 +5,16 @@
  * itself. `run` goes through the same services as the pages.
  */
 import { CENT, DOLLAR } from "@ktrader/core/units"
-import { deleteRule } from "@ktrader/db"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import { dollars } from "@ktrader/ui/lib/format"
 import { saveOwnPrice } from "../../app/api/bot/service"
 import { saveAccount } from "../../app/api/settings/service"
+import {
+  deleteStrategies,
+  restoreStrategies,
+  strategiesMeant,
+} from "../../app/strategies/deleted"
+import { isStrategyRef, type StrategyRef } from "../../app/strategies/names"
 import { EFFORT_NAMES, PROVIDER_NAMES } from "../../lib/agent/provider"
 import { commit, readSetup } from "../../lib/backtest/server/service"
 import { agentWith, saveProvider } from "../agent/provider"
@@ -18,6 +23,10 @@ import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
 import type { botListChanges } from "./bot-list"
 import { detail, plan, ruleDetails } from "./change-words"
+
+/** The registry has checked their form already. */
+const refsOf = (names: readonly string[]): StrategyRef[] =>
+  names.filter(isStrategyRef)
 
 /** Every change but those that `candidates.ts`, `bot-list.ts` and `coding.ts` hold beside their readers. */
 export const changes: Omit<
@@ -91,16 +100,60 @@ export const changes: Omit<
           )
         : no(404, "not_saved", "There is no saved rule with this id.")
     },
-    async run({ ruleId }, { tools, viewer }) {
-      const db = await tools.openDb()
-      if (!db)
-        return no(
-          503,
-          "no_database",
-          "No database is connected, so there are no saved rules."
-        )
-      await deleteRule(db, viewer, ruleId)
-      return yes("Deleted the rule.")
+    async run({ ruleId }, { tools }) {
+      const answer = await deleteStrategies(
+        [`saved:${ruleId}`],
+        await tools.bot("paper")
+      )
+      return answer.ok ? yes("Deleted the rule.") : answer
+    },
+  },
+
+  strategy_delete: {
+    async prepare({ strategies }, { tools }) {
+      const meant = await strategiesMeant(
+        refsOf(strategies),
+        await tools.bot("paper")
+      )
+      return meant.ok
+        ? plan(
+            "Delete strategies from every list to pick from. A bot that trades one goes on.",
+            ...meant.value.map(({ name, ref }) => detail(name, ref))
+          )
+        : meant
+    },
+    async run({ strategies }, { tools }) {
+      const answer = await deleteStrategies(
+        refsOf(strategies),
+        await tools.bot("paper")
+      )
+      return answer.ok
+        ? yes(`Deleted ${answer.value.deleted.join("; ")}.`)
+        : answer
+    },
+  },
+
+  strategy_restore: {
+    async prepare({ strategies }, { tools }) {
+      const meant = await strategiesMeant(
+        refsOf(strategies),
+        await tools.bot("paper")
+      )
+      return meant.ok
+        ? plan(
+            "Put deleted strategies back into every list to pick from.",
+            ...meant.value.map(({ name, ref }) => detail(name, ref))
+          )
+        : meant
+    },
+    async run({ strategies }, { tools }) {
+      const answer = await restoreStrategies(
+        refsOf(strategies),
+        await tools.bot("paper")
+      )
+      return answer.ok
+        ? yes(`Put back ${answer.value.restored.join("; ")}.`)
+        : answer
     },
   },
 

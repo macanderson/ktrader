@@ -5,7 +5,6 @@
  */
 import type { BacktestStats } from "@ktrader/core"
 import type { KScores, RunMoney, ScoreTone } from "@ktrader/core/account"
-import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -429,13 +428,9 @@ function gapWords(difference: number): string {
   return `${gap} ${difference < 0 ? "less" : "more"} on each contract`
 }
 
-const VERSION = "version:"
-
-/** The Backtest page with this rule loaded. Null for a rule that the page does not offer by a name. */
+/** The Backtest page with this rule loaded. Null for a rule that the page cannot find by a name. */
 export const testAddress = (ref: StrategyRow["ref"]): string | null =>
-  ref.startsWith("saved:") ||
-  (ref.startsWith(VERSION) &&
-    findVersion(ref.slice(VERSION.length))?.retired !== true)
+  /^(?:version|saved):/.test(ref)
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
 

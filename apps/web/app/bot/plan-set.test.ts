@@ -6,7 +6,11 @@ import {
   EVERY_MINUTE,
   PATIENT_FAVORITE,
 } from "@ktrader/core/rules/learned-odds"
-import { versionName, versionOf } from "@ktrader/core/strategy/catalog"
+import {
+  STRATEGY_VERSIONS,
+  versionName,
+  versionOf,
+} from "@ktrader/core/strategy/catalog"
 import { TESTED_SERIES, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
@@ -316,6 +320,24 @@ describe("the editor of a plan", () => {
       value: keptRef(OWN),
       label: "A rule that the plan no longer holds",
     })
+  })
+
+  it("offers no version that the owner deleted, except one that the plan holds", () => {
+    const [gone] = STRATEGY_VERSIONS.filter(
+      ({ rule }) => versionRef(rule) !== PAY_MORE
+    )
+    if (!gone) throw new Error("The catalog lost its versions.")
+    const ref = versionRef(gone.rule)
+    const refs = (plan: BotPlan | null, now: string) =>
+      strategyChoices(plan, now, [gone.hash]).map(({ value }) => value)
+    expect(refs(null, PAY_MORE)).toEqual(
+      strategyChoices(null, PAY_MORE)
+        .map(({ value }) => value)
+        .filter((value) => value !== ref)
+    )
+    expect(refs(planFor(gone.rule), PAY_MORE)).toContain(ref)
+    // What the field names already stays among the choices.
+    expect(refs(null, ref)).toContain(ref)
   })
 
   it("adds a strategy with the last one's rule and share, on the next coin that it does not trade yet", () => {

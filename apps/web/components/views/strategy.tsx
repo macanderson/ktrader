@@ -1,6 +1,6 @@
 "use client"
 
-import { buttonVariants } from "@ktrader/ui/components/button"
+import { Button, buttonVariants } from "@ktrader/ui/components/button"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Explain } from "@ktrader/ui/kit/explain"
 import { Panel } from "@ktrader/ui/kit/panel"
@@ -18,6 +18,8 @@ import { Problems } from "@/components/held-back"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import { endWords, RunTable } from "@/components/run-table"
+import { DeletingBar, useDeleting } from "@/components/strategies/deleting"
+import { StrategyTrend } from "@/components/strategies/trend"
 import { RecentEdges } from "@/components/strategy-results/recent-edges"
 import {
   StrategyResults,
@@ -58,7 +60,11 @@ export const StrategySkeleton = () => (
   </>
 )
 
-/** One version of a strategy: what it does, every run that it took part in against its tests, and the tests themselves. */
+/**
+ * One version of a strategy: what it does, every run that it took part in against its tests,
+ * whether it improves, and the tests themselves. A deleted one has its page still, with the
+ * button that puts it back.
+ */
 export function StrategyView({
   result: { row, title, problems, ...assigning },
   runs,
@@ -67,7 +73,8 @@ export function StrategyView({
   /** Every run of it. They come after the rest of the page. */
   runs: Promise<Reply<VersionRuns>>
 }) {
-  const { name, note, ref, rule, isOffered } = row
+  const { name, note, ref, rule, isDeleted } = row
+  const deleting = useDeleting()
   const isVersion = ref.startsWith("version:")
   const savedId = ref.startsWith("saved:") ? ref.slice("saved:".length) : null
   return (
@@ -77,7 +84,23 @@ export function StrategyView({
         title={(isVersion && title.split(": ")[0]) || title}
         action={
           <div className="flex items-center gap-2">
-            {savedId !== null && <DeleteSaved id={savedId} name={title} />}
+            {savedId !== null ? (
+              <DeleteSaved id={savedId} name={title} />
+            ) : (
+              <Button
+                variant="ghost"
+                disabled={deleting.isBusy}
+                aria-label={`${isDeleted ? "Put back" : "Delete"} ${title}`}
+                onClick={() =>
+                  void (isDeleted
+                    ? deleting.restore([ref])
+                    : deleting.remove([row]))
+                }
+                className="touch-target"
+              >
+                {isDeleted ? "Put back" : "Delete"}
+              </Button>
+            )}
             <TestLink strategy={ref} />
           </div>
         }
@@ -103,7 +126,7 @@ export function StrategyView({
             </div>
           )}
           <div className="flex flex-wrap items-start gap-2.5">
-            {isOffered && isVersion && (
+            {!isDeleted && isVersion && (
               <Link
                 href={`/bots?new=${encodeURIComponent(ref)}`}
                 className={cn(buttonVariants(), "touch-target")}
@@ -117,6 +140,7 @@ export function StrategyView({
         <Runs strategy={ref} first={runs} />
         <Panel title="Its tests">
           <div className="grid gap-6">
+            <StrategyTrend row={row} />
             <StrategyResults row={row} title={title} />
             <RecentEdges row={row} />
           </div>
@@ -124,6 +148,7 @@ export function StrategyView({
         <Panel title="The rule">
           <RuleSummary rule={rule} />
         </Panel>
+        <DeletingBar rows={[]} deleting={deleting} />
       </div>
     </>
   )

@@ -60,12 +60,15 @@ const draftOf = (plan: BotPlan | null): Draft => {
  */
 export function ChangeStrategies({
   plan,
+  gone,
   lines,
   scores,
   onCommand,
 }: {
   /** The plan as the bot's commands hold it. */
   plan: BotPlan | null
+  /** The strategies that the owner deleted, by `bodyHash`. They are no choice. */
+  gone: readonly string[]
   /** What the change will do, a paragraph each. */
   lines: readonly string[]
   /** Null until they have been read. */
@@ -179,7 +182,11 @@ export function ChangeStrategies({
                   <SelectField
                     label="Rule"
                     value={leg.strategy}
-                    choices={strategyChoices(draft?.plan ?? null, leg.strategy)}
+                    choices={strategyChoices(
+                      draft?.plan ?? null,
+                      leg.strategy,
+                      gone
+                    )}
                     onChange={(strategy) =>
                       change(key, (was) =>
                         withStrategy(was, strategy, draft?.plan ?? null)

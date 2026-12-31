@@ -112,7 +112,7 @@ test.describe("What the bots do in every market", () => {
         .last()
     const bitcoin = line(/^Bitcoin.*15-minute up or down/)
     await expect(bitcoin).toContainText("Paper trades it now")
-    await expect(bitcoin).toContainText("2 proven strategies")
+    await expect(bitcoin).toContainText(/\d+ strategies tested/)
     // One asset class at a time.
     await main
       .getByRole("group", { name: "Asset class" })

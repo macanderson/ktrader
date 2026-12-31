@@ -1,5 +1,6 @@
+import { defaultPlan } from "@ktrader/core"
 import { OLD_BOTS } from "@ktrader/core/bots/list"
-import { OFFERED_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { STRATEGY_VERSIONS, versionOf } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -27,20 +28,36 @@ const eth: Others = {
     },
   ],
 }
-const [first] = newStrategies()
+/** What the form opens with: the strategy of a bot that was given none. */
+const standard = `version:${versionOf(defaultPlan().rule)?.id}`
 const upDown = newStrategies().find(({ value }) => value.includes("above-98@2"))
 
 describe("the form for a new bot", () => {
-  it("offers only what a bot can trade, and starts with a paper bot that trades at once", () => {
+  it("has every strategy, and starts with a paper bot that trades at once", () => {
     expect(newStrategies().map(({ value }) => value)).toEqual(
-      OFFERED_VERSIONS.map(({ id }) => `version:${id}`)
+      STRATEGY_VERSIONS.map(({ id }) => `version:${id}`)
     )
     const form = emptyForm(two)
     expect(form).toMatchObject({
-      ...{ side: "paper", strategy: first?.value, starts: true, percent: 50 },
+      ...{ side: "paper", strategy: standard, starts: true, percent: 50 },
     })
     expect(newContracts(form, two).map(({ value }) => value)).toContain(
       form.series
+    )
+  })
+
+  it("leaves out what the owner deleted, and has all of them when nothing is left", () => {
+    const [one, ...others] = STRATEGY_VERSIONS.map(({ hash }) => hash)
+    const all = newStrategies()
+    expect(newStrategies([one ?? ""])).toEqual(all.slice(1))
+    expect(newStrategies([one ?? "", ...others])).toEqual(all)
+    // It opens with the strategy of a bot that was given none, while that is there.
+    const hash = STRATEGY_VERSIONS.find(
+      ({ id }) => standard === `version:${id}`
+    )?.hash
+    expect(hash).toBeDefined()
+    expect(emptyForm(two, undefined, [hash ?? ""]).strategy).toBe(
+      all.find(({ value }) => value !== standard)?.value
     )
   })
 
@@ -63,7 +80,7 @@ describe("the form for a new bot", () => {
       change: { kind: "create", side: "paper", series: null, share: null },
     })
     expect(read.ok && read.change.legs).toMatchObject([
-      { strategy: first?.value, markets: [{ share: 1 }] },
+      { strategy: standard, markets: [{ share: 1 }] },
     ])
   })
 
