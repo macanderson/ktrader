@@ -7,6 +7,7 @@ set -euo pipefail
 # Only a test sets these.
 ETC=${KTRADER_ETC:-/etc/ktrader}
 RUN=${KTRADER_RUN:-/run/ktrader}
+CODE=${KTRADER_CODE:-/opt/ktrader}
 
 SETTINGS=$ETC/web.env
 SECRETS=$RUN/web.secrets
@@ -15,6 +16,9 @@ JOB_HEADER=$RUN/web-job.header
 PARAMETERS=/ktrader/web
 # CI puts an image here for every commit of main that has passed all checks, and for no other.
 IMAGES=ghcr.io/macanderson/ktrader-web
+SOURCE=https://github.com/macanderson/ktrader.git
+# The commit that did not answer here. `follow` does not start it again.
+REFUSED=$ETC/web.refused
 # As long as the longest job may take (800 s), and a little more.
 LONGEST_JOB=830
 
@@ -161,14 +165,40 @@ update() {
   systemctl restart ktrader-web
   if healthy; then
     docker image prune -f >/dev/null
+    rm -f "$REFUSED"
     say "$commit runs."
     return
   fi
   docker image inspect ktrader-web:before >/dev/null 2>&1 ||
     fail "$commit does not answer, and there is no version before it. See: journalctl -u ktrader-web"
+  echo "$commit" >"$REFUSED"
   docker tag ktrader-web:before ktrader-web:latest
   systemctl restart ktrader-web
   fail "$commit does not answer, so the version before it runs again. See: journalctl -u ktrader-web"
+}
+
+# Moves to the newest commit of main that has passed all checks. Its timer asks every five minutes.
+# The server with the jobs and the other one take turns, so that one of them always answers.
+follow() {
+  local running commit turn=0
+  if [[ $(setting KTRADER_JOBS) == on ]]; then turn=1; fi
+  ((10#$(date +%M) / 5 % 2 == turn)) || return 0
+  # Nothing runs before the first update.
+  running=$(docker image inspect --format '{{index .Config.Labels "commit"}}' ktrader-web:latest 2>/dev/null) || return 0
+  git -C "$CODE" fetch --quiet --depth 200 "$SOURCE" main || fail "GitHub does not answer. It is asked again in ten minutes."
+  # A list without the version that runs could lead back to an older one.
+  git -C "$CODE" rev-list --first-parent FETCH_HEAD | grep -qx "$running" ||
+    fail "$running runs, and it is not among the last commits of main. Move once by hand: ktrader-web update <commit>"
+  for commit in $(git -C "$CODE" rev-list --first-parent FETCH_HEAD); do
+    if [[ $commit == "$running" ]]; then return 0; fi
+    if [[ -s $REFUSED && $commit == "$(<"$REFUSED")" ]]; then continue; fi
+    # CI needs some minutes for each commit, and one that failed never gets an image.
+    docker manifest inspect "$IMAGES:$commit" >/dev/null 2>&1 || continue
+    update "$commit"
+    # The timers and this script belong to the version.
+    git -C "$CODE" checkout --quiet --force --detach "$commit"
+    exec bash "$CODE/apps/web/deploy/aws/ktrader-web.sh" setup
+  done
 }
 
 # Puts the script and the units in place. The timers may tick at once: until KTRADER_JOBS is
@@ -180,9 +210,10 @@ setup() {
   install -d -m 755 "$ETC/ca"
   install -d -m 700 "$RUN"
   install -m 755 "$here/ktrader-web.sh" /usr/local/bin/ktrader-web
-  install -m 644 "$here"/ktrader-web.service "$here"/ktrader-web-job@* /etc/systemd/system/
+  install -m 644 "$here"/ktrader-web.service "$here"/ktrader-web-job@* "$here"/ktrader-web-follow.* /etc/systemd/system/
   systemctl daemon-reload
   systemctl enable ktrader-web
+  systemctl enable --now ktrader-web-follow.timer
   for timer in "$here"/ktrader-web-job@*.timer; do
     systemctl enable --now "$(basename "$timer")"
   done
@@ -192,6 +223,7 @@ help() {
   cat <<'HELP'
 ktrader-web setup            Put the script, the units and the timers in place
 ktrader-web update <commit>  Migrate, change to that version, and go back when it does not answer
+ktrader-web follow           Move to the newest commit of main that passed all checks. A timer does it
 ktrader-web migrate          Apply the migrations of the version that runs
 ktrader-web call <job>       Run a scheduled job now and wait for it
 ktrader-web job <job>        The same without waiting. The timers use it
@@ -200,6 +232,6 @@ HELP
 }
 
 case ${1:-help} in
-setup | update | migrate | call | job | secrets | help) "$@" ;;
+setup | update | follow | migrate | call | job | secrets | help) "$@" ;;
 *) fail "there is no command \"$1\". See: ktrader-web help" ;;
 esac
