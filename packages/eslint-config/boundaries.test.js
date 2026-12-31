@@ -42,6 +42,9 @@ const problems = (workspace, file, code) =>
     })
     .map(({ message }) => message)
 
+/** ktrader-contracts lints itself with these rules, under its full name. */
+const PRIVATE = "@macanderson/ktrader-contracts"
+
 describe("a forbidden import", () => {
   for (const [workspace, file, code] of [
     // Against the table.
@@ -51,6 +54,7 @@ describe("a forbidden import", () => {
     ["stream", "src/main.ts", 'import type { A } from "@ktrader/kalshi"'],
     ["web", "app/page.tsx", 'import { a } from "@ktrader/contracts"'],
     ["a-new-one", "src/a.ts", 'import { a } from "@ktrader/core"'],
+    [PRIVATE, "src/index.ts", 'import { getDb } from "@ktrader/db"'],
     // An app.
     ["web", "app/page.tsx", 'import { recordShift } from "recorder/shift"'],
     ["web", "app/page.test.ts", 'import { Trader } from "bot/src/trader"'],
@@ -113,6 +117,8 @@ describe("an allowed import", () => {
     ["web", "app/a/b.ts", 'import { r } from "../bot/reading"'],
     ["web", "app/a/b.ts", 'import { r } from "@/app/bot/reading"'],
     ["web", "app/a.ts", 'import { Readable } from "node:stream"'],
+    [PRIVATE, "src/index.ts", 'import { p } from "@ktrader/contracts/package"'],
+    [PRIVATE, "src/index.ts", 'import { u } from "@ktrader/core/units"'],
   ])
     it(`passes in ${workspace}, ${file}: ${code}`, () => {
       assert.deepEqual(problems(workspace, file, code), [])

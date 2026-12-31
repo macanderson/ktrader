@@ -38,6 +38,7 @@ import { basisOf } from "./k-scores"
 import { contractsOf, ladderHours } from "./ladder-hour"
 import { replayMarket, startMarket } from "./replay"
 import type { ReplaySettings } from "./replay"
+import { TURN_MS } from "./rule-engine"
 import { judge, neededT, summarize } from "./stats"
 
 export interface BacktestInput {
@@ -447,9 +448,17 @@ export function marketsFor(
  * owner. Null when they can. It acts between two bars, or needs to know what came first in one.
  */
 export function barsProblem(
-  { entry, order, exit }: Pick<Rule, "entry" | "order" | "exit">,
+  {
+    market,
+    entry,
+    order,
+    exit,
+    every,
+    filters: { secondsLeft },
+  }: Pick<Rule, "market" | "entry" | "order" | "exit" | "every" | "filters">,
   step: number
 ): string | null {
+  const tooFew = `This data has one price every ${step} seconds, too few for this rule.`
   const times: [words: string, seconds: number | null][] = [
     ["Its signal looks back", "seconds" in entry ? entry.seconds : null],
     ["Its orders wait", order.kind === "wait" ? order.cancelAfter : null],
@@ -458,10 +467,44 @@ export function barsProblem(
   ]
   for (const [words, seconds] of times)
     if (seconds !== null && seconds < step)
-      return `This data has one price every ${step} seconds, too few for this rule. ${words} ${seconds} seconds.`
+      return `${tooFew} ${words} ${seconds} seconds.`
+  // A turn is only taken up to `TURN_MS` late, so longer bars miss the turns between two ends.
+  const isLong = step * 1_000 > TURN_MS
+  if (every !== undefined && isLong && every % step !== 0)
+    return `${tooFew} It buys every ${every} seconds.`
+  // The replay asks where a bar ends before the close: never at the open. A 15-minute market, and
+  // the quarter that a ladder rule trades, is open for 900 seconds, as long as the widest window.
+  // A waiting order expires at the least time left, so it has to go out before that.
+  const apart = every ?? step
+  const least =
+    order.kind === "wait" ? secondsLeft.min + 1 : Math.max(secondsLeft.min, 1)
+  const first = Math.ceil(least / apart) * apart
+  const mostLeft =
+    market === "updown" || market === "ladder"
+      ? Math.min(secondsLeft.max, 900 - step)
+      : secondsLeft.max
+  // A rule in turns without any turn in its window never buys with a bot either,
+  // and short bars see the turn at the open, late by less than `TURN_MS`.
+  if (
+    first > mostLeft &&
+    (every === undefined || (isLong && first <= secondsLeft.max))
+  )
+    return every === undefined
+      ? `${tooFew} It buys only between ${secondsLeft.min} and ${secondsLeft.max} seconds before the close.`
+      : `${tooFew} It buys every ${every} seconds, and between ${secondsLeft.min} and ${secondsLeft.max} seconds before the close only at the open, where no bar ends.`
   if (entry.kind === "always" && entry.side === "both" && step > COARSE)
     return `This data has one price every ${step} seconds. That does not show which of two quotes would fill first.`
   return null
+}
+
+/**
+ * Why the days that the data job saved cannot answer a rule: they have one price a minute
+ * (`barsOf` in packages/live/src/bars.ts) and no sizes of orders. Null when they can.
+ */
+export function savedDaysProblem(rule: Rule): string | null {
+  return rule.entry.kind === "big_orders"
+    ? "The saved days do not say how large orders were, so this rule could never trade there."
+    : barsProblem(rule, 60)
 }
 
 /**

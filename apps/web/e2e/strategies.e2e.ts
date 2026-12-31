@@ -309,9 +309,11 @@ test.describe("Strategies", () => {
     ).toHaveCount(1)
     await looksRight(page, "strategy-version")
     await expectNoSidewaysScroll(page)
-    // New in the list: nothing is known about it yet, and it can be assigned all the same.
+    // New in the list: the night could not test it, the page says why, and it can be assigned all the same.
     const fresh = await openRow(await backToAll(page), NEW_ONE)
-    await expect(fresh).toContainText("No test of the last weeks yet.")
+    await expect(fresh).toContainText(
+      "No test. This data does not say how large orders were."
+    )
     await expect(
       fresh.getByRole("button", { name: /^Assign to the real-money bot/ })
     ).toBeEnabled()

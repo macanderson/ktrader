@@ -87,7 +87,9 @@ let running: Desk[] = []
 function setup(startTs: number, live: readonly string[] = []) {
   vi.setSystemTime(startTs)
   const opened: Opened[] = []
+  const readings: LiveEventOf<"index">[] = []
   const desk = createDesk({
+    onIndex: (event) => readings.push(event),
     inputs: {
       learned: {},
       events: [],
@@ -137,7 +139,7 @@ function setup(startTs: number, live: readonly string[] = []) {
   const events: LiveEvent[] = [...desk.snapshot()]
   desk.on((event) => events.push(event))
   desk.start()
-  return { desk, events, opened }
+  return { desk, events, opened, readings }
 }
 
 /** A reading of the official index, as the live feed hands it over. */
@@ -230,6 +232,24 @@ describe("what the desk follows", SLOW, () => {
     desk.stop()
     expect(opened.every(({ isStopped }) => isStopped)).toBe(true)
   })
+})
+
+it("tells of the index of every coin apart from the stream, which has the home coin's alone", async () => {
+  const { desk, events, opened, readings } = setup(NOON + 5 * MINUTE, [
+    "KXBTC15M",
+    "KXETH15M",
+  ])
+  desk.follow(["KXETH15M"])
+  await pass(SECOND)
+  official(opened[0], 50_010)
+  official(opened[1], 3_001)
+  const valuesOf = (all: readonly LiveEventOf<"index">[], coin: string) =>
+    all
+      .filter((event) => (event.coin ?? "BTC") === coin)
+      .map(({ tick }) => tick.value)
+  expect(valuesOf(readings, "BTC")).toContain(50_010)
+  expect(valuesOf(readings, "ETH")).toEqual([3_001])
+  expect(valuesOf(only(events, "index"), "ETH")).toEqual([])
 })
 
 describe("a plan that names nothing but Bitcoin's hourly levels", SLOW, () => {

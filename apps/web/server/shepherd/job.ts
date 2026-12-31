@@ -19,6 +19,7 @@ import {
   sleep,
 } from "@ktrader/live/jobs/report"
 
+import { agentSettings } from "../agent/settings"
 import type { Asker } from "../capabilities/invoke"
 import { openTools, type Tools } from "../capabilities/tools"
 import { logError } from "../log"
@@ -86,13 +87,23 @@ export async function runShepherd(
     return done(power.isMistake ? { failed: power.why } : { left: power.why })
   // Without storage every run would be the first one of the day.
   if (store.kind === "memory") return done({})
+  // Before a wake begins: one that cannot reach a model would use up a try, and after the last
+  // of them the day would be over, although the settings are there an hour later.
+  const settings = agentSettings(tools.env)
+  if (!settings.ok) return done({ failed: settings.problem })
   const lease = await takeLease(store, "shepherd", startedTs, deadline)
   if (!lease) return done({ left: "Another run is awake." })
   try {
     const state = await readShepherdState(store, viewer)
     const due = dueWake(state, await readAlarms(store), clock.now())
     // The checks go on naming this job until a wake ends well.
-    if (!due) return done({ failed: state.problem })
+    if (!due)
+      return done({
+        failed:
+          state.problem === null
+            ? null
+            : `Nothing wakes the shepherd now. Its last wake did not end well: ${state.problem}`,
+      })
     const { id, why, tries, costUsd, countedUsd, problem } = await wakeUp(
       due,
       state,

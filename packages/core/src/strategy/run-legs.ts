@@ -5,6 +5,8 @@
  * put every trade under the rule that made it.
  */
 import type { BotPlan } from "../bot"
+import { botOfRun } from "../bots/run-id"
+import type { RunMode } from "../orders"
 import { legsOf } from "../plan-legs"
 import { joinClosed } from "../records/bot-trades"
 import type { TradeTally } from "../records/bot-trades"
@@ -91,17 +93,25 @@ function soldFor(sale: RunTally, holders: readonly RunTally[]): RunTally[] {
  * holds on a market. It names no strategy, so it is shared out the way the bot's own
  * books do that: to the strategies of the run in the order of the set, each with
  * what this run bought before what an earlier one did, and then to whoever else
- * held something there. A trade of a strategy that the set does not have, or of a
+ * held something there in a run of the same bot and mode: an order sells nothing
+ * of another account. A trade of a strategy that the set does not have, or of a
  * run that is not in the list, is left out.
  */
 export function legRuns(
-  planned: readonly { id: string; plan: BotPlan; startedTs: number }[],
+  planned: readonly {
+    id: string
+    mode: RunMode
+    plan: BotPlan
+    startedTs: number
+  }[],
   tallies: readonly LegTally[]
 ): { runs: StrategyRun[]; tallies: RunTally[] } {
   const known = new Map(
-    planned.map(({ id, plan, startedTs }) => [
+    planned.map(({ id, mode, plan, startedTs }) => [
       id,
       {
+        // The demo exchange and the bot on paper are one bot and two accounts.
+        account: `${mode} ${botOfRun({ id, mode })}`,
         isSet: plan.kind === "set",
         legs: legsOf(plan, {}).map((leg) => leg.id),
         startedTs,
@@ -109,21 +119,29 @@ export function legRuns(
     ])
   )
   const markets = new Map<string, RunTally[]>()
-  const sales: { sale: RunTally; order: (string | null)[]; from: number }[] = []
+  const sales: {
+    sale: RunTally
+    order: (string | null)[]
+    from: number
+    account: string
+  }[] = []
   for (const { leg, ...tally } of tallies) {
     const run = known.get(tally.runId)
     if (run === undefined) continue
     // Whatever the ids of its orders look like, a run of one rule has one strategy.
     const own = run.isSet ? leg : null
     if (run.isSet && own === null)
-      sales.push({ sale: tally, order: run.legs, from: run.startedTs })
+      sales.push({
+        ...{ sale: tally, order: run.legs },
+        ...{ from: run.startedTs, account: run.account },
+      })
     else if (run.legs.includes(own))
       markets.set(tally.ticker, [
         ...(markets.get(tally.ticker) ?? []),
         { ...tally, runId: legRunId(tally.runId, own) },
       ])
   }
-  for (const { sale, order, from } of sales.sort(
+  for (const { sale, order, from, account } of sales.sort(
     (a, b) => a.sale.ts - b.sale.ts
   )) {
     const onMarket = (markets.get(sale.ticker) ?? []).map((tally) => {
@@ -133,12 +151,14 @@ export function legRuns(
         tally,
         place: at < 0 ? order.length : at,
         isOwn: runId === sale.runId,
-        // A later run had bought nothing yet when this one was stopped.
-        isLater: (known.get(runId)?.startedTs ?? 0) > from,
+        // Not another account's, and a later run had bought nothing yet when this one was stopped.
+        canHold:
+          known.get(runId)?.account === account &&
+          (known.get(runId)?.startedTs ?? 0) <= from,
       }
     })
     const holders = onMarket
-      .filter(({ isLater }) => !isLater)
+      .filter(({ canHold }) => canHold)
       .sort(
         (a, b) =>
           a.place - b.place ||
@@ -146,7 +166,7 @@ export function legRuns(
           (a.tally.runId < b.tally.runId ? -1 : 1)
       )
     markets.set(sale.ticker, [
-      ...onMarket.filter(({ isLater }) => isLater).map(({ tally }) => tally),
+      ...onMarket.filter(({ canHold }) => !canHold).map(({ tally }) => tally),
       ...soldFor(
         sale,
         holders.map(({ tally }) => tally)
