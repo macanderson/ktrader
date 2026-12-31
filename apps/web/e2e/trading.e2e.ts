@@ -1,12 +1,12 @@
 /**
  * What the bots do in every market: the dashboard, the list of markets, the page of one
- * contract type, and both bots beside their tests on the Bot page. All on the scene
+ * contract type, and the paper bot beside its tests on the Bot page. All on the scene
  * "trading" of `bot-trading.ts`, whose numbers are made up. Nothing is changed here.
  */
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
-import { ask, looksRight, openAt, panel, traded } from "./bot.support"
+import { ask, looksRight, openAt, panel, show } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
 import { seen, test, UP_DOWN } from "./support"
 
@@ -158,24 +158,33 @@ test.describe("What the bots do in every market", () => {
     await looksRight(page, "contract-spx-hourly")
   })
 
-  test("says on the Bot page whether each asset class and strategy does better or worse than its test", async ({
+  test("says on the Bot page whether the run and each strategy of it does better or worse than its test", async ({
     page,
     context,
   }) => {
     await ask(context, "trading")
     const main = await openAt(page, "/bot?side=paper")
-    const status = panel(main, "Bot status")
-    await expect(status).toContainText("CryptoAs tested")
-    await expect(status).toContainText("Stock indexesNot tested yet")
-    await expectAboveTheFold(page, status.getByText("Not tested yet").last())
-    for (const [name, verdict] of [
-      ["Bitcoin 15-minute", "Worse than tested"],
-      ["Ethereum 15-minute", "Better than tested"],
-      ["Solana 15-minute", "As tested"],
-      ["Bitcoin Hourly levels", "Too early to tell"],
-      ["S&P 500 Hourly levels", "Not tested yet"],
+    // The profit of the run is the first thing on the page.
+    await expectAboveTheFold(
+      page,
+      panel(main, "Profit and loss").getByText("+$337.60").first()
+    )
+    await expect(panel(main, "Against the tests")).toContainText(
+      /Profit, over or under.*\+\$330\.80 against \+\$202\.80As tested/
+    )
+    const parts = panel(main, "By strategy").getByRole("row")
+    for (const [contracts, verdict] of [
+      ["Learned odds 12", "Worse than tested"],
+      ["Ethereum", "Better than tested"],
+      ["Solana", "As tested"],
+      ["Bitcoin, hourly levels", "Too early to tell"],
+      ["S&P 500, hourly levels", "Not tested yet"],
     ] as const)
-      await expect(traded(main, name)).toContainText(verdict)
+      await expect(parts.filter({ hasText: contracts })).toContainText(verdict)
+    await expectNoSidewaysScroll(page)
+    await looksRight(page, "bot-trading-run")
+
+    await show(main, "Now")
     const trades = panel(main, "Open trades")
     await expect(trades).toContainText("2 open, 1 order waiting")
     await expectAboveTheFold(page, trades.getByRole("listitem").first())

@@ -1,26 +1,30 @@
 import { describe, expect, it } from "vitest"
 
-import { askedBot, MODES_OF, shownSide, sidePath, withSide } from "./side"
+import { askedBot, botPath, MODES_OF, runPath, shownBot, withBot } from "./side"
 
-describe("the side of the Bot page", () => {
-  it("opens on real money and shows paper when its address says so", () => {
-    expect(shownSide(undefined)).toBe("real")
-    expect(shownSide("real")).toBe("real")
-    expect(shownSide("paper")).toBe("paper")
-    expect(shownSide(["paper", "real"])).toBe("real")
+describe("the bot of the Bot page", () => {
+  it("is the one with real money, unless its address names another", () => {
+    expect(shownBot({})).toBe("real")
+    expect(shownBot({ side: "real" })).toBe("real")
+    expect(shownBot({ side: "paper" })).toBe("paper")
+    expect(shownBot({ side: ["paper", "real"] })).toBe("real")
+    expect(shownBot({ bot: "b00001", side: "paper" })).toBe("b00001")
   })
 
   it("leads to the page that shows it", () => {
-    for (const side of ["real", "paper"] as const) {
-      const { searchParams } = new URL(sidePath(side), "https://ktrader.test")
-      expect(shownSide(searchParams.get("side") ?? undefined)).toBe(side)
+    for (const bot of ["real", "paper", "b00001"]) {
+      const { searchParams } = new URL(botPath(bot), "https://ktrader.test")
+      expect(shownBot(Object.fromEntries(searchParams))).toBe(bot)
     }
   })
 
   it("keeps the part of the page that is open", () => {
-    expect(sidePath("real", "setup")).toBe("/bot?tab=setup")
-    expect(sidePath("paper", "history")).toBe("/bot?side=paper&tab=history")
-    expect(sidePath("paper", "live")).toBe("/bot?side=paper")
+    expect(botPath("real", "setup")).toBe("/bot?tab=setup")
+    expect(botPath("paper", "history")).toBe("/bot?side=paper&tab=history")
+    expect(botPath("b00001", "live")).toBe("/bot?bot=b00001&tab=live")
+    expect(botPath("paper", "run")).toBe("/bot?side=paper")
+    expect(runPath("real", "2026.a")).toBe("/bot?run=2026.a")
+    expect(runPath("b00001", "2026.a")).toBe("/bot?bot=b00001&run=2026.a")
   })
 })
 
@@ -41,9 +45,9 @@ describe("the bot of a request", () => {
   })
 
   it("is written into every address", () => {
-    expect(asked(withSide("/api/bot", "real"))).toBe("real")
-    expect(withSide("/api/bot/history?check=1", "real")).toBe(
-      "/api/bot/history?check=1&side=real"
+    expect(asked(withBot("/api/bot", "real"))).toBe("real")
+    expect(withBot("/api/bot/history?check=1", "b00001")).toBe(
+      "/api/bot/history?check=1&bot=b00001"
     )
   })
 

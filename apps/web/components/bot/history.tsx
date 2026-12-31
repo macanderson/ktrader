@@ -44,7 +44,7 @@ import {
   priceWords,
   watchWords,
 } from "@/app/bot/words"
-import { BotRecord, Runs } from "@/components/views/bot-record"
+import { BotRecord } from "@/components/views/bot-record"
 import { SpeedPanel } from "@/components/views/bot-speed"
 import { TurnsPanel } from "@/components/views/bot-turns"
 import { RowsSkeleton } from "@/components/rows-skeleton"
@@ -85,13 +85,6 @@ export function HistoryTab({
         record={history?.record ?? null}
         own={history?.own ?? null}
         failed={failed}
-      />
-      <Runs
-        record={history?.record ?? null}
-        shown={orders?.state === "ready" ? orders.runId : null}
-        isBusy={busy.run}
-        onRun={handlers.onRun}
-        onDelete={handlers.onDeleteRun}
       />
       <EndedPaperRuns status={reading.status} />
       <Profit orders={orders} failed={failed} />

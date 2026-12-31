@@ -796,11 +796,11 @@ describe("the page's way to the server", () => {
     await server.history({ check: "all", run: null, before: null })
     await server.command({ kind: "stop" })
     expect(sent.map(({ url }) => url)).toEqual([
-      `${PATHS.reading}?side=real`,
-      `${PATHS.history}?side=real`,
-      `${PATHS.history}?check=1&run=run+1&before=abc&side=real`,
-      `${PATHS.history}?check=all&side=real`,
-      `${PATHS.commands}?side=real`,
+      `${PATHS.reading}?bot=real`,
+      `${PATHS.history}?bot=real`,
+      `${PATHS.history}?check=1&run=run+1&before=abc&bot=real`,
+      `${PATHS.history}?check=all&bot=real`,
+      `${PATHS.commands}?bot=real`,
     ])
     expect(sent[4]?.init).toMatchObject({
       method: "POST",

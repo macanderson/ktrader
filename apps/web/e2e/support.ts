@@ -166,8 +166,8 @@ export const wordsOf = (page: Page): Promise<string> =>
  * another, and in the middle of that the checker would measure a colour that is
  * there for a few frames only. Without the fade it measures the colours that stay.
  *
- * It waits for the title first: after a move to another page, Next.js brings the new
- * title up to half a second after the content. A page that never gets one fails here.
+ * After a click on a link, Next sends the title of the new page after its content. The
+ * checker would find a page without a title in between, so this waits for one.
  */
 export async function accessibilityProblems(page: Page): Promise<string[]> {
   await expect(page).toHaveTitle(/\S/)

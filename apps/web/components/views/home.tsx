@@ -18,7 +18,7 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { ChevronRightIcon } from "lucide-react"
 import Link from "next/link"
 
-import { type BotSide, SIDES, sidePath } from "@/app/bot/side"
+import { type BotSide, SIDES, botPath } from "@/app/bot/side"
 import { byClass, contractPath } from "@/app/trading/contracts"
 import {
   activeContracts,
@@ -136,7 +136,7 @@ const BotLink = ({
   bot: BotTrading
 }) => (
   <Link
-    href={sidePath(side)}
+    href={botPath(side)}
     className="group -mr-1 inline-flex flex-col items-end touch-target"
   >
     <span className="flex items-center text-base font-semibold group-hover:underline">

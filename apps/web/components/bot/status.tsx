@@ -1,6 +1,5 @@
 "use client"
 
-import { runPnl } from "@ktrader/core/bot"
 import { accountValue } from "@ktrader/core/money"
 import { Badge } from "@ktrader/ui/components/badge"
 import { CroppedMark } from "@ktrader/ui/kit/brand"
@@ -19,7 +18,6 @@ import {
   MODE_WORDS,
   MOVE_CASH_URL,
   type Reported,
-  runFeesWords,
   updateCommand,
 } from "@/app/bot/words"
 
@@ -27,13 +25,10 @@ export function Status({
   reading,
   now,
   onCommand,
-  edge,
 }: {
   reading: BotReading
   now: number
   onCommand: SendCommand
-  /** Whether its trades are better or worse than their tests, in a line. */
-  edge?: React.ReactNode
 }) {
   const { status, control } = reading
   if (!status)
@@ -78,6 +73,9 @@ export function Status({
   const { word, dot, trouble, stop, lines } = headline(reported, now)
   const { limits } = status
   const elsewhere = elsewhereWords(status)
+  const { capital } = status
+  // The bot's books hold its part of the account alone (`bots/capital.ts` in the core).
+  const sharesOut = capital && capital.of < capital.whole ? capital : null
   return (
     <section
       aria-label="Bot status"
@@ -119,8 +117,10 @@ export function Status({
           ))}
         </div>
       )}
-      <StatRow className="grid-cols-2 gap-y-3 border-t pt-3.5 sm:grid-cols-4">
+      {/* What the run made is in its own tab. One row on a phone, so that it is seen without scrolling. */}
+      <StatRow className="grid-cols-3 gap-x-3 border-t pt-3.5 sm:gap-x-5">
         <StatTile
+          size="compact"
           label="Today"
           value={signedPaidDollars(status.pnlToday)}
           direction={directionOf(status.pnlToday)}
@@ -130,12 +130,7 @@ export function Status({
           }
         />
         <StatTile
-          label="This run"
-          value={signedPaidDollars(runPnl(status))}
-          direction={directionOf(runPnl(status))}
-          note={aside(runFeesWords(status))}
-        />
-        <StatTile
+          size="compact"
           label="At risk"
           value={paidDollars(status.atRisk)}
           note={
@@ -144,12 +139,16 @@ export function Status({
           }
         />
         <StatTile
-          label="Account"
+          size="compact"
+          label={sharesOut ? "Its share" : "Account"}
           value={dollars(accountValue(status.cash, status.positions))}
-          note={aside(`${dollars(status.cash)} in cash`)}
+          note={aside(
+            sharesOut
+              ? `Of ${dollars(sharesOut.all)} at Kalshi`
+              : `${dollars(status.cash)} in cash`
+          )}
         />
       </StatRow>
-      {edge}
       {elsewhere !== null && (
         <p className="border-t pt-4 text-ui text-soft">
           {elsewhere}{" "}
