@@ -68,6 +68,8 @@ type live struct {
 
 	mu    sync.Mutex
 	games map[string]*game
+	// The hash of the last note that kept what an answer held beside its list.
+	beside [sha256.Size]byte
 }
 
 // see takes in a milestone that was written. One without a start cannot be in play.
@@ -126,7 +128,12 @@ func (v *live) round(ctx context.Context) error {
 			return err
 		}
 		now := r.now()
+		type version struct {
+			id  string
+			sum [sha256.Size]byte
+		}
 		var lines [][]byte
+		var fresh []version
 		v.mu.Lock()
 		for _, id := range batch {
 			if g := v.games[id]; g != nil {
@@ -143,20 +150,48 @@ func (v *live) round(ctx context.Context) error {
 			if g != nil && g.sum == sum {
 				continue
 			}
-			if g != nil {
-				g.sum, g.changed = sum, now
-			}
+			fresh = append(fresh, version{data.ID, sum})
 			lines = append(lines, line(liveList.kind, liveList.path, got.sent, object))
 		}
+		// Fields beside the list are written when they differ from the last time, as the
+		// data is. The names of the batch are left out, or each batch would differ.
+		beside := besideLine(liveList, "", p.beside)
+		besideSum := sha256.Sum256(beside)
+		if beside == nil {
+			v.beside = [sha256.Size]byte{}
+		} else if besideSum == v.beside {
+			beside = nil
+		}
 		v.mu.Unlock()
+		rows := len(lines)
+		if beside != nil {
+			lines = append(lines, beside)
+		}
 		if len(lines) == 0 {
 			return nil
 		}
-		rows := len(lines)
 		lines = append(lines, note("page", map[string]any{"list": liveList.name, "path": liveList.path, "asked": len(batch), "rows": rows}))
+		if err := r.out.write(streamOf[liveList.kind], got.at, lines); err != nil {
+			return err
+		}
+		// Only now is a version remembered as written. Remembered before, a write that failed
+		// would lose it for good: a final score never differs again.
+		v.mu.Lock()
+		for _, f := range fresh {
+			if g := v.games[f.id]; g != nil {
+				g.sum, g.changed = f.sum, now
+			}
+		}
+		if beside != nil {
+			v.beside = besideSum
+		}
+		v.mu.Unlock()
+		if beside != nil {
+			r.kept(liveList, p.beside)
+		}
 		r.pages.Add(1)
 		r.lines.Add(int64(rows))
-		return r.out.write(streamOf[liveList.kind], got.at, lines)
+		return nil
 	}
 	alone := func(id string, refused *refusal) {
 		v.mu.Lock()

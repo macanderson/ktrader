@@ -2,9 +2,14 @@
 //
 // Kalshi counts requests without a key against the address of the machine, in a bucket of
 // tokens that it names in each answer (docs.kalshi.com/getting_started/rate_limits). So the
-// bot's own budget is not touched, and this file keeps to the bucket in three ways: a fixed
-// wait between two requests, a longer wait when an answer says the bucket is nearly empty,
-// and a wait that doubles after a 429.
+// bot's own budget is not touched, and this file keeps to the bucket in four ways: a fixed
+// wait between two requests, a wait until the bucket has the cost of the last request back,
+// a longer wait when an answer says the bucket is nearly empty, and a wait that doubles
+// after a 429.
+//
+// The documentation names no numbers for requests without a key. Seen on 31 December 2026:
+// a bucket of 600 tokens that fills at about 200 a second, and a page of a list costs 100
+// of them (`GET /events/multivariate`: 10). The answers' own headers count, not these.
 package main
 
 import (
@@ -35,17 +40,17 @@ type pacer struct {
 	next time.Time
 }
 
-// wait is false when ctx ended first.
-func (p *pacer) wait(ctx context.Context) bool {
+// wait gives the moment of this turn. `ok` is false when ctx ended first.
+func (p *pacer) wait(ctx context.Context) (turn time.Time, ok bool) {
 	p.mu.Lock()
-	turn := p.now()
+	turn = p.now()
 	if p.next.After(turn) {
 		turn = p.next
 	}
 	p.next = turn.Add(p.every)
 	wait := turn.Sub(p.now())
 	p.mu.Unlock()
-	return p.sleep(ctx, wait)
+	return turn, p.sleep(ctx, wait)
 }
 
 // hold lets nobody have a turn before `until`.
@@ -85,6 +90,46 @@ type rest struct {
 	onWait func(path string, status int, why string, wait time.Duration)
 
 	requests, waits atomic.Int64
+	// How many tokens a second the bucket gets back, as float64 bits. 0: no answer said yet.
+	refill atomic.Uint64
+
+	mu sync.Mutex
+	// Since when each request that is under way has had no answer of 200.
+	asking map[*flight]struct{}
+}
+
+// flight is one call of `get` that has not returned.
+type flight struct {
+	path  string
+	since time.Time
+}
+
+// longest names the request that has waited longest for an answer of 200. `get` asks again
+// for ever, so this is the one place that shows a list standing still.
+func (r *rest) longest() (path string, since time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for f := range r.asking {
+		if since.IsZero() || f.since.Before(since) {
+			path, since = f.path, f.since
+		}
+	}
+	return path, since
+}
+
+func (r *rest) fly(path string) (land func()) {
+	f := &flight{path: path, since: r.now()}
+	r.mu.Lock()
+	if r.asking == nil {
+		r.asking = map[*flight]struct{}{}
+	}
+	r.asking[f] = struct{}{}
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		delete(r.asking, f)
+		r.mu.Unlock()
+	}
 }
 
 // get asks until Kalshi answers 200 or ctx ends. A 429, a 5xx and a broken connection are
@@ -95,8 +140,10 @@ func (r *rest) get(ctx context.Context, path string, query url.Values) (answer, 
 	if len(query) > 0 {
 		address += "?" + query.Encode()
 	}
+	defer r.fly(path)()
 	for failures := 0; ; {
-		if !r.pace.wait(ctx) {
+		turn, ok := r.pace.wait(ctx)
+		if !ok {
 			return answer{}, ctx.Err()
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
@@ -112,7 +159,7 @@ func (r *rest) get(ctx context.Context, path string, query url.Values) (answer, 
 			res.Body.Close()
 			status = res.StatusCode
 			if err == nil {
-				r.heed(res.Header)
+				r.heed(res.Header, turn)
 				switch {
 				case status == http.StatusOK:
 					return answer{body: body, at: r.now().UnixNano(), sent: sentAt(res.Header)}, nil
@@ -142,13 +189,24 @@ func (r *rest) get(ctx context.Context, path string, query url.Values) (answer, 
 	}
 }
 
-// heed reads how full the bucket is. Kalshi leaves these headers out of answers that a
-// cache may keep, so most answers say nothing.
-func (r *rest) heed(h http.Header) {
+// heed reads what the request cost and how full the bucket is. Kalshi counts most reads in
+// batches, so only some answers name `Remaining` and `Reset`: the pace of the bucket is
+// remembered from those.
+func (r *rest) heed(h http.Header, turn time.Time) {
 	limit, err1 := strconv.ParseFloat(h.Get("X-RateLimit-Limit"), 64)
 	left, err2 := strconv.ParseFloat(h.Get("X-RateLimit-Remaining"), 64)
 	full := seconds(h.Get("X-RateLimit-Reset"))
-	if err1 != nil || err2 != nil || limit <= 0 || left >= limit*lowWater || full <= 0 {
+	known := err1 == nil && err2 == nil && limit > 0 && left >= 0 && left < limit && full > 0
+	if known {
+		r.refill.Store(math.Float64bits((limit - left) / full.Seconds()))
+	}
+	// The next request has its turn when the bucket has the cost of this one back. Never
+	// more than a minute: a header that makes no sense must not stop the recording.
+	cost, err := strconv.ParseFloat(h.Get("X-RateLimit-Cost"), 64)
+	if refill := math.Float64frombits(r.refill.Load()); err == nil && cost > 0 && refill > 0 {
+		r.pace.hold(turn.Add(min(time.Duration(cost/refill*float64(time.Second)), time.Minute)))
+	}
+	if !known || left >= limit*lowWater {
 		return
 	}
 	// `full` is the time until the bucket is full again, at a steady pace.

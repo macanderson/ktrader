@@ -199,6 +199,12 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
     "29905ae7c0dc81262fc291fd57372c101ba012e62ac753fcf816bd3fcac735da",
   ],
   [
+    "above-98@3",
+    "r1-182b3d86918b8102b72d0002d9e3",
+    "r2-1554c26f5d4ddc00534939f848bc",
+    "44dc77c6893c31286478958ab5c56ad6d3ed6b97f058193392e4ccd4a0c8d40b",
+  ],
+  [
     "ladder-above-98@1",
     "r1-1921933fa58b0713bcd3b31891ad",
     "r2-0b80e548d2c7b612d98a7ef9cc45",
@@ -218,6 +224,7 @@ const NIGHTLY_ONLY = [
   "learned-odds@13",
   "above-98@1",
   "above-98@2",
+  "above-98@3",
   "ladder-above-98@1",
 ]
 
@@ -255,6 +262,7 @@ describe("the list of strategies", () => {
     ).toEqual([
       ["above-98@1", "r3-1151d1440f0e7e02256927775e6c"],
       ["above-98@2", "r3-08fa854eb6557e0dab7d248a01d6"],
+      ["above-98@3", "r3-18acdd3d4009530f17ef6a571b26"],
       ["ladder-above-98@1", "r3-1cdd1d5e83e19414e7b7bf26957c"],
     ])
   })
@@ -469,10 +477,11 @@ describe("the list of strategies", () => {
       "learned-odds@12",
       "learned-odds@13",
       "above-98@2",
+      "above-98@3",
     ])
   })
 
-  it("needs a newer engine only where a bid goes first, there is a highest edge, the numbers come from the night, or an hour is one market", () => {
+  it("needs a newer engine only where a bid goes first, there is a highest edge, the numbers come from the night, an hour is one market, or there is a stop line", () => {
     const newer = STRATEGY_VERSIONS.filter(({ rule }) => engineNeeded(rule) > 1)
     expect(newer.map(({ id, rule }) => [id, engineNeeded(rule)])).toEqual([
       ["learned-odds@6", 3],
@@ -483,6 +492,7 @@ describe("the list of strategies", () => {
       ["learned-odds@13", 7],
       ["above-98@1", 5],
       ["above-98@2", 7],
+      ["above-98@3", 9],
       ["ladder-above-98@1", 6],
     ])
   })
