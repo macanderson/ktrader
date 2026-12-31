@@ -220,7 +220,8 @@ How a new rule earns its place:
    of the entry before it, before any round. An entry never changes and is never taken out, and the same rule on
    the same series gets no second place. The list is one stored document
    (`packages/live/src/candidate-store.ts`): two writers get two places, and a document that cannot be read is
-   left as it is. An entry names only series on which it can be judged, because an entry that never takes a
+   left as it is. A rule that the saved days cannot answer, one that acts between two minutes or goes by large
+   orders, gets no place (`candidateRuleProblem`). An entry names only series on which it can be judged, because an entry that never takes a
    round has lost its place: `packages/live/src/candidate-door.ts` says which those are, and why a rule for the
    price levels of an hour has no judge yet. An entry counts the markets that open from its own time on. In one
    series they count from a later day: Bitcoin's 15-minute markets belong to a test of the strategy until then
