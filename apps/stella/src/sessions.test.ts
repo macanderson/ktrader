@@ -98,7 +98,7 @@ it("sends a message into the running turn, and starts another turn when it came 
     ["stella", "whistle", "--session", "ses-1", "--", "Use UTC."],
     ["stella", "whistle", "--session", "ses-1", "--", "And a test."],
   ])
-  turns[0]?.heard.onSteered()
+  turns[0]?.heard.onSteered("[whistle — from another session] Use UTC.")
   await turns[0]?.end()
   expect(stateOf(id)).toBe("working")
   expect(turns[1]?.asked.prompt).toBe("And a test.")
@@ -119,6 +119,96 @@ it("stops a session, and lets it go on with the next message", async () => {
   await sessions.send(id, "Go on.")
   await settled()
   expect(turns[1]?.asked).toMatchObject({ resume: "ses-1", prompt: "Go on." })
+})
+
+it("finishes a turn that was cut off before it takes a message, and passes the message in", async () => {
+  const { sessions, turns, commands, stateOf } = openBench()
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  turns[0]?.read()
+  sessions.stop(id)
+  await settled()
+  await sessions.send(id, "Use UTC.")
+  await settled()
+  expect(turns[1]?.asked.prompt).toBe("Use UTC.")
+  await turns[1]?.end({ ok: false, problem: "partway", isPartway: true })
+  expect(turns[2]?.asked).toMatchObject({ resume: "ses-1", prompt: null })
+  expect(commands).toEqual([])
+  turns[2]?.read()
+  await settled()
+  expect(commands.map((words) => words.at(-1))).toEqual(["Use UTC."])
+  turns[2]?.heard.onSteered("[whistle] Use UTC.")
+  await turns[2]?.end()
+  expect(stateOf(id)).toBe("done")
+  expect(turns).toHaveLength(3)
+})
+
+it("gives every message once, also one that comes before Stella listens", async () => {
+  const { sessions, turns, commands, stateOf } = openBench()
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  await sessions.send(id, "First.")
+  expect(commands).toEqual([])
+  turns[0]?.read()
+  await sessions.send(id, "Second.")
+  expect(commands.map((words) => words.at(-1))).toEqual(["First.", "Second."])
+  turns[0]?.heard.onSteered("[whistle] Second.")
+  await turns[0]?.end()
+  // Stella took the first one, and the turn was over before the model could read it.
+  expect(turns[1]?.asked.prompt).toBe("First.")
+  await turns[1]?.end()
+  expect(stateOf(id)).toBe("done")
+})
+
+it("keeps a message that comes between a stop and the end of the turn", async () => {
+  const { sessions, turns } = openBench()
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  sessions.stop(id)
+  await sessions.send(id, "Only the date.")
+  // The first answer of the model was on its way.
+  turns[0]?.read()
+  await settled()
+  expect(turns[1]?.asked).toMatchObject({
+    resume: "ses-1",
+    prompt: "Only the date.",
+  })
+})
+
+it("knows its task when it was stopped before the model read it", async () => {
+  const { sessions, turns } = openBench()
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  sessions.stop(id)
+  await settled()
+  await sessions.send(id, "Go on.")
+  await settled()
+  expect(turns[1]?.asked.prompt).toMatch(/Fix the clock\.\n\nGo on\.$/)
+})
+
+it("survives a full disk, and goes on when there is room again", async () => {
+  const { sessions, turns, disk, problems, stateOf } = openBench()
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  disk.write = () => {
+    throw new Error("ENOSPC")
+  }
+  turns[0]?.heard.onEntry({ kind: "said", text: "Working." })
+  turns[0]?.read()
+  await turns[0]?.end()
+  expect(() => sessions.start(ASKED, null)).toThrow("ENOSPC")
+  sessions.goOn()
+  await settled()
+  await sessions.watch()
+  await settled()
+  // It tries once each time, not for ever.
+  expect(problems.length).toBeLessThan(20)
+  expect(turns).toHaveLength(1)
+  disk.write = () => undefined
+  sessions.goOn()
+  await settled()
+  expect(stateOf(id)).toBe("working")
+  expect(turns).toHaveLength(2)
 })
 
 it("says why a session failed, and tries again with the next message", async () => {
@@ -229,12 +319,16 @@ it("stops looking when the merge is live", async () => {
   await sessions.watch()
   await sessions.watch()
   github.asked.length = 0
+  clock.ts += 50_000
   await sessions.watch()
   // CI and the deploy of a merge need a while to start.
   expect(github.asked).not.toEqual([])
-  clock.ts += 2 * 60_000
+  clock.ts += 60_000
+  await sessions.watch()
+  clock.ts += 60_000
   await sessions.watch()
   github.asked.length = 0
+  clock.ts += 60_000
   await sessions.watch()
   expect(github.asked).toEqual([])
   expect(turns).toHaveLength(1)
@@ -254,6 +348,109 @@ it("tells the session that started another what came of it", async () => {
   expect(turns[2]?.asked.resume).toBe("ses-1")
   expect(turns[2]?.asked.prompt).toMatch(
     /The session id02 that you started \("A part"\) is done\.[^]*The part is built\.$/
+  )
+})
+
+it("tells it also when the pull request has no checks, or GitHub was away at the end of the turn", async () => {
+  for (const isAway of [false, true]) {
+    const bench = openBench()
+    const { sessions, turns, clock, github } = bench
+    const parent = sessions.start(ASKED, null).id
+    sessions.start({ ...ASKED, title: "A part" }, parent)
+    await settled()
+    await turns[0]?.end()
+    pullOnGitHub(bench)
+    // Only the part has a pull request.
+    const found = github.answers.get(`${PULLS}?`)
+    github.answers.delete(`${PULLS}?`)
+    github.answers.set(
+      `${PULLS}?state=all&per_page=1&head=macanderson%3Astella%2Fa-part`,
+      found
+    )
+    github.answers.delete(
+      "/repos/macanderson/ktrader/commits/aaaaaaaaaa/check-runs"
+    )
+    const minutes = async (count: number) => {
+      for (let minute = 0; minute < count; minute++) {
+        clock.ts += 60_000
+        await sessions.watch()
+      }
+      await settled()
+    }
+    if (isAway)
+      github.meanwhile = () => {
+        throw new Error("502")
+      }
+    await turns[1]?.end()
+    github.meanwhile = () => undefined
+    await minutes(8)
+    expect(turns[2]?.asked.prompt).toMatch(/^No check runs on Pull request #5/)
+    if (isAway)
+      github.meanwhile = () => {
+        throw new Error("502")
+      }
+    await turns[2]?.end()
+    github.meanwhile = () => undefined
+    await minutes(8)
+    expect(turns[3]?.asked.prompt).toMatch(
+      /^The session id02 that you started \("A part"\) is done\./
+    )
+    await turns[3]?.end()
+    await minutes(60)
+    expect(turns).toHaveLength(4)
+  }
+})
+
+it("looks less often at what rests for long", async () => {
+  const bench = openBench()
+  const { sessions, turns, clock, github } = bench
+  sessions.start(ASKED, null)
+  await settled()
+  pullOnGitHub(bench, { check: null })
+  await turns[0]?.end()
+  const looksInAnHour = async (): Promise<number> => {
+    github.asked.length = 0
+    for (let minute = 0; minute < 60; minute++) {
+      clock.ts += 60_000
+      await sessions.watch()
+    }
+    return github.asked.filter((address) => address.includes("/pulls?")).length
+  }
+  expect(await looksInAnHour()).toBeGreaterThan(30)
+  clock.ts += 24 * 60 * 60_000
+  expect(await looksInAnHour()).toBeLessThanOrEqual(5)
+})
+
+it("does not watch again what somebody stopped while GitHub was asked", async () => {
+  const bench = openBench()
+  const { sessions, turns, github } = bench
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  pullOnGitHub(bench, { check: null })
+  await turns[0]?.end()
+  github.meanwhile = () => sessions.stop(id)
+  await sessions.watch()
+  github.meanwhile = () => undefined
+  pullOnGitHub(bench, { check: "failure" })
+  await sessions.watch()
+  await sessions.watch()
+  await settled()
+  expect(turns).toHaveLength(1)
+})
+
+it("ends an answer before it gets too long to read, and says where to go on", async () => {
+  const { sessions, turns } = openBench()
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  const text = "x".repeat(12_000)
+  for (let count = 0; count < 4; count++)
+    turns[0]?.heard.onEntry({ kind: "said", text })
+  const first = sessions.read(id, 0)
+  expect([first.entries.length, first.next]).toEqual([3, 3])
+  expect(sessions.read(id, first.next).entries).toHaveLength(2)
+  // Whoever cuts off the end of an answer still has it.
+  expect(Object.keys(first).indexOf("next")).toBeLessThan(
+    Object.keys(first).indexOf("entries")
   )
 })
 
@@ -286,4 +483,30 @@ it("deletes a checkout that nobody used for three days, never one at work", asyn
   clock.ts += 4 * 24 * 60 * 60_000
   await sessions.tidy()
   expect(removed).toEqual(["id01"])
+})
+
+it("never deletes the checkout of a session that a message woke meanwhile", async () => {
+  const { sessions, turns, clock, removed, removal, stateOf } = openBench()
+  const ids = ["One", "Two"].map(
+    (title) => sessions.start({ ...ASKED, title }, null).id
+  )
+  await settled()
+  await turns[0]?.end()
+  await turns[1]?.end()
+  clock.ts += 4 * 24 * 60 * 60_000
+  let isDeleted: () => void = () => undefined
+  removal.until = new Promise((resolve) => {
+    isDeleted = resolve
+  })
+  const tidied = sessions.tidy()
+  for (const id of ids) await sessions.send(id, "More.")
+  await settled()
+  // The first waits until its old checkout is gone. The second keeps its own.
+  expect(turns.slice(2).map(({ asked }) => asked.cwd)).toEqual(["/trees/id02"])
+  isDeleted()
+  await tidied
+  await settled()
+  expect(removed).toEqual(["id01"])
+  expect(turns.slice(3).map(({ asked }) => asked.cwd)).toEqual(["/trees/id01"])
+  expect(ids.map(stateOf)).toEqual(["working", "working"])
 })
