@@ -99,8 +99,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   turn, and say in the lease that somebody waits. Learning then starts no new step,
   so they get in between two steps. A job whose turn did not come reports `busy` and
   tries again on its next run. A lease runs out by itself soon after its job's time
-  is up. The days before learning began come last of all: they are read only while
-  nobody else wants to.
+  is up. The days before learning began and the past prices of the underlyings come last of
+  all: they are read only while nobody else wants to, with a minute free before each turn.
 - **Strangers use the same allowance.** A server can share its address, and Kalshi gives
   each address 600 tokens and 200 more a second, whoever asks. A list of markets wants 100 at
   once and can be refused several times in a row, so bulk reading bears eight refusals
@@ -537,34 +537,45 @@ keeps them. This job saves them, so that a later study of such contracts has the
   draws one value a second for the hour up to its close. An hourly, daily or weekly event
   draws one a minute. Kalshi draws a chart for every ticker of the right form, listed or
   not, so a row holds the form of its tickers and no list of events
-  (`underlying-events.ts` beside it). A coin has no row: its index is kept by the nights job.
+  (`underlying-events.ts` beside it). To learn whether an underlying has seconds, ask for the
+  chart of a 15-minute ticker, and do not look for its contracts: many series draw and list none. A coin has no row: its index is kept by the nights job.
 - **One document per underlying and UTC day** (`UnderlyingDay` in
   `packages/live/src/underlying-values.ts`): the source, the events that the values are
-  from, the values by the second, those by the minute where a second is missing, when the
-  market was closed, and the events that had no chart. A value that is saved never changes.
-  The same charts give the same document, in whatever order they come.
+  from, the values by the second, those by the minute for each event, when the market was
+  closed, and the events that had no chart. A value that is saved never changes. The same
+  charts give the same document, in whatever order they come.
+- **Two prices of one minute.** A minute has the value of its last second, except in some weeks
+  of the past: there the daily charts of metals draw another price. So the charts by the
+  minute are kept whole. The reader compares each with the seconds of the day. One that
+  agrees fills the holes between them. One that does not comes back under `others`, and never
+  in the same series.
 - **Only while the market is open.** In other hours a chart repeats the last price or shows
   one that no contract settles on, so those values are left out, and the time is written
   down as closed. Open time without a value is a gap. A closing value that is worked out
   after the close is kept (`closingMs`). A holiday that a row does not know is read like any day.
 - **The newest first, then back.** A chart is asked for six minutes after its event closed
-  (`readyTs`; the exception is below). When nothing is due the job goes back day by day, the newest day of all underlyings first, until
-  five trading days in a row had no chart. `jobs/underlying-values.json` remembers how far it
-  came, which days may still get values and which events were missing. When it is lost the
-  days are gone through again: what they hold is not asked for again.
+  (`readyTs`; the exception is below). When nothing is due the job goes back day by day, the
+  newest day of all underlyings first, for seconds and for minutes until five trading days in a
+  row had no chart (`WayBack` in `underlyings-kept.ts`). Each of those days is asked for once
+  more a day later. When one has a chart then, Kalshi had only failed to say so, and the job
+  goes on back. `jobs/underlying-values.json` remembers how far it came, which days may still
+  get values and which events were missing. When it is lost the days are gone through again:
+  what they hold is not asked for again.
 - **A chart that is missing** is asked for once more a day later. After that its event stands
-  under `without` in its day and is never asked for again. One that is missing a week after
-  its close is asked for only once. One that the code cannot read is asked for every day,
-  until the code can: the report names it in `problem`.
+  under `without` in its day and is never asked for again. One that the code cannot read is
+  asked for every day, until the code can: the report names it in `problem`.
 - **Charts that nobody can read later.** The seconds of the Nasdaq 100 (`isLiveOnly`) are
-  drawn for the hour before the request, and no more once the market has closed. So every run
-  asks for them while it is open, the last one four minutes before the close: that is why the
-  job starts at 26 and 56 past. When that last run fails, or any two in a row, only the
-  minutes fill the gap.
-- **What it asks of Kalshi.** It reads at the pace of the bulk readers, under their lease, for
-  300 requests or four minutes in a run. An hour of trading brings about 25 new charts. Three
-  answers in a row that fail end the run. When Kalshi asks for fewer requests, nothing is read for
-  ten minutes.
+  drawn for the hour before the request, up to the close. The job asks for them every half
+  hour while the market is open, and once more after the close (`liveSeconds`), which brings
+  the end of trading and the closing value. So every second is in the charts of two runs. Of
+  what two runs in a row could not read, only the minutes are left.
+- **What it asks of Kalshi.** It reads at the pace of the bulk readers, under their lease, 300
+  charts in a run at most. An hour of trading brings about 40 new ones. For those of today and
+  yesterday it waits in line, and reads for four minutes at most. All older ones are the way
+  back, tens of thousands of requests in the first weeks. It waits in nobody's way: it reads
+  for a minute at a time, only while nobody else has the lease or waits for it, and leaves it
+  free for a minute before each turn. Three answers in a row that fail end the run. When Kalshi
+  asks for fewer requests, nothing is read for ten minutes.
 - **Who reads them.** `readUnderlyingValues` gives the values that were known between two
   moments and nothing later. They are for the owner's studies: no page, no customer and no bot
   gets them (`.github/checks/bot-imports.test.mjs`). Whether Kalshi's terms allow a model to
@@ -651,7 +662,9 @@ interface JobsHealth {
   up after three, so while no results come in there is always one that says so.
 - The underlying-values job is late as well when the newest saved price of an underlying is
   too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
-  hours of trading ago, and where charts draw minutes alone, what one chart covers on top.
+  hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
+  of which nothing is saved is late too. So it is late from its first deploy until each of
+  them has a price, and also when it never gets its turn at the lease: such runs count as good.
 - A day with missing events is listed in `incompleteDays` and does not change `ok`:
   nothing brings the events back, and an alarm that never ends would hide the next one.
 - `ok` is also false once the database holds 70% of what the journal may fill.
@@ -759,7 +772,7 @@ Readers that existed before and that the jobs keep fresh:
 | `readTrust(store, series)`                                                                   | Lab                 | `TrustState` with the last 100 nights    |
 | `readStrategies(store, viewer, series)`                                                      | Strategies          | `StrategiesRecord`: each version's days  |
 | `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                                       | Backtest            | A dataset, a shard, whether it is locked |
-| `readUnderlyingValues(store, id, from, to)` in `@ktrader/live/underlying-values`             | studies             | Values, closed time and gaps             |
+| `readUnderlyingValues(store, id, from, to)` in `@ktrader/live/underlying-values`             | studies             | Values, others, closed time and gaps     |
 | `listPredictions`, `listTierDays`, `listWhaleOrders`, `listNews`, `sumTiers` (`@ktrader/db`) | Journal, Flow, News | Pages of rows from Neon                  |
 
 Notes for whoever wires a page:
