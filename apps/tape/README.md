@@ -6,16 +6,19 @@ included, and stores each frame unchanged. It places no orders and holds no mark
 
 ## What is recorded
 
-| Stream                                 | Channel                                                                                            | Covers                                            |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `books-00`, `books-01` and so on       | `orderbook_delta`                                                                                  | Every open market, split by a hash of its ticker  |
-| `trades`                               | `trade`                                                                                            | Every trade                                       |
-| `ticker`                               | `ticker`                                                                                           | Every change of price, volume and open interest   |
-| `life`, `life-combos` and `life-cover` | `market_lifecycle_v2`, `multivariate_market_lifecycle` and `cover_market_lifecycle`                | Markets that open, change, are decided or settled |
-| `index` and `index-5hz`                | `cfbenchmarks_value` and `cfbenchmarks_value_5hz`                                                  | The index, once and five times a second           |
-| `pyth`, only when it is switched on    | `pyth_value`                                                                                       | The other underlying prices that Kalshi relays    |
-| `perps-books`                          | `orderbook_delta` of the margin exchange                                                           | Every perpetual future: crypto, stocks, metals    |
-| `perps`                                | Its `trade`, `ticker`, `market_lifecycle_v2`, `auction`, `exchange_status` and `corporate_actions` | The rest of that exchange, funding rates included |
+| Stream                                 | Channel                                                                                            | Covers                                                                                                      |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `books-00`, `books-01` and so on       | `orderbook_delta`                                                                                  | Every open market, split by a hash of its ticker                                                            |
+| `trades`                               | `trade`                                                                                            | Every trade, without cover markets (`KXRFQ...`)                                                             |
+| `ticker`                               | `ticker`                                                                                           | Price, volume and open interest of each changed market, combined about once a second, without cover markets |
+| `life`, `life-combos` and `life-cover` | `market_lifecycle_v2`, `multivariate_market_lifecycle` and `cover_market_lifecycle`                | Markets that open, change, are decided or settled                                                           |
+| `index` and `index-5hz`                | `cfbenchmarks_value` and `cfbenchmarks_value_5hz`                                                  | The index, once and five times a second                                                                     |
+| `pyth`, only when it is switched on    | `pyth_value`                                                                                       | The other underlying prices that Kalshi relays                                                              |
+| `perps-books`                          | `orderbook_delta` of the margin exchange                                                           | Every perpetual future: crypto, stocks, metals                                                              |
+| `perps`                                | Its `trade`, `ticker`, `market_lifecycle_v2`, `auction`, `exchange_status` and `corporate_actions` | The rest of that exchange, funding rates included                                                           |
+
+Kalshi sends trades and tickers of cover markets only to a subscription that names them, and
+naming some narrows it to those. Every change of a book is in the books.
 
 This is the finest that Kalshi offers: changes per price level with a time in
 milliseconds. Kalshi publishes no single orders.
@@ -42,8 +45,14 @@ minutes. One line is `<receive time in ns>\t<Kalshi's JSON>`.
 - `refused` has Kalshi's `code` and `why`, and what was asked: `channels`, or an `action` and
   the number of `markets`. With `again_after_ms` the same is asked again. Without it,
   `add_markets` and `get_snapshot` go on in halves, until the one that spoils them stands
-  alone as `market`. With `add_markets` that one is not recorded until the news says that it
-  opens, or until the next `connected`.
+  alone as `market`. With `add_markets` that one is not recorded until it is asked for again:
+  when the list of open markets has it (every 10 minutes, combos every hour), when the news
+  says `created` or `activated`, or after the next `connected`. Kalshi sends no news when a
+  market opens for the first time.
+- Books of all markets except perpetual futures are subscribed with `use_yes_price`, which is
+  not Kalshi's default and stands in no frame. So `no` levels and `side: "no"` deltas carry
+  YES prices: the best YES bid is the highest `yes` level, and the best YES ask is the LOWEST
+  `no` level, never 1 minus the highest.
 - Every full hour each book is asked for in full, so an hour can be read alone. A `market` that
   was refused for `get_snapshot` has no full book before the next full hour.
 - `.cut.tsv.zst` was left by a crash. It reads to its last sync, then the decoder reports
@@ -82,6 +91,8 @@ five of ten minutes (`terraform/README.md`).
   through one gate, 200 ms apart, also when a cut has ended all of them at once.
 - A market leaves only when the news says `determined` or `settled`, never because a list
   lacks it. It is then taken out of the subscription, which holds at most 500,000.
+  Perpetual futures are the exception. Their news does not name them, so one leaves when
+  Kalshi's list lacks it. An empty or failed list takes nothing out.
 - Kalshi had 6.8 million open markets on 30 December 2026, nearly all of them combos. 32
   connections have room for 16 million, and `/health/complete` answers 503 when one is 90%
   full. Kalshi allows 200 connections for all machines of the account together. A start needs
