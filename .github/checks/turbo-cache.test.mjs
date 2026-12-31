@@ -15,7 +15,7 @@
  * - in a file that imports "node:fs", a string such as "apps/cli" is a path too, read from the
  *   repository. So it does not matter in how many steps the code gets there;
  * - a file that a test reaches by following imports, or that a program it starts reads, is not
- *   seen. Name the folder that holds them all, as "recorder#test" does.
+ *   seen. Name the folder that holds them all, as "web#test" does.
  */
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"

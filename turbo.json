@@ -75,20 +75,6 @@
       "env": ["SIM_SEEDS"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
     },
-    "recorder#test": {
-      "dependsOn": ["transit"],
-      "env": ["SIM_SEEDS"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/apps/web/**",
-        "!$TURBO_ROOT$/apps/web/**/node_modules/**",
-        "!$TURBO_ROOT$/apps/web/.turbo/**",
-        "!$TURBO_ROOT$/apps/web/**/.next/**",
-        "!$TURBO_ROOT$/apps/web/test-results/**",
-        "!$TURBO_ROOT$/apps/web/playwright-report/**",
-        "!$TURBO_ROOT$/apps/web/next-env.d.ts"
-      ]
-    },
     "web#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
