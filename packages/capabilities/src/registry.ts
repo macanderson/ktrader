@@ -849,7 +849,7 @@ export const CAPABILITIES = {
   accounts_read: capability({
     title: "Read both accounts",
     description:
-      "What the account with real money and the one on paper are worth, and the strategy the buy signal goes by.",
+      "What the account with real money and the one on paper are worth, and the strategy the buy signal goes by. dollars is the whole balance. cashElsewhereDollars is the part of dollars that is on another of Kalshi's exchanges, where no order of the bot can use it yet.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,
