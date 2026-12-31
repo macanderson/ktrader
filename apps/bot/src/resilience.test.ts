@@ -36,6 +36,7 @@ import {
 import type { Bench } from "./testing/bench"
 import {
   A,
+  B,
   first,
   positionOf,
   setUp,
@@ -125,6 +126,65 @@ describe("the comparison of the positions with the exchange", () => {
     expect(failed).toBe(1)
     await desk.run(20_000)
     expect(trader.state?.run).toMatchObject({ endedTs: null, stopReason: null })
+  })
+
+  /** A bot with real money that holds contracts on two markets, and whose next lists each leave out the market that `without` names at their place. */
+  async function withTrailingLists() {
+    const desk = await setUp("real")
+    desk.show(A, 45, 47, 100)
+    desk.show(B, 45, 47, 100)
+    const without: string[] = []
+    const events: string[] = []
+    const open = desk.openFor("a")
+    const trader = desk.trader("a", {
+      log: (_level, _message, about) => events.push(about.event),
+      open(...args) {
+        const venue = open(...args)
+        const positions = venue.gateway.positions.bind(venue.gateway)
+        venue.gateway.positions = async () => {
+          const missing = without.shift()
+          const list = await positions()
+          return list.filter(({ ticker }) => ticker !== missing)
+        }
+        return venue
+      },
+    })
+    await desk.arm(TAKE)
+    await desk.until(() => {
+      expect(positionOf(trader, A)).toBe(desk.held(A))
+      expect(positionOf(trader, B)).toBe(desk.held(B))
+      expect(desk.held(A)).toBeGreaterThan(0)
+      expect(desk.held(B)).toBeGreaterThan(0)
+    })
+    await desk.pass(500)
+    const held = [desk.held(A), desk.held(B)]
+    const books = () => [positionOf(trader, A), positionOf(trader, B)]
+    return { desk, trader, without, events, held, books }
+  }
+
+  it("judges each market by itself: one list that trails on one and the next on another are no second sighting", async () => {
+    const { desk, trader, without, events, held, books } =
+      await withTrailingLists()
+    without.push(A, B)
+    await desk.until(() => {
+      expect(without).toEqual([])
+    })
+    await desk.pass(1_000)
+    expect(events).not.toContain("hand_trade")
+    expect(trader.state?.byHand).toEqual({})
+    expect(books()).toEqual(held)
+  })
+
+  it("takes a market that two lists in a row left out", async () => {
+    const { desk, trader, without, events, held, books } =
+      await withTrailingLists()
+    without.push(A, A)
+    await desk.until(() => {
+      expect(events).toContain("hand_trade")
+    })
+    expect(events.filter((event) => event === "hand_trade")).toHaveLength(1)
+    expect(books()).toEqual([0, held[1]])
+    expect(trader.state?.run).toMatchObject({ endedTs: null })
   })
 })
 

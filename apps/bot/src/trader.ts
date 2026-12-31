@@ -964,8 +964,11 @@ export class Trader {
   private readonly idle = new Map<string, number>()
   /** Orders that were given up before they left. */
   private readonly neverSent = new Set<string>()
-  /** When the exchange was asked for the list that differed first. Null while the books and its lists agree. */
-  private differedAt: number | null = null
+  /** By market: what the first list that differed from the books there held, and when it was asked for. See `seenTwice`. */
+  private readonly differed = new Map<
+    string,
+    { qty: number; askedAt: number }
+  >()
   /** Counts the questions for the positions. A question that has no answer when the next one is due was missed. */
   private positionAsk = 0
   private isAskingPositions = false
@@ -1130,7 +1133,7 @@ export class Trader {
     this.cash.setBack(ms)
     this.moves.setBack(ms)
     if (this.apartSince !== null) this.apartSince -= ms
-    if (this.differedAt !== null) this.differedAt -= ms
+    for (const seen of this.differed.values()) seen.askedAt -= ms
     if (this.positionsCheckedTs !== null) this.positionsCheckedTs -= ms
     if (this.lastPriceTs !== null) this.lastPriceTs -= ms
     if (this.leaseSeen) this.leaseSeen.since -= ms
@@ -1766,23 +1769,19 @@ export class Trader {
             news.positions,
             tickers
           )
-          // Once can be a list that trails. Twice in a row, some seconds apart, is a difference.
-          // A look whose save failed is done again with the same news, so the second list has to be another one.
-          const { differedAt } = this
-          if (problem === null) this.differedAt = null
-          else if (differedAt === null) this.differedAt = news.askedAt
-          else if (differedAt !== news.askedAt) {
+          const apart = this.seenTwice(look, news.positions, tickers, askedAt)
+          if (apart.length > 0) {
             // Books that are the bot's own, on paper, can only differ by a fault. An account at an exchange has an owner who trades there too.
-            if (draft.mode === "paper") look.mismatch ??= problem
-            else {
-              for (const theirs of differences(
+            if (draft.mode === "paper")
+              look.mismatch ??= positionMismatch(
                 draft.account,
-                news.positions,
-                tickers
-              ))
-                this.takeByHand(look, theirs)
+                apart,
+                apart.map(({ ticker }) => ticker)
+              )
+            else {
+              for (const theirs of apart) this.takeByHand(look, theirs)
               look.after.push(() => {
-                this.differedAt = null
+                for (const { ticker } of apart) this.differed.delete(ticker)
               })
             }
           }
@@ -1978,6 +1977,35 @@ export class Trader {
     this.trace(look, "order", ticker, words)
     look.after.push(() => {
       this.say("info", "hand_trade", words)
+    })
+  }
+
+  /**
+   * The exchange's word on the markets where this list and an earlier one hold the
+   * same other count than the books. One list can trail on any market, so each
+   * market is judged by itself, and the two lists are asked for `recheckMs` apart
+   * at least. A trade that was booked between them starts the count again.
+   */
+  private seenTwice(
+    { draft }: Look,
+    positions: readonly Position[],
+    tickers: readonly string[],
+    askedAt: number
+  ): Position[] {
+    const apart = differences(draft.account, positions, tickers)
+    const still = new Set(apart.map(({ ticker }) => ticker))
+    for (const ticker of tickers)
+      if (!still.has(ticker)) this.differed.delete(ticker)
+    return apart.filter(({ ticker, qty }) => {
+      const seen = this.differed.get(ticker)
+      // A look whose save failed is done again with the same list: no time has passed since it was noted.
+      if (
+        seen?.qty === qty &&
+        (this.lastFillAt.get(ticker) ?? 0) <= seen.askedAt
+      )
+        return askedAt - seen.askedAt >= this.timing.recheckMs
+      this.differed.set(ticker, { qty, askedAt })
+      return false
     })
   }
 
@@ -2891,7 +2919,7 @@ export class Trader {
     this.nights.clear()
     this.alarm = null
     this.unmatched = null
-    this.differedAt = null
+    this.differed.clear()
     this.shownApart.clear()
     look.started = true
     look.hasNews = true
@@ -3282,7 +3310,7 @@ export class Trader {
       this.dropVenue(now, null)
       // What the old place said since this look began is not about the new one. Of its own orders everything counts.
       this.inbox = this.inbox.filter(({ kind }) => OF_THE_BOT.has(kind))
-      this.differedAt = null
+      this.differed.clear()
       this.apartSince = null
       // Which part of each account's cash the bot can use depends on the place.
       this.asked.delete("accounts")

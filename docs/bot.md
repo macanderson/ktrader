@@ -1362,8 +1362,9 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   so a tenth is lost, as before. A trade counts with the share that it had of the account when
   it was bought. So taking money out never ends a run, and paying money in hides no loss
   (`followMoney` in `packages/core/src/risk/loss-base.ts`).
-- **A trade by hand** in a market of the bot shows in Kalshi's list of positions. When two
-  lists in a row differ from the books, the books take what the account holds. The bot's own
+- **A trade by hand** in a market of the bot shows in Kalshi's list of positions. One list can
+  trail on any market, so each market is judged by itself: when two lists, some seconds apart,
+  hold the same other count there than the books, the books take what the account holds. The bot's own
   contracts are told apart by the ids of its orders. `state.json` keeps them in `shares` and
   what a person holds beside them in `byHand`.
 - **What a person bought stays theirs.** The bot never sells more than its own orders bought.
@@ -1704,11 +1705,11 @@ owner's loss limits for the run.
 **Ends that the bot could not foresee.** Three reasons are about what the bot knows, not
 about money:
 
-| Reason              | What happened                                                                                                                                            |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `position_mismatch` | On paper: the account holds something else than the books, in two lists in a row. On an exchange: an order was filled and its trades were never told     |
-| `unknown_order`     | An order has had no answer for two minutes after its last chance to trade                                                                                |
-| `too_many_errors`   | The exchange or the gateway stopped trading, an order group was stopped or is gone, trading could not be resumed, or the signal log was changed under it |
+| Reason              | What happened                                                                                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `position_mismatch` | On paper: a market holds something else than the books say, in two lists some seconds apart. On an exchange: an order was filled and its trades were never told |
+| `unknown_order`     | An order has had no answer for two minutes after its last chance to trade                                                                                       |
+| `too_many_errors`   | The exchange or the gateway stopped trading, an order group was stopped or is gone, trading could not be resumed, or the signal log was changed under it        |
 
 After one of these the bot stays switched on: `enabled` stays true in `control.json`. It
 tells its place to trade to stop and waits for that. Then it opens a new one, as a new
