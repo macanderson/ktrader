@@ -24,7 +24,7 @@ customers' bots.
 | `apps/stream`                   | Sends each signed-in customer the signals they pay for, as server-sent events                                                                                                    |
 | `apps/bot`                      | The trading process: any number of bots, those with real money each in a thread of its own. For customers: workers that each run many bots, one isolated trader per bot          |
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
-| `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged, and with `tape coins` of Kraken and Bitstamp. Only reads. Outside the pnpm workspace                            |
+| `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. `tape coins`: Kraken and Bitstamp. `tape poly`: Polymarket's twins. Only reads. Outside the pnpm workspace      |
 | `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |
 | `apps/stella`                   | Stella's server on AWS: many coding sessions at once, each with its own checkout, branch and pull request. The door to the engine of the in-app agent                            |
 | `apps/widget`                   | Swift. The app and the widgets that show the owner how the bots do, on iPhone and Mac. Only reads. Outside the pnpm workspace                                                    |

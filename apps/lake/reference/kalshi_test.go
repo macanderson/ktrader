@@ -156,3 +156,67 @@ func TestNoKeyIsSent(t *testing.T) {
 		}
 	}
 }
+
+// Kalshi names what a request cost and how fast its bucket fills. Seen without a key on
+// 31 December 2026: a page of a list cost 100 of 600 tokens, at about 200 tokens a second.
+// The documentation names no numbers for requests without a key, so the answer's own are kept.
+func TestTheNextRequestWaitsUntilTheBucketHasTheCostOfThisOneBack(t *testing.T) {
+	fake, _ := exchange(t)
+	fake.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Cost", "100")
+		w.Header().Set("X-RateLimit-Limit", "600")
+		w.Header().Set("X-RateLimit-Remaining", "380")
+		w.Header().Set("X-RateLimit-Reset", "1.100")
+		w.Write([]byte(`{"series":[]}`))
+	})
+	c := newClock()
+	r := start(t, fake, t.TempDir(), c)
+	r.kalshi.pace.every = 50 * time.Millisecond
+	for range 4 {
+		if _, err := r.kalshi.get(t.Context(), "/series", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var total time.Duration
+	for _, wait := range c.slept {
+		total += wait
+	}
+	// 220 tokens come back in 1.1 seconds, so 100 take half a second: three gaps of that,
+	// less the milliseconds that looking at the clock took.
+	if len(c.slept) != 3 || total < 1450*time.Millisecond || total > 1500*time.Millisecond {
+		t.Fatalf("four requests waited %v, want three times half a second", c.slept)
+	}
+}
+
+// Most answers name the cost and not how full the bucket is: the pace of the last answer
+// that did is kept.
+func TestTheBucketsPaceIsRememberedForAnswersThatOnlyNameTheirCost(t *testing.T) {
+	fake, _ := exchange(t)
+	n := 0
+	fake.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		n++
+		w.Header().Set("X-RateLimit-Cost", "10")
+		if n == 1 {
+			w.Header().Set("X-RateLimit-Limit", "600")
+			w.Header().Set("X-RateLimit-Remaining", "400")
+			w.Header().Set("X-RateLimit-Reset", "1.000")
+		}
+		w.Write([]byte(`{"series":[]}`))
+	})
+	c := newClock()
+	r := start(t, fake, t.TempDir(), c)
+	for range 3 {
+		if _, err := r.kalshi.get(t.Context(), "/series", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 10 tokens at 200 a second are 50 ms.
+	for _, wait := range c.slept {
+		if wait < 40*time.Millisecond || wait > 50*time.Millisecond {
+			t.Fatalf("waited %v, want 50 ms before each request but the first", c.slept)
+		}
+	}
+	if len(c.slept) != 2 {
+		t.Fatalf("waited %v, want two waits", c.slept)
+	}
+}

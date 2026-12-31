@@ -1,0 +1,2 @@
+1893456000001000003	{"type":"cover_market_lifecycle","sending_ts_ms":1893456000070,"sid":16,"seq":1,"msg":{"market_ticker":"KXRFQMADEUP-00000N000000W-30JAN0106Z-12H-G0","determination_ts":1893459600,"result":"no","settlement_value":"0.0000","event_type":"determined"}}
+

@@ -23,7 +23,9 @@ type report struct {
 	started  time.Time
 }
 
-// problems says what stops the recording. Empty: all is well.
+// problems says what stops the recording. Empty: all is well. A list of changes that fails
+// stops its round, so the first line covers those. A whole list is asked beside the rounds:
+// it has lines of its own.
 func (h *report) problems(now time.Time) []string {
 	var out []string
 	last := time.Unix(0, h.caughtUp.Load())
@@ -35,6 +37,15 @@ func (h *report) problems(now time.Time) []string {
 	}
 	if since := h.bucket.waitingSince.Load(); since != 0 && now.Sub(time.Unix(0, since)) > h.behind {
 		out = append(out, fmt.Sprintf("%d files wait for the bucket", h.bucket.waiting.Load()))
+	}
+	for _, l := range wholeLists {
+		if p := h.r.state.read(l.name); p.Failing != 0 && now.Sub(time.Unix(p.Failing, 0)) > h.behind {
+			out = append(out, fmt.Sprintf("the whole list %s has failed %d times in a row, for %s. Its notes of the event `failed` say why",
+				l.name, p.Failures, now.Sub(time.Unix(p.Failing, 0)).Round(time.Second)))
+		}
+	}
+	if path, since := h.r.kalshi.longest(); !since.IsZero() && now.Sub(since) > h.behind {
+		out = append(out, fmt.Sprintf("kalshi has not answered a request to %s for %s", path, now.Sub(since).Round(time.Second)))
 	}
 	return out
 }
@@ -49,7 +60,7 @@ func (h *report) pages(ctx context.Context) http.Handler {
 			lists[l.name] = h.r.state.read(l.name)
 		}
 		body := map[string]any{
-			"ok": len(problems) == 0, "problems": problems, "lists": lists,
+			"ok": len(problems) == 0, "problems": problems, "lists": lists, "unlisted": h.r.unlisted(),
 			"pages": h.r.pages.Load(), "lines": h.r.lines.Load(), "failures": h.r.failures.Load(),
 			"requests": h.r.kalshi.requests.Load(), "waits": h.r.kalshi.waits.Load(),
 			"files_waiting": h.bucket.waiting.Load(), "files_sent": h.bucket.sent.Load(), "bytes_sent": h.bucket.bytes.Load(),

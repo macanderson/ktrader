@@ -377,6 +377,23 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     null,
   ],
+  // `experiments.test.ts` has a database for them.
+  experiment_register: [
+    {
+      id: "sample-exit-65",
+      title: "A sample exit",
+      question: "Does it earn?",
+      hypothesis: "It earns 1 cent a contract.",
+      subject: "sample-rule",
+      variation: { exit: 65 },
+      data: { source: "made-up books" },
+    },
+    /No database/,
+  ],
+  experiment_record_result: [
+    { id: "sample-exit-65", status: "running" },
+    /No database/,
+  ],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
@@ -424,6 +441,7 @@ describe("every capability", () => {
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
     backtest_result: { run: "gone" },
     coding_read: { id: "abcd1234" },
+    experiment_read: { id: "sample-exit-65" },
     arxiv_search: { search: "all:odds" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
