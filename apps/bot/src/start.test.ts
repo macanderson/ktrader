@@ -12,6 +12,7 @@ import {
   activityOf,
   changeBotControl,
   memoryStore,
+  openDocuments,
   readBotState,
   readBotStatus,
   readSignals,
@@ -729,6 +730,16 @@ describe("a refusal to start", () => {
     const { bot, words } = await refused({}, { openDocuments: memoryStore })
     expect(bot.code).toBe(EXIT.wrongSettings)
     expect(words).toContain("BLOB_READ_WRITE_TOKEN")
+    expect(bot.hubs).toEqual([])
+  })
+
+  it("does not go on with the Blob store when the bucket is set wrongly", async () => {
+    const { bot, words } = await refused(
+      { BLOB_READ_WRITE_TOKEN: "a-token", DOCUMENTS_BUCKET: "my-bucket" },
+      { openDocuments }
+    )
+    expect(bot.code).toBe(EXIT.wrongSettings)
+    expect(words).toContain("AWS_REGION is not")
     expect(bot.hubs).toEqual([])
   })
 

@@ -5,7 +5,13 @@
  */
 import type { Instrumentation } from "next"
 
+import { backendAddress } from "./lib/backend/address"
 import { logError, pathOf, requestIdOf } from "./server/log"
+
+/** Next.js calls this when the server starts. A wrong `BACKEND_URL` stops it there, with what to do. */
+export function register(): void {
+  backendAddress()
+}
 
 /** A page's reader sees this number in place of the error. */
 const digestOf = (error: unknown): string | undefined =>

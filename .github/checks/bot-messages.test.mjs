@@ -453,7 +453,7 @@ describe("the settings that the bot starts with", () => {
     writeFileSync(at(`parameter-${name}`), value)
 
   /** What systemd does before a start, with the folder for the file in place of /run/ktrader. */
-  function secrets() {
+  function secrets(missing = []) {
     const script = read("apps/bot/deploy/aws/ktrader-bot.sh")
     assert.ok(script.includes("file=/run/ktrader/bot-$1.env"))
     writeFileSync(
@@ -471,7 +471,7 @@ describe("the settings that the bot starts with", () => {
       "BLOB_READ_WRITE_TOKEN",
       "DATABASE_URL",
     ])
-      parameter(name, "made-up")
+      if (!missing.includes(name)) parameter(name, "made-up")
     const result = spawnSync("bash", [at("ktrader-bot.sh"), "secrets", "a"], {
       encoding: "utf8",
       env: {
@@ -491,6 +491,35 @@ describe("the settings that the bot starts with", () => {
 
   it("leave the subaccount empty when there is none", () => {
     assert.ok(secrets().includes("KALSHI_TRADE_SUBACCOUNT="))
+  })
+
+  it("name the Blob store and no bucket while there is no DOCUMENTS_BUCKET", () => {
+    assert.deepEqual(secrets(), [
+      "KALSHI_API_KEY_ID=made-up",
+      "KALSHI_PRIVATE_KEY=made-up",
+      "KALSHI_TRADE_API_KEY_ID=",
+      "KALSHI_TRADE_PRIVATE_KEY=",
+      "KALSHI_TRADE_SUBACCOUNT=",
+      "BLOB_READ_WRITE_TOKEN=made-up",
+      "DATABASE_URL='made-up'",
+      "",
+    ])
+  })
+
+  it("name the bucket with its region and not the Blob store once there is one", () => {
+    parameter("DOCUMENTS_BUCKET", "my-bucket")
+    const lines = secrets()
+    assert.ok(lines.includes("DOCUMENTS_BUCKET=my-bucket"))
+    assert.ok(lines.includes("AWS_REGION=us-east-2"))
+    // An older version must refuse to start and never trade by the books in the Blob store.
+    assert.ok(!lines.some((line) => line.startsWith("BLOB_READ_WRITE_TOKEN")))
+  })
+
+  it("need no token of the Blob store once there is a bucket", () => {
+    parameter("DOCUMENTS_BUCKET", "my-bucket")
+    assert.ok(
+      secrets(["BLOB_READ_WRITE_TOKEN"]).includes("DOCUMENTS_BUCKET=my-bucket")
+    )
   })
 })
 

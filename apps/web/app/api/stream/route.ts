@@ -6,9 +6,9 @@ import { shareHub } from "@ktrader/live/shared"
 import type { SharedHub } from "@ktrader/live/shared"
 import { STREAM_HEADERS } from "@ktrader/live/sse"
 import { openStream } from "@ktrader/live/stream"
-import { getDeadline } from "@vercel/functions"
 import { connection } from "next/server"
 
+import { getDeadline, whileRead } from "../../../server/running"
 import { requireOwner } from "../../owner"
 
 import { lifetimeOf } from "./lifetime"
@@ -16,13 +16,16 @@ import { lifetimeOf } from "./lifetime"
 /** The longest the Pro plan allows, https://vercel.com/docs/functions/configuring-functions/duration */
 export const maxDuration = 800
 
+const HEADERS = { "Cache-Control": "no-store" }
+
 /** Live prices, trades and the official index as server-sent events. The key they were read with stays here. */
 export async function GET(request: Request): Promise<Response> {
   await connection()
   const stranger = await requireOwner()
   if (stranger) return stranger
   const viewer = await getViewer()
-  if (!can(viewer, "live")) return new Response(null, { status: 403 })
+  if (!can(viewer, "live"))
+    return new Response(null, { status: 403, headers: HEADERS })
   const hub = sharedHub(await findKey(viewer))
   const stream = openStream({
     join: (listener) => hub.join(listener),
@@ -32,7 +35,7 @@ export async function GET(request: Request): Promise<Response> {
       deadline: getDeadline(),
       seconds: new URL(request.url).searchParams.get("seconds"),
     }),
-    signal: request.signal,
+    signal: whileRead(request),
   })
   return new Response(stream, { headers: STREAM_HEADERS })
 }

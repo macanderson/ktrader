@@ -1,21 +1,20 @@
-import { can } from "@ktrader/db"
 import type { Metadata } from "next"
 import { headers } from "next/headers"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { backtestTools } from "@/app/api/backtest/tools"
 import { Bench } from "@/app/backtest/bench"
 import { PracticeBench } from "@/app/backtest/practice"
 import { SampleNote } from "@/app/journal/sample-note"
+import { NoAnswer } from "@/components/no-answer"
 import { SetupStatus } from "@/components/setup"
 import {
   BacktestHeader,
   BacktestSkeleton,
   BacktestView,
 } from "@/components/views/backtest"
-import { readSetup } from "@/lib/backtest/server/service"
 import { inRequest, requestIdOf } from "@/server/log"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Backtest" }
 
@@ -38,8 +37,13 @@ async function BacktestBody({ searchParams }: Asked) {
   const { rule: asked, practice } = await searchParams
   const rule = typeof asked === "string" ? asked : null
   const notice = <SetupStatus only={["storage", "journal", "jobs"]} />
-  const tools = await backtestTools()
-  if (!can(tools.viewer, "backtest"))
+  const requestId = requestIdOf(await headers())
+  const read = await inRequest(
+    { route: "/backtest", method: "GET", requestId },
+    () => pageReading("backtest", null)
+  )
+  if (!read.ok) return <NoAnswer />
+  if (!read.value)
     return (
       <BacktestView
         data={null}
@@ -57,10 +61,5 @@ async function BacktestBody({ searchParams }: Asked) {
         <PracticeBench rule={rule} />
       </>
     )
-  const requestId = requestIdOf(await headers())
-  const setup = await inRequest(
-    { route: "/backtest", method: "GET", requestId },
-    () => readSetup(tools)
-  )
-  return <Bench setup={setup} notice={notice} rule={rule} />
+  return <Bench setup={read.value} notice={notice} rule={rule} />
 }

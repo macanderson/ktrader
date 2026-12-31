@@ -17,7 +17,7 @@ import {
   pgSchema,
   text,
 } from "drizzle-orm/pg-core"
-import { Pool } from "pg"
+import { Pool, type PoolConfig } from "pg"
 
 import { type Migration, MIGRATIONS } from "./migrations"
 
@@ -42,19 +42,47 @@ export async function getDb(): Promise<Db | null> {
   return current
 }
 
+/** One process never needs more. Our own Postgres takes 100 connections in all unless told otherwise. */
+const MOST_CONNECTIONS = 50
+
+/**
+ * How many connections are kept, and for how long. The limits for Neon and for functions,
+ * unless `DATABASE_POOL_SIZE` says that this is a server that runs on, beside a Postgres
+ * of our own: then so many, kept through quiet minutes. The bot does not have the setting.
+ */
+export function poolLimits(size: string | undefined): PoolConfig {
+  if (size === undefined)
+    return {
+      // Neon pools connections itself, so a few per function are plenty.
+      max: 3,
+      // The function stays alive this long after a query to close its connections properly.
+      idleTimeoutMillis: 5_000,
+    }
+  const max = Number(size)
+  if (!Number.isInteger(max) || max < 1 || max > MOST_CONNECTIONS)
+    throw new Error(
+      `DATABASE_POOL_SIZE has to be a whole number from 1 to ${MOST_CONNECTIONS}.`
+    )
+  return {
+    max,
+    idleTimeoutMillis: 5 * 60_000,
+    // Finds out that the other side is gone before a query waits for it.
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 30_000,
+  }
+}
+
 async function open(url: string): Promise<Db> {
   const pool = new Pool({
     connectionString: withStrictTls(url),
-    // Neon pools connections itself, so a few per function are plenty.
-    max: 3,
-    // The function stays alive this long after a query to close its connections properly.
-    idleTimeoutMillis: 5_000,
+    ...poolLimits(process.env.DATABASE_POOL_SIZE),
     connectionTimeoutMillis: 15_000,
     query_timeout: 30_000,
     allowExitOnIdle: true,
   })
   // Neon drops idle connections when it goes to sleep. Without a listener that would end the process.
   pool.on("error", () => undefined)
+  // Keeps a function on Vercel alive until its idle connections are closed. Does nothing anywhere else.
   attachDatabasePool(pool)
   const db = onPool(pool)
   try {
@@ -91,6 +119,12 @@ export function onPool(pool: Pool): Db {
 /**
  * Says out loud what `pg` already does with Neon's `sslmode=require`: check the
  * certificate. Left as it is, `pg` prints a security warning on every start.
+ *
+ * Our own Postgres has a certificate of a private authority. Its address names the file
+ * with that authority's certificate: `?sslmode=verify-full&sslrootcert=/path/ca.pem`. Then
+ * only that authority counts for this connection. `NODE_EXTRA_CA_CERTS` works too, but
+ * makes every connection of the process trust it. The certificate has to name the server as
+ * the address does. `src/tls.test.ts` proves all of it.
  */
 export function withStrictTls(url: string): string {
   return url.replace(

@@ -13,16 +13,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   blobStore,
+  DocumentsSettingError,
   type DocumentStore,
   folderStore,
   memoryStore,
   openDocuments,
+  s3Store,
 } from "./blob"
 import {
   type BlobService,
   createBlobService,
   TEST_TOKEN,
 } from "./testing/blob-service"
+import { fakeS3 } from "./testing/fake-s3"
 
 let folder: string
 let service: BlobService
@@ -44,7 +47,11 @@ const text = async (store: DocumentStore, name: string) => {
   return found && new TextDecoder().decode(found.body)
 }
 
+const BUCKET = "documents-test"
+const REGION = "us-east-2"
+
 describe.each([
+  ["s3", () => s3Store(BUCKET, REGION, fakeS3(BUCKET, { page: 3 }).settings)],
   ["blob", blobStore],
   ["folder", () => folderStore(folder)],
   ["memory", memoryStore],
@@ -219,6 +226,49 @@ describe("the folder store", () => {
 })
 
 describe("openDocuments", () => {
+  it("takes the bucket when there is one, also next to a Blob store", () => {
+    const bucket = { DOCUMENTS_BUCKET: BUCKET, AWS_REGION: REGION }
+    expect(openDocuments(bucket).kind).toBe("s3")
+    expect(
+      openDocuments({
+        ...bucket,
+        BLOB_STORE_ID: "store_x",
+        BLOB_READ_WRITE_TOKEN: "x",
+      }).kind
+    ).toBe("s3")
+  })
+
+  it("picks as before without a bucket, also on a machine in AWS", () => {
+    for (const DOCUMENTS_BUCKET of [undefined, "", " "]) {
+      const env = { DOCUMENTS_BUCKET, AWS_REGION: REGION }
+      expect(openDocuments({ ...env, BLOB_STORE_ID: "store_x" }).kind).toBe(
+        "blob"
+      )
+      expect(openDocuments({ ...env, NODE_ENV: "production" }).kind).toBe(
+        "memory"
+      )
+      expect(openDocuments({ ...env, NODE_ENV: "development" }).kind).toBe(
+        "folder"
+      )
+    }
+  })
+
+  it("never goes on with the Blob store when the bucket is set wrongly", () => {
+    const blob = { BLOB_STORE_ID: "store_x" }
+    const without = (): unknown =>
+      openDocuments({ ...blob, DOCUMENTS_BUCKET: BUCKET })
+    expect(without).toThrow(DocumentsSettingError)
+    expect(without).toThrow("AWS_REGION is not")
+    for (const DOCUMENTS_BUCKET of [
+      "s3://bucket",
+      "My_Bucket",
+      "bucket/folder",
+    ])
+      expect(() =>
+        openDocuments({ ...blob, DOCUMENTS_BUCKET, AWS_REGION: REGION })
+      ).toThrow(DocumentsSettingError)
+  })
+
   it("takes the Blob store whichever way it was set up", () => {
     expect(openDocuments({ BLOB_STORE_ID: "store_x" }).kind).toBe("blob")
     expect(openDocuments({ BLOB_READ_WRITE_TOKEN: "x" }).kind).toBe("blob")
