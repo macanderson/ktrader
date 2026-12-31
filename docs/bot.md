@@ -217,6 +217,7 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/months/*.jsonl.gz`    | the bot       | The signal log of past months, one compressed file for each          |
 | `signals/checkpoints.json`     | a check       | How far the signal log was checked                                   |
 | `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
+| `turns/<hour>.json`            | the bot       | What every turn was counted as, for the capture ledger               |
 | `commands/<year>-<month>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
 | `bots.json`                    | the Bot page  | The list of bots, and which commands are new. One for all of them    |
 | `list-changes/<month>.json`    | the Bot page  | What was done to the list, and the outcome. One for all of them      |
@@ -885,6 +886,39 @@ The History tab shows the same report (`components/bot/period-report.tsx`, `GET 
 last 7 or 30 days, all trades, or two days of one's own. Both read `readPeriodReport`, so for the same days
 and contracts they say the same. The choice stands in the address: `days=30`, `days=all` or
 `days=2026-12-01_2026-12-30`, and `class`, `asset` and `kind`.
+
+**What it caught of a day, and why it missed the rest** (`bot_capture`,
+`packages/core/src/capture`, `packages/live/src/capture`, `apps/web/app/api/bot/capture.ts`). The
+capture ledger of one UTC day of closes, worked out each time it is asked. It only reads, and it is
+no limit and no gate.
+
+- _Growth_: the sum, over the results of the day, of the log of 1 + what the bot's own orders on that
+  result made / what the account was worth before them (`growth.ts`), beside the goal of 0.486. Money
+  paid in or taken out changes the next stake and not this. The worth stands on each `signal` line
+  (`worth`). A result without one is counted and never guessed.
+- _Signals_: `startMarket` replays the saved minute bars for each published strategy, and each order
+  that opens a position is a signal, at one contract and after fees. What the bot wrote down and the
+  bars did not show counts too. Each signal is taken or has one cause. `causes.ts` maps every outcome of a turn
+  to a cause, and a new outcome does not compile until it is there.
+- _Turns_: the signal log has only the turns that wanted an order, so the bot keeps the rest in
+  `turns/<hour>.json` (`apps/bot/src/turn-log.ts`), about once a minute, and no trade waits for it. For
+  a bot from before that, a signal that is not in its log is `filtered_out` and counted in `assumed`.
+- _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
+  when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
+  on each series by itself, so the parts add up to more than the totals.
+- _Coverage_ is of the open series. A market counts as priced when it has our own odds and a published
+  strategy could be replayed on it. A series or a strategy that lacks its data is named and is in no sum.
+- _Seals_: `open-series.ts` lists what is open, and everything else is shut. Bitcoin shows the bot's own
+  trades alone, hourly levels as well, because they are on the same price in the same minutes. Of any
+  other series only the name is told. A series is opened by a pull request that names the result of its
+  test, never by a date.
+- _Prices_ are those of the bars. `apps/recorder/src/offers.ts` gives the best offer in the recorded book at the moment an
+  order arrives (`CaptureRequest.offerAt`). Nothing calls it yet: a recorded hour is sealed for 28
+  days, and the web app may not import an app.
+
+Decided on 31 December 2026 by the agent that built it, no ADR number: cloud session. The seal goes by a
+list of open series and includes Bitcoin's hourly levels. Totals count a signal once. The bot keeps every turn, and the
+worth of the account on every signal.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
