@@ -1,6 +1,7 @@
 -- ref_milestones: one row for each milestone that Kalshi's REST API gave, as it was at that moment.
--- A row is a version: the same id comes again whenever it was asked for again.
--- The newest is `argMax(<column>, recv_ns)` by `id`.
+-- A row is a line, not a version: the same id comes again whenever an answer named it again,
+-- changed or not (../README.md, "Tables"). The newest is `argMax(<column>, recv_ns)` by `id`,
+-- and versions are counted as `uniqExact(id, body)`, never as `count()`.
 --
 -- Reads `raw_lines (src_key String, src_line UInt32, node String, line String)`: the lines of
 -- files below `rest/v1/`, as `LineAsString`. `../lists.go` says what a line holds.

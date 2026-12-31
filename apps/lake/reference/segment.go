@@ -10,7 +10,9 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -150,9 +152,13 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 // recoverSegments returns every file that waits for the bucket, those of a crash included.
-// Call it before anything is written.
+// Call it before anything is written. A folder that is not there yet holds none: the first
+// write makes it.
 func recoverSegments(dir string) ([]string, error) {
 	var found []string
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
