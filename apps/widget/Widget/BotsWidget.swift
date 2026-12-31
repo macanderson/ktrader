@@ -128,13 +128,16 @@ struct BotsWidgetView: View {
   private static let mostRows = 7
 
   private func large(_ summary: Summary) -> some View {
-    let rest = summary.bots.count - Self.mostRows
+    let count = summary.bots.count
+    // The line about the rest takes the place of a row.
+    let shown = count > Self.mostRows ? Self.mostRows - 1 : count
+    let rest = count - shown
     return VStack(alignment: .leading, spacing: 12) {
-      medium(summary).frame(height: 116)
+      medium(summary).frame(height: 122)
       Divider()
-      VStack(alignment: .leading, spacing: 7) {
+      VStack(alignment: .leading, spacing: count < Self.mostRows ? 9 : 6) {
         BotRow.head
-        ForEach(summary.bots.prefix(Self.mostRows)) { BotRow(bot: $0) }
+        ForEach(summary.bots.prefix(shown)) { BotRow(bot: $0) }
         if rest > 0 {
           Text("And \(rest) more in the app").font(.system(size: 10)).foregroundStyle(Color.quiet)
         }

@@ -51,7 +51,7 @@ struct SmallTable: View {
   let summary: Summary
 
   var body: some View {
-    Grid(alignment: .trailing, horizontalSpacing: 4, verticalSpacing: 5) {
+    Grid(alignment: .trailing, horizontalSpacing: 3, verticalSpacing: 6) {
       GridRow {
         Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
         head("Real", .real)
@@ -66,23 +66,26 @@ struct SmallTable: View {
         OpenText(open: summary.sides.paper.open, size: .short)
       }
     }
-    .font(.system(size: 12, weight: .semibold))
+    // Condensed, so that seven characters fit twice beside the names at one size.
+    .font(.system(size: 13, weight: .semibold).width(.condensed))
   }
 
   private func head(_ title: String, _ money: Summary.Money) -> some View {
     let standing = summary.standing(of: money)
-    return HStack(spacing: 3) {
+    return HStack(spacing: 2) {
       StandingMark(standing: standing).font(.system(size: 8))
       Text(title).foregroundStyle(Color.ink)
     }
     .lineLimit(1)
+    .fixedSize()
     .frame(maxWidth: .infinity, alignment: .trailing)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(title), \(standing.word)")
   }
 
   private func name(_ text: String) -> some View {
-    Text(text).font(.system(size: 11)).foregroundStyle(Color.quiet).lineLimit(1).fixedSize()
+    Text(text).font(.system(size: 12).width(.condensed)).foregroundStyle(Color.quiet)
+      .lineLimit(1).fixedSize()
       .gridColumnAlignment(.leading)
   }
 
@@ -138,28 +141,31 @@ struct SideBlock: View {
 /// One bot in a line: how it is, what it made today and in all, or what its open trades stand at.
 struct BotRow: View {
   let bot: Summary.Bot
+  private static let column: CGFloat = 48
 
   var body: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 5) {
       StandingMark(standing: bot.standing).font(.system(size: 9)).frame(width: 12)
         .accessibilityLabel(bot.word)
-      Text(bot.name).foregroundStyle(Color.ink).lineLimit(1)
+      Text(bot.name).foregroundStyle(Color.ink)
+        // Names often differ only at their end.
+        .lineLimit(1).minimumScaleFactor(0.7).truncationMode(.middle)
         .frame(maxWidth: .infinity, alignment: .leading)
-      AmountText(micros: bot.made?.today, size: .short).frame(width: 58, alignment: .trailing)
-      AmountText(micros: bot.made?.all, size: .short).frame(width: 58, alignment: .trailing)
-      OpenText(open: bot.open, size: .short).frame(width: 58, alignment: .trailing)
+      AmountText(micros: bot.made?.today, size: .short).frame(width: Self.column, alignment: .trailing)
+      AmountText(micros: bot.made?.all, size: .short).frame(width: Self.column, alignment: .trailing)
+      OpenText(open: bot.open, size: .short).frame(width: Self.column, alignment: .trailing)
     }
-    .font(.system(size: 12, weight: .medium))
+    .font(.system(size: 13, weight: .medium).width(.condensed))
     .accessibilityElement(children: .combine)
   }
 
   /// The names of the columns, over the rows.
   static var head: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 5) {
       Text("Bot").frame(maxWidth: .infinity, alignment: .leading)
-      Text("Today").frame(width: 58, alignment: .trailing)
-      Text("All time").frame(width: 58, alignment: .trailing)
-      Text("Open").frame(width: 58, alignment: .trailing)
+      Text("Today").frame(width: Self.column, alignment: .trailing)
+      Text("All time").frame(width: Self.column, alignment: .trailing)
+      Text("Open").frame(width: Self.column, alignment: .trailing)
     }
     .font(.system(size: 10)).foregroundStyle(Color.quiet)
     .accessibilityHidden(true)
