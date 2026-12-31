@@ -20,7 +20,8 @@
  * A price that closes for nights and weekends is learned from its trading minutes alone,
  * put end to end as in the memory of the forecast (`volatility.ts`). A closed minute is
  * no quiet one, and the first minute after a closed night holds the jump over it, so
- * neither counts (`countedMinutes`). No study has tested this fit on such a price yet.
+ * neither counts (`countedMinutes`). Nor does a minute that nobody knows
+ * (`MinuteMoves.unknown`). No study has tested this fit on such a price yet.
  *
  * Nothing here reads a clock or a store. A scheduled job keeps the minutes and
  * the nights and hands them over as data, the way the trust is handed over.
@@ -94,6 +95,8 @@ export interface MinuteMoves {
   from: number
   /** Each minute's four squared 15-second steps of the log price, added up. */
   moved: readonly number[]
+  /** When the minutes ended that no source knows. Nothing is learned from them, whatever `moved` holds. Left out: every minute counts as `moved` has it. */
+  unknown?: ReadonlySet<number>
 }
 
 /**
@@ -104,7 +107,7 @@ export interface MinuteMoves {
  * prices of the two minutes on one exchange stands in: `spot`, oldest first, only
  * minutes in which it traded. A price holds until the next trade, so a minute that
  * nobody knows counts as one without a move. Whoever calls this has to know that
- * both sources were read to the end.
+ * both sources were read to the end. Without an exchange such a minute is `unknown`.
  */
 export function minuteMoves(
   index: readonly MinuteClose[],
@@ -142,13 +145,15 @@ export function minuteMoves(
  */
 export function learnNights(
   model: CoinModel,
-  { from: start, moved }: MinuteMoves,
+  minutes: MinuteMoves,
   from: number,
   until: number,
   tradingHours: TradingHours = "always"
 ): ModelNight[] {
-  const counts = countedMinutes({ from: start, moved }, tradingHours)
-  const moves: Moves = { from: start, moved, counts }
+  const moves: Moves = {
+    ...minutes,
+    counts: countedMinutes(minutes, tradingHours),
+  }
   const sizesOf = remember((midnight) => sizesOn(moves, midnight))
   const rhythmOf = remember((midnight) => rhythmBefore(midnight, sizesOf))
   const fitOf = remember((refit) => fitAt(model, moves, refit, rhythmOf))
@@ -208,8 +213,19 @@ interface Moves extends MinuteMoves {
   counts: Uint8Array
 }
 
-/** Every minute around the clock. Otherwise the trading minutes, without the first after a closed night: `movesBetween` in volatility.ts leaves the same ones out. */
+/** Every minute that is known. */
 function countedMinutes(
+  minutes: MinuteMoves,
+  tradingHours: TradingHours
+): Uint8Array {
+  const counts = tradedMinutes(minutes, tradingHours)
+  for (const ts of minutes.unknown ?? [])
+    counts[(ts - minutes.from) / MINUTE] = 0
+  return counts
+}
+
+/** Every minute around the clock. Otherwise the trading minutes, without the first after a closed night: `movesBetween` in volatility.ts leaves the same ones out. */
+function tradedMinutes(
   { from, moved }: MinuteMoves,
   tradingHours: TradingHours
 ): Uint8Array {
@@ -332,7 +348,8 @@ function rhythmBefore(
  * The weights of the regression by the six weeks before a refit. Every line is one
  * moment: how much the coin had moved over each of the lags, and how much it moved
  * over the horizon that followed. No horizon reaches past the refit, or over a closed
- * night, as no contract does. The lags do reach over it, as in the forecast.
+ * night, as no contract does, or over a minute that is not known. The lags do reach over
+ * both, as in the forecast.
  */
 function fitAt(
   model: CoinModel,
@@ -360,7 +377,7 @@ function fitAt(
   /** The average move of the minutes from the `from`th to the `to`th. */
   const between = (from: number, to: number): number =>
     ((total[to] ?? 0) - (total[from] ?? 0)) / (to - from)
-  /** Whether these minutes follow each other without a closed night between them. */
+  /** Whether these minutes follow each other without one between them that does not count. */
   const isUnbroken = (from: number, to: number): boolean =>
     (begins[to - 1] ?? 0) - (begins[from] ?? 0) === (to - 1 - from) * MINUTE
 

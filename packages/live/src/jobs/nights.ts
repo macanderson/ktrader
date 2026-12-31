@@ -16,7 +16,7 @@
  * "jobs/nights.json" remembers how far each coin has come (`NightsState`).
  */
 import { DAYS_BEHIND_A_NIGHT, learnNights } from "@ktrader/core/pricing/nightly"
-import type { ModelNight } from "@ktrader/core/pricing/nightly"
+import type { MinuteMoves, ModelNight } from "@ktrader/core/pricing/nightly"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import type { DocumentStore } from "@ktrader/db"
 import { loadDataset } from "@ktrader/db"
@@ -33,7 +33,7 @@ import {
   removeIndexDays,
   saveIndexDay,
 } from "../index-days"
-import type { ReadIndexDay } from "../index-days"
+import type { IndexDay, ReadIndexDay } from "../index-days"
 import {
   addNights,
   readNights,
@@ -319,7 +319,21 @@ export async function nightsFrom(
       "A saved day of the index was damaged. The next run reads it again."
     )
   }
-  const moved = days.flatMap((day) => day.moved)
-  const moves = { from: from + MINUTE, moved }
+  const moves: MinuteMoves = {
+    from: from + MINUTE,
+    moved: days.flatMap((day) => day.moved),
+    // Nothing stands in for a hole of the chart when no exchange trades the price, and a hole is no quiet time.
+    ...(coin.pair === null && { unknown: holesOf(days) }),
+  }
   return learnNights(model, moves, first, last, coin.tradingHours)
 }
+
+/** When the minutes of these days ended that the index does not have. */
+const holesOf = (days: readonly IndexDay[]): Set<number> =>
+  new Set(
+    days.flatMap(({ to, closes }) =>
+      closes.flatMap((close, i) =>
+        close === null ? [to - DAY + (i + 1) * MINUTE] : []
+      )
+    )
+  )

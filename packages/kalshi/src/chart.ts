@@ -9,11 +9,7 @@
  */
 import { minutesFromReadings, readingsFromAverage } from "@ktrader/core"
 import type { IndexMinute } from "@ktrader/core"
-import {
-  isTrading,
-  isTradingMinute,
-  tradingMs,
-} from "@ktrader/core/trading-hours"
+import { isTrading, isTradingMinute } from "@ktrader/core/trading-hours"
 import type { TradingHours } from "@ktrader/core/trading-hours"
 
 import { BITCOIN, upDownOf } from "./coins"
@@ -87,23 +83,33 @@ export function averagesFrom(
   })
 }
 
-/** The index itself from one event's chart. Empty when there is no chart. */
+const isReadable = ({ values }: Stretch): boolean => values.length >= SHORTEST
+
+/** The readings behind averages. Only for a stretch that `isReadable`. */
+const readingsOf = ({ ts, values }: Stretch): Stretch => ({
+  ts,
+  values: Array.from(readingsFromAverage(values)),
+})
+
+/** What the chart of one event shows. Both are empty when there is no chart. */
+interface EventChart {
+  averages: Stretch[]
+  /** The index itself, from each stretch of averages that can be read alone. */
+  index: Stretch[]
+}
+
 async function readChart(
   rest: Pick<KalshiRest, "read">,
   eventTicker: string,
   decimals: number
-): Promise<Stretch[]> {
+): Promise<EventChart> {
   const body = await rest.read("/live_data/events/{event_ticker}", {
     params: { event_ticker: eventTicker },
   })
-  if (!body.live_data) return []
+  if (!body.live_data) return { averages: [], index: [] }
   const details = asRow(asRow(body.live_data, "live_data").details, "details")
-  return averagesFrom(details, decimals)
-    .filter(({ values }) => values.length >= SHORTEST)
-    .map(({ ts, values }) => ({
-      ts,
-      values: Array.from(readingsFromAverage(values)),
-    }))
+  const averages = averagesFrom(details, decimals)
+  return { averages, index: averages.filter(isReadable).map(readingsOf) }
 }
 
 /** Puts stretches that touch or overlap together. */
@@ -121,12 +127,39 @@ function join(stretches: readonly Stretch[]): Stretch[] {
 }
 
 /**
+ * The index of each stretch that is too short to be read alone, read together with the
+ * charts that go on after it. The mornings of a price that closes need this: the first
+ * minute after the open averages fewer readings than 60, so a chart of one hour never
+ * shows the open and `SHORTEST` of the day.
+ *
+ * Not for a price that is made around the clock. There a stretch as short is what an
+ * interruption left, and it stays a hole as before.
+ */
+function mornings(charts: readonly EventChart[]): Stretch[] {
+  const all = charts
+    .flatMap(({ averages }) => averages)
+    .toSorted((a, b) => a.ts - b.ts)
+  return all.flatMap((first, i) => {
+    let whole = first
+    for (const next of all.slice(i + 1)) {
+      if (isReadable(whole)) break
+      const [longer, apart] = join([whole, next])
+      if (!longer || apart) break
+      whole = longer
+    }
+    return whole !== first && isReadable(whole) ? [readingsOf(whole)] : []
+  })
+}
+
+/**
  * When the events close whose charts together cover the `hours` before `now`. The first
  * one is still open.
  *
  * No event closes while the price is not made, and asking for one would look like a
- * chart that did not load. So a closed night has no chart, an evening has that of its
- * last event, and a morning that of the first event that shows `SHORTEST` of it.
+ * chart that did not load. So a closed night has no chart, and an evening has that of
+ * its last event. A morning has that of the event which shows its open, however little
+ * of the day that is: a later one can begin after the open, and `mornings` reads the two
+ * together.
  */
 export function chartsFor(
   now: number,
@@ -141,23 +174,13 @@ export function chartsFor(
       closeTs -= step
     return closeTs > from ? [closeTs] : []
   }
-  /** The event itself, or the first one after it whose chart can be read. */
-  const readable = (closeTs: number): number => {
-    for (let ts = closeTs; ts < closeTs + span && ts <= now; ts += step) {
-      // The averages of the first minute after an opening are left out, so one minute more has to have traded.
-      const shown = tradingMs(tradingHours, ts - span - MINUTE, ts) - MINUTE
-      if (isTradingMinute(tradingHours, ts) && shown >= SHORTEST * SECOND)
-        return ts
-    }
-    return closeTs
-  }
   // Always the same hours of the day, so that a chart read once can be used for as long as it is needed.
   let end = Math.floor(now / span) * span
   const last = Math.floor(now / step) * step
   const closes = lastIn(end, isTrading(tradingHours, now) ? last + step : last)
   for (; end > now - hours * HOUR; end -= span)
-    closes.push(...lastIn(end - span, end).map(readable))
-  return [...new Set(closes)]
+    closes.push(...lastIn(end - span, end))
+  return closes
 }
 
 export interface IndexHistory {
@@ -176,7 +199,7 @@ export function createIndexHistory(
   coin: Coin = BITCOIN
 ): (now: number, hours: number) => Promise<IndexHistory> {
   const plan = chartPlanOf(coin)
-  let finished = new Map<number, Stretch[]>()
+  let finished = new Map<number, EventChart>()
 
   return async (now, hours) => {
     const charts = await Promise.all(
@@ -186,21 +209,24 @@ export function createIndexHistory(
           finished.get(closeTs) ?? readChart(rest, event, coin.indexDecimals)
         return {
           closeTs,
-          index: await Promise.resolve(known).catch(() => null),
+          chart: await Promise.resolve(known).catch(() => null),
         }
       })
     )
-    const good = charts.flatMap(({ closeTs, index }) =>
-      index ? [{ closeTs, index }] : []
+    const good = charts.flatMap(({ closeTs, chart }) =>
+      chart ? [{ closeTs, chart }] : []
     )
     finished = new Map(
       good
         .filter(({ closeTs }) => closeTs + MINUTE < now)
-        .map(({ closeTs, index }) => [closeTs, index])
+        .map(({ closeTs, chart }) => [closeTs, chart])
     )
+    const index = good.flatMap((one) => one.chart.index)
+    if (coin.tradingHours !== "always")
+      index.push(...mornings(good.map(({ chart }) => chart)))
     return {
-      minutes: join(good.flatMap(({ index }) => index)).flatMap(
-        ({ ts, values }) => minutesFromReadings(ts, values)
+      minutes: join(index).flatMap(({ ts, values }) =>
+        minutesFromReadings(ts, values)
       ),
       failed: charts.length - good.length,
     }
