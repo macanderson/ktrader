@@ -84,7 +84,11 @@ export function sampleLedger({ now, side: money }: BotReading): RunLedger {
   ): RunLine => {
     const part = {
       ...{ leg: null, series: SERIES, market: rule.market },
-      test: { from: now - 41 * DAY, through: now - 12 * DAY, days: testDays(now, 40) },
+      test: {
+        from: now - 41 * DAY,
+        through: now - 12 * DAY,
+        days: testDays(now, 40),
+      },
     }
     const { curve: _curve, ...totals } = ledgerTotals(trades)
     return {
@@ -105,7 +109,10 @@ export function sampleLedger({ now, side: money }: BotReading): RunLedger {
   }))
   return {
     ...{ now, bot },
-    runs: [run, line("sample-run-before", before, now - 4 * DAY, now - 3 * DAY)],
+    runs: [
+      run,
+      line("sample-run-before", before, now - 4 * DAY, now - 3 * DAY),
+    ],
     run: {
       ...run,
       trades,

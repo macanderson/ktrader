@@ -101,7 +101,9 @@ export function AgainstTests({
             against?.madeEdge == null ? null : signedCents(against.madeEdge)
           }
           direction={
-            against?.madeEdge == null ? undefined : directionOf(against.madeEdge)
+            against?.madeEdge == null
+              ? undefined
+              : directionOf(against.madeEdge)
           }
           note={
             against?.testedEdge == null
