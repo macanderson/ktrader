@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -173,6 +175,10 @@ func TestABookThatDoesNotComeIsAProblem(t *testing.T) {
 	defer refusing.Close()
 	s := bitstampSource("BTC")
 	s.book, s.pause = refusing.URL, time.Millisecond
+	var logged bytes.Buffer
+	before := log.Writer()
+	log.SetOutput(&logged)
+	defer log.SetOutput(before)
 	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
 	defer stop()
 	ended := make(chan struct{})
@@ -192,6 +198,9 @@ func TestABookThatDoesNotComeIsAProblem(t *testing.T) {
 		case <-ended:
 		}
 		break
+	}
+	if said := logged.String(); !strings.Contains(said, "bitstamp-BTC: no full book: the book did not come: 403") {
+		t.Fatalf("the log says %q", said)
 	}
 	if said := bookProblem(s, started, started.Add(time.Minute)); said != "" {
 		t.Fatalf("after a minute the page says %q", said)
