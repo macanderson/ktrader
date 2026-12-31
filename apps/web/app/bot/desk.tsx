@@ -7,12 +7,15 @@ import { useClock } from "@/components/live-provider"
 import { BotView } from "@/components/views/bot"
 import { ownerFetch } from "@/lib/owner/leave"
 
-import type { BotReading, SetupTests } from "./api"
+import type { Trading } from "@/app/trading/model"
+
+import type { BotReading } from "./api"
 import { useBuyAlert } from "./buy-alert"
 import { createApi } from "./client"
 import { LiveLog } from "./live-log"
 import { createDesk } from "./store"
 import { type Tab, tabAddress, tabOf } from "./tabs"
+import { useTrading } from "./use-trading"
 import { readingProblems } from "./words"
 
 /**
@@ -22,11 +25,11 @@ import { readingProblems } from "./words"
  */
 export function Desk({
   initial,
-  setupTests,
+  trading: first,
 }: {
   initial: BotReading
-  /** They change once a night, so the page does not ask for them again. */
-  setupTests: SetupTests | null
+  /** What the bots trade against their tests. It comes after the rest of the page. */
+  trading: Promise<Trading>
 }) {
   const [desk] = React.useState(() =>
     createDesk({
@@ -41,6 +44,7 @@ export function Desk({
   )
   const state = React.useSyncExternalStore(desk.subscribe, desk.get, desk.get)
   React.useEffect(() => desk.start(), [desk])
+  const { trading, problem: tradingProblem } = useTrading(first)
   const clock = useClock()
   const { reading, heardAt } = state
   // The server's clock at the reading, plus the time that has passed here since it arrived.
@@ -68,6 +72,7 @@ export function Desk({
     state.readingProblem,
     // Without any history the panels say so themselves.
     state.history === null ? null : state.historyProblem,
+    tradingProblem,
   ].filter((problem): problem is string => problem !== null)
   return (
     <BotView
@@ -76,7 +81,7 @@ export function Desk({
         history: state.history,
         historyProblem: state.historyProblem,
         check: state.check,
-        setupTests,
+        trading,
       }}
       now={now}
       tab={tab}

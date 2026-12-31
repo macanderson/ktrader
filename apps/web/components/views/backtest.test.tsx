@@ -1,10 +1,12 @@
 import type { BacktestResult } from "@ktrader/core"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { quietBacktest, sampleBacktest } from "@/app/kit/samples"
 
 import { BacktestView } from "./backtest"
+
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
 /** The words of the page in the order they are read. */
 const words = (result: BacktestResult, more = {}): string =>
@@ -54,12 +56,15 @@ describe("the result of a backtest", () => {
   it("shows both scores above the money", () => {
     const text = words(sampleBacktest)
     const money = text.indexOf("$212")
-    for (const score of [
-      "K Profit Score 17 out of 100",
-      "K Safety Score 73 out of 100",
-    ]) {
-      expect(text).toContain(score)
-      expect(text.indexOf(score)).toBeLessThan(money)
+    // Between the name and the number stands what the icon beside the name opens.
+    for (const [name, value] of [
+      ["K Profit Score", "17 out of 100"],
+      ["K Safety Score", "73 out of 100"],
+    ] as const) {
+      const at = text.indexOf(value)
+      expect(text.slice(0, at)).toContain(name)
+      expect(at).toBeGreaterThan(0)
+      expect(at).toBeLessThan(money)
     }
   })
 

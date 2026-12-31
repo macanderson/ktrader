@@ -13,7 +13,7 @@ import { DataTable } from "@/components/data-table"
 import { HeldBackNote, Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import {
   type HeldBack,
   isKalshi,
@@ -103,7 +103,7 @@ export function LabView({
         <div className="grid min-w-0 content-start gap-10">
           <Panel
             title="Whose odds are best?"
-            description="Scored on contracts that have ended. A lower error is better."
+            explain="Scored on contracts that have ended. A lower error is better."
             action={<MoreLink href="/journal">Journal</MoreLink>}
           >
             {scores && scores.length > 0 ? (
@@ -132,7 +132,7 @@ function Weights({
   return (
     <Panel
       title="How much ktrader's own odds count"
-      description="Learned anew every night. At 0% Kalshi's price stands as it is, at 100% ktrader's odds take its place."
+      explain="Learned anew every night. At 0% Kalshi's price stands as it is, at 100% ktrader's odds take its place."
     >
       {weights.length > 0 ? (
         <div className="grid gap-9">
@@ -279,20 +279,25 @@ function Sparkline({
 
 function HowItDecides() {
   return (
-    <Panel title="From a price to a call">
+    <Panel
+      title="From a price to a call"
+      details={STEPS.map(({ title, text }) => (
+        <div key={title}>
+          <h3 className="font-semibold text-foreground">{title}</h3>
+          <p className="mt-0.5">{text}</p>
+        </div>
+      ))}
+    >
       <ol className="grid gap-px overflow-hidden rounded-xl border bg-border @2xl/panel:grid-cols-2">
-        {STEPS.map(({ title, text }, i) => (
-          <li key={title} className="flex gap-4 bg-card p-5 md:p-6">
+        {STEPS.map(({ title }, i) => (
+          <li key={title} className="flex items-center gap-3 bg-card px-4 py-3">
             <span
               aria-hidden="true"
-              className="text-3xl leading-none display text-faint"
+              className="text-xl leading-none display text-faint"
             >
               {i + 1}
             </span>
-            <div>
-              <h3 className="text-lg headline">{title}</h3>
-              <p className="mt-1.5 text-muted-foreground">{text}</p>
-            </div>
+            <p className="font-medium">{title}</p>
           </li>
         ))}
       </ol>
@@ -356,30 +361,21 @@ function Scores({ scores }: { scores: readonly ScoreLine[] }) {
 
 function Credits() {
   return (
-    <Panel title="Good to know">
-      <ul className="grid max-w-[70ch] gap-2.5 text-ui text-muted-foreground">
-        <li>
-          ktrader is not part of Kalshi. Its links open the contract; you decide
-          and place the order there.
-        </li>
-        <li>
-          These contracts end on the average of an official Bitcoin index over
-          the last 60 seconds, not on the last price.
-        </li>
-        <li>
-          The price chart uses{" "}
-          <a
-            href="https://www.tradingview.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-soft underline underline-offset-4 hover:text-foreground"
-          >
-            TradingView
-          </a>
-          &rsquo;s Lightweight Charts™. Copyright © TradingView, Inc.
-        </li>
-      </ul>
-    </Panel>
+    <footer className="grid max-w-[70ch] gap-1 border-t pt-4 text-xs text-muted-foreground">
+      <p>ktrader is not part of Kalshi.</p>
+      <p>
+        The price chart uses{" "}
+        <a
+          href="https://www.tradingview.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-soft underline underline-offset-4 hover:text-foreground"
+        >
+          TradingView
+        </a>
+        &rsquo;s Lightweight Charts™. Copyright © TradingView, Inc.
+      </p>
+    </footer>
   )
 }
 
@@ -387,7 +383,7 @@ export function LabHeader() {
   return (
     <PageHeader
       title="Lab"
-      description="How ktrader makes up its mind, and how good that has been."
+      explain="How ktrader makes up its mind, and how good that has been."
     />
   )
 }

@@ -104,6 +104,15 @@ import {
 } from "./bot-hours"
 import { SET_LEGS, SET_SENT, SET_TURNS } from "./bot-set"
 import { writeSetupTests } from "./bot-setup-tests"
+import {
+  TRADING_LEGS,
+  TRADING_ORDER,
+  TRADING_POSITIONS,
+  TRADING_TURNS,
+  tradingLegs,
+  writeTradingRecords,
+  writeTradingTests,
+} from "./bot-trading"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
@@ -153,6 +162,8 @@ export const BOT_SCENES = [
   "set",
   /** Two strategies on paper, the second one on whole hours of price levels, with its results for the Strategies page: see `bot-hours.ts`. It is 26 minutes later than in the others. No database. */
   "hours",
+  /** Both bots, over several contract types and asset classes, with the trades of two weeks and their tests: see `bot-trading.ts`. */
+  "trading",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -670,6 +681,9 @@ const {
   quietSinceTs: _quietTs,
   ...OLDER
 } = RUNNING
+/** What only a bot of today says of itself: it can trade everything that is on offer. */
+const TODAY = { engine: ENGINE_VERSION, sets: true, grows: true }
+
 const OFF: BotStatus = {
   ...OLDER,
   limits: DEFAULT_LIMITS,
@@ -816,8 +830,13 @@ async function writeScene(
     await writeResults(store, viewer)
     if (scene === "several")
       await assignSet(store, viewer, BOT_SAMPLE_NOW - HOUR, SAMPLE_SET)
-    return writeBotStatus(store, viewer, OFF)
+    // A bot of today can trade every strategy that is on offer.
+    return writeBotStatus(store, viewer, {
+      ...{ ...OFF, ...TODAY, openEnds: true, shares: true },
+      money: PAPER_SETTINGS.money,
+    })
   }
+  if (scene === "trading") return writeTrading(store, viewer)
   if (scene === "off") return writeBotStatus(store, viewer, OFF)
   // The owner's settings are there from before. Writing them is not one of the commands on the page.
   const settings =
@@ -834,13 +853,8 @@ async function writeScene(
     return writeBotStatus(store, viewer, { ...REAL_OFF, revision })
   if (scene === "choose") {
     await writeSetupTests(store, viewer)
-    const newest = {
-      engine: ENGINE_VERSION,
-      sets: true,
-      grows: true,
-      cashElsewhere: 25 * DOLLAR,
-    }
-    return writeBotStatus(store, viewer, { ...REAL_OFF, ...newest, revision })
+    const newest = { ...REAL_OFF, ...TODAY, cashElsewhere: 25 * DOLLAR }
+    return writeBotStatus(store, viewer, { ...newest, revision })
   }
   if (scene === "nokey") {
     const problem =
@@ -887,7 +901,8 @@ async function writeScene(
   }
   if (scene === "proof") {
     await writeFollowed(store, viewer)
-    await writeBotStatus(store, viewer, RUNNING)
+    const bot = { ...RUNNING, ...TODAY }
+    await writeBotStatus(store, viewer, bot)
     const begun = BOT_SAMPLE_NOW - 120 * 24 * HOUR
     clock.now = begun
     const started = await sendCommand(tools, {
@@ -899,11 +914,12 @@ async function writeScene(
     const { control } = started.value.reading
     const checksum = ruleChecksum(PAPER_RUN_PLAN.rule)
     return writeBotStatus(store, viewer, {
-      ...RUNNING,
+      ...bot,
       revision: control.revision,
       armedUntil: control.armedUntil,
       note: `Trading the rule ${checksum} on paper money.`,
       rule: { checksum, counted: true },
+      strategy: bodyHash(PAPER_RUN_PLAN.rule),
       limits: PAPER_RUN_LIMITS,
       money: null,
       // The size in the rule trades, so there is no stake to follow anything.
@@ -932,12 +948,7 @@ async function writeScene(
     const positions = isHours ? HOURS_POSITIONS : []
     const now = isHours ? HOURS_NOW : BOT_SAMPLE_NOW
     // A bot that can trade several strategies was there first: the page asks before it assigns them.
-    const newest = {
-      ...RUNNING,
-      engine: ENGINE_VERSION,
-      sets: true,
-      grows: true,
-    }
+    const newest = { ...RUNNING, ...TODAY }
     await writeBotStatus(store, viewer, { ...newest, revision })
     await (isHours ? writeHourlyResults : writeSetupTests)(store, viewer)
     clock.now = RUN_START - 40 * SECOND
@@ -1023,6 +1034,49 @@ async function writeScene(
   }
 }
 
+/** The bot on paper trades its five parts. The one with real money is off, with two parts assigned. */
+async function writeTrading(
+  store: DocumentStore,
+  viewer: BotOwner
+): Promise<void> {
+  await writeTradingTests(store, viewer)
+  const isReal = viewer.side === "real"
+  await changeBotControl(store, viewer, RUN_START - 30 * SECOND, () =>
+    isReal
+      ? REAL_SETTINGS
+      : {
+          ...PAPER_SETTINGS,
+          enabled: true,
+          armedTs: RUN_START,
+          armedUntil: null,
+        }
+  )
+  await assignSet(
+    store,
+    viewer,
+    RUN_START - 20 * SECOND,
+    tradingLegs(viewer.side ?? "paper")
+  )
+  const { revision } = (await readBotControl(store, viewer)).control
+  const newest = { ...TODAY, revision }
+  if (isReal) return writeBotStatus(store, viewer, { ...REAL_OFF, ...newest })
+  const atRisk = TRADING_POSITIONS.reduce((sum, { cost }) => sum + cost, 0)
+  const made = TRADING_LEGS.reduce((sum, { pnl }) => sum + pnl, 0)
+  return writeBotStatus(store, viewer, {
+    ...RUNNING,
+    ...newest,
+    note: `Trading ${TRADING_LEGS.length} strategies on paper money.`,
+    armedUntil: null,
+    ...{ legs: TRADING_LEGS, turns: TRADING_TURNS },
+    ...{ positions: TRADING_POSITIONS, openOrders: [TRADING_ORDER] },
+    cash: PAPER_SETTINGS.money.bankroll + made - atRisk,
+    worth: PAPER_SETTINGS.money.bankroll + made,
+    ...{ atRisk, pnlToday: 7_600_000, pnlTotal: made },
+    feesTotal: TRADING_LEGS.reduce((sum, { fees }) => sum + fees, 0),
+    drawdown: 21_300_000,
+  })
+}
+
 /** Backtests, a night's tests and the followed days: what the Strategies page shows. */
 async function writeResults(
   store: DocumentStore,
@@ -1032,6 +1086,11 @@ async function writeResults(
   await writeNightlyTests(store, viewer)
   await writeFollowed(store, viewer)
 }
+
+/** The version that did surely better than all others, so it is proposed to a bot that trades another one. */
+const BETTER = "learned-odds@10"
+/** The version that is new to every test here. */
+const UNTESTED = "above-98@2"
 
 /**
  * What every strategy version would have made on each coin. Bitcoin's contracts were
@@ -1045,13 +1104,13 @@ async function writeFollowed(
 ): Promise<void> {
   const through = BOT_SAMPLE_NOW - HOUR
   const known = STRATEGY_VERSIONS.filter(
-    ({ rule, id }) => rule.market === "updown" && id !== "learned-odds@3"
+    ({ rule, id }) => rule.market === "updown" && id !== UNTESTED
   )
   for (const [place, { series }] of TESTED_SERIES.entries()) {
     const days = place === 0 ? 45 : 14
     await saveStrategies(store, viewer, series, {
       through,
-      versions: known.map(({ hash }, n) => ({
+      versions: known.map(({ id, hash }, n) => ({
         hash,
         from: through - days * 24 * HOUR,
         days: sampleDays(
@@ -1059,7 +1118,7 @@ async function writeFollowed(
           days,
           20 + 10 * n - 4 * place,
           6_000,
-          (day) => 12 + 6 * n + (day % 4) - 3 * place
+          (day) => 12 + 6 * n + (day % 4) - 3 * place + (id === BETTER ? n : 0)
         ),
       })),
     })
@@ -1101,8 +1160,8 @@ async function writeNightlyTests(
     from: BOT_SAMPLE_NOW - 30 * 24 * HOUR,
     through: BOT_SAMPLE_NOW - HOUR,
   })
-  const tested = findVersion("learned-odds@4")
-  const untested = findVersion("learned-odds@3")
+  const tested = findVersion("learned-odds@12")
+  const untested = findVersion(UNTESTED)
   if (!tested || !untested) throw new Error("The catalog has changed.")
   const start = 100 * DOLLAR
   await updateDocument(store, scoresDocument(viewer, "btc-15m"), () => ({
@@ -1373,7 +1432,9 @@ function recordsOf(name: string, viewer: Viewer): Promise<Db> {
   const known = (keptSamples().records ??= new Map())
   const write = name.startsWith("bot-several")
     ? writeSetRecords
-    : writeStrategyRecords
+    : name.startsWith("bot-trading")
+      ? writeTradingRecords
+      : writeStrategyRecords
   const found = known.get(name) ?? write(viewer)
   known.set(name, found)
   return found
@@ -1392,7 +1453,7 @@ async function build(
       ...toolsOn(name, viewer, brokenStore, null, clock),
       openDb: noAnswer,
     }
-  const db = /^bot-(?:strategies|several)/.test(name)
+  const db = /^bot-(?:strategies|several|trading)/.test(name)
     ? await recordsOf(name, viewer)
     : WITH_HISTORY.includes(scene)
       ? await (samples.history ??= writeHistory(viewer))
@@ -1403,6 +1464,9 @@ async function build(
       : sampleStore()
   const tools = toolsOn(name, viewer, store, db, clock)
   await writeScene(scene, tools, clock)
+  // The nights test for both bots, and the Strategies page reads that from the one on paper.
+  if (name.startsWith("bot-choose") && side === "paper")
+    await writeSetupTests(store, viewer)
   return tools
 }
 
@@ -1415,8 +1479,11 @@ export function sampleBotTools(name: string, side: BotSide): Promise<BotTools> {
   const key = `${side} ${name}`
   const found = samples.tools.get(key)
   if (found) return found
-  // File storage that is away is away for both of them.
-  const told = scene === "failed" || sideOfScene(scene) === side ? scene : "new"
+  // File storage that is away is away for both of them, and "trading" has something for each.
+  const told =
+    scene === "failed" || scene === "trading" || sideOfScene(scene) === side
+      ? scene
+      : "new"
   const built = build(name, told, side)
   samples.tools.set(key, built)
   const [oldest] = samples.tools.keys()

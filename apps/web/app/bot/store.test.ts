@@ -477,7 +477,6 @@ describe("the page's side of the bot", () => {
           run: null,
           every: { all: view, run: null },
           runs: [],
-          isCut: false,
         },
       }
     }

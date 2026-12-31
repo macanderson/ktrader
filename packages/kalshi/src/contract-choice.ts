@@ -7,7 +7,7 @@
  * Nothing chosen is everything. Two assets are the contracts of either, and an
  * asset with a kind are the contracts that are both.
  */
-import { factsOf, placeOf, SERIES_FACTS, UNKNOWN } from "./contract-kinds"
+import { factsOf, OTHER, placeOf, SERIES_FACTS } from "./contract-kinds"
 import type { Named, SeriesFacts } from "./contract-kinds"
 
 /** What contracts are chosen by. It is also the name of the parameter in an address. */
@@ -34,8 +34,6 @@ const fits = (
 export const isChosen = (choice: ContractChoice, ticker: string): boolean =>
   FACETS.every((facet) => fits(choice, factsOf(ticker), facet))
 
-const LISTED_ASSETS = new Set(SERIES_FACTS.map(({ asset }) => asset.id))
-
 /**
  * The tickers of the chosen series, for whoever asks a table that names the series of
  * every row: those of the list, and one that is not in it when it was chosen by its
@@ -46,7 +44,10 @@ export const seriesChosen = (choice: ContractChoice): string[] => [
     isChosen(choice, series) ? [series] : []
   ),
   ...choice.asset.filter(
-    (id) => !LISTED_ASSETS.has(id) && isChosen(choice, id)
+    (id) =>
+      !SERIES_FACTS.some(({ asset }) => asset.id === id) &&
+      placeOf(id) === SERIES_FACTS.length &&
+      isChosen(choice, id)
   ),
 ]
 
@@ -90,7 +91,7 @@ const isUnlisted = (id: string): boolean =>
 export function choiceProblem(params: ChoiceParams): string | null {
   for (const facet of FACETS) {
     const known = new Set(SERIES_FACTS.map((one) => one[facet].id))
-    if (facet !== "asset") known.add(UNKNOWN.id)
+    if (facet !== "asset") known.add(OTHER.id)
     const wrong = asked(params, facet).find(
       (id) =>
         id !== "" && !known.has(id) && !(facet === "asset" && isUnlisted(id))
@@ -131,7 +132,7 @@ export const choiceKey = (choice: ContractChoice): string =>
 
 /** An id with its name. One that no contract has names itself. */
 const namedOf = (facet: Facet, id: string): Named =>
-  [...SERIES_FACTS.map((one) => one[facet]), UNKNOWN].find(
+  [...SERIES_FACTS.map((one) => one[facet]), OTHER].find(
     (named) => named.id === id
   ) ?? { id, name: id }
 

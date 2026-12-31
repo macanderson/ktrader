@@ -587,16 +587,21 @@ async function withPayouts<T extends TradeTally>(
   })
 }
 
-/** Which runs a tally counts: those of one bot on the list (`botOfRun`), or one run by its id. Left out, every run in the mode. */
-export interface WhoseRuns {
-  bot?: string
-  run?: string
+/** Which runs a tally counts: those of one bot on the list, as in `listRuns`, or one run by its id. Left out, every run in the mode. */
+export interface TalliedRuns {
+  botId?: string
+  runId?: string
 }
 
-const areOf = ({ bot, run }: WhoseRuns): SQL | undefined =>
+/** The payouts that are not in the database yet. */
+interface Noted {
+  noted?: ReadonlyMap<string, Price>
+}
+
+const isCounted = ({ botId, runId }: TalliedRuns): SQL | undefined =>
   and(
-    bot === undefined ? undefined : isOfBot(bot),
-    run === undefined ? undefined : eq(botRuns.id, run)
+    botId === undefined ? undefined : isOfBot(botId),
+    runId === undefined ? undefined : eq(botRuns.id, runId)
   )
 
 /**
@@ -604,15 +609,17 @@ const areOf = ({ bot, run }: WhoseRuns): SQL | undefined =>
  * with the result of the market once the journal has it. Newest first, up to
  * 5,000. Postgres adds the fills up, so that only one line a market is sent.
  * For a market that was settled between yes and no the result is what one YES
- * contract paid. `noted` are the payouts that are not in the database yet.
+ * contract paid.
  */
 export async function listTradeTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
-  limit = 5_000,
-  noted: ReadonlyMap<string, Price> = new Map(),
-  whose: WhoseRuns = {}
+  {
+    limit = 5_000,
+    noted = new Map(),
+    ...runs
+  }: TalliedRuns & Noted & { limit?: number } = {}
 ): Promise<RunTally[]> {
   const { ticker, runId } = botFills
   const columns = tallyColumns()
@@ -625,7 +632,7 @@ export async function listTradeTallies(
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
     .where(
-      and(eq(botFills.userId, userId), eq(botRuns.mode, mode), areOf(whose))
+      and(eq(botFills.userId, userId), eq(botRuns.mode, mode), isCounted(runs))
     )
     .groupBy(runId, ticker, outcomes.result)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId))
@@ -639,14 +646,15 @@ export async function listTradeTallies(
  * `@ktrader/core/strategy/run-legs` does that. A run of one rule has one line a
  * market, as in `listTradeTallies`. In a run of several strategies, a line
  * without one is the sale of everything after a stop.
+ *
+ * Every line there is: totals and the record of the tests are made of them, and a sum of
+ * the newest only would be wrong without a word.
  */
 export async function listLegTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
-  limit = 5_000,
-  noted: ReadonlyMap<string, Price> = new Map(),
-  whose: WhoseRuns = {}
+  { noted = new Map(), ...runs }: TalliedRuns & Noted = {}
 ): Promise<LegTally[]> {
   const { ticker, runId } = botFills
   const columns = tallyColumns()
@@ -660,11 +668,10 @@ export async function listLegTallies(
     )
     .leftJoin(outcomes, eq(outcomes.ticker, ticker))
     .where(
-      and(eq(botFills.userId, userId), eq(botRuns.mode, mode), areOf(whose))
+      and(eq(botFills.userId, userId), eq(botRuns.mode, mode), isCounted(runs))
     )
     .groupBy(runId, ticker, outcomes.result, leg)
     .orderBy(desc(columns.ts), desc(ticker), desc(runId), asc(leg))
-    .limit(pageSize(limit, 5_000))
   return withPayouts(db, tallies, noted)
 }
 
@@ -673,7 +680,7 @@ export function listOrderTallies(
   db: Db,
   { userId }: Viewer,
   mode: RunMode,
-  whose: WhoseRuns = {}
+  runs: TalliedRuns = {}
 ): Promise<(OrderTally & { runId: string; series: string })[]> {
   const { runId, status, qty, filledQty, ticker } = botOrders
   const series = seriesOfTicker(ticker)
@@ -700,7 +707,7 @@ export function listOrderTallies(
       and(eq(botRuns.userId, botOrders.userId), eq(botRuns.id, runId))
     )
     .where(
-      and(eq(botOrders.userId, userId), eq(botRuns.mode, mode), areOf(whose))
+      and(eq(botOrders.userId, userId), eq(botRuns.mode, mode), isCounted(runs))
     )
     .groupBy(runId, series)
 }

@@ -32,7 +32,7 @@ export function TestedStrategy({
   return (
     <Panel
       title={result === null ? "Trade this strategy" : result.title}
-      description="What the bots made with it, and who trades it"
+      explain="What the bots made with it, and who trades it."
       action={<MoreLink href="/strategies">All strategies</MoreLink>}
     >
       {result !== null ? (

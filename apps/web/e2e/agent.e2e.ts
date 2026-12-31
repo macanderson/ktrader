@@ -194,7 +194,7 @@ const end = (text: string): TurnSent => ({
   models: ["maker/small"],
 })
 const say = async (page: Page, text: string): Promise<void> => {
-  await page.getByLabel("Message to the agent").fill(text)
+  await page.getByLabel("Message to the agent", { exact: true }).fill(text)
   await page.getByRole("button", { name: "Send" }).click()
 }
 const openAgent = (page: Page) =>
@@ -300,7 +300,7 @@ test("leads to its settings while it has no key", async ({ page }) => {
   ).toBeVisible()
   await page.getByRole("link", { name: "Open its settings" }).click()
   await page.waitForURL("**/settings/agent")
-  await expect(page.getByLabel("API key")).toBeVisible()
+  await expect(page.getByLabel("API key", { exact: true })).toBeVisible()
 })
 
 test("takes a key, tries it at once and does not show it again", async ({
@@ -308,12 +308,12 @@ test("takes a key, tries it at once and does not show it again", async ({
 }) => {
   const asked = await settings(page)
   await page.goto("/settings/agent?practice")
-  const key = page.getByLabel("API key")
+  const key = page.getByLabel("API key", { exact: true })
   const save = page.getByRole("button", { name: "Save" })
   await expect(save).toBeDisabled()
   await expect(key).toHaveAttribute("type", "password")
   await key.fill("made-up-key-0123456789")
-  await page.getByLabel("Effort").selectOption("High")
+  await page.getByLabel("Effort", { exact: true }).selectOption("High")
   await save.click()
   await expect(page.getByText("Saved. It works.")).toBeVisible()
   expect(asked).toEqual([
@@ -341,9 +341,13 @@ test("takes any other provider with its address, its model and its effort", asyn
   const asked = await settings(page)
   await page.goto("/settings/agent?practice")
   await page.getByRole("radio", { name: "Another provider" }).check()
-  await page.getByLabel("Endpoint").fill("https://api.example.com/v1")
+  await page
+    .getByLabel("Endpoint", { exact: true })
+    .fill("https://api.example.com/v1")
   await page.getByLabel("API", { exact: true }).selectOption("Anthropic")
-  await page.getByLabel("API key").fill("made-up-key-0123456789")
+  await page
+    .getByLabel("API key", { exact: true })
+    .fill("made-up-key-0123456789")
   await page.getByLabel("Model", { exact: true }).fill("maker-large")
   await page.getByRole("button", { name: "Save" }).click()
   await expect(page.getByText("Saved. It works.")).toBeVisible()
@@ -392,12 +396,12 @@ for (const colorScheme of SCHEMES)
     await expect(page.getByText("Both are up.")).toBeVisible()
     await page.goto("/settings/agent?practice")
     await page.getByRole("radio", { name: "Another provider" }).check()
-    await expect(page.getByLabel("Endpoint")).toBeVisible()
+    await expect(page.getByLabel("Endpoint", { exact: true })).toBeVisible()
     expect(await accessibilityProblems(page)).toEqual([])
     await picture("other-provider")
     await page.getByRole("radio", { name: "Anthropic" }).check()
     await expect(page.getByRole("button", { name: "Save" })).toBeDisabled()
-    await expect(page.getByLabel("Endpoint")).toBeDisabled()
+    await expect(page.getByLabel("Endpoint", { exact: true })).toBeDisabled()
     await page.mouse.move(0, 0)
     await picture("settings")
   })

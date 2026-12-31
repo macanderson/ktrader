@@ -5,9 +5,8 @@
  *   each strategy of the catalog under the `bodyHash` of its rule. The Strategies page
  *   and the health check read it.
  * - `strategies/<user>/scores/sets.json`, with a line for each set of strategies that
- *   the card "Our best setup" starts in one account, under its `setKey`. A set can read
- *   several datasets, so it has no place in the document of one. The card and the health
- *   check read it.
+ *   a setup starts in one account, under its `setKey`. A set can read several datasets, so
+ *   it has no place in the document of one. The Strategies page and the health check read it.
  */
 import type { BacktestStats, BacktestVerdict } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"

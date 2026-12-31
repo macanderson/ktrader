@@ -1,0 +1,269 @@
+import type { Fill, RunMode } from "@ktrader/core"
+import { planFor } from "@ktrader/core"
+import { newClientId } from "@ktrader/core/risk/order-machine"
+import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
+import { bodyHash } from "@ktrader/core/strategy/catalog"
+import { deletePaperRun, type DocumentStore, saveBotHistory } from "@ktrader/db"
+import { ensureSchema } from "@ktrader/db/client"
+import { outcomes } from "@ktrader/db/schema"
+import {
+  openTestDatabase,
+  type TestDatabase,
+} from "@ktrader/db/testing/database"
+import { fill, outcome, run } from "@ktrader/db/testing/samples"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { systemClock } from "../clock"
+import { writeSampleScores } from "../testing/scores"
+import { sampleDays, saveStrategies } from "../testing/strategies"
+import { readTrack, trackDocument, trackMonths } from "../track"
+import { blobLike } from "./testing/market"
+import { runTrack, type TrackRequest } from "./track"
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** The afternoon of New Year's Eve in New York. */
+const NOW = Date.UTC(2026, 11, 31, 19)
+const HASH = bodyHash(EVERY_MINUTE)
+const MODES: Record<"paper" | "real", readonly RunMode[]> = {
+  paper: ["paper", "demo"],
+  real: ["live"],
+}
+
+let test: TestDatabase
+beforeAll(async () => {
+  test = await openTestDatabase()
+  await ensureSchema(test.db)
+})
+afterAll(() => test.close())
+
+/** Everything of one owner. Each test has its own. */
+function deskOf(userId: string, now = NOW) {
+  const viewer = { userId, role: "owner" } as const
+  const store = blobLike()
+  const bought = (runId: string, ticker: string, ts: number): Fill =>
+    fill({
+      ...{ id: `${runId}-${ticker}`, ticker, ts },
+      clientId: newClientId(runId, ticker, 1),
+    })
+  return {
+    viewer,
+    store,
+    trade: async (
+      runId: string,
+      mode: RunMode,
+      fills: { ticker: string; ts: number; result?: "yes" | "no" }[]
+    ) => {
+      await saveBotHistory(test.db, viewer, {
+        run: run({
+          ...{ id: runId, mode, plan: planFor(EVERY_MINUTE) },
+          startedTs: Math.min(...fills.map(({ ts }) => ts)) - HOUR,
+        }),
+        orders: [],
+        fills: fills.map(({ ticker, ts }) => bought(runId, ticker, ts)),
+        equity: [],
+      })
+      const known = fills.flatMap(({ ticker, result }) =>
+        result ? [{ ...outcome({ ticker, result }), recordedTs: now }] : []
+      )
+      if (known.length > 0) await test.db.insert(outcomes).values(known)
+    },
+    /** One night's scores and `days` days of the test, which was read up to `through`. */
+    tested: async (days: number, wins = 15, through = now) => {
+      await saveStrategies(store, viewer, "KXBTC15M", {
+        through,
+        versions: [
+          {
+            ...{ hash: HASH, from: now - days * DAY },
+            days: sampleDays(now, days, 20, 7_000, () => wins),
+          },
+        ],
+      })
+      await writeSampleScores(store, viewer, "btc-15m", { [HASH]: 44 }, now)
+    },
+    look: (more: Partial<TrackRequest> = {}) =>
+      runTrack({
+        ...{ store, viewer, modes: MODES, deadline: now + 60_000 },
+        clock: { ...systemClock, now: () => now },
+        openDb: () => Promise.resolve(test.db),
+        ...more,
+      }),
+    lines: (deleted: string[] = []) => readTrack(store, viewer, deleted),
+  }
+}
+
+describe("the track job", () => {
+  it("writes a line for each bot and day, beside what the test had shown before that day", async () => {
+    const desk = deskOf("both")
+    await desk.tested(10)
+    await desk.trade("p1", "paper", [
+      { ticker: "KXBTC15M-BOTH-1", ts: NOW - DAY, result: "yes" },
+      { ticker: "KXBTC15M-BOTH-2", ts: NOW - HOUR, result: "no" },
+      // Without a result it is on no day yet.
+      { ticker: "KXBTC15M-BOTH-3", ts: NOW - HOUR },
+    ])
+    await desk.trade("m1", "live", [
+      { ticker: "KXETH15M-BOTH-1", ts: NOW - HOUR, result: "yes" },
+    ])
+    const report = await desk.look()
+    expect(report.failed).toBeUndefined()
+    expect(report.did).toEqual({
+      ...{ state: "up_to_date", lines: 3, written: ["2026-12"] },
+      problem: null,
+    })
+    const lines = await desk.lines()
+    expect(lines).toMatchObject([
+      {
+        ...{ side: "paper", strategy: HASH, series: "KXBTC15M", runs: ["p1"] },
+        live: { day: "2026-12-30", trades: 1, wins: 1 },
+        // The scores of that night are not kept, so a line that is written later has none.
+        profit: null,
+      },
+      {
+        ...{ side: "paper", series: "KXBTC15M", profit: 44 },
+        live: { day: "2026-12-31", trades: 1, losses: 1 },
+      },
+      {
+        ...{ side: "real", series: "KXETH15M", runs: ["m1"] },
+        live: { day: "2026-12-31", trades: 1 },
+        // Nobody followed it on Ethereum.
+        ...{ test: null, profit: null },
+      },
+    ])
+    // Ten days were tested, the newest of them the 30th. A day is never in its own line.
+    expect(lines.map(({ test }) => test?.days ?? null)).toEqual([9, 10, null])
+  })
+
+  it("writes nothing when nothing is new", async () => {
+    const desk = deskOf("quiet")
+    await desk.trade("p2", "paper", [
+      { ticker: "KXBTC15M-QUIET-1", ts: NOW - HOUR, result: "yes" },
+    ])
+    expect((await desk.look()).did.written).toEqual(["2026-12"])
+    const { etag } = await trackDocument(desk.viewer, "2026-12").load(
+      desk.store
+    )
+    expect((await desk.look()).did).toMatchObject({ lines: 1, written: [] })
+    expect(
+      (await trackDocument(desk.viewer, "2026-12").load(desk.store)).etag
+    ).toBe(etag)
+  })
+
+  it("keeps the test that it wrote down, and takes a result that came late", async () => {
+    const desk = deskOf("late")
+    await desk.tested(10)
+    const ts = NOW - HOUR
+    await desk.trade("p3", "paper", [
+      { ticker: "KXBTC15M-LATE-1", ts, result: "yes" },
+      { ticker: "KXBTC15M-LATE-2", ts },
+    ])
+    await desk.look()
+    const [first] = await desk.lines()
+    // The strategy is tested again with other prices, and gets another score.
+    await desk.tested(10, 3)
+    await writeSampleScores(
+      ...([desk.store, desk.viewer, "btc-15m"] as const),
+      ...([{ [HASH]: 5 }, NOW] as const)
+    )
+    await test.db.insert(outcomes).values({
+      ...outcome({ ticker: "KXBTC15M-LATE-2", result: "yes" }),
+      recordedTs: NOW,
+    })
+    await desk.look()
+    const [second] = await desk.lines()
+    expect(second?.live.trades).toBe(2)
+    expect(second?.test).toEqual(first?.test)
+    expect(second?.profit).toBe(44)
+  })
+
+  it("fills in a test that was not there yet", async () => {
+    const desk = deskOf("untested")
+    await desk.trade("p4", "paper", [
+      { ticker: "KXBTC15M-UNTESTED-1", ts: NOW - HOUR, result: "yes" },
+    ])
+    await desk.look()
+    expect(await desk.lines()).toMatchObject([{ test: null, profit: null }])
+    await desk.tested(10)
+    await desk.look()
+    expect(await desk.lines()).toMatchObject([
+      { test: { trades: expect.any(Number) as number }, profit: 44 },
+    ])
+  })
+
+  it("leaves out a run that was deleted, at once and then for good", async () => {
+    const desk = deskOf("deleted")
+    await desk.trade("p5", "paper", [
+      { ticker: "KXBTC15M-DELETED-1", ts: NOW - 40 * DAY, result: "yes" },
+    ])
+    await desk.trade("p6", "paper", [
+      { ticker: "KXBTC15M-DELETED-2", ts: NOW - HOUR, result: "yes" },
+    ])
+    await desk.look()
+    expect(await trackMonths(desk.store, desk.viewer)).toEqual([
+      "2026-11",
+      "2026-12",
+    ])
+    expect(await deletePaperRun(test.db, desk.viewer, "p5")).toBe(true)
+    // The page does not wait for the job.
+    expect(await desk.lines(["p5"])).toMatchObject([{ runs: ["p6"] }])
+    expect((await desk.look()).did.written).toEqual(["2026-11"])
+    expect(await desk.lines()).toMatchObject([{ runs: ["p6"] }])
+  })
+
+  it("waits for a test that has not been through every day before", async () => {
+    const desk = deskOf("behind")
+    await desk.trade("p7", "paper", [
+      { ticker: "KXBTC15M-BEHIND-1", ts: NOW - HOUR, result: "yes" },
+    ])
+    // Weeks are read again when a version is new in the catalog. This far it has come.
+    await desk.tested(10, 15, NOW - 2 * DAY)
+    await desk.look()
+    expect(await desk.lines()).toMatchObject([{ test: null }])
+    await desk.tested(10)
+    await desk.look()
+    expect(await desk.lines()).toMatchObject([{ test: { days: 10 } }])
+  })
+
+  it("keeps the runs of another paper bot out of the line of the old one", async () => {
+    const desk = deskOf("others")
+    const both = { ticker: "KXBTC15M-OTHERS-1", ts: NOW - HOUR }
+    await desk.trade("p8", "paper", [{ ...both, result: "yes" }])
+    await desk.trade("rmjq2x0abb0000z", "paper", [both])
+    await desk.look()
+    expect(await desk.lines()).toMatchObject([
+      { runs: ["p8"], live: { trades: 1, qty: 300 } },
+    ])
+  })
+
+  it("mends a document that cannot be read", async () => {
+    const desk = deskOf("damaged")
+    await desk.trade("p9", "paper", [
+      { ticker: "KXBTC15M-DAMAGED-1", ts: NOW - HOUR, result: "yes" },
+    ])
+    await desk.look()
+    const [name] = (await desk.store.list("strategies/damaged/track/"))
+      .documents
+    await desk.store.write(name?.name ?? "", "{ not json")
+    expect(await desk.lines()).toEqual([])
+    expect((await desk.look()).did.written).toEqual(["2026-12"])
+    expect(await desk.lines()).toHaveLength(1)
+  })
+
+  it("says what is missing, and fails when the database does not answer", async () => {
+    const desk = deskOf("away")
+    const none = await desk.look({ openDb: () => Promise.resolve(null) })
+    expect(none.did.state).toBe("no_database")
+    expect(none.missing).toEqual(["database"])
+    expect(none.failed).toBeUndefined()
+    const memory: DocumentStore = { ...desk.store, kind: "memory" }
+    expect((await desk.look({ store: memory })).did.state).toBe(
+      "no_file_storage"
+    )
+    const failed = await desk.look({
+      openDb: () => Promise.reject(new Error("The database is asleep.")),
+    })
+    expect(failed.failed).toContain(
+      "The track of the strategies could not be written."
+    )
+  })
+})

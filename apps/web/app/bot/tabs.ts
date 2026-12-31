@@ -1,8 +1,8 @@
-/** The parts of the Bot page. Which one is open stands in the address, so that a reload and a link keep it. */
+/** The parts of the Bot page. Which one is open stands in the address, so that a reload and a link keep it: a `value` never changes, a `label` may. */
 export const TABS = [
-  { value: "live", label: "Live" },
+  { value: "live", label: "Now" },
   { value: "history", label: "History" },
-  { value: "setup", label: "Setup" },
+  { value: "setup", label: "Settings" },
 ] as const
 export type Tab = (typeof TABS)[number]["value"]
 

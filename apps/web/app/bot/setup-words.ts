@@ -1,5 +1,5 @@
 /**
- * What "Our best setup" is and does, in words: for its card on the Bot page
+ * What a setup is and does, in words: for its card on the Strategies page
  * (`best-setup.tsx`) and for the agent's `bot_status`. On paper a setup starts the bot
  * over. With real money it changes the bot's strategies and nothing else (`commandOfSetup`).
  */
@@ -22,6 +22,7 @@ import { numbersOf } from "@ktrader/core/pricing/nightly"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import {
   BEST_SETUPS,
+  offeredTo,
   bodyHash,
   type StrategySetup,
   versionName,
@@ -287,34 +288,39 @@ export interface SetupWords {
   description: string
   /** What the button does, a sentence each. The same for every setup. */
   lines: string[]
+  /** What the button takes the place of: the one of `lines` that stands beside it. Null when it replaces nothing. */
+  replaces: string | null
   /** What a newer bot would do better, and what to press first. Null when there is nothing. */
   newer: string | null
   /** Whether the bot can read what it needs for a setup: what a start writes, or its own settings. */
   canTrade: boolean
 }
 
-/** What a start on a setup does to the bot on paper. */
-const startLines = ({ control, status }: BotReading): string[] => [
+/** What a setup takes the place of. Null for a bot that has no strategy yet. */
+const replacesWords = ({ side, control, status }: BotReading): string | null =>
+  side === "real"
+    ? control.plan &&
+      "The setup takes the place of every strategy that the bot has now."
+    : paperRunStart(control) === null
+      ? "It takes the place of the paper account on the Bot page. The trade record stays."
+      : `It ends the paper run, which cannot be taken up again. ${paperRunLeaves({ control, status })}`
+
+/** What a start on a setup does to the bot on paper, besides `replacesWords`. */
+const startLines = ({ status }: BotReading): string[] => [
   `It opens a new paper account with ${START}.`,
   sizingSentence(DEFAULT_MONEY.sizing),
   ...(knowsShares(status) ? [followsSentence(DEFAULT_MONEY)] : []),
   `${boundsSentence(DEFAULT_MONEY)} ${lossWords(DEFAULT_MONEY, PAPER_LIMITS)} It trades until you stop it.`,
-  paperRunStart(control) === null
-    ? "It takes the place of the paper account on this page. The trade record stays."
-    : `It ends the paper run, which cannot be taken up again. ${paperRunLeaves({ control, status })}`,
   NEW_ACCOUNT_OPENS,
 ]
 
-/** What a setup changes for the bot with real money, in the words of the editor of its strategies. */
+/** The same for the bot with real money, in the words of the editor of its strategies. */
 const assignLines = (reading: BotReading): string[] => [
-  ...(reading.control.plan === null
-    ? []
-    : ["The setup takes the place of every strategy that the bot has now."]),
   // Commands from before there were settings have none, and then the size in the rule trades until the next start.
   ...(moneyOf(reading.control) === null
     ? []
     : [
-        "The bot trades the setup with the trading settings of this page, which stay as they are.",
+        "The bot trades the setup with the trading settings of the Bot page, which stay as they are.",
       ]),
   // The scores say what these strategies make with the settings of the tests. With others it is another amount.
   ...(isFirstStart(reading.control)
@@ -343,8 +349,10 @@ export function setupWords(
     setup,
     found: planOfSetup(setup, status),
   }))
-  const choices = plans.flatMap(({ setup: { name, note }, found }) => {
-    if (found === null) return []
+  const able = plans.flatMap(({ setup, found }) =>
+    found === null ? [] : { setup, found }
+  )
+  const choices = offeredTo(able).map(({ setup: { name, note }, found }) => {
     const { legs, plan } = found
     return {
       name,
@@ -386,10 +394,11 @@ export function setupWords(
       : `A newer version of the bot ${gains.join(", and ")}.`
     : "The bot on your server is too old for this setup."
   const first = canMove
-    ? `Press "Move both bots" first, and ${SETUP_BUTTONS[side].then} after that.`
+    ? `Press "Move both bots" on the Bot page first, and ${SETUP_BUTTONS[side].then} after that.`
     : canTrade
       ? "It is not ready on your server yet."
       : "Update the bot on its server first."
+  const replaces = replacesWords(reading)
   return {
     choices: ranked ?? choices,
     description: `The strategies that did best in our tests${
@@ -399,7 +408,11 @@ export function setupWords(
           ? ""
           : ", with all of their settings"
     }`,
-    lines: side === "real" ? assignLines(reading) : startLines(reading),
+    lines: [
+      ...(replaces === null ? [] : [replaces]),
+      ...(side === "real" ? assignLines(reading) : startLines(reading)),
+    ],
+    replaces,
     newer: news && `${news} ${first}`,
     canTrade,
   }

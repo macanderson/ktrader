@@ -1,6 +1,6 @@
 "use client"
 
-import type { Desk, HourView, IndexView, WindowView } from "@ktrader/core"
+import type { Desk, IndexView, WindowView } from "@ktrader/core"
 import { contractUrl, seriesUrl } from "@ktrader/kalshi/links"
 import { currentWindow, nextWindow } from "@ktrader/kalshi/tickers"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
@@ -8,18 +8,14 @@ import { CallCard } from "@ktrader/ui/kit/call-card"
 import { Countdown } from "@ktrader/ui/kit/countdown"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { LampCard } from "@ktrader/ui/kit/lamp-card"
-import { LandingChart } from "@ktrader/ui/kit/landing-chart"
 import { OddsCompare } from "@ktrader/ui/kit/odds-compare"
 import { Panel } from "@ktrader/ui/kit/panel"
-import { PickTable } from "@ktrader/ui/kit/pick-table"
-import { Segmented } from "@ktrader/ui/kit/segmented"
 import { SettlingStrip } from "@ktrader/ui/kit/settling-strip"
 import { SizeSplit } from "@ktrader/ui/kit/size-split"
 import { ContractButton } from "@ktrader/ui/kit/trade-button"
 import {
   bitcoin,
   centsValue,
-  hourOfDay,
   timeOfDay,
   timeRange,
 } from "@ktrader/ui/lib/format"
@@ -32,6 +28,7 @@ import { EventStrip } from "@/components/event-strip"
 import { useClock, useLive } from "@/components/live-provider"
 import { MoreLink } from "@/components/more-link"
 import { PriceChart } from "@/components/price-chart"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import { flowNotice } from "@/lib/flow-notice"
 import { useProblem } from "@/lib/live"
 import { offTitle } from "@/lib/live/problem-words"
@@ -43,19 +40,16 @@ const LATEST_ALERTS = 8
  * column, 5.125rem in a wide one, as `AlertFeed` draws them.
  */
 const SIGNALS_ROOM = "lg:min-h-[34rem] lg:@min-[22rem]/panel:min-h-[41rem]"
-/** The hourly contracts in play. The rest is one click away. */
-const LEVELS_SHOWN = 13
 
 /**
- * The page to keep open. The call comes first in the document and on a phone; on
- * a wide screen it stands in the middle, between the hour's contracts and the feed.
+ * Bitcoin's 15-minute contract as it trades: the call first, with the price and both sets of
+ * odds, then the newest signals and who buys. The live part of that contract type's page.
  */
-export function NowView({ setup }: { setup?: React.ReactNode }) {
+export function UpDownLive({ setup }: { setup?: React.ReactNode }) {
   const live = useLive()
   const now = useClock()
-  if (live.state === "connecting") return <NowSkeleton />
+  if (live.state === "connecting") return <UpDownSkeleton />
   const desk = live.state === "ready" ? live.desk : null
-  const hour = desk?.hours[0]
   const flow = desk?.current?.flow
   const flowFrom = desk?.current?.flowFrom ?? null
   const notice = flowNotice(desk?.current ?? null, {
@@ -64,7 +58,6 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
   })
   return (
     <>
-      <h1 className="sr-only">Now</h1>
       {desk && <EventStrip event={desk.nextEvent} now={now} />}
       <Columns
         main={
@@ -82,26 +75,8 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
             {setup}
           </>
         }
-        levels={
-          <>
-            <HourlyPicks
-              hours={desk?.hours ?? []}
-              price={desk?.index?.value ?? null}
-              now={now}
-            />
-            {hour && hour.buckets.length > 0 && (
-              <Panel title={`Where ${hourOfDay(hour.closeTs)} lands`}>
-                <LandingChart
-                  buckets={hour.buckets}
-                  price={desk?.index?.value ?? null}
-                  decimals={(hour.above[0] ?? hour.ranges[0])?.spec.decimals}
-                />
-              </Panel>
-            )}
-          </>
-        }
         signals={
-          <Panel title="Signals" description="Newest first">
+          <Panel title="Signals">
             {/* Beside the call, the list has room for all its lines from the start: a new signal moves nothing under it. */}
             <div className={SIGNALS_ROOM}>
               {live.state === "ready" && live.alerts.length > 0 ? (
@@ -120,11 +95,8 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
           <>
             <Panel
               title="Flow this window"
-              description={
-                flow && flowFrom !== null
-                  ? `Net dollars by order size since ${timeOfDay(flowFrom)}`
-                  : "Net dollars by order size"
-              }
+              explain="Dollars on YES minus dollars on NO, by order size."
+              fact={flow && flowFrom !== null && `Since ${timeOfDay(flowFrom)}`}
               action={flow && <MoreLink href="/flow">Flow</MoreLink>}
             >
               {notice ? (
@@ -157,28 +129,17 @@ export function NowView({ setup }: { setup?: React.ReactNode }) {
   )
 }
 
-/**
- * Rows that share the leftover height let each column flow on its own, without gaps.
- * On a phone the hour's contracts come right after the call.
- */
+/** The call and its chart beside the signals and the flow. On a phone they follow it. */
 function Columns({
   main,
-  levels,
   signals,
   flow,
-}: Record<"main" | "levels" | "signals" | "flow", React.ReactNode>) {
+}: Record<"main" | "signals" | "flow", React.ReactNode>) {
   return (
-    <div className="mt-4 grid gap-x-6 gap-y-10 *:grid *:min-w-0 *:content-start lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_1fr_auto] desk:grid-cols-[27rem_minmax(0,1fr)_19rem] desk:grid-rows-[auto_1fr] 2xl:grid-cols-[32rem_minmax(0,1fr)_22rem]">
-      <div className="gap-7 lg:col-start-1 lg:row-span-2 lg:row-start-1 desk:col-start-2 desk:row-start-1 desk:border-x desk:px-6">
-        {main}
-      </div>
-      <div className="gap-9 lg:col-start-1 lg:row-start-3 desk:row-span-2 desk:row-start-1">
-        {levels}
-      </div>
-      <div className="lg:col-start-2 lg:row-start-1 desk:col-start-3">
-        {signals}
-      </div>
-      <div className="gap-9 lg:col-start-2 lg:row-span-2 lg:row-start-2 desk:col-start-3 desk:row-span-1">
+    <div className="grid gap-x-8 gap-y-10 *:grid *:min-w-0 *:content-start lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_1fr] 2xl:grid-cols-[minmax(0,1fr)_22rem_22rem]">
+      <div className="gap-7 lg:row-span-2">{main}</div>
+      <div className="lg:col-start-2">{signals}</div>
+      <div className="gap-9 lg:col-start-2 2xl:col-start-3 2xl:row-start-1">
         {flow}
       </div>
     </div>
@@ -232,88 +193,6 @@ function CurrentWindow({
         now={now}
       />
     </>
-  )
-}
-
-type Family = "above" | "ranges"
-
-/** The hourly contracts with the side to buy, the price to get in and the price to get out. */
-function HourlyPicks({
-  hours,
-  price,
-  now,
-}: {
-  hours: readonly HourView[]
-  price: number | null
-  now: number | null
-}) {
-  const [family, setFamily] = React.useState<Family>("above")
-  const [closeTs, setCloseTs] = React.useState<number | null>(null)
-  // The chosen hour ends while the page is open. Then the next one takes its place.
-  const hour = hours.find((each) => each.closeTs === closeTs) ?? hours[0]
-  if (!hour)
-    return (
-      <Panel title="Hourly contracts">
-        <EmptyState
-          title="No hourly contracts yet"
-          description="Each one with ktrader's pick, the price to buy at and the price to sell at."
-        />
-      </Panel>
-    )
-  const rows = hour[family]
-  const end = hourOfDay(hour.closeTs)
-  return (
-    <Panel
-      title={`${end} contracts`}
-      description={
-        <>
-          Closes in{" "}
-          <Countdown
-            until={hour.closeTs}
-            now={now}
-            className="font-medium text-foreground"
-          />
-        </>
-      }
-      action={<MoreLink href="/levels">All levels</MoreLink>}
-    >
-      <div className="mb-4 flex flex-wrap gap-3">
-        <Segmented
-          label="Kind of contract"
-          value={family}
-          onChange={setFamily}
-          segments={[
-            { value: "above", label: "Above" },
-            { value: "ranges", label: "Range" },
-          ]}
-        />
-        {hours.length > 1 && (
-          <Segmented
-            label="Hour"
-            value={String(hour.closeTs)}
-            onChange={(value) => setCloseTs(Number(value))}
-            segments={hours.map((each) => ({
-              value: String(each.closeTs),
-              label: hourOfDay(each.closeTs),
-            }))}
-          />
-        )}
-      </div>
-      {rows.length > 0 ? (
-        <PickTable
-          caption={`ktrader's picks for ${end}`}
-          rows={rows}
-          most={LEVELS_SHOWN}
-          price={price}
-          linkTo={(ticker) => contractUrl({ ticker })}
-        />
-      ) : (
-        <EmptyState
-          title="None for this hour"
-          description={`Kalshi lists no ${family === "above" ? "levels" : "ranges"} that end at ${end}.`}
-        />
-      )}
-    </Panel>
   )
 }
 
@@ -429,7 +308,7 @@ function NextWindow({
   )
 }
 
-function NowSkeleton() {
+function UpDownSkeleton() {
   return (
     <div role="status" aria-label="Loading prices">
       <Columns
@@ -439,22 +318,9 @@ function NowSkeleton() {
             <Skeleton className="h-80 rounded-xl" />
           </>
         }
-        levels={<RowsSkeleton rows={14} />}
         signals={<RowsSkeleton rows={6} />}
         flow={<RowsSkeleton rows={4} />}
       />
-    </div>
-  )
-}
-
-/** A heading and some rows, the shape most panels have. */
-export function RowsSkeleton({ rows }: { rows: number }) {
-  return (
-    <div className="grid gap-3">
-      <Skeleton className="h-5 w-32" />
-      {Array.from({ length: rows }, (_, i) => (
-        <Skeleton key={i} className="h-8" />
-      ))}
     </div>
   )
 }

@@ -20,10 +20,12 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { FEED_WORDS } from "@ktrader/ui/lib/words"
 import { TimerIcon } from "lucide-react"
 import Link from "next/link"
+import { usePathname } from "next/navigation"
 
 import type { Accounts } from "@/app/bot/api"
 import { AgentPanel } from "@/components/agent/panel"
 import { useClock } from "@/components/live-provider"
+import { barOf } from "@/components/shell/bar"
 import {
   CallAndTotals,
   CallAndTotalsRow,
@@ -33,43 +35,55 @@ import { useDesk, useLiveState, useProblem } from "@/lib/live"
 import { PROBLEM_WORDS } from "@/lib/live/problem-words"
 
 /**
- * What to know on every page: is the data alive, where is Bitcoin, how the open
- * contract looks, what both accounts are worth and how long is left. Each part
- * reads only what it shows, so a new price does not draw the clock again.
+ * What to know on every page: is the data alive, and what both accounts are worth. A page
+ * about a contract type with live odds has its price up here too, and Bitcoin's 15-minute
+ * contract its clock and its call: `barOf` says which. Each part reads only what it shows,
+ * so a new price does not draw the clock again.
  *
- * On a phone, a tablet and a small laptop the contract and the accounts have a line of their own.
+ * On a phone, a tablet and a small laptop the call has a line of its own, with the accounts.
  */
 export function StatusBar({
+  path,
   account,
   accounts,
 }: {
+  /** The page that the bar is for. Left out, the one that is open. */
+  path?: string
   account?: React.ReactNode
   /** Fixed totals, for a sample. Left out, the bar asks the server for them. */
   accounts?: Accounts
 }) {
-  const line =
-    "max-xl:order-last max-xl:h-10 max-xl:basis-full max-xl:border-t max-xl:border-border/60"
+  const pathname = usePathname()
+  const { hasPrice, hasCall, hasTotals } = barOf(path ?? pathname)
+  const line = hasCall
+    ? "max-xl:order-last max-xl:h-10 max-xl:basis-full max-xl:border-t max-xl:border-border/60"
+    : "max-sm:gap-x-2"
   return (
     <header className="sticky top-0 z-30 border-b bg-background pt-[env(safe-area-inset-top)]">
       <div className="flex flex-wrap items-center gap-x-2.5 pr-[max(1rem,env(safe-area-inset-right))] pl-4 text-xs sm:gap-x-6 md:px-6 xl:flex-nowrap">
         <div className="flex h-12 min-w-0 flex-1 basis-0 items-center gap-x-2.5 sm:gap-x-6 xl:flex-none xl:basis-auto">
           <Link
             href="/"
-            aria-label="ktrader, back to Now"
+            aria-label="ktrader, back to Home"
             className="-ml-2 grid size-11 shrink-0 place-items-center md:hidden"
           >
             <BrandMark className="h-6" />
           </Link>
-          <FeedStatus />
-          <BitcoinPrice />
+          <FeedStatus isShort={hasTotals && !hasCall} />
+          {hasPrice && <BitcoinPrice />}
         </div>
-        {accounts ? (
-          <CallAndTotalsRow accounts={accounts} className={line} />
-        ) : (
-          <CallAndTotals className={line} />
-        )}
+        {(hasCall || hasTotals) &&
+          (accounts ? (
+            <CallAndTotalsRow
+              accounts={accounts}
+              hasCall={hasCall}
+              className={line}
+            />
+          ) : (
+            <CallAndTotals hasCall={hasCall} className={line} />
+          ))}
         <div className="flex h-12 shrink-0 items-center gap-x-2.5 sm:gap-x-6 xl:ml-auto">
-          <TimeLeftInWindow />
+          {hasCall && <TimeLeftInWindow />}
           <TimeOfDay />
           <AgentPanel />
           {account}
@@ -137,7 +151,8 @@ function Notice() {
   )
 }
 
-function FeedStatus() {
+/** `isShort` leaves the word to screen readers on a phone, where the accounts are on the same line. */
+function FeedStatus({ isShort }: { isShort: boolean }) {
   const state = useLiveState()
   const feeds = useDesk((desk) => desk.feeds) ?? []
   const mode = useDesk((desk) => desk.mode)
@@ -146,14 +161,18 @@ function FeedStatus() {
     return (
       <p className="flex items-center gap-2 whitespace-nowrap text-muted-foreground">
         <FeedDot state={state === "off" ? "down" : "connecting"} />
-        {state === "off" ? "Not connected" : "Connecting"}
+        <span className={cn(isShort && "max-sm:sr-only")}>
+          {state === "off" ? "Not connected" : "Connecting"}
+        </span>
       </p>
     )
   return (
     <>
       <p className="flex min-w-0 items-center gap-2 whitespace-nowrap min-[120rem]:hidden">
         <FeedDot state={worst.state} className="shrink-0" />
-        <span className="truncate font-medium">
+        <span
+          className={cn("truncate font-medium", isShort && "max-sm:sr-only")}
+        >
           {feedWord(feeds, mode, worst)}
         </span>
         {worst.delayMs !== null && (

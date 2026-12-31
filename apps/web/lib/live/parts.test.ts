@@ -1,4 +1,4 @@
-import type { Desk } from "@ktrader/core"
+import type { ContractView, Desk } from "@ktrader/core"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createPracticeSource } from "../../worker/practice-source"
 import { startSession } from "../../worker/session"
@@ -6,10 +6,10 @@ import type { Session } from "../../worker/session"
 import type { ToWorker } from "./messages"
 import {
   bitcoinPrice,
+  buysBySeries,
   flowWindow,
   hourAt,
   hourCloses,
-  marketGroups,
   oldestPrice,
   priceAgeWords,
   windowSpecs,
@@ -77,46 +77,32 @@ const same = (a: unknown, b: unknown): boolean =>
   JSON.stringify(a) === JSON.stringify(b)
 
 describe("the parts of the desk the pages read", () => {
-  it("list every contract once on Markets, and only the wanted kind", () => {
+  it("count what is worth buying, series by series", () => {
     const desk = practicePage().desk()
-    const all = marketGroups(desk, "all")
-    expect(all.map(({ title }) => title)).toEqual([
-      "15 minutes",
-      "3 PM levels",
-      "3 PM ranges",
-    ])
-    expect(all[0]?.closeTs).toBeNull()
-    expect(all[1]?.closeTs).toBe(desk.hours[0]?.closeTs)
-    const tickers = all.flatMap(({ contracts }) =>
-      contracts.map(({ spec }) => spec.ticker)
-    )
-    expect(new Set(tickers).size).toBe(tickers.length)
-    expect(tickers).toHaveLength(
-      2 +
-        (desk.hours[0]?.above.length ?? 0) +
-        (desk.hours[0]?.ranges.length ?? 0)
-    )
-
-    for (const kind of ["updown", "above", "range"] as const) {
-      const [only, ...others] = marketGroups(desk, kind)
-      expect(others).toEqual([])
-      expect(only?.contracts.length).toBeGreaterThan(0)
-      expect(only?.contracts.every(({ spec }) => spec.kind === kind)).toBe(true)
-    }
-    for (const { contracts } of marketGroups(desk, "calls"))
-      for (const { score } of contracts)
-        expect(score.verdict.kind).toBe("trade")
+    const isBuy = ({ score }: ContractView) => score.verdict.kind === "trade"
+    const [hour] = desk.hours
+    expect(desk.hours).toHaveLength(1)
+    expect(buysBySeries(desk)).toEqual({
+      KXBTC15M: [desk.current, desk.next].filter((one) => one && isBuy(one))
+        .length,
+      KXBTCD: hour?.above.filter(isBuy).length,
+      KXBTC: hour?.ranges.filter(isBuy).length,
+    })
+    expect(
+      buysBySeries({ ...desk, current: null, next: null, hours: [] })
+    ).toEqual({ KXBTC15M: 0, KXBTCD: 0, KXBTC: 0 })
   })
 
-  it("say how old the oldest price on Markets is", () => {
+  it("say how old the oldest price of an hour is", () => {
     const desk = practicePage().desk()
-    const later = { ...desk, ts: desk.ts + 7 * SECOND }
-    const age = oldestPrice(later, "all") ?? 0
+    const above = desk.hours[0]?.above ?? []
+    const later = desk.ts + 7 * SECOND
+    const age = oldestPrice(above, later) ?? 0
     expect(age).toBeGreaterThanOrEqual(7)
-    expect(age).toBeGreaterThanOrEqual(oldestPrice(later, "updown") ?? 0)
-    expect(
-      oldestPrice({ ...desk, current: null, next: null, hours: [] }, "all")
-    ).toBeNull()
+    expect(age).toBeGreaterThanOrEqual(
+      oldestPrice(above.slice(0, 1), later) ?? 0
+    )
+    expect(oldestPrice([], later)).toBeNull()
     expect(priceAgeWords(1)).toBe(
       "Every price was confirmed in the last second."
     )
@@ -175,8 +161,7 @@ describe("the parts of the desk the pages read", () => {
       hour: createReader(latest, (now) => hourAt(now, null)),
       windows: createReader(latest, windowSpecs),
       flow: createReader(latest, flowWindow),
-      groups: createReader(latest, (now) => marketGroups(now, "all")),
-      ranges: createReader(latest, (now) => marketGroups(now, "range")),
+      buys: createReader(latest, buysBySeries),
     }
     type Name = keyof typeof parts
     const names = Object.keys(parts) as Name[]
@@ -211,8 +196,9 @@ describe("the parts of the desk the pages read", () => {
     // Which hours and windows are listed does not change inside a window.
     expect(changes.closes).toBe(0)
     expect(changes.windows).toBe(0)
-    // Every contract carries the time it was scored at, so the tables are new with every desk.
-    expect(changes.groups).toBe(40)
+    // How many are worth buying changes now and then, and not with every price.
+    expect(changes.buys).toBeLessThan(40)
+    // Every contract carries the time it was scored at, so the table is new with every desk.
     expect(changes.hour).toBe(40)
   })
 })
