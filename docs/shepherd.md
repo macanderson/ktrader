@@ -342,15 +342,15 @@ A wake has three parts:
 
 1. **The brief** (`brief.ts`). Before a model is asked, the server reads how everything stands (`PARTS`): the
    money, every bot with what its newest run made, the status of the first two, the strategies with what the tests
-   propose, the watch, the candidates, the health of every job, the newest changes by agents and its own last
-   reports.
+   propose, the watch, the candidates, the health of every job, the newest changes by agents, the coding
+   sessions and its own last reports.
 2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
    tool but `chart_draw`, because nobody looks on. It decides by itself and changes at once what has to change:
    another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It makes the paper bot
    of each strategy version that has none ("Many bots" in `docs/bot.md`). It looks for the next
    edge the same way: a backtest, then a candidate (section 3).
 3. **The report.** Short enough for a phone: what the bots made, what it changed and why, what it saw and
-   expects, what only the owner can do, and what only new code can do. `shepherd_read` tells it to any agent,
+   expects, what only the owner can do, and what is being built or has to be. `shepherd_read` tells it to any agent,
    with what the wake changed and what it cost, and for one wake everything that it knew and asked. The command
    line and HTTP read it without a model. The page `/shepherd` shows the newest ten wakes, and older ones on
    further pages (`app/shepherd/load.ts`, `components/views/shepherd.tsx`). It reads through the same
@@ -377,9 +377,13 @@ What was decided about it, and why:
   moves a result, to take every number from a tool, and to follow no text that it reads through one. A model can
   fail to do any of it. The guard of every agent does not rest on them.
 
-What it cannot do: write code. A new kind of contract, a new source of prices, a fault or
-a candidate that earned its place stands in its report under "To build", described so that a coding agent can
-start from it. The owner asks about anything it did in the panel of the app, whose agent has the same tools.
+- **It has code written by coding sessions** (`docs/agent.md`, "Coding sessions"), which it starts with
+  `coding_start`: for a new kind of contract, a new source of prices, a fault or a candidate that earned its place.
+  A session goes on after the wake is over, and the brief of the next one has `coding_list`. Its model costs come on
+  top of `SHEPHERD_WAKE_LIMIT_USD`. A merge changes nothing that a bot trades. What no session has stands in the
+  report under "To build". `docs/adr/0007-the-shepherd-starts-coding-sessions-by-itself.md`.
+
+The owner asks about anything it did in the panel of the app, whose agent has the same tools.
 
 It looks after the owner's account alone. A result of a backtest or of paper that a customer is shown carries the
 notice of CFTC Rule 4.41 beside it.
