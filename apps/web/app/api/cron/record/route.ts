@@ -1,6 +1,7 @@
 import { createBudget } from "@ktrader/kalshi/budget"
 import { LIVE_HOSTS } from "@ktrader/kalshi/hosts"
 import { KalshiRest } from "@ktrader/kalshi/rest"
+import { countedFetch } from "@ktrader/live/jobs/kalshi"
 import { readShiftMinutes } from "@ktrader/live/jobs/record/plan"
 import { runRecord } from "@ktrader/live/jobs/record/record"
 import { readSecondCopy } from "@ktrader/live/jobs/record/second"
@@ -16,7 +17,10 @@ export const maxDuration = 800
  * Only for the lists of markets, which anybody may read. It holds no key: the
  * shifts of one process share its allowance.
  */
-const rest = new KalshiRest({ budget: createBudget(SHIFT_PACE) })
+const rest = new KalshiRest({
+  budget: createBudget(SHIFT_PACE),
+  fetch: countedFetch("shift"),
+})
 
 /** `cronJob` logs one line per run. What went wrong is in the shift's report and in its note in the store. */
 const quiet = (): void => undefined

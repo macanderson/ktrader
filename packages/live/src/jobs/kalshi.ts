@@ -6,6 +6,8 @@
  * recorder's shifts (`SHIFT_PACE`): a job that is behind takes a few runs more,
  * and nothing on screen has to wait for it.
  */
+import { AsyncLocalStorage } from "node:async_hooks"
+
 import { createBudget } from "@ktrader/kalshi/budget"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 
@@ -31,37 +33,37 @@ export const BULK_PATIENCE = 40
  */
 export const QUICK_PACE = { capacity: 300, perSecond: 10 }
 
-/** Requests at one of the paces above. */
+/** Requests at one pace. */
 interface Answers {
   /** Every request that went out, the ones that were sent again too. */
   asked: number
   /** How many Kalshi refused with "too many requests". */
   refused: number
 }
-const answers = {
+/** What Kalshi answered one run: at the two paces above, and at the one of the shifts. */
+export type KalshiAnswers = Record<"bulk" | "quick" | "shift", Answers>
+
+export const noAnswers = (): KalshiAnswers => ({
   bulk: { asked: 0, refused: 0 },
   quick: { asked: 0, refused: 0 },
-} satisfies Record<string, Answers>
+  shift: { asked: 0, refused: 0 },
+})
 
-/**
- * What Kalshi has answered to this process from now on. Jobs that run in it at the same
- * time count together, but only one of them reads in bulk (`KALSHI_LEASE`).
- */
-export function countAnswers(): () => typeof answers {
-  const before = structuredClone(answers)
-  const since = (pace: keyof typeof answers): Answers => ({
-    asked: answers[pace].asked - before[pace].asked,
-    refused: answers[pace].refused - before[pace].refused,
-  })
-  return () => ({ bulk: since("bulk"), quick: since("quick") })
-}
+/** Vercel runs several jobs in one process, and they share clients. This tells whose request it is. */
+const asking = new AsyncLocalStorage<KalshiAnswers>()
 
-const counted =
-  (count: Answers): typeof fetch =>
+/** Counts in `answers` what Kalshi answers to `run`, and to nothing else that runs at the same time. */
+export const countAnswers = <T>(answers: KalshiAnswers, run: () => T): T =>
+  asking.run(answers, run)
+
+/** The `fetch` of a client whose requests are counted. */
+export const countedFetch =
+  (pace: keyof KalshiAnswers): typeof fetch =>
   async (...request) => {
-    count.asked += 1
+    const count = asking.getStore()?.[pace]
+    if (count) count.asked += 1
     const response = await fetch(...request)
-    if (response.status === 429) count.refused += 1
+    if (count && response.status === 429) count.refused += 1
     return response
   }
 
@@ -70,7 +72,7 @@ export const bulkRest = (signal?: AbortSignal): KalshiRest =>
   new KalshiRest({
     budget: createBudget(BULK_PACE),
     patience: BULK_PATIENCE,
-    fetch: counted(answers.bulk),
+    fetch: countedFetch("bulk"),
     signal,
   })
 
@@ -78,5 +80,5 @@ export const bulkRest = (signal?: AbortSignal): KalshiRest =>
 export const quickRest = (): KalshiRest =>
   new KalshiRest({
     budget: createBudget(QUICK_PACE),
-    fetch: counted(answers.quick),
+    fetch: countedFetch("quick"),
   })

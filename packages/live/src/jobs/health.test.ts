@@ -206,6 +206,7 @@ describe("jobsHealth", () => {
       lastTs: NOW - MINUTE,
       goodTs: NOW - MINUTE,
       failed: null,
+      kalshi: { asked: 0, refused: 0 },
       lateAfterMs: LATE_AFTER_MS.minute,
       isLate: false,
     })
@@ -773,6 +774,7 @@ describe("jobsHealth", () => {
     const first = NOW - 8 * HOUR
     const none = new KalshiError("Kalshi has no such event.", 404, "not_found")
     let gaveUp = 0
+    expect((await look()).givenUp).toEqual({ results: 0, tapes: 0 })
     const step = 5 * MINUTE
     for (let ts = first - step; ts <= NOW; ts += step) {
       // One contract closes every hour, and none of them ever gets a result.
@@ -781,6 +783,8 @@ describe("jobsHealth", () => {
       expect((await look(ts)).ok).toBe(ts <= first + 2 * HOUR)
     }
     expect(gaveUp).toBeGreaterThan(3)
+    expect((await look()).givenUp).toEqual({ results: gaveUp, tapes: 0 })
+    expect((await look(NOW + 2 * DAY)).givenUp.results).toBe(0)
   })
 
   it("says so when the journal does not reach the database", async () => {
@@ -857,6 +861,30 @@ describe("jobsHealth", () => {
 })
 
 describe("saveRun", () => {
+  it("counts for a day how often a job asked Kalshi and was refused", async () => {
+    const answers = {
+      bulk: { asked: 10, refused: 4 },
+      quick: { asked: 2, refused: 0 },
+      shift: { asked: 0, refused: 0 },
+    }
+    const run = (ts: number) =>
+      saveRun(store, "archive", { ts, failed: null, answers })
+    // Longer ago than a day, then two in one hour.
+    for (const ts of [NOW - 26 * HOUR, NOW - 1, NOW]) await run(ts)
+    expect((await look()).jobs).toMatchObject({
+      archive: { kalshi: { asked: 24, refused: 8 } },
+      minute: { kalshi: { asked: 0, refused: 0 } },
+    })
+    // What is over goes with the next run.
+    expect((await readRuns(store)).archive?.kalshi).toHaveLength(1)
+    // An app from before this was counted finds everything that it knows.
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      goodTs: NOW,
+      failed: null,
+    })
+  })
+
   it("keeps the last good time while runs fail", async () => {
     await saveRun(store, "pack", { ts: NOW, failed: "It broke." })
     expect((await readRuns(store)).pack).toEqual({

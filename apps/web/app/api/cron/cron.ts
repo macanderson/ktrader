@@ -9,7 +9,7 @@
  */
 import { environmentVault, getDocuments, getViewer } from "@ktrader/db"
 import { systemClock } from "@ktrader/live/clock"
-import { countAnswers } from "@ktrader/live/jobs/kalshi"
+import { countAnswers, noAnswers } from "@ktrader/live/jobs/kalshi"
 import { sentenceOf } from "@ktrader/live/jobs/learn"
 import { finishedBy } from "@ktrader/live/jobs/report"
 import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
@@ -73,7 +73,7 @@ export function cronJob<Did>(
     const deadline =
       getDeadline()?.getTime() ?? startedTs + maxDuration * SECOND
     const store = getDocuments()
-    const kalshi = countAnswers()
+    const kalshi = noAnswers()
     let cancel = (): void => undefined
     /** The end of a run, once: whatever comes after it is too late to count. */
     const close = async (
@@ -89,7 +89,7 @@ export function cronJob<Did>(
         status,
         requestId: request.headers.get("x-vercel-id"),
         // How often Kalshi was asked, and how often it refused, by the job and the minute.
-        kalshi: kalshi(),
+        kalshi,
         ...body,
       })
       if (failed === null) console.log(line)
@@ -102,6 +102,7 @@ export function cronJob<Did>(
         saveRun(store, name, {
           ts,
           failed: failed === null ? null : withoutSecrets(failed),
+          answers: kalshi,
         })
       )
       return answer(body, status)
@@ -128,7 +129,7 @@ export function cronJob<Did>(
     })
     try {
       const report = await Promise.race([
-        Promise.resolve().then(() => run(tools)),
+        countAnswers(kalshi, () => Promise.resolve().then(() => run(tools))),
         cutOff,
       ])
       if (report === "cut_off")

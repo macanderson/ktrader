@@ -6,7 +6,11 @@
 import type { DocumentStore } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
 import type { JsonDocument } from "@ktrader/db"
-import { isMoment, isText, orNull, shape } from "@ktrader/db/check"
+import { isMoment, isText, orMissing, orNull, shape } from "@ktrader/db/check"
+
+import type { KalshiAnswers } from "./kalshi"
+import { addToDay, hoursOf } from "./last-day"
+import type { HourCounts } from "./last-day"
 
 /** Every address under /api/cron. */
 export const JOBS = [
@@ -28,6 +32,10 @@ export const JOBS = [
 ] as const
 export type JobName = (typeof JOBS)[number]
 
+/** Requests to Kalshi, and those of them that it refused with "too many requests". */
+export type KalshiCounts = { asked: number; refused: number }
+export const NO_REQUESTS: KalshiCounts = { asked: 0, refused: 0 }
+
 export interface JobRun {
   /** When the last run ended, however it went. */
   lastTs: number
@@ -35,12 +43,15 @@ export interface JobRun {
   goodTs: number | null
   /** Why the last run failed, in plain words. Null when it went well. */
   failed: string | null
+  /** By the hour in which a run ended, for a day. Not there before a run has asked Kalshi. */
+  kalshi?: HourCounts<KalshiCounts>[]
 }
 
 const isRun = shape<JobRun>({
   lastTs: isMoment,
   goodTs: orNull(isMoment),
   failed: orNull(isText),
+  kalshi: orMissing(hoursOf(NO_REQUESTS)),
 })
 
 /** "jobs/runs/minute.json" */
@@ -53,13 +64,27 @@ const documentOf = (job: JobName): JsonDocument<JobRun> =>
 export const saveRun = (
   store: DocumentStore,
   job: JobName,
-  { ts, failed }: { ts: number; failed: string | null }
-): Promise<void> =>
-  updateDocument(store, documentOf(job), (saved) => ({
-    lastTs: ts,
-    goodTs: failed === null ? ts : (saved?.goodTs ?? null),
+  {
+    ts,
     failed,
-  }))
+    answers,
+  }: { ts: number; failed: string | null; answers?: KalshiAnswers }
+): Promise<void> => {
+  const counts = { ...NO_REQUESTS }
+  for (const { asked, refused } of Object.values(answers ?? {})) {
+    counts.asked += asked
+    counts.refused += refused
+  }
+  return updateDocument(store, documentOf(job), (saved) => {
+    const kalshi = addToDay(saved?.kalshi ?? [], ts, counts)
+    return {
+      lastTs: ts,
+      goodTs: failed === null ? ts : (saved?.goodTs ?? null),
+      failed,
+      ...(kalshi.length > 0 && { kalshi }),
+    }
+  })
+}
 
 /** How every job last did. Null for one that has not ended a run yet. */
 export async function readRuns(
