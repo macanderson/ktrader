@@ -312,7 +312,7 @@ test("takes the rule of a second link while the page is still in memory", async 
   page,
   sampleWithHours,
 }) => {
-  const hourly = OFFERED_VERSIONS.find(({ rule }) => isLadder(rule))
+  const hourly = STRATEGY_VERSIONS.find(({ rule }) => isLadder(rule))
   if (!hourly) throw new Error("no strategy trades whole hours")
   const rule = settings(page).getByLabel("Rule", { exact: true })
   await page.goto(`${sampleWithHours.origin}/backtest`)
