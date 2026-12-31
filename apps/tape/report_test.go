@@ -1,10 +1,55 @@
 package main
 
 import (
+	"os"
 	"slices"
 	"testing"
 	"time"
 )
+
+// The disk of the machine that runs the tests must not decide them: with less than 15% free, every test
+// that asks for a healthy recorder failed. The tests have half a disk, and one below reads the real one.
+func TestMain(m *testing.M) {
+	freeDisk = func(string) (float64, bool) { return 50, true }
+	os.Exit(m.Run())
+}
+
+func TestADiskThatFillsUpShowsInHealth(t *testing.T) {
+	stood := freeDisk
+	defer func() { freeDisk = stood }()
+	for _, c := range []struct {
+		free  float64
+		known bool
+		says  string
+	}{
+		{14.4, true, "the disk has 14% left"},
+		{15, true, ""},
+		{90, true, ""},
+		// The system does not tell: nothing is known, so nothing is said.
+		{0, false, ""},
+	} {
+		freeDisk = func(dir string) (float64, bool) {
+			if dir != "/files" {
+				t.Errorf("the disk of %q was asked for, want the folder of the files", dir)
+			}
+			return c.free, c.known
+		}
+		h := look(settings{dir: "/files"}, time.Now(), nil, &store{})
+		if c.says == "" && !h.OK || c.says != "" && !slices.Equal(h.Problems, []string{c.says}) {
+			t.Errorf("%v%% free, known %t: health says %q", c.free, c.known, h.Problems)
+		}
+		if c.known && h.FreePct != c.free {
+			t.Errorf("the page shows %v%% free, want %v", h.FreePct, c.free)
+		}
+	}
+	// The real one, on a folder that is there and on one that is not.
+	if free, known := diskOf(t.TempDir()); !known || free < 0 || free > 100 {
+		t.Errorf("the system says %v%% free, known %t", free, known)
+	}
+	if _, known := diskOf("/no/such/folder"); known {
+		t.Error("a folder that is not there has a disk")
+	}
+}
 
 func TestABucketThatTakesNothingShowsInHealth(t *testing.T) {
 	now := time.Now()
