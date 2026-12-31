@@ -4,8 +4,12 @@
  * quote the address or the key it failed with.
  */
 
-/** Settings whose values nobody may see, by the end of their names. */
-const SECRET_NAMES = /(?:_KEY|_KEY_ID|_TOKEN|_SECRET|PASSWORD|DATABASE_URL)$/
+/**
+ * Settings whose values nobody may see, by the end of their names. The bucket is among them
+ * because its name holds the number of the AWS account.
+ */
+const SECRET_NAMES =
+  /(?:_KEY|_KEY_ID|_TOKEN|_SECRET|PASSWORD|DATABASE_URL|^DOCUMENTS_BUCKET)$/
 /** Shorter values are not secrets, and would be found in ordinary words. */
 const SHORTEST_SECRET = 8
 
