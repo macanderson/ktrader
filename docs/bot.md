@@ -216,7 +216,9 @@ not have arrived. A stop is carried out even when it cannot be written down, and
 page then says that it is missing from the list. Every other command is not carried out
 without its line.
 
-A missing or damaged `control.json` reads as off. A damaged one also loses what the owner
+A missing or damaged `control.json` reads as off. A bot that is running obeys that only when
+the file is missing. When it is damaged, the bot goes by the last commands it could read until
+a stop ("Commands that cannot be read" below). A damaged one also loses what the owner
 chose: the strategy, the trade size and the limits. Until each of them is saved again,
 `control.json` names the missing ones under `lost`, and a start is refused with a reason
 that the page shows. This is the same with real money and on paper, so a start never
@@ -457,7 +459,7 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   they lose as much as the rule expected them to make, the stakes are at nothing after
   1,000.
 - **The bot never stops itself over it.** At a share of 0 it still buys a hundredth of a
-  contract on every signal. Such an order counts as much as a large one, so the share comes
+  contract on every signal, or the smallest trade when the owner set one. Such an order counts as much as a large one, so the share comes
   back once the edge does. It also comes back with time, as the old orders fade. In a set it
   buys that hundredth also where another strategy holds the same side, unless the others used
   up the whole stake there.

@@ -67,10 +67,13 @@ esac
 STUB
 cat >"$folder/bin/journalctl" <<'STUB'
 #!/bin/bash
-# What a bot that waits for the lease has said: a line for each of the two, and others.
+# What the bots that wait for the lease have said: the two that are always there, one more
+# of the owner's list, and other lines.
 echo '{"event":"bot_started","message":"The bot starts."}'
 echo 'A line that is not JSON'
-echo '{"event":"lease_waiting","message":"Another process trades. Waiting for its lease."}'
+echo '{"event":"lease_waiting","message":"Ether: Another process trades. Waiting for its lease."}'
+[[ -e $STATE/no-paper ]] ||
+  echo '{"event":"lease_waiting","message":"Another process trades. Waiting for its lease."}'
 [[ -e $STATE/one-sided ]] ||
   echo '{"event":"lease_waiting","message":"Real money: Another process trades. Waiting for its lease."}'
 STUB
@@ -212,6 +215,18 @@ fi
 rm "$STATE/one-sided"
 is "$(in_use)" a
 is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3b"
+none "systemctl (stop|disable) ktrader-bot@a"
+
+echo "Another bot of the owner's list that is ready does not count for the one on paper."
+echo "move $third click-3h" >"$STATE/asked"
+touch "$STATE/no-paper"
+if look; then
+  echo "It must say that the move failed."
+  exit 1
+fi
+rm "$STATE/no-paper"
+is "$(in_use)" a
+is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-3h"
 none "systemctl (stop|disable) ktrader-bot@a"
 
 echo "When the new one starts but does not trade, the old one is started again."

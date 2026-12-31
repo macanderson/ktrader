@@ -39,8 +39,10 @@ echo "docker $*" >>"$FOLDER/calls"
 cat >"$FOLDER/input"
 cat "$FOLDER/answer"
 [[ ! -e $FOLDER/silent ]]`
+/** Every question to AWS goes into a file of its own: `calls` has only what changes something. */
 const AWS = `#!/bin/bash
 all=$*
+echo "$*" >>"$FOLDER/asked-aws"
 case "$1 $2" in
 "ssm get-parameter")
   [[ ! -e $FOLDER/away ]] || { echo "Could not connect" >&2; exit 255; }
@@ -116,6 +118,7 @@ const message = (id) => ({ id, subject: `About ${id}`, text: `All of ${id}.` })
 
 function run(command = "heartbeat") {
   rmSync(at("calls"), { force: true })
+  rmSync(at("asked-aws"), { force: true })
   return spawnSync("bash", [at("ktrader-bot.sh"), command], {
     encoding: "utf8",
     env: {
@@ -145,12 +148,15 @@ describe("the messages of the bot's server", () => {
     assert.deepEqual(JSON.parse(input().memory), { seen: "both" })
   })
 
-  it("asks AWS for nothing but the sign of life while there is nothing to tell", () => {
+  it("asks AWS for no topic while there is nothing to tell", () => {
     run()
     assert.deepEqual(
       calls().filter((line) => !line.startsWith("docker")),
       ["metric"]
     )
+    const asked = readFileSync(at("asked-aws"), "utf8")
+    assert.match(asked, /^cloudwatch put-metric-data /m)
+    assert.doesNotMatch(asked, /ALARM_TOPIC|^sns /m)
   })
 
   it("tells the program what only the server knows", () => {
@@ -501,5 +507,22 @@ describe("the folder that the bot and the recorder share", () => {
       // The lock comes first, whatever is asked between the two.
       assert.ok(turn > 0 && checkout > turn)
     }
+  })
+})
+
+describe("a move to another version", () => {
+  it("reads the words with which the bot on paper says that it is ready", () => {
+    const [, filter = ""] =
+      /^ready_sides\(\) \{\n([^]*?)^\}$/m.exec(
+        read("apps/bot/deploy/aws/ktrader-bot.sh")
+      ) ?? []
+    const trader = read("apps/bot/src/trader.ts")
+    const words = [...filter.matchAll(/startswith\("(.+?)"\)/g)]
+      .map(([, text]) => text)
+      .filter((text) => text !== "Real money: ")
+    assert.equal(words.length, 2)
+    // Versions that are built already say exactly these, and a move back reads them too.
+    for (const text of words)
+      assert.match(trader, new RegExp(`["\`]${text.replace(".", "\\.")}`))
   })
 })

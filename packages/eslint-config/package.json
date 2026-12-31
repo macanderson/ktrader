@@ -8,6 +8,7 @@
   },
   "exports": {
     "./base": "./base.js",
+    "./boundaries": "./boundaries.js",
     "./library": "./library.js",
     "./next-js": "./next.js",
     "./react-internal": "./react-internal.js"

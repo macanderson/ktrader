@@ -123,6 +123,22 @@ function fillsOf(
   }
 }
 
+/** What two orders of one decision bought together: the bid that waited first, and the order for what it left. */
+function joined(bid: Decision, rest: Decision): Decision {
+  const orders = [bid, rest]
+  const filled = orders.reduce((sum, order) => sum + (order.filled ?? 0), 0)
+  const value = orders.reduce(
+    (sum, { filled: qty, paid }) => sum + (qty ?? 0) * (paid ?? 0),
+    0
+  )
+  return {
+    ...bid,
+    limit: Math.max(bid.limit ?? 0, rest.limit ?? 0),
+    filled: bid.filled === null && rest.filled === null ? null : filled,
+    paid: filled > 0 ? value / filled : null,
+  }
+}
+
 /**
  * Whether a contract belongs to this market: the contract itself, or an event with all of
  * its strikes. The `marketKey` of a rule is one or the other.
@@ -161,13 +177,25 @@ export function decisionsOf(
     if (other?.outcome === "bought" && decision.outcome !== "bought") return
     found.set(decision.turn, decision)
   }
+  // A rule that bids first sends two orders in one turn (`order.bidFirst`), each with a line of its own.
+  const ordered = new Map<string, Decision>()
   for (const { seq, line } of log.toSorted((a, b) => a.seq - b.seq)) {
     if (line.kind !== "signal") continue
     if (!isOfMarket(line.ticker, market) || !isIts(line)) continue
-    put({
+    const decision = {
       ...decisionOfSignal(line, everyMs),
       ...(line.order && fillsOf(seq, line.side, log)),
-    })
+    }
+    if (everyMs === null || line.order === null) {
+      put(decision)
+      continue
+    }
+    const { turn, ticker, side } = decision
+    const order = [line.runId, turn, decision.leg, ticker, side].join(" ")
+    const bid = ordered.get(order)
+    const whole = bid ? joined(bid, decision) : decision
+    ordered.set(order, whole)
+    put(whole)
   }
   for (const turn of turns) {
     if (!isOfMarket(turn.ticker, market) || !isIts(turn)) continue

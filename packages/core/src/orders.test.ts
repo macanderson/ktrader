@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { contractsText } from "./orders"
+import { contractsText, isSaleOrder, WAITING_AT_TARGET } from "./orders"
 import { CONTRACT } from "./units"
 
 describe("a number of contracts for people", () => {
@@ -20,5 +20,17 @@ describe("a number of contracts for people", () => {
     [-1_000 * CONTRACT, "-1,000"],
   ])("writes %i hundredths as %s", (qty, text) => {
     expect(contractsText(qty)).toBe(text)
+  })
+})
+
+describe("an order that sells", () => {
+  it("says that it may only close, or waits at the target of its rule", () => {
+    const sale = (reduceOnly: boolean, reason: string) =>
+      isSaleOrder({ reduceOnly, reason })
+    expect(sale(true, "The target is reached.")).toBe(true)
+    // The saved words of this order are what tells it from a purchase of NO.
+    expect(WAITING_AT_TARGET).toBe("Waiting at the profit target.")
+    expect(sale(false, WAITING_AT_TARGET)).toBe(true)
+    expect(sale(false, "The odds beat the price.")).toBe(false)
   })
 })

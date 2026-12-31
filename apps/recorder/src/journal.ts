@@ -36,7 +36,7 @@ const writeAt = promisify(write) as (
   offset: number,
   length: number,
   position: number
-) => Promise<unknown>
+) => Promise<{ bytesWritten: number }>
 const syncData = promisify(fdatasync)
 
 /** An hour that is over and complete on disk. */
@@ -311,7 +311,15 @@ export class Journal {
         const count = file.pending.length
         const data = Buffer.from(file.pending.join(""), "utf8")
         // Always at the end of what is known to be good, so a write that failed half way is simply done again.
-        await writeAt(fd, data, 0, data.length, file.size)
+        // A disk that runs full takes a part without an error. Only the next write fails.
+        for (let done = 0; done < data.length;) {
+          const rest = data.length - done
+          const at = file.size + done
+          const { bytesWritten } = await writeAt(fd, data, done, rest, at)
+          if (bytesWritten === 0)
+            throw new Error(`the disk took nothing more of ${file.path}`)
+          done += bytesWritten
+        }
         await syncData(fd)
         file.size += data.length
         file.pending.splice(0, count)

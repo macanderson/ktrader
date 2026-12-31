@@ -71,7 +71,7 @@ const COLUMNS: {
     ),
   },
   {
-    // Where the true average can lie. One day cannot say that.
+    // Where the true average can lie. One day cannot say that, nor can days whose margin reaches the whole dollar.
     name: "Most likely",
     cell: ({ stats: { net, margin, days } }) =>
       days < 2 || margin >= PRICE_ONE ? <Unknown /> : rangeEach(net, margin),

@@ -596,17 +596,13 @@ describe("statusAt", () => {
 describe("fees", () => {
   const series = {
     ticker: "KXBTC15M",
-    title: "BTC 15 min",
     fee_type: "quadratic_with_maker_fees",
     fee_multiplier: 0.5,
-    exchange_index: 2,
   }
   it("come from the series", () => {
     expect(seriesFrom(series)).toEqual({
       ticker: "KXBTC15M",
-      title: "BTC 15 min",
       fees: { kind: "quadratic_with_maker_fees", multiplier: 0.5 },
-      shard: 2,
     })
   })
 

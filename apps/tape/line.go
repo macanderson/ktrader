@@ -92,8 +92,17 @@ func (l *line) follow(tickers ...string) {
 	}
 }
 
-// revive follows a market that the news says is new or trades again. Kalshi may have
-// turned it down before it opened, so it is asked for once more.
+// reopen follows a market that the list says is open. Kalshi may have turned it down before
+// it opened and sends no news of the opening, so it is asked for once more. One that Kalshi
+// turns down for good is asked for once per list, with the halving that finds it.
+func (l *line) reopen(ticker string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.books.reopen(ticker)
+}
+
+// revive follows a market that the news says is new or trades again after a pause. Kalshi
+// may have turned it down before, so it is asked for once more.
 func (l *line) revive(ticker string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

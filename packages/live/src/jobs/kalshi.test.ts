@@ -10,6 +10,8 @@ import {
 
 /** Kalshi allows 200 tokens a second. The project stays below 40 (docs/jobs.md). */
 const MOST_A_SECOND = 40
+/** Tokens for one list of markets. */
+const LIST_COST = 100
 /** What Kalshi gives an address to start with. */
 const START = 600
 
@@ -74,9 +76,8 @@ describe("the jobs' two ways to Kalshi", () => {
     const atOnce = fetch.mock.calls.length
     await vi.advanceTimersByTimeAsync(10_000)
     const inTenSeconds = fetch.mock.calls.length - atOnce
-    // Ten seconds refill 200 tokens. A request costs a whole number of them.
-    expect(inTenSeconds).toBeGreaterThan(0)
-    expect(inTenSeconds).toBeLessThanOrEqual(BULK_PACE.perSecond * 10)
+    // Ten seconds refill 200 tokens, which pay for two lists.
+    expect(inTenSeconds).toBe((BULK_PACE.perSecond * 10) / LIST_COST)
     await vi.runAllTimersAsync()
     await Promise.all(day)
   })

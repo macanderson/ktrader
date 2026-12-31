@@ -136,10 +136,8 @@ export function readConfig(env: Env): Config {
     problems.push(
       'RECORDER_PRIMARY is "none". The recorder needs a place to keep its files: set it to "folder:/a/mounted/disk", to "blob" or to "s3:bucket/folder".'
     )
-  const [first, other] = [env.RECORDER_PRIMARY, env.RECORDER_SECOND_COPY].map(
-    (setting) => setting?.trim()
-  )
-  if (first !== undefined && first === other && first !== "memory")
+  // The labels, not the settings: "folder:/mnt/a/" is the place "folder:/mnt/a" is.
+  if (primary && primary.kind !== "memory" && primary.label === second?.label)
     problems.push(
       "RECORDER_PRIMARY and RECORDER_SECOND_COPY name the same place, which would be one copy. Give the second copy a place of its own."
     )

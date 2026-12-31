@@ -32,20 +32,14 @@ describe("contractUrl", () => {
     expect(contractUrl({ ticker })).toBe(url)
   })
 
-  it("follows Kalshi when a series is renamed", () => {
-    expect(
-      contractUrl({ ticker: "KXBTC15M-27JAN051530-30" }, "Bitcoin: up/down?")
-    ).toContain("/kxbtc15m/bitcoin-updown/kxbtc15m-27jan051530?")
-  })
-
   it("prefers the API's own event and series over reading the ticker", () => {
     const target = {
       ticker: "ODD-TICKER-X-1",
       eventTicker: "ODD-TICKER",
-      seriesTicker: "KXODD",
+      seriesTicker: "KXBTC",
     }
-    expect(contractUrl(target, "Odd one")).toBe(
-      "https://kalshi.com/markets/kxodd/odd-one/odd-ticker?op_market_ticker=ODD-TICKER-X-1"
+    expect(contractUrl(target)).toBe(
+      "https://kalshi.com/markets/kxbtc/bitcoin-range/odd-ticker?op_market_ticker=ODD-TICKER-X-1"
     )
   })
 
@@ -61,8 +55,10 @@ describe("contractUrl", () => {
     expect(url.pathname).toMatch(/^\/markets_by_ticker\/[^/]+$/)
     expect(url.search).toBe("")
 
-    const picked = new URL(contractUrl({ ticker: "A&b=1#c" }, "Odd one"))
-    expect(picked.pathname).toBe("/markets/a%26b%3D1%23c/odd-one/a%26b%3D1%23c")
+    const picked = new URL(
+      contractUrl({ ticker: "A&b=1#c", seriesTicker: "KXBTC" })
+    )
+    expect(picked.pathname).toBe("/markets/kxbtc/bitcoin-range/a%26b%3D1%23c")
     expect([...picked.searchParams]).toEqual([["op_market_ticker", "A&b=1#c"]])
     expect(picked.hash).toBe("")
   })

@@ -135,6 +135,38 @@ describe("the last job", () => {
     assert.match(job("release"), /^ {6}- check$/m)
   })
 
+  it("and every other one that runs on main hold back the images of the servers", () => {
+    const names = [
+      ...workflow.split(/^jobs:\n/m)[1].matchAll(/^ {2}([\w-]+):\n/gm),
+    ].map(([, name]) => name)
+    const needsOf = (name) => {
+      const [, inline, list = ""] =
+        /^ {4}needs:(?: (.+))?\n((?: {6}- .+\n)*)/m.exec(job(name)) ?? []
+      return (inline ?? list).match(/[\w-]+(?=[\],\s]|$)/g) ?? []
+    }
+    const held = new Set()
+    const hold = (name) => {
+      for (const one of needsOf(name))
+        if (!held.has(one)) {
+          held.add(one)
+          hold(one)
+        }
+    }
+    hold("release")
+    const free = names.filter(
+      (name) =>
+        name !== "release" &&
+        !held.has(name) &&
+        !/^ {4}if: github\.event_name == 'pull_request'$/m.test(job(name))
+    )
+    assert.ok(held.has("part") && held.has("browser"))
+    assert.deepEqual(
+      free,
+      [],
+      `An image says that its commit passed every check. Add these to "needs" of the job "release" in ${CI}.`
+    )
+  })
+
   it("is green only when all of them are", () => {
     const [, command = ""] = /^ {6}- run: (.+)$/m.exec(last) ?? []
     const isGreen = (PARTS, BUILD) =>

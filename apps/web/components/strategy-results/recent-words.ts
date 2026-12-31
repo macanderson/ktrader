@@ -100,7 +100,7 @@ export function edgeCell(
     made: eachDollars(stats.net),
     sure:
       stats.days < 2 || stats.margin >= PRICE_ONE
-        ? `${trades} on one day`
+        ? `${trades} on ${stats.days < 2 ? "one day" : counted(stats.days, "day")}`
         : `${rangeEach(stats.net, stats.margin)}, ${trades}`,
   }
 }

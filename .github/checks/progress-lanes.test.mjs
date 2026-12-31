@@ -220,6 +220,41 @@ describe("the lanes", () => {
     assert.equal(lanes[1].notes.length, 2)
   })
 
+  it("keep an old branch that a session holds out of the leftovers", () => {
+    const branch = (name, hours) => ({
+      ...{ name, title: name, ahead: 1, sha: name },
+      changedAt: NOW - hours * 3600_000,
+    })
+    const at = (ago) =>
+      lanesOf(
+        facts({
+          ktrader: {
+            branches: [branch("x", 25), branch("y", 90), branch("z", 91)],
+          },
+          saves: [save("s2", { state: "waiting", activeAt: minutes(ago) })],
+          claims: [
+            {
+              ...{ lane: "branch-ktrader+x", session: "s2", state: "taken" },
+              ...{ at: minutes(300), keys: {} },
+            },
+          ],
+        }),
+        NOW
+      )
+    const lanes = at(1).filter((l) => l.kind !== "session")
+    assert.deepEqual(short(lanes), [
+      ["branch-ktrader+x", true],
+      ["leftovers", false],
+    ])
+    assert.deepEqual(
+      lanes[1].branches.map(({ name }) => name),
+      ["y", "z"]
+    )
+    // Its session is quiet: it is free again, like the others.
+    const [left] = at(30).filter((l) => l.kind !== "session")
+    assert.equal(left.branches.length, 3)
+  })
+
   it("are one lane for all sessions with the same branch, whoever took over from whom", () => {
     const taken = (lane, session, ago) => ({
       ...{ lane, session, state: "taken", at: minutes(ago), keys: {} },
@@ -414,6 +449,26 @@ describe("the lanes", () => {
         ["session_1", ["mine"]],
         ["note-other", ["other"]],
       ]
+    )
+  })
+
+  it("are no empty lane for a merged branch whose note belongs to a session", () => {
+    const lanes = lanesOf(
+      facts({
+        ktrader: { merged: ["claude/a"] },
+        saves: [save("session_1", { folders: [folder("claude/b")] })],
+        notes: [
+          {
+            ...{ name: "n", status: "working", where: "claude/a" },
+            ...{ text: "# n\nBy session_1\n", changedAt: NOW - 3600_000 },
+          },
+        ],
+      }),
+      NOW
+    )
+    assert.deepEqual(
+      lanes.map((l) => [l.id, l.notes.length]),
+      [["session_1", 1]]
     )
   })
 

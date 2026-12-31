@@ -7,7 +7,7 @@
  * them on the Vercel project through the Vercel CLI, deploys production again and asks the app
  * whether they work. Run again, it keeps the passwords it finds and does only what is missing.
  * `--new` makes new ones. Then every agent needs the new ones, and the old way past Vercel's
- * login is taken back.
+ * login is taken back, by a later run when this one fails before that.
  *
  * No password is printed, and none is an argument of another program, where `ps` shows it.
  * `docs/agent.md`, "Set it up", says what each password is for.
@@ -27,6 +27,8 @@ const SITE = "https://ktrader-alpha.vercel.app"
 /** The names that apps/cli reads. The web app knows the token as AGENT_ACCESS_TOKEN. */
 const TOKEN = "KTRADER_TOKEN"
 const BYPASS = "VERCEL_AUTOMATION_BYPASS_SECRET"
+/** Those that `--new` replaced and Vercel still has, with commas between. Gone once they are taken back. */
+const REPLACED = `${BYPASS}_OLD`
 
 /** Vercel takes a bypass of exactly 32 letters and digits. ktrader takes a token from 32 on. */
 const SHAPE = { [TOKEN]: /^\S{32,}$/, [BYPASS]: /^[A-Za-z0-9]{32}$/ }
@@ -57,6 +59,12 @@ function findRoot() {
   )
 }
 
+const isLineOf = (name) => (line) =>
+  new RegExp(`^\\s*(export\\s+)?${name}\\s*=`).test(line)
+
+const linesOf = (text) =>
+  text === "" ? [] : text.replace(/\n$/, "").split("\n")
+
 /** The passwords in `.env.local`, and new ones for those that are missing. Saved before Vercel has them. */
 function savePasswords(root, isNew) {
   const path = join(root, ".env.local")
@@ -70,22 +78,37 @@ function savePasswords(root, isNew) {
   const before = existsSync(path) ? readFileSync(path, "utf8") : ""
   const saved = parseEnv(before)
   const passwords = {}
-  const lines = before === "" ? [] : before.replace(/\n$/, "").split("\n")
+  const lines = linesOf(before)
+  const put = (name, value) => {
+    const line = `${name}=${value}`
+    const at = lines.findIndex(isLineOf(name))
+    if (at === -1) lines.push(line)
+    else lines[at] = line
+  }
+  const replaced = (saved[REPLACED] ?? "")
+    .split(",")
+    .filter((one) => SHAPE[BYPASS].test(one))
   for (const name of [TOKEN, BYPASS]) {
     const keeps = !isNew && SHAPE[name].test(saved[name] ?? "")
     passwords[name] = keeps ? saved[name] : randomPassword(LENGTH[name])
-    if (keeps) continue
-    const line = `${name}=${passwords[name]}`
-    const isOld = (one) =>
-      new RegExp(`^\\s*(export\\s+)?${name}\\s*=`).test(one)
-    const at = lines.findIndex(isOld)
-    if (at === -1) lines.push(line)
-    else lines[at] = line
+    if (!keeps) put(name, passwords[name])
+  }
+  // In the same write: a run that fails later must not lose sight of the old one.
+  if (isNew && SHAPE[BYPASS].test(saved[BYPASS] ?? "")) {
+    replaced.push(saved[BYPASS])
+    put(REPLACED, replaced.join(","))
   }
   const after = `${lines.join("\n")}\n`
   if (after !== before) writeFileSync(path, after, { mode: 0o600 })
   chmodSync(path, 0o600)
-  return { path, passwords, old: saved[BYPASS] }
+  return { path, passwords, replaced }
+}
+
+/** Takes the line with the replaced ones out of `.env.local`. */
+function forgetReplaced(path) {
+  const lines = linesOf(readFileSync(path, "utf8"))
+  const left = lines.filter((line) => !isLineOf(REPLACED)(line))
+  if (left.length < lines.length) writeFileSync(path, `${left.join("\n")}\n`)
 }
 
 /** The installed Vercel CLI, or the newest one through npx. */
@@ -169,17 +192,40 @@ async function main(args) {
   // Before anything is written: this fails when the account cannot see the project.
   const project = vercel.api(`/v9/projects/${PROJECT}`)
 
-  const { path, passwords, old } = savePasswords(root, isNew)
-  known.push(...Object.values(passwords), ...(old ? [old] : []))
+  const { path, passwords, replaced } = savePasswords(root, isNew)
+  known.push(...Object.values(passwords), ...replaced)
   say(`Saved both passwords in ${path}`)
-
-  if ((await problemOf(passwords)) === null) {
-    say("ktrader already takes them. Nothing to change in Vercel.")
-    return finish(path)
-  }
 
   const at = `/v1/projects/${project.id}/protection-bypass`
   const bypasses = project.protectionBypass ?? {}
+  /**
+   * Only once the new passwords work, so that whoever uses an old one is not shut out by a run
+   * that failed. That run left its old ones in the file, for the next one that ends well.
+   */
+  const takeBack = () => {
+    const left = replaced.filter(
+      (one) => one !== passwords[BYPASS] && Object.hasOwn(bypasses, one)
+    )
+    if (left.length > 0) {
+      // One bypass is always the default of the project, and the default cannot be taken back.
+      const update = { secret: passwords[BYPASS], isEnvVar: true }
+      vercel.api(at, "PATCH", { update })
+    }
+    for (const secret of left)
+      vercel.api(at, "PATCH", { revoke: { secret, regenerate: false } })
+    forgetReplaced(path)
+    return left.length > 0
+  }
+
+  if ((await problemOf(passwords)) === null) {
+    say(
+      takeBack()
+        ? "ktrader already takes them. The old way past Vercel's login is taken back."
+        : "ktrader already takes them. Nothing to change in Vercel."
+    )
+    return finish(path)
+  }
+
   if (!Object.hasOwn(bypasses, passwords[BYPASS]))
     vercel.api(at, "PATCH", { generate: { secret: passwords[BYPASS] } })
   say("Vercel's login lets the bypass password through.")
@@ -214,18 +260,7 @@ async function main(args) {
     throw new Problem(
       `${problem} The passwords are saved and set. Look at the newest deployment in Vercel, then run this again.`
     )
-  // Last, so that whoever uses the old one is not shut out by a run that failed.
-  if (
-    isNew &&
-    old &&
-    old !== passwords[BYPASS] &&
-    Object.hasOwn(bypasses, old)
-  ) {
-    // One bypass is always the default of the project, and the default cannot be taken back.
-    const update = { secret: passwords[BYPASS], isEnvVar: true }
-    vercel.api(at, "PATCH", { update })
-    vercel.api(at, "PATCH", { revoke: { secret: old, regenerate: false } })
-  }
+  takeBack()
   say("ktrader takes both passwords.")
   finish(path)
 }

@@ -25,7 +25,13 @@ async function fill(store, id, session, what) {
 }
 
 /** Writes BRIEF.md, which says all that is known about the lane. */
-async function brief(store, { id, l, issue, now }, saves, folder, places) {
+async function brief(
+  store,
+  { id, title, l, issue, now },
+  saves,
+  folder,
+  places
+) {
   const [words, ...before] = await Promise.all(
     saves.map((save) => store.file(save.commit, "progress.md"))
   )
@@ -35,7 +41,7 @@ async function brief(store, { id, l, issue, now }, saves, folder, places) {
   writeFileSync(
     path,
     [
-      `# ${id}: ${l?.title ?? issue.title}`,
+      `# ${id}: ${title}`,
       ...(issue ? [`The task is this issue: ${issue.url}`] : []),
       ...(l
         ? [
@@ -148,7 +154,7 @@ export async function take(store, id, session, now = Date.now(), from) {
     const what = { saves: fresh }
     const { folder, places } = await fill(store, id, session, what)
     const more = await brief(
-      ...[store, { id, l, issue, now }, fresh, folder, places]
+      ...[store, { id, title, l, issue, now }, fresh, folder, places]
     )
     return `${id} is yours already, in ${own}. Somebody saved more of it since. Read ${more} too.\n${places.join("\n")}`
   }
@@ -160,7 +166,7 @@ export async function take(store, id, session, now = Date.now(), from) {
       `- Not here: what ${part.session} saved, because ${old.session} went on with it.`
     )
   const path = await brief(
-    ...[store, { id, l, issue, now }, l?.saves ?? [], folder, places]
+    ...[store, { id, title, l, issue, now }, l?.saves ?? [], folder, places]
   )
   return `${id} is yours. Read ${path} first.\n${places.join("\n")}`
 }
@@ -182,6 +188,13 @@ async function leftIn(own) {
   }
 }
 
+/**
+ * The key of what a session does outside of a lane that it took from somebody else. That is
+ * part of the lane while the session has it (`together` in lanes.mjs), and its own after.
+ */
+const ownKey = (id, { session }) =>
+  id === session ? null : `session:${session}`
+
 /** What changed in a lane since its session took it, and is not that session's own doing. */
 async function changedIn(id, claim, places, state) {
   const l = state.lanes.find((one) => one.id === id)
@@ -194,6 +207,7 @@ async function changedIn(id, claim, places, state) {
   for (const [key, version] of Object.entries(keys)) {
     if (claim.keys[key] === version) continue
     if (key === `session:${claim.session}@${id}`) continue
+    if (key === ownKey(id, claim)) continue
     if (/^(?:pull|branch):/.test(key)) {
       // A commit in one of its own branches is one that it knows.
       const has = await Promise.all(
@@ -263,7 +277,10 @@ export async function giveBack(
       words.push(
         `Delete ${own.map(({ folder }) => folder).join(" and ")} now: a checkout can have gigabytes.${leftOut.length ? ` Only there, and not on GitHub: ${leftOut.join(", ")}.` : ""}`
       )
-    settled = { ...settled, ...claim.keys, ...changed.keys }
+    const seen = { ...claim.keys, ...changed.keys }
+    // Never settled with the lane: it can be work that only a save has.
+    delete seen[ownKey(id, claim)]
+    settled = { ...settled, ...seen }
   }
   const parts = claims.filter(
     (one) =>

@@ -40,7 +40,7 @@ export function withValue(draft: Draft, path: string, value: unknown): Draft {
 /** Numbers that a rule may leave out. Everywhere else an empty field is a number that is missing. */
 const MAY_BE_LEFT_OUT: ReadonlySet<string> = new Set(["entry.maxEdge"])
 
-/** What a field for a number holds now. Null while it is empty. */
+/** What a field for a number holds now. Null while it is empty, NaN while it is no number. */
 export const withNumber = (
   draft: Draft,
   path: string,

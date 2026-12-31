@@ -17,6 +17,7 @@ import { toRule } from "@ktrader/core/strategy/body"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { readBody } from "@ktrader/core/strategy/upgrade"
 import {
+  addCandidate,
   type CandidateEntry,
   candidateListProblem,
   type CandidateWish,
@@ -25,7 +26,7 @@ import { type DocumentStore, memoryStore } from "@ktrader/db"
 import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
-import { candidateSeriesOf } from "./candidate-door"
+import { candidateRuleProblem, candidateSeriesOf } from "./candidate-door"
 import {
   candidateListDocument,
   readCandidateList,
@@ -322,7 +323,18 @@ describe("writeCandidateDown", () => {
         })
       )
       if (written.ok) places.push(written.entry.place)
-      else expect(written.error).toBe("listed")
+      else if (candidateRuleProblem(rule) === null)
+        expect(written.error).toBe("listed")
+      else {
+        // The door keeps it out today, and an older list can hold one.
+        expect(written.error).toBe("bad_rule")
+        const alone = addCandidate([], wish(rule, { series: [series] }), NOW)
+        if (!alone.ok) throw new Error(alone.problem)
+        const saved = JSON.stringify(alone.entries)
+        expect(
+          candidateListProblem(JSON.parse(saved) as CandidateEntry[])
+        ).toBeNull()
+      }
     }
 
     const { entries, problem } = await readCandidateList(store)
@@ -502,6 +514,8 @@ describe("wouldWriteCandidateDown", () => {
           },
         }),
       ],
+      // A saved day has one price a minute, so the judge could never answer it.
+      ["bad_rule", store, wish({ ...FAVORITES, exit: { after: 30 } })],
       ["no_storage", memoryStore(), wish(FAVORITES)],
     ]
     for (const [error, into, one] of cases) {

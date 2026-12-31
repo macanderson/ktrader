@@ -4,6 +4,7 @@
  * two together: a status that changes its words or its states fails here.
  */
 import { DOLLAR } from "@ktrader/core"
+import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { getViewer, stopBot } from "@ktrader/db"
 import { leaveNightlyTrust, leaveNights } from "@ktrader/live/testing/nights"
 import { describe, expect, it } from "vitest"
@@ -206,6 +207,40 @@ describe("the messages about a status that the bot wrote", () => {
     // The usual learning is nothing that this strategy goes by.
     await leaveLearning(desk.store, desk.now - 3 * DAY)
     expect(await look()).toEqual([])
+  })
+
+  it("tell when a ladder strategy lacks the night, which is all that it goes by", async () => {
+    const { desk, look } = await owner()
+    const midnight = Math.floor(desk.now / DAY) * DAY
+    await desk.arm(LADDER_ABOVE_98, { armedUntil: null })
+    await desk.run(10_000)
+    expect(await desk.status()).toMatchObject({ stopReason: null })
+    const gone = "ktrader: what the bots have learned is old or gone"
+    const [none, ...rest] = await look()
+    expect(rest).toEqual([])
+    expect(none?.subject).toBe(gone)
+    expect(none?.text).toContain("no nightly numbers for Bitcoin")
+    expect(await look()).toEqual([])
+    await leaveNights(desk.store, "BTC", [midnight])
+    // Neither the usual learning nor that of the nights is anything that it goes by.
+    await leaveLearning(desk.store, desk.now - 3 * DAY)
+    expect((await look()).map(({ subject }) => subject)).toEqual([
+      "ktrader: the learning is up to date again",
+    ])
+    expect(await look()).toEqual([])
+  })
+
+  it("tell a ladder strategy's owner that the night is old", async () => {
+    const { desk, look } = await owner()
+    const midnight = Math.floor(desk.now / DAY) * DAY
+    await leaveNights(desk.store, "BTC", [midnight - 5 * DAY])
+    await desk.arm(LADDER_ABOVE_98, { armedUntil: null })
+    await desk.run(10_000)
+    const [old, ...rest] = await look()
+    expect(rest).toEqual([])
+    expect(old?.text).toContain(
+      "The nightly numbers for Bitcoin are 5 nights old"
+    )
   })
 
   it("say nothing about the owner's own stop", async () => {

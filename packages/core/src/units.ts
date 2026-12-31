@@ -29,7 +29,6 @@ export const MOST_CASH: Micros = MOST_QTY * PRICE_ONE
 
 export const priceFromCents = (cents: number): Price => Math.round(cents * CENT)
 export const priceToCents = (price: Price): number => price / CENT
-export const priceToProbability = (price: Price): number => price / PRICE_ONE
 export const qtyFromContracts = (contracts: number): Qty =>
   Math.round(contracts * CONTRACT)
 export const qtyToContracts = (qty: Qty): number => qty / CONTRACT

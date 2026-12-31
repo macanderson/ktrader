@@ -558,9 +558,13 @@ def sync_markets(
             log.info("%s listing: resuming an unfinished walk", tier)
             walk_listing(client, store, state, paths, stop, tier, info["cursor"], stop_at_known=False)
         if not stop():
-            # First run: walk to the end.  Later runs: stop at the first page with nothing new.
-            walk_listing(client, store, state, paths, stop, tier, "", stop_at_known=info["complete"])
+            # First run: walk to the end.  Later runs: stop at the first page with nothing new, unless the run before
+            # was broken off on the way there: its first pages are stored, but the ones behind them are not.
+            stop_at_known = info["complete"] and not info.get("refreshing")
+            info["refreshing"] = info["complete"]
+            walk_listing(client, store, state, paths, stop, tier, "", stop_at_known=stop_at_known)
         if not stop():
+            info["refreshing"] = False
             info["listed_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
             atomic_write_json(state, paths.state)
 

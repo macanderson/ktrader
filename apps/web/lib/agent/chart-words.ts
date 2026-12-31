@@ -20,6 +20,12 @@ export const inUnit = (value: number, unit: Unit): string => {
 export const momentWords = (ts: number): string =>
   `${dayOfYear(ts)}, ${timeOfDay(ts)}`
 
+/** The chart library knows whole seconds only. */
+export const secondOf = (ts: number): number => Math.floor(ts / 1_000)
+
+/** The last moment of a second of the library's, so that a point drawn there counts as reached. */
+export const underPointer = (second: number): number => second * 1_000 + 999
+
 const valueOf = (one: ChartSeries, ts: number): number | null | undefined =>
   one.style === "candles"
     ? one.bars.findLast((bar) => bar.ts <= ts)?.close

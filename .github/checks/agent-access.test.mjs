@@ -50,6 +50,10 @@ if (what === "api") {
   } else if (path.startsWith("/v6/deployments"))
     answer = { deployments: [{ url: "failed", state: "ERROR" }, { url: "newest", state: "BUILDING" }, { url: "older", state: "READY" }] }
 } else if (what === "redeploy") {
+  if (state.breaks) {
+    console.error("The build of " + Object.keys(state.bypasses).join(" ") + " failed.")
+    process.exit(1)
+  }
   state.live = state.env.value
   state.redeployed = path
 }
@@ -113,6 +117,11 @@ function bench({ env, ignores = true, refuses = false } = {}) {
     file: () => readFileSync(join(root, ".env.local"), "utf8"),
     saved: () => parseEnv(readFileSync(join(root, ".env.local"), "utf8")),
     vercel: () => JSON.parse(readFileSync(state, "utf8")),
+    /** While it is broken, no deployment gets through. */
+    breaks: (isBroken) => {
+      const now = JSON.parse(readFileSync(state, "utf8"))
+      writeFileSync(state, JSON.stringify({ ...now, breaks: isBroken }))
+    },
     calls: () => readFileSync(`${state}.calls`, "utf8"),
   }
 }
@@ -170,6 +179,55 @@ describe("agent-access", () => {
       fresh.VERCEL_AUTOMATION_BYPASS_SECRET,
     ])
     assert.equal(vercel().live, fresh.KTRADER_TOKEN)
+  })
+
+  it("takes every replaced bypass back in the first run that ends well", () => {
+    const { run, file, saved, vercel, breaks } = bench({ env: "OTHER=1\n" })
+    run()
+    const used = [saved()]
+    breaks(true)
+    for (let tries = 0; tries < 2; tries++) {
+      const { status, said } = run("--new")
+      assert.equal(status, 1)
+      used.push(saved())
+      for (const { VERCEL_AUTOMATION_BYPASS_SECRET: bypass } of used)
+        assert.ok(!said.includes(bypass), "A password was printed.")
+      // Whoever uses an older one is not shut out yet.
+      assert.equal(Object.keys(vercel().bypasses).length, used.length)
+    }
+    breaks(false)
+    const { status, said } = run()
+    assert.equal(status, 0, said)
+    const { KTRADER_TOKEN: token, VERCEL_AUTOMATION_BYPASS_SECRET: bypass } =
+      used.at(-1)
+    assert.deepEqual(Object.keys(vercel().bypasses), [bypass])
+    assert.equal(
+      file(),
+      `OTHER=1\nKTRADER_TOKEN=${token}\nVERCEL_AUTOMATION_BYPASS_SECRET=${bypass}\n`
+    )
+  })
+
+  it("takes a replaced bypass back when somebody else's deployment made the new one work", () => {
+    const { root, run, saved, vercel, breaks } = bench()
+    run()
+    breaks(true)
+    run("--new")
+    const now = vercel()
+    writeFileSync(
+      join(root, "state.json"),
+      JSON.stringify({
+        ...{ ...now, live: now.env.value },
+        bypasses: { ...now.bypasses, "of somebody else": {} },
+      })
+    )
+    const { status, said } = run()
+    assert.equal(status, 0, said)
+    assert.match(said, /already takes them/)
+    assert.match(said, /taken back/)
+    assert.deepEqual(Object.keys(vercel().bypasses).sort(), [
+      ...[saved().VERCEL_AUTOMATION_BYPASS_SECRET, "of somebody else"].sort(),
+    ])
+    assert.match(run().said, /Nothing to change in Vercel/)
   })
 
   it("does nothing where Git would take the file", () => {

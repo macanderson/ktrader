@@ -159,6 +159,11 @@ describe("a sale after a stop, which one order makes for the whole run", () => {
     const sold = tallies.find(({ ticker }) => ticker === ETHER)
     expect(sold?.ts).toBe(2_000)
     expect(sold && tradeOf(sold).pnl).toBe(-32 * 5 * CONTRACT * CENT)
+    // Its share of the sale is told from what it bought.
+    expect(sold?.closed).toEqual({
+      ...{ yesQty: 0, yesValue: 0 },
+      ...{ noQty: 5 * CONTRACT, noValue: 5 * CONTRACT * 40 * CENT },
+    })
   })
 
   it("is shared out in the order of the set, each up to what it held", () => {

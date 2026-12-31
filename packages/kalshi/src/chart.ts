@@ -19,7 +19,7 @@ import type { TradingHours } from "@ktrader/core/trading-hours"
 import { BITCOIN, upDownOf } from "./coins"
 import type { Coin } from "./coins"
 import type { KalshiRest } from "./rest"
-import { formatEvent } from "./tickers"
+import { formatEvent, isListed } from "./tickers"
 import { asRow, optional, readNumber, readRows, type Row } from "./wire"
 
 const SECOND = 1_000
@@ -124,40 +124,53 @@ function join(stretches: readonly Stretch[]): Stretch[] {
  * When the events close whose charts together cover the `hours` before `now`. The first
  * one is still open.
  *
- * No event closes while the price is not made, and asking for one would look like a
- * chart that did not load. So a closed night has no chart, an evening has that of its
- * last event, and a morning that of the first event that shows `SHORTEST` of it.
+ * No event closes while the price is not made or in the weekly maintenance, and asking
+ * for one would look like a chart that did not load. So a closed night has no chart, an
+ * evening has that of its last event, a morning that of the first event that shows
+ * `SHORTEST` of it, and the hours of the maintenance that of the first event after it, as
+ * far as that one reaches back.
+ *
+ * @param isThere Whether the timetable of the series has an event that closes then.
  */
 export function chartsFor(
   now: number,
   hours: number,
   { span, step }: ChartPlan = HOURLY,
-  tradingHours: TradingHours = "always"
+  tradingHours: TradingHours = "always",
+  isThere: (closeTs: number) => boolean = () => true
 ): number[] {
+  const closes = (ts: number): boolean =>
+    isTradingMinute(tradingHours, ts) && isThere(ts)
   /** The last event that closes after `from` and by `to`. */
   const lastIn = (from: number, to: number): number[] => {
-    let closeTs = to
-    while (closeTs > from && !isTradingMinute(tradingHours, closeTs))
-      closeTs -= step
-    return closeTs > from ? [closeTs] : []
+    for (let ts = to; ts > from; ts -= step) if (closes(ts)) return [ts]
+    return []
   }
-  /** The event itself, or the first one after it whose chart can be read. */
-  const readable = (closeTs: number): number => {
-    for (let ts = closeTs; ts < closeTs + span && ts <= now; ts += step) {
+  /** The first event from `closeTs` on whose chart can be read and shows some of the time before `to`. */
+  const readableFrom = (closeTs: number, to: number): number[] => {
+    for (let ts = closeTs; ts < to + span && ts <= now; ts += step) {
       // The averages of the first minute after an opening are left out, so one minute more has to have traded.
       const shown = tradingMs(tradingHours, ts - span - MINUTE, ts) - MINUTE
-      if (isTradingMinute(tradingHours, ts) && shown >= SHORTEST * SECOND)
-        return ts
+      if (closes(ts) && shown >= SHORTEST * SECOND) return [ts]
     }
-    return closeTs
+    return []
+  }
+  /** The event whose chart shows the time after `from` and up to `to`. */
+  const chartOf = (from: number, to: number): number[] => {
+    const [closeTs] = lastIn(from, to)
+    if (closeTs !== undefined) {
+      const [ts = closeTs] = readableFrom(closeTs, closeTs)
+      return [ts]
+    }
+    return isTradingMinute(tradingHours, to) ? readableFrom(to, to) : []
   }
   // Always the same hours of the day, so that a chart read once can be used for as long as it is needed.
   let end = Math.floor(now / span) * span
   const last = Math.floor(now / step) * step
-  const closes = lastIn(end, isTrading(tradingHours, now) ? last + step : last)
+  const found = lastIn(end, isTrading(tradingHours, now) ? last + step : last)
   for (; end > now - hours * HOUR; end -= span)
-    closes.push(...lastIn(end - span, end).map(readable))
-  return [...new Set(closes)]
+    found.push(...chartOf(end - span, end))
+  return [...new Set(found)]
 }
 
 export interface IndexHistory {
@@ -180,7 +193,9 @@ export function createIndexHistory(
 
   return async (now, hours) => {
     const charts = await Promise.all(
-      chartsFor(now, hours, plan, coin.tradingHours).map(async (closeTs) => {
+      chartsFor(now, hours, plan, coin.tradingHours, (closeTs) =>
+        isListed(coin.chart, closeTs)
+      ).map(async (closeTs) => {
         const event = formatEvent(coin.chart, closeTs)
         const known =
           finished.get(closeTs) ?? readChart(rest, event, coin.indexDecimals)

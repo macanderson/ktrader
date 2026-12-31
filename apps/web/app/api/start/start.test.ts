@@ -28,6 +28,10 @@ const cpi: CalendarEvent = {
 }
 
 const LEARNED = learnedWith(0.2, 0.1, 0)
+const NIGHTLY = {
+  nights: { BTC: [{ ts: 0, hours: [1], minutes: [1], horizons: [] }] },
+  learned: { KXBTC15M: LEARNED },
+}
 
 function setup(change: Partial<StartSources> = {}) {
   const sources = {
@@ -43,6 +47,7 @@ function setup(change: Partial<StartSources> = {}) {
     calendar: vi.fn<StartSources["calendar"]>(() =>
       Promise.resolve({ events: [cpi], statuses: [status("bls-schedule")] })
     ),
+    nightly: vi.fn<StartSources["nightly"]>(() => Promise.resolve(NIGHTLY)),
     learned: vi.fn<StartSources["learned"]>(() =>
       Promise.resolve({ KXBTC15M: LEARNED })
     ),
@@ -79,6 +84,7 @@ describe("createStart", () => {
         { ts: 120_000, close: 50001.5, moved: 3e-7 },
       ],
       events: [cpi],
+      nightly: NIGHTLY,
       learned: { KXBTC15M: LEARNED },
       settings: {
         KALSHI_API_KEY_ID: false,
@@ -91,6 +97,7 @@ describe("createStart", () => {
       sources: [
         status("bitstamp-history"),
         status("bls-schedule"),
+        expect.objectContaining({ id: "nightly", okTs: 0, error: null }),
         expect.objectContaining({ id: "learned", okTs: 0, error: null }),
       ],
     })
@@ -119,6 +126,7 @@ describe("createStart", () => {
   it.each([
     ["history", "closes"],
     ["calendar", "events"],
+    ["nightly", "nightly"],
     ["learned", "learned"],
   ] as const)("does without the %s", async (source, field) => {
     const everything = Object.keys(await setup().start(0))
@@ -127,7 +135,7 @@ describe("createStart", () => {
     expect(Object.keys(answer)).toEqual(
       everything.filter((name) => name !== field)
     )
-    expect(answer.sources).toHaveLength(3)
+    expect(answer.sources).toHaveLength(4)
     expect(answer.sources).toContainEqual(
       expect.objectContaining({
         id: source,
@@ -147,6 +155,7 @@ describe("createStart", () => {
     expect(sources.map(({ error }) => error)).toEqual([
       null,
       "No answer within 10 seconds.",
+      null,
       "No answer within 10 seconds.",
     ])
   })
@@ -166,6 +175,16 @@ describe("createStart", () => {
     const { learned, sources } = await start(0)
     expect(learned).toEqual({})
     expect(sources.at(-1)?.error).toMatch(/nothing has been learned yet/i)
+  })
+
+  it("says so when there are no nightly numbers yet", async () => {
+    const none = { nights: {}, learned: {} }
+    const { start } = setup({ nightly: () => Promise.resolve(none) })
+    const { nightly, sources } = await start(0)
+    expect(nightly).toEqual(none)
+    expect(sources.find(({ id }) => id === "nightly")?.error).toMatch(
+      /no nightly numbers yet/
+    )
   })
 
   describe("what it remembers", () => {

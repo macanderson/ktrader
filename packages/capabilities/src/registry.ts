@@ -8,7 +8,12 @@
  */
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core/rule"
 import { ruleSchema } from "@ktrader/core/rules/schema"
-import { MOST_QTY, qtyToContracts } from "@ktrader/core/units"
+import {
+  MOST_CASH,
+  MOST_QTY,
+  microsToDollars,
+  qtyToContracts,
+} from "@ktrader/core/units"
 import {
   MOST_CANDIDATE_SERIES,
   MOST_CLAIM_LENGTH,
@@ -117,11 +122,22 @@ const strategies = z
   .min(1)
   .max(MOST_STRATEGIES)
   .describe("All strategies of the bot from then on. One left out is removed.")
+/**
+ * The most that a setting of a bot can be: what can still be counted exactly, and no opinion
+ * (ADR 0002). `LIMIT_FIELDS` and `SIZING_FIELDS` of the web app check the same, with words.
+ */
+const MOST = {
+  dollars: microsToDollars(MOST_CASH),
+  contracts: qtyToContracts(MOST_QTY),
+  /** Every bot so far reads the contracts of a trade as a count of 32 bits. */
+  contractsOfATrade: 2_147_483_647,
+  seconds: Number.MAX_SAFE_INTEGER / 1_000,
+} as const
 const amount = (what: string) =>
   z
     .number()
     .positive()
-    .max(1_000_000)
+    .max(MOST.dollars)
     .nullable()
     .optional()
     .describe(`${what} Null for no limit.`)
@@ -132,18 +148,20 @@ const percent = z
   .max(100)
   .optional()
   .describe("Percent of the account, in place of the dollars.")
-const whole = (what: string, most: number) =>
-  z
-    .int()
-    .min(1)
-    .max(most)
-    .nullable()
-    .optional()
-    .describe(`${what} Null for no limit.`)
+const whole = (what: string) =>
+  z.int().min(1).nullable().optional().describe(`${what} Null for no limit.`)
 
 const limits = z
   .strictObject({
-    maxOrderContracts: whole("Most contracts in one order.", 1_000_000),
+    maxOrderContracts: z
+      .number()
+      .min(0.01)
+      .max(MOST.contracts)
+      .nullable()
+      .optional()
+      .describe(
+        "Most contracts in one order, to the hundredth. Null for no limit."
+      ),
     maxMarketLossDollars: amount("Most that one market may lose."),
     maxMarketLossPercent: percent,
     maxOpenLossDollars: amount("Most that everything open may lose."),
@@ -154,19 +172,18 @@ const limits = z
     maxTotalLossPercent: percent,
     maxDrawdownDollars: amount("Ends the run this far below its best point."),
     maxDrawdownPercent: percent,
-    maxOpenOrders: whole("Orders that may wait at once.", 10_000),
-    maxOrdersPerMinute: whole("Orders a minute.", 10_000),
+    maxOpenOrders: whole("Orders that may wait at once."),
+    maxOrdersPerMinute: whole("Orders a minute."),
     maxQuoteAgeSeconds: z
       .number()
       .min(0.1)
-      .max(60)
+      .max(MOST.seconds)
       .nullable()
       .optional()
       .describe("No order on a price older than this."),
     minSecondsToClose: z
       .int()
       .min(0)
-      .max(3_600)
       .nullable()
       .optional()
       .describe("No new position with less time left than this."),
@@ -176,7 +193,7 @@ const limits = z
 const sizing = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("contracts"),
-    contracts: z.int().min(1).max(1_000_000),
+    contracts: z.int().min(1).max(MOST.contractsOfATrade),
   }),
   z.strictObject({
     kind: z.literal("percent"),
@@ -184,7 +201,7 @@ const sizing = z.discriminatedUnion("kind", [
   }),
   z.strictObject({
     kind: z.literal("dollars"),
-    dollars: z.number().min(0.01).max(1_000_000),
+    dollars: z.number().min(0.01).max(MOST.dollars),
   }),
   z.strictObject({
     kind: z.literal("kelly"),
@@ -320,7 +337,9 @@ export const CAPABILITIES = {
         .min(1)
         .max(3)
         .default(1)
-        .describe("How many closing times, the nearest first."),
+        .describe(
+          "How many closing times, the nearest first. Only one up-or-down contract of a length is open at a time."
+        ),
     }),
   }),
   market_read: capability({
@@ -401,7 +420,14 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe('"older" of the answer before, for the next page.'),
-      most: z.int().min(1).max(200).default(40),
+      most: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(40)
+        .describe(
+          "How many rows of the permanent journal. The first page adds those that are newer than it."
+        ),
       ...contracts,
     }),
   }),
@@ -858,7 +884,9 @@ export const CAPABILITIES = {
         .max(120)
         .nullable()
         .default(null)
-        .describe("Null for the newest."),
+        .describe(
+          "One of the newest runs, which orders.runs lists. Null for the newest. bot_ledger reads any run."
+        ),
       before: z
         .string()
         .max(300)
@@ -950,11 +978,11 @@ export const CAPABILITIES = {
     input: z.strictObject({
       bot,
       sizing: sizing.optional(),
-      minTradeDollars: z.number().min(0).max(1_000_000).optional(),
+      minTradeDollars: z.number().min(0).max(MOST.dollars).optional(),
       maxTradeDollars: z
         .number()
         .positive()
-        .max(1_000_000)
+        .max(MOST.dollars)
         .nullable()
         .optional()
         .describe("Null for no largest trade."),
@@ -974,7 +1002,7 @@ export const CAPABILITIES = {
       paperAccountDollars: z
         .number()
         .positive()
-        .max(1_000_000)
+        .max(MOST.dollars)
         .optional()
         .describe("On paper only: opens a new account with this much."),
       limits: limits.optional(),
@@ -1117,7 +1145,7 @@ export const CAPABILITIES = {
     effect: "setting",
     input: z
       .strictObject({
-        bankrollDollars: z.number().positive().max(10_000_000).optional(),
+        bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
         risk: z.enum(["careful", "standard"]).optional(),
       })
       .refine(

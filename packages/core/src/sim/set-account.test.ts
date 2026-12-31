@@ -326,6 +326,32 @@ describe("what the account holds", () => {
   })
 })
 
+describe("an order of which the cash pays for less than its strategy holds against it", () => {
+  /** Odds of 50%, at which nobody buys, but for these minutes. */
+  const oddsIn = (minutes: Record<number, number>): Uint16Array =>
+    Uint16Array.from({ length: 15 }, (_, bar) => minutes[bar + 1] ?? 5_000)
+
+  it("counts in the measured edge as it went out, and is no trade left out", () => {
+    const on = (ticker: string, minutes: Record<number, number>) =>
+      part(EVERY_TURN, [sixty({ ticker, odds: oddsIn(minutes) })])
+    const { skipped, trades, parts } = play(
+      [
+        // Buys YES, and turns once the others have spent the cash.
+        on("A", { 1: 9_000, 5: 10 }),
+        on("A", { 2: 1_000 }),
+        on("B", { 3: 8_500 }),
+      ],
+      account({ kind: "kelly", fraction: 1 })
+    )
+    expect({ skipped, trades }).toEqual({ skipped: 0, trades: 3 })
+    // 153.18 of YES and then 63.67 of NO, which is less than it holds.
+    expect(parts[0]?.edge?.reading).toMatchObject({
+      orders: 2,
+      contracts: 216.85,
+    })
+  })
+})
+
 describe("the measured edge of a strategy in a set", () => {
   /** What the rule expects of a contract that costs 51.75¢ and that our odds put at 60%, and what one wins or loses. In cents. */
   const [EXPECTED, WON, LOST] = [8.25, 48.25, -51.75]

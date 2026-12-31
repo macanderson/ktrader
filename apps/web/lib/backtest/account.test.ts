@@ -100,6 +100,15 @@ describe("the money of a run", () => {
       halfLifeDays: null,
     })
     expect(problemsOf({ start: 0 })?.start).toBe("Enter at least $0.01.")
+    // What was typed is no number, which is not the same as an empty field.
+    expect(problemsOf({ start: Number.NaN })?.start).toBe("Enter a number.")
+    expect(problemsOf({ mostContracts: Number.NaN })?.mostContracts).toBe(
+      "Enter a number."
+    )
+    const typed = { priorOrders: Number.NaN, halfLifeDays: Number.NaN }
+    expect(accountOf({ ...FIRST_ACCOUNT, ...typed, follows: false })).toEqual(
+      accountOf({ ...FIRST_ACCOUNT, follows: false })
+    )
     const amounts = { ...FIRST_ACCOUNT.amounts, kelly: 0, contracts: 0 }
     expect(problemsOf({ amounts })?.amount).toBe("Enter more than 0%.")
     expect(problemsOf({ amounts, sizing: "contracts" })?.amount).toBe(

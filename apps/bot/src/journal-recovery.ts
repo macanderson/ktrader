@@ -10,6 +10,8 @@
  */
 import { UNKNOWN_SHARD } from "@ktrader/core"
 import type { MarketSpec, OrderStatus } from "@ktrader/core"
+import { tallyKey } from "@ktrader/core/edge-track"
+import { newClientId } from "@ktrader/core/risk/order-machine"
 import type { TrackedOrder } from "@ktrader/core/risk/order-machine"
 import { marketKey } from "@ktrader/core/rules/ladder"
 import { NEW_RULE_STATE, sinceTurn } from "@ktrader/core/sim/rule-engine"
@@ -29,6 +31,8 @@ import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
+import { noteOpening } from "./edge"
+import type { EdgeBooks } from "./edge"
 import { legOfOrder } from "./legs"
 import type { Log } from "./log"
 import { booksOf, runIdOf, shardOf } from "./saved"
@@ -142,7 +146,10 @@ export async function withLostOrders(
   saved: BotSaved & Pick<Books, "shard">,
   reports: readonly OrderReport[],
   market: (ticker: string) => Promise<MarketSpec | null>
-): Promise<{ saved: BotSaved & Pick<Books, "shard">; count: number }> {
+): Promise<{
+  saved: BotSaved & Pick<Books, "edge" | "shard">
+  count: number
+}> {
   const { books } = booksOf(saved)
   const runIds = [
     ...(books.run ? [books.run.id] : []),
@@ -151,6 +158,7 @@ export async function withLostOrders(
   const ledger = { ...saved.ledger }
   const markets = { ...saved.markets }
   const rules = { ...saved.rules }
+  let { edge } = books
   /** The turns that were counted, so that two orders of one turn count once. */
   const turns = new Set<string>()
   let count = 0
@@ -179,6 +187,9 @@ export async function withLostOrders(
     if (isKept) {
       markets[ticker] = spec
       ledger[clientId] = trackedFrom(clientId, report, isSale)
+      // Nobody knows what the rule expected of it, so its market is left out of the measure. A rule's own sale looks like a buy here, and leaves it out too.
+      const tally = isSale ? null : tallyOf(books, edge, report)
+      if (tally !== null) edge = noteOpening(edge, clientId, tally, null)
     }
     if (!isCounted) continue
 
@@ -207,10 +218,32 @@ export async function withLostOrders(
       ledger,
       markets,
       rules,
+      edge,
       ...(shard !== shardOf(books) && { shard }),
     },
     count,
   }
+}
+
+/**
+ * The tally that a lost order belongs to. Null for an order of an earlier run that
+ * nothing is measured of on this market: then there is nothing to leave out.
+ */
+function tallyOf(
+  { run }: Pick<Books, "run">,
+  { open }: Pick<EdgeBooks, "open">,
+  { clientId, ticker }: OrderReport
+): string | null {
+  if (clientId === null) return null
+  const first = clientId.replace(/\d+$/, "1")
+  const measured = Object.entries(open[ticker] ?? {}).find(
+    ([buyer]) => newClientId(buyer, ticker, 1) === first
+  )
+  if (measured) return measured[1].key
+  if (!run || runIdOf(clientId, [run.id]) === null) return null
+  const leg = legOfOrder(run, { clientId, ticker })
+  const rule = run.legs?.find(({ id }) => id === leg)?.rule ?? run.rule
+  return tallyKey(run.mode, rule, leg ?? undefined)
 }
 
 function trackedFrom(
