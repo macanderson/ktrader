@@ -1002,6 +1002,7 @@ export const CAPABILITIES = {
         .describe('"next" of the answer before, to get only what is newer.'),
     }),
   }),
+  // `power`, like the start of a run: it sets something going that works by itself.
   coding_start: capability({
     title: "Start a coding session",
     description:

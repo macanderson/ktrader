@@ -40,8 +40,8 @@
  *   what the bot trades nor starts or stops it. How much of the account a bot may use is
  *   a setting.
  * - `strategy`: chooses what a bot trades.
- * - `power`: starts, stops, arms or restarts a bot, a run, a coding session or the agent
- *   itself, or moves a bot to another version.
+ * - `power`: starts, stops, arms or restarts a bot, a run or the agent itself, or moves
+ *   a bot to another version.
  * - `permission`: changes what somebody may do: a key, a member, access, a gate. One
  *   that lets anybody else take money out is `money`.
  * - `money`: sends money to anybody but the account's owner, or gives anybody else a way
