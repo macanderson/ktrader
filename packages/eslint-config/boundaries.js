@@ -59,7 +59,15 @@ export const MAY_IMPORT = {
 }
 
 /** An app is a process of its own. No other workspace imports one, not even in a test. */
-export const APPS = ["web", "bot", "recorder", "engine", "stream", "cli", "stella"]
+export const APPS = [
+  "web",
+  "bot",
+  "recorder",
+  "engine",
+  "stream",
+  "cli",
+  "stella",
+]
 
 /** The settings of the tools, which every workspace shares. */
 const TOOLS = ["eslint-config", "typescript-config"]

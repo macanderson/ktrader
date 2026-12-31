@@ -5,7 +5,8 @@
 #   terraform/run.sh plan             the recorders: live/platform
 #   terraform/run.sh stella plan      Stella's server: live/stella
 set -euo pipefail
-export AWS_REGION=us-east-2
+# Terraform reads the first name, the AWS CLI the second.
+export AWS_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2
 # Keys in the environment, as in a cloud session, need no profile.
 if [[ -z ${AWS_ACCESS_KEY_ID:-} ]]; then export AWS_PROFILE="${AWS_PROFILE:-ktrader}"; fi
 root=platform
@@ -17,7 +18,7 @@ cd "$(dirname "$0")/live/$root"
 account=$(aws sts get-caller-identity --query Account --output text)
 state="ktrader-terraform-$account"
 
-if ! aws s3api head-bucket --bucket "$state" 2>/dev/null; then
+if ! aws s3api head-bucket --bucket "$state" >/dev/null 2>&1; then
   aws s3api create-bucket --bucket "$state" \
     --create-bucket-configuration "LocationConstraint=$AWS_REGION" >/dev/null
   aws s3api put-public-access-block --bucket "$state" --public-access-block-configuration \
