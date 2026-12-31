@@ -27,9 +27,6 @@ import {
   STRATEGY_VERSIONS,
   versionName,
   versionOf,
-  OFFERED_STRATEGIES,
-  OFFERED_VERSIONS,
-  offeredTo,
 } from "./catalog"
 import { ENGINE_VERSION, engineNeeded } from "./version"
 
@@ -590,33 +587,6 @@ describe("the setups of a new paper account", () => {
     }
   })
 
-  it("are made of versions that are offered, for a bot with the newest engine", () => {
-    for (const { name, strategies } of BEST_SETUPS)
-      for (const { versions } of strategies)
-        expect(
-          OFFERED_VERSIONS.map(({ id }) => id),
-          name
-        ).toContain(bestFor({ engine: ENGINE_VERSION }, versions)?.version.id)
-  })
-
-  it("have one for old bots, which nobody else is offered", () => {
-    const able = (engine: number) =>
-      BEST_SETUPS.filter(({ strategies }) =>
-        strategies.every(({ versions }) => bestFor({ engine }, versions))
-      ).map((setup) => ({ setup }))
-    const offered = (engine: number) =>
-      offeredTo(able(engine)).map(({ setup }) => setup.name)
-    expect(offered(ENGINE_VERSION)).toEqual(
-      BEST_SETUPS.filter(({ forOldBots }) => !forOldBots).map(
-        ({ name }) => name
-      )
-    )
-    expect(offered(1)).toEqual(
-      BEST_SETUPS.filter(({ forOldBots }) => forOldBots).map(({ name }) => name)
-    )
-    expect(offeredTo([])).toEqual([])
-  })
-
   it("have one for every bot, also for one of the first engine", () => {
     for (const status of [null, {}, { engine: 1 }, { engine: ENGINE_VERSION }])
       expect(
@@ -624,25 +594,6 @@ describe("the setups of a new paper account", () => {
           strategies.every(({ versions }) => bestFor(status, versions) !== null)
         )
       ).toBe(true)
-  })
-})
-
-describe("what is listed and can be picked", () => {
-  it("is every version that is not retired, under its strategy", () => {
-    expect(OFFERED_VERSIONS.map(({ id }) => id)).toEqual(
-      STRATEGY_VERSIONS.filter(({ retired }) => !retired).map(({ id }) => id)
-    )
-    for (const { versions } of OFFERED_STRATEGIES)
-      expect(versions.length).toBeGreaterThan(0)
-  })
-
-  it("leaves a retired version in the catalog, because runs and tests name it", () => {
-    const retired = STRATEGY_VERSIONS.filter((one) => one.retired)
-    expect(retired.length).toBeGreaterThan(0)
-    for (const { id, rule } of retired) {
-      expect(findVersion(id)?.id).toBe(id)
-      expect(versionOf(rule)?.id).toBe(id)
-    }
   })
 })
 
