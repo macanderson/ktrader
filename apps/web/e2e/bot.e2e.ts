@@ -19,6 +19,7 @@ import {
   show,
   traded,
   refusedOnce,
+  startPaperRunElsewhere,
 } from "./bot.support"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import {
@@ -1457,6 +1458,36 @@ test.describe("Bot", () => {
     await asks.getByRole("button", assign).click()
     await expect(form).toHaveCount(0)
     await expect(panel(main, "Strategies").getByRole("listitem")).toHaveCount(3)
+    await refusedOnce(problems)
+  })
+
+  test("says in the editor that the next press ends a paper run that began elsewhere", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    await ask(context, "set", true)
+    const main = await openAt(page, "/bot?side=paper&tab=setup")
+    await main.getByRole("button", { name: "Change strategies" }).click()
+    const form = page.getByRole("dialog", { name: "Change strategies" })
+    await startPaperRunElsewhere(page)
+    const assign = { name: "Assign these strategies" }
+    await form.getByRole("button", assign).click()
+    await page
+      .getByRole("dialog", { name: "Trade these strategies?" })
+      .getByRole("button", assign)
+      .click()
+    const now = form.getByRole("region", { name: "What the bot trades now" })
+    await expect(now).toContainText("It is on the paper run.")
+    // At once, and not after the next poll of the page.
+    expect(await form.textContent()).toContain(
+      "This ends the paper run, which cannot be taken up again"
+    )
+    await form.getByRole("button", { name: "Not now" }).click()
+    await expect(form).toHaveCount(0)
+    // The editor opens on the plan of now.
+    await main.getByRole("button", { name: "Change strategies" }).click()
+    await expect(form.getByRole("listitem")).toHaveCount(1)
     await refusedOnce(problems)
   })
 

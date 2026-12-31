@@ -171,6 +171,7 @@ import {
   planKey,
   planOfLegs,
   type SetLeg,
+  tradesAlready,
 } from "../../bot/plan-set"
 import { OLD_FOR_GROWTH, OLD_FOR_SETS } from "../../bot/plan-words"
 import {
@@ -231,13 +232,8 @@ export const yes = <T>(value: T): Answer<T> => ({ ok: true, value })
 export const no = (
   status: number,
   reason: RefusalReason,
-  error: string,
-  more: Pick<Refusal, "planNow"> = {}
-): Answer<never> => ({
-  ok: false,
-  status,
-  refusal: { reason, error, ...more },
-})
+  error: string
+): Answer<never> => ({ ok: false, status, refusal: { reason, error } })
 
 export const NOT_ALLOWED = no(
   403,
@@ -1033,25 +1029,50 @@ export const takesRiskAway = (kind: unknown): boolean =>
 export class Refused extends Error {
   constructor(
     readonly reason: RefusalReason,
-    readonly problem: string,
-    /** What else the refusal says (`Refusal`). */
-    readonly more: Pick<Refusal, "planNow"> = {}
+    readonly problem: string
   ) {
     super(problem)
   }
 }
 
-/** Refuses a change that was made for another plan than the one that it would replace, and says which one the bot has now. */
-const onlyOn =
-  (onPlan: string | undefined) =>
-  ({ plan }: Pick<BotControl, "plan">): void => {
-    if (onPlan !== undefined && planKey(plan) !== onPlan)
-      throw new Refused(
-        "plan_changed",
-        "The strategies of this bot have changed since this was prepared, so nothing was changed. Look at what the bot trades now, then decide again.",
-        { planNow: plan }
-      )
+/** Whether a change was made for another plan than the one that it would replace. */
+const isForAnother = (
+  onPlan: string | undefined,
+  { plan }: Pick<BotControl, "plan">
+): boolean => onPlan !== undefined && planKey(plan) !== onPlan
+
+const planChanged = (): Refused =>
+  new Refused(
+    "plan_changed",
+    "The strategies of this bot have changed since this was prepared, so nothing was changed. Look at what the bot trades now, then decide again."
+  )
+
+/** Thrown inside a change that the bot has already, so that its commands stay as they are. */
+class AlreadyDone extends Error {}
+
+/**
+ * Puts a plan on duty, unless the bot has another one than the command was made for. When
+ * that other one is the very plan that is wanted, the same press was carried out before and
+ * its answer was lost: it is done then, and a paper run that began since goes on.
+ */
+async function assignOn(
+  { store, viewer }: Pick<BotTools, "store" | "viewer">,
+  now: number,
+  plan: BotPlan,
+  onPlan: string | undefined
+): Promise<void> {
+  const check = (control: BotControl): void => {
+    if (!isForAnother(onPlan, control)) return
+    throw tradesAlready(control.plan, plan) ? new AlreadyDone() : planChanged()
   }
+  try {
+    await (plan.kind === "rule"
+      ? assignRule(store, viewer, now, plan.rule, check)
+      : assignSet(store, viewer, now, plan.legs, check))
+  } catch (error) {
+    if (!(error instanceof AlreadyDone)) throw error
+  }
+}
 
 /**
  * The last word of the bot, or, from a bot that was just made and has said nothing yet,
@@ -1344,11 +1365,11 @@ async function carryOut(
       break
     }
     case "assign": {
-      const rule = await ruleNamed(command.strategy, tools)
-      mustKnowRules(await spokesmanOf(tools), [rule])
-      await mustHaveSeries(tools, planFor(rule))
+      const plan = planFor(await ruleNamed(command.strategy, tools))
+      mustKnowPlan(await spokesmanOf(tools), plan)
+      await mustHaveSeries(tools, plan)
       await controlNow(store, viewer)
-      await assignRule(store, viewer, now, rule, onlyOn(command.onPlan))
+      await assignOn(tools, now, plan, command.onPlan)
       break
     }
     case "start_over": {
@@ -1370,15 +1391,19 @@ async function carryOut(
       break
     }
     case "assign_set": {
-      const { plan: held } = await controlNow(store, viewer)
-      // First of all: a rule that only the older plan held would be missed as one that is gone.
-      onlyOn(command.onPlan)({ plan: held })
-      const plan = await planNamed(command.legs, held, tools)
+      const control = await controlNow(store, viewer)
+      const plan = await planNamed(command.legs, control.plan, tools).catch(
+        (error: unknown) => {
+          // A rule that only the older plan held is not found, and that is not the reason.
+          throw error instanceof Refused &&
+            isForAnother(command.onPlan, control)
+            ? planChanged()
+            : error
+        }
+      )
       mustKnowPlan(await spokesmanOf(tools), plan)
       await mustHaveSeries(tools, plan)
-      await (plan.kind === "rule"
-        ? assignRule(store, viewer, now, plan.rule, onlyOn(command.onPlan))
-        : assignSet(store, viewer, now, plan.legs, onlyOn(command.onPlan)))
+      await assignOn(tools, now, plan, command.onPlan)
       break
     }
     case "kalshi_account": {
@@ -1496,8 +1521,7 @@ export async function sendCommand(
       refusal = no(
         error.reason === "not_allowed" ? 403 : 409,
         error.reason,
-        error.problem,
-        error.more
+        error.problem
       )
     } else {
       logError(`carrying out the command "${command.kind}"`, error)
@@ -1514,7 +1538,13 @@ export async function sendCommand(
     await recordOutcome(store, viewer, entry, outcome).catch((error: unknown) =>
       logError("writing down what came of a command", error)
     )
-  if (refusal) return refusal
+  if (refusal) {
+    if (refusal.ok || refusal.refusal.reason !== "plan_changed") return refusal
+    const read = await readBot(tools)
+    return read.ok
+      ? { ...refusal, refusal: { ...refusal.refusal, botNow: read.value } }
+      : refusal
+  }
 
   const [reading, commands] = await Promise.all([
     readBot(tools),

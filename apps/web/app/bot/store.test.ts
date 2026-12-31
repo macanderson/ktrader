@@ -9,6 +9,7 @@ import {
   planFor,
   type Rule,
 } from "@ktrader/core"
+import { PAPER_RUN_PLAN, paperRunMoney } from "@ktrader/core/go-live/paper-run"
 import type { PlanLeg } from "@ktrader/core/plan-legs"
 import { tradeOf, tradeStats } from "@ktrader/core/records/bot-trades"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
@@ -24,6 +25,7 @@ import type {
 } from "./api"
 import { PATHS } from "./api"
 import { createApi } from "./client"
+import { planEditLines } from "./plan-words"
 import { readingOf } from "./reading"
 import {
   ASK_AT_TURN_MS,
@@ -636,6 +638,37 @@ describe("the page's side of the bot", () => {
       text: "The server did not answer. Check your connection.",
     })
     expect(desk.get().reading).toBe(before)
+  })
+
+  it("knows the bot as it stands from the refusal, so that the next press is asked about that plan", async () => {
+    const { desk, answers, clock } = bench()
+    const from = reading()
+    // The paper run was started elsewhere after this page had read the bot.
+    const botNow: BotReading = {
+      ...{ ...from, now: NOW + 4_000 },
+      control: {
+        ...from.control,
+        plan: PAPER_RUN_PLAN,
+        money: paperRunMoney(NOW),
+      },
+    }
+    const text = "The strategies of this bot have changed."
+    answers.command = () => ({
+      ok: false,
+      refusal: { reason: "plan_changed", error: text, botNow },
+    })
+    const ends = (): boolean =>
+      planEditLines(desk.get().reading).some((line) =>
+        line.startsWith("This ends the paper run")
+      )
+    expect(ends()).toBe(false)
+    clock.now += 700
+    expect(
+      await desk.send({ kind: "assign_set", legs: [], onPlan: "none" })
+    ).toEqual({ ok: false, text, botNow })
+    // No poll in between: the lines of the editor and the plan it opens on are right at once.
+    expect(desk.get()).toMatchObject({ reading: botNow, heardAt: clock.now })
+    expect(ends()).toBe(true)
   })
 
   it("adds older orders below, each order once, and keeps them when the newest are read again", async () => {

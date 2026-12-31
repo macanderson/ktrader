@@ -1205,7 +1205,10 @@ describe("a command", () => {
       expect(await sendCommand(tools, late)).toMatchObject({
         ok: false,
         status: 409,
-        refusal: { reason: "plan_changed", planNow: after },
+        refusal: {
+          reason: "plan_changed",
+          botNow: { control: { plan: after } },
+        },
       })
     expect(await planNow()).toEqual(after)
     // A check that cannot be read is not left out.
@@ -1230,6 +1233,76 @@ describe("a command", () => {
         onPlan: "none",
       })
     )
+  })
+
+  it.each([
+    ["one strategy", { kind: "assign", strategy: "version:learned-odds@2" }],
+    ["several", { kind: "assign_set", legs: TWO }],
+  ])(
+    "takes a repeated press for %s as done when its answer was lost, and changes nothing",
+    async (_, wanted) => {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, KNOWS_SETS)
+      valueOf(await sendCommand(tools, ASSIGN))
+      const controlNow = async () =>
+        (await readBotControl(tools.store, owner)).control
+      const press = { ...wanted, onPlan: planKey((await controlNow()).plan) }
+      valueOf(await sendCommand(tools, press))
+      const after = await controlNow()
+      tools.clock.now += MINUTE
+      const { entry, reading } = valueOf(await sendCommand(tools, press))
+      expect(entry.outcome).toMatchObject({ kind: "done" })
+      expect(reading.control).toEqual(after)
+      expect(await controlNow()).toEqual(after)
+      // It is no way around the check: another plan is still refused.
+      const other = { ...ASSIGN, onPlan: press.onPlan }
+      expect(await sendCommand(tools, other)).toMatchObject({
+        refusal: { reason: "plan_changed", botNow: { control: after } },
+      })
+      expect(await controlNow()).toEqual(after)
+    }
+  )
+
+  it("leaves a paper run alone that began on the same rule, for a repeated press and for a page that has not seen it", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, {
+      ...{ ...TODAY, openEnds: true, sets: true, engine: ENGINE_VERSION },
+    })
+    const controlNow = async () =>
+      (await readBotControl(tools.store, owner)).control
+    const { rule } = PAPER_RUN_PLAN
+    const its = { id: "btc", strategy: keptRef(rule) }
+    const half = [{ series: "KXBTC15M", share: 0.5 }]
+    await setBotPlan(tools.store, owner, NOW, {
+      mode: "paper",
+      plan: { kind: "set", legs: [{ id: "btc", rule, markets: half }] },
+      flattenOnStop: false,
+    })
+    const whole = {
+      kind: "assign_set",
+      legs: [{ ...its, markets: [{ series: "KXBTC15M", share: 1 }] }],
+    }
+    const press = { ...whole, onPlan: planKey((await controlNow()).plan) }
+    valueOf(await sendCommand(tools, press))
+    const ordinary = (await controlNow()).plan
+    expect(ordinary).toEqual(planFor(rule))
+    tools.clock.now += MINUTE
+    valueOf(await sendCommand(tools, START))
+    const run = await controlNow()
+    expect(run.plan).toEqual(PAPER_RUN_PLAN)
+    tools.clock.now += MINUTE
+    valueOf(await sendCommand(tools, press))
+    expect(await controlNow()).toEqual(run)
+    // The page that saw the rule assigned in the ordinary way cannot end the run unasked.
+    const late = { ...ASSIGN, onPlan: planKey(ordinary) }
+    expect(await sendCommand(tools, late)).toMatchObject({
+      refusal: { reason: "plan_changed", botNow: { control: run } },
+    })
+    expect(await controlNow()).toEqual(run)
+    // Whoever saw the run ends it, also with its own rule.
+    const seen = { ...whole, onPlan: planKey(run.plan) }
+    valueOf(await sendCommand(tools, seen))
+    expect((await controlNow()).plan).toEqual(planFor(rule))
   })
 
   it("lets the editor of an older page undo nothing, shows the plan of now, and keeps what was entered", async () => {
@@ -1261,11 +1334,13 @@ describe("a command", () => {
     const refused = onPage(await sendCommand(tools, pressed(opened)))
     expect(refused).toMatchObject({
       status: 409,
-      refusal: { reason: "plan_changed", planNow: newer },
+      refusal: { reason: "plan_changed", botNow: { control: { plan: newer } } },
     })
     expect(await planNow()).toEqual(newer)
     // The editor stands on the plan of now. What it cannot assign any more it says itself.
-    const shown = refused.ok ? null : (refused.refusal.planNow ?? null)
+    const shown = refused.ok
+      ? null
+      : (refused.refusal.botNow?.control.plan ?? null)
     expect(parseEdit(typed, shown)).toMatchObject({
       ok: false,
       problem: expect.stringContaining("Strategy 2 names a rule") as string,
@@ -1301,7 +1376,10 @@ describe("a command", () => {
       const newer = await planNow()
       expect(await sendCommand(tools, command)).toMatchObject({
         status: 409,
-        refusal: { reason: "plan_changed", planNow: newer },
+        refusal: {
+          reason: "plan_changed",
+          botNow: { control: { plan: newer } },
+        },
       })
       expect(await planNow()).toEqual(newer)
       // The next press was made with that plan in sight.

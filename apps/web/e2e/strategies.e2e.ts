@@ -12,6 +12,7 @@ import {
   panel,
   show,
   refusedOnce,
+  startPaperRunElsewhere,
 } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
 import { explained, seen, test } from "./support"
@@ -607,6 +608,67 @@ test.describe("Strategies", () => {
     await dialog.getByRole("button", { name: /^Trade/ }).click()
     await expect(dialog).toBeHidden()
     await expect(wanted).toContainText("Assigned to the real-money bot")
+    await refusedOnce(problems)
+  })
+
+  test("asks before it ends a paper run that began after the page was loaded", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    const main = await open(page, context, "set")
+    const wanted = await openRow(main, LEARNED_12)
+    await wanted
+      .getByRole("button", { name: `Assign to the paper bot: ${LEARNED_12}` })
+      .click()
+    const dialog = page.getByRole("dialog")
+    await startPaperRunElsewhere(page)
+    await dialog.getByRole("button", { name: "Trade only this one" }).click()
+    // The button that ends the run is never there without the question about it.
+    await expect(
+      dialog.getByRole("button", { name: "End the run and assign" })
+    ).toBeEnabled()
+    await expect(dialog).toContainText("End the paper run?")
+    await expect(dialog).toContainText("which cannot be taken up again")
+    await expect(
+      dialog.getByRole("region", { name: "What the bot trades now" })
+    ).toContainText("It is on the paper run.")
+    await looksRight(page, "strategies-paper-run-elsewhere")
+    await dialog.getByRole("button", { name: "Not now" }).click()
+    await expect(dialog).toBeHidden()
+    await expect(wanted).not.toContainText("Assigned to the paper bot")
+    await refusedOnce(problems)
+  })
+
+  test("says why a proposal moved nothing and what that bot trades now, also when no other is left", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    const main = await open(page, context)
+    await main.getByRole("button", { name: /^Suggestions/ }).click()
+    const proposal = main
+      .getByRole("listitem")
+      .filter({ hasText: "For the paper bot" })
+    await proposal.getByRole("button", { name: /^Move the paper bot/ }).click()
+    // An agent was faster, with another strategy for each bot: nothing is left to propose.
+    await assignElsewhere(page, "real", "version:learned-odds@12")
+    await assignElsewhere(page, "paper", "version:learned-odds@12")
+    const dialog = page.getByRole("dialog", { name: "Trade this version?" })
+    await dialog.getByRole("button", { name: /^Move the paper bot/ }).click()
+    await expect(dialog).toBeHidden()
+    await expect(row(main, LEARNED_12)).toContainText("Paper")
+    await expect(proposal).toHaveCount(0)
+    await expect(
+      main.getByRole("button", { name: "Suggestions", exact: true })
+    ).toBeVisible()
+    await expect(
+      main.getByText("have changed since this was prepared")
+    ).toBeVisible()
+    await expect(
+      main.getByRole("region", { name: "What the paper bot trades now" })
+    ).toContainText(LEARNED_12)
+    await looksRight(page, "strategies-proposal-refused")
     await refusedOnce(problems)
   })
 

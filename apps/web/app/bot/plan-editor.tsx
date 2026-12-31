@@ -109,12 +109,13 @@ export function ChangeStrategies({
     )
   }
   const assign = async (legs: SetLeg[], on: BotPlan | null): Promise<void> => {
-    const { planNow } = await send(madeFor({ kind: "assign_set", legs }, on))
-    if (planNow === undefined) return
+    const { botNow } = await send(madeFor({ kind: "assign_set", legs }, on))
+    if (botNow === undefined) return
+    const { plan: now } = botNow.control
     // Back to what was entered, which now stands against the plan of now.
     setAsking(false)
     setDraft(
-      (was) => was && { ...was, plan: planNow, isChecked: true, isNewer: true }
+      (was) => was && { ...was, plan: now, isChecked: true, isNewer: true }
     )
   }
   return (

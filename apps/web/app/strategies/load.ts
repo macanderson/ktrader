@@ -7,7 +7,7 @@
  * The page lists every strategy but those that the owner deleted (`deleted.ts`).
  */
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
-import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
+import { isBotSilent } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import {
@@ -61,11 +61,9 @@ import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
 import { type BotTools, readBot } from "../api/bot/service"
-import { planKey } from "../bot/plan-set"
-import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
+import { stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading, SetupTests } from "../bot/api"
-import { isPlanUnknown } from "../bot/reading"
 import { readSetupTests } from "../bot/setup-tests"
 import type { RunView } from "../../lib/backtest/api"
 import { readRecord } from "../../lib/backtest/server/record"
@@ -73,6 +71,7 @@ import { logError } from "../../server/log"
 import { type DeletedStrategy, readDeletedStrategies } from "./deleted"
 import { marketName } from "./markets"
 import { hashOf } from "./hash"
+import { assignedPlan, heldBy } from "./held"
 import { NEWEST_TRIALS, type StrategyRef } from "./names"
 import { type Proposal, proposalsFor } from "./proposals"
 import { type NamedTrack, readTracks } from "./tracks"
@@ -193,13 +192,13 @@ export interface StrategiesRead {
   strategies: { id: string; name: string; note: string; rows: StrategyRow[] }[]
   /** The owner's saved rules, and rules that a bot traded or was given and that are nowhere else. */
   own: StrategyRow[]
-  /** What any other strategy does to the paper run that the paper bot is on (`endsPaperRunWords`). Null while it is on none. */
+  /** `Held.paperRunEnds` of the paper bot. */
   paperRunEnds: string | null
-  /** How many strategies each bot trades, or will from its next start on. 1 for a bot that nobody can read. */
+  /** `Held.strategiesOn` of each bot. */
   strategiesOn: Record<BotSide, number>
-  /** True for a bot that was given a strategy and can trade another one beside it. */
+  /** `Held.canAdd` of each bot. */
   canAdd: Record<BotSide, boolean>
-  /** Names the plan that each bot was read with (`planKey`): what "Assign" replaces. A bot that nobody can read has the name of none, so the server refuses the press if it has one. */
+  /** `Held.onPlan` of each bot. */
   onPlan: Record<BotSide, string>
   /** What the owner deleted and can put back, the newest first. */
   deleted: DeletedRow[]
@@ -524,12 +523,6 @@ const inOrder = (series: readonly string[]): string[] => {
   return [...new Set(series)].sort((a, b) => place(a) - place(b))
 }
 
-/** The plan of the next start of a bot, or of the run it is on. Null while nobody can tell. */
-const assignedPlan = (reading: BotReading | null): BotPlan | null =>
-  reading === null || isPlanUnknown(reading)
-    ? null
-    : (reading.control.plan ?? defaultPlan())
-
 /** What the next start of a bot trades, or the run it is on: one strategy, or a set of them. Null while nobody can tell. */
 function assignedHashes(reading: BotReading | null): (string | null)[] | null {
   const plan = assignedPlan(reading)
@@ -581,13 +574,6 @@ function onDutyOf(reading: BotReading | null): OnDuty[] {
       isRunning: running.some((other) => isSame(one, other)),
     }))
 }
-
-/** A bot that nobody chose a strategy for has none to keep: its first start would take the default one. */
-const canAddTo = (reading: BotReading | null): boolean =>
-  assignedHashes(reading) !== null &&
-  reading !== null &&
-  reading.control.plan !== null &&
-  knowsSets(reading.status)
 
 /** What the bot says of its run while it is on one. Null else, and while the bot is silent. */
 function runningStatus(reading: BotReading | null): BotReading["status"] {
@@ -917,22 +903,18 @@ export async function readEverything(
     unnamed(hash, `run:${newestRun}`, rule)
   for (const [hash, { id, rule }] of backtests)
     unnamed(hash, `trial:${id}`, rule)
+  const onPaper = heldBy(readings.paper)
+  const withMoney = heldBy(readings.real)
   return {
     strategies,
     own,
-    paperRunEnds: readings.paper && endsPaperRunWords(readings.paper),
+    paperRunEnds: onPaper.paperRunEnds,
     strategiesOn: {
-      paper: assigned.paper?.length ?? 1,
-      real: assigned.real?.length ?? 1,
+      paper: onPaper.strategiesOn,
+      real: withMoney.strategiesOn,
     },
-    canAdd: {
-      paper: canAddTo(readings.paper),
-      real: canAddTo(readings.real),
-    },
-    onPlan: {
-      paper: planKey(readings.paper?.control.plan ?? null),
-      real: planKey(readings.real?.control.plan ?? null),
-    },
+    canAdd: { paper: onPaper.canAdd, real: withMoney.canAdd },
+    onPlan: { paper: onPaper.onPlan, real: withMoney.onPlan },
     deleted: gone
       .flatMap(({ hash, name, deletedTs, wasSaved }) => {
         const row = byHash.get(hash)

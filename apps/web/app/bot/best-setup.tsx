@@ -135,7 +135,7 @@ export function BestSetup({
   const [done, setDone] = React.useState<string | null>(null)
   // As it was pressed. The page reads on, and the question must not change under a finger.
   const [pressed, setPressed] = React.useState<
-    (SetupChoice & Pick<Sent, "planNow">) | null
+    (SetupChoice & Pick<Sent, "botNow">) | null
   >(null)
   const [isAsking, setAsking] = React.useState(false)
   const { isSending, problem, send, forget } = useSend(onCommand, (sent) => {
@@ -200,17 +200,17 @@ export function BestSetup({
                 sending: button.sending,
               }
             }
-            planNow={pressed?.planNow}
+            botNow={pressed?.botNow}
             isOpen={isAsking}
             isBusy={isSending}
             problem={problem}
             close={() => setAsking(false)}
             onYes={() => {
               if (pressed === null) return
-              void send(pressed.command).then(({ planNow }) => {
-                if (planNow === undefined) return
-                const command = madeFor(pressed.command, planNow)
-                setPressed({ ...pressed, command, planNow })
+              void send(pressed.command).then(({ botNow }) => {
+                if (botNow === undefined) return
+                const command = madeFor(pressed.command, botNow.control.plan)
+                setPressed({ ...pressed, command, botNow })
               })
             }}
           />

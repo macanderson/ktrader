@@ -5,7 +5,7 @@
 import { expect } from "@playwright/test"
 import type { BrowserContext, Locator, Page } from "@playwright/test"
 
-import { PATHS } from "../app/bot/api"
+import { type BotCommand, PATHS } from "../app/bot/api"
 import { type BotSide, withBot } from "../app/bot/side"
 
 import type { BotScene } from "./bot-samples"
@@ -31,20 +31,29 @@ export async function ask(
   return name
 }
 
-/** Assigns a strategy the way another device or an agent does, while the page stays as it is. */
-export async function assignElsewhere(
+/** Gives a bot a command the way another device or an agent does, while the page stays as it is. */
+async function commandElsewhere(
   page: Page,
   side: BotSide,
-  strategy: string
+  command: BotCommand
 ): Promise<void> {
   const answer = await page.request.post(withBot(PATHS.commands, side), {
-    data: { kind: "assign", strategy },
+    data: command,
     headers: { "sec-fetch-site": "same-origin" },
   })
   expect(answer.status()).toBe(200)
 }
 
-/** The one refusal of a test that uses `assignElsewhere` is no error of the page. Anything else that went wrong stays one. */
+export const assignElsewhere = (
+  page: Page,
+  side: BotSide,
+  strategy: string
+): Promise<void> => commandElsewhere(page, side, { kind: "assign", strategy })
+
+export const startPaperRunElsewhere = (page: Page): Promise<void> =>
+  commandElsewhere(page, "paper", { kind: "paper_run", starts: true })
+
+/** The one refusal of a test that changed the bot elsewhere is no error of the page. Anything else that went wrong stays one. */
 export async function refusedOnce(problems: string[]): Promise<void> {
   const known = /^409: .*\/api\/bot\/commands\?|^console: .* status of 409 /
   await expect

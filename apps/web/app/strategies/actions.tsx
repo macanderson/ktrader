@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
 import { Explain } from "@ktrader/ui/kit/explain"
+import { Folded } from "@ktrader/ui/kit/folded"
 import { cn } from "@ktrader/ui/lib/utils"
 import { CheckIcon } from "lucide-react"
 import type { Route } from "next"
@@ -22,9 +23,8 @@ import * as React from "react"
 import { NotNow, Problem } from "@/app/bot/actions"
 import type { BotCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
-import { planKey } from "@/app/bot/plan-set"
 import { type BotSide, botPath } from "@/app/bot/side"
-import { doneWords, planNowOf, type Sent } from "@/app/bot/store"
+import { botNowOf, doneWords, type Sent } from "@/app/bot/store"
 import {
   moveWords,
   proposalTitle,
@@ -38,6 +38,7 @@ import {
   TradesNow,
 } from "@/components/strategies/confirm"
 
+import { type Held, heldBy } from "./held"
 import type { StrategiesRead, StrategyRow } from "./load"
 import type { StrategyRef } from "./names"
 import { scoreBook, type ScoreBook } from "./picked"
@@ -58,7 +59,7 @@ export async function sendTo(
   return {
     ok: false,
     text: reply.refusal === "offline" ? OFFLINE : reply.refusal.error,
-    ...planNowOf(reply.refusal),
+    ...botNowOf(reply.refusal),
   }
 }
 
@@ -96,7 +97,7 @@ export function useRequest(onDone?: () => void, next?: Route) {
     const answer = await work()
     setBusy(null)
     setEnded(answer)
-    if (answer.ok || answer.planNow !== undefined) {
+    if (answer.ok || answer.botNow !== undefined) {
       startReading(() => {
         if (answer.ok && next !== undefined) router.push(next)
         router.refresh()
@@ -108,14 +109,20 @@ export function useRequest(onDone?: () => void, next?: Route) {
   return { busy, ended, isReading, run, forget: () => setEnded(null) }
 }
 
-/** What `asksFirst` goes by. */
-type Before = Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">
+/** What the page knows of both bots, for "Assign". */
+type Before = Pick<
+  StrategiesRead,
+  "paperRunEnds" | "strategiesOn" | "canAdd" | "onPlan"
+>
 
 /** What "Assign" was pressed for. */
-interface Asked extends Pick<Sent, "planNow"> {
+interface Asked extends Pick<Sent, "botNow"> {
   side: BotSide
-  /** The plan that the page showed at the press, or the one of the last refusal. */
-  onPlan: string
+  /**
+   * What the bot had when the page was read, or by the last refusal. The question and the
+   * command both go by it, so nobody is asked about one plan and replaces another.
+   */
+  held: Held
 }
 
 /** What is asked before a strategy goes to a bot, above the list of what the bot trades then. */
@@ -135,13 +142,12 @@ const endsRun = (paperRunEnds: string, yes: string): Asks => ({
 /** An older bot trades one strategy at a time, so it is not told about a second one. */
 function asksFirst(
   side: BotSide,
-  { paperRunEnds, strategiesOn, canAdd }: Before
+  { paperRunEnds, strategiesOn: count, canAdd }: Held
 ): Asks {
-  if (side === "paper" && paperRunEnds !== null)
+  if (paperRunEnds !== null)
     return endsRun(paperRunEnds, "End the run and assign")
-  const count = strategiesOn[side]
   const isOne = count < 2
-  if (isOne && !canAdd[side])
+  if (isOne && !canAdd)
     return {
       title: "Trade this strategy?",
       text: `The ${BOT_NAMES[side]} gets this strategy. A bot that is on changes over by itself.`,
@@ -176,14 +182,12 @@ export function AssignButtons({
   >
   /** For a page that asked for the strategy itself: it has to ask again. */
   onAssigned?: () => void
-} & Before &
-  Pick<StrategiesRead, "onPlan">) {
+} & Before) {
   const { busy, ended, isReading, run, forget } = useRequest(onAssigned)
   const [isAsking, setAsking] = React.useState(false)
   // It stays when the dialog closes, so that the words do not go before the dialog does.
   const [asked, setAsked] = React.useState<Asked | null>(null)
-  const asks =
-    asked && asksFirst(asked.side, { paperRunEnds, strategiesOn, canAdd })
+  const asks = asked && asksFirst(asked.side, asked.held)
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2.5">
@@ -201,7 +205,15 @@ export function AssignButtons({
               aria-label={`Assign to the ${BOT_NAMES[side]}: ${row.title}`}
               onClick={() => {
                 forget()
-                setAsked({ side, onPlan: onPlan[side] })
+                setAsked({
+                  side,
+                  held: {
+                    paperRunEnds: side === "paper" ? paperRunEnds : null,
+                    strategiesOn: strategiesOn[side],
+                    canAdd: canAdd[side],
+                    onPlan: onPlan[side],
+                  },
+                })
                 setAsking(true)
               }}
               className="touch-target"
@@ -234,21 +246,21 @@ export function AssignButtons({
         isOpen={isAsking}
         isBusy={busy !== null}
         problem={ended?.ok === false ? ended.text : null}
-        planNow={asked?.planNow}
+        botNow={asked?.botNow}
         close={() => setAsking(false)}
         onYes={() => {
           if (asked === null) return
-          const { side } = asked
+          const { side, held } = asked
           void run(side, () =>
             sendTo(side, {
               kind: "assign",
               strategy: row.ref,
-              onPlan: asked.onPlan,
+              onPlan: held.onPlan,
             })
-          ).then(({ ok, planNow }) => {
+          ).then(({ ok, botNow }) => {
             if (ok) setAsking(false)
-            else if (planNow !== undefined)
-              setAsked({ side, onPlan: planKey(planNow), planNow })
+            else if (botNow !== undefined)
+              setAsked({ side, held: heldBy(botNow), botNow })
           })
         }}
         other={
@@ -272,7 +284,8 @@ export function AssignButtons({
 
 /**
  * What the last days propose, each with the one press that carries it out. Nothing else
- * sends a proposal's command: no timer, no job and no load of the page.
+ * sends a proposal's command: no timer, no job and no load of the page. How a press ended
+ * stays here also when no proposal is left.
  */
 export function Proposals({
   proposals,
@@ -288,101 +301,110 @@ export function Proposals({
   const move = ({ key, side, command }: Proposal): Promise<Sent> =>
     run(key, () => sendTo(side, command))
   const runEnds = asked?.side === "paper" ? paperRunEnds : null
+  const count = proposals.length
+  if (count === 0 && ended === null) return null
   return (
-    <div className="grid gap-5">
-      {/* Outside the cards: the one that was pressed is gone once its bot has moved. */}
-      <p
-        aria-live="polite"
-        className={cn(
-          "text-ui font-medium",
-          ended === null && "sr-only",
-          ended?.ok === false && "text-destructive"
+    <Folded title={count === 0 ? "Suggestions" : `Suggestions (${count})`}>
+      <div className="grid gap-5">
+        {/* Outside the cards: the one that was pressed is gone once its bot has moved. */}
+        <p
+          aria-live="polite"
+          className={cn(
+            "text-ui font-medium",
+            ended === null && "sr-only",
+            ended?.ok === false && "text-destructive"
+          )}
+        >
+          {ended?.text}
+        </p>
+        {ended?.botNow !== undefined && asked !== null && (
+          <TradesNow
+            plan={ended.botNow.control.plan}
+            bot={BOT_NAMES[asked.side]}
+          />
         )}
-      >
-        {ended?.text}
-      </p>
-      {ended?.planNow !== undefined && <TradesNow plan={ended.planNow} />}
-      <ul className="grid gap-5">
-        {proposals.map((proposal) => {
-          const { key, side } = proposal
-          const ends = side === "paper" ? paperRunEnds : null
-          const title = proposalTitle(proposal)
-          return (
-            <li
-              key={key}
-              className="grid min-w-0 content-start gap-3 rounded-xl border bg-card p-5 md:p-6"
-            >
-              <div className="grid gap-1">
-                <p className="text-ui text-muted-foreground">
-                  For the {BOT_NAMES[side]}
-                </p>
-                <h3 className="text-lg headline">{title}</h3>
-              </div>
-              <ul className="grid gap-1 text-ui tabular-nums">
-                {proposalSums(proposal).map((sums) => (
-                  <li key={sums}>{sums}</li>
-                ))}
-              </ul>
-              {ends !== null && (
-                <p className="max-w-[75ch] text-ui text-soft">{ends}</p>
-              )}
-              <div className="flex items-center gap-1.5">
-                <Button
-                  disabled={busy !== null || isReading}
-                  aria-label={`${moveWords(side)}: ${title}`}
-                  onClick={() => {
-                    forget()
-                    setAsked(proposal)
-                    setAsking(true)
-                  }}
-                  className="touch-target"
-                >
-                  {busy === key ? "Moving" : moveWords(side)}
-                </Button>
-                <Explain about="this proposal" isLong>
-                  {proposalWords(proposal).map((words) => (
-                    <p key={words}>{words}</p>
-                  ))}
-                  <p>
-                    Everything else stays: the other strategies, the coins, the
-                    shares, and the money settings. A bot that is on changes
-                    over by itself.
+        <ul className="grid gap-5">
+          {proposals.map((proposal) => {
+            const { key, side } = proposal
+            const ends = side === "paper" ? paperRunEnds : null
+            const title = proposalTitle(proposal)
+            return (
+              <li
+                key={key}
+                className="grid min-w-0 content-start gap-3 rounded-xl border bg-card p-5 md:p-6"
+              >
+                <div className="grid gap-1">
+                  <p className="text-ui text-muted-foreground">
+                    For the {BOT_NAMES[side]}
                   </p>
-                </Explain>
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-      <ConfirmStrategies
-        ask={
-          asked && {
-            ...(runEnds === null
-              ? { title: "Trade this version?", yes: moveWords(asked.side) }
-              : endsRun(runEnds, "End the run and move")),
-            lines: [
-              runEnds === null
-                ? `${proposalTitle(asked)} for the ${BOT_NAMES[asked.side]}. This is all that it trades then.`
-                : endsRun(runEnds, "").text,
-            ],
-            plan: asked.plan,
-            scores,
-            sending: "Moving",
+                  <h3 className="text-lg headline">{title}</h3>
+                </div>
+                <ul className="grid gap-1 text-ui tabular-nums">
+                  {proposalSums(proposal).map((sums) => (
+                    <li key={sums}>{sums}</li>
+                  ))}
+                </ul>
+                {ends !== null && (
+                  <p className="max-w-[75ch] text-ui text-soft">{ends}</p>
+                )}
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    disabled={busy !== null || isReading}
+                    aria-label={`${moveWords(side)}: ${title}`}
+                    onClick={() => {
+                      forget()
+                      setAsked(proposal)
+                      setAsking(true)
+                    }}
+                    className="touch-target"
+                  >
+                    {busy === key ? "Moving" : moveWords(side)}
+                  </Button>
+                  <Explain about="this proposal" isLong>
+                    {proposalWords(proposal).map((words) => (
+                      <p key={words}>{words}</p>
+                    ))}
+                    <p>
+                      Everything else stays: the other strategies, the coins,
+                      the shares, and the money settings. A bot that is on
+                      changes over by itself.
+                    </p>
+                  </Explain>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+        <ConfirmStrategies
+          ask={
+            asked && {
+              ...(runEnds === null
+                ? { title: "Trade this version?", yes: moveWords(asked.side) }
+                : endsRun(runEnds, "End the run and move")),
+              lines: [
+                runEnds === null
+                  ? `${proposalTitle(asked)} for the ${BOT_NAMES[asked.side]}. This is all that it trades then.`
+                  : endsRun(runEnds, "").text,
+              ],
+              plan: asked.plan,
+              scores,
+              sending: "Moving",
+            }
           }
-        }
-        isOpen={isAsking}
-        isBusy={busy !== null}
-        problem={ended?.ok === false ? ended.text : null}
-        close={() => setAsking(false)}
-        onYes={() => {
-          if (asked !== null)
-            void move(asked).then(({ ok, planNow }) => {
-              // A proposal fits one plan only. The page reads those for the plan of now.
-              if (ok || planNow !== undefined) setAsking(false)
-            })
-        }}
-      />
-    </div>
+          isOpen={isAsking}
+          isBusy={busy !== null}
+          problem={ended?.ok === false ? ended.text : null}
+          close={() => setAsking(false)}
+          onYes={() => {
+            if (asked !== null)
+              void move(asked).then(({ ok, botNow }) => {
+                // A proposal fits one plan only. The page reads those for the plan of now.
+                if (ok || botNow !== undefined) setAsking(false)
+              })
+          }}
+        />
+      </div>
+    </Folded>
   )
 }
 
