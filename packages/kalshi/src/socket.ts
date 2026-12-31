@@ -141,8 +141,8 @@ export interface SocketStatus {
   clockGapMs: number | null
   /** What is wrong, as one sentence. */
   problem: string | null
-  /** The official index, which not every key may read. */
-  index: Pick<SocketStatus, "lastTs" | "delayMs" | "problem">
+  /** The official index. `isRefused`: this key may not read it, or Kalshi turned the whole key down. */
+  index: Pick<SocketStatus, "isRefused" | "lastTs" | "delayMs" | "problem">
 }
 
 export class KalshiSocket {
@@ -250,6 +250,7 @@ export class KalshiSocket {
       clockGapMs,
       problem,
       index: {
+        isRefused: isRefused || this.connection.refusal(INDEX) !== null,
         lastTs: this.indexSeenTs,
         delayMs: this.indexDelayMs,
         problem: this.indexProblem(this.now()),

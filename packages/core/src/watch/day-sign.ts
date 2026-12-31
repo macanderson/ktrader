@@ -39,6 +39,7 @@
  *
  * The first `fillDays` days with a reading only fill the past. After that every day
  * either gives evidence or is refused, and a day that was never fed counts as refused.
+ * A day on which the market behind the series is closed is neither (`IsClosedDay`).
  * After an alarm the detector starts again at zero and the window stays.
  */
 import {
@@ -100,12 +101,19 @@ export interface DaySign {
   detector: EDetector
   /** Days whose evidence went in. */
   counted: number
-  /** Days after the filling that gave no evidence: without a reading, with too few days of their kind, or never fed. More than a few means that the feed is broken or the kinds are too fine. */
+  /** Days after the filling that gave no evidence: without a reading, with too few days of their kind, or never fed. Closed days are not among them (`IsClosedDay`). More than a few means that the feed is broken or the kinds are too fine. */
   refused: number
   alarms: number
   /** The day of the last alarm. Null when there was none. */
   lastAlarmPlace: number | null
 }
+
+/**
+ * Whether the market behind the series is closed on the whole of a day, told by its
+ * place: a weekend or a holiday of a price that is not made around the clock. Such a day
+ * without a reading is no fault, so it is not refused.
+ */
+export type IsClosedDay = (place: number) => boolean
 
 export type DaySignOutcome =
   /** The rule cannot be used: `daySignRuleProblem` says why. Nothing changed. */
@@ -116,6 +124,8 @@ export type DaySignOutcome =
   | "filling"
   /** Refused: nothing was measured, or the value is no number. */
   | "no_reading"
+  /** Not refused: nothing was measured, and nothing could be on a closed day (`IsClosedDay`). */
+  | "closed"
   /** Refused: fewer than `leastSame` days of its kind in the window. */
   | "too_few_same"
   /** Its evidence went in. */
@@ -196,11 +206,13 @@ function placeInWindow(
  * The sign after one more day.
  *
  * @param day Days come in the order of their places. A place that is left out counts as a day without a reading.
+ * @param isClosed Left out: no day is closed, as for a price that is made around the clock.
  */
 export function addSignDay(
   rule: DaySignRule,
   sign: DaySign,
-  day: SignDay
+  day: SignDay,
+  isClosed?: IsClosedDay
 ): DaySignStep {
   const unchanged = (outcome: DaySignOutcome): DaySignStep => ({
     sign,
@@ -234,6 +246,7 @@ export function addSignDay(
       : [...kept, { place, value: reading.value, kind: reading.kind }]
 
   const base = { ...sign, past, lastPlace: place, readings }
+  const isShut = reading === null && (isClosed?.(place) ?? false)
 
   // The day that completes the past fills it too.
   if (
@@ -242,7 +255,7 @@ export function addSignDay(
   )
     return {
       sign: base,
-      outcome: "filling",
+      outcome: isShut ? "closed" : "filling",
       high,
       level: eDetectorLevel(sign.detector),
       share: alarmShare(sign.detector, rule.runLength),
@@ -250,10 +263,13 @@ export function addSignDay(
     }
 
   // Places that were left out had no reading. They are refused like a day that was fed without one.
-  const leftOut = sign.lastPlace === null ? 0 : place - sign.lastPlace - 1
+  let leftOut = sign.lastPlace === null ? 0 : place - sign.lastPlace - 1
+  if (isClosed)
+    for (let one = place - leftOut; one < place; one++)
+      if (isClosed(one)) leftOut--
   // shiftEvidence gives null only for a place outside 0 to 1, which a place with a tie never is.
   const evidence = high === null ? null : shiftEvidence(high, rule.side)
-  const fed = addEvidence(sign.detector, evidence)
+  const fed = isShut ? sign.detector : addEvidence(sign.detector, evidence)
   const alarm = isAlarm(fed, rule.runLength)
   return {
     sign: {
@@ -262,16 +278,18 @@ export function addSignDay(
         ? startEDetector(1)
         : { ...fed, refused: fed.refused + leftOut },
       counted: sign.counted + (evidence === null ? 0 : 1),
-      refused: sign.refused + leftOut + (evidence === null ? 1 : 0),
+      refused: sign.refused + leftOut + (evidence === null && !isShut ? 1 : 0),
       alarms: sign.alarms + (alarm ? 1 : 0),
       lastAlarmPlace: alarm ? place : sign.lastAlarmPlace,
     },
     outcome:
       evidence !== null
         ? "counted"
-        : reading === null
-          ? "no_reading"
-          : "too_few_same",
+        : isShut
+          ? "closed"
+          : reading === null
+            ? "no_reading"
+            : "too_few_same",
     high,
     level: eDetectorLevel(fed),
     share: alarmShare(fed, rule.runLength),

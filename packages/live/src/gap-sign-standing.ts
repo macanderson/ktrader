@@ -75,7 +75,11 @@ export interface GapSignStanding {
   inDoubt: boolean
   /** Days whose evidence went in. */
   daysCounted: number
-  /** Days that could have scored and gave no evidence. More than a few: the feed is broken, or the kinds of day are too fine. */
+  /**
+   * Days that could have scored and gave no evidence. A day on which the price of the
+   * series is not made could not. More than a few: the feed is broken, or the kinds of
+   * day are too fine.
+   */
   daysRefused: number
   /**
    * Its newest days in a row without a reading (`gapSignUnreadDays`): too few of the

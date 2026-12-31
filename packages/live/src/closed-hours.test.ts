@@ -20,7 +20,7 @@ import { createBarsLoader, eventsIn, isClosedDay, nextBars } from "./bars"
 import type { BarsLoader, BarsRest } from "./bars"
 import { readCandidateTests } from "./candidate-tests"
 import { systemClock } from "./clock"
-import { readGapSigns } from "./gap-signs"
+import { readGapSigns, startSavedGapSign, takeGapDay } from "./gap-signs"
 import { gapSignStandings } from "./gap-sign-standing"
 import { liveHealth } from "./health"
 import { createMinuteHistory } from "./history"
@@ -39,6 +39,7 @@ import { eventsAround } from "./listing"
 import { createDesk } from "./live-desk"
 import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
+import { BEGIN, dayOf, placeAt, planOf } from "./testing/gap-days"
 import { windowSpec } from "./testing/specs"
 
 vi.mock("@ktrader/kalshi/coin-rows", async (original) => {
@@ -69,7 +70,7 @@ const LIVE: SocketStatus = {
   clockGapMs: 0,
   isRefused: false,
   problem: null,
-  index: { lastTs: null, delayMs: null, problem: null },
+  index: { isRefused: false, lastTs: null, delayMs: null, problem: null },
 }
 
 describe("listing", () => {
@@ -352,6 +353,46 @@ describe("the jobs that read the saved days", () => {
       ["2026-12-26", 0],
       ["2026-12-27", 0],
     ])
+  })
+})
+
+describe("a gap sign that scores", () => {
+  /** How the small sign of a series stands after five weeks in which no market closed at a weekend or at Christmas. */
+  const standingOf = (dataset: string, isLost = (_: number) => false) => {
+    const plan = planOf(dataset)
+    let saved = startSavedGapSign()
+    for (let day = 0; day < 35; day++) {
+      const isOpen = isTradingMinute(
+        CLOSES_AT_NIGHT,
+        BEGIN + day * DAY + 17 * HOUR
+      )
+      const markets = isOpen && !isLost(day) ? dayOf(day, 70 + (day % 5)) : []
+      const next = takeGapDay(plan, saved, placeAt(day), markets)
+      if (!next) throw new Error(`The sign refused the made-up day ${day}.`)
+      saved = next
+    }
+    const [standing] = gapSignStandings({ signs: { [dataset]: saved } }, 35, [
+      plan,
+    ])
+    if (!standing) throw new Error("The sign is not told.")
+    return standing
+  }
+
+  it("refuses no weekend and no holiday of a price that has them, and every day that is lost", () => {
+    const ether = standingOf(ETHER.dataset)
+    expect(ether).toMatchObject({
+      stage: "watching",
+      daysRefused: 0,
+      unreadDays: 0,
+    })
+    const closed = ether.days.filter(({ outcome }) => outcome === "closed")
+    // Five weekends, and Christmas on a Friday.
+    expect(closed).toHaveLength(11)
+    expect(ether.daysCounted + closed.length).toBe(35 - 3)
+    // A Wednesday without a market is a fault.
+    expect(standingOf(ETHER.dataset, (day) => day === 17).daysRefused).toBe(1)
+    // So is each of these days for a price that is made around the clock.
+    expect(standingOf("sol-15m").daysRefused).toBe(11 - 1)
   })
 })
 
