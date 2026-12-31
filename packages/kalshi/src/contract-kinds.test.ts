@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { BITCOIN_HOURLY, COINS, TESTED_SERIES, UPDOWN_SERIES } from "./coins"
+import { BITCOIN_HOURLY, TESTED_SERIES, UPDOWN_SERIES } from "./coins"
 import { factsOf, placeOf, SERIES_FACTS } from "./contract-kinds"
 import { specFrom } from "./normalize"
-import { ASSETS, KALSHI_SERIES } from "./series-rows"
+import { ASSETS, COINS, KALSHI_SERIES } from "./series-rows"
 import { SERIES } from "./tickers"
 
 const kindInApi = (series: string): string =>
@@ -62,6 +62,8 @@ describe("the list", () => {
   it("names every series and every asset once", () => {
     const series = KALSHI_SERIES.map((one) => one.series)
     expect(new Set(series).size).toBe(series.length)
+    // Every row of COINS, also one that is not followed yet, which `COINS` of `coins.ts` leaves
+    // out: an asset with two rows would have two names and two classes.
     const assets = [...COINS, ...ASSETS].map(({ id }) => id)
     expect(new Set(assets).size).toBe(assets.length)
   })

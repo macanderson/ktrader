@@ -576,7 +576,6 @@ export function BotRecord({
           </p>
         </>
       }
-      fact={ready?.isCut && "Only the newest 5,000 trades are counted"}
       action={
         ready?.run && (
           <Segmented

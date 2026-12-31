@@ -2,15 +2,23 @@
 # Terraform with the state in this account's own bucket. The repository is public, so
 # account numbers are looked up here and never written down.
 #
-#   terraform/run.sh plan
-#   terraform/run.sh apply
+#   terraform/run.sh plan             the recorders: live/platform
+#   terraform/run.sh stella plan      Stella's server: live/stella
 set -euo pipefail
-export AWS_PROFILE="${AWS_PROFILE:-ktrader}" AWS_REGION=us-east-2
-cd "$(dirname "$0")/live/platform"
+# Terraform reads the first name, the AWS CLI the second.
+export AWS_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2
+# Keys in the environment, as in a cloud session, need no profile.
+if [[ -z ${AWS_ACCESS_KEY_ID:-} ]]; then export AWS_PROFILE="${AWS_PROFILE:-ktrader}"; fi
+root=platform
+if [[ -d $(dirname "$0")/live/${1:-} && -n ${1:-} ]]; then
+  root=$1
+  shift
+fi
+cd "$(dirname "$0")/live/$root"
 account=$(aws sts get-caller-identity --query Account --output text)
 state="ktrader-terraform-$account"
 
-if ! aws s3api head-bucket --bucket "$state" 2>/dev/null; then
+if ! aws s3api head-bucket --bucket "$state" >/dev/null 2>&1; then
   aws s3api create-bucket --bucket "$state" \
     --create-bucket-configuration "LocationConstraint=$AWS_REGION" >/dev/null
   aws s3api put-public-access-block --bucket "$state" --public-access-block-configuration \
@@ -30,7 +38,7 @@ if [[ -z $TF_VAR_alarm_topic ]]; then
 fi
 export TF_VAR_alarm_topic
 if [[ -z $TF_VAR_alarm_topic ]]; then
-  echo "Nobody will hear of a recorder that stops: the bot's stack has no address for alarms." \
+  echo "Nobody will hear of a machine that stops: the bot's stack has no address for alarms." \
     "\"The alarm\" in docs/bot-on-aws.md says how to set it." >&2
 fi
 

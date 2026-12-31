@@ -29,7 +29,8 @@ export interface SeriesFacts {
   kind: Named
 }
 
-const OTHER: Named = { id: "other", name: "Other" }
+/** The class and the kind of a series that is not in the list. */
+export const OTHER: Named = { id: "other", name: "Other" }
 
 const LENGTHS: Readonly<Record<number, string>> = {
   60: "Hourly",

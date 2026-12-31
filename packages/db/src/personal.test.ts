@@ -463,11 +463,16 @@ describe("the bot's record", () => {
       ["b00001", own],
       ["paper", old],
     ] as const) {
-      const trades = await personal.listTradeTallies(
-        ...([db, first, "paper", 10, undefined, botId] as const)
+      const trades = await personal.listTradeTallies(db, first, "paper", {
+        botId,
+      })
+      const legs = await personal.listLegTallies(db, first, "paper", { botId })
+      const orders = await personal.listOrderTallies(db, first, "paper", {
+        botId,
+      })
+      expect([...trades, ...legs, ...orders].map(({ runId }) => runId)).toEqual(
+        [id, id, id]
       )
-      const orders = await personal.listOrderTallies(db, first, "paper", botId)
-      expect([...trades, ...orders].map(({ runId }) => runId)).toEqual([id, id])
     }
     expect(await personal.listTradeTallies(db, first, "paper")).toHaveLength(2)
   })
@@ -523,10 +528,16 @@ describe("the bot's record", () => {
         fees: 90_000,
       },
     ])
-    expect(await personal.listTradeTallies(db, first, "paper", 1)).toHaveLength(
-      1
-    )
+    expect(
+      await personal.listTradeTallies(db, first, "paper", { limit: 1 })
+    ).toHaveLength(1)
     expect(await personal.listTradeTallies(db, first, "demo")).toEqual([])
+    const only = await personal.listTradeTallies(db, first, "paper", {
+      runId: "run-2",
+    })
+    expect(only.map(({ runId, ticker }) => [runId, ticker])).toEqual([
+      ["run-2", "WON"],
+    ])
   })
 
   it("adds the fills up for each strategy of a set, as the ids of its orders name it", async () => {

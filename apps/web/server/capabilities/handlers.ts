@@ -4,6 +4,7 @@ import { botListChanges, botListReaders } from "./bot-list"
 import { candidateChanges, candidateReaders } from "./candidates"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
+import { codingChanges, codingReaders } from "./coding"
 import type { Changes, Readers } from "./handler"
 import { marketReaders } from "./market"
 import { recordReaders } from "./records"
@@ -16,6 +17,7 @@ export const READERS: Readers = {
   ...strategyReaders,
   ...backtestReaders,
   ...candidateReaders,
+  ...codingReaders,
   ...botListReaders,
   chart_draw: buildChart,
   shepherd_read: readShepherd,
@@ -24,5 +26,6 @@ export const READERS: Readers = {
 export const CHANGES: Changes = {
   ...changes,
   ...candidateChanges,
+  ...codingChanges,
   ...botListChanges,
 }
