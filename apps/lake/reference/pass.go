@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net/url"
+	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -29,10 +32,39 @@ type recorder struct {
 	seen func(kind string, object json.RawMessage)
 
 	pages, lines, failures atomic.Int64
+
+	mu sync.Mutex
+	// For each list, the names of fields that an answer held beside the list.
+	beside map[string][]string
 }
 
-// unlisted gives, for each list, the names of the fields that Kalshi sent beside the list.
-func (r *recorder) unlisted() map[string][]string { return nil }
+// kept writes down the names of fields that an answer held beside its list, and says so
+// once for each name: such a field is new, or one that nobody asked for.
+func (r *recorder) kept(l list, beside map[string]json.RawMessage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.beside == nil {
+		r.beside = map[string][]string{}
+	}
+	for _, name := range slices.Sorted(maps.Keys(beside)) {
+		if at, found := slices.BinarySearch(r.beside[l.name], name); !found {
+			r.beside[l.name] = slices.Insert(r.beside[l.name], at, name)
+			log.Printf("kalshi sends %q beside the list %s (%s): kept in notes of the event `unlisted`", name, l.name, l.path)
+		}
+	}
+}
+
+// unlisted gives, for each list, the names of the fields that Kalshi sent beside the list
+// since this start.
+func (r *recorder) unlisted() map[string][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string][]string{}
+	for name, fields := range r.beside {
+		out[name] = slices.Clone(fields)
+	}
+	return out
+}
 
 func (r *recorder) note(kind, event string, fields map[string]any) error {
 	return r.out.write(streamOf[kind], r.now().UnixNano(), [][]byte{note(event, fields)})
@@ -43,7 +75,8 @@ func (r *recorder) note(kind, event string, fields map[string]any) error {
 func (r *recorder) ask(ctx context.Context, l list, more url.Values, cursor string) (page, error) {
 	query := maps.Clone(l.query)
 	maps.Copy(query, more)
-	said := map[string]any{"list": l.name, "path": l.path, "query": query.Encode()}
+	asked := query.Encode()
+	said := map[string]any{"list": l.name, "path": l.path, "query": asked}
 	if cursor != "" {
 		query.Set("cursor", cursor)
 	}
@@ -60,10 +93,14 @@ func (r *recorder) ask(ctx context.Context, l list, more url.Values, cursor stri
 		lines = append(lines, line(l.kind, l.path, got.sent, object))
 	}
 	said["rows"], said["more"] = len(p.objects), p.cursor != ""
+	if beside := besideLine(l, asked, p.beside); beside != nil {
+		lines = append(lines, beside)
+	}
 	lines = append(lines, note("page", said))
 	if err := r.out.write(streamOf[l.kind], got.at, lines); err != nil {
 		return page{}, err
 	}
+	r.kept(l, p.beside)
 	r.pages.Add(1)
 	r.lines.Add(int64(len(p.objects)))
 	if r.seen != nil {
@@ -98,6 +135,13 @@ func (r *recorder) every(ctx context.Context, l list, more url.Values, cursor st
 	}
 }
 
+// wholeWait is how long a whole list rests after it failed `failures` times in a row: a
+// minute, then twice as long each time, up to six hours. Without it a page that Kalshi
+// refuses every time would bring the pages before it again every minute, for ever.
+func wholeWait(failures int) time.Duration {
+	return min(time.Minute<<min(failures-1, 20), 6*time.Hour)
+}
+
 // whole asks a list from where the last try stopped to its last page.
 func (r *recorder) whole(ctx context.Context, l list) error {
 	p := r.state.read(l.name)
@@ -111,14 +155,23 @@ func (r *recorder) whole(ctx context.Context, l list) error {
 		return r.state.change(l.name, func(q *progress) { q.Cursor = next })
 	})
 	if err != nil {
-		var refused *refusal
-		if stuck || errors.As(err, &refused) {
-			// This cursor leads nowhere. The next try starts at the first page.
-			_ = r.state.change(l.name, func(q *progress) { q.Cursor, q.Began = "", 0 })
+		if ctx.Err() == nil {
+			var refused *refusal
+			now := r.now().Unix()
+			_ = r.state.change(l.name, func(q *progress) {
+				if stuck || errors.As(err, &refused) {
+					// This cursor leads nowhere. The next try starts at the first page.
+					q.Cursor, q.Began = "", 0
+				}
+				if q.Failures++; q.Failing == 0 {
+					q.Failing = now
+				}
+				q.Retry = now + int64(wholeWait(q.Failures)/time.Second)
+			})
 		}
 		return r.failed(ctx, l, err)
 	}
-	return r.state.change(l.name, func(q *progress) { q.Whole, q.Cursor, q.Began = p.Began, "", 0 })
+	return r.state.change(l.name, func(q *progress) { *q = progress{Whole: p.Began, Since: q.Since} })
 }
 
 // changed asks a list for what is newer than the last time that it was asked to its end.
@@ -144,6 +197,9 @@ func (r *recorder) failed(ctx context.Context, l list, err error) error {
 // due is true for a whole list that was never finished, or long enough ago.
 func (r *recorder) due(l list) bool {
 	p := r.state.read(l.name)
+	if r.now().Unix() < p.Retry {
+		return false
+	}
 	if p.Whole == 0 || p.Cursor != "" {
 		return true
 	}

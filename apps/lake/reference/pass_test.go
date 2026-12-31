@@ -495,6 +495,7 @@ func TestAWholeListThatKalshiRefusesIsTriedEverMoreSeldomAndHealthSaysSo(t *test
 	if err := r.wholeRound(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	h.caughtUp.Store(c.now().UnixNano())
 	if p := r.state.read(markets.name); p.Whole == 0 || p.Failures != 0 || p.Failing != 0 || p.Retry != 0 {
 		t.Fatalf("the list is whole now: %+v", p)
 	}
