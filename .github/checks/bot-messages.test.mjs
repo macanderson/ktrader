@@ -333,6 +333,9 @@ describe("the health of the jobs and the recorder", () => {
     assert.equal(status, 0)
     assert.match(stderr, /has to begin with https/)
     assert.deepEqual(asked(), [])
+    // messages.mjs tells the owner of it, as of any address that does not answer.
+    const { jobs, recorder } = health()
+    assert.deepEqual([jobs, recorder], [{ status: 0, body: null }, null])
   })
 
   it("does not take an address that is down for a recorder that is down", () => {

@@ -259,6 +259,24 @@ describe("the health of the jobs and the recorder", () => {
     expect(round({ jobs: late("news", "archive") })).toEqual([])
   })
 
+  it("is told again when a job is late again while another one never got well", () => {
+    const round = rounds()
+    const stuck = late("shepherd")
+    const both = late("shepherd", "news")
+    round({ jobs: stuck })
+    expect(round({ jobs: stuck })).toHaveLength(1)
+    round({ jobs: both })
+    expect(round({ jobs: both })).toHaveLength(1)
+    // One good round, or a web app that does not answer, forgets nothing.
+    for (const between of [stuck, quiet, quiet]) round({ jobs: between })
+    expect(round({ jobs: both })).toEqual([])
+    expect(round({ jobs: both })).toEqual([])
+    round({ jobs: stuck })
+    round({ jobs: stuck })
+    expect(round({ jobs: both })).toEqual([])
+    expect(round({ jobs: both })[0]?.text).toContain("The news job is late.")
+  })
+
   it("is told when nothing is late and the jobs are not well all the same", () => {
     const round = rounds()
     const full = {

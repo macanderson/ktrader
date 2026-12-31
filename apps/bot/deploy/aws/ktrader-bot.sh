@@ -200,7 +200,9 @@ ask_health() {
   address=${address%/}
   if [[ -n $address && $address != https://* ]]; then
     say "WEB_ADDRESS in Parameter Store has to begin with https://, so the web app is not asked." >&2
+    # The secret never goes there. To the owner it is an address that does not answer.
     address=""
+    [[ -z $secret ]] || jobs='{"status":0,"body":null}'
   fi
   if [[ -n $address && -n $secret ]]; then
     jobs=$(web_health "$address/api/jobs/health" "$secret") || return 1
@@ -208,7 +210,7 @@ ask_health() {
   # A recorder that records for good on this server is asked itself. Its trial is not.
   if grep -qs '^RECORDER_DATA_DIR=.*/live$' /etc/ktrader/mode.env; then
     recorder=$(health_of http://127.0.0.1:8787/health) || return 1
-  elif [[ $jobs != null ]]; then
+  elif [[ -n $address && $jobs != null ]]; then
     recorder=$(web_health "$address/api/recorder/health" "$secret") || return 1
     # Without an answer nobody knows. The message about the jobs says that the web app is away.
     [[ $(jq .status <<<"$recorder") != 0 ]] || recorder=null

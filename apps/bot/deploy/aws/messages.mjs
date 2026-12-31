@@ -470,7 +470,9 @@ const HEALTH_NAMES = {
 
 /**
  * Tells what was wrong in two rounds in a row. A deployment or a restart ends one round
- * badly and is no news.
+ * badly and is no news. What was told and is fine in two rounds in a row is forgotten, also
+ * while something else stays wrong: else a job that never gets well would leave every other
+ * one with a single message for good.
  *
  * @param {"jobs" | "recorder"} what
  * @param {{ wrong: string[], says: string[] }} found
@@ -495,8 +497,13 @@ function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
             ],
     }
   const fresh = wrong.filter((one) => last.includes(one) && !told.includes(one))
+  // A web app that is away or shuts the server out says nothing about any job.
+  const isBlind = wrong.includes("away") || wrong.includes("refused")
+  const open = isBlind
+    ? told
+    : told.filter((one) => wrong.includes(one) || last.includes(one))
   return {
-    memory: { last: wrong, told: [...told, ...fresh] },
+    memory: { last: wrong, told: [...open, ...fresh] },
     messages:
       fresh.length === 0
         ? []
