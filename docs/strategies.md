@@ -163,7 +163,7 @@ pages and in the tests.
 
 `versionOf(rule)` finds the strategy version that a rule belongs to, whatever its size.
 `runsByStrategy` in `results.ts` sorts a bot's runs by it, and `advanceStrategies` in
-`packages/live` follows every strategy version on Kalshi's prices. `docs/architecture.md`
+`packages/live` follows the strategy versions on Kalshi's prices. `docs/architecture.md`
 says how.
 
 ## The list and what the owner deletes

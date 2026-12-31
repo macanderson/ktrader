@@ -557,11 +557,15 @@ The strategies and their versions are a list in the code
 still tested each night, but it is no longer listed or offered. A result belongs to the rule that made it, whatever the size
 (`bodyHash`), so backtests and runs of any size count for the same version.
 
-`advanceStrategies` in `packages/live/src/strategies.ts` follows every version on Kalshi's
+`advanceStrategies` in `packages/live/src/strategies.ts` follows the versions on Kalshi's
 real prices with the other jobs. Each finished event is replayed with the backtester's own
 code (`playEvent`), one contract a trade, whether or not a bot trades it. All of it can be
 worked out again from Kalshi's past prices, so losing the document costs a few minutes and
 nothing else. A version that is new in the list gets the last 45 days too.
+
+The saved prices are one a minute. A version that they cannot answer (`savedDaysProblem`
+in `packages/core/src/sim/backtest.ts`) is not followed: the replay would trade it on
+another signal than the bot's. The page then says why it has no test.
 
 All price levels of an hour settle on one number, so an hour counts as one result however
 many levels a rule traded. The hour that ends at 5 PM in New York is left out, because its

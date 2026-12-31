@@ -488,6 +488,16 @@ export function barsProblem(
 }
 
 /**
+ * Why the days that the data job saved cannot answer a rule: they have one price a minute
+ * (`barsOf` in packages/live/src/bars.ts) and no sizes of orders. Null when they can.
+ */
+export function savedDaysProblem(rule: Rule): string | null {
+  return rule.entry.kind === "big_orders"
+    ? "The saved days do not say how large orders were, so this rule could never trade there."
+    : barsProblem(rule, 60)
+}
+
+/**
  * Why a rule cannot be tested on these markets, in words for its owner. Null when
  * it can. A rule that acts between two bars would get an answer that means nothing.
  * With an account, also why that account cannot trade the rule.
