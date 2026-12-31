@@ -14,8 +14,10 @@
  * (`candidateDayWaitsFor`).
  *
  * A day is one without markets only when the list of saved days says so
- * (`DatasetManifest.emptyDays`). The history job writes that line once the list holds a
- * day with markets, and no candidate can name a series before (`candidate-door.ts`).
+ * (`DatasetManifest.emptyDays`). The history job writes that line for a day for which
+ * nothing came back, and for one on which the price of the contracts is not made. It does
+ * so once the list holds a day with markets, and no candidate can name a series before
+ * (`candidate-door.ts`).
  * So a day that the job is past and that the list does not name is lost.
  */
 import type { MarketBars } from "@ktrader/core"

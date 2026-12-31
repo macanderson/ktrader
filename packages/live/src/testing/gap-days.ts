@@ -9,6 +9,7 @@ import type { Row } from "@ktrader/core/sim/testing"
 import type { DaySignRule } from "@ktrader/core/watch/day-sign"
 import type { DatasetShard, DocumentStore, EmptyDay } from "@ktrader/db"
 import { publishDataset, saveShard } from "@ktrader/db"
+import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import { startSavedGapSign, takeGapDay } from "../gap-signs"
 import type { GapSignPlan, SavedGapSign } from "../gap-signs"
@@ -76,6 +77,8 @@ export const planOf = (
   firstDay: number | null = 0,
   sign: Partial<DaySignRule> = {}
 ): GapSignPlan => ({
+  series:
+    UPDOWN_SERIES.find((one) => one.dataset === dataset)?.series ?? dataset,
   dataset,
   coin: dataset,
   rule: {

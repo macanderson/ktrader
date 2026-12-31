@@ -392,6 +392,15 @@ export function eventsIn(request: BarsRequest): number {
     : closesIn(request, upDown).length
 }
 
+/**
+ * Whether nothing of a series closes on the UTC day that ends at this midnight, because
+ * the price behind it is not made: a weekend or a holiday. Never true for a price that is
+ * made around the clock. A day on which Kalshi has nothing for another reason is not
+ * closed: something is missing then.
+ */
+export const isClosedDay = (series: PastSeries, dayEnd: number): boolean =>
+  eventsIn({ series, from: dayEnd - DAY + MINUTE, to: dayEnd }) === 0
+
 /** When the windows of a series close in a period. The weekly maintenance is not left out: Kalshi answers nothing for those. */
 function closesIn({ from, to }: BarsRequest, of: UpDownSeries): number[] {
   const step = windowMs(of)

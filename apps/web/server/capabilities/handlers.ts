@@ -12,6 +12,7 @@ import { marketReaders } from "./market"
 import { recordReaders } from "./records"
 import { readShepherd } from "./shepherd"
 import { strategyReaders } from "./strategies"
+import { underlyingReaders } from "./underlyings"
 
 export const READERS: Readers = {
   ...marketReaders,
@@ -22,6 +23,7 @@ export const READERS: Readers = {
   ...codingReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
+  ...underlyingReaders,
   chart_draw: buildChart,
   shepherd_read: readShepherd,
 }
