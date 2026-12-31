@@ -14,6 +14,9 @@
  * - **Width**: how the days of the tests differ, how far their average itself can be off, and the
  *   losses that a test of dear contracts has not seen yet (`lossesAhead`). A New York day is one
  *   observation. It is an even range around the average, so it is rough while a month is short.
+ *
+ * The range covers luck and an edge that fades. It does not cover a market in which a strategy finds more or
+ * fewer trades than in the tests, so more than 10 of 100 months can end outside of it: whoever shows it says so.
  */
 import { RECENT_DAYS } from "../account"
 import { studentInv } from "../math/student"

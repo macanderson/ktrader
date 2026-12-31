@@ -139,6 +139,8 @@ const plainMonthEnds = ({ low, middle, high }: MonthEnds) => ({
 /** What the run made in each month beside what the tests had projected for it. Whoever tells the sums tells the source with them. */
 const plainMonths = ({ basis, months }: ProjectedMonths) => ({
   restsOn: projectionSource(basis),
+  leavesOut:
+    "The range takes the days to come to be like those of the tests. With more or fewer trades than there, a month ends outside of it more often than 10 times in 100.",
   months: months.map(({ month, days, trades, made, projected, verdict }) => ({
     month,
     days: Math.round(days * 10) / 10,

@@ -105,7 +105,7 @@ export const MonthsAgainstTests = ({
 }) => (
   <Panel
     title="Month by month against the projection"
-    explain="The projection is what the tests from before the run say for as many days, at the size that the bot bought. Its low end is with no edge left and its high end with all the edge of the tests, without the worst and the best 5 of 100 months. The middles stand beside it."
+    explain="The projection is what the tests from before the run say for as many days, at the size that the bot bought. Its low end is with no edge left and its high end with all the edge of the tests, and the middles stand beside it. It takes the days to come to be like those of the tests: when the strategies find more or fewer trades than they did there, a month ends outside of it more often than luck alone would explain."
   >
     {projected === null ? (
       <p className="max-w-[75ch] text-ui text-muted-foreground">

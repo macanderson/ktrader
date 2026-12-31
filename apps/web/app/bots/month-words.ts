@@ -24,14 +24,19 @@ export const projectedWords = ({
 export const middlesWords = ({ whole, half, none }: Projection): string =>
   [whole, half, none].map(({ middle }) => plainDollars(middle)).join(" / ")
 
-/** What a month in the range does not show. Null where it does, or where the verdict says enough. */
-export const monthNote = ({
+/**
+ * What a month in the range says about the edge, because the range goes down to no edge at all: whether it
+ * made less than all of the edge would, or that such a month cannot tell. Null where the verdict says enough.
+ */
+export function monthNote({
   verdict,
+  made,
   projected,
-}: Pick<ProjectedMonth, "verdict" | "projected">): string | null =>
-  verdict === "within" && projected?.tellsEdge === false
-    ? "Cannot tell the edge from none"
-    : null
+}: Pick<ProjectedMonth, "verdict" | "made" | "projected">): string | null {
+  if (verdict !== "within" || projected === null) return null
+  if (made < projected.whole.low) return "Too low for all of the edge"
+  return projected.tellsEdge ? null : "Cannot tell the edge from none"
+}
 
 const dayWords = (day: string): string =>
   dayOfYear(Date.parse(`${day}T12:00:00Z`))

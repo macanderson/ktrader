@@ -26,13 +26,16 @@ describe("a month against its projection, in words", () => {
     expect(middlesWords(projected)).toMatch(/^\$25 \/ \$10 \/ .\$5$/)
   })
 
-  it("says when a month in the range proves nothing", () => {
-    expect(monthNote({ verdict: "within", projected })).toBe(
-      "Cannot tell the edge from none"
+  it("says what a month in the range shows of the edge, or that it proves nothing", () => {
+    const within = { verdict: "within", made: 5 * DOLLAR, projected } as const
+    expect(monthNote(within)).toBe("Cannot tell the edge from none")
+    // The low end with all the edge is ten dollars lost.
+    expect(monthNote({ ...within, made: -11 * DOLLAR })).toBe(
+      "Too low for all of the edge"
     )
     const sure = { ...projected, tellsEdge: true }
-    expect(monthNote({ verdict: "within", projected: sure })).toBeNull()
-    expect(monthNote({ verdict: "below", projected })).toBeNull()
+    expect(monthNote({ ...within, projected: sure })).toBeNull()
+    expect(monthNote({ ...within, verdict: "below" })).toBeNull()
   })
 
   it("names the days and the trades behind it, and that the rule was chosen on them", () => {

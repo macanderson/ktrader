@@ -333,6 +333,8 @@ it("reads the ledger of a run: what was bought, and that it was held to the clos
       },
     ],
   })
+  // No strategy had a test before this run.
+  expect(read.run.monthsAgainstTheProjection).toBeNull()
   const { runs } = await ask("strategy_runs", {
     strategy: "version:above-98@1",
   })

@@ -188,7 +188,8 @@ Every address about one bot takes `?bot=<id>`.
   days. The range goes from the low end with no edge left to the high end with all the edge, as
   `projectionWords` does. Its size is what the bot bought in a market that month, so growing stakes do
   not count as edge. `tellsEdge` says whether a month like that can tell all the edge from none at
-  all: while it is false, a month in the range proves nothing. A run with a strategy that has no test from before it has none.
+  all: while it is false, a month in the range proves little. The range leaves out that a strategy can
+  find more or fewer trades than in its tests. A run with a strategy that has no test from before it has none.
 
 All are worked out from the nightly tests (`readVersionTests` in
 `packages/live/src/version-tests.ts`), for each strategy of the run and for all of it.
