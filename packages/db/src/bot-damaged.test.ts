@@ -16,6 +16,7 @@ import {
   clearBotOrder,
   type MoneySettings,
   readBotControl,
+  readBotSwitch,
   setBotLimits,
   setBotMoney,
   startPaperRun,
@@ -106,6 +107,29 @@ describe.each(["real", "paper"] as const)("damaged commands: %s", (side) => {
     expect([control.enabled, lost]).toEqual([false, EVERYTHING])
     expect(await start()).toEqual(EVERYTHING)
   })
+
+  it("say off in the store itself after a stop, which is what a bot that is running goes by", async () => {
+    expect(await readBotSwitch(store, owner)).toBeNull()
+    await stopBot(store, owner, NOW)
+    expect(await readBotSwitch(store, owner)).toEqual({
+      enabled: false,
+      flattenOnStop: false,
+    })
+  })
+
+  it.each([true, false])(
+    "keep whether a stop sells when that can still be read: %s",
+    async (flattenOnStop) => {
+      const newer = { enabled: true, flattenOnStop, somethingNew: true }
+      await store.write(file, JSON.stringify(newer))
+      await stopBot(store, owner, NOW)
+      expect(await readBotSwitch(store, owner)).toEqual({
+        enabled: false,
+        flattenOnStop,
+      })
+      expect((await read()).lost).toEqual(EVERYTHING)
+    }
+  )
 
   it("are no less lost after a change that saves none of them", async () => {
     await clearBotOrder(store, owner, NOW, "run-1-A-1")

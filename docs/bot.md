@@ -209,7 +209,9 @@ not have arrived. A stop is carried out even when it cannot be written down, and
 page then says that it is missing from the list. Every other command is not carried out
 without its line.
 
-A missing or damaged `control.json` reads as off. A damaged one also loses what the owner
+A missing or damaged `control.json` reads as off. A bot that is running obeys that only when
+the file is missing. When it is damaged, the bot goes by the last commands it could read until
+a stop ("Commands that cannot be read" below). A damaged one also loses what the owner
 chose: the strategy, the trade size and the limits. Until each of them is saved again,
 `control.json` names the missing ones under `lost`, and a start is refused with a reason
 that the page shows. This is the same with real money and on paper, so a start never
