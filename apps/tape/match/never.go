@@ -15,13 +15,16 @@ import "strings"
 // neverStems block every word that starts with one of them.
 var neverStems = []string{
 	"assassin", "murder", "massacre", "genocid", "terror", "hostage", "kidnap", "abduct", "behead", "tortur",
-	"suicid", "porn", "onlyfans", "airstrike", "missile", "bomb", "nuke", "warhead", "invad", "invasion",
-	"ceasefire", "gunm", "stabb",
+	"suicid", "porn", "onlyfans", "airstrike", "missile", "nuke", "warhead", "invad", "invasion",
+	"ceasefire", "stabb",
 }
 
 // neverWords block the exact word.
 var neverWords = map[string]bool{
 	"war": true, "wars": true, "warfare": true, "troops": true, "coup": true, "riot": true, "riots": true,
+	"military": true, "blockade": true, "peace": true, "hamas": true, "hezbollah": true, "houthi": true, "houthis": true,
+	// Whole words, not stems: Gunma and Bombay are places.
+	"gunman": true, "gunmen": true, "bomb": true, "bombs": true, "bombed": true, "bombing": true, "bombings": true,
 	"dead": true, "death": true, "deaths": true, "die": true, "dies": true, "died": true, "dying": true,
 	"executed": true, "execution": true, "executions": true, "casualties": true,
 	"sex": true, "sexual": true, "sexually": true, "sexy": true, "nude": true, "nudes": true, "naked": true,
@@ -39,6 +42,7 @@ var sportWords = map[string]bool{
 	"strike": true, "strikes": true, "struck": true,
 	"shoot": true, "shoots": true, "shooting": true, "shootings": true, "shot": true, "shots": true,
 	"offensive": true, "fight": true, "fights": true, "fighting": true, "stab": true,
+	"bomber": true, "bombers": true,
 }
 
 // neverPhrases block a text that holds them, written with single spaces and in lower case.
@@ -48,7 +52,7 @@ var neverPhrases = []string{
 }
 
 // harmless phrases are taken out before the words are looked at.
-var harmless = []string{"trade war", "price war", "star wars", "console war", "war of words", "sudden death", "dead heat"}
+var harmless = []string{"trade war", "price war", "star wars", "console war", "war of words", "sudden death", "dead heat", "peace prize"}
 
 // neverTags are slugs of Polymarket's tags.
 var neverTags = map[string]bool{

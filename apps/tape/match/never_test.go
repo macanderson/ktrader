@@ -20,6 +20,11 @@ func TestNeverBlocksEachTopic(t *testing.T) {
 		"Will Sylvania capture the border town?",
 		"Ceasefire between Sylvania and Freedonia in 2027?",
 		"Will there be a military strike on the port?",
+		"Sylvania x Freedonia military clash by June?",
+		"Will Sylvania blockade the island by June?",
+		"Sylvania signs peace deal with Freedonia by June?",
+		"Will a gunman be charged in the capital?",
+		"Will the harbour be bombed before July?",
 	} {
 		if _, blocked := BlockedPoly(yesNoPoly("0x1", "s", question, "2027-03-01T00:00:00Z")); !blocked {
 			t.Errorf("%q has to be kept out", question)
@@ -35,6 +40,10 @@ func TestNeverLetsHarmlessWordsThrough(t *testing.T) {
 		"Will the Warriors win the title?",
 		"Will the award go to a newcomer?",
 		"Bitcoin above $40,000 on January 1?",
+		"Will Marlow win the Nobel Peace Prize in 2027?",
+		"Will Gunma win the league?",
+		"Highest temperature in Bombay on January 2?",
+		"Will the deadline move to March?",
 	} {
 		if word, blocked := BlockedPoly(yesNoPoly("0x1", "s", question, "2027-03-01T00:00:00Z")); blocked {
 			t.Errorf("%q is kept out for %q", question, word)
@@ -57,6 +66,9 @@ func TestSportsCountAsSportsCombatSportsToo(t *testing.T) {
 	fight.Question = "Will the boxer die in the ring?"
 	if _, blocked := BlockedPoly(fight); !blocked {
 		t.Fatal("death is kept out in sports too")
+	}
+	if word, blocked := BlockedKalshi(Kalshi{Category: "Sports", EventTitle: "Easton Bombers vs Northfield", Title: "Easton Bombers win"}); blocked {
+		t.Fatalf("a team's name is kept out for %q", word)
 	}
 	if word, blocked := BlockedKalshi(Kalshi{Category: "Sports", EventTitle: "Marlow vs Quill", Title: "Marlow wins the fight"}); blocked {
 		t.Fatalf("Kalshi's fight is kept out for %q", word)
