@@ -206,7 +206,7 @@ describe("a day in an account of another size", () => {
 })
 
 describe("a day of a rule in turns that is held to its looks at the book", () => {
-  /** Three days whose odds move all the time, so that the rule buys more in many a turn. */
+  /** Three days whose odds and prices move all the time, so that the rule buys more in many a turn. */
   const markets = [0, 1, 2].flatMap((day) =>
     Array.from({ length: 24 }, (_, at): MarketBars => {
       const random = createRandom(100 * day + at)
@@ -214,7 +214,12 @@ describe("a day of a rule in turns that is held to its looks at the book", () =>
         { length: 15 },
         () => 5_200 + 2_000 * random.uniform()
       )
-      return { ...market(day, at % 5 > 1, at), odds: Uint16Array.from(odds) }
+      const asks = odds.map((_, bar) => 5_000 + 100 * (bar % 2))
+      return {
+        ...market(day, at % 5 > 1, at),
+        ask: Uint16Array.from(asks),
+        odds: Uint16Array.from(odds),
+      }
     })
   )
   const rule: Rule = {

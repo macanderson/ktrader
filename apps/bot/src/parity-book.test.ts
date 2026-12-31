@@ -1,12 +1,13 @@
 /**
  * The real trader against the backtest where the order book offers less than the strategies
  * want. Same orders to the hundredth of a contract, same money to the last unit of the books.
- * In the backtest every look at a book showed `DEPTH` (`AccountSettings.offers`), and on the
- * bot's exchange the best price has as many again in every minute. Made-up markets only.
+ * In the backtest every look at a book showed `DEPTH` (`AccountSettings.offers`), and so many
+ * are at the best price of the bot's exchange. On both sides what an order took is gone for as
+ * long as the price stays: nobody fills the book up again. Made-up markets only.
  *
  * `packages/core/src/sim/book-looks.test.ts` has the cases of the backtest one by one.
  */
-import type { AccountSettings } from "@ktrader/core"
+import type { AccountSettings, MarketBars } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { expect, it } from "vitest"
@@ -19,7 +20,8 @@ import {
   runBoth,
   runSetBoth,
 } from "./testing/replay-compare"
-import { madeUpDays } from "./testing/replay-markets"
+import { madeUpDays, MINUTE } from "./testing/replay-markets"
+import type { Days } from "./testing/replay-markets"
 
 const LONG = 240_000
 const DEPTH = 25
@@ -34,7 +36,20 @@ const EVERY_PRICE = ruleOf("learned-odds@2")
 const FAVORITES = ruleOf("learned-odds@10")
 
 const days = madeUpDays({ seed: 1, windows: 24 })
-const feed = { between: "line", depth: DEPTH, refills: true } as const
+const feed = { between: "line", depth: DEPTH } as const
+/** The first minutes of a market in which its price stays. */
+const STILL = 5
+/** The same markets with a price that stays for the first minutes. */
+const still: Days = (() => {
+  const stand = (column: Uint16Array): Uint16Array =>
+    column.map((price, bar) => (bar < STILL ? (column[0] ?? 0) : price))
+  const hold = (one: MarketBars): MarketBars => ({
+    ...one,
+    bid: stand(one.bid),
+    ask: stand(one.ask),
+  })
+  return { all: days.all.map(hold), traded: days.traded.map(hold) }
+})()
 const held = (settings: AccountSettings): AccountSettings => ({
   ...settings,
   offers: { TEST: [DEPTH * CONTRACT] },
@@ -70,6 +85,37 @@ it(
     )
     expectSame(bot, backtest)
     expect(backtest.account.cutToBook).toBeGreaterThan(10)
+  },
+  LONG
+)
+
+it(
+  "buys what the best price offers once and no more while that price stays, as the backtest does",
+  async () => {
+    const { backtest, bot } = await runBoth(
+      still,
+      EVERY_PRICE,
+      held(accountWith({ kind: "contracts", contracts: 10 }, 300)),
+      feed
+    )
+    expectSame(bot, backtest)
+    /** By market and side: how often it bought while the price stayed, and how much. */
+    const bought = new Map<string, number[]>()
+    const opens = new Map(
+      still.traded.map(({ ticker, openTs }) => [ticker, openTs])
+    )
+    for (const { ticker, ts, book, filledQty } of bot.orders) {
+      const minute = (ts - (opens.get(ticker) ?? 0)) / MINUTE
+      if (minute >= STILL + 1) continue
+      const look = `${ticker} ${book}`
+      bought.set(look, [...(bought.get(look) ?? []), filledQty / CONTRACT])
+    }
+    // Turns of 10, 10 and the 5 that are left, and then none.
+    expect([...bought.values()]).toContainEqual([10, 10, 5])
+    const sums = [...bought.values()].map((all) =>
+      all.reduce((sum, qty) => sum + qty, 0)
+    )
+    expect(Math.max(...sums)).toBe(DEPTH)
   },
   LONG
 )

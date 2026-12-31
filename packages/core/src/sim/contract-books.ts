@@ -255,6 +255,26 @@ export function wouldMeet(
   return { ts, price: priceMet(bars, arriving, bands, { ts, bar }, nextEnd) }
 }
 
+/**
+ * Whether an order found the same price at the end of every bar from the one that is known at
+ * `from` to the one that is known at `to`. Bars show the best price alone, so one that was left
+ * and came back within a bar has stayed, and one that a bar shows elsewhere in between has not.
+ */
+export function priceStays(
+  bars: MarketBars,
+  book: BookSide,
+  from: number,
+  to: number
+): boolean {
+  const barAt = (ts: number): number =>
+    Math.floor((ts - bars.openTs) / bars.stepMs) - 1
+  const first = barAt(from)
+  const price = offeredAt(bars, book, first)
+  for (let bar = first + 1; bar <= barAt(to); bar++)
+    if (offeredAt(bars, book, bar) !== price) return false
+  return true
+}
+
 /** The closest price the market takes. Halfway between two it is the worse one. */
 function nearest(
   price: number,

@@ -23,7 +23,11 @@
  * - The data does not say how many contracts the best price offered. The settings can
  *   bring what looks at the order books of a series showed (`offers`). Then each side of a
  *   contract shows one of those looks, picked by chance, at every moment that a rule wants to
- *   buy there. The size of a trade is held against it before anything else is, as the bot
+ *   buy there, less what the account took before: that is gone for as long as the best price
+ *   stays, as at the bot's paper exchange. The data has no other price than the best one. So a
+ *   price that was left and came back is new here, and at the paper exchange only when the book
+ *   had stopped showing it.
+ *   The size of a trade is held against the look before anything else is, as the bot
  *   does with its book (`withinBook`): that is the whole order, also the part that sets off
  *   what is held, and for a rule that bids first all that the turn buys. An order that waits
  *   for somebody takes nothing from a book, so it is not held to one. For a series
@@ -100,6 +104,7 @@ import { takeLimit } from "../rules/signal"
 import { newYorkDay, newYorkDayStart } from "../time"
 import { CONTRACT, MOST_QTY, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
+import { priceStays } from "./contract-books"
 import { dayBook, leftOf } from "./day-book"
 import type {
   BookLook,
@@ -460,17 +465,28 @@ export function playSetAccount(input: SetAccountInput): {
    * every part that asks then. Null where nobody looked at the books of its series.
    */
   const lookOn = (
-    { bars: { ticker }, looks }: ContractInAccount,
+    { bars, looks }: ContractInAccount,
     side: Side,
     ts: number
   ): BookLook | null => {
     const last = looks[side]
     if (last?.ts === ts) return last
-    const sizes = offers[seriesOf(ticker)] ?? []
+    const sizes = offers[seriesOf(bars.ticker)] ?? []
     const offer = sizes[Math.floor(looksAt.uniform() * sizes.length)]
     if (offer === undefined) return null
-    // The book does not show yet what an order takes that is still on its way.
-    const takers = (last?.takers ?? []).filter(({ overTs }) => overTs >= ts)
+    // The book does not show yet what an order takes that is still on its way. What one took is
+    // gone for as long as the price stays: the bot's paper exchange counts so (`show` in `paper-exchange.ts`).
+    const takers = (last?.takers ?? []).filter(
+      ({ overTs, met }) =>
+        overTs >= ts ||
+        (met !== null &&
+          priceStays(
+            bars,
+            side === "yes" ? "bid" : "ask",
+            Math.max(overTs, last?.ts ?? 0),
+            ts
+          ))
+    )
     return (looks[side] = { ts, offer, takers })
   }
   const trading = input.parts.filter(({ markets }) => markets.length > 0)
@@ -654,7 +670,8 @@ export function playSetAccount(input: SetAccountInput): {
       const one = { ts, book, price, postOnly: false, ask }
       const over = { overTs: met.ts, met: met.price }
       const left = byDay.notSent(day, on(ticker).day, one, over)
-      ask.look?.takers.push({ order: left, qty: 0, overTs: met.ts })
+      const taker = { order: left, qty: 0, overTs: met.ts, met: met.price }
+      ask.look?.takers.push(taker)
     }
     return {
       sizeOf(...asked) {
@@ -761,8 +778,11 @@ export function playSetAccount(input: SetAccountInput): {
           notes.sent.set(clientId, { order: sent, buys })
           if (!postOnly) {
             // Says at the look of this moment what the order takes there, for the orders after it.
-            const overTs = stepsOf().meets(order)?.ts ?? ts
-            const taker = { order: sent, qty: goes, overTs }
+            const { ts: overTs, price: met } = stepsOf().meets(order) ?? {
+              ts,
+              price: null,
+            }
+            const taker = { order: sent, qty: goes, overTs, met }
             lookOn(books, side, ts)?.takers.push(taker)
           }
           return goes

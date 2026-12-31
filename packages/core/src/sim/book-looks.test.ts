@@ -3,8 +3,9 @@
  * which orders are held to one, who shares it, and what becomes of that in an account of
  * another size. `apps/bot/src/parity-book.test.ts` holds the same orders to those of the bot.
  *
- * YES costs 50¢ and NO 52¢ in nearly every market here, and each rule wants a fixed number of
- * contracts, so that only the book makes an order smaller.
+ * YES costs 50¢ and NO 52¢ in nearly every market here, and in `moving` ones a cent more in
+ * every second minute. Each rule wants a fixed number of contracts, so that only the book makes
+ * an order smaller.
  */
 import { describe, expect, it } from "vitest"
 
@@ -48,6 +49,20 @@ const market = (
       odds: Uint16Array.from({ length: 15 }, (_, bar) => 100 * odds(bar + 1)),
       ...changes,
     }
+  )
+
+const priced = (cents: (bar: number) => number): Uint16Array =>
+  Uint16Array.from({ length: 15 }, (_, bar) => 100 * cents(bar))
+/** YES at these prices, and the bids for it two cents below. */
+const at = (ask: (bar: number) => number): Partial<MarketBars> => ({
+  ask: priced(ask),
+  bid: priced((bar) => ask(bar) - 2),
+})
+/** The price is another one every minute, so nothing that was taken is missing at the next look. */
+const moving = (odds?: (minute: number) => number): MarketBars =>
+  market(
+    at((bar) => 50 + (bar % 2)),
+    odds
   )
 
 /** An account that wants so many contracts each time, with looks at the book that all offered `offers`. */
@@ -121,7 +136,9 @@ function play(
 describe("one look at a book", () => {
   it("is shared by all strategies that buy that side at that moment, and the first finds all of it", () => {
     const twice = turns({ maxEntries: 2 })
-    const { orders, account } = play([twice, twice], wants(100, 150))
+    const { orders, account } = play([twice, twice], wants(100, 150), [
+      moving(),
+    ])
     expect(orders).toEqual([
       [0, 60, "yes", 100],
       [1, 60, "yes", 50],
@@ -132,8 +149,8 @@ describe("one look at a book", () => {
   })
 
   it("leaves nothing for a strategy whose turn comes after it is used up", () => {
-    const { orders, account } = play([YES, YES], wants(100, 60))
-    // The second one asks again a minute later, as it does in the bot. By then the book offers something again.
+    const { orders, account } = play([YES, YES], wants(100, 60), [moving()])
+    // The second one asks again a minute later, as it does in the bot. By then there is another price.
     expect(orders).toEqual([
       [0, 60, "yes", 60],
       [1, 120, "yes", 60],
@@ -162,7 +179,10 @@ describe("one look at a book", () => {
 
   it("is without what an earlier order takes that is still on its way", () => {
     const seconds = barsFrom(
-      Array.from({ length: 900 }, (): Row => [48, 50]),
+      Array.from({ length: 900 }, (_, bar): Row => {
+        const ask = bar < 108 ? 50 : 51
+        return [ask - 2, ask]
+      }),
       { stepMs: SECOND }
     )
     const from = (secondsLeft: number): Rule =>
@@ -182,10 +202,85 @@ describe("one look at a book", () => {
   })
 })
 
+describe("what an order took from a book", () => {
+  const five = turns({ maxEntries: 5 })
+  const boughtAt = (ask: (bar: number) => number, offers = 25) =>
+    play([five], wants(10, offers), [market(at(ask))]).orders.map(
+      ([, second, , qty]) => [second, qty]
+    )
+
+  it("is gone for as long as the price stays", () => {
+    // Later turns ask again every minute, and find nothing.
+    expect(boughtAt(() => 50)).toEqual([
+      [60, 10],
+      [120, 10],
+      [180, 5],
+    ])
+  })
+
+  it("no longer counts once the best price was another one, better or worse", () => {
+    const second = (other: number) => (bar: number) => (bar === 3 ? other : 50)
+    for (const other of [49, 51])
+      expect(boughtAt(second(other))).toEqual([
+        [60, 10],
+        [120, 10],
+        [180, 5],
+        [240, 10],
+        [300, 10],
+      ])
+  })
+
+  it("is missing from what the next look shows, however much that is", () => {
+    const settings = wants(100, 0)
+    const offers = { TEST: [40, 60, 90].map((size) => size * CONTRACT) }
+    const { orders } = play([turns({})], { ...settings, offers })
+    // The largest look is all that a price that stays ever gives.
+    expect(orders.length).toBeGreaterThan(1)
+    expect(orders.reduce((sum, [, , , qty]) => sum + qty, 0)).toBe(90)
+  })
+
+  it("is nothing when the order found its price gone", () => {
+    // The first order arrives six seconds late, when YES costs 53¢ already. The second one is sent at that price.
+    const seconds = barsFrom(
+      Array.from({ length: 900 }, (_, bar): Row => {
+        const ask = bar < 102 ? 50 : 53
+        return [ask - 2, ask]
+      }),
+      { stepMs: SECOND }
+    )
+    const from = (secondsLeft: number): Rule =>
+      ruleWith({
+        filters: { secondsLeft: { min: secondsLeft, max: secondsLeft } },
+      })
+    const { orders, account } = play(
+      [from(800), from(790)],
+      wants(10, 10),
+      [seconds],
+      HAND_REACTION.delayMs
+    )
+    expect(orders).toEqual([
+      [0, 100, "yes", 10],
+      [1, 110, "yes", 10],
+    ])
+    expect(account.trades).toBe(1)
+  })
+
+  it("is gone in an account of another size, too", () => {
+    const start = 100 * DOLLAR
+    const { days } = play([five], {
+      ...wants(1, 25, { sizing: { kind: "percent", percent: 5 } }),
+      start,
+    })
+    // Every contract makes 48.25¢ after its fee of 1.75¢.
+    for (const scale of [10, 1_000, 1e6])
+      expect(days.again(0, scale * start) / DOLLAR).toBeCloseTo(25 * 0.4825, 2)
+  })
+})
+
 describe("an order that is held to the book", () => {
   it("is so with all of it, also with the part that sets off what is held", () => {
     // The odds turn after three purchases. The bot buys 10 NO then, which set off 10 of the 30 YES.
-    const turned = market({}, (minute) => (minute < 4 ? 60 : 35))
+    const turned = moving((minute) => (minute < 4 ? 60 : 35))
     const { orders, account } = play(
       [turns({ maxEntries: 4 })],
       wants(100, 10),

@@ -119,6 +119,8 @@ export interface Taker {
   qty: Qty
   /** When it gets there. Until then the book does not show what it takes. */
   overTs: number
+  /** What it trades at there. Null when it finds nobody, and so takes nothing. */
+  met: Price | null
 }
 
 /** What a look has left for the next order. The bot counts the same way (`apps/bot/src/book-left.ts`). */

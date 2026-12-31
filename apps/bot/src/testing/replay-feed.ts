@@ -30,14 +30,8 @@ export interface FeedOptions {
    * of a backtest (`ReplaySettings.gone`) for a bot that is a second late.
    */
   between?: "hold" | "line" | "jump"
-  /** Contracts on offer at the best price. */
+  /** Contracts on offer at the best price. The paper exchange and the backtest count what an order took of them as gone for as long as that price stays. */
   depth?: number
-  /**
-   * The book is empty for a moment in the middle of every minute. After it others offer `depth`
-   * contracts again, as every look of a backtest finds. Otherwise the paper exchange counts what
-   * an order took as gone for as long as the price stays.
-   */
-  refills?: boolean
   /** From a market's close to its result. The backtest has it at once. */
   resultAfterMs?: number | ((market: MarketBars) => number)
 }
@@ -114,12 +108,7 @@ export function priceAt(
 /** What the hub sends about these markets, in the order it arrives. */
 export function feedOf(
   markets: readonly MarketBars[],
-  {
-    between = "hold",
-    depth = 100_000,
-    refills = false,
-    resultAfterMs = 0,
-  }: FeedOptions = {}
+  { between = "hold", depth = 100_000, resultAfterMs = 0 }: FeedOptions = {}
 ): Arrival[] {
   const arrivals: Arrival[] = []
   const say = (at: number, event: LiveEvent): void => {
@@ -197,7 +186,6 @@ export function feedOf(
     })
     if (quotes.length === 0) continue
     say(ts, { type: "quotes", quotes })
-    const isEmpty = refills && into === MINUTE / 2
     for (const { ticker, bid, ask } of quotes) {
       // The hub tells the prices of an hour's levels and not their order books.
       if (eventOf({ ticker }) !== ticker) continue
@@ -206,8 +194,8 @@ export function feedOf(
         book: {
           ticker,
           ts,
-          bids: bid === null || isEmpty ? [] : [{ price: bid, qty }],
-          asks: ask === null || isEmpty ? [] : [{ price: ask, qty }],
+          bids: bid === null ? [] : [{ price: bid, qty }],
+          asks: ask === null ? [] : [{ price: ask, qty }],
         },
       })
     }
