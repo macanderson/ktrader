@@ -43,7 +43,8 @@ is in `CODING_TRUSTED`.
 
 1. `terraform/run.sh stella apply`, with Terraform 1.17 and rights in AWS. CloudFront takes about
    15 minutes. Then `curl "$(terraform/run.sh stella output -raw url)/healthz"` answers.
-2. **A GitHub App** for Stella to act as. Open this address, press Create, then "Generate a private
+2. **A GitHub App** for Stella to act as. The app that runs today is `k-trader-shepherd`,
+   installed on the owner's account. Open this address, press Create, then "Generate a private
    key", and install the app on the repositories that it may work on:
 
    ```text
