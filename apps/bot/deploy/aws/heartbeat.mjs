@@ -33,7 +33,7 @@ import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
 import { readLearning } from "@ktrader/live/trust"
 
-import { learnedNews, seriesLearned } from "../../src/inputs"
+import { learnedNews, seriesLearned, seriesOnNight } from "../../src/inputs"
 import { NAMES, newsFor, readMemory } from "./messages.mjs"
 
 import { reasonOf } from "../../src/log"
@@ -151,12 +151,14 @@ async function learningOf(store, statuses, bots, now) {
     )
     const usual = seriesLearned(legs)
     const nightly = seriesLearned(legs, "nightly")
-    if (usual.length + nightly.length === 0) return null
+    const nightAlone = seriesOnNight(legs)
+    const onNight = nightly.length + nightAlone.length
+    if (usual.length + onNight === 0) return null
     const problems = [
       usual.length > 0 &&
         learnedNews()(await readLearning(store, usual), usual, now),
-      nightly.length > 0 &&
-        nightNews(await createNightlyReader(store)(), nightly, now),
+      onNight > 0 &&
+        nightNews(await createNightlyReader(store)(), nightly, now, nightAlone),
     ].filter(Boolean)
     return { problem: problems.length === 0 ? null : problems.join(" ") }
   } catch (error) {
