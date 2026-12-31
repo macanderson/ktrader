@@ -30,9 +30,15 @@ export const FRONTEND_DIR = ".next/frontend"
 /** A made-up token for programs. Only the backend knows it. */
 export const MADE_UP_TOKEN = "made-up-program-token-for-the-browser-tests-0123"
 
-/** What a test server may take over from the shell. Not one of these opens anything. */
-const HARMLESS =
-  /^(PATH|HOME|USER|SHELL|LANG|LC_.*|TERM|TMPDIR|TEMP|TMP|CI|NODE_ENV|NEXT_TELEMETRY_DISABLED|PLAYWRIGHT_.*|E2E_.*)$/i
+/**
+ * What a test server may take over from the shell. Not one of these opens a store or an account.
+ * The build fetches its fonts, and behind a proxy only through the names in the second line.
+ */
+const HARMLESS = new RegExp(
+  "^(PATH|HOME|USER|SHELL|LANG|LC_.*|TERM|TMPDIR|TEMP|TMP|CI|NODE_ENV|NEXT_TELEMETRY_DISABLED|PLAYWRIGHT_.*|E2E_.*" +
+    "|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|NEXT_TURBOPACK_EXPERIMENTAL_USE_SYSTEM_TLS_CERTS)$",
+  "i"
+)
 
 /**
  * Everything else the shell has set, emptied. Playwright gives a server the whole

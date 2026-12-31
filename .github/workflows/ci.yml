@@ -451,6 +451,7 @@ jobs:
       - bot-image
       - engine-image
       - stream-image
+      - web-image
     strategy:
       fail-fast: false
       matrix:
