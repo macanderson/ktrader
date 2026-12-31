@@ -9,12 +9,12 @@ export type Env = Readonly<Record<string, string | undefined>>
 
 /** What decides where an order goes. */
 export interface VenueSwitches extends BotSwitches {
-  /** The Kalshi subaccount that real money trades in. Left out, it is the main account. */
+  /** The Kalshi subaccount that real money trades in until one is picked on the Bot page. Left out, it is the main account. */
   tradeSubaccount?: number
 }
 
 export interface Config {
-  /** Whether this process is connected to the demo exchange in place of the real one, and in which subaccount real money trades. */
+  /** Whether this process is connected to the demo exchange in place of the real one, and in which subaccount real money trades until one is picked. */
   switches: VenueSwitches
   /** How long this process trades before it hands over. Null: until it is told to stop. */
   shiftMs: number | null

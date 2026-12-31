@@ -15,6 +15,7 @@ import type { EdgeReading } from "./edge-track"
 import type { EndedPaperRun } from "./go-live/ended-paper-runs"
 import type { PaperRunSummary } from "./go-live/paper-record"
 import type { MarketView } from "./engine"
+import type { BotAccounts } from "./kalshi-account"
 import { combine } from "./learning/trust"
 import type { Trust } from "./learning/trust"
 import type { MarketSpec, Side } from "./market"
@@ -150,6 +151,12 @@ export interface BotControl {
    * The bot counts them as over once their run has ended. It sends nothing for them.
    */
   clearedOrders: string[]
+  /**
+   * The account at Kalshi that was picked for real money (`KalshiAccount`). Left out while
+   * nobody picked one: the bot then stays in the one that it is in. Only for a bot that
+   * `knowsAccounts`: an older one takes commands with it for damaged.
+   */
+  subaccount?: number
 }
 
 /** A part of the commands that the owner chose, and that a damaged document takes with it. */
@@ -1001,6 +1008,8 @@ export interface BotStatusDetails {
    * run goes by them.
    */
   nights?: Readonly<Record<string, number | null>>
+  /** The accounts at Kalshi, for the bot with real money. A bot that leaves this out trades in the one that its server names, and takes commands that pick one for damaged. */
+  accounts?: BotAccounts
 }
 
 /** What the bot says about the edge following: `edge-track.ts`. */
@@ -1084,6 +1093,11 @@ export const knowsOpenEnds = (
 export const knowsShares = (
   status: Pick<BotStatusDetails, "shares"> | null
 ): boolean => status === null || status.shares === true
+
+/** Whether a bot can go to the account at Kalshi that was picked. A bot that has not reported has not said which accounts there are. */
+export const knowsAccounts = <T extends Pick<BotStatusDetails, "accounts">>(
+  status: T | null
+): status is T & { accounts: BotAccounts } => status?.accounts !== undefined
 
 /** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
 export const runPnl = ({

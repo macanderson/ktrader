@@ -1,0 +1,8 @@
+[Unit]
+Description=Tells AWS that the database and its backups are well
+
+[Service]
+Type=oneshot
+User=postgres
+ExecStart=/usr/local/bin/ktrader-database-health
+TimeoutStartSec=50
