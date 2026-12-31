@@ -84,9 +84,9 @@ export function RunTab({
     )
   // One that the address names can be older than all of these.
   const shown = asked ?? newest.id
-  // The run that is going on cannot go. An older one without an end was cut off.
+  // The run that is going on cannot go. An older one on paper without an end was cut off. One on an exchange needs its end.
   const canGo = ({ id, mode, endedTs }: RunLedger["runs"][number]) =>
-    mode === "paper" && (endedTs !== null || id !== newest.id)
+    endedTs !== null || (mode === "paper" && id !== newest.id)
   return (
     <div className="grid gap-10">
       {shown === newest.id ? (
@@ -127,6 +127,7 @@ export function RunTab({
                 {canGo(run) && (
                   <DeleteRun
                     id={run.id}
+                    mode={run.mode}
                     started={momentWords(run.startedTs)}
                     onDelete={async (id) => {
                       const deleted = await onDelete(id)
