@@ -5,6 +5,7 @@ import * as React from "react"
 
 import { createClock, useNow } from "@ktrader/ui/hooks/use-now"
 
+import { PeriodReportPanel } from "@/components/bot/period-report"
 import { BotView } from "@/components/views/bot"
 import type { RunLedger } from "@/app/bots/api"
 import { usePicks } from "@/app/strategies/use-picks"
@@ -109,6 +110,7 @@ export function Desk({
       busy={state.busy}
       problems={problems}
       liveLog={<LiveLog bot={initial.bot} />}
+      report={<PeriodReportPanel bot={initial.bot} now={now} />}
       handlers={{
         onCommand: desk.send,
         onCheck: (from) => void desk.checkLog(from),

@@ -46,6 +46,12 @@ it("knows what changes something", () => {
       expect(isChange(name), name).toBe(name !== "backtest_run")
 })
 
+it("leaves the name output to the command line", () => {
+  // `--output json` of apps/cli/src/run.ts says how an answer is printed.
+  for (const [name, { input }] of Object.entries(CAPABILITIES))
+    expect(Object.keys(input.shape), name).not.toContain("output")
+})
+
 it("offers nothing that sends money away", () => {
   // Such a capability has the effect `money`, and `callProblem` refuses it to every agent.
   const effects: string[] = NAMES.map((name) => CAPABILITIES[name].effect)

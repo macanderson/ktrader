@@ -28,6 +28,7 @@ import {
   sampleTiers,
   sampleTrials,
 } from "@/app/kit/samples"
+import { noCandidates, sampleCandidates } from "@/app/kit/candidate-samples"
 import { sampleShepherd, shepherdNeverAwake } from "@/app/kit/shepherd-samples"
 import type { SampleName } from "@/app/kit/sample-names"
 import { contractName, contractPath } from "@/app/trading/contracts"
@@ -43,6 +44,7 @@ import {
   BacktestView,
 } from "@/components/views/backtest"
 import { BotSkeleton } from "@/components/views/bot"
+import { CandidatesView } from "@/components/views/candidates"
 import { FlowHistoryView, FlowView } from "@/components/views/flow"
 import {
   JournalHeader,
@@ -156,13 +158,19 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
   shepherd: (
     <>
       <ShepherdHeader />
-      <ShepherdView reading={sampleShepherd} />
+      <div className="grid gap-10">
+        <ShepherdView reading={sampleShepherd} />
+        <CandidatesView page={sampleCandidates} />
+      </div>
     </>
   ),
   "shepherd-off": (
     <>
       <ShepherdHeader />
-      <ShepherdView reading={shepherdNeverAwake} />
+      <div className="grid gap-10">
+        <ShepherdView reading={shepherdNeverAwake} />
+        <CandidatesView page={noCandidates} />
+      </div>
     </>
   ),
   loading: (
