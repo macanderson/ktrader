@@ -88,7 +88,15 @@ export async function candidatesPage(
     older: from > 0 ? from + 1 : null,
     problem,
     // What the judge last wrote (`runCandidates`). Whether it still runs: `system_health`.
-    judged,
+    judged: {
+      ...judged,
+      // On every page, so that nobody has to read them all to hear of one. Null while no
+      // test is shown. One whose test ended later holds its place no more.
+      earnedPlaces:
+        tests?.flatMap(({ state }, at) =>
+          state === "earned" ? [at + 1] : []
+        ) ?? null,
+    },
     // Empty for a kind of market on which no candidate is judged yet.
     replayedOn: {
       updown: openTold(upOrDown),

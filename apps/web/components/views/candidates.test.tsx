@@ -37,7 +37,7 @@ it("says why no trial is shown, and shows the rules all the same", () => {
     <CandidatesView
       page={{
         ...sampleCandidates,
-        judged: { ...sampleCandidates.judged, problem, found: null },
+        judged: { ...sampleCandidates.judged, problem, earnedPlaces: null },
         candidates: [{ ...first, test: null }],
       }}
     />

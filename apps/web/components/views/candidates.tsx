@@ -49,7 +49,9 @@ export function CandidatesView({
   const problems = [problem, judged.problem].filter((one) => one !== null)
   const facts = [
     listed === 1 ? "1 rule" : `${listed} rules`,
-    ...(judged.found === null ? [] : [`${judged.found} earned a place`]),
+    ...(judged.earnedPlaces === null
+      ? []
+      : [`${judged.earnedPlaces.length} earned a place`]),
     ...(judged.lastDay === null ? [] : [`judged up to ${judged.lastDay}`]),
   ]
   return (

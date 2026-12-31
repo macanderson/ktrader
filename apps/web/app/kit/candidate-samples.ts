@@ -40,6 +40,7 @@ export const sampleCandidates: CandidatesPage = {
     acceptedFalseShare: 0.1,
     found: 1,
     problem: null,
+    earnedPlaces: [3],
   },
   replayedOn: { updown: ["KXETH15M", "KXSOL15M"], above: [], range: [] },
   countsLater: [],
@@ -100,5 +101,10 @@ export const sampleCandidates: CandidatesPage = {
 export const noCandidates: CandidatesPage = {
   ...sampleCandidates,
   ...{ listed: 0, older: null, candidates: [] },
-  judged: { ...sampleCandidates.judged, lastDay: null, found: 0 },
+  judged: {
+    ...sampleCandidates.judged,
+    lastDay: null,
+    found: 0,
+    earnedPlaces: [],
+  },
 }
