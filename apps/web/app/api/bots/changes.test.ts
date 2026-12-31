@@ -13,7 +13,7 @@ import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
 import type { BotListChange } from "../../bots/api"
 import type { BotTools } from "../bot/service"
 import { changeBots } from "./changes"
-import { type ListLogEntry, listLogName } from "./list-log"
+import { type ListLogEntry, listLogName, readListChanges } from "./list-log"
 
 const leg = (series: string, share = 1) => ({
   id: "a",
@@ -247,6 +247,21 @@ describe("a change of the list", () => {
     const before = await listOf(tools)
     expect((await refusal(tools, change))[0]).toBe(status)
     expect(await listOf(tools)).toEqual(before)
+  })
+
+  it("keeps who made the ones before it, also a word that only a newer app knows", async () => {
+    const tools = await bench()
+    const newer: ListLogEntry = {
+      ...{ id: "newer", ts: NOW, userId: OWNER.userId, by: "phone" },
+      ...{ what: "Call Paper Practice.", outcome: "Done." },
+    }
+    const file = JSON.stringify({ entries: [newer] })
+    await tools.store.write(listLogName(OWNER, NOW), file)
+    await changed(tools, { kind: "rename", bot: "paper", name: "Mine" })
+    expect(await readListChanges(tools.store, OWNER, 5)).toMatchObject({
+      state: "ready",
+      entries: [{ what: "Call Paper Mine.", outcome: "Done." }, newer],
+    })
   })
 
   it("is not made when it could not be written down", async () => {
