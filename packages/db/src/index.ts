@@ -148,6 +148,7 @@ export {
   getRun,
   listEquity,
   listFills,
+  listEveryRun,
   listLegTallies,
   listOrders,
   listOrderTallies,

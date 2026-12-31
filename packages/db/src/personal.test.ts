@@ -131,6 +131,7 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   countTried: (who) => personal.countTried(db, who, "windows"),
   listTrials: (who) => personal.listTrials(db, who),
   listRuns: (who) => personal.listRuns(db, who),
+  listEveryRun: (who) => personal.listEveryRun(db, who),
   listNewestRuns: (who) => personal.listNewestRuns(db, who),
   getRun: (who) => personal.getRun(db, who, "run-1"),
   listOrders: (who) => personal.listOrders(db, who, "run-1"),
