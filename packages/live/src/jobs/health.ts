@@ -29,6 +29,8 @@ import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { readScores, readSetScores } from "../scores"
 import { lateUnderlyings, readUnderlyingsKept } from "../underlyings-kept"
+import { readWatchNews } from "../watch-state"
+import type { WatchNews } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { readCandidatesDue } from "./candidates"
 import { DATASETS, newestDay, newestFullDay } from "./history"
@@ -138,6 +140,11 @@ export interface JobsHealth {
   jobs: Record<JobName, JobHealth | null>
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /**
+   * What the watch has to tell the owner: signs that an edge may have faded, no fault of a job. So it
+   * leaves `ok` as it is. The bots' server asks here and sends each one once, by its id.
+   */
+  news: WatchNews[]
 }
 
 export interface HealthRequest {
@@ -300,6 +307,7 @@ export async function jobsHealth({
       >,
       journal: null,
       freshness: null,
+      news: [],
     }
 
   const [runs, journal, freshness, results, manifests] = await Promise.all([
@@ -452,5 +460,6 @@ export async function jobsHealth({
     jobs,
     journal,
     freshness,
+    news: await readWatchNews(store, now),
   }
 }

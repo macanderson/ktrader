@@ -178,7 +178,7 @@ server_facts() {
 health_of() {
   local answer body
   answer=$(curl --silent --max-time 10 --max-filesize 2000000 --write-out '\n%{http_code}' "$@") || answer=$'\n0'
-  body=$(jq -c '{ok, late, problems, recording, server: (.server | if . then {ok} else null end)}' \
+  body=$(jq -c '{ok, late, problems, news, recording, server: (.server | if . then {ok} else null end)}' \
     <<<"${answer%$'\n'*}" 2>/dev/null) || body=null
   jq -n --argjson status "$((10#${answer##*$'\n'}))" --argjson body "${body:-null}" '{status: $status, body: $body}'
 }

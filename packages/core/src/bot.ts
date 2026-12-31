@@ -33,6 +33,7 @@ import type {
 import { rulesOf, setProblem } from "./plan-legs"
 import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
 import { feePerContract } from "./fees"
+import { roundingIn, STANDARD_FEES } from "./risk/account"
 import { contractKind } from "./rule"
 import type { Entry, Rule } from "./rule"
 import { FAVORITES_PAY_MORE } from "./rules/favorites"
@@ -47,7 +48,7 @@ import type { SpeedReport } from "./records/speed"
 import type { TurnReport } from "./records/turn-counts"
 import type { TurnReading } from "./sim/turn-reading"
 import { FINE_TAILS } from "./ticks"
-import { CENT, CONTRACT, DOLLAR, PRICE_ONE } from "./units"
+import { CENT, CONTRACT, DOLLAR, PRICE_ONE, qtyFromContracts } from "./units"
 import type { Micros, Price, Qty } from "./units"
 
 /* The plan */
@@ -796,7 +797,7 @@ function whileHolding(
 ): unknown[] {
   const { exit } = rule
   const contracts = 1 + Math.floor(next() * 5)
-  const qty = contracts * CONTRACT
+  const qty = qtyFromContracts(contracts)
   const swing = Math.max(exit.stop ?? 0, exit.target ?? 0, 5)
   const paid =
     within(Math.round(bid / CENT - around(next, swing)), 1, 99) * CENT
@@ -941,6 +942,23 @@ export interface BotStatus {
 }
 
 /**
+ * How Kalshi answered one bot process, over all its connections. Nothing is decided by it:
+ * it shows from outside whether the pings do what `checkLine` in packages/kalshi/src/socket.ts
+ * needs them for.
+ */
+export interface PingReport {
+  /** When the process started. */
+  sinceTs: number
+  /** Connections that came about. More than there are at once: Kalshi or the way to it closed one. */
+  opened: number
+  sent: number
+  /** Those that were answered before the next ping, which waits for five seconds. */
+  answered: number
+  /** The longest that one of these answers took. */
+  slowestMs: number
+}
+
+/**
  * What the bot adds to the status it writes. A field may be missing: an older bot
  * does not know it, and a reader that does not know it leaves it out.
  */
@@ -981,6 +999,8 @@ export interface BotStatusDetails {
   speed?: SpeedReport
   /** How far Kalshi's clock is ahead of the one of the bot's computer, below zero when it is behind. Only while the two differ by half a second or more. The bot goes by Kalshi's. */
   clockGapMs?: number
+  /** How Kalshi answers the bot's pings. In a quiet market only the answers keep a steady price fresh. */
+  pings?: PingReport
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
   shares?: boolean
   /** What the account is worth right now: its cash, what is open at what it cost, and the cash that the bot is bringing from `cashElsewhere`. Stakes and shares of the account are worked out from it. */
@@ -1360,6 +1380,13 @@ export interface SignalCost {
   /** What a contract cost on average, without and with the fee. Null when nothing filled. */
   paid: number | null
   paidWithFee: number | null
+  /**
+   * How much of `paidWithFee` Kalshi's rounding took (`roundingIn`). On an order of a hundredth of
+   * a contract it is up to a cent, so whoever judges the prices takes it out. The log does
+   * not say what the market charges: the usual fees stand for it, so a small order at rest on
+   * a market that charges such orders seems up to that fee cheaper. Null when nothing filled.
+   */
+  rounding: number | null
   /** The middle of the spread for that side 1, 3 and 5 minutes after the decision. Null where it was not seen. */
   after: Record<QuoteAfterMs, number | null>
   /**
@@ -1375,7 +1402,10 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
   const forSide = (side: Side, yes: number): number =>
     side === "yes" ? yes : PRICE_ONE - yes
   const costs = new Map<number, SignalCost>()
-  const totals = new Map<number, { value: number; fees: number }>()
+  const totals = new Map<
+    number,
+    { value: number; fees: number; rounding: number }
+  >()
   for (const { seq, line } of entries) {
     if (line.kind === "signal" && line.order) {
       const { side, quote } = line
@@ -1389,10 +1419,11 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
         filledQty: 0,
         paid: null,
         paidWithFee: null,
+        rounding: null,
         after: { 60000: null, 180000: null, 300000: null },
         gain3m: null,
       })
-      totals.set(seq, { value: 0, fees: 0 })
+      totals.set(seq, { value: 0, fees: 0, rounding: 0 })
     }
     if (line.kind === "fill") {
       const cost = costs.get(line.signal)
@@ -1401,8 +1432,10 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
       cost.filledQty += line.qty
       total.value += forSide(cost.side, line.price) * line.qty
       total.fees += line.fee
+      total.rounding += roundingIn(line, STANDARD_FEES)
       cost.paid = total.value / cost.filledQty
       cost.paidWithFee = (total.value + total.fees) / cost.filledQty
+      cost.rounding = total.rounding / cost.filledQty
     }
     if (line.kind === "quote" && line.quote) {
       const cost = costs.get(line.signal)

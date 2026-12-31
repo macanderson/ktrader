@@ -126,6 +126,7 @@ export {
 } from "./journal-queries"
 export type { LeftOut } from "./left-out"
 export { type JournalFiles, journalFiles } from "./journal-files"
+export { OldDaysError } from "./journal-packed"
 export {
   type JournalOptions,
   type JournalStore,

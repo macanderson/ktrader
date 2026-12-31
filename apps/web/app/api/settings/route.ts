@@ -1,4 +1,4 @@
-import { getDb } from "@ktrader/db"
+import { getDb, getDocuments } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 
 import { isObject, route } from "../../../server/http"
@@ -8,6 +8,7 @@ import type { SettingsTools } from "./service"
 
 const toolsFor = (viewer: Viewer): SettingsTools => ({
   viewer,
+  store: getDocuments(),
   openDb: getDb,
   now: () => Date.now(),
 })

@@ -72,6 +72,7 @@ it("reads the settings in dollars and percent, and the defaults as they are", as
   expect(note).toContain(
     "a bankroll of $100, 50% of the Kelly stake, and no cap on a trade"
   )
+  expect(note).toContain("one false alarm a year")
 
   const save = (values: object) =>
     saveAccount({ ...tools, viewer: OWNER }, { values })

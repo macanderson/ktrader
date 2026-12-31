@@ -41,18 +41,25 @@ const WATCH = [
   /^packages\/live\/src\/jobs\/candidate-series-day\.ts$/,
   /^packages\/live\/src\/jobs\/candidates\.ts$/,
   /^packages\/live\/src\/jobs\/watch\.ts$/,
+  /^packages\/live\/src\/jobs\/watch-results\.ts$/,
+  /^packages\/live\/src\/result-sign-standing\.ts$/,
+  /^packages\/live\/src\/result-signs\.ts$/,
+  /^packages\/live\/src\/watch-state\.ts$/,
 ]
 /** A stored document of the watch, named in code. They all lie under "watch/". */
 const WATCH_DOCUMENT = /["'`]watch\/[^"'`\n]*\.json/
 
 /**
  * Where the web app runs the watch and where it reads it: the job that feeds the signs,
- * the job that judges the candidates, the readers of the capabilities, and the two
- * capabilities of the list of candidates. They show that this walk can find the watch.
+ * the job that judges the candidates, the readers of the capabilities, the two
+ * capabilities of the list of candidates, the deletion of a run and the settings. They
+ * show that this walk can find the watch.
  */
 const USES_THE_WATCH = [
+  "apps/web/app/api/bot/service.ts",
   "apps/web/app/api/cron/candidates/route.ts",
   "apps/web/app/api/cron/watch/route.ts",
+  "apps/web/app/api/settings/service.ts",
   "apps/web/server/capabilities/candidates.ts",
   "apps/web/server/capabilities/records.ts",
 ]

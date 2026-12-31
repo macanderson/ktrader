@@ -15,7 +15,7 @@
  */
 import { uptime } from "node:os"
 
-import type { ClockMeasure } from "@ktrader/kalshi/connection"
+import type { ClockMeasure, PingCounts } from "@ktrader/kalshi/connection"
 import { systemClock } from "@ktrader/live/clock"
 import type { Clock } from "@ktrader/live/clock"
 
@@ -72,7 +72,7 @@ export function timePassed(
 
 export interface KalshiClock extends Clock {
   /** For every connection that reads prices: see `ConnectionOptions.measure`. */
-  measure: ClockMeasure
+  measure: ClockMeasure & { pings: PingCounts }
   /** How far this clock is ahead of the computer's, below zero when it is behind. 0 until it was measured. */
   gapMs(): number
   /** Resolves once Kalshi's time is known, and after `ms` in any case. */
@@ -146,6 +146,7 @@ export function kalshiClock(
         doubt = doubtMs
         for (const go of waiting) go()
       },
+      pings: { opened: 0, sent: 0, answered: 0, slowestMs: 0 },
     },
     gapMs: () => (ahead === null ? 0 : base() + ahead - computer.now()),
     known: (ms) =>

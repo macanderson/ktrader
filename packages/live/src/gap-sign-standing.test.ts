@@ -18,6 +18,9 @@ import {
 import type { SavedGapSign } from "./gap-signs"
 import { blobLike } from "./jobs/testing/market"
 import { dayOf, placeAt, planOf, signAfter, steady } from "./testing/gap-days"
+import { watchStateDocument } from "./watch-state"
+
+const NOW = Date.UTC(2027, 0, 4, 12)
 
 /** The made-up days begin on 20 December 2026 (`BEGIN` in testing/gap-days.ts). */
 const dateAt = (day: number): string =>
@@ -234,7 +237,7 @@ describe("gapSignStandings", () => {
     ])
     expect(
       new Set(all.map(({ falseAlarmOnceInDays }) => falseAlarmOnceInDays))
-    ).toEqual(new Set([daySignRunLength(6, 1)]))
+    ).toEqual(new Set([daySignRunLength(8, 1)]))
   })
 
   it("reads each sign from the document by its series, and leaves out what is no sign of the watch", () => {
@@ -261,16 +264,38 @@ describe("readWatchStanding", () => {
   it("reads every sign from the store, with nothing wrong", async () => {
     const store = blobLike()
     await gapSignsDocument.save(store, { signs: { "eth-15m": eth } })
-    expect(await readWatchStanding(store, 2, signs)).toEqual({
+    expect(await readWatchStanding(store, 2, NOW, signs)).toEqual({
+      falseAlarmsAYear: 1,
+      dividedAmong: { gapSigns: 4, resultSigns: 0 },
       signs: gapSignStandings({ signs: { "eth-15m": eth } }, 2, signs),
+      resultSigns: [],
       problems: [],
     })
+  })
+
+  it("goes by the owner's number as the watch job last read it", async () => {
+    const store = blobLike()
+    await watchStateDocument.save(store, {
+      falseAlarmsAYear: 4,
+      tellsDoubt: false,
+      resultDetectors: 10,
+      news: [],
+    })
+    const told = await readWatchStanding(store, 0, NOW)
+    expect(told).toMatchObject({
+      falseAlarmsAYear: 4,
+      dividedAmong: { gapSigns: 4, resultSigns: 10 },
+    })
+    expect(new Set(told.signs.map((one) => one.falseAlarmOnceInDays))).toEqual(
+      new Set([daySignRunLength(4 / (4 / 2), 1)])
+    )
   })
 
   it("finds nothing wrong with a store that holds no sign yet", async () => {
     const { signs: told, problems } = await readWatchStanding(
       blobLike(),
       2,
+      NOW,
       signs
     )
     expect(problems).toEqual([])
@@ -283,7 +308,12 @@ describe("readWatchStanding", () => {
       "watch/gap-signs.json",
       '{"signs":{"eth-15m":{"state":3}}}'
     )
-    const { signs: told, problems } = await readWatchStanding(store, 2, signs)
+    const { signs: told, problems } = await readWatchStanding(
+      store,
+      2,
+      NOW,
+      signs
+    )
     expect(problems).toHaveLength(1)
     expect(problems[0]).toMatch(/could not be read/)
     expect(told.map(({ stage, lastDay }) => [stage, lastDay])).toEqual([
@@ -295,7 +325,12 @@ describe("readWatchStanding", () => {
   it("says that the watch needs file storage where there is none", async () => {
     const store = memoryStore()
     await gapSignsDocument.save(store, { signs: { "eth-15m": eth } })
-    const { signs: told, problems } = await readWatchStanding(store, 2, signs)
+    const { signs: told, problems } = await readWatchStanding(
+      store,
+      2,
+      NOW,
+      signs
+    )
     expect(problems).toHaveLength(1)
     expect(problems[0]).toMatch(/needs file storage/)
     // What the store holds is told all the same.
@@ -303,7 +338,7 @@ describe("readWatchStanding", () => {
   })
 
   it("reads the signs of the watch when none are named", async () => {
-    const { signs: told } = await readWatchStanding(blobLike(), 0)
+    const { signs: told } = await readWatchStanding(blobLike(), 0, NOW)
     expect(told.map(({ series }) => series)).toEqual([
       "btc-15m",
       "eth-15m",

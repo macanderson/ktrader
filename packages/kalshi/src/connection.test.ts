@@ -735,6 +735,7 @@ describe("Connection, message by message", () => {
       set: (ms: number) => {
         ahead = ms
       },
+      pings: { opened: 0, sent: 0, answered: 0, slowestMs: 0 },
     }
     /** What `asOfTs` was at every answer to a ping. */
     const answers: (number | null)[] = []
@@ -781,8 +782,36 @@ describe("Connection, message by message", () => {
       ok,
       say,
       answers,
+      pings: measure.pings,
     }
   }
+
+  it("counts the pings, their answers, and how often it was opened, for whoever measures", () => {
+    const { connection, line, wait, pings } = script([], true)
+    connection.start()
+    // Nobody can be asked yet.
+    connection.ping()
+    line.open()
+    expect(pings).toEqual({ opened: 1, sent: 0, answered: 0, slowestMs: 0 })
+    for (const tookMs of [80, 240, 120]) {
+      connection.ping()
+      // The first one is still on its way.
+      connection.ping()
+      wait(tookMs)
+      line.pong()
+    }
+    expect(pings).toEqual({ opened: 1, sent: 3, answered: 3, slowestMs: 240 })
+    // This one gets no answer in its second, and what comes for it later is too late.
+    connection.ping()
+    wait(TIMING.answerMs)
+    connection.ping()
+    line.pong(line.pings.at(-2))
+    expect(pings).toMatchObject({ sent: 5, answered: 3 })
+    line.drop()
+    wait(QUICK.longestRetryMs)
+    line.open()
+    expect(pings).toEqual({ opened: 2, sent: 5, answered: 3, slowestMs: 240 })
+  })
 
   describe("the answer to a ping", () => {
     /** A line that has just opened. */

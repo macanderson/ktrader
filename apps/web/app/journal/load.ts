@@ -20,7 +20,7 @@ import type { HeldBack } from "@/lib/records"
 import { logError } from "@/server/log"
 
 import type { JournalRequest, Show } from "./address"
-import { quarterOf, type Sources } from "./sources"
+import { type Permanent, quarterOf, type Sources } from "./sources"
 
 export interface JournalRead {
   /** Null when there is not one prediction to show. */
@@ -40,12 +40,19 @@ export interface JournalRead {
   storage: Sources["store"]["kind"]
 }
 
-/** What an empty list says. One that could not be read says nothing about what was written. */
+/**
+ * What an empty list says. One that could not be read says nothing about what was written.
+ * A page of chosen contracts reads ten packed days at most (`MOST_OPENED` in
+ * `packages/db/src/journal-queries.ts`), so it can be empty while older days have some.
+ */
 export function emptyList(
-  show: Show,
-  { problems }: Pick<JournalRead, "problems">
+  { show, before }: Pick<JournalRequest, "show" | "before">,
+  { problems, older }: Pick<JournalRead, "problems" | "older">
 ): string {
   if (problems.length > 0) return "The journal could not be read just now."
+  if (older !== null)
+    return "There is no prediction of this kind on these days. There may be older ones: choose Older."
+  if (before !== null) return "There are no older predictions of this kind."
   return show === "calls"
     ? "ktrader has not said buy yet. Wait is the normal answer."
     : "No prediction of this kind has been written yet."
@@ -61,6 +68,8 @@ export const DATABASE_PROBLEM =
   "The permanent journal did not answer, so scores and older predictions are missing. Load the page again in a minute. If it stays like this, check the database of this deployment."
 export const STORAGE_PROBLEM =
   "File storage did not answer, so the newest minutes are missing. Load the page again in a minute."
+export const OLD_DAYS_PROBLEM =
+  "File storage did not answer, and predictions this old are kept there. Load the page again in a minute."
 
 const isShown = (show: Show, { prediction }: JournalLine): boolean => {
   if (show === "calls") return prediction.verdict.kind === "trade"
@@ -77,13 +86,13 @@ export type ReadDatabase = (
 
 /** Straight from Postgres. Null when no database is connected. */
 export async function journalFromDatabase(
-  openDb: Sources["openDb"],
+  { openDb, store }: Permanent,
   quarter: number,
   { show, before, choice, most = MOST }: JournalRequest
 ): Promise<JournalPage | null> {
   const db = await openDb()
   if (!db) return null
-  return loadJournal(db, quarter, {
+  return loadJournal(db, store, quarter, {
     choice,
     entries: {
       limit: most,
@@ -98,7 +107,7 @@ export async function readJournal(
   sources: Sources,
   request: JournalRequest,
   fromDatabase: ReadDatabase = (quarter, asked) =>
-    journalFromDatabase(sources.openDb, quarter, asked)
+    journalFromDatabase(sources, quarter, asked)
 ): Promise<JournalRead> {
   const { now, store } = sources
   const problems: string[] = []
@@ -106,6 +115,7 @@ export async function readJournal(
     problems.push(DATABASE_PROBLEM)
     return null
   })
+  if (page?.oldDaysMissing) problems.push(OLD_DAYS_PROBLEM)
   // In the permanent journal every minute is a page of its own, so the list of
   // all of them is not mixed with file storage: it would not fit together.
   const wantsRecent =

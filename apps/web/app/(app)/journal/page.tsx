@@ -90,7 +90,7 @@ async function JournalBody({
   const list: JournalList = {
     ...listWords(show, read),
     action: <JournalFilter show={show} choice={choice} />,
-    empty: emptyList(show, read),
+    empty: emptyList(request, read),
     footer: (before !== null || read.older !== null) && (
       <nav
         aria-label="More predictions"

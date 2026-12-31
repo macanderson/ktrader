@@ -34,5 +34,7 @@ export const ownerOfBot = (
 })
 
 /** The id on the list. */
-export const botIdOf = ({ side, botId }: BotOwner): string =>
-  botId ?? side ?? "paper"
+export const botIdOf = ({
+  side,
+  botId,
+}: Pick<BotOwner, "side" | "botId">): string => botId ?? side ?? "paper"

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 
 import { PAPER_LIMITS } from "../money"
-import type { OrderRequest } from "../orders"
+import type { OrderRequest, RiskLimits } from "../orders"
 import { OPEN, orderWith, viewWith } from "../sim/testing"
+import { createRandom } from "../testing/random"
 import { CONTRACT, DOLLAR, MOST_QTY } from "../units"
 import { openAccount, recordFill } from "./account"
 import { fitOrder } from "./fit"
@@ -167,6 +168,54 @@ describe("an order that has to fit the limits", () => {
       reason:
         "$0.00 in cash does not cover this order and the others that are open.",
     })
+    const none = { ...PAPER_LIMITS, maxOrderContracts: 0 }
+    expect(fitOrder(order(5), context({ limits: none }))).toEqual({
+      ok: false,
+      reason: "The order is for 0.01 contracts. The limit is 0.",
+    })
+    expect(fitOrder(order(5), context({ limits: null }))).toEqual({
+      ok: false,
+      reason: "No limits are set.",
+    })
+  })
+
+  it("leaves room for the orders that are open", () => {
+    const limited = {
+      limits: { ...PAPER_LIMITS, maxMarketLoss: 1.5 * DOLLAR },
+    }
+    // A hundredth costs 0.5175 cents. $1.49 pay for 287.9 of them, a cent of the $1.50 is for rounding.
+    expect(fitOrder(order(5), context(limited))).toMatchObject({ qty: 287 })
+    // The contract that waits takes 52.75 cents, so 96.25 are left: 185.99 of them.
+    const waiting = context({ ...limited, orders: [orderWith()] })
+    expect(fitOrder(order(5), waiting)).toMatchObject({ qty: 185 })
+  })
+
+  it("is the largest size that passes the last gate, whatever the limits and the cash", () => {
+    const random = createRandom(11)
+    const between = (from: number, to: number): number =>
+      from + random.uniform() * (to - from)
+    let shrunk = 0
+    for (let n = 0; n < 300; n++) {
+      const limits: RiskLimits = {
+        ...PAPER_LIMITS,
+        maxOrderContracts: Math.floor(between(1, 100)),
+        maxMarketLoss: Math.round(between(1, 40) * DOLLAR),
+      }
+      const asked = context({
+        account: openAccount(Math.round(between(1, 60) * DOLLAR)),
+        limits,
+      })
+      const wanted = { ...order(1), qty: Math.floor(between(1, 10_000)) }
+      const fitted = fitOrder(wanted, asked)
+      if (!fitted.ok) throw new Error(fitted.reason)
+      const passes = (qty: number): boolean =>
+        checkOrder({ ...wanted, qty }, asked).ok
+      expect(passes(fitted.qty)).toBe(true)
+      if (fitted.qty === wanted.qty) continue
+      shrunk++
+      expect(passes(fitted.qty + 1)).toBe(false)
+    }
+    expect(shrunk).toBeGreaterThan(100)
   })
 
   it("says why less than a contract cannot be sold, and not that this is more than is held", () => {

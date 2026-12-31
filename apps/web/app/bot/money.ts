@@ -34,7 +34,7 @@ import {
   predictionsBalance,
   sharedCapital,
 } from "@ktrader/core/predictions-balance"
-import { CONTRACT, DOLLAR, MOST_CASH } from "@ktrader/core/units"
+import { DOLLAR, MOST_CASH, qtyFromContracts } from "@ktrader/core/units"
 import { cents, dollars, odds } from "@ktrader/ui/lib/format"
 
 import type { BotReading, MoneySettings } from "./api"
@@ -379,7 +379,7 @@ export function exampleWords(rule: Rule): string {
 export const nextTradeWords = ({ contracts, cost }: ExampleTrade): string =>
   contracts === 0
     ? "No trade"
-    : `${contractsText(Math.round(contracts * CONTRACT))} ${contracts === 1 ? "contract" : "contracts"} for ${paidDollars(cost)}`
+    : `${contractsText(qtyFromContracts(contracts))} ${contracts === 1 ? "contract" : "contracts"} for ${paidDollars(cost)}`
 
 /** Whether these settings hold something that only a bot from the time of shares can read. */
 export const needsShares = (

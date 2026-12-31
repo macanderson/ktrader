@@ -535,6 +535,8 @@ followed, before the result is known. When a contract settles it writes the
   "The underlying-values job").
 - **Neon Postgres**: the predictions that pages read, all results and everything
   personal. Written in batches every 15 minutes, so the database can sleep in between.
+  Old days of the predictions, size classes and big orders can move to `journal-packed/` in
+  the Blob store: `packages/db/src/journal-packed.ts`.
 
 `advanceTrust` in `packages/live/src/trust.ts` learns from finished contracts, for each
 series on its own. It needs no journal: like the strategies' results, everything it knows

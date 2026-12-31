@@ -127,7 +127,8 @@ export const settings = ktrader.table(
  * One row a minute for every contract being followed: by far the largest table, so
  * space counts here. A prediction's id is its ticker and minute, and those are the
  * key; the id itself is not stored. Fixed-size columns come first because Postgres
- * wastes less space that way.
+ * wastes less space that way. Old rows are in files: see `packedDays` before you
+ * change a column.
  */
 export const predictions = ktrader.table(
   "predictions",
@@ -267,6 +268,7 @@ export const marketPayouts = ktrader.table(
   (t) => [check("market_payouts_payout", sql`${t.payout} between 1 and 9999`)]
 )
 
+/** Old rows are in files: see `packedDays` before you change a column. */
 export const tierResults = ktrader.table(
   "tier_results",
   {
@@ -288,6 +290,7 @@ export const tierResults = ktrader.table(
   ]
 )
 
+/** Old rows are in files: see `packedDays` before you change a column. */
 export const whaleOrders = ktrader.table(
   "whale_orders",
   {
@@ -318,6 +321,17 @@ export const whaleOrders = ktrader.table(
     notNegative("whale_orders_qty", t.qty),
   ]
 )
+
+/**
+ * The UTC days of `predictions`, `tierResults` and `whaleOrders` that were moved into files:
+ * `journal-packed.ts`. Those files hold each row by the names that the columns have here in
+ * TypeScript, and they are the only copy. A column of the three may be added. To rename,
+ * retype or drop one, every file has to be written again first.
+ */
+export const packedDays = ktrader.table("packed_days", {
+  /** The first moment of the day. */
+  day: moment("day").primaryKey(),
+})
 
 export const newsItems = ktrader.table(
   "news_items",

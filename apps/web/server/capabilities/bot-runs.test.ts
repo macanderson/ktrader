@@ -328,6 +328,35 @@ describe("several strategies", () => {
     }
   })
 
+  it("reads how Kalshi answers the bot's pings, and nothing from a bot that does not count them", async () => {
+    const pingsOf = async (): Promise<unknown> => {
+      const read = await invoke("bot_status", { bot: "real" }, asker)
+      if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+      const { bot } = read.value.value as { bot: { pingsToKalshi: unknown } }
+      return bot.pingsToKalshi
+    }
+    const older = { ...botStatus("live"), ...NEWEST }
+    await writeBotStatus(tools.store, REAL, older)
+    expect(await pingsOf()).toBeNull()
+    await writeBotStatus(tools.store, REAL, {
+      ...older,
+      pings: {
+        sinceTs: Date.UTC(2026, 11, 30, 12),
+        opened: 2,
+        sent: 60,
+        answered: 59,
+        slowestMs: 140,
+      },
+    })
+    expect(await pingsOf()).toEqual({
+      since: "2026-12-30T12:00:00.000Z",
+      sent: 60,
+      answered: 59,
+      slowestAnswerMs: 140,
+      connectionsOpened: 2,
+    })
+  })
+
   it("reads the K scores of each setup, in the order of the card", async () => {
     const scoresOf = async (): Promise<object[]> => {
       const read = await invoke("bot_status", { bot: "paper" }, asker)
