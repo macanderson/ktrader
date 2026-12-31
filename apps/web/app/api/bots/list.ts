@@ -1,0 +1,133 @@
+/** The list of the owner's bots: how each one is, and what its newest run made. Only reads. */
+import { knowsList } from "@ktrader/core"
+import { isOldBot, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
+import { accountValue } from "@ktrader/core/money"
+import {
+  can,
+  listNewestRuns,
+  ownerOfBot,
+  readBotControl,
+  readBotList,
+  readBotStatus,
+} from "@ktrader/db"
+
+import { logError } from "../../../server/log"
+import type { BotReading } from "../../bot/api"
+import { readingOf } from "../../bot/reading"
+import { OLD_FOR_LIST, strategyNow } from "../../bot/words"
+import type { BotLine, BotsView, RunLine } from "../../bots/api"
+import { botWord } from "../../bots/words"
+import type { Answer, BotTools } from "../bot/service"
+import { DATABASE_DOWN, NO_DATABASE, NOT_ALLOWED, runLines } from "./runs"
+
+const LIST_DOWN =
+  "The list of your bots cannot be read right now, so only the first two are here."
+
+/** The newest run of each bot, by its id on the list. */
+async function newestRuns(
+  tools: BotTools
+): Promise<{ runs: Map<string, RunLine>; problem: string | null }> {
+  try {
+    const db = await tools.openDb()
+    if (!db) return { runs: new Map(), problem: NO_DATABASE }
+    const lines = await runLines(
+      tools,
+      db,
+      await listNewestRuns(db, tools.viewer)
+    )
+    return {
+      runs: new Map([...lines.values()].map((line) => [line.bot, line])),
+      problem: null,
+    }
+  } catch (error) {
+    logError("reading the newest run of each bot", error)
+    return { runs: new Map(), problem: DATABASE_DOWN }
+  }
+}
+
+/** The commands and the status of one bot. The versions on the server are about all of them, and left out. */
+async function readOne(tools: BotTools, bot: ListedBot): Promise<BotReading> {
+  const { store, sample, commit } = tools
+  const owner = ownerOfBot(tools.viewer, bot)
+  const [{ control, problem, lost }, status] = await Promise.all([
+    readBotControl(store, owner, (error) =>
+      logError("reading the commands of a bot", error)
+    ),
+    readBotStatus(store, owner).catch((error: unknown) => {
+      logError("reading the status of a bot", error)
+      return "unreachable" as const
+    }),
+  ])
+  return readingOf({
+    ...{ side: bot.side, bot: bot.id, sample, commit, now: tools.now() },
+    name: isOldBot(bot.id) ? null : bot.name,
+    storage: store.kind,
+    control,
+    controlProblem: problem,
+    lost,
+    status: status === "unreachable" ? null : status,
+    statusUnreachable: status === "unreachable",
+  })
+}
+
+function lineOf(
+  bot: ListedBot,
+  reading: BotReading,
+  run: RunLine | null
+): BotLine {
+  const { status, control, permission, now } = reading
+  return {
+    bot,
+    state: botWord(reading, now),
+    isOn: permission.ok,
+    strategy: control.plan === null ? null : strategyNow(reading).name,
+    account:
+      status === null
+        ? null
+        : (status.worth ?? accountValue(status.cash, status.positions)),
+    run,
+  }
+}
+
+/** `tools` may be those of any bot: this is about all of them. */
+export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
+  const { store, viewer } = tools
+  if (!can(viewer, "practice_bot")) return NOT_ALLOWED
+  const [list, { runs, problem }] = await Promise.all([
+    readBotList(store, viewer).catch((error: unknown) => {
+      logError("reading the list of bots", error)
+      return null
+    }),
+    newestRuns(tools),
+  ])
+  const all = list?.bots ?? OLD_BOTS
+  const bots = await Promise.all(
+    all
+      .filter(({ archivedTs }) => archivedTs === null)
+      .map(async (bot) => ({ bot, reading: await readOne(tools, bot) }))
+  )
+  const old = bots.find(({ bot }) => bot.id === "paper")?.reading.status ?? null
+  const sharing = bots.flatMap(({ reading: { status } }) =>
+    status?.capital ? [status] : []
+  )
+  const newest = sharing.sort((a, b) => b.heartbeatTs - a.heartbeatTs)[0]
+  const line = ({ bot, reading }: (typeof bots)[number]) =>
+    lineOf(bot, reading, runs.get(bot.id) ?? null)
+  return {
+    ok: true,
+    value: {
+      now: tools.now(),
+      bots: [
+        ...bots.filter(({ bot }) => bot.side === "real"),
+        ...bots.filter(({ bot }) => bot.side === "paper"),
+      ].map(line),
+      away: all
+        .filter(({ archivedTs }) => archivedTs !== null)
+        .map((bot) => ({ bot, run: runs.get(bot.id) ?? null })),
+      capital: newest?.capital?.all ?? null,
+      noNewBot:
+        list === null ? LIST_DOWN : knowsList(old) ? null : OLD_FOR_LIST,
+      problem,
+    },
+  }
+}

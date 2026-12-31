@@ -105,7 +105,7 @@ describe("while the bot is on the paper run", () => {
 
   it("says that a start on a strategy ends the run, and what holds then", async () => {
     await stopBot(tools.store, PAPER, NOW - 500)
-    const { said, stored } = await card("bot_start", { side: "paper" })
+    const { said, stored } = await card("bot_start", { bot: "paper" })
     expect(said["Paper run"]).toBe(ENDS)
     const after = await stored()
     expect(after.limits).toEqual(PAPER_LIMITS)
@@ -115,7 +115,7 @@ describe("while the bot is on the paper run", () => {
 
   it("says that another strategy ends the run, and names the frozen one", async () => {
     const { said, stored } = await card("bot_assign_strategy", {
-      side: "paper",
+      bot: "paper",
       strategy: STRATEGY,
     })
     expect(said["Paper run"]).toBe(ENDS)
@@ -147,7 +147,7 @@ describe("while the bot is on the paper run", () => {
     expect(
       await invoke(
         "bot_set_limits",
-        { side: "paper", limits: { maxDailyLossDollars: 5 } },
+        { bot: "paper", limits: { maxDailyLossDollars: 5 } },
         asker
       )
     ).toMatchObject({ refusal: { error: PAPER_RUN_LIMITS_FIXED } })
@@ -163,7 +163,7 @@ describe("while the bot is on the paper run", () => {
 
   it("says that several strategies end the run", async () => {
     const { said, stored } = await card("bot_assign_strategies", {
-      side: "paper",
+      bot: "paper",
       strategies: SET,
     })
     expect(said["Paper run"]).toBe(ENDS)
@@ -174,7 +174,7 @@ describe("while the bot is on the paper run", () => {
 describe("several strategies", () => {
   it("shows each with its coin, its share and whether the share grows, and stores that", async () => {
     const { said, stored } = await card("bot_assign_strategies", {
-      side: "paper",
+      bot: "paper",
       strategies: SET,
     })
     expect(said["Trades 1"]).toBe("Bitcoin: 100% of the stake")
@@ -204,7 +204,7 @@ describe("several strategies", () => {
     }))
     for (const time of ["first", "again"]) {
       const { said, stored } = await card("bot_assign_strategies", {
-        side: "paper",
+        bot: "paper",
         strategies,
       })
       expect(said[`Trades ${MOST_STRATEGIES}`], time).toContain("Ethereum")
@@ -215,7 +215,7 @@ describe("several strategies", () => {
   })
 
   it("starts over on each setup exactly as bot_status hands it out", async () => {
-    const read = await invoke("bot_status", { side: "paper" }, asker)
+    const read = await invoke("bot_status", { bot: "paper" }, asker)
     if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
     const { bestSetups } = read.value.value as {
       bestSetups: {
@@ -249,7 +249,7 @@ describe("several strategies", () => {
       },
       limits: { ...REAL_LIMITS, maxDailyLoss: 60_000_000 },
     }))
-    const read = await invoke("bot_status", { side: "real" }, asker)
+    const read = await invoke("bot_status", { bot: "real" }, asker)
     if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
     const { bestSetups } = read.value.value as {
       bestSetups: {
@@ -284,7 +284,7 @@ describe("several strategies", () => {
 
   it("reads the K scores of each setup, in the order of the card", async () => {
     const scoresOf = async (): Promise<object[]> => {
-      const read = await invoke("bot_status", { side: "paper" }, asker)
+      const read = await invoke("bot_status", { bot: "paper" }, asker)
       if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
       const { bestSetups } = read.value.value as {
         bestSetups: { setups: { name: string; kScores: object }[] }
@@ -312,15 +312,15 @@ describe("several strategies", () => {
   })
 
   it("keeps what the bot has when it is sent back as bot_status shows it", async () => {
-    await card("bot_assign_strategies", { side: "paper", strategies: SET })
+    await card("bot_assign_strategies", { bot: "paper", strategies: SET })
     const before = await control()
-    const read = await invoke("bot_status", { side: "paper" }, asker)
+    const read = await invoke("bot_status", { bot: "paper" }, asker)
     if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
     const { trades } = read.value.value as {
       trades: { id: string; ref: string; markets: object[] }[]
     }
     const { stored } = await card("bot_assign_strategies", {
-      side: "paper",
+      bot: "paper",
       strategies: trades.map(({ id, ref, markets }) => ({
         id,
         strategy: ref,
@@ -336,11 +336,11 @@ describe("several strategies", () => {
       markets: [{ series: "KXBTCD", sharePercent: 25 }],
     }
     await card("bot_assign_strategies", {
-      side: "paper",
+      bot: "paper",
       strategies: [...SET, hourly],
     })
     const { said } = await card("bot_assign_strategies", {
-      side: "paper",
+      bot: "paper",
       strategies: SET,
     })
     expect(said["Strategies now"]?.split("; ")).toEqual([
@@ -355,7 +355,7 @@ describe("several strategies", () => {
       await invoke(
         "bot_assign_strategies",
         {
-          side: "paper",
+          bot: "paper",
           strategies: [{ strategy: STRATEGY, markets: [{ series: "KXNONE" }] }],
         },
         asker
@@ -372,7 +372,7 @@ describe("several strategies", () => {
     expect(
       await invoke(
         "bot_assign_strategies",
-        { side: "paper", strategies: SET },
+        { bot: "paper", strategies: SET },
         asker
       )
     ).toMatchObject({ refusal: { error: OLD_FOR_SETS } })
@@ -385,7 +385,7 @@ it("says that a paper run takes the place of the account there is", async () => 
 })
 
 it("says what a first start sets, and nothing about a paper run", async () => {
-  const { said, stored } = await card("bot_start", { side: "paper" })
+  const { said, stored } = await card("bot_start", { bot: "paper" })
   expect(said).not.toHaveProperty("Paper run")
   expectSame(said, await stored())
 })
@@ -410,15 +410,15 @@ describe("the bot with real money", () => {
     strategy,
     markets: [{ series }],
   })
-  const assign = (side: "real" | "paper", ...strategies: object[]) =>
-    invoke("bot_assign_strategies", { side, strategies }, asker)
+  const assign = (bot: "real" | "paper", ...strategies: object[]) =>
+    invoke("bot_assign_strategies", { bot, strategies }, asker)
   beforeEach(() =>
     writeBotStatus(tools.store, REAL, { ...botStatus("live"), ...NEWEST })
   )
 
   it("takes from an agent only our best strategies, by every way in", async () => {
     const before = await control(REAL)
-    const one = { side: "real", strategy: OTHER }
+    const one = { bot: "real", strategy: OTHER }
     expect(await invoke("bot_assign_strategy", one, asker)).toMatchObject(
       REFUSED
     )
@@ -440,7 +440,7 @@ describe("the bot with real money", () => {
   })
 
   it("does not start with the strategy it falls back on when a better one is there", async () => {
-    const start = { side: "real", minutes: null }
+    const start = { bot: "real", minutes: null }
     expect(await invoke("bot_start", start, asker)).toMatchObject(REFUSED)
     expect((await assign("real", on(BEST))).ok).toBe(true)
     expect((await invoke("bot_start", start, asker)).ok).toBe(true)
@@ -452,13 +452,13 @@ describe("the bot with real money", () => {
     const { plan } = await control(PAPER)
     await changeBotControl(tools.store, REAL, NOW - 500, () => ({ plan }))
 
-    expect((await invoke("bot_start", { side: "real" }, asker)).ok).toBe(true)
+    expect((await invoke("bot_start", { bot: "real" }, asker)).ok).toBe(true)
     expect((await assign("real", on(OTHER), on(BEST))).ok).toBe(true)
     expect(await assign("real", on(OTHER, "KXETH15M"))).toMatchObject(REFUSED)
   })
 })
 
 it("tries any strategy on paper", async () => {
-  const other = { side: "paper", strategy: "version:learned-odds@1" }
+  const other = { bot: "paper", strategy: "version:learned-odds@1" }
   expect((await invoke("bot_assign_strategy", other, asker)).ok).toBe(true)
 })

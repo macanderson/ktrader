@@ -16,12 +16,15 @@ import { agentWith, saveProvider } from "../agent/provider"
 import { reactionOf, ruleMeant, runHere } from "./backtests"
 import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
+import type { botListChanges } from "./bot-list"
 import { detail, plan, ruleDetails } from "./change-words"
 
-/** Every change but those that stand beside their readers, in `candidates.ts` and `coding.ts`. */
+/** Every change but those that `candidates.ts`, `bot-list.ts` and `coding.ts` hold beside their readers. */
 export const changes: Omit<
   Changes,
-  "candidate_write" | Extract<keyof Changes, `coding_${string}`>
+  | "candidate_write"
+  | keyof typeof botListChanges
+  | Extract<keyof Changes, `coding_${string}`>
 > = {
   ...botChanges,
 

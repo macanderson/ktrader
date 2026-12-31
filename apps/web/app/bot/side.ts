@@ -1,7 +1,7 @@
 /**
- * The two bots of the Bot page: the one that trades real money, which the page
- * opens on, and the one on paper. Each has its own commands, status, books,
- * signal log and history, so what is given to one never reaches the other.
+ * Which bot a page or a request is about. Every bot of the list has its own commands,
+ * status, books, signal log and history, so what is given to one never reaches another.
+ * The two bots from before the list are named after their money: `real` and `paper`.
  */
 import type { BotSide, RunMode } from "@ktrader/core"
 import type { BotOwner } from "@ktrader/db"
@@ -25,11 +25,12 @@ export const shownSide = (asked: unknown): BotSide =>
   asked === "paper" ? "paper" : "real"
 
 /**
- * The bot that a request to the server is about. Real money has to be named: a
- * page that was loaded before there were two bots names none, and means paper.
+ * The id on the list of the bot that a request to the server is about. The page of the
+ * two bots from before the list says `side`. Real money has to be named: whoever names
+ * nothing means paper.
  */
-export const askedSide = (query: URLSearchParams): BotSide =>
-  query.get("side") === "real" ? "real" : "paper"
+export const askedBot = (query: URLSearchParams): string =>
+  query.get("bot") ?? (query.get("side") === "real" ? "real" : "paper")
 
 /** The page of a bot, with this part of it open. */
 export const sidePath = (side: BotSide, tab: Tab = "live"): Route =>

@@ -15,9 +15,11 @@ import { deployedJobsHealth } from "../../app/api/jobs/health/health"
 import { deployedCheck } from "../../app/api/kalshi/check/check"
 import { deployedRecorderHealth } from "../../app/api/recorder/health/health"
 import type { BotTools } from "../../app/api/bot/service"
-import { botTools } from "../../app/api/bot/tools"
+import { botTools, onList } from "../../app/api/bot/tools"
 import type { BotSide } from "../../app/bot/side"
 import type { BacktestTools } from "../../lib/backtest/server/service"
+
+import type { Answer } from "../http"
 
 import { codingServer } from "./coding"
 import { startJob } from "./job"
@@ -28,7 +30,10 @@ export interface Tools {
   now(): number
   newId(): string
   env: Readonly<Record<string, string | undefined>>
+  /** One of the two bots from before the list. */
   bot(side: BotSide): Promise<BotTools>
+  /** Any bot of `bots_list`, by its id. */
+  listedBot(id: string): Promise<Answer<BotTools>>
   backtest: BacktestTools
   rest: Pick<KalshiRest, "event" | "markets" | "books" | "trades" | "candles">
   /** A coin by the minute, over the last 26 hours. Bitcoin unless another is named. */
@@ -60,6 +65,7 @@ export function openTools(viewer: Viewer): Tools {
     newId: randomUUID,
     env: process.env,
     bot: (side) => botTools(side, viewer),
+    listedBot: (id) => onList(id, (side) => botTools(side, viewer)),
     backtest: {
       store: getDocuments(),
       database: getDb,

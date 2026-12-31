@@ -17,7 +17,7 @@
  * - No agent gives a bot with real money a strategy that is not among the best of the
  *   tests. That needs the catalog and the bot's engine, so it is `isOurBest` in
  *   `packages/kalshi/src/setup-parts.ts`, asked by `notOurBest` where an agent's choice
- *   of strategy comes in (`apps/web/server/capabilities/bot-runs.ts`).
+ *   of strategy comes in (`apps/web/server/capabilities/our-best.ts`).
  *
  * Both bind agents and take nothing from a signed-in person, who can do all of it. So
  * the rule "The owner's choices" in AGENTS.md does not remove them. The owner had asked
