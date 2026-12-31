@@ -412,6 +412,28 @@ jobs:
           go test -race ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
 
+  lake:
+    name: The lake turns every recorded line into a row and back
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # One version of ClickHouse for the test and the server: clickhouse-version.txt
+      # names it, and the hash of its file from ClickHouse's own packages.
+      - name: ClickHouse, the version that the lake names
+        run: |
+          read -r version hash < apps/lake/sql/clickhouse-version.txt
+          file="clickhouse-common-static-$version-amd64.tgz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$RUNNER_TEMP/$file" "https://packages.clickhouse.com/tgz/stable/$file"
+          echo "$hash  $RUNNER_TEMP/$file" | sha512sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
+          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
+      - run: node --test "apps/lake/sql/*.test.mjs"
+
   bot-image:
     name: The bot's image
     # The server in AWS has the same processor.
@@ -516,7 +538,7 @@ jobs:
       - widgets
       - lake-server
       - lake-reference
-      - widgets
+      - lake
       - bot-image
       - engine-image
       - stream-image

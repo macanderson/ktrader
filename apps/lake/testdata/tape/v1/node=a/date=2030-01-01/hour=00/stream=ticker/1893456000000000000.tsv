@@ -1,0 +1,10 @@
+1893456000001000003	{"type":"ticker","sending_ts_ms":1893456000031,"sid":12,"msg":{"market_id":"11111111-1111-4111-8111-111111111111","market_ticker":"KXMADEUP-30JAN01-T1","price_dollars":"0.4800","yes_bid_dollars":"0.4500","yes_ask_dollars":"0.5300","volume_fp":"33896.00","open_interest_fp":"20422.00","dollar_volume":16948,"dollar_open_interest":10211,"yes_bid_size_fp":"300.00","yes_ask_size_fp":"150.00","last_trade_size_fp":"25.00","ts":1893456000,"ts_ms":1893456000030,"time":"2030-01-01T00:00:00.302456Z"}}
+
+1893456000002000006	{"type":"ticker","sid":12,"seq":2,"msg":{"market_ticker":"KXMADEUP-30JAN01-T2","price_dollars":"0.0000","ts_ms":1893456000032}}
+
+1893456000003000009	{"type":"ticker","sending_ts_ms":1893456000034,"sid":12,"msg":{"market_id":"22222222-2222-4222-8222-222222222222","market_ticker":"KXMADEUP-30JAN01-T2","price_dollars":"0.5000","yes_bid_dollars":"0.4900","yes_ask_dollars":"0.5100","volume_fp":"10.00","open_interest_fp":"5.00","dollar_volume":5,"dollar_open_interest":2,"yes_bid_size_fp":"1.00","yes_ask_size_fp":"2.00","last_trade_size_fp":"1.00","ts":1893456000,"ts_ms":1893456000033,"time":"2030-01-01T00:00:00.402456Z","new_tomorrow":"x"}}
+
+1893456000004000012	{"type":"ticker","sid":12,"msg":{"market_ticker":"KXMADEUP-30JAN01-T2","price_dollars":"0.50","dollar_volume":"5","volume_fp":10,"ts_ms":1893456000035}}
+
+1893456000005000015	{"type":"trade","sending_ts_ms":1893456000037,"sid":12,"seq":3,"msg":{"trade_id":"99999999-9999-4999-8999-999999999999","market_ticker":"KXMADEUP-30JAN01-T1","yes_price_dollars":"0.3600","no_price_dollars":"0.6400","count_fp":"1.00","taker_side":"no","ts_ms":1893456000036}}
+

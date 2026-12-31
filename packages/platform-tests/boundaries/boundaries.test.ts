@@ -7,7 +7,7 @@ import { Linter } from "eslint"
 import { describe, expect, it } from "vitest"
 
 import config from "./eslint.config.js"
-import { MAY_IMPORT, PRIVATE_SCOPE, TOOLS } from "./table.js"
+import { MAY_IMPORT, OUTSIDE, PRIVATE_SCOPE, TOOLS } from "./table.js"
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url))
 const linter = new Linter({ cwd: ROOT })
@@ -165,6 +165,36 @@ interface Manifest {
   peerDependencies?: Record<string, string>
   optionalDependencies?: Record<string, string>
 }
+
+describe("a folder with JavaScript that is no workspace", () => {
+  it.each(OUTSIDE)(
+    "%s has no package.json and no line among the workspaces",
+    (path) => {
+      expect(existsSync(join(ROOT, path, "package.json"))).toBe(false)
+      expect(Object.keys(MAY_IMPORT)).not.toContain(path)
+    }
+  )
+
+  it.each(OUTSIDE)("%s may use node and its own files", (path) => {
+    const code = 'import { test } from "node:test"\nimport { a } from "./a.mjs"'
+    expect(problems(`${path}/sql/a.test.mjs`, code)).toEqual([])
+  })
+
+  it.each(OUTSIDE)("%s imports nothing of ours", (path) => {
+    expect(
+      problems(`${path}/sql/a.test.mjs`, 'import { a } from "@ktrader/core"')
+    ).toEqual([expect.stringContaining("may not import")])
+    expect(
+      problems(`${path}/sql/a.test.mjs`, 'import { a } from "../../tape/a.mjs"')
+    ).toEqual([expect.stringContaining("leaves")])
+  })
+
+  it("is named, or the rule refuses its files", () => {
+    expect(
+      problems("apps/nowhere/a.mjs", 'import { test } from "node:test"')
+    ).toEqual([expect.stringContaining("is not in")])
+  })
+})
 
 describe("every package.json", () => {
   const workspaces = ["apps", "packages"].flatMap((folder) =>
