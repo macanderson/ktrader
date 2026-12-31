@@ -153,34 +153,42 @@ const plainName = (row: StrategyRow) => ({
 /** Of the rules that stand under no kind of contract. The owner can save any number of them. */
 const MOST_OTHERS = 20
 
-/** A proposal of the page, with the capability and the input that carry it out. Nothing carries it out by itself. */
-const plainProposal = ({ side, from, to, coins, command }: Proposal) => ({
-  bot: side,
-  inPlaceOf: from,
-  trade: to,
-  coins: coins.map(({ name, from: now, to: then }) => ({
+/** The capability and the input that carry out a proposal. Nothing carries it out by itself. */
+const callOf = ({ side, command }: Proposal) =>
+  command.kind === "assign"
+    ? {
+        capability: "bot_assign_strategy",
+        input: { side, strategy: command.strategy, onPlan: command.onPlan },
+      }
+    : {
+        capability: "bot_assign_strategies",
+        input: {
+          side,
+          onPlan: command.onPlan,
+          strategies: command.legs.map(({ id, strategy, markets }) => ({
+            id,
+            strategy,
+            markets: plainMarkets(markets),
+          })),
+        },
+      }
+
+/** A proposal of the page, with its call where the server takes that from an agent (`notOurBest` in `bot-runs.ts`). */
+const plainProposal = (proposal: Proposal) => ({
+  bot: proposal.side,
+  inPlaceOf: proposal.from,
+  trade: proposal.to,
+  coins: proposal.coins.map(({ name, from: now, to: then }) => ({
     coin: name,
     proposed: lastDays(then),
     onDuty: lastDays(now),
   })),
-  toCarryOut:
-    command.kind === "assign"
-      ? {
-          capability: "bot_assign_strategy",
-          input: { side, strategy: command.strategy, onPlan: command.onPlan },
-        }
-      : {
-          capability: "bot_assign_strategies",
-          input: {
-            side,
-            onPlan: command.onPlan,
-            strategies: command.legs.map(({ id, strategy, markets }) => ({
-              id,
-              strategy,
-              markets: plainMarkets(markets),
-            })),
-          },
-        },
+  ...(proposal.side === "paper" || proposal.isOurBest
+    ? { toCarryOut: callOf(proposal) }
+    : {
+        onlyTheOwner:
+          "This is not one of our best strategies, so an agent cannot give it to the bot with real money. The owner can, on the Strategies page.",
+      }),
 })
 
 const HOW_TO_READ =

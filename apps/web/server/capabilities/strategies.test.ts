@@ -1,5 +1,5 @@
 /** `strategies_list` and `strategy_read` as the agent, MCP, the command line and HTTP get them. */
-import { CAPABILITIES } from "@ktrader/capabilities/registry"
+import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { KScores } from "@ktrader/core/account"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { assignSet } from "@ktrader/db"
@@ -17,6 +17,7 @@ import { summarizeDays } from "@ktrader/core/sim/stats"
 import { DOLLAR } from "@ktrader/core/units"
 import { beforeEach, describe, expect, it } from "vitest"
 
+import type { BotSide } from "../../app/bot/side"
 import { publishSample, sampleDays } from "../../lib/backtest/testing"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
@@ -40,7 +41,10 @@ interface Listed {
     notShown: number
   }[]
   strategies: { ref: string; name: string; assignedTo: string[] }[]
-  proposals: { toCarryOut: { capability: string; input: unknown } }[]
+  proposals: {
+    toCarryOut?: { capability: CapabilityName; input: unknown }
+    onlyTheOwner?: string
+  }[]
 }
 
 /** What these tests read of one strategy. */
@@ -251,58 +255,98 @@ describe("strategies_list", () => {
     })
   })
 
-  it("hands on what the last days propose, with an input that the named capability takes", async () => {
-    const [onDuty, better] = ["learned-odds@4", "learned-odds@12"].map((id) =>
-      findVersion(id)
-    )
-    if (!onDuty || !better) throw new Error("The catalog lost a version.")
+  /**
+   * Puts the first version on duty on Bitcoin, for one bot, with tests in which the other
+   * one made more. So the list proposes the other one.
+   */
+  async function propose(side: BotSide, onDuty: string, better: string) {
+    const versions = [onDuty, better].map((id) => findVersion(id))
+    const [now] = versions
+    if (!now) throw new Error("The catalog lost a version.")
     await saveStrategies(tools.store, OWNER, "KXBTC15M", {
       through: NOW,
-      versions: [onDuty, better].map(({ hash }, n) => ({
-        hash,
-        from: NOW - 30 * DAY,
-        days: followedDays(NOW, 30, 20, 7_000, () => 15 + n),
-      })),
+      versions: versions.flatMap((version, n) =>
+        version
+          ? [
+              {
+                hash: version.hash,
+                from: NOW - 30 * DAY,
+                days: followedDays(NOW, 30, 20, 7_000, () => 15 + n),
+              },
+            ]
+          : []
+      ),
     })
     const markets = [{ series: "KXBTC15M", share: 0.5, grows: true as const }]
-    await assignSet(tools.store, { ...OWNER, side: "real" }, NOW, [
-      { id: "btc", rule: onDuty.rule, markets },
+    await assignSet(tools.store, { ...OWNER, side }, NOW, [
+      { id: "btc", rule: now.rule, markets },
     ])
-    const { proposals } = await list()
-    expect(proposals).toMatchObject([
-      {
-        bot: "real",
-        coins: [
-          {
-            coin: "Bitcoin",
-            proposed: {
-              last28Days: expect.stringMatching(/^\d+\.\d\d ± /) as string,
-            },
-            onDuty: {
-              last28Days: expect.stringMatching(/^\d+\.\d\d ± /) as string,
-            },
-          },
-        ],
-      },
-    ])
-    const carry = proposals[0]?.toCarryOut
-    expect(carry).toEqual({
-      capability: "bot_assign_strategies",
-      input: {
-        side: "real",
-        onPlan: expect.stringMatching(/^set-/) as string,
-        strategies: [
-          {
-            id: "btc",
-            strategy: "version:learned-odds@12",
-            markets: [{ series: "KXBTC15M", sharePercent: 50, grows: true }],
-          },
-        ],
-      },
+    const [proposal, ...others] = (await list()).proposals
+    expect(others).toEqual([])
+    if (proposal === undefined) throw new Error("Nothing was proposed.")
+    return proposal
+  }
+  /** What the call of a proposal asks for, as `plainProposal` writes it. */
+  const callFor = (side: BotSide, strategy: string) => ({
+    capability: "bot_assign_strategies" as const,
+    input: {
+      side,
+      onPlan: expect.stringMatching(/^set-/) as string,
+      strategies: [
+        {
+          id: "btc",
+          strategy: `version:${strategy}`,
+          markets: [{ series: "KXBTC15M", sharePercent: 50, grows: true }],
+        },
+      ],
+    },
+  })
+
+  it("hands on what the last days propose, with a call that the server carries out", async () => {
+    const proposal = await propose("real", "learned-odds@4", "learned-odds@12")
+    const lastDays = {
+      last28Days: expect.stringMatching(/^\d+\.\d\d ± /) as string,
+    }
+    expect(proposal).toMatchObject({
+      bot: "real",
+      coins: [{ coin: "Bitcoin", proposed: lastDays, onDuty: lastDays }],
     })
+    const { toCarryOut: call } = proposal
+    expect(call).toEqual(callFor("real", "learned-odds@12"))
+    if (call === undefined) return
+    expect(await invoke(call.capability, call.input, asker)).toMatchObject({
+      ok: true,
+      value: { kind: "done" },
+    })
+    // It has what it proposed, so nothing is proposed any more.
+    expect((await list()).proposals).toEqual([])
+  })
+
+  it("gives no call where the server takes that strategy only from the owner", async () => {
+    const [best, other] = ["learned-odds@12", "learned-odds@4"] as const
+    const real = await propose("real", best, other)
+    expect(real.toCarryOut).toBeUndefined()
+    expect(real.onlyTheOwner).toContain("not one of our best strategies")
+    const { capability, input } = callFor("real", other)
     expect(
-      CAPABILITIES.bot_assign_strategies.input.safeParse(carry?.input).success
-    ).toBe(true)
+      await invoke(capability, { ...input, onPlan: undefined }, asker)
+    ).toMatchObject({ ok: false, refusal: { reason: "not_our_best" } })
+
+    // On paper an agent tries whatever it likes.
+    tools = testTools()
+    asker = { ...asker, tools }
+    const { toCarryOut: call, onlyTheOwner } = await propose(
+      "paper",
+      best,
+      other
+    )
+    expect(onlyTheOwner).toBeUndefined()
+    expect(call).toEqual(callFor("paper", other))
+    if (call === undefined) return
+    expect(await invoke(call.capability, call.input, asker)).toMatchObject({
+      ok: true,
+      value: { kind: "done" },
+    })
   })
 })
 
