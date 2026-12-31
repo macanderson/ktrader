@@ -273,6 +273,45 @@ describe("jobsHealth", () => {
     ])
   })
 
+  it("names the series whose nightly odds teach nothing any more, although the usual ones do", async () => {
+    const trust = (through: number, standInFrom?: number) =>
+      store.write(
+        "trust/nightly/KXBTC15M.json",
+        JSON.stringify({ through, learned: null, nights: [], standInFrom })
+      )
+    const nights = (ts: number) =>
+      store.write(
+        "jobs/nights.json",
+        JSON.stringify({ nights: { BTC: ts }, stuck: {} })
+      )
+    // A trust that has not begun is no fault: a coin that is new waits for its saved days.
+    await nights(TODAY)
+    expect(await look()).toMatchObject({ ok: true })
+
+    await trust(NOW - 6 * HOUR)
+    expect(await look()).toMatchObject({ ok: true })
+    await trust(NOW - 6 * HOUR - 1)
+    expect(await look()).toMatchObject({
+      late: ["minute"],
+      problems: [
+        "Learning from the nightly odds of KXBTC15M has only come to 2026-12-28 11:01 UTC.",
+      ],
+    })
+
+    await trust(NOW, NOW - 6 * HOUR - 1)
+    expect(await look()).toMatchObject({
+      late: ["minute"],
+      problems: [
+        "The minute job has learned nothing from the nightly odds of KXBTC15M since 2026-12-28 11:01 UTC. The bot's server does it.",
+      ],
+    })
+
+    // Without the night of today nobody can learn past midnight, and that is the nights job's to make.
+    await nights(TODAY - DAY)
+    await trust(TODAY)
+    expect((await look()).late).toEqual(["nights"])
+  })
+
   it("names a job whose work the bot's server does, although nothing is behind", async () => {
     // The server has learned about these windows for hours. The runs of the job end well all the same.
     const { load } = fakePast({ since: TODAY - DAY })

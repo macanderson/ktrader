@@ -928,6 +928,11 @@ interface JobsHealth {
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
   a test of the strategies by more than 36 behind its dataset.
+- The odds of the nightly numbers have a trust of their own, so the six hours count for it as
+  well, up to the end of the newest night. `freshness.nightly` has how far it has come. Null
+  is a series whose trust has not begun, and no alarm. `freshness.earlierDays` has how far back
+  "The days before learning began" have come: `from` is the oldest day that is done, `empty` 7
+  the end, and `failures` counts the runs in which the next day could not be read.
 - What the bot's server learns in place of a job hides nothing: the minute job is late when it
   has learned nothing by itself for six hours, and the nights job when the server has made two
   nights in a row (`standInFrom`). One night proves nothing, because the job cannot make it
@@ -1096,7 +1101,7 @@ Neon still has, so while that is down only old days are missing.
 | `loadDatasets(store)`                     | Backtest      | Blob  | `{ manifest, through }[]`                                                              |
 | `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                                         |
 | `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
-| `loadFreshness(store)`                    | jobs' health  | Blob  | `{ news, learned, nights, datasets, archive, standInFrom }`: how far each job has come |
+| `loadFreshness(store)`                    | jobs' health  | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
 
 Readers that existed before and that the jobs keep fresh:
 

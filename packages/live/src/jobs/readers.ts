@@ -32,6 +32,7 @@ import { calibrationBins } from "@ktrader/core/learning/calibration"
 import { scorePicks } from "@ktrader/core/learning/picks"
 import { scoreboard } from "@ktrader/core/learning/scoreboard"
 import type { Night } from "@ktrader/core/learning/trust"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { joinOutcomes } from "@ktrader/core/records/prediction"
 import type {
   Db,
@@ -59,11 +60,15 @@ import {
   isEveryContract,
   seriesChosen,
 } from "@ktrader/kalshi/contract-choice"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 
 import { PAST_SERIES } from "../bars"
 import type { PastSeries } from "../bars"
+import { readEarlierDays } from "../earlier-days"
+import type { EarlierDays } from "../earlier-days"
 import { readNightsState } from "../nights"
 import { readTrust } from "../trust"
+import type { TrustState } from "../trust"
 import { readArchiveDay, readArchiveState } from "./archive"
 import type { ArchiveDay, ArchiveState } from "./archive"
 import { readDatasets, readHistoryState } from "./history"
@@ -455,6 +460,13 @@ export interface Freshness {
   news: number | null
   /** By series: what closed by then has been learned from. */
   learned: Record<string, number | null>
+  /**
+   * The same for the odds of the nightly numbers, by series whose coin has a night. Null
+   * until the history job has begun with it: a rule that needs this trust buys nothing then.
+   */
+  nightly: Record<string, number | null>
+  /** By series: how far back the nights job has gone through the days before learning began. */
+  earlierDays: Record<string, EarlierDays>
   /** By coin: midnight of the newest night whose numbers are there. */
   nights: Record<string, number>
   /** By dataset: every day that ended by then is in. */
@@ -462,36 +474,61 @@ export interface Freshness {
   /** By series: every day that ended by then is in the archive. */
   archive: Record<string, number>
   /**
-   * What the bot's server learned last in place of the minute job (by series) and the
-   * nights job (by coin): how far the job itself had come before.
+   * What the bot's server learned last in place of the minute job (`learned` and
+   * `nightly`, by series) and the nights job (by coin): how far the job itself had come
+   * before.
    */
-  standInFrom: Record<"learned" | "nights", Record<string, number>>
+  standInFrom: Record<"learned" | "nightly" | "nights", Record<string, number>>
 }
+
+const throughOf = (
+  trust: readonly (readonly [string, TrustState | null])[]
+): Record<string, number | null> =>
+  Object.fromEntries(
+    trust.map(([series, state]) => [series, state?.through ?? null])
+  )
+const standInOf = (
+  trust: readonly (readonly [string, TrustState | null])[]
+): Record<string, number> =>
+  Object.fromEntries(
+    trust.flatMap(([series, state]) =>
+      state?.standInFrom === undefined ? [] : [[series, state.standInFrom]]
+    )
+  )
 
 /** One look at how far every job has come, for `/api/jobs/health`. A few small reads from file storage. */
 export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
-  const [news, nights, history, archive, ...trust] = await Promise.all([
-    readNewsDocument(store),
-    readNightsState(store),
-    readHistoryState(store),
-    readArchiveState(store),
-    ...PAST_SERIES.map((series) => readTrust(store, series)),
-  ])
+  const readAll = (numbers?: Numbers) =>
+    Promise.all(
+      PAST_SERIES.map(
+        async (series) =>
+          [series, await readTrust(store, series, numbers)] as const
+      )
+    )
+  const [news, nights, history, archive, earlierDays, usual, every] =
+    await Promise.all([
+      readNewsDocument(store),
+      readNightsState(store),
+      readHistoryState(store),
+      readArchiveState(store),
+      readEarlierDays(store),
+      readAll(),
+      readAll("nightly"),
+    ])
+  const nightly = every.filter(
+    ([series]) => (coinOfTicker(series)?.id ?? "") in nights.nights
+  )
   return {
     news: news?.ts ?? null,
-    learned: Object.fromEntries(
-      PAST_SERIES.map((series, i) => [series, trust[i]?.through ?? null])
-    ),
+    learned: throughOf(usual),
+    nightly: throughOf(nightly),
+    earlierDays,
     nights: nights.nights,
     datasets: history.through,
     archive: archive.through,
     standInFrom: {
-      learned: Object.fromEntries(
-        PAST_SERIES.flatMap((series, i) => {
-          const from = trust[i]?.standInFrom
-          return from === undefined ? [] : [[series, from]]
-        })
-      ),
+      learned: standInOf(usual),
+      nightly: standInOf(nightly),
       nights: nights.standInFrom ?? {},
     },
   }
