@@ -1,10 +1,6 @@
 # The lake: every recorded row as Parquet in a bucket, and the ClickHouse server that asks it in SQL.
 # A root of its own, so that an apply here cannot touch a recorder, the bot or the database.
-#
-#   main.tf     this file: the bucket
-#   server.tf   the machine, its role, the alarms
-#   server/     what runs on the machine. README.md says what the machine gives the program `lake`
-#   tests/      `terraform test`, and boot.sh: a first boot from an empty disk
+# README.md has the map of this folder.
 terraform {
   required_version = "~> 1.17"
   required_providers {

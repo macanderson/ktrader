@@ -46,6 +46,7 @@ commit=$(git -C "$work/repo" rev-parse HEAD)
 # The user data as terraform renders it: tests/lake.tftest.hcl looks at the real one.
 sed "s|\${commit}|$commit|; s|\${region}|us-east-2|; s|\${lake}|ktrader-lake-123456789012|; s|\${tape}|ktrader-tape-123456789012|; s|\${market}|ktrader-market-123456789012|" \
   "$lake/boot.sh.tpl" >"$work/boot.sh"
+# shellcheck disable=SC2016 # The names of the template are meant as they stand.
 ! grep -q '\${' "$work/boot.sh" || fail "boot.sh.tpl has a name that this test does not fill in: $(grep -o '\${[a-z_]*}' "$work/boot.sh" | sort -u | xargs)"
 
 # The fast disk: empty, as a new machine has it.
@@ -56,7 +57,9 @@ disk=$(as_root losetup --find --show "$work/disk")
 proxy=()
 network=()
 {
-  echo "FROM amazonlinux:2023"
+  # Amazon Linux 2023 of 26 December 2026, for both kinds of processor. The server takes Amazon's newest
+  # image when it is made, so take a newer one here from time to time.
+  echo "FROM amazonlinux:2023@sha256:e07470f44106801bb05869f234fb902712e1aaf5dc6c55d57bfe0c098caab92c"
   if [[ -n ${HTTPS_PROXY:-} ]]; then
     proxy=(--env "HTTPS_PROXY=$HTTPS_PROXY" --env "https_proxy=$HTTPS_PROXY")
     network=(--network host)
@@ -137,7 +140,7 @@ inside bash -c 'printf "#!/bin/bash\necho \"{}\"\n" >/usr/local/libexec/ktrader-
 inside truncate --size 0 "$calls"
 ! inside systemctl start ktrader-lake-heartbeat.service 2>/dev/null || fail "A lake health without behindMinutes passed as well."
 ! inside grep -q Heartbeat "$calls" || fail "A sign of life was sent for a lake health without numbers."
-inside journalctl --unit ktrader-lake-heartbeat --lines 5 --no-pager | grep -q 'the number behindMinutes' ||
+grep -q 'the number behindMinutes' <<<"$(inside journalctl --unit ktrader-lake-heartbeat --lines 5 --no-pager)" ||
   fail "The log has to say what lake health must print."
 inside mv /usr/local/libexec/ktrader-lake.real /usr/local/libexec/ktrader-lake
 
