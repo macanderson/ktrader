@@ -170,11 +170,17 @@ export function ChipCall({ groups }: { groups: readonly OpenGroup[] | null }) {
         <Predicted {...{ kind: market.kind, side, chance }} by={market.by} />
       )}
       <span className="text-muted-foreground">
-        {price !== null
-          ? `${chance === null ? `${callWord(market.kind, side)} ` : ""}at ${cents(price)}`
-          : market.state === "unread"
-            ? "no price"
-            : "no offer"}
+        {price !== null ? (
+          <>
+            {chance === null && `${callWord(market.kind, side)} `}
+            <span className="max-sm:sr-only">at </span>
+            {cents(price)}
+          </>
+        ) : market.state === "unread" ? (
+          "no price"
+        ) : (
+          "no offer"
+        )}
       </span>
     </>
   )

@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test"
-import type { BrowserContext, Page } from "@playwright/test"
+import type { BrowserContext, Locator, Page } from "@playwright/test"
 
 import { sampleCoins } from "../app/coins/samples"
 import type { BotScene } from "./bot-samples"
@@ -290,6 +290,18 @@ for (const sample of ["up-down", "hour", "news"])
           .map((one) => one.textContent)
       })
       expect(over, `${width} pixels wide`).toEqual([])
+      // The chip and the accounts share a line.
+      const middleOf = async (part: Locator) => {
+        const box = await part.boundingBox()
+        return box && box.y + box.height / 2
+      }
+      expect(
+        await middleOf(bar.getByRole("list", { name: "Accounts" })),
+        `${width} pixels wide: one line`
+      ).toBeCloseTo(
+        (await middleOf(bar.getByRole("button", { name: /^BTC/ }))) ?? 0,
+        0
+      )
       // Nor does one part lie over another.
       const parts = await bar
         .locator("p, a, li, button")
