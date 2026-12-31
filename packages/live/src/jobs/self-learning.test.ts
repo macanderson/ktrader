@@ -7,7 +7,7 @@ import { BITCOIN } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import type { BarsLoader } from "../bars"
+import type { BarsLoader, BarsRequest } from "../bars"
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
 import { saveIndexDay } from "../index-days"
@@ -414,6 +414,43 @@ describe("a turn of learning by the bot's server", () => {
     expect(await textsIn(store)).toEqual(before)
     clock.pass(10 * MINUTE)
     expect((await turn()).state).toBe("up_to_date")
+  })
+
+  it("learns from saved days while another job has the lease, whatever else waits for it", async () => {
+    vi.useFakeTimers({ now: NOW })
+    for (const order of [
+      // A night to make.
+      orderAt(NOW, { nights: ["BTC"] }),
+      // A trust to begin.
+      orderAt(NOW, { nights: [], nightly: [HOURS] }),
+    ]) {
+      vi.setSystemTime(NOW)
+      const store = await left()
+      await takeLease(store, KALSHI_LEASE, NOW, NOW + HOUR)
+      const { load, asked } = past()
+      const ended = runSelfLearning({
+        store,
+        clock: systemClock,
+        order,
+        load: Object.assign(load, {
+          saved: async (request: BarsRequest) =>
+            request.from > MIDNIGHT
+              ? null
+              : {
+                  bars: await past().load({ ...request, to: MIDNIGHT }),
+                  to: MIDNIGHT,
+                },
+        }),
+        openIndex: index().openIndex,
+      })
+      await vi.advanceTimersByTimeAsync(400 * SECOND)
+      const { state, moved } = await ended
+      expect({ state, usual: moved.usual }).toEqual({
+        state: "busy",
+        usual: { [WINDOWS]: MIDNIGHT },
+      })
+      expect(asked).toEqual([])
+    }
   })
 
   it("learns the rest when one source fails, and says which one", async () => {

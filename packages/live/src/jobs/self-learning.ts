@@ -68,7 +68,7 @@ export interface SelfLearningReport {
     | "up_to_date"
     /** There is more to learn than fits into one turn, or something failed. The next turn goes on. */
     | "behind"
-    /** Another job reads Kalshi's past right now, or waits for its turn. */
+    /** Another job reads Kalshi's past right now, or waits for its turn. Saved days were learned from all the same. */
     | "busy"
   /** What went wrong, in plain sentences. */
   problem: string | null
@@ -133,6 +133,8 @@ export async function runSelfLearning(
 
   // The nights come first: a day without its night has no nightly odds to learn from.
   let isBehind = false
+  // Whoever has the lease holds up only what comes from Kalshi. Saved days are learned from all the same.
+  let isBusy = false
   if (nights.length > 0) {
     const { did } = await runNights({
       store,
@@ -143,13 +145,13 @@ export async function runSelfLearning(
       deadline: until,
       isStandIn: true,
     })
-    if (did.state === "busy") return reportOf("busy")
-    if (did.state !== "up_to_date") isBehind = true
+    if (did.state === "busy") isBusy = true
+    else if (did.state !== "up_to_date") isBehind = true
     if (did.problem !== null) problems.push(did.problem)
   }
 
   try {
-    if ((await beginMissing(request)) === "busy") return await reportOf("busy")
+    if ((await beginMissing(request)) === "busy") isBusy = true
   } catch (error) {
     problems.push(sentenceOf(error))
   }
@@ -164,9 +166,9 @@ export async function runSelfLearning(
     isStandIn: true,
   })
   if (problem !== null) problems.push(problem)
-  if (state === "busy") return reportOf("busy")
-  if (state !== "up_to_date" || problems.length > 0) isBehind = true
-  return reportOf(isBehind ? "behind" : "up_to_date")
+  if (state === "busy") isBusy = true
+  else if (state !== "up_to_date" || problems.length > 0) isBehind = true
+  return reportOf(isBusy ? "busy" : isBehind ? "behind" : "up_to_date")
 }
 
 async function progressOf(
