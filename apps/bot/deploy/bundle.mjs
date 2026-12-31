@@ -5,6 +5,7 @@
  *
  * A path that is made from `import.meta.url` starts from `bundle/` then, and not from `src/`.
  */
+import { realpathSync } from "node:fs"
 import process from "node:process"
 import { fileURLToPath, URL } from "node:url"
 
@@ -30,4 +31,5 @@ export const ONE_FILE = {
 }
 
 // A test takes the settings alone.
-if (process.argv[1] === fileURLToPath(import.meta.url)) await build(ONE_FILE)
+const started = process.argv[1] && realpathSync(process.argv[1])
+if (started === fileURLToPath(import.meta.url)) await build(ONE_FILE)
