@@ -61,6 +61,12 @@ def add_drift(w: pd.DataFrame) -> pd.DataFrame:
     return w
 
 
+def price_group(p: pd.Series) -> pd.Series:
+    """By the price of the cheaper side: 2c and 98c are both "2-5c"."""
+    cheap = np.minimum(p, 1 - p).round(4)  # 1 - 0.98 is a little more than 0.02
+    return pd.cut(cheap, [0, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5001], right=False, labels=["<2c", "2-5c", "5-10c", "10-20c", "20-35c", "35-50c"])
+
+
 def main() -> None:
     m = pd.read_parquet(c.DATA / "kalshi/kxbtc15m_markets.parquet", columns=["ticker", "open_time", "close_time", "result", "volume"])
     tapes = load_tapes().merge(m, on="ticker").sort_values(["ticker", "time"], kind="stable")
@@ -91,7 +97,7 @@ def main() -> None:
 
     left = (tapes["close_time"] - tapes["time"]).dt.total_seconds() / 60
     tapes["minutes left"] = pd.cut(left, [-1, 1, 2, 5, 10, 15.1], labels=["0-1", "1-2", "2-5", "5-10", "10-15"])
-    tapes["price"] = pd.cut(tapes["p"].where(tapes["p"] <= 0.5, 1 - tapes["p"]), [0, 0.02, 0.05, 0.1, 0.2, 0.35, 0.5], labels=["<2c", "2-5c", "5-10c", "10-20c", "20-35c", "35-50c"])
+    tapes["price"] = price_group(tapes["p"])
     for by in ("minutes left", "price"):
         out = []
         for key, f in tapes.groupby(by, observed=True):

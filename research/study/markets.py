@@ -26,13 +26,14 @@ import pandas as pd
 from scipy import stats as sps
 
 import common as c
+from parlays import pays_maker_fee
 
 sys.path.insert(0, str(c.ROOT / "research/fetch"))
 import exchange_sample as ex  # noqa: E402
 
 OUT, API = c.STUDY / "markets", "https://api.elections.kalshi.com/trade-api/v2"
 SEED, PARLAY_DRAWS = 20261230, 2500  # orders drawn in proportion to dollars for results/parlays_dollars.jsonl
-BASEBALL_SALE, PARLAY_FEE = pd.Timestamp("2026-08-07T05:00Z"), pd.Timestamp("2026-08-20T09:00Z")  # half price; makers of parlays pay
+BASEBALL_SALE = pd.Timestamp("2026-08-07T05:00Z")  # half price from then on
 
 # ---------- Families: fixed from names and categories before any result was looked at; first match wins
 HOOPS = r"NBA|WNBA|NCAAMB|NCAAWB|W?FIBA|LNBP|LNBELITE|BBL|BBSERIEA|EUROLEAGUE|EUROCUP|KBL|NBL|CBA|JBLEAGUE|BSL|PBA|ACB|NBB|W?EUROBASKET"
@@ -86,7 +87,7 @@ def load_prints() -> pd.DataFrame:
     seconds = f["at"].map(pd.to_datetime(pd.Series(f["at"].unique(), f["at"].unique()), unit="s", utc=True).sub(f.groupby("at")["time"].min()).dt.total_seconds())
     p = np.where(f["taker_yes"], f["yes_mills"], 1000 - f["yes_mills"]) / 1000
     parlay = f["series"].str.startswith("KXMVE").to_numpy()
-    share = np.select([parlay & (f["time"] >= PARLAY_FEE), parlay, f["series"].map(meta["fee_type"]) == "quadratic_with_maker_fees"], [0.5, 0.0, 0.25], 0.0)
+    share = np.select([parlay & pays_maker_fee(f["ticker"], f["time"]), parlay, f["series"].map(meta["fee_type"]) == "quadratic_with_maker_fees"], [0.5, 0.0, 0.25], 0.0)
     half = f["series"].str.fullmatch(r"KXMLB(GAME|TOTAL|SPREAD|RFI|F[357]\w*|TEAMTOTAL|EXTRAS|HR|KS|HIT|HRR|TB|OUTS|RBI|SB)") & (f["time"] >= BASEBALL_SALE)
     fee = 0.07 * np.where(half, 0.5, f["series"].map(meta["fee_multiplier"]).fillna(1.0).astype(float)) * p * (1 - p) * f["count"]
     names = {s: family("KXMVE" if s.startswith("KXMVE") else s, meta["category"].get(s)) for s in f["series"].unique()}
@@ -97,7 +98,7 @@ def load_orders(f: pd.DataFrame) -> pd.DataFrame:
     """One row per order: the prints with the same market, side and instant."""
     o = f.groupby(["at", "ticker", "time", "taker_yes"], sort=False).agg(series=("series", "first"), n=("count", "sum"), usd=("usd", "sum"), fee=("fee", "sum"), maker_fee=("maker_fee", "sum"), weight=("weight", "first"), prints=("usd", "size"), family=("family", "first")).reset_index()
     event = o["ticker"].str.rsplit("-", n=1).str[0]
-    return o.assign(event=event, unit=np.where(o["family"].isin(TWO_SIDED), event, o["ticker"]), price=o["usd"] / o["n"])
+    return o.assign(event=event, unit=np.where(o["family"].isin(TWO_SIDED), event, o["ticker"]), price=(o["usd"] / o["n"]).round(6))
 
 
 # ---------- Results: which markets were looked up, and with what probability
