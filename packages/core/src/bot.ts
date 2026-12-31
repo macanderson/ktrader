@@ -963,6 +963,8 @@ export interface PingReport {
  * does not know it, and a reader that does not know it leaves it out.
  */
 export interface BotStatusDetails {
+  /** What the bot's own orders hold. `positions` is what the account holds on the bot's markets, so it also has what a person bought there by hand. An older bot leaves this out: read it with `botsPositions`. */
+  ownPositions?: readonly Position[]
   /** When the positions were last compared with the exchange's. Null when they were not yet. */
   positionsCheckedTs?: number | null
   /** Since when no prices have arrived. Null while they do. The reader counts the seconds. */
@@ -1129,6 +1131,14 @@ export const knowsMoveCash = (
 export const canMoveCash = (
   status: Pick<BotStatusDetails, "movesCash"> | null
 ): boolean => status === null || status.movesCash === true
+
+/**
+ * What the bot holds of its own orders. Whatever is shown or counted as a trade of the
+ * bot reads this. What the account is worth reads `positions`.
+ */
+export const botsPositions = (
+  status: (Pick<BotStatus, "positions"> & BotStatusDetails) | null | undefined
+): readonly Position[] => status?.ownPositions ?? status?.positions ?? []
 
 /** Whether a bot can go to the account at Kalshi that was picked. A bot that has not reported has not said which accounts there are. */
 export const knowsAccounts = <T extends Pick<BotStatusDetails, "accounts">>(

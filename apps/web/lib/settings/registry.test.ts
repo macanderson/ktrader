@@ -106,6 +106,16 @@ describe("the registry", () => {
     ])
   })
 
+  it("keeps all choices of one group in one place, because the page says of a group where they are", () => {
+    for (const { sections } of SETTINGS_PAGES)
+      for (const { title, fields } of sections) {
+        const scopes = fields.flatMap((field) =>
+          "scope" in field ? [field.scope] : []
+        )
+        expect(new Set(scopes).size, title).toBeLessThanOrEqual(1)
+      }
+  })
+
   it("offers every number of false alarms that the watch knows", () => {
     const field = SETTING_FIELDS.find(({ key }) => key === "watchFalseAlarms")
     if (field?.type !== "choice") throw new Error("it is one of a few")

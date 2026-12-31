@@ -23,6 +23,7 @@ import {
   openPositions,
   pnlOnDay,
   settlePosition,
+  totalPnl,
 } from "@ktrader/core/risk/account"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import type { OrderLedger } from "@ktrader/core/risk/order-machine"
@@ -264,28 +265,33 @@ export function withCash(account: Account, cash: number): Account {
 }
 
 /**
- * The books without a profit that no order of the bot made. A person traded by
- * hand on a market that the bot follows, and the books booked what the account
- * holds there. That sum is neither the strategy's profit nor its loss, so it
- * comes off the day it was booked on and goes to the sum that the books
- * started from. The cash stays what it is.
+ * The books with a trade or a result in them, and of its profit only what the bot's
+ * orders made. A person traded by hand on a market that the bot follows, and the
+ * books booked what the account holds there. The person's part is neither profit nor
+ * loss of the strategy, so it goes to the sum that the books started from. The cash
+ * stays what it is.
  *
- * @param peak The best point before that booking.
+ * No day has any of it: the days are those from before, with the bot's part on the day
+ * of the trade or the result. That is not always the day on which the bot hears of it.
+ *
+ * @param before The books before that booking.
+ * @param own What the bot's orders made of it, after fees.
+ * @param ts When the trade or the result was.
  */
 export function withoutHandProfit(
   account: Account,
-  peak: number,
-  byHand: number,
-  now: number
+  before: Account,
+  own: number,
+  ts: number
 ): Account {
-  const day = newYorkDay(now)
-  const days = { ...account.days, [day]: (account.days[day] ?? 0) - byHand }
+  const day = newYorkDay(ts)
+  const days = { ...before.days, [day]: (before.days[day] ?? 0) + own }
   const booked = Object.values(days).reduce((sum, one) => sum + one, 0)
   return {
     ...account,
-    start: account.start + byHand,
+    start: account.start + totalPnl(account) - booked,
     days,
-    peak: Math.max(peak, booked),
+    peak: Math.max(before.peak, booked),
   }
 }
 
