@@ -90,6 +90,11 @@ when the server has to ask Kalshi for them, when it last got an answer (`readAt`
 The engine turns both into the desk's `flowState`. A page can then tell a window
 in which nobody traded from one whose trades are not known.
 
+**Variables.** `packages/core/src/variables` works out numbers about a market second by second, for
+studies and for bots with the same code (its `README.md`). They hear every message through
+`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. No
+strategy reads one yet, so no bot listens.
+
 One worker in the browser owns the stream and connects to public exchanges
 directly, so public data never passes through our server. It runs the engine and
 posts a compact snapshot to the page. The page never computes a number. The Bot page

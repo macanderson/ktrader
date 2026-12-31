@@ -24,7 +24,7 @@ React, and `server-only` throws there. `src/server-modules.test.ts` fails when a
 - `hosts`, `tickers`, `links`
 - `series-rows`, `coins`, `contract-kinds`, `contract-choice`: which series there are, and choosing among them
 - `plan-series`, `setup-parts`: the series that a bot trades by its plan, and by the setup it was started with
-- `wire`, `normalize`, `orderbook`: from Kalshi's messages to our own types
+- `wire`, `normalize`: from Kalshi's messages to our own types
 - `budget`, `order-wire`, `order-log`: helpers of the clients
 - everything in `testing` but the two parts above
 
