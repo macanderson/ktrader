@@ -32,8 +32,9 @@ import {
  * The Bot page on the documents a bot and its owner would have written. They
  * are made up and written by the app's own writers: see `bot-samples.ts`. A
  * test asks for them by name in a cookie, which only this test server reads.
- * No bot runs here, except in the two tests that stop a bot that holds a contract:
- * they start a paper bot next to the browser (`bot-desk.ts`). No order reaches an exchange.
+ * No bot runs here, except in the tests that call `openDesk` or `openKalshiDesk`: they
+ * start one next to the browser, on paper or on a stand-in for Kalshi (`bot-desk.ts`).
+ * No order reaches an exchange.
  */
 const MADE_UP = "These records are made up for a test."
 

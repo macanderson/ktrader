@@ -746,17 +746,25 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
     "A committed rule is kept in a database. Set E2E_DATABASE_URL to one that may be thrown away."
   )
   const { origin } = sampleWithDatabase
-  // A rule of its own for every run of this test: the database remembers the looks of earlier ones.
-  const pause = 31 + (Date.now() % 3_500)
-  const rule = { ...opening, cooldown: pause }
-  const name = `Learned odds, paused ${pause} s`
+  if (opening.entry.kind !== "edge") throw new Error("it buys without an edge")
+  // A rule of its own for every run of this test and for each project: the database remembers the
+  // looks of earlier ones. The least edge counts to a hundredth of a cent. A pause would not do:
+  // it is rounded up to whole turns, so most pauses are the same rule.
+  const least =
+    (101 + (Date.now() % 300) + (testInfo.project.name === "phone" ? 0 : 300)) /
+    100
+  const rule = { ...opening, entry: { ...opening.entry, minEdge: least } }
+  const name = `Learned odds, at least ${least}¢`
 
   await open(page, origin)
   const form = settings(page)
   const lock = main(page).getByRole("region", { name: "Locked weeks" })
   const look = lock.getByRole("button", { name: "Open the locked weeks" })
   await form.getByRole("button", { name: "Change the rule" }).click()
-  await form.getByLabel("Pause in between", { exact: true }).fill(String(pause))
+  const leastField = form.getByLabel("By at least, after the fee", {
+    exact: true,
+  })
+  await leastField.fill(String(least))
 
   // Not tested and not committed: there is no way in yet.
   await expect(lock).toContainText("Run it on the open days: not yet")
@@ -777,11 +785,10 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
   await expect(look).toBeVisible()
 
   // A changed rule is another rule: it has done neither step.
-  const pauseField = form.getByLabel("Pause in between", { exact: true })
-  await pauseField.fill(String(pause + 1))
+  await leastField.fill(String(least + 10))
   await expect(look).toHaveCount(0)
   await expect(lock).toContainText("Run it on the open days: not yet")
-  await pauseField.fill(String(pause))
+  await leastField.fill(String(least))
   await expect(look).toBeVisible()
 
   // A second tab gets as far as the same button.
