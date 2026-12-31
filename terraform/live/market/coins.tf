@@ -22,7 +22,7 @@ locals {
   # moves pairs between the streams `kraken-tokens-NN`. 0: no tokens.
   kraken_token_connections = 8
   # The version of apps/tape that the machine builds.
-  commit = "300cccfd6137b23ed27c96d4efefa98c1cdd08d3"
+  commit = "77692fce54363f68e1774e666cc791bdd2321612"
 }
 
 # The network is made in ../platform. Read here, never changed.
