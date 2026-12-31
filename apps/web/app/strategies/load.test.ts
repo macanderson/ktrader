@@ -727,10 +727,10 @@ describe("a bot that trades several strategies at once", () => {
       ],
     })
     await settle({ "KXBTC15M-STOP-1": "yes", [market]: "yes" })
-    // Bought at 56 cents and sold at 50, so that it ended at yes brought nothing. The
-    // six cents are for two contracts: a sale of YES counts as a purchase of NO.
+    // Bought at 56 cents and sold at 50, so that it ended at yes brought nothing. That is
+    // six cents lost on the one contract that was bought.
     expect(await coinsOf(tools, EVERY_MINUTE)).toMatchObject([
-      { traded: { paper: { each: { trades: 1, winRate: 0, net: -300 } } } },
+      { traded: { paper: { each: { trades: 1, winRate: 0, net: -600 } } } },
     ])
     expect(await coinsOf(tools, FAVORITES)).toMatchObject([
       { traded: { paper: { each: { trades: 1, winRate: 1, net: 4_400 } } } },
