@@ -16,10 +16,14 @@ import { agentWith, saveProvider } from "../agent/provider"
 import { reactionOf, ruleMeant, runHere } from "./backtests"
 import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
+import type { botListChanges } from "./bot-list"
 import { detail, plan, ruleDetails } from "./change-words"
 
-/** Every change but that of the candidates, which `candidates.ts` holds beside its reader. */
-export const changes: Omit<Changes, "candidate_write"> = {
+/** Every change but those that `candidates.ts` and `bot-list.ts` hold beside their readers. */
+export const changes: Omit<
+  Changes,
+  "candidate_write" | keyof typeof botListChanges
+> = {
   ...botChanges,
 
   own_price_save: {

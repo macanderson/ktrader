@@ -30,7 +30,7 @@ beforeEach(async () => {
 
 /** Makes a change and answers with its card and what is stored then. */
 async function set(name: string, input: object) {
-  const answer = await invoke(name, { side: "paper", ...input }, asker)
+  const answer = await invoke(name, { bot: "paper", ...input }, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
   const { approval: card } = answer.value
   if (card?.state !== "done") throw new Error("It was not done.")
@@ -38,7 +38,7 @@ async function set(name: string, input: object) {
   return { card, control }
 }
 const refused = async (name: string, input: object): Promise<string> => {
-  const answer = await invoke(name, { side: "paper", ...input }, asker)
+  const answer = await invoke(name, { bot: "paper", ...input }, asker)
   return answer.ok ? "It was done." : answer.refusal.error
 }
 
@@ -105,7 +105,7 @@ it("shows every strategy of a set, and where each one trades, before a start", a
       ],
     },
   ])
-  const answer = await invoke("bot_start", { side: "paper" }, asker)
+  const answer = await invoke("bot_start", { bot: "paper" }, asker)
   expect(answer.ok, JSON.stringify(answer)).toBe(true)
   const [card] = await readApprovals(tools.store, OWNER)
   expect(card?.details).toEqual(

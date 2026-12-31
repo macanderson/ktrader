@@ -420,6 +420,13 @@ export const OLD_FOR_OPEN_ENDS =
 export const OLD_FOR_SHARES =
   "The bot on your server is an older version. It reads sums in dollars only, and it does not measure the edge. Update the bot on its server, then try again."
 
+export const NO_SUCH_BOT =
+  "There is no bot with this id. Look at the list of your bots."
+
+/** The same for any bot but the two from before there was a list. */
+export const OLD_FOR_LIST =
+  "The bot on your server is an older version that runs two bots only. Move it to the newest version on the Bot page, then try again."
+
 /** The same for the paper run. */
 export const OLD_FOR_PAPER_RUN =
   "The bot on your server is an older version that cannot keep a paper run. Update the bot on its server, then start the run here."

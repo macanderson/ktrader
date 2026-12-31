@@ -60,7 +60,7 @@ export function partsOfSetup(
 /**
  * Whether a strategy is among our best: a setup of `BEST_SETUPS` that this bot's engine
  * can trade has this very rule on this very series. The size of the rule does not count.
- * An agent gives the bot with real money nothing else (`bot-runs.ts` in the web app).
+ * An agent gives the bot with real money nothing else (`our-best.ts` in the web app).
  */
 export function isOurBest(
   rule: Rule,

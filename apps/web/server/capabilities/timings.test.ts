@@ -58,7 +58,7 @@ beforeEach(async () => {
 const status = async (input: object): Promise<Record<string, unknown>> => {
   const read = await invoke(
     "bot_status",
-    { side: "paper", ...input },
+    { bot: "paper", ...input },
     { viewer: OWNER, tools, via: "app", conversation: "talk" }
   )
   if (!read.ok || read.value.kind !== "done") throw new Error("No status.")

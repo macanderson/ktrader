@@ -43,7 +43,7 @@ it("names each strategy and what its contracts are, in the browser and for an ag
     ["A rule of your own", "real", "Currencies"],
   ])
 
-  const read = async (input: { bot?: "real" }) => {
+  const read = async (input: { money?: "real" }) => {
     const answer = await invoke("strategies_record", input, {
       ...{ viewer: OWNER, tools, via: "mcp", conversation: null },
     })
@@ -51,7 +51,7 @@ it("names each strategy and what its contracts are, in the browser and for an ag
     return answer.value.value as { strategies: Record<string, unknown>[] }
   }
   expect((await read({})).strategies).toHaveLength(2)
-  expect((await read({ bot: "real" })).strategies).toEqual([
+  expect((await read({ money: "real" })).strategies).toEqual([
     expect.objectContaining({
       ...{ bot: "real", asset: "Euro", contracts: "15-minute up or down" },
       ...{ trades: 60, days: 6 },

@@ -16,7 +16,6 @@
  * It only reads what the bots wrote, and no bot reads what it writes.
  */
 import { type BotSide, newYorkDay, type RunMode } from "@ktrader/core"
-import type { DayTally } from "@ktrader/core/sim/stats"
 import { legRuns } from "@ktrader/core/strategy/run-legs"
 import {
   type KnownTest,
@@ -37,10 +36,9 @@ import {
 } from "@ktrader/db"
 import { factsOf } from "@ktrader/kalshi/contract-kinds"
 
-import { PAST_SERIES } from "../bars"
 import { readScores } from "../scores"
-import { readStrategies } from "../strategies"
 import { monthOf, trackDocument, trackMonths } from "../track"
+import { readVersionTests, type VersionTest } from "../version-tests"
 import { DATASETS } from "./history"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -197,17 +195,11 @@ async function allRuns(
   return runs
 }
 
-interface FollowedTest {
-  days: readonly DayTally[]
-  /** Everything that closed until then is in `days`. */
-  through: number
-}
-
 /**
  * Whether a test has been through every day before this one. Results come up to hours after
  * the close, and a version that is new in the catalog makes all of them read weeks again.
  */
-const isReadUpTo = ({ through }: FollowedTest, day: string): boolean =>
+const isReadUpTo = ({ through }: VersionTest, day: string): boolean =>
   newYorkDay(through) >= day
 
 interface Tests {
@@ -222,25 +214,12 @@ async function readTests(
   viewer: Viewer,
   traded: readonly TradedDay[]
 ): Promise<Tests> {
-  const wanted = PAST_SERIES.filter((series) =>
-    traded.some((one) => one.series === series)
-  )
+  const wanted = new Set(traded.map(({ series }) => series))
   const key = (strategy: string, series: string) => `${strategy} ${series}`
-  const tests = new Map<string, FollowedTest>()
   const profits = new Map<string, number>()
-  await Promise.all([
-    ...wanted.flatMap((series) =>
-      ([undefined, "nightly"] as const).map(async (numbers) => {
-        const record = await readStrategies(store, viewer, series, numbers)
-        // A version is in one of the two documents.
-        for (const version of record?.versions ?? [])
-          tests.set(key(version.hash, series), {
-            days: version.days,
-            through: record?.through ?? 0,
-          })
-      })
-    ),
-    ...DATASETS.filter(({ series }) => wanted.includes(series)).map(
+  const [testOn] = await Promise.all([
+    readVersionTests(store, viewer, wanted),
+    ...DATASETS.filter(({ series }) => wanted.has(series)).map(
       async ({ id, series }) => {
         const scores = await readScores(store, viewer, id)
         for (const [hash, line] of Object.entries(scores?.strategies ?? {})) {
@@ -253,7 +232,7 @@ async function readTests(
   ])
   return {
     before: ({ strategy, series, live: { day } }) => {
-      const test = tests.get(key(strategy, series))
+      const test = testOn(strategy, series)
       return test && isReadUpTo(test, day) ? testBefore(test.days, day) : null
     },
     profitOf: ({ strategy, series }) =>

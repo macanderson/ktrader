@@ -52,7 +52,13 @@ it("keeps the changes away from everything else", () => {
   expect(
     thatMatch(/import[^"]*\bCHANGES\b[^"]*from "\.\/handlers"/).sort()
   ).toEqual(MAY_CHANGE)
-  expect(thatMatch(/from "[^"]*\/changes"/)).toEqual([
+  // Two files have this name. `changeBots` of `app/api/bots` carries a change of the list out.
+  expect(thatMatch(/from "[^"]*\/changes"/).sort()).toEqual([
+    "apps/web/app/api/bots/route.ts",
+    "apps/web/server/capabilities/bot-list.ts",
+    "apps/web/server/capabilities/handlers.ts",
+  ])
+  expect(thatMatch(/import \{[^"]*from "[^"]*\/bot-list"/)).toEqual([
     "apps/web/server/capabilities/handlers.ts",
   ])
   expect(thatMatch(/from "[^"]*\/bot-changes"/)).toEqual([
@@ -64,6 +70,7 @@ it("keeps the changes away from everything else", () => {
   // `send` carries a command out.
   expect(thatMatch(/from "[^"]*\/bot-command"/).sort()).toEqual([
     "apps/web/server/capabilities/bot-changes.ts",
+    "apps/web/server/capabilities/bot-list.ts",
     "apps/web/server/capabilities/bot-runs.ts",
   ])
   // `candidateChanges` writes an entry that is never taken out.
@@ -86,6 +93,8 @@ it("asks both guards of agents where a change comes in", () => {
   // Whatever chooses a strategy asks whether it is one of our best.
   const runs = texts.get("apps/web/server/capabilities/bot-runs.ts") ?? ""
   expect(runs.match(/\? notOurBest\(|= notOurBest\(/g)).toHaveLength(4)
+  const list = texts.get("apps/web/server/capabilities/bot-list.ts") ?? ""
+  expect(list.match(/\? notOurBest\(/g)).toHaveLength(1)
 })
 
 it("refuses programs and other sites where the owner writes to the agent", () => {
@@ -98,5 +107,5 @@ it("refuses programs and other sites where the owner writes to the agent", () =>
 it("writes down whatever a bot is told", () => {
   for (const { name, effect } of listAll())
     if (name.startsWith("bot_") && effect === "read")
-      expect(name).toMatch(/^bot_(status|history|activity)$/)
+      expect(name).toMatch(/^bot_(status|history|activity|ledger)$/)
 })
