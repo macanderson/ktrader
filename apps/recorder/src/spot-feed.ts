@@ -45,6 +45,8 @@ interface Watched {
   writtenTs: number
   seenTs: number | null
   halted: string | null
+  /** The state in the last `halt` line, which can be behind `halted`. */
+  writtenHalt: string | null
 }
 
 const defaultExchanges = (coin: Coin): Exchange[] => [
@@ -76,6 +78,7 @@ export class SpotFeed {
           writtenTs: -Infinity,
           seenTs: null,
           halted: null,
+          writtenHalt: null,
         }
       })
     )
@@ -175,7 +178,8 @@ export class SpotFeed {
         this.record(one, now, true)
         return
       case "status":
-        if (event.halted === one.halted) break
+        if (event.halted === one.halted && event.halted === one.writtenHalt)
+          break
         one.halted = event.halted
         if (event.halted !== null) one.quote = null
         if (!this.paused) this.writeHalt(one, now)
@@ -190,6 +194,7 @@ export class SpotFeed {
   }
 
   private writeHalt(one: Watched, now: number): void {
+    one.writtenHalt = one.halted
     this.options.write(SPOT_STREAM, {
       t: "halt",
       ts: null,
@@ -205,6 +210,8 @@ export class SpotFeed {
     if (!quote || this.paused) return
     if (!changed && now - one.writtenTs < REPEAT_EVERY) return
     one.writtenTs = one.seenTs = now
+    // The halt ended while the connection was lost or recording was paused.
+    if (one.writtenHalt !== null) this.writeHalt(one, now)
     this.gaps.end(one.key, now)
     this.options.write(SPOT_STREAM, {
       t: "spot",
