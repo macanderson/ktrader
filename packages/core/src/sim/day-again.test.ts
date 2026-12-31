@@ -127,6 +127,17 @@ function trade(
   })
 }
 
+/** Buys in turns from 40 cents up and is out of a market once the bid for what it holds there is at 35 cents or less. */
+const STOP_LINE: Case = {
+  rules: [
+    turns({
+      filters: { ...EVERY_TURN.filters, price: { min: 40, max: 98 } },
+      exit: { ...EVERY_TURN.exit, stopLine: 35 },
+    }),
+  ],
+  offer: 60,
+}
+
 describe("a day that is traded again in an account of another size", () => {
   const START = 1_000 * DOLLAR
   const DAYS = [0, 1, 2]
@@ -202,6 +213,7 @@ describe("a day that is traded again in an account of another size", () => {
         offer: 60,
       },
     ],
+    ["sells at a stop line what its turns bought", STOP_LINE],
     [
       "has two strategies on opposite sides",
       {
@@ -219,6 +231,21 @@ describe("a day that is traded again in an account of another size", () => {
         expect({ ...where, made: again }).toEqual({ ...where, made: really })
     }
   )
+
+  it("has days on which the stop line sells, so that the case above is about sales", () => {
+    const [rule] = STOP_LINE.rules
+    const held: Case = {
+      ...STOP_LINE,
+      rules: [{ ...rule!, exit: EVERY_TURN.exit }],
+    }
+    const end = (one: Case): number =>
+      trade(
+        one,
+        DAYS.flatMap((day) => walk(day)),
+        START
+      ).result.end
+    expect(end(STOP_LINE)).not.toBe(end(held))
+  })
 
   it("makes what the account makes of the levels of an hour, which share one stake", () => {
     const one = { rules: [turns({ market: "ladder" })], offer: 60 }

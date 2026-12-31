@@ -61,3 +61,15 @@ export const ABOVE_98_BID_FIRST: Rule = {
     bidAt: "below_offer",
   },
 }
+
+/**
+ * `ABOVE_98_BID_FIRST` with a way out: once the bid for what it holds is at 65¢ or less,
+ * it sells everything and buys nothing more in that window. 65¢ is the owner's number
+ * (31 December 2026). A loss then takes about 4 in 10 of the stake in place of all of
+ * it. The study behind it, with what it does not show, is `notes/edge/fast-exit` in
+ * macanderson/ktrader-data.
+ */
+export const ABOVE_98_STOP_65: Rule = {
+  ...ABOVE_98_BID_FIRST,
+  exit: { ...ABOVE_98_BID_FIRST.exit, stopLine: 65 },
+}
