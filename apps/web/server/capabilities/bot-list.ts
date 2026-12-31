@@ -33,10 +33,12 @@ import {
   yes,
 } from "./handler"
 import { at, inDollars } from "./plain"
-import { plainBot, plainLedger, plainLine } from "./plain-runs"
+import { plainBot, plainLedger, plainLine, plainNewest } from "./plain-runs"
 
 /** Enough to see who made a bot, put one away or set the shares last. */
 const NEWEST_CHANGES = 5
+/** Bots that were put away pile up for ever, so `bots_list` tells the newest of them. */
+const NEWEST_AWAY = 10
 
 export const botListReaders: Pick<
   Readers,
@@ -57,12 +59,16 @@ export const botListReaders: Pick<
       problem,
       newestChanges: plainListChanges(listChanges),
       bots: bots.map(plainBot),
-      putAway: away.map(({ bot, run }) => ({
-        bot: bot.id,
-        name: bot.name,
-        money: bot.side,
-        newestRun: run && plainLine(run),
-      })),
+      putAway: away
+        .toSorted((a, b) => (b.bot.archivedTs ?? 0) - (a.bot.archivedTs ?? 0))
+        .slice(0, NEWEST_AWAY)
+        .map(({ bot, run }) => ({
+          bot: bot.id,
+          name: bot.name,
+          money: bot.side,
+          newestRun: run && plainNewest(run),
+        })),
+      putAwayLeftOut: Math.max(0, away.length - NEWEST_AWAY),
     })
   },
 
