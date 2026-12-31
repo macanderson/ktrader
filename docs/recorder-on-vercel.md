@@ -74,7 +74,8 @@ and three routes in `apps/web/app/api`.
 4. Deploy. The first shift starts within five minutes. The jobs' limit of 800
    seconds needs Fluid compute on Vercel's Pro plan.
 
-To turn it off, remove the two crons from `apps/web/vercel.json` and deploy.
+To turn it off, take both jobs out as step 4 of `docs/recorder-on-aws.md` says under "To take a
+job out". The two lines in `apps/web/vercel.json` are not all of it.
 
 Do not run a recorder on a server into the same Blob store at the same time.
 Both would write the same hours, and the first file written would stand.
@@ -133,8 +134,8 @@ The answer is JSON and is never cached:
 It holds times, counts and sentences. It never holds a market, a price, a key
 or a token. Every string passes through `withoutSecrets`.
 
-Each job answers the cron call with a report. Vercel's log keeps the status and
-the time a call took, not the report. What the shifts did is in their notes and
+Each job answers the cron call with a report. Vercel's log keeps one `job_run` line
+per run with the whole report ("The log" in `docs/jobs.md`). What the shifts did is in their notes and
 in the health answer, what was packed in the day's manifest. The record job says
 how long it recorded, how many parts and lines it wrote, how many lines it
 could not write and what went wrong. The pack job lists every hour it packed

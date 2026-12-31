@@ -142,7 +142,7 @@ function serverHealth(
   const shiftsAlive = facts.shifts.filter(({ alive }) => alive).length
   if (shiftsAlive > 0)
     problems.push(
-      "Shifts on Vercel are recording as well as the server. That is right only while one takes over from the other. Otherwise remove the record job from apps/web/vercel.json and deploy."
+      "Shifts on Vercel are recording as well as the server. That is right only while one takes over from the other. Otherwise take the record job out: step 4 of docs/recorder-on-aws.md."
     )
   const atOnce = shiftsAtOnce(minutes)
   return {
