@@ -41,9 +41,12 @@ flowchart LR
 | `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent (types only)            |
 
 `packages/core` is one package on purpose, although a change of it runs nearly every test again. The bot
-and `packages/live` reach every folder of it but `charts`, and most folders import each other in a
-circle, so no split along the folders spares the slow tests. `src/platform` as a package of its own costs
-more than it saves: `packages/db` needs it, and nearly everything needs `packages/db` (the count is in #310).
+reaches every folder of it but `charts` and `watch`, and most folders import each other in a circle, so a
+split inside it hardly ever spares the bot's tests. No bot runs `watch`, but `packages/live` imports it and
+the bot depends on `packages/live`. So `watch` spares them only when its files in `packages/live` (`WATCH`
+in `.github/checks/bot-imports.test.mjs`) and the job `health`, which reads them, move with it.
+`src/platform` as a package of its own costs more than it saves: `packages/db` needs it, and nearly
+everything needs `packages/db`. The count is in [issue 310](https://github.com/macanderson/ktrader/issues/310).
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry

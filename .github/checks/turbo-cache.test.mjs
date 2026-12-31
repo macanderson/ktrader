@@ -72,7 +72,8 @@ function readsOutside(file, code, folder, paths = there) {
           run.replace(/["'](\s*,\s*)?/g, (_, comma) => (comma ? "/" : ""))
       )
     )
-  const names = strings.filter((string) => /^[^./]/.test(string))
+  // A folder's own name may begin with a dot (".github"). "./a" and "../a" are no names.
+  const names = strings.filter((string) => /^(?:[^./]|\.[^./])/.test(string))
   const found = new Set()
   for (const string of strings) {
     if (!string.startsWith(".") || !string.split("/").includes("..")) continue
@@ -154,7 +155,7 @@ const told = ({ taskId, file, path }) =>
       : `${file} reads ${path}. Add "$TURBO_ROOT$/${path}${tracked.includes(path) ? "" : "/**"}" to the "inputs" of "${taskId}".`
 
 const HOW =
-  'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. In turbo.json, copy "test" to "<package>#test" and give it "inputs": ["$TURBO_DEFAULT$", ...] with the lines below.'
+  'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. Do what each line says. A task gets "inputs" in turbo.json: copy "test" to "<package>#test" and add "inputs": ["$TURBO_DEFAULT$", ...].'
 
 describe("a test that reads outside its package", () => {
   it("names in turbo.json what it reads", () => {
@@ -193,7 +194,7 @@ describe("a test that reads outside its package", () => {
     )
   })
 
-  it("reads no workflow, and says where a check of one belongs", () => {
+  it("counts nothing below .github", () => {
     assert.deepEqual(
       tasks
         .filter(({ resolvedTaskDefinition }) => resolvedTaskDefinition.cache)
@@ -205,10 +206,6 @@ describe("a test that reads outside its package", () => {
         ),
       [],
       `Take these out of turbo.json, and move the check that reads them to .github/checks.`
-    )
-    assert.match(
-      told({ taskId: "a#test", file: "a.test.ts", path: ".github/workflows" }),
-      /^a\.test\.ts reads \.github\/workflows\. Move that check to \.github\/checks,/
     )
   })
 
@@ -271,6 +268,11 @@ describe("the paths that lead out of a package", () => {
     "apps/b/src",
     "apps/b/lib",
     "apps/b/lib/y.ts",
+    "scripts",
+    "scripts/z.mjs",
+    ".github",
+    ".github/workflows",
+    ".github/workflows/ci.yml",
   ])
   /** @param {string} text */
   const read = (text) =>
@@ -316,6 +318,31 @@ describe("the paths that lead out of a package", () => {
     assert.deepEqual(read(`import { readFileSync } from "node:fs"\n${text}`), [
       "apps/b/lib",
     ])
+  })
+
+  it("may lie in a folder whose name begins with a dot, however the code gets there", () => {
+    const CI = ".github/workflows/ci.yml"
+    const text = `const ROOT = join(HERE, "../../../..")\njoin(ROOT, "${CI}")`
+    assert.deepEqual(read(text), [CI])
+    assert.deepEqual(read(`join(HERE, "../../../../${CI}")`), [CI])
+    assert.deepEqual(
+      read(`import "node:fs"\nconst ROOT = up(A, "..")\njoin(ROOT, "${CI}")`),
+      [CI]
+    )
+    assert.deepEqual(
+      read('join(HERE, "../../../..", ".github", "workflows", "ci.yml")'),
+      [".github"]
+    )
+    // Beside another path of the repository it is not passed over.
+    assert.deepEqual(read(`${text}\njoin(ROOT, "scripts/z.mjs")`), [
+      CI,
+      "scripts/z.mjs",
+    ])
+    for (const path of read(text))
+      assert.equal(
+        told({ taskId: "a#test", file: "apps/a/src/deep/one.test.ts", path }),
+        `apps/a/src/deep/one.test.ts reads ${CI}. Move that check to .github/checks, which CI runs for every commit. Counted here, all of "a#test" would run again after every change there.`
+      )
   })
 
   it("are not the paths in a comment", () => {
