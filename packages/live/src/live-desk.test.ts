@@ -41,7 +41,7 @@ const LIVE: SocketStatus = {
   delayMs: null,
   clockGapMs: 0,
   problem: null,
-  index: { lastTs: null, delayMs: null, problem: null },
+  index: { canArrive: true, lastTs: null, delayMs: null, problem: null },
 }
 
 /** One hub that the desk opened, and the handles a test needs on it. */
@@ -550,6 +550,7 @@ describe("a coin whose official index is away", SLOW, () => {
       ether.status = {
         ...LIVE,
         index: {
+          canArrive: false,
           lastTs: null,
           delayMs: null,
           problem: "This API key may not read the official index.",

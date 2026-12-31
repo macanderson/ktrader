@@ -462,7 +462,7 @@ function fakeFeed(): FakeFeed {
       delayMs: null,
       clockGapMs: null,
       problem: null,
-      index: { lastTs: null, delayMs: null, problem: null },
+      index: { canArrive: true, lastTs: null, delayMs: null, problem: null },
     },
     followed: [],
     isStopped: false,

@@ -59,6 +59,8 @@ import {
 } from "@ktrader/db/check"
 import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
+import { isClosedDay } from "./bars"
+
 /**
  * Each sign may ring by mistake once in so many years, on average or rarer
  * (`daySignRunLength`). It stands in for the owner's one number for all signs of the
@@ -123,6 +125,8 @@ const DAY = 86_400_000
 
 /** One series with a gap sign. */
 export interface GapSignPlan {
+  /** Kalshi's name of the series. */
+  series: string
   /** The id of the series' dataset: where its saved days are, and the name of its sign in the document. */
   dataset: string
   /** `Coin.id` of the coin it is about. */
@@ -170,7 +174,7 @@ export const gapSignsOf = (
     const until = waitsUntil(series)
     const firstPlace =
       until === null ? null : Math.max(FIRST_DAY / DAY, Math.ceil(until / DAY))
-    return [{ dataset, coin: coin.id, rule: ruleOf(seed, firstPlace) }]
+    return [{ series, dataset, coin: coin.id, rule: ruleOf(seed, firstPlace) }]
   })
 
 /** The gap signs that run. */
@@ -266,6 +270,7 @@ const isLine = shape<GapSignLine>({
     before_first: true,
     filling: true,
     no_reading: true,
+    closed: true,
     too_few_same: true,
     counted: true,
   }),
@@ -305,6 +310,8 @@ export const readGapSigns = async (
  * carry our odds, or it had no market. Such a sign is silent whatever happens, so
  * `jobs/health.ts` names it. A day with a reading and too few days of its kind is not
  * counted: it joins the window, so that passes by itself after `leastSame` such days.
+ * Nor is a day on which the price of the series is not made (outcome `closed`): there was
+ * nothing to read, and the sign goes on with the next open day.
  * Counted among the days that the document keeps (`LINES_KEPT`).
  */
 export function gapSignUnreadDays(
@@ -314,7 +321,8 @@ export function gapSignUnreadDays(
   const lastRead = lines.findLastIndex((line) =>
     hasGapDayReading(line, rule.leastGaps)
   )
-  return lines.length - 1 - lastRead
+  return lines.slice(lastRead + 1).filter(({ outcome }) => outcome !== "closed")
+    .length
 }
 
 /** A sign that has taken no day. */
@@ -337,7 +345,7 @@ const kept = (value: number | null): number | null =>
  *   not begun, or the day is not after its last one. Nothing has changed then.
  */
 export function takeGapDay(
-  { rule }: GapSignPlan,
+  { series, rule }: GapSignPlan,
   saved: SavedGapSign,
   place: number,
   markets: readonly MarketBars[]
@@ -348,7 +356,8 @@ export function takeGapDay(
     rule,
     saved.state,
     place,
-    measured.day
+    measured.day,
+    (day) => isClosedDay(series, (day + 1) * DAY)
   )
   if (
     outcome === "bad_rule" ||

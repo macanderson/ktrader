@@ -1,12 +1,14 @@
+import { upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import { closeOf } from "@ktrader/kalshi/tickers"
 
 const SECOND = 1_000
-/** Points in a chart, one a second. */
-const POINTS = 3 * 3_600
+/** Points in a chart, one a second: three hours of an hourly event, and one of a shorter contract. */
+const pointsOf = (event: string): number =>
+  (upDownOfTicker(event) ? 1 : 3) * 3_600
 
 /**
- * Kalshi's charts of an index that costs `price(ts)`, for hourly events up to `now`,
+ * Kalshi's charts of an index that costs `price(ts)`, for events up to `now`,
  * of whichever series is asked for. `missing` picks the closing times whose chart
  * does not load. `decimals` is how many decimals one reading of the index has.
  */
@@ -30,10 +32,12 @@ export function fakeCharts(
   }
   return {
     read: (_, { params } = {}) => {
-      const closeTs = closeOf(params?.event_ticker ?? "") ?? NaN
+      const event = params?.event_ticker ?? ""
+      const closeTs = closeOf(event) ?? NaN
       if (missing(closeTs)) return Promise.reject(new Error("No answer."))
-      const first = Math.min(closeTs, now) - POINTS * SECOND
-      const timeseries = averages(first, POINTS).map((v, i) => ({
+      const points = pointsOf(event)
+      const first = Math.min(closeTs, now) - points * SECOND
+      const timeseries = averages(first, points).map((v, i) => ({
         t: first + i * SECOND,
         v,
       }))
