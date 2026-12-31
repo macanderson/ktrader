@@ -33,7 +33,11 @@ describe("a crew", () => {
   it("knows the list and what each bot says in every thread", () => {
     const [first, one, two] = threads()
     first.read(list)
-    one.say("real", { isOn: false, series: ["KXSOL15M", "KXBTC15M"] })
+    one.say("real", {
+      isOn: false,
+      series: ["KXSOL15M", "KXBTC15M"],
+      account: 3,
+    })
     for (const crew of [first, one, two]) {
       expect(crew.bots.map(({ id }) => id)).toEqual(["real", "paper", "b00001"])
       expect(crew.claims()).toEqual([
@@ -42,6 +46,7 @@ describe("a crew", () => {
           share: 6_000,
           isOn: false,
           series: ["KXBTC15M", "KXSOL15M"],
+          account: 3,
         },
         // It has said nothing yet, so its share counts as in use.
         { id: "b00001", share: 4_000, isOn: true, series: ["KXETH15M"] },
@@ -55,12 +60,13 @@ describe("a crew", () => {
     const [reader, trader, late] = [new Crew(post), new Crew(post), new Crew()]
     reader.read(list)
     trader.hear({ kind: "list", list })
-    trader.say("real", { isOn: false, series: ["KXBTC15M"] })
+    trader.say("real", { isOn: false, series: ["KXBTC15M"], account: 0 })
     reader.hear({
       kind: "word",
       id: "real",
       isOn: false,
       series: ["KXBTC15M"],
+      account: 0,
     })
     heard.length = 0
     for (const crew of [reader, trader]) crew.hear({ kind: "ask" })
@@ -78,8 +84,8 @@ describe("a crew", () => {
     crew.onNews(() => times++)
     crew.read(list)
     crew.read(structuredClone(list))
-    crew.say("real", { isOn: true, series: ["B", "A"] })
-    crew.say("real", { isOn: true, series: ["A", "B"] })
+    crew.say("real", { isOn: true, series: ["B", "A"], account: 0 })
+    crew.say("real", { isOn: true, series: ["A", "B"], account: 0 })
     crew.leave()
     crew.leave()
     expect(said.map(({ kind }) => kind)).toEqual(["list", "word", "leave"])
