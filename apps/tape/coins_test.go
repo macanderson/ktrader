@@ -441,7 +441,8 @@ func TestAPairThatNobodyTradesDoesNotCountAsSilent(t *testing.T) {
 	})
 	s := bitstampSource("paxgusd")
 	s.url, s.book = server.URL, func(string) string { return server.URL + "/book" }
-	s.silence, s.beat, s.settling, s.pause = time.Second, 100*time.Millisecond, 0, time.Millisecond
+	// Two seconds, so that a slow machine does not break the connection by itself.
+	s.silence, s.beat, s.settling, s.pause = 2*time.Second, 100*time.Millisecond, 0, time.Millisecond
 	var page coinHealth
 	alive := func(tape []string) (answers int) {
 		for _, line := range tape {
@@ -452,8 +453,8 @@ func TestAPairThatNobodyTradesDoesNotCountAsSilent(t *testing.T) {
 		return answers
 	}
 	tape := listen(t, s, func(tape []string) bool {
-		// Fifteen answers are a second and a half without a word about the market: longer than `silence`.
-		if alive(tape) >= 15 && page.Lines == nil {
+		// 25 answers are two and a half seconds without a word about the market: longer than `silence`.
+		if alive(tape) >= 25 && page.Lines == nil {
 			page = lookAtCoins(time.Now(), time.Now(), []*source{s}, nil, 0, 0)
 		}
 		return page.Lines != nil || has(tape, `"event":"disconnected"`)
