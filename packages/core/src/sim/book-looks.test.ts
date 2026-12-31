@@ -17,10 +17,7 @@ import type { Rule } from "../rule"
 import { EVERY_MINUTE } from "../rules/learned-odds"
 import { FINE_TAILS } from "../ticks"
 import { CONTRACT, DOLLAR } from "../units"
-import { dayBook, runSetAccount } from "./account"
-import type { Sized } from "./account"
-import { leftOf, sizeAt } from "./order-scaling"
-import type { BookLook, Scaling } from "./order-scaling"
+import { playSetAccount } from "./account"
 import { startMarket } from "./replay"
 import { barsFrom, OPEN, ruleWith } from "./testing"
 import type { Row } from "./testing"
@@ -79,7 +76,7 @@ function play(
 ) {
   const orders: [part: number, second: number, side: string, qty: number][] = []
   const last = markets.at(-1)
-  const account = runSetAccount({
+  const { result: account, days } = playSetAccount({
     parts: rules.map((rule, part) => ({
       rule,
       share: 1,
@@ -118,7 +115,7 @@ function play(
       ...{ tradesADay: 1, lately: 1, isLocked: false },
     },
   })
-  return { orders, account }
+  return { orders, account, days }
 }
 
 describe("one look at a book", () => {
@@ -280,52 +277,53 @@ describe("an order that waits for somebody", () => {
 })
 
 describe("orders that share a look, in an account of another size", () => {
-  /** Wants so many hundredths, and as many more as the account is larger. */
-  const growing = (raw: number, behind?: Scaling["behind"]): Scaling => ({
-    ...{ raw, least: 1, most: Infinity, cap: Infinity, cash: 1e6, floor: 1 },
-    ...(behind && { behind }),
+  /** Asks in the first minute only, so that it cannot come back a minute later. */
+  const FIRST = turns({
+    maxEntries: 1,
+    filters: { ...EVERY_TURN.filters, secondsLeft: { min: 840, max: 840 } },
   })
-  /** Three orders for so many hundredths each, at a look that offers three times as many. */
-  const threeOf = (qty: number): { look: BookLook; all: Scaling[] } => {
-    const look: BookLook = { ts: 0, offer: 3 * qty, takers: [] }
-    const all = [0, 1, 2].map((place) => {
-      const behind = place > 0 ? { look, ahead: place, share: 1 } : undefined
-      const scaling = { ...growing(qty, behind), cap: 3 * qty }
-      look.takers.push({ place, clientId: "1", qty, scaling })
-      return scaling
-    })
-    return { look, all }
-  }
-  const { look, all } = threeOf(1_000)
-  const sizes = (scale: number) => all.map((one) => sizeAt(one, scale))
-
-  it("buy together no more than it offered", () => {
-    expect(leftOf(look)).toBe(0)
-    expect(sizes(0.5)).toEqual([500, 500, 500])
-    expect(sizes(1)).toEqual([1_000, 1_000, 1_000])
-    expect(sizes(1.25)).toEqual([1_250, 1_250, 500])
-    expect(sizes(2)).toEqual([2_000, 1_000, 0])
-    expect(sizes(10)).toEqual([3_000, 0, 0])
-  })
+  /** A contract that wins makes 48.25¢ after its fee of 1.75¢. */
+  const WIN = 482_500
+  const START = 1_000 * DOLLAR
 
   it.each([
-    ["few contracts", 10],
-    ["many", 1_000],
-  ])("make of a day with %s what the look allows", (_, qty) => {
-    const book = dayBook(1)
-    // Each of the three made a dollar.
-    for (const [part, scaling] of threeOf(qty).all.entries()) {
-      const order: Sized = { stake: 5 * DOLLAR, scaling }
-      book.add(0, DOLLAR, [order], { part, fees: 0 })
+    ["few contracts", 0.1],
+    ["many", 100],
+  ])("buy together no more than it offered, with %s", (_, qty) => {
+    // Three strategies each put the money for `qty` contracts into a trade, at a look that offers three times as many.
+    const percent = (100 * qty * 517_500) / START
+    const { orders, days } = play([FIRST, FIRST, FIRST], {
+      ...wants(1, 3 * qty, { sizing: { kind: "percent", percent } }),
+      start: START,
+    })
+    expect(orders.map(([part, second]) => [part, second])).toEqual([
+      [0, 60],
+      [1, 60],
+      [2, 60],
+    ])
+    for (const [, , side, size] of orders) {
+      expect(side).toBe("yes")
+      expect(size).toBeCloseTo(qty, 1)
     }
-    const [day] = book.outcomes(100 * DOLLAR)
-    const made = (scale: number): number =>
-      ((day?.(scale * 100 * DOLLAR) ?? 0) - scale * 100 * DOLLAR) / DOLLAR
-    expect(made(0.1)).toBeCloseTo(0.3, 1)
-    expect(made(0.5)).toBeCloseTo(1.5, 1)
-    expect(made(1)).toBeCloseTo(3, 1)
-    for (const scale of [2, 10, 1_000, 1e9])
-      expect(made(scale)).toBeCloseTo(3, 1)
+    const [day] = days.outcomes(START)
+    for (const [scale, contracts] of [
+      [0.1, 0.3],
+      [0.5, 1.5],
+      [1, 3],
+      // The third one finds what the other two leave, then the second one what the first leaves.
+      [1.25, 3],
+      [2, 3],
+      [10, 3],
+      [1e6, 3],
+    ] as const) {
+      const worth = scale * START
+      const made = contracts * qty * WIN
+      // Rounding takes up to a hundredth of a contract from each of the three.
+      const off = 3 * 0.01 * WIN + 300
+      expect(Math.abs(days.again(0, worth) - made)).toBeLessThanOrEqual(off)
+      const read = (day?.(worth) ?? 0) - worth
+      expect(Math.abs(read - made)).toBeLessThanOrEqual(off + 0.01 * made)
+    }
   })
 
   it("make no more of the days that are drawn again than one of them alone", () => {
@@ -341,14 +339,8 @@ describe("orders that share a look, in an account of another size", () => {
       },
       start: 100 * DOLLAR,
     }
-    // It asks in the first minute only, so that the second one cannot come back a minute later.
-    const once = turns({
-      maxEntries: 1,
-      filters: { ...EVERY_TURN.filters, secondsLeft: { min: 840, max: 840 } },
-    })
-    /** A contract that wins makes 48.25¢ after its fee. */
-    const most = 100 * DOLLAR + 90 * 500 * 482_500
-    const { kScores } = play([once, once], account, winning).account
+    const most = 100 * DOLLAR + 90 * 500 * WIN
+    const { kScores } = play([FIRST, FIRST], account, winning).account
     // The account grows from orders of a hundred contracts until the look is all that it buys.
     expect(kScores?.middle).toBeGreaterThan(0.8 * most)
     expect(kScores?.high).toBeLessThanOrEqual(most)

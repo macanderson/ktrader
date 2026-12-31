@@ -186,7 +186,9 @@ export interface Arriving<Sent = Order> {
 const LEAST_DELAY_MS = 1_000
 
 /** @param leaves Whether the order works against what is held. */
-export const sendOff = <Sent extends Pick<Order, "book" | "price" | "createdTs">>(
+export const sendOff = <
+  Sent extends Pick<Order, "book" | "price" | "createdTs">,
+>(
   bars: MarketBars,
   order: Sent,
   gone: ReplaySettings["gone"],

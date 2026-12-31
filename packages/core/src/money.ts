@@ -814,9 +814,7 @@ export const moneySizer =
   ): EntrySizer =>
   (...asked) => {
     const [, side, , view] = asked
-    const own = shares.own
-      ? shares.own[side]
-      : stakeOn(side, view.position, [])
+    const own = shares.own ? shares.own[side] : stakeOn(side, view.position, [])
     const held = shares.held === undefined ? own : shares.held[side]
     return stakeBeside(
       money,

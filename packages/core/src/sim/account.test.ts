@@ -19,7 +19,6 @@ import { SAMPLE_RULES } from "../testing/sample-rules"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "../units"
 import {
   accountProblem,
-  dayBook,
   drawDays,
   monthlyGrowth,
   pathOf,
@@ -27,11 +26,9 @@ import {
   rangeOf,
   runAccount,
 } from "./account"
-import type { DayOutcome, Sized } from "./account"
 import { backtestProblem, replayRun, runBacktest } from "./backtest"
 import type { BacktestInput } from "./backtest"
-import { scaleFor, sizeAt } from "./order-scaling"
-import type { Scaling } from "./order-scaling"
+import type { DayOutcome } from "./day-book"
 import type { Fit } from "./replay"
 import {
   barsFrom,
@@ -1096,6 +1093,23 @@ describe("an account that trades a rule", () => {
   })
 })
 
+describe("the fees of a run", () => {
+  it("go by one schedule on all of its days, the standard one or the one it gets", () => {
+    const days = [0, 200, 400].map((day) =>
+      calm({ ticker: `TEST-${day}`, openTs: OPEN + day * DAY })
+    )
+    const account = money({ kind: "contracts", contracts: 2 })
+    const feesOf = (
+      markets: readonly MarketBars[],
+      changes?: Partial<BacktestInput>
+    ) => trade(BUY, markets, account, changes).fees
+    for (const day of days) expect(feesOf([day])).toBe(2 * FEE)
+    expect(feesOf(days)).toBe(3 * 2 * FEE)
+    const fees = { kind: "quadratic", multiplier: 0.5 } as const
+    expect(feesOf(days, { fees })).toBe(3 * FEE)
+  })
+})
+
 describe("the cash check of an account", () => {
   /** How much of an order an account that starts with `start` lets go out, when its owner wants no trade below `minTrade`. */
   function sizeOf(
@@ -1144,6 +1158,7 @@ describe("the cash check of an account", () => {
               ],
         traded: () => [],
         rounding: () => 0,
+        meets: () => null,
         result: () => ({ trades: [], unfilled: 0, missed: 0 }),
       }),
     })
@@ -1850,434 +1865,6 @@ describe("growth in a month", () => {
   })
 })
 
-describe("an order in an account of another size", () => {
-  const contracts = (scaling: Scaling, scale: number): number =>
-    sizeAt(scaling, scale) / CONTRACT
-  /** The sizer wanted 10.4 contracts. The cash paid for 193.7, and an order stops at 2,000. */
-  const free: Scaling = {
-    raw: 10.4 * CONTRACT,
-    least: 0,
-    most: Infinity,
-    cap: 2_000 * CONTRACT,
-    cash: 193.7 * CONTRACT,
-    floor: 0,
-  }
-
-  it("grows with the account until it reaches the largest order", () => {
-    expect(contracts(free, 1)).toBe(10.4)
-    expect(contracts(free, 100)).toBe(1_040)
-    expect(contracts(free, 1_000)).toBe(2_000)
-    expect(contracts(free, 1_000_000)).toBe(2_000)
-  })
-
-  it("buys to the hundredth of a contract, and nothing where the account is too small for one", () => {
-    expect(contracts(free, 0.5)).toBe(5.2)
-    // A third of the account wants 3.4667 contracts.
-    expect(contracts(free, 1 / 3)).toBe(3.46)
-    // A thousandth of it wants 0.0104 contracts. A little less than that wants less than a hundredth.
-    expect(contracts(free, 0.001)).toBe(0.01)
-    expect(contracts(free, 0.000_9)).toBe(0)
-    // What is as good as a hundredth is one: three times a third of a hundredth.
-    expect(sizeAt({ ...free, raw: 1 / 3 }, 3)).toBe(1)
-  })
-
-  it("is cut to the cash in every size of account when it was cut to the cash", () => {
-    // The sizer wanted 250, and the cash paid for 193.7.
-    const short = { ...free, raw: 250 * CONTRACT }
-    expect(contracts(short, 1)).toBe(193.7)
-    expect(contracts(short, 2)).toBe(387.4)
-    expect(contracts(short, 20)).toBe(2_000)
-  })
-
-  it("stays as it is when its size is fixed, as long as the cash pays for it", () => {
-    const fixed = { ...free, raw: 0, least: 10 * CONTRACT }
-    expect(contracts(fixed, 1)).toBe(10)
-    expect(contracts(fixed, 1_000)).toBe(10)
-    expect(contracts(fixed, 0.1)).toBe(10)
-    // A hundredth of the cash pays for 1.937 contracts. A twenty-thousandth of it pays for less than a hundredth of one.
-    expect(contracts(fixed, 0.01)).toBe(1.93)
-    expect(contracts(fixed, 0.000_05)).toBe(0)
-  })
-
-  it("stays between the smallest and the largest trade", () => {
-    // The sizer wanted 3 contracts. The smallest trade raised that to 20, and the largest trade buys 500.
-    const bound = {
-      ...free,
-      raw: 3 * CONTRACT,
-      least: 20 * CONTRACT,
-      most: 500 * CONTRACT,
-    }
-    expect(contracts(bound, 1)).toBe(20)
-    expect(contracts(bound, 5)).toBe(20)
-    expect(contracts(bound, 10)).toBe(30)
-    expect(contracts(bound, 1_000)).toBe(500)
-    // A twentieth of the cash pays for 9.685 contracts.
-    expect(contracts(bound, 0.05)).toBe(9.68)
-  })
-
-  it("does not go out where the cash leaves less than the smallest trade", () => {
-    const bound = {
-      ...free,
-      raw: 3 * CONTRACT,
-      least: 20 * CONTRACT,
-      floor: 20 * CONTRACT,
-    }
-    expect(contracts(bound, 1)).toBe(20)
-    // Eleven hundredths of the cash pay for 21.3 contracts, and a tenth of it for 19.37.
-    expect(contracts(bound, 0.11)).toBe(20)
-    expect(contracts(bound, 0.1)).toBe(0)
-  })
-})
-
-describe("the account in which an order gets so large", () => {
-  /** The sizer wanted 10.4 contracts. The cash paid for 193.7, and an order stops at 2,000. */
-  const free: Scaling = {
-    raw: 10.4 * CONTRACT,
-    least: 0,
-    most: Infinity,
-    cap: 2_000 * CONTRACT,
-    cash: 193.7 * CONTRACT,
-    floor: 0,
-  }
-  const scaleOf = (scaling: Scaling, contracts: number): number =>
-    scaleFor(scaling, Math.round(contracts * CONTRACT))
-
-  it("is the smallest one in which the sizer asks for as much", () => {
-    // The first hundredth of 10.4 contracts comes in an account 1/1,040 as large, and the tenth contract in one 10/10.4 as large.
-    expect(scaleOf(free, 0.01)).toBeCloseTo(1 / 1_040, 10)
-    expect(scaleOf(free, 10)).toBeCloseTo(10 / 10.4, 8)
-    expect(scaleOf(free, 11)).toBeCloseTo(11 / 10.4, 8)
-    expect(sizeAt(free, 1 / 1_040)).toBe(1)
-    expect(sizeAt(free, 0.999 / 1_040)).toBe(0)
-  })
-
-  it("waits for the cash where the cash is what holds the order back", () => {
-    // The sizer wanted 250 and the cash paid for 193.7: the cash pays for the 100th in an account 100/193.7 as large.
-    const short = { ...free, raw: 250 * CONTRACT }
-    expect(scaleOf(short, 100)).toBeCloseTo(100 / 193.7, 8)
-    expect(scaleOf(short, 193.69)).toBeLessThan(1)
-    expect(scaleOf(short, 193.71)).toBeGreaterThan(1)
-  })
-
-  it("is never beyond the largest order or the largest trade", () => {
-    expect(scaleOf(free, 2_000)).toBeCloseTo(2_000 / 10.4, 6)
-    expect(scaleOf(free, 2_000.01)).toBe(Infinity)
-    const bound = { ...free, most: 500 * CONTRACT }
-    expect(scaleOf(bound, 500)).toBeCloseTo(500 / 10.4, 6)
-    expect(scaleOf(bound, 500.01)).toBe(Infinity)
-  })
-
-  it("is any account that pays for it while the least that the sizer buys covers it", () => {
-    // The sizer wanted 3 contracts, and the smallest trade made 20 of them.
-    const least = { ...free, raw: 3 * CONTRACT, least: 20 * CONTRACT }
-    expect(scaleOf(least, 1)).toBeCloseTo(1 / 193.7, 8)
-    expect(scaleOf(least, 20)).toBeCloseTo(20 / 193.7, 8)
-    // What is more than that has to be asked for: 3 contracts make 21 in an account seven times as large.
-    expect(scaleOf(least, 21)).toBeCloseTo(7, 8)
-    // A size that is fixed never grows beyond itself.
-    const fixed = { ...free, raw: 0, least: 10 * CONTRACT }
-    expect(scaleOf(fixed, 10)).toBeCloseTo(10 / 193.7, 8)
-    expect(scaleOf(fixed, 10.01)).toBe(Infinity)
-  })
-
-  it("says the same as the size of the order in every account", () => {
-    const random = createRandom(11)
-    for (let round = 0; round < 2_000; round++) {
-      // Orders of every kind: with and without a least, a largest trade, a largest order, and short of cash or not.
-      const least =
-        random.uniform() < 0.5 ? Math.floor(random.uniform() * 4 * CONTRACT) : 0
-      const most =
-        random.uniform() < 0.3 ? random.uniform() * 60 * CONTRACT : Infinity
-      const scaling: Scaling = {
-        raw: random.uniform() < 0.2 ? 0 : random.uniform() * 40 * CONTRACT,
-        least,
-        most,
-        cap:
-          random.uniform() < 0.3
-            ? Math.ceil(random.uniform() * 50 * CONTRACT)
-            : Infinity,
-        cash: random.uniform() * 80 * CONTRACT,
-        // A smallest trade is never more than the least that the sizer asks for.
-        floor:
-          random.uniform() < 0.5
-            ? Math.floor(random.uniform() * Math.min(least, most))
-            : 0,
-      }
-      const scale = 10 ** (random.uniform() * 4 - 2)
-      const has = sizeAt(scaling, scale)
-      // It is this large in this account, so the account is large enough for the last hundredth and too small for the next.
-      if (has > 0) expect(scaleFor(scaling, has)).toBeLessThanOrEqual(scale)
-      expect(scaleFor(scaling, has + 1)).toBeGreaterThan(scale)
-    }
-  })
-})
-
-describe("a day in an account of another size", () => {
-  /** A hundred contracts for 50 dollars. The cash paid for 193, and an order stops at 2,000. */
-  const hundred: Sized = {
-    stake: 50 * DOLLAR,
-    scaling: {
-      raw: 100 * CONTRACT,
-      least: 0,
-      most: Infinity,
-      cap: 2_000 * CONTRACT,
-      cash: 193 * CONTRACT,
-      floor: 0,
-    },
-  }
-  /** Ten contracts, whatever the account is worth. They cost 5.175 dollars, and the cash paid for 212. */
-  const ten: Sized = {
-    stake: 5_175_000,
-    scaling: {
-      raw: 0,
-      least: 10 * CONTRACT,
-      most: Infinity,
-      cap: 2_000 * CONTRACT,
-      cash: 212 * CONTRACT,
-      floor: 0,
-    },
-  }
-  /** Three days of an account that began with 100 dollars: it made 10, then nothing, then lost the ten contracts. */
-  const three = (): DayOutcome[] => {
-    const book = dayBook(3)
-    book.add(0, 10 * DOLLAR, [hundred])
-    book.add(2, -5_175_000, [ten])
-    return book.outcomes(100 * DOLLAR)
-  }
-  const dollars = (day: DayOutcome | undefined, worth: number): number =>
-    (day?.(worth * DOLLAR) ?? NaN) / DOLLAR
-
-  it("ends where it did in the account as it was", () => {
-    const [first, second, third] = three()
-    expect(first?.(100 * DOLLAR)).toBe(110 * DOLLAR)
-    expect(second?.(110 * DOLLAR)).toBe(110 * DOLLAR)
-    // The third day began with the 110 dollars that the first one left.
-    expect(third?.(110 * DOLLAR)).toBe(104_825_000)
-  })
-
-  it("makes as many times more as its orders are larger", () => {
-    const [first] = three()
-    // Ten times the account wants a thousand contracts, and the cash pays for them.
-    expect(dollars(first, 1_000)).toBeCloseTo(1_100, 9)
-    expect(dollars(first, 10)).toBeCloseTo(11, 9)
-    // A hundredth of the account buys one contract, which makes 10 cents. A tenth of that makes one.
-    expect(dollars(first, 1)).toBeCloseTo(1.1, 9)
-    expect(dollars(first, 0.1)).toBeCloseTo(0.11, 9)
-  })
-
-  it("makes nothing where the account is too small for a hundredth of a contract", () => {
-    const [first] = three()
-    // A hundred-thousandth of the account wants a tenth of a hundredth. It stays where it is.
-    expect(dollars(first, 0.001)).toBe(0.001)
-    expect(dollars(first, 0.000_001)).toBe(0.000_001)
-  })
-
-  it("counts every hundredth of a contract of a day that buys few of them", () => {
-    const [first] = three()
-    // Each contract made 10 cents. $12.34 are 0.1234 times the account and buy 12.34 of them, and $5 buy 5.
-    for (const [worth, made] of [
-      [12.34, 1.234],
-      [5, 0.5],
-      [0.3, 0.03],
-      // 1.99 cents want 0.0199 contracts and buy a hundredth. 0.99 cents buy nothing.
-      [0.0199, 0.001],
-      [0.0099, 0],
-    ] as const)
-      expect(dollars(first, worth) - worth).toBeCloseTo(made, 9)
-  })
-
-  it("does not trade less than a hundredth of a contract", () => {
-    // A hundredth of a contract that made a dollar: the sizer wanted half of that and bought the hundredth
-    // that it buys at least. The cash paid for two and a half.
-    const one: Sized = {
-      stake: 5_175,
-      scaling: {
-        raw: 0.5,
-        least: 1,
-        most: Infinity,
-        cap: Infinity,
-        cash: 2.5,
-        floor: 0,
-      },
-    }
-    const book = dayBook(1)
-    book.add(0, DOLLAR, [one])
-    const [day] = book.outcomes(100 * DOLLAR)
-    // Four tenths of the cash pay for one. A little less pays for none, and no part of the dollar comes.
-    expect(dollars(day, 39.9)).toBe(39.9)
-    expect(dollars(day, 30)).toBe(30)
-    expect(dollars(day, 40.1)).toBeCloseTo(41.1, 9)
-    expect(dollars(day, 57)).toBeCloseTo(58, 9)
-    // It stays a hundredth until the sizer wants two: in an account four times as large.
-    expect(dollars(day, 399)).toBeCloseTo(400, 9)
-    expect(dollars(day, 401)).toBeCloseTo(403, 9)
-  })
-
-  it("reads a day that buys more than ten contracts from the sizes worked out, at most a hundredth off", () => {
-    // Twenty contracts that made 10 cents each. The cash paid for thirty.
-    const large: Sized = {
-      stake: 10 * DOLLAR,
-      scaling: {
-        raw: 20 * CONTRACT,
-        least: 0,
-        most: Infinity,
-        cap: Infinity,
-        cash: 30 * CONTRACT,
-        floor: 0,
-      },
-    }
-    const book = dayBook(1)
-    book.add(0, 2 * DOLLAR, [large])
-    const [day] = book.outcomes(100 * DOLLAR)
-    expect(dollars(day, 100)).toBeCloseTo(102, 9)
-    // 1.37 times the account buys 27.40 contracts, 0.61 times buys 12.20, and 7.3 times buys 146.
-    for (const [times, contracts] of [
-      [1.37, 27.4],
-      [0.61, 12.2],
-      [7.3, 146],
-      [1.001, 20.02],
-    ] as const) {
-      const made = dollars(day, 100 * times) - 100 * times
-      expect(Math.abs(made - contracts / 10)).toBeLessThanOrEqual(0.001)
-    }
-    // Below ten contracts the day is counted again: 0.25 times the account buys 5 of them, and 0.2505 times 5.01.
-    expect(dollars(day, 25) - 25).toBeCloseTo(0.5, 9)
-    expect(dollars(day, 25.04) - 25.04).toBeCloseTo(0.5, 9)
-    expect(dollars(day, 25.05) - 25.05).toBeCloseTo(0.501, 9)
-  })
-
-  it("makes no more than the largest order does, however large the account", () => {
-    const [first] = three()
-    // Two thousand contracts are twenty times the hundred that made 10 dollars.
-    expect(dollars(first, 10_000)).toBeCloseTo(10_200, 9)
-    expect(dollars(first, 123_456)).toBeCloseTo(123_656, 9)
-    // Fifty billion dollars are larger than any size that was worked out ahead of time.
-    expect(dollars(first, 50_000_000_000)).toBeCloseTo(50_000_000_200, 4)
-    // Right where the order reaches its bound, the line between two sizes is a little low.
-    const atBound = dollars(first, 2_000) - 2_000
-    expect(atBound).toBeGreaterThan(185)
-    expect(atBound).toBeLessThanOrEqual(200)
-  })
-
-  it("loses the same with a fixed size, until the cash no longer pays for it", () => {
-    const [, , third] = three()
-    expect(dollars(third, 1_100)).toBeCloseTo(1_100 - 5.175, 9)
-    expect(dollars(third, 11)).toBeCloseTo(11 - 5.175, 9)
-    // A hundredth of the account pays for 2.12 contracts of the ten, and a thousandth for 0.21.
-    expect(dollars(third, 1.1)).toBeCloseTo(1.1 - 0.212 * 5.175, 9)
-    expect(dollars(third, 0.11)).toBeCloseTo(0.11 - 0.021 * 5.175, 9)
-    // A hundred-thousandth of it pays for less than a hundredth of a contract.
-    expect(dollars(third, 0.0011)).toBe(0.0011)
-  })
-
-  it("leaves an account alone on a day without a trade, and one that is empty on any day", () => {
-    const [first, second] = three()
-    expect(second?.(123)).toBe(123)
-    expect(first?.(0)).toBe(0)
-  })
-
-  it("shares what a market made among its orders by what they cost", () => {
-    // Three quarters of 8 dollars belong to the order that can still grow, and a quarter to the one at its bound.
-    const atBound: Sized = {
-      stake: 10 * DOLLAR,
-      scaling: {
-        raw: 5_000 * CONTRACT,
-        least: 0,
-        most: Infinity,
-        cap: 2_000 * CONTRACT,
-        cash: 9_000 * CONTRACT,
-        floor: 0,
-      },
-    }
-    const book = dayBook(1)
-    book.add(0, 8 * DOLLAR, [{ ...hundred, stake: 30 * DOLLAR }, atBound])
-    const [day] = book.outcomes(100 * DOLLAR)
-    expect(dollars(day, 100)).toBeCloseTo(108, 9)
-    // Ten times the account: 60 dollars from the one, and still 2 from the other.
-    expect(dollars(day, 1_000)).toBeCloseTo(1_062, 9)
-    // A tenth of it: 60 cents, and a quarter of the 2 dollars, because 500 contracts are a quarter of 2,000.
-    expect(dollars(day, 10)).toBeCloseTo(11.1, 9)
-  })
-
-  it("knows no account that is too large or too small for it", () => {
-    const [first] = three()
-    /** The same order without a largest one, as an account has it whose owner set none. */
-    const free: Sized = {
-      ...hundred,
-      scaling: { ...hundred.scaling, cap: Infinity },
-    }
-    const book = dayBook(1)
-    book.add(0, 10 * DOLLAR, [free])
-    const [day] = book.outcomes(100 * DOLLAR)
-    // A hundred contracts for each hundred dollars, and every contract makes 10 cents: a tenth of any account.
-    for (const worth of [1e10, 2e10, 3e11, 5e14])
-      expect(dollars(day, worth) / (1.1 * worth)).toBeCloseTo(1, 9)
-    // With a largest order of 2,000 contracts a day makes 200 dollars, and no more in any account.
-    expect(dollars(first, 1e11) - 1e11).toBeCloseTo(200, 3)
-    // An account far below a cent buys nothing, however the day went.
-    expect(day?.(1e-9)).toBe(1e-9)
-  })
-
-  describe("with a weaker edge", () => {
-    /** What days make of an account of 100 dollars, one after the other, each from 100 dollars again. */
-    const made = (days: readonly DayOutcome[], worths: readonly number[]) =>
-      days.map((day, i) => dollars(day, worths[i] ?? 100) - (worths[i] ?? 100))
-
-    it("takes half of what a contract made on average off every contract, or all of it and the fee", () => {
-      const book = dayBook(2)
-      const by = { part: 0, fees: 2 * DOLLAR }
-      // A hundred contracts made 30 cents each, and a hundred lost 10: 10 cents on average, after 2 cents of fee.
-      book.add(0, 30 * DOLLAR, [hundred], by)
-      book.add(
-        1,
-        -10 * DOLLAR,
-        [{ ...hundred, scaling: { ...hundred.scaling, raw: 10_000 } }],
-        by
-      )
-      // The second day began with 130 dollars, in the test as in every reading of its edge.
-      const ends = (edge?: "half" | "none") =>
-        made(book.outcomes(100 * DOLLAR, edge), [100, 130])
-      const [whole, half, none] = [ends(), ends("half"), ends("none")]
-      expect(whole[0]).toBeCloseTo(30, 6)
-      expect(whole[1]).toBeCloseTo(-10, 6)
-      expect(half[0]).toBeCloseTo(25, 6)
-      expect(half[1]).toBeCloseTo(-15, 6)
-      // Ten cents and the two of the fee: the two days together lose the fee and no more.
-      expect(none[0]).toBeCloseTo(18, 6)
-      expect(none[1]).toBeCloseTo(-22, 6)
-    })
-
-    it("goes by the average of each strategy of a set", () => {
-      const book = dayBook(2)
-      book.add(0, 20 * DOLLAR, [hundred], { part: 0, fees: 0 })
-      book.add(1, 2 * DOLLAR, [hundred], { part: 1, fees: 0 })
-      const half = made(book.outcomes(100 * DOLLAR, "half"), [100, 120])
-      expect(half[0]).toBeCloseTo(10, 6)
-      expect(half[1]).toBeCloseTo(1, 6)
-    })
-
-    it("takes nothing off a strategy that lost more than its fee", () => {
-      const book = dayBook(1)
-      book.add(0, -10 * DOLLAR, [hundred], { part: 0, fees: 2 * DOLLAR })
-      for (const edge of ["half", "none"] as const)
-        expect(made(book.outcomes(100 * DOLLAR, edge), [])[0]).toBeCloseTo(
-          -10,
-          6
-        )
-    })
-  })
-
-  it("adds up the markets of a day", () => {
-    const book = dayBook(1)
-    book.add(0, 10 * DOLLAR, [hundred])
-    book.add(0, -5_175_000, [ten])
-    book.add(0, 0, [ten])
-    const [day] = book.outcomes(100 * DOLLAR)
-    expect(day?.(100 * DOLLAR)).toBe(104_825_000)
-    expect(dollars(day, 1_000)).toBeCloseTo(1_000 + 100 - 5.175, 9)
-  })
-})
-
 describe("drawing the days again", () => {
   /** Says these numbers one after the other, and begins again after the last. */
   const saying = (...numbers: number[]): Random => {
@@ -2515,20 +2102,36 @@ describe("drawing the days again", () => {
         trimmed: 0,
         skipped: 18,
       })
-      // The same draws, played by hand. The days without a trade have none in another order either.
+      // The 18 days on which it had no money left lose as well when they come earlier, so every order of the days ends there.
+      expect(result.range).toMatchObject({
+        low: 1_905_400,
+        middle: 1_905_400,
+        high: 1_905_400,
+      })
+      // With every fifth day a winner some orders of the days end early and others never. The same draws, played by hand.
+      const mixed = winners.map((market, day) =>
+        day % 5 === 0 ? market : { ...market, result: "no" as const }
+      )
       const random = createRandom(7)
       const ends = Array.from({ length: PATHS }, () => {
         let worth = start
         for (const day of drawDays(40, random))
-          if (day < 22 && worth >= 5 * DOLLAR) worth -= 5_004_300
+          if (worth >= 5 * DOLLAR)
+            worth += day % 5 === 0 ? won(9.67) : -paid(9.67)
         return worth
       }).sort((a, b) => a - b)
-      expect(result.range).toMatchObject({
-        low: ends[99],
-        middle: ends[999],
-        high: ends[1_899],
-      })
-      expect(ends[99]).toBe(1_905_400)
+      const { range } = trade(BUY, mixed, atLeast(start), { seed: 7 })
+      expect(range?.high).toBe(ends[1_899])
+      expect(range?.high).toBeGreaterThan(5 * DOLLAR)
+      // More than half of them end with what pays for no trade any more. Which of those sums it is
+      // depends on a few paths that come within a few cents of $5, where a day is read and not traded.
+      for (const at of [99, 999]) expect(ends[at]).toBeLessThan(5 * DOLLAR)
+      expect(range?.middle).toBeLessThan(5 * DOLLAR)
+      expect(range?.middle).toBeGreaterThan(0)
+      const profitable = ends.filter((end) => end > start).length / PATHS
+      expect(Math.abs((range?.profitable ?? 1) - profitable)).toBeLessThan(
+        0.005
+      )
 
       // $5 pay for 9.64 contracts and the cent for rounding. That is 1.5¢ less than was asked for, which is
       // what room for rounding takes, so the order goes out. $4.99 pay for 9.62, which is 2.5¢ less.

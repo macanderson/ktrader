@@ -36,9 +36,9 @@ import {
   settlePosition,
 } from "../risk/account"
 import type { Rule } from "../rule"
-import type { Price, Qty } from "../units"
+import type { Micros, Price, Qty } from "../units"
 import { leftOf } from "./day-book"
-import type { Day, DayAsk, DayOrder, DaySeat } from "./day-book"
+import type { Day, DaySeat, Spot } from "./day-book"
 import { asideFor, closes, letOut } from "./order-cash"
 import type { OrderBounds } from "./order-cash"
 
@@ -58,9 +58,10 @@ export interface Traded {
   isBelow: boolean
 }
 
-/** An order that is out and can still buy. */
+/** An order that is out and can still buy, by its number in the day. */
 interface Out extends BuyingOrder {
-  order: DayOrder
+  at: number
+  seat: number
 }
 
 const FLAT = flatPosition("")
@@ -73,17 +74,19 @@ const bidsFirst = ({ order }: Pick<Rule, "order">): boolean =>
 
 /** Puts what happened in the order of `Day.events`. */
 function sortDay({ events, orders, results, seats }: Day): void {
+  const isOver = (event: number): boolean => event % 2 !== 0
   const when = (event: number): number =>
-    event < 0
-      ? (results[-1 - event]?.ts ?? 0)
-      : ((event % 2 === 0 ? orders[event / 2]?.ts : orders[event >> 1]?.overTs) ??
-        0)
+    (event < 0
+      ? results[-1 - event]?.ts
+      : (isOver(event) ? orders.overTs : orders.ts)[event >> 1]) ?? 0
   const placeOf = (event: number): number => {
-    if (event < 0) return seats[results[-1 - event]?.seat ?? 0]?.place ?? 0
-    const order = orders[event >> 1]
-    const place = seats[order?.spot.seat ?? 0]?.place ?? 0
+    const at = event >> 1
+    const { seat } = (event < 0 ? results[-1 - event] : orders.spot[at]) ?? {}
+    const place = seats[seat ?? 0]?.place ?? 0
     // The end of an order that was not sent is written down before what its seat does until then. At the same moment it comes after that.
-    return event % 2 === 1 && !order?.isSent ? place + 0.5 : place
+    return event > 0 && isOver(event) && !orders.isSent[at]
+      ? place + 0.5
+      : place
   }
   events.sort((a, b) => when(a) - when(b) || placeOf(a) - placeOf(b))
 }
@@ -98,7 +101,7 @@ export function tradeDay(
     sortDay(day)
     day.isSorted = true
   }
-  const { contracts, orders, results, seats, pairs, hours, counts } = day
+  const { contracts, asks, orders, results, seats, pairs, hours } = day
 
   /** What the account is worth, what of that is in positions, and the cash set aside for the orders that are out. */
   let worth = start
@@ -112,12 +115,12 @@ export function tradeDay(
   const out = new Array<readonly Out[]>(contracts.length).fill(NONE)
   const asideAt = new Float64Array(contracts.length)
   /** What a strategy holds on a contract itself. */
-  const own = new Array<Position>(counts.pairs).fill(FLAT)
+  const own = new Array<Position>(day.counted).fill(FLAT)
   /** What each ask wanted, and what of it is bought. */
-  const wanted = new Float64Array(counts.asks).fill(NOT_ASKED)
-  const got = new Float64Array(counts.asks)
+  const wanted = new Float64Array(asks.ts.length).fill(NOT_ASKED)
+  const got = new Float64Array(asks.ts.length)
   /** How much of each order went out. */
-  const sizes = new Float64Array(orders.length)
+  const sizes = new Float64Array(orders.ts.length)
   /** What a rule remembers: how often it bought on this market, until when it waits, and how many of its orders are out. */
   const entries = new Int32Array(seats.length)
   const pausedUntil = new Float64Array(seats.length)
@@ -136,9 +139,7 @@ export function tradeDay(
     const all = outAt(contract)
     return all.length === 0
       ? NONE
-      : all.filter(
-          ({ order }) => (order.spot.seat === seat) === (which === undefined)
-        )
+      : all.filter((one) => (one.seat === seat) === (which === undefined))
   }
 
   const setAside = (contract: number, fees: FeeSchedule): void => {
@@ -154,24 +155,23 @@ export function tradeDay(
   }
 
   /** What an ask gets. The rule engine asks under the same terms: here the rule can have bought already what it did not buy in the test. */
-  const sizeOf = (ask: DayAsk, { rule, hour }: DaySeat): Qty => {
-    const { ts, side, look, spot } = ask
+  const sizeOf = (ask: number, spot: Spot, { rule, hour }: DaySeat): Qty => {
     const { seat, contract, pair } = spot
     if ((entries[seat] ?? 0) >= rule.maxEntries) return 0
-    if (ts < (pausedUntil[seat] ?? 0)) return 0
+    if ((asks.ts[ask] ?? 0) < (pausedUntil[seat] ?? 0)) return 0
     if (
       rule.every === undefined &&
       (ownAt(pair).qty !== 0 || (outOf[seat] ?? 0) > 0)
     )
       return 0
-    let stake: Qty
+    const side = asks.side[ask] ?? "yes"
+    let lying: { held: Micros | null; own: Micros | null }
     if (hour === null) {
       const others = ordersAt(contract, seat, "not")
-      const lying = {
+      lying = {
         held: stakeOn(side, heldAt(contract), others),
         own: stakeOn(side, ownAt(pair), NONE),
       }
-      stake = stakeBeside(money, worth, ask, lying, ask)
     } else {
       const strikes = (hours.get(hour) ?? []).map((strike): StrikeStakes => ({
         held: heldAt(strike),
@@ -179,31 +179,42 @@ export function tradeDay(
         own: ownAt(pairs[seat]?.get(strike)),
       }))
       const all = stakesOfHour(strikes)
-      const lying = { held: all.held[side], own: all.own[side] }
-      stake = stakeBeside(money, worth, ask, lying, ask)
+      lying = { held: all.held[side], own: all.own[side] }
     }
-    if (stake === 0 || look === null) return stake
+    const trade = {
+      each: asks.each[ask] ?? 0,
+      eachAtMost: asks.eachAtMost[ask] ?? 0,
+      kelly: asks.kelly[ask] ?? 0,
+      edge: asks.edge[ask] ?? 1,
+      share: asks.share[ask] ?? 1,
+    }
+    const stake = stakeBeside(money, worth, trade, lying, trade)
+    const offer = asks.offer[ask] ?? null
+    if (stake === 0 || offer === null) return stake
+    const look = { offer, takers: asks.ahead[ask] ?? [] }
     return Math.min(
       stake,
-      leftOf(look, ({ order }) => sizes[order.at] ?? 0)
+      leftOf(look, (order) => sizes[order] ?? 0)
     )
   }
 
   /** Counts an order as one of the buys that the rule may make there. */
-  const enter = ({ againTs, spot: { seat } }: DayAsk): void => {
+  const enter = (ask: number, { seat }: Spot): void => {
     entries[seat] = (entries[seat] ?? 0) + 1
-    pausedUntil[seat] = againTs
+    pausedUntil[seat] = asks.againTs[ask] ?? 0
   }
 
-  const send = (seat: DaySeat, order: DayOrder): void => {
-    const { ask, book, price, spot } = order
+  const send = (at: number, spot: Spot, seat: DaySeat): void => {
     const { contract, pair } = spot
+    const ask = orders.ask[at] ?? null
+    const book = orders.book[at] ?? "bid"
+    const price = orders.price[at] ?? 0
     const mine = ownAt(pair)
     let qty: Qty
-    if (ask === null) qty = closes(order, mine) ? Math.abs(mine.qty) : 0
+    if (ask === null) qty = closes({ book }, mine) ? Math.abs(mine.qty) : 0
     else {
-      if (wanted[ask.at] === NOT_ASKED) wanted[ask.at] = sizeOf(ask, seat)
-      qty = (wanted[ask.at] ?? 0) - (got[ask.at] ?? 0)
+      if (wanted[ask] === NOT_ASKED) wanted[ask] = sizeOf(ask, spot, seat)
+      qty = (wanted[ask] ?? 0) - (got[ask] ?? 0)
     }
     if (!(qty > 0)) return
     const all = outAt(contract)
@@ -224,37 +235,50 @@ export function tradeDay(
       isBelow ||= cut !== null && bounds.minTrade > 0
       return
     }
-    sizes[order.at] = goes
+    sizes[at] = goes
     if (ask === null) return
-    out[contract] = [...all, { book, price, qty: goes, filledQty: 0, order }]
+    const one = { book, price, qty: goes, filledQty: 0, at, seat: spot.seat }
+    out[contract] = [...all, one]
     outOf[spot.seat] = (outOf[spot.seat] ?? 0) + 1
     setAside(contract, seat.fees)
-    if (seat.rule.every !== undefined && !bidsFirst(seat.rule)) enter(ask)
+    if (seat.rule.every !== undefined && !bidsFirst(seat.rule)) enter(ask, spot)
   }
 
+  /** @param price What all of it trades at. */
   const fill = (
-    { part, rule, fees }: DaySeat,
-    { at, ask, book, postOnly, spot }: DayOrder,
-    price: Price
+    at: number,
+    price: Price,
+    spot: Spot,
+    { part, rule, fees }: DaySeat
   ): void => {
     const { contract, pair } = spot
+    const ask = orders.ask[at] ?? null
+    const book = orders.book[at] ?? "bid"
     const mine = ownAt(pair)
     const went = sizes[at] ?? 0
-    const closing = closes({ book }, mine) ? Math.min(Math.abs(mine.qty), went) : 0
+    const closing = closes({ book }, mine)
+      ? Math.min(Math.abs(mine.qty), went)
+      : 0
     // Only a rule that buys in turns turns its position around.
     const isSale = ask === null || (closing > 0 && rule.every === undefined)
     const qty = isSale ? closing : went
     if (qty === 0) return
-    const fee = feeOnFill(book, price, qty, fees, postOnly ? "maker" : "taker")
-    const one = { book, price, qty, fee }
+    const role = orders.postOnly[at] ? "maker" : "taker"
+    const one = {
+      book,
+      price,
+      qty,
+      fee: feeOnFill(book, price, qty, fees, role),
+    }
     own[pair] = applyFill(mine, one)
     hold(contract, applyFill(heldAt(contract), one))
     if (ask === null) return
     bought += qty
     opened[part] = (opened[part] ?? 0) + qty - closing
-    const isFirst = got[ask.at] === 0
-    got[ask.at] = (got[ask.at] ?? 0) + qty
-    if (isFirst && (rule.every === undefined || bidsFirst(rule))) enter(ask)
+    const isFirst = got[ask] === 0
+    got[ask] = (got[ask] ?? 0) + qty
+    if (isFirst && (rule.every === undefined || bidsFirst(rule)))
+      enter(ask, spot)
   }
 
   for (const event of day.events) {
@@ -268,19 +292,21 @@ export function tradeDay(
       setAside(contract, by.fees)
       continue
     }
-    const order = orders[event >> 1]
-    const seat = order && seats[order.spot.seat]
-    if (!order || !seat) continue
+    const at = event >> 1
+    const spot = orders.spot[at]
+    const seat = spot && seats[spot.seat]
+    if (!spot || !seat) continue
     if (event % 2 === 0) {
-      send(seat, order)
+      send(at, spot, seat)
       continue
     }
-    if ((sizes[order.at] ?? 0) === 0) continue
-    if (order.met !== null) fill(seat, order, order.met)
-    const { contract, seat: number } = order.spot
-    if (order.ask !== null) {
-      out[contract] = outAt(contract).filter((one) => one.order !== order)
-      outOf[number] = (outOf[number] ?? 0) - 1
+    if (sizes[at] === 0) continue
+    const met = orders.met[at] ?? null
+    if (met !== null) fill(at, met, spot, seat)
+    const { contract } = spot
+    if (orders.ask[at] !== null) {
+      out[contract] = outAt(contract).filter((one) => one.at !== at)
+      outOf[spot.seat] = (outOf[spot.seat] ?? 0) - 1
     }
     setAside(contract, seat.fees)
   }

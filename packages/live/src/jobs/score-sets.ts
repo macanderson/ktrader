@@ -53,6 +53,7 @@ const DAY = 86_400_000
  * a setup of one strategy has a test here too, beside the one of that strategy, which takes
  * all days. A set holds the days of all of its coins at once: a year of five series takes
  * about 1 GB at its peak (measured with a purchase in every window), in a function of 2 GB.
+ * Rules that ask in every minute add 0.4 GB: `sim/day-book.ts` of the core keeps every ask.
  */
 export const SET_DAYS = 365
 

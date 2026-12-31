@@ -289,7 +289,8 @@ time and with the bot's own sizing (`moneySizer`):
   rule expected of them. The tally is read at the full hour, and the stake is cut by it before
   it is rounded.
 - **Cash.** An order costs no more than the cash at hand, with its fee and at its own
-  limit. What the cash does not cover is cut off. The fee is the one of the day of the trade.
+  limit. What the cash does not cover is cut off. Every day pays by the same schedule of fees,
+  `STANDARD_FEES` unless the run gets another one (`BacktestInput.fees`).
 - **The smallest trade.** An order that the largest order or the cash left below it is not
   sent. One that only the book made that small is.
 - **What could really be bought.** Saved days have no sizes. So each moment at which a rule
@@ -312,7 +313,12 @@ What one contract made stands below the money, because it does not depend on it 
 can be compared by it.
 
 - **The range of the test.** The days of the test are drawn again in another order, and each
-  is traded at the size of the account that meets it (`AccountRange`).
+  is traded again by the account that meets it (`AccountRange`). The test writes down what its
+  rules asked for, also what it did not buy (`packages/core/src/sim/day-book.ts`). The day then
+  goes through its orders one after the other: the stake of this account, less what it holds
+  there itself, within what the look has left, the largest order and its cash
+  (`packages/core/src/sim/day-again.ts`, which says what it cannot know). Growing each order by
+  itself does not do: a rule in turns then bets its stake once a turn.
 - **A projection says what it rests on.** The 90-day replays of the K scores
   (`packages/core/src/sim/k-scores.ts`) look ahead, so they carry their source with them
   (`KScores.basis`): the days, the trades, what a contract made with its margin, whether

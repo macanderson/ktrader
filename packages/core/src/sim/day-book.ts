@@ -37,35 +37,59 @@ export interface DaySeat {
 }
 
 /** What a rule asked for at one moment. */
-export interface DayAsk
+interface AskRow
   extends AskedTrade, Required<Pick<StakeShares, "edge" | "share">> {
-  /** Its number in its day, like `at` of an order. */
-  at: number
-  ts: number
-  side: Side
   spot: Spot
-  /** What the book offered. Null when the size was held to no look. */
-  look: BookLook | null
+  ts: number
   /** For a rule that buys in turns: when it asks again once this one counts as one of its buys. */
   againTs: number
+  side: Side
+  /** What the look at the book offered. Null when the size was held to no look. */
+  offer: Qty | null
+  /** The orders that take from the same look before it. */
+  ahead: readonly number[]
 }
 
 /** An order of the test, or one that would have gone out had the account been another one. */
-export interface DayOrder extends Pick<
-  OrderRequest,
-  "book" | "price" | "postOnly"
-> {
-  /** Its number in its day. */
-  at: number
+interface OrderRow extends Pick<OrderRequest, "book" | "price" | "postOnly"> {
+  spot: Spot
   ts: number
   /** The ask that it buys for, or what the ask has left. Null for a sale. */
-  ask: DayAsk | null
-  spot: Spot
+  ask: number | null
   /** Whether the account of the test let it go. */
   isSent: boolean
   /** When it was over, and the price that all of it traded at. Null when it bought nothing. */
   overTs: number
   met: Price | null
+}
+
+/**
+ * The rows of a table, each field in an array of its own. A set that trades every minute of a
+ * year asks more than a million times. As objects that takes five times the memory, which is
+ * more than the nightly job has (`SET_DAYS` in `packages/live/src/jobs/score-sets.ts`).
+ */
+type Columns<Row> = { [Field in keyof Row]: Row[Field][] }
+
+/** @returns The number of the row. */
+function addRow<Row extends { ts: number }>(
+  columns: Columns<Row>,
+  row: Row
+): number {
+  for (const field in row) columns[field].push(row[field])
+  return columns.ts.length - 1
+}
+
+/** An ask of a day, for as long as the test works on it. */
+export interface DayAsk {
+  at: number
+  look: BookLook | null
+}
+
+/** An order of a day, for as long as it is out. */
+export interface DayOrder {
+  at: number
+  day: Day
+  isSale: boolean
 }
 
 /** One seat at one contract, by their numbers in the day. */
@@ -98,9 +122,9 @@ export interface Taker {
 }
 
 /** What a look has left for the next order. The bot counts the same way (`apps/bot/src/book-left.ts`). */
-export function leftOf(
-  { offer, takers }: BookLook,
-  sizeOf: (taker: Taker) => Qty = ({ qty }) => qty
+export function leftOf<Taking>(
+  { offer, takers }: { offer: Qty; takers: readonly Taking[] },
+  sizeOf: (taker: Taking) => Qty
 ): Qty {
   let left = offer
   for (const taker of takers) left -= sizeOf(taker)
@@ -116,12 +140,13 @@ export interface DayResult {
 
 /** All contracts that close on one day of the test. */
 export interface Day {
-  orders: DayOrder[]
+  asks: Columns<AskRow>
+  orders: Columns<OrderRow>
   results: DayResult[]
   /**
    * What happened, once `isSorted` by time, then by the places of the seats, then as it was written
    * down. An order that goes out is twice its number, and one that is over is one more. A result is
-   * -1 less its number. A year has a million of them, so they are no objects.
+   * -1 less its number.
    */
   events: number[]
   isSorted: boolean
@@ -131,13 +156,21 @@ export interface Day {
   pairs: Map<number, number>[]
   /** The strikes of each hour. */
   hours: Map<string, number[]>
-  counts: { pairs: number; asks: number }
+  /** How many spots there are. */
+  counted: number
   /** What the test made on it. */
   made: Micros
 }
 
 const newDay = (): Day => ({
-  orders: [],
+  asks: {
+    ...{ spot: [], ts: [], againTs: [], side: [], offer: [], ahead: [] },
+    ...{ each: [], eachAtMost: [], kelly: [], edge: [], share: [] },
+  },
+  orders: {
+    ...{ spot: [], ts: [], book: [], price: [], postOnly: [] },
+    ...{ ask: [], isSent: [], overTs: [], met: [] },
+  },
   results: [],
   events: [],
   isSorted: true,
@@ -145,9 +178,11 @@ const newDay = (): Day => ({
   seats: [],
   pairs: [],
   hours: new Map(),
-  counts: { pairs: 0, asks: 0 },
+  counted: 0,
   made: 0,
 })
+
+const NOBODY: readonly number[] = []
 
 /** What a day makes of an account: what it is worth at the end of the day, given what it is worth at the start. */
 export type DayOutcome = (worth: number) => number
@@ -174,13 +209,16 @@ interface Average {
   fees: number
 }
 
-type NewDayOrder = Pick<DayOrder, "ts" | "book" | "price" | "postOnly" | "ask">
+type NewDayOrder = Pick<OrderRow, "ts" | "book" | "price" | "postOnly"> & {
+  ask: DayAsk | null
+}
 
 export interface DayBook {
   ask: (
     seat: DaySeat,
     contract: DayContract,
-    ask: Omit<DayAsk, "at" | "spot" | "againTs">
+    ask: Omit<AskRow, "spot" | "againTs" | "offer" | "ahead"> &
+      Pick<DayAsk, "look">
   ) => DayAsk
   /** An order that goes out. */
   out: (seat: DaySeat, contract: DayContract, order: NewDayOrder) => DayOrder
@@ -191,7 +229,7 @@ export interface DayBook {
     seat: DaySeat,
     contract: DayContract,
     order: NewDayOrder,
-    over: Pick<DayOrder, "overTs" | "met">
+    over: Pick<OrderRow, "overTs" | "met">
   ) => DayOrder
   /** The result of a contract, as it comes to this seat. */
   result: (contract: DayContract, seat: DaySeat) => void
@@ -245,7 +283,7 @@ export function dayBook(
     const { day, number } = placeOf(contract)
     const [first] = at.values()
     const own = first?.seat ?? day.seats.push(seat) - 1
-    const spot = { day, seat: own, contract: number, pair: day.counts.pairs++ }
+    const spot = { day, seat: own, contract: number, pair: day.counted++ }
     ;(day.pairs[own] ??= new Map<number, number>()).set(number, spot.pair)
     at.set(contract, spot)
     return spot
@@ -257,24 +295,22 @@ export function dayBook(
   const addOrder = (
     seat: DaySeat,
     contract: DayContract,
-    { ts, book: side, price, postOnly, ask }: NewDayOrder,
+    { ask, ...order }: NewDayOrder,
     isSent: boolean
   ): DayOrder => {
     const spot = spotOf(seat, contract)
     const { day } = spot
-    const at = day.orders.length
-    const order: DayOrder = {
-      ...{ at, ts, spot, ask, isSent },
-      ...{ book: side, price, postOnly, overTs: Infinity, met: null },
-    }
-    day.orders.push(order)
+    const at = addRow(day.orders, {
+      ...order,
+      ...{ spot, ask: ask?.at ?? null, isSent, overTs: Infinity, met: null },
+    })
     write(day, 2 * at)
-    return order
+    return { at, day, isSale: ask === null }
   }
-  const over: DayBook["over"] = (order, ts, met) => {
-    order.overTs = ts
-    order.met = met
-    write(order.spot.day, 2 * order.at + 1)
+  const over: DayBook["over"] = ({ at, day }, ts, met) => {
+    day.orders.overTs[at] = ts
+    day.orders.met[at] = met
+    write(day, 2 * at + 1)
   }
   /** The days that somebody asked about, with what the account was worth when they began. */
   let read: { start: Micros; readings: (Reading | null)[] } | null = null
@@ -292,7 +328,7 @@ export function dayBook(
   }
 
   return {
-    ask(seat, contract, ask) {
+    ask(seat, contract, { look, ...ask }) {
       const spot = spotOf(seat, contract)
       const { every, cooldown } = seat.rule
       const { ts } = ask
@@ -303,7 +339,12 @@ export function dayBook(
           : ts -
             sinceTurn(every * 1_000, closeTs, ts) +
             turnPause(every, cooldown) * 1_000
-      return { at: spot.day.counts.asks++, spot, againTs, ...ask }
+      const offer = look?.offer ?? null
+      const takers = look?.takers ?? []
+      const ahead =
+        takers.length === 0 ? NOBODY : takers.map(({ order }) => order.at)
+      const row = { ...ask, spot, againTs, offer, ahead }
+      return { at: addRow(spot.day.asks, row), look }
     },
     out: (seat, contract, order) => addOrder(seat, contract, order, true),
     over,
@@ -381,23 +422,30 @@ const FEW_ORDERS = 64
  */
 function readingOf(day: Day, was: Micros, settings: DayMoney): Reading {
   const known = new Map<number, Traded>()
+  /** The largest account so far that bought nothing. No smaller one buys anything either. */
+  let tooSmall = 0
   const tradedAt = (step: number): Traded => {
     const before = known.get(step)
     if (before) return before
     const start = was * 10 ** (step / STEPS / CLOSER)
     const traded = tradeDay(day, start, settings)
+    if (traded.bought === 0) tooSmall = Math.max(tooSmall, start)
     known.set(step, traded)
     return traded
   }
   const isRough = ({ bought, isBelow }: Traded): boolean =>
-    isBelow || (day.orders.length < FEW_ORDERS && bought < COUNTED)
-  const madeOf = ({ made, opened }: Traded, less: readonly number[]): number => {
+    isBelow || (day.orders.ts.length < FEW_ORDERS && bought < COUNTED)
+  const madeOf = (
+    { made, opened }: Traded,
+    less: readonly number[]
+  ): number => {
     let left = made
     for (let part = 0; part < opened.length; part++)
       left -= (less[part] ?? 0) * (opened[part] ?? 0)
     return left
   }
   return (worth, less) => {
+    if (worth <= tooSmall) return 0
     const at = Math.log10(worth / was) * STEPS
     let low = tradedAt(Math.floor(at) * CLOSER)
     let high = tradedAt((Math.floor(at) + 1) * CLOSER)

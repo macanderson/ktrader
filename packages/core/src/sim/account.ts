@@ -110,6 +110,7 @@ import type {
   DayOutcome,
   DaySeat,
   Opened,
+  Taker,
 } from "./day-book"
 import { kScoresOf } from "./k-scores"
 import { contractsOf, hourName } from "./ladder-hour"
@@ -389,6 +390,8 @@ function sink(table: Seat[], seat: Seat): void {
   table[at] = seat
 }
 
+const takenBy = ({ qty }: Taker): Qty => qty
+
 /** Whether an entry of the rule takes what a book offers. One that waits does not, and the bot holds it to no book (`reachOf` in `../rules/within-book.ts`). */
 const takesFromBook = ({ order }: Rule): boolean => order.kind === "take"
 
@@ -577,7 +580,7 @@ export function playSetAccount(input: SetAccountInput): {
     const out = steps.entries()
     for (const [name, { order }] of notes.sent) {
       // A replay does not list the orders that sell.
-      if (order.ask === null) continue
+      if (order.isSale) continue
       if (out.some(({ clientId }) => clientId === name)) continue
       notes.sent.delete(name)
       byDay.over(order, ts, null)
@@ -626,7 +629,11 @@ export function playSetAccount(input: SetAccountInput): {
       return books
     }
     /** Writes down an order that does not go out: an account of another size may send it. */
-    const notSent = (ask: DayAsk, order: TakeOrder | null, ts: number): void => {
+    const notSent = (
+      ask: DayAsk,
+      order: TakeOrder | null,
+      ts: number
+    ): void => {
       // Nobody knows when a rule would have sold what it did not buy.
       if (order === null || !holdsToResult(part.rule)) return
       const met = stepsOf().meets(order)
@@ -670,7 +677,8 @@ export function playSetAccount(input: SetAccountInput): {
         const isAsked = sizing.kind !== "kelly" || trade.kelly > 0
         const takes = takesFromBook(rule)
         const look = takes && isAsked ? lookOn(books, side, ts) : null
-        const qty = look === null ? wanted : Math.min(wanted, leftOf(look))
+        const qty =
+          look === null ? wanted : Math.min(wanted, leftOf(look, takenBy))
         const limit = takes ? takeLimit(rule, side, price, view) : null
         const take: TakeOrder | null =
           limit === null
@@ -705,8 +713,7 @@ export function playSetAccount(input: SetAccountInput): {
           return qty
         }
         // When enough is held already, the size is at work, and no trade is left out.
-        if (!(stake({ held: null, own: null }) > 0))
-          leaveOut(notes, "no stake")
+        if (!(stake({ held: null, own: null }) > 0)) leaveOut(notes, "no stake")
         return 0
       },
       fit(order, ts, own, entries) {
