@@ -4,6 +4,8 @@
  * quote the address or the key it failed with.
  */
 
+import { accountsInName, hideArnAccounts } from "@ktrader/core/aws-account"
+
 /**
  * Settings whose values nobody may see, by the end of their names. The bucket is among them
  * because its name holds the number of the AWS account.
@@ -36,7 +38,13 @@ function secretsIn(env: Readonly<Record<string, string | undefined>>) {
     .flatMap(([name, value]) =>
       value && SECRET_NAMES.test(name)
         ? // A key that spans lines can turn up one line at a time.
-          [value, ...value.split(/\r?\n|\\n/), ...passwordsIn(value)]
+          [
+            value,
+            ...value.split(/\r?\n|\\n/),
+            ...passwordsIn(value),
+            // The number alone too: S3 quotes it in an ARN next to the bucket.
+            ...(name === "DOCUMENTS_BUCKET" ? accountsInName(value) : []),
+          ]
         : []
     )
     .map((secret) => secret.trim())
@@ -49,7 +57,7 @@ function secretsIn(env: Readonly<Record<string, string | undefined>>) {
 
 /**
  * The text without a key, a token or an address that has a login in it. Known
- * shapes go first, then whatever is left of the bot's own settings.
+ * shapes go first, then whatever is left of the bot's own settings, then the account in any ARN.
  */
 export function redact(
   text: string,
@@ -64,8 +72,10 @@ export function redact(
       "[an address was here]"
     )
     .replace(/\b(?:vercel_blob|npg|napi)_\w+/g, "[a token was here]")
-  return secretsIn(env).reduce(
-    (clean, secret) => clean.replaceAll(secret, "[a secret was here]"),
+  // By value first: what a setting holds goes as a whole, also when it is an ARN.
+  const clean = secretsIn(env).reduce(
+    (left, secret) => left.replaceAll(secret, "[a secret was here]"),
     shaped
   )
+  return hideArnAccounts(clean, "[an account was here]")
 }
