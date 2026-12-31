@@ -156,6 +156,8 @@ bots with real money:
 | Each bot with real money, in a thread of its own                | 40 MB  |
 | The process that learns in place of the web app, while it works | 330 MB |
 
+A paper bot more takes less than 1 MB of the first thread and about a tenth of a second of a processor a
+minute, measured with 28 of them on four series each.
 These were measured with stand-ins for Kalshi and the store, so look at `docker stats` when
 bots are added. A `t4g.small` has about 1.85 GB for programs. Its system and the sign of life
 take up to 560 MB of that, so more bots need a larger server first, and then a higher limit

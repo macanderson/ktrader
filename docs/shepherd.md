@@ -346,7 +346,8 @@ A wake has three parts:
    reports.
 2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
    tool but `chart_draw`, because nobody looks on. It decides by itself and changes at once what has to change:
-   another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It looks for the next
+   another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It makes the paper bot
+   of each strategy version that has none ("Many bots" in `docs/bot.md`). It looks for the next
    edge the same way: a backtest, then a candidate (section 3).
 3. **The report.** Short enough for a phone: what the bots made, what it changed and why, what it saw and
    expects, what only the owner can do, and what only new code can do. `shepherd_read` tells it to any agent,

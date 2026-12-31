@@ -27,6 +27,8 @@ import {
   WHOLE_SHARE,
   withShares,
 } from "@ktrader/core/bots/list"
+import { onlyVersionOf } from "@ktrader/core/bots/versions"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import {
   can,
   changeBotList,
@@ -40,9 +42,10 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import { isObject } from "../../../server/http"
 import { logError } from "../../../server/log"
-import type { RefusalReason } from "../../bot/api"
+import type { BotReading, RefusalReason } from "../../bot/api"
 import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { isSetLegs, onlyLegs } from "../../bot/plan-set"
+import { isPlanUnknown } from "../../bot/reading"
 import { NO_SUCH_BOT, OLD_FOR_LIST } from "../../bot/words"
 import type { BotListChange, ListAnswer } from "../../bots/api"
 import { changeWords } from "../../bots/words"
@@ -162,10 +165,12 @@ function freeId(bots: BotList, name: string): string {
 
 const listedAs = (
   { name, side, series, share }: Create,
+  trades: BotPlan,
   id: string,
   now: number
 ): Omit<ListedBot, "archivedTs"> => ({
-  ...{ id, name, side, series, share, version: null, createdTs: now },
+  ...{ id, name, side, series, share, createdTs: now },
+  version: side === "paper" ? onlyVersionOf(trades) : null,
 })
 
 const toolsOf = (
@@ -242,7 +247,7 @@ export async function planOfNewBot(
   await mustHaveSeries(
     toolsOf(tools, change, id),
     trades,
-    addBot(bots, listedAs(change, id, now()))
+    addBot(bots, listedAs(change, trades, id, now()))
   )
   return { trades, account }
 }
@@ -255,7 +260,7 @@ async function create(
 ): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const { name, side, legs, starts } = change
-  const { account } = await planOfNewBot(tools, change)
+  const { trades, account } = await planOfNewBot(tools, change)
   const random = tools.newId()
   let made = ""
   const bots = await changeBotList(store, viewer, (newest) => {
@@ -264,7 +269,7 @@ async function create(
     const problem = createProblem(newest, change)
     if (problem !== null) throw new Refused("bad_bot", problem)
     made = freeId(newest, random)
-    return addBot(newest, listedAs(change, made, now()))
+    return addBot(newest, listedAs(change, trades, made, now()))
   })
   const [commands, words] =
     side === "paper" && starts
@@ -290,6 +295,23 @@ async function create(
   return { bots, bot: bots.find(({ id }) => id === made) ?? null, problem }
 }
 
+/**
+ * The strategy version that a bot was told to trade and nothing else, for the list to keep once
+ * it is put away. Where a damaged document lost the plan, the last run says it. Null when it is
+ * none, or nobody can tell.
+ */
+function lastTraded(reading: BotReading): string | null {
+  const { control, status } = reading
+  if (!isPlanUnknown(reading)) return onlyVersionOf(control.plan)
+  const hashes = new Set(
+    status?.legs?.map(({ strategy }) => strategy) ?? [status?.strategy]
+  )
+  const [only] = hashes
+  return hashes.size === 1
+    ? (STRATEGY_VERSIONS.find(({ hash }) => hash === only)?.id ?? null)
+    : null
+}
+
 /** Stops the bot for good and takes it off the list of those in use. Its runs stay. */
 async function takeAway(
   tools: BotTools,
@@ -305,6 +327,7 @@ async function takeAway(
       "bad_bot",
       `${bot.name} is one of the first two bots, and they stay on the list. You can stop it.`
     )
+  let traded: string | null = null
   if (bot.archivedTs === null) {
     const owner = ownerOfBot(viewer, bot)
     const stopped = await sendCommand(
@@ -314,9 +337,14 @@ async function takeAway(
     )
     if (!stopped.ok)
       throw new Refused(stopped.refusal.reason, stopped.refusal.error)
+    const { reading } = stopped.value
+    // Noted now or never: nothing reads the commands of a bot that was put away for this.
+    if (reading.controlProblem === "unreachable")
+      throw new Error("The commands could not be read.")
+    traded = lastTraded(reading)
   }
   const bots = await changeBotList(store, viewer, (newest) =>
-    putAway(newest, id, now())
+    putAway(newest, id, now(), traded)
   )
   return { bots, bot: bots.find((one) => one.id === id) ?? null, problem: null }
 }
