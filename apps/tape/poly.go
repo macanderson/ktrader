@@ -192,7 +192,8 @@ func lookAtPoly(now, started time.Time, lines []*polyLine, list matchState, list
 	if listed.Before(started) {
 		listed = started
 	}
-	if late := now.Sub(listed); late > 3*polyListEvery {
+	// The list is only asked for while a market is followed.
+	if late := now.Sub(listed); list.markets > 0 && late > 3*polyListEvery {
 		h.Problems = append(h.Problems, fmt.Sprintf("Polymarket's list of events has not come for %d minutes", int(late.Minutes())))
 	}
 	last := started

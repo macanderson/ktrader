@@ -3,10 +3,12 @@
 // One line is an event of `GET gamma-api.polymarket.com/events/keyset`, as it came, with every
 // market of it. Only events with a followed market are kept (the owner's decision 3 of
 // 31 December 2026: nothing without a twin on Kalshi). An event is written when its text
-// changed, and once in every hour, so that an hour can be read alone. After each whole list
-// stands `{"type":"tape","event":"listed",…}`: an event that was written before and is not
-// written by then did not change. The list holds open events only, so the last state of one
-// that closed is not here: its result is `market_resolved` in the streams of the connections.
+// changed, and once in every hour, so that an hour can be read alone. The list is read every
+// ten minutes while a market is followed, so a new twin's event is there that long after its book.
+// After each whole list stands `{"type":"tape","event":"listed",…}` with what it counted, and
+// after one that failed `"event":"no list"` with `why`. The list holds open events only, so the
+// last state of one that closed is not here: its result is `market_resolved` in the streams of
+// the connections.
 package main
 
 import (
@@ -71,6 +73,11 @@ func newPolyLister(address string, followed func() map[string]bool) *polyLister 
 
 func (p *polyLister) run(ctx context.Context, every time.Duration) {
 	for failures := 0; ctx.Err() == nil; {
+		// Nothing followed, nothing to keep: Polymarket is not asked.
+		if len(p.followed()) == 0 {
+			sleep(ctx, p.pause)
+			continue
+		}
 		wait := every
 		if err := p.pass(ctx, time.Now()); err == nil {
 			failures = 0

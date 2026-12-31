@@ -81,7 +81,11 @@ func newPolyLine(name, url string) *polyLine {
 	return l
 }
 
-func (l *polyLine) changed() {
+// changed tells the connection that `want` is another one now. Call it with the lock held.
+func (l *polyLine) changed(before int) {
+	if len(l.want) == before {
+		return
+	}
 	l.stats.want.Store(int64(len(l.want)))
 	select {
 	case l.wake <- struct{}{}:
@@ -92,19 +96,21 @@ func (l *polyLine) changed() {
 func (l *polyLine) follow(condition string, assets []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	before := len(l.want)
 	for _, asset := range assets {
 		if _, known := l.want[asset]; !known {
 			l.want[asset] = condition
 			l.markets[condition]++
 		}
 	}
-	l.changed()
+	l.changed(before)
 }
 
 // forget gives up the named assets of a market, or all of them when none is named.
 func (l *polyLine) forget(condition string, assets ...string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	before := len(l.want)
 	for asset, of := range l.want {
 		if of == condition && (len(assets) == 0 || slices.Contains(assets, asset)) {
 			delete(l.want, asset)
@@ -113,7 +119,7 @@ func (l *polyLine) forget(condition string, assets ...string) {
 			}
 		}
 	}
-	l.changed()
+	l.changed(before)
 }
 
 func (l *polyLine) size() int {

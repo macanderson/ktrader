@@ -74,6 +74,38 @@ func testLister(address string, followed ...string) *polyLister {
 	return l
 }
 
+func TestPolymarketIsNotAskedWhileNothingIsFollowed(t *testing.T) {
+	var followed atomic.Bool
+	address, asked := gamma(t, func() [][]string { return [][]string{{gammaEvent("1", conditionA, "")}} })
+	l := testLister(address)
+	l.pause = time.Millisecond
+	l.followed = func() map[string]bool {
+		if followed.Load() {
+			return map[string]bool{conditionA: true}
+		}
+		return nil
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	go l.run(ctx, time.Hour)
+	// The lister has turned its round many times by then.
+	for range 50 {
+		time.Sleep(time.Millisecond)
+	}
+	if n := len(asked()); n != 0 {
+		t.Fatalf("nothing is followed and Polymarket was asked %d times", n)
+	}
+	followed.Store(true)
+	for f := range l.frames {
+		if strings.Contains(string(f.data), "made-up event 1") {
+			stop()
+		}
+	}
+	if len(asked()) != 1 {
+		t.Fatalf("it asked %v", asked())
+	}
+}
+
 func drainNow(frames chan frame) (tape []string) {
 	for {
 		select {
