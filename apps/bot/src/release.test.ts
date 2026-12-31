@@ -57,13 +57,14 @@ const planOf = async (store: DocumentStore, side: "paper" | "real") =>
   ).control.plan
 
 describe("the server's word about the versions of the bot", () => {
-  it("says what is ready, with the strategies that this version knows", async () => {
+  it("says what is ready, with the strategies and settings that this version knows", async () => {
     const store = memoryStore()
     await look(store, FACTS, NOW)
     expect(await release(store)).toMatchObject({
       current: CURRENT,
       ready: { ...NEW, readyTs: NOW },
       strategies: { [NEW.commit]: STRATEGY_VERSIONS.map(({ id }) => id) },
+      settings: { [NEW.commit]: ["moveCash"] },
     })
   })
 

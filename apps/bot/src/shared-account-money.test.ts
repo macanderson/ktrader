@@ -126,9 +126,12 @@ describe("money that is taken out and paid in while the bot trades", () => {
   })
 })
 
+/** The bot leaves the cash on the other exchanges where it is. `cash-moves-real.test.ts` is about the bot that brings it here. */
+const STAYS = { money: { ...HALF, moveCash: false } }
+
 describe("cash on another of Kalshi's exchanges", () => {
   it("is told to whoever looks, is never traded with, and counts once a person has moved it", async () => {
-    const { desk, trader } = await started(dollars(100), {}, dollars(25))
+    const { desk, trader } = await started(dollars(100), STAYS, dollars(25))
     const { floor } = desk.exchange
     await desk.until(async () => {
       expect(await desk.status()).toMatchObject({
@@ -158,7 +161,7 @@ describe("cash on another of Kalshi's exchanges", () => {
   })
 
   it("stays as Kalshi said it last while Kalshi does not answer, and the bot trades all the same", async () => {
-    const { desk, trader } = await started(dollars(100), {}, dollars(25))
+    const { desk, trader } = await started(dollars(100), STAYS, dollars(25))
     const { exchange } = desk
     const told = async (cash: number) =>
       desk.until(async () => {

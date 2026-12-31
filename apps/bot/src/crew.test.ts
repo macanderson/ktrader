@@ -77,6 +77,17 @@ describe("a crew", () => {
     expect(late.claims()).toEqual(reader.claims())
   })
 
+  it("passes on where a bot trades and whether it may bring cash there", () => {
+    const [first, one, two] = threads()
+    first.read(list)
+    const cash = { account: 0, shard: 3, bringsCash: true }
+    one.say("real", { isOn: true, series: ["KXBTC15M"], ...cash })
+    for (const crew of [first, one, two])
+      expect(crew.claims()[0]).toMatchObject(cash)
+    one.say("real", { isOn: true, series: ["KXBTC15M"], account: 0, shard: 3 })
+    expect(two.claims()[0]?.bringsCash).toBeUndefined()
+  })
+
   it("says only what is new", () => {
     const said: CrewNews[] = []
     const crew = new Crew((news) => said.push(news))

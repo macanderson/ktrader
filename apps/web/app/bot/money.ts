@@ -7,7 +7,7 @@
  */
 import type { BotControl, Micros, RiskLimits, Rule } from "@ktrader/core"
 import { contractsText } from "@ktrader/core/orders"
-import { hasDefaultLimits } from "@ktrader/core/bot"
+import { canMoveCash, hasDefaultLimits, knowsMoveCash } from "@ktrader/core/bot"
 import type {
   BotMoney,
   ExampleTrade,
@@ -24,6 +24,7 @@ import {
   exampleTrade,
   followsEdge,
   moneyPreset,
+  movesCash,
   PAPER_LIMITS,
   REAL_LIMITS,
   REAL_MONEY,
@@ -298,8 +299,8 @@ export function boundWords(
 }
 
 /**
- * What the account behind the page is worth: its cash and what is open at cost,
- * by the bot's last word. Before the bot has said anything, a paper account is
+ * What the account behind the page is worth, by the bot's last word: the sum that it
+ * works its stakes out from, or for an older bot its cash and what is open at cost. Before the bot has said anything, a paper account is
  * worth what it starts with. Null for real money while the bot reports nothing in it.
  */
 export function worthOf({
@@ -309,7 +310,7 @@ export function worthOf({
 }: Pick<BotReading, "side" | "status" | "control">): Micros | null {
   if (!status)
     return side === "paper" ? settingsNow({ control }).money.bankroll : null
-  const worth = accountValue(status.cash, status.positions)
+  const worth = status.worth ?? accountValue(status.cash, status.positions)
   // An account at Kalshi that the bot has not read yet looks empty here. So nothing is no size to work from.
   return side === "real" && worth <= 0 ? null : worth
 }
@@ -363,6 +364,27 @@ export const needsShares = (
   money: Pick<BotMoney, "shares" | "edge">
 ): boolean => money.shares !== undefined || money.edge !== undefined
 
+/** Whether these settings hold something that only a bot can read which moves cash between Kalshi's exchanges. */
+export const needsMoveCash = (money: Pick<BotMoney, "moveCash">): boolean =>
+  money.moveCash !== undefined
+
+/**
+ * Whether the settings of the bot with real money have the switch for it. Where Kalshi
+ * lets the bot move nothing it is there only while it is off, to switch it on again: the
+ * bot cannot go back to a version that does not read it before that.
+ */
+export const hasMoveCash = (
+  status: Parameters<typeof canMoveCash>[0],
+  money: Pick<BotMoney, "moveCash">
+): boolean =>
+  canMoveCash(status) || (knowsMoveCash(status) && needsMoveCash(money))
+
+/** What the settings do with the cash on Kalshi's other exchanges, as a sentence. */
+export const moveCashSentence = (money: Pick<BotMoney, "moveCash">): string =>
+  movesCash(money)
+    ? "The bot moves the account's cash to the part of Kalshi where it trades."
+    : "The bot leaves the cash in other parts of the Kalshi account where it is."
+
 /** Everything in the form of the trading settings, as typed. */
 export interface MoneyTexts {
   bankroll: string
@@ -379,6 +401,8 @@ export interface MoneyTexts {
   follows: boolean
   priorOrders: string
   halfLifeDays: string
+  /** Whether the bot brings the cash in other parts of the Kalshi account to the one where it trades. */
+  movesCash: boolean
 }
 
 /** What the fields say when another way to size is picked for the first time. */
@@ -419,6 +443,7 @@ export function moneyTexts(
     follows: edge.follows,
     priorOrders: limitText(PRIOR_ORDERS_FIELD, edge.priorOrders),
     halfLifeDays: limitText(HALF_LIFE_FIELD, edge.halfLifeDays),
+    movesCash: movesCash(money),
   }
 }
 
@@ -430,6 +455,8 @@ export interface MoneyRules {
   mayBeOff?: boolean
   /** Whether an amount may be a share of the account, and whether the edge following is a setting. A bot that is too old reads neither. */
   mayBeShare?: boolean
+  /** Whether moving cash inside the Kalshi account is a setting: with real money, for a bot that can do it. */
+  mayMoveCash?: boolean
 }
 
 /**
@@ -461,12 +488,13 @@ export function presetTexts(
   const filled = moneyTexts(preset.money, preset.limits)
   return {
     ...filled,
-    // A preset says nothing about the account, the other ways to size, or the edge following.
+    // A preset says nothing about the account, the other ways to size, the edge following, or moving cash.
     bankroll: texts.bankroll,
     amounts: { ...texts.amounts, kelly: filled.amounts.kelly },
     follows: texts.follows,
     priorOrders: texts.priorOrders,
     halfLifeDays: texts.halfLifeDays,
+    movesCash: texts.movesCash,
   }
 }
 
@@ -508,7 +536,12 @@ const isCrossed = (least: Bound, most: Bound): boolean =>
 /** The form as settings, or what is wrong with each field that is wrong. */
 export function parseMoney(
   texts: MoneyTexts,
-  { hasAccount = true, mayBeOff = true, mayBeShare = true }: MoneyRules = {}
+  {
+    hasAccount = true,
+    mayBeOff = true,
+    mayBeShare = true,
+    mayMoveCash = false,
+  }: MoneyRules = {}
 ):
   | { ok: true; money: MoneySettings; limits: RiskLimits }
   | { ok: false; problems: MoneyProblems } {
@@ -564,6 +597,8 @@ export function parseMoney(
             halfLifeDays: halfLifeDays.value,
           },
         }),
+        // On is what settings without it mean.
+        ...(mayMoveCash && !texts.movesCash && { moveCash: false }),
       },
       limits: limits.limits,
     }
@@ -648,7 +683,7 @@ function edgeProblem(value: unknown): string | null {
 
 /** What every set of money settings holds, and what one for a newer bot may hold as well. */
 const MONEY_KEYS = ["bankroll", "sizing", "minTrade", "maxTrade"]
-const NEWER_KEYS = ["shares", "edge"]
+const NEWER_KEYS = ["shares", "edge", "moveCash"]
 
 /**
  * Why something that arrived over the network is no money settings: every
@@ -666,7 +701,7 @@ export function moneyProblem(value: unknown, hasAccount = true): string | null {
     )
   )
     return broken
-  const { bankroll, sizing, minTrade, maxTrade, shares, edge } = value
+  const { bankroll, sizing, minTrade, maxTrade, shares, edge, moveCash } = value
   if (!isRecord(sizing)) return broken
   const kind = SIZING_KINDS.find((one) => one === sizing.kind)
   if (kind === undefined || !hasOnly(sizing, ["kind", SIZING_KEYS[kind]]))
@@ -686,6 +721,8 @@ export function moneyProblem(value: unknown, hasAccount = true): string | null {
   }
   if (maxTrade !== null && (maxTrade as number) < (minTrade as number))
     return CROSSED
+  if (moveCash !== undefined && (hasAccount || typeof moveCash !== "boolean"))
+    return "Only a bot with real money moves cash, and the setting is on or off."
   return (
     (shares === undefined ? null : sharesProblem(shares)) ??
     (edge === undefined ? null : edgeProblem(edge))

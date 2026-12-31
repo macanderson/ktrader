@@ -12,6 +12,7 @@ import type {
 } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
 import type { MoneyShares } from "@ktrader/core/money"
+import { movesCash } from "@ktrader/core/money"
 import type {
   BotTrade,
   OrderStats,
@@ -21,6 +22,7 @@ import type {
 import { ruleInWords } from "@ktrader/core/rules/describe"
 import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, MarketKind } from "@ktrader/core"
+import { canMoveCash } from "@ktrader/core/bot"
 import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
 import { sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
@@ -443,6 +445,9 @@ export function plainReading(
     size: sizingSentence(money.sizing),
     bounds: boundsSentence(money),
     followsItsEdge: followsSentence(money) || null,
+    /** Null for a bot that cannot. */
+    movesCash:
+      reading.side === "real" && canMoveCash(status) ? movesCash(money) : null,
     paperAccountStartDollars:
       reading.side === "paper" ? inDollars(money.bankroll) : null,
     limits: plainLimits(limits, money.shares),

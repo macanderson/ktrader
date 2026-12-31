@@ -2,6 +2,7 @@
  * What a bot trades and from when: every start, another strategy, and another version.
  * Each of them can end a paper run for good, and then its card says so.
  */
+import { lateSettings, readBot } from "../../app/api/bot/service"
 import { readingOf, send } from "./bot-command"
 import type { BotCommand, BotReading } from "../../app/bot/api"
 import type { BotControl, BotPlan } from "@ktrader/core"
@@ -338,10 +339,14 @@ export const botRuns: Pick<
       const read = await readingOf("paper", context)
       if (!read.ok) return read
       const { release, now } = read.value
+      // Says in words when the settings for real money do not answer.
+      const readReal = await readBot(await context.tools.bot("real"))
+      if (!readReal.ok) return readReal
       const problem = moveProblem(
         release,
         { commit: to, strategies: { paper, real } },
-        now
+        now,
+        await lateSettings(await context.tools.bot("real"))
       )
       if (release === null || problem !== null)
         return no(409, "not_ready", problem ?? "No other version is ready.")

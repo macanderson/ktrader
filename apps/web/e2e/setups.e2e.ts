@@ -17,7 +17,7 @@ import {
   show,
 } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
-import { explained, seen, test } from "./support"
+import { accessibilityProblems, explained, seen, test } from "./support"
 
 const SEVEN = "Four coins, seven strategies"
 const ALONE = "Bitcoin favorites only"
@@ -144,7 +144,7 @@ test.describe("Setups", () => {
     await expect(status).toContainText("Nothing trades now.")
     // Kalshi keeps some of the cash where the bot cannot use it.
     await expect(status).toContainText(
-      "Another $25.00 is in your Kalshi account, outside the part for crypto. The bot can't use it there."
+      "Another $25.00 is in your Kalshi predictions account, in a part that does not pay for these contracts. The bot can't use it there. The bot moves it once it trades."
     )
     await expect(
       status.getByRole("link", { name: "Move it on Kalshi" })
@@ -163,6 +163,29 @@ test.describe("Setups", () => {
       "Trade size10Contracts each time"
     )
     await expect(panel(main, "Limits")).toContainText("Loss in a day$60.00")
+
+    // The bot moves that cash by itself, until somebody switches it off.
+    const change = panel(main, "Trading settings").getByRole("button", {
+      name: "Change settings",
+    })
+    const form = page.getByRole("dialog", { name: "Change trading settings" })
+    const moves = form.getByRole("switch", {
+      name: "Use the cash in every part of the account",
+    })
+    await change.click()
+    await expect(moves).toBeChecked()
+    await moves.click()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await form.getByRole("button", { name: "Save settings" }).click()
+    await expect(form).toHaveCount(0)
+    // What was saved stands beside the button, and a phone has room for it too.
+    await expect(panel(main, "Trading settings")).toContainText(
+      "The trading settings are saved."
+    )
+    await expectNoSidewaysScroll(page)
+    await looksRight(page, "settings-saved")
+    await change.click()
+    await expect(moves).not.toBeChecked()
   })
 
   test("starts over with one click on the setup that an older bot can trade", async ({

@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
 import { DEFAULT_MONEY } from "@ktrader/core"
+import { cashPeers, sharersOf } from "@ktrader/core/bots/capital"
 import type { Allotment } from "@ktrader/core/bots/capital"
 import { OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
 import type { ListedBot } from "@ktrader/core/bots/list"
@@ -625,6 +626,10 @@ export async function runBot(
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
         indexes: () => indexes,
         allotment: () => allotment,
+        ...(bot.side === "real" && {
+          cashPeers: (account) =>
+            cashPeers(sharersOf(crew.claims(), bot.id, account), bot.id),
+        }),
         // Many paper bots would read their commands all day for nothing. The bots with real money do not rely on the list for a stop.
         ...(owner.botId !== undefined &&
           bot.side === "paper" && {
@@ -684,7 +689,10 @@ export async function runBot(
           const { state } = trader
           needed = new Set(state ? seriesNeeded(state) : [])
           if (state && bot.side === "real")
-            crew.say(bot.id, wordOf(state, [...needed], switches))
+            crew.say(bot.id, {
+              ...wordOf(state, [...needed], switches),
+              ...trader.cashPlace,
+            })
         },
         isOver: () => trader.isGone,
         nextTurn: (ts) => followed.nextTurn(legsOn(trader), ts),

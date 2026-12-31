@@ -24,6 +24,7 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   recordOf,
   shape,
@@ -56,6 +57,7 @@ const isRelease = shape<BotRelease>({
   ),
   previous: orNull(isVersion),
   strategies: recordOf(listOf(isId)),
+  settings: orMissing(recordOf(listOf(isId))),
   move: orNull(
     shape<BotMove>({
       id: isId,

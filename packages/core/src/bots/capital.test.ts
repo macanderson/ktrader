@@ -5,6 +5,8 @@ import { DOLLAR } from "../units"
 import {
   allotted,
   type CapitalClaim,
+  cashPeers,
+  NO_PEERS,
   partInForce,
   seesSeries,
   sharersOf,
@@ -109,6 +111,42 @@ describe("the part of the capital that a bot may use", () => {
     const claims = [claim("btc", 10_000, "BTC"), claim("eth", 0, "ETH")]
     expect(cashOf("eth", 1_000, [], claims)).toBe(0)
     expect(cashOf("btc", 1_000, [], claims)).toBe(1_000)
+  })
+})
+
+describe("the bot that brings cash from Kalshi's other exchanges", () => {
+  const at = (id: string, shard: number, bringsCash = true): CapitalClaim => ({
+    ...claim(id, 5_000, id),
+    shard,
+    bringsCash,
+  })
+
+  it("is the bot itself when no other is on", () => {
+    expect(cashPeers([], "btc")).toEqual(NO_PEERS)
+    expect(cashPeers([at("btc", 2)], "btc")).toEqual(NO_PEERS)
+    const off = { ...at("btc", 3), isOn: false, bringsCash: false }
+    expect(cashPeers([off, at("eth", 2)], "eth")).toEqual(NO_PEERS)
+  })
+
+  it("is the first one on the list that is on and may do so", () => {
+    const both = [at("btc", 2), at("eth", 3)]
+    expect(cashPeers(both, "btc")).toEqual({
+      isSharing: true,
+      isUnclear: false,
+      shards: [3],
+      bringsTo: null,
+    })
+    expect(cashPeers(both, "eth")).toMatchObject({ shards: [2], bringsTo: 2 })
+    // The first one has it switched off. Its own cash stays its own.
+    expect(cashPeers([at("btc", 2, false), at("eth", 3)], "eth")).toMatchObject(
+      { shards: [2], bringsTo: null }
+    )
+  })
+
+  it("is unclear while one that is on has not said where it trades", () => {
+    const claims = [claim("btc", 5_000, "BTC"), at("eth", 2)]
+    expect(cashPeers(claims, "eth").isUnclear).toBe(true)
+    expect(cashPeers(claims, "btc").isUnclear).toBe(false)
   })
 })
 

@@ -18,12 +18,14 @@ import { limitTexts, SUMS_ONLY } from "./limits"
 import {
   boundsSentence,
   hasBounds,
+  hasMoveCash,
   boundWords,
   exampleWords,
   followsSentence,
   moneyProblem,
   type MoneyTexts,
   moneyTexts,
+  needsMoveCash,
   needsShares,
   nextTrades,
   nextTradeWords,
@@ -322,7 +324,7 @@ describe("the trading settings as they are typed", () => {
     })
     const filled = presetTexts("bold", typed, PAPER_LIMITS)
     expect(filled).toEqual({
-      // A preset says nothing about the account, the other ways to size, or the measured edge.
+      // A preset says nothing about the account, the other ways to size, the measured edge, or moving cash.
       bankroll: "20,000",
       sizing: "kelly",
       amounts: { ...typed.amounts, kelly: "50" },
@@ -341,6 +343,7 @@ describe("the trading settings as they are typed", () => {
       follows: false,
       priorOrders: "250",
       halfLifeDays: "30",
+      movesCash: true,
     })
     expect(filled && parseMoney(filled)).toMatchObject({
       ok: true,
@@ -529,6 +532,42 @@ describe("the trading settings as they are typed", () => {
     expect(moneyProblem(REAL)).toContain("Account value")
   })
 
+  it("hold that the bot leaves cash where it is, only when somebody chose that for a bot with real money that can move it", () => {
+    const rules = { hasAccount: false, mayMoveCash: true }
+    const texts = moneyTexts(REAL, REAL_LIMITS)
+    expect(texts.movesCash).toBe(true)
+    const on = parseMoney(texts, rules)
+    expect(on.ok && on.money).not.toHaveProperty("moveCash")
+    const off = parseMoney({ ...texts, movesCash: false }, rules)
+    if (!off.ok) throw new Error("The form was refused.")
+    expect(off.money.moveCash).toBe(false)
+    expect(needsMoveCash(off.money)).toBe(true)
+    expect(moneyTexts(off.money, off.limits).movesCash).toBe(false)
+    // A preset leaves it alone.
+    const filled = presetTexts(
+      "bold",
+      { ...texts, movesCash: false },
+      REAL_LIMITS,
+      rules
+    )
+    expect(filled?.movesCash).toBe(false)
+    const older = { hasAccount: false, mayMoveCash: false }
+    const left = parseMoney({ ...texts, movesCash: false }, older)
+    expect(left.ok && left.money).not.toHaveProperty("moveCash")
+  })
+
+  it("have the switch for that where Kalshi lets the bot move cash, and else only while it is off", () => {
+    const off = { moveCash: false }
+    const numbered = { movesCash: false }
+    expect(hasMoveCash(numbered, {})).toBe(false)
+    expect(hasMoveCash(numbered, off)).toBe(true)
+    for (const money of [{}, off]) {
+      expect(hasMoveCash({ movesCash: true }, money)).toBe(true)
+      // An older bot moves none, and reads no setting for it.
+      expect(hasMoveCash({}, money)).toBe(false)
+    }
+  })
+
   it("need every limit for a bot that is too old to read an empty one", () => {
     const texts = form({ limits: { ...form().limits, maxDailyLoss: "" } })
     expect(parseMoney(texts)).toMatchObject({
@@ -630,6 +669,14 @@ describe("money settings that arrive over the network", () => {
     expect(moneyProblem({ ...USUAL, edge })).toBe(problem)
   })
 
+  it("may hold whether cash is moved, with real money only", () => {
+    expect(moneyProblem({ ...REAL, moveCash: false }, false)).toBeNull()
+    const problem =
+      "Only a bot with real money moves cash, and the setting is on or off."
+    expect(moneyProblem({ ...REAL, moveCash: "no" }, false)).toBe(problem)
+    expect(moneyProblem({ ...USUAL, moveCash: false })).toBe(problem)
+  })
+
   it("refuses anything else beside the settings", () => {
     expect(moneyProblem({ ...USUAL, more: 1 })).toBe(
       "The money settings are incomplete."
@@ -686,6 +733,17 @@ describe("what the account behind the page is worth", () => {
     expect(
       worthOf({ side: "real", status, control: { ...control, mode: "live" } })
     ).toBe(47_750_000)
+  })
+
+  it("is the sum that the bot works its stakes out from, with the cash that it is bringing", () => {
+    const worth = 87_750_000
+    expect(
+      worthOf({
+        side: "real",
+        status: { ...status, worth },
+        control: { ...control, mode: "live" },
+      })
+    ).toBe(worth)
   })
 
   it("is what a paper account starts with while the bot has said nothing", () => {
