@@ -263,11 +263,11 @@ function sharesOf(
   { shares: value, byHand: noted }: Pick<Partial<Unread>, "shares" | "byHand">
 ): Pick<Books, "shares" | "byHand"> {
   const saved = isRecord(value) ? (value as Shares) : {}
+  // Zero is kept: the person holds nothing there any more, and the cost in the account is still the exchange's (`ownOfBooked`).
   const theirs = Object.fromEntries(
     Object.entries(isRecord(noted) ? noted : {}).filter(
       (one): one is [string, number] =>
         Number.isSafeInteger(one[1]) &&
-        one[1] !== 0 &&
         !account.results[one[0]] &&
         markets[one[0]] !== undefined
     )

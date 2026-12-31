@@ -980,7 +980,9 @@ curve in the history get it. When a later run sells what an earlier one bought, 
 later one gets the price of its sale and the earlier one the result, so the two add up
 to what the account made. `state.json` keeps what each run has traded in `shares`
 until the result is in. The stops do not look at this: `pnlTotal`, the loss of the day
-and the fall from the best point count everything the account books.
+and the fall from the best point count everything the account books. So what such a sale
+lost counts on the day of the sale, when it sells, and not only once the result has split
+it between the two runs.
 
 **A change of limits during a run.** The run goes on with the new limits. The bot
 writes a `limits` line into the signal log and adds the change, with its time, to
@@ -1374,7 +1376,9 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   as the bot's: today's and the total profit, open trades and the line about a result. The status
   has `ownPositions` for it beside `positions`, which is what the account holds. Read it with
   `botsPositions` in `packages/core/src/bot.ts`. A profit made by hand goes to the sum that the
-  books started from and to no day (`withoutHandProfit` in `apps/bot/src/books.ts`).
+  books started from and to no day (`withoutHandProfit` in `apps/bot/src/books.ts`). On a
+  market without such a trade the books count all that the account booked. On one with such a
+  trade they count what the bot's orders of all its runs made together (`ownOfBooked`).
 - **The size of the account measures nothing.** A percentage of success divides by what the
   bot's contracts cost (`returnOnPaid`), never by the account.
 - **A stake by the edge** counts everything that the account holds on that market, whoever

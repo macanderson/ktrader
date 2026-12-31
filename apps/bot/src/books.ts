@@ -7,6 +7,7 @@ import type {
   Ending,
   Fill,
   MarketView,
+  Micros,
   Order,
   OrderRequest,
   Position,
@@ -25,6 +26,7 @@ import {
   settlePosition,
   totalPnl,
 } from "@ktrader/core/risk/account"
+import type { OwnChange } from "@ktrader/core/risk/loss-base"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import type { OrderLedger } from "@ktrader/core/risk/order-machine"
 import { bestBid, onGrid, onYesScale } from "@ktrader/core/rules/side"
@@ -262,6 +264,34 @@ export function withCash(account: Account, cash: number): Account {
   const fresh = openAccount(cash, { days, fees, peak, positions: held })
   const { results, settled, trades, fillIds } = account
   return { ...fresh, positions, results, settled, trades, fillIds }
+}
+
+/**
+ * What the bot's own orders made of a trade or a result that the account has just
+ * booked, after fees, on a market where a person has a part. Null where nobody but
+ * the bot has one: then all that the account booked is the bot's.
+ *
+ * The gains of the runs do not add up to it at that moment. A run that sells what an
+ * earlier one bought gets the price of its sale, and the earlier one the result,
+ * while the account books what the two made together at the sale.
+ *
+ * @param byHand The markets on which the books have taken a person's trades. Such a trade can leave the contracts as they were and change their cost.
+ * @param held What the bot's orders held there before it, and `booked` what they are with it, with what it made still in them.
+ */
+export function ownOfBooked(
+  { before, after }: { before: Account; after: Account },
+  byHand: Readonly<Record<string, Qty>>,
+  { ticker, before: held, after: left }: OwnChange,
+  booked: Position
+): Micros | null {
+  const qtyIn = (account: Account) => account.positions[ticker]?.qty ?? 0
+  const isBotsAlone =
+    byHand[ticker] === undefined &&
+    qtyIn(before) === held.qty &&
+    qtyIn(after) === left.qty
+  return isBotsAlone
+    ? null
+    : booked.realized - booked.fees - (held.realized - held.fees)
 }
 
 /**

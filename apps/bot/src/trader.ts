@@ -179,6 +179,7 @@ import {
   pnlOnDay,
   recordFill,
   recordResult,
+  settlePosition,
   STANDARD_FEES,
   totalPnl,
   totalRisk,
@@ -280,6 +281,7 @@ import {
   flattenRequest,
   forgetMarkets,
   newRunAccount,
+  ownOfBooked,
   positionMismatch,
   remainderFills,
   seenBook,
@@ -2092,7 +2094,9 @@ export class Trader {
           held,
           boughtOn(draft, ticker)
         )
-      this.credit(look, before, fill.ts, [gain], change)
+      // After the result the shares keep nothing of the trade, and the run's gain says all of it.
+      const left = result === undefined ? change.after : undefined
+      this.credit(look, before, fill.ts, [gain], change, left)
     }
     draft.ledger = noteFill(draft.ledger, fill)
     draft.fills = {
@@ -2149,19 +2153,26 @@ export class Trader {
    * in its row. For the run on duty it is noted how much of it is not its own.
    *
    * @param ts When the trade or the result was.
+   * @param booked What the bot's orders held there, as this has booked it: `ownOfBooked`.
    */
   private credit(
     look: Look,
     before: Account,
     ts: number,
     gains: readonly RunGain[],
-    change?: OwnChange
+    change?: OwnChange,
+    booked?: Position
   ): void {
     const { draft, now } = look
     // What the account booked and no order of the bot made came from a trade by hand. It is no profit and no loss of the strategy, so no limit counts it.
     if (draft.mode !== "paper") {
-      const own = gains.reduce((sum, { pnl }) => sum + pnl, 0)
-      if (totalPnl(draft.account) - totalPnl(before) !== own)
+      const made = totalPnl(draft.account) - totalPnl(before)
+      const books = { before, after: draft.account }
+      const own =
+        change && booked
+          ? (ownOfBooked(books, draft.byHand, change, booked) ?? made)
+          : gains.reduce((sum, { pnl }) => sum + pnl, 0)
+      if (made !== own)
         draft.account = withoutHandProfit(draft.account, before, own, ts)
     }
     const { run, account } = draft
@@ -2607,11 +2618,12 @@ export class Trader {
       const change = ownChange(draft.shares, shares, ticker)
       const own = heldByBot(draft.shares, ticker)
       draft.shares = shares
-      draft.byHand = without(draft.byHand, new Set([ticker]))
       const parts = partResult(draft.parts, ticker, result)
       draft.parts = parts.parts
       this.creditLegs(look, parts.gains)
-      this.credit(look, before, ts, gains, change)
+      const paid = settlePosition(change.before, result)
+      this.credit(look, before, ts, gains, change, paid)
+      draft.byHand = without(draft.byHand, new Set([ticker]))
       this.countForRecord(look, ticker)
       draft.results = without(draft.results, new Set([ticker]))
       look.hasNews = true
