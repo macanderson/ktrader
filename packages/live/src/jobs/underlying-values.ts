@@ -9,10 +9,11 @@
  * past. The way back is months of charts, and learning must not wait for them: it reads
  * only while nobody else wants to, a minute at a time.
  *
- * A chart with values is asked for once. One that is missing is asked for a second time a
- * day later and then noted in its day, so that a market that was closed after all is left
- * alone. One that Kalshi has an error for is asked for once a day for as long as that lasts,
- * and holds up nothing else.
+ * A chart with values is asked for once, and a second time a day later when it broke off
+ * before the end of its time. One that is missing is asked for a second time a day later and
+ * then noted in its day, so that a market that was closed after all is left alone. One that
+ * Kalshi has an error for is asked for once a day for as long as that lasts, and holds up
+ * nothing else.
  *
  * Its parts: the limits; `runUnderlyingValues`; `beginDays` and `nextOf`, which say what
  * comes next; `Reading`, which goes through a day; `weighDay`, which says where the way
@@ -73,7 +74,7 @@ const BACK_TURN_MS = 60 * SECOND
 const BACK_PAUSE_MS = MINUTE
 /** How often the way back looks whether the lease is free. */
 const LOOK_AGAIN_MS = 10 * SECOND
-/** When to ask a second time for a chart that was missing. */
+/** When to ask a second time for a chart that was missing, or that broke off. */
 const MISSING_AGAIN_MS = DAY
 /** When to ask again after Kalshi answered with an error: soon the first time, and then once a day, because it can be that one event. */
 const FAILED_AGAIN_MS = 20 * MINUTE
@@ -384,8 +385,12 @@ class Reading {
       const { ticker, draws, readyTs, goneTs } = event
       // Kalshi has none from then, or the way back comes there later.
       if (name < own[draws].from) continue
-      if (saved.events.includes(ticker)) found[draws]++
-      else if (saved.without.includes(ticker)) missing[draws]++
+      const isSaved = saved.events.includes(ticker)
+      // With one chart it is a day with charts, whatever is counted besides.
+      if (isSaved) found[draws]++
+      // It was whole, or it was asked for a second time.
+      if (isSaved && own.again[ticker] === undefined) continue
+      if (saved.without.includes(ticker)) missing[draws]++
       else if (goneTs <= clock.now()) {
         delete own.again[ticker]
         delete own.failed[ticker]
@@ -398,7 +403,7 @@ class Reading {
           else waiting[draws]++
         } else {
           if (this.isOver()) return 0
-          const outcome = await this.readChart(row, own, event)
+          const outcome = await this.readChart(row, own, event, isSaved)
           if (outcome === "failed") {
             if (this.signal.aborted) return 0
             if (this.state.pausedUntil > clock.now())
@@ -427,11 +432,16 @@ class Reading {
     return nextTs
   }
 
-  /** Asks for one chart and puts it into every day that it covers. */
+  /**
+   * Asks for one chart and puts it into every day that it covers.
+   *
+   * @param isSaved It came before and broke off, so this is the second question.
+   */
   private async readChart(
     row: UnderlyingChart,
     own: KeptUnderlying,
-    event: ChartEvent
+    event: ChartEvent,
+    isSaved: boolean
   ): Promise<"found" | "missing" | "failed"> {
     const { rest, clock } = this.request
     const { ticker, fromTs, closeTs, goneTs } = event
@@ -488,7 +498,17 @@ class Reading {
         askedTs + (isKept ? MISSING_AGAIN_MS : FAILED_AGAIN_MS)
       return "missing"
     }
+    // What came the first time stays.
+    if (!isFound && isSaved) return "missing"
     if (isFound) this.did.charts++
+    // The next chart has none of the time that this one lacks.
+    if (
+      isFound &&
+      isKept &&
+      !isSaved &&
+      breaksOff(points, open, event, everyMs)
+    )
+      own.again[ticker] = askedTs + MISSING_AGAIN_MS
     for (let start = dayStartOf(fromTs); start < closeTs; start += DAY) {
       if (!chartEventsOf(row, start).some((other) => other.ticker === ticker))
         continue
@@ -546,6 +566,21 @@ class Reading {
       own.newestTs = Math.max(own.newestTs ?? 0, known[1])
     }
   }
+}
+
+/** Whether a chart lacks the last second or minute of its time in which the market was open. A whole one has it. */
+function breaksOff(
+  points: ChartValues["points"],
+  open: ReturnType<typeof tradingStretches>,
+  { fromTs, closeTs }: ChartEvent,
+  everyMs: number
+): boolean {
+  const end = Math.max(
+    ...open
+      .filter(([start, stop]) => start < closeTs && stop > fromTs)
+      .map(([, stop]) => Math.min(stop, closeTs))
+  )
+  return !points.some(({ ts }) => ts < end && ts >= end - everyMs)
 }
 
 /**

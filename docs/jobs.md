@@ -637,6 +637,8 @@ keeps them. This job saves them, so that a later study of such contracts has the
 - **A chart that is missing** is asked for once more a day later. After that its event stands
   under `without` in its day and is never asked for again. One that the code cannot read is
   asked for every day, until the code can: the report names it in `problem`.
+- **A chart that broke off,** so that it lacks the last second or minute in which its market was
+  open, is saved and asked for once more a day later. What it still lacks then is a gap.
 - **An event that Kalshi has an error for** is asked for again after 20 minutes, and then once a
   day until it has a chart. Its day stays open meanwhile, and the job goes on with the other
   events. After two errors in a row it goes on with another day, and three in a row end the run.

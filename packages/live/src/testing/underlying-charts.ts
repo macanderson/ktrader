@@ -30,6 +30,8 @@ export interface FakeChartsRequest {
   since: number
   /** What it says to an event instead of a chart. Undefined: it draws the chart. */
   instead?: (ticker: string) => unknown
+  /** How much is missing at the end of an event's chart, in ms. */
+  lacks?: (ticker: string) => number
   /** Whether it draws another price for an event, as it did for some weeks in the daily charts of metals. */
   isAnother?: (ticker: string) => boolean
 }
@@ -80,6 +82,7 @@ export function fakeCharts({
   now,
   since,
   instead,
+  lacks,
   isAnother,
 }: FakeChartsRequest): FakeCharts {
   const asked: string[] = []
@@ -105,6 +108,7 @@ export function fakeCharts({
         const apart = isAnother?.(ticker) ? 0.05 : 0
         const timeseries = times
           .filter((t) => t >= since)
+          .filter((t) => !lacks || t < event.closeTs - lacks(ticker))
           .map((t) => ({ t, v: priceAt(t + everyMs - SECOND) + apart }))
         return Promise.resolve({
           live_data: {

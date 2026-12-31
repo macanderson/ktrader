@@ -475,6 +475,53 @@ describe("what Kalshi does not have or refuses", () => {
     expect(gaps).toEqual([])
   })
 
+  it("asks once more a day later for a chart that broke off, and keeps what came of it", async () => {
+    // Noon breaks off for good, eleven only for a while, and ten is not there the second time.
+    const [ELEVEN, TEN] = [
+      "KXGOLD15M-26DEC291100",
+      "KXGOLD15M-26DEC291000",
+    ] as const
+    const short = [isGold, ELEVEN, TEN]
+    const lacks = (ticker: string) => (short.includes(ticker) ? 12 * MINUTE : 0)
+    const first = await run({ lacks }, { rows: [GOLD] })
+    expect(first.asked.filter((one) => short.includes(one))).toHaveLength(3)
+    expect((await day("GOLD", utc(12, 29)))?.events).toEqual(
+      expect.arrayContaining(short)
+    )
+
+    const count = async (hours: number) => {
+      vi.setSystemTime(NOW + hours * HOUR)
+      const { asked } = await run(
+        {
+          lacks: (ticker) => (ticker === isGold ? 12 * MINUTE : 0),
+          instead: (ticker) => (ticker === TEN ? missing : undefined),
+        },
+        { rows: [GOLD] }
+      )
+      return asked.filter((ticker) => short.includes(ticker)).length
+    }
+    expect(await count(1)).toBe(0)
+    expect((await kept("GOLD"))?.open).toHaveProperty("2026-12-29")
+    expect(await count(25)).toBe(3)
+    expect(await count(50)).toBe(0)
+    expect(await count(100)).toBe(0)
+
+    const saved = await day("GOLD", utc(12, 29))
+    const missed = (from: number, to: number) => {
+      const has = saved?.seconds.some(
+        (run) => run.from <= from && run.from + run.values.length * SECOND >= to
+      )
+      return !has
+    }
+    expect(missed(utc(12, 29, 15), utc(12, 29, 16))).toBe(false)
+    expect(missed(utc(12, 29, 14), utc(12, 29, 14, 48))).toBe(false)
+    expect(missed(utc(12, 29, 14, 48), utc(12, 29, 15))).toBe(true)
+    expect(missed(utc(12, 29, 16), utc(12, 29, 16, 48))).toBe(false)
+    expect(missed(utc(12, 29, 16, 48), utc(12, 29, 17))).toBe(true)
+    expect(saved?.without).toEqual([])
+    expect((await kept("GOLD"))?.open).not.toHaveProperty("2026-12-29")
+  })
+
   it("keeps what is saved when a chart comes back empty", async () => {
     await run({}, { rows: [GOLD] })
     const before = (await day("GOLD", utc(12, 29)))?.seconds[0]?.values
