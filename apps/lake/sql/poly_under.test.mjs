@@ -2035,11 +2035,39 @@ test("both: the last word of each second on both sides, and a size only for the 
   assert.deepEqual(pairRows(KALSHI_YES, YES), [
     // Kalshi: the last message of the second. Polymarket: the whole book, best bid 0.48 and best ask 0.52.
     // Nothing before `from_ts` of the pair: not Kalshi's message of 23:59:59.
-    ["00:00", "0.47", "0.5", "150", "200", "0.47", "0.5", "150", "200", "0.48", "0.52", "30", "25.25"],
+    [
+      "00:00",
+      "0.47",
+      "0.5",
+      "150",
+      "200",
+      "0.47",
+      "0.5",
+      "150",
+      "200",
+      "0.48",
+      "0.52",
+      "30",
+      "25.25",
+    ],
     // A change at the bid names its size. Nothing said the size at the ask in this second, and Kalshi said nothing.
     ["00:01", ...KALSHI_SILENT, "0.49", "0.52", "12", null],
     // The trade took from the ask.
-    ["00:02", "0.47", "0.51", "150", "80", "0.47", "0.51", "150", "80", "0.49", "0.52", null, "20.032233"],
+    [
+      "00:02",
+      "0.47",
+      "0.51",
+      "150",
+      "80",
+      "0.47",
+      "0.51",
+      "150",
+      "80",
+      "0.49",
+      "0.52",
+      null,
+      "20.032233",
+    ],
     ["00:03", ...KALSHI_SILENT, "0.49", "0.53", "12", "8"],
     // The size that was said stood at 0.5. The best bid is 0.51 now, and nothing said what stands there.
     ["00:04", ...KALSHI_SILENT, "0.51", "0.53", null, null],
@@ -2057,9 +2085,31 @@ test("both: the other outcome stands beside the NO side of the Kalshi market, an
   // kalshi_side `no`: kalshi_side_bid is 1 - the YES ask with the size at the YES ask, kalshi_side_ask 1 - the YES bid.
   assert.deepEqual(pairRows(KALSHI_YES, NO), [
     // Polymarket said a book without a level.
-    ["00:00", "0.47", "0.5", "150", "200", "0.5", "0.53", "200", "150", ...SILENT],
+    [
+      "00:00",
+      "0.47",
+      "0.5",
+      "150",
+      "200",
+      "0.5",
+      "0.53",
+      "200",
+      "150",
+      ...SILENT,
+    ],
     ["00:01", ...KALSHI_SILENT, "0.48", "0.51", null, "12"],
-    ["00:02", "0.47", "0.51", "150", "80", "0.49", "0.53", "80", "150", ...SILENT],
+    [
+      "00:02",
+      "0.47",
+      "0.51",
+      "150",
+      "80",
+      "0.49",
+      "0.53",
+      "80",
+      "150",
+      ...SILENT,
+    ],
     // A book without a bid.
     ["00:03", ...KALSHI_SILENT, null, "0.51", null, "12"],
   ])
@@ -2075,7 +2125,8 @@ test("both: recv_ns says whether a side spoke, and the head's way to carry its l
   const said = rows.both
     .filter((row) => row.kalshi_ticker === KALSHI_YES && row.asset_id === NO)
     .map((row) => [row.second.slice(-5), row.kalshi_recv_ns, row.poly_recv_ns])
-  const ns = (second, n) => `${BigInt(T0 + second) * 1_000_000_000n + BigInt(n)}`
+  const ns = (second, n) =>
+    `${BigInt(T0 + second) * 1_000_000_000n + BigInt(n)}`
   assert.deepEqual(said, [
     // Both rows have no Polymarket price. In 00:00 it said so (an empty book), in 00:02 it said nothing.
     ["00:00", ns(0, 9), ns(0, 2)],
@@ -2083,6 +2134,13 @@ test("both: recv_ns says whether a side spoke, and the head's way to carry its l
     ["00:02", ns(2, 1), null],
     ["00:03", null, ns(3, 1)],
   ])
+  // The time of a side is that of its last word in the second, and a change that names no best price is no word.
+  assert.deepEqual(
+    rows.both
+      .filter((row) => row.asset_id === YES && /00:0[46]$/.test(row.second))
+      .map((row) => row.poly_recv_ns),
+    [ns(4, 2), ns(6, 1)]
+  )
   assert.deepEqual(
     rows.both_carried.map((row) => [row.second.slice(-5), ...row.carried]),
     [
@@ -2102,7 +2160,12 @@ test("both: a question for one pair and a minute reads that pair's minute and no
   const read = Object.fromEntries(
     rows.both_read.map((row) => [row.table, Number(row.rows)])
   )
-  for (const table of ["quotes", "poly_quotes", "poly_book_changes", "poly_book_full"])
+  for (const table of [
+    "quotes",
+    "poly_quotes",
+    "poly_book_changes",
+    "poly_book_full",
+  ])
     assert.ok(
       read[table] > 0 && read[table] <= TABLE_ROWS / 64,
       `a question for one of 64 pairs and one of 512 seconds reads ${read[table]} of ${TABLE_ROWS} rows of ${table}: ` +
