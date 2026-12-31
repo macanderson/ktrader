@@ -7,10 +7,8 @@
  * In this order: what a request means (the rule, the days, the money), a result in plain
  * words (`plainResult`), a run from its start to its answer (`runHere`), the readers.
  */
-import {
-  DAYS_OF_A_BACKTEST,
-  type InputOf,
-} from "@ktrader/capabilities/registry"
+import { DAYS_OF_A_BACKTEST } from "@ktrader/capabilities/backtest-days"
+import { type InputOf } from "@ktrader/capabilities/registry"
 import type {
   AccountResult,
   AccountSettings,
@@ -84,6 +82,8 @@ const plainDataset = (one: DatasetView) => ({
   openDays: one.days.filter(({ locked }) => !locked).length,
   firstOpenDay: one.days.find(({ locked }) => !locked)?.day ?? null,
   lastOpenDay: one.days.filter(({ locked }) => !locked).at(-1)?.day ?? null,
+  /** False while the jobs still add older days. */
+  beginsWithTheSeries: one.isComplete ?? false,
   lockedDays: one.days.filter(({ locked }) => locked).length,
   lockedWeeksOpen: at(one.opensTs),
   runsThatCount: one.tries,

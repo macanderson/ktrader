@@ -26,11 +26,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import type { RunTicket, StartRequest } from "../api"
 import {
+  publishEarlierSample,
   publishSample,
   SAMPLE_DATASET,
   sampleDays,
   sampleStore,
 } from "../testing"
+import { lockSteps } from "../settings"
 import { readRecord, recordName } from "./record"
 import type { Answer, BacktestTools } from "./service"
 import {
@@ -216,6 +218,74 @@ describe("readSetup", () => {
     // A lock that began in the middle of a week moves on with a Monday as well.
     expect(opensAt(LOCKED_FROM + 2 * DAY + 5)).toBe(LOCKED_FROM + 5 * WEEK)
     expect(opensAt(LOCKED_FROM - 1)).toBe(LOCKED_FROM + 4 * WEEK)
+  })
+})
+
+describe("the days from before the dataset began", () => {
+  const EARLIER = 30
+  /** Adds thirty days before the first one. The dataset has seven open days of its own. */
+  async function withEarlierDays(tools: BacktestTools): Promise<void> {
+    const manifest = await loadDataset(tools.store, SAMPLE_DATASET)
+    if (!manifest) throw new Error("no dataset")
+    const firstDay = FIRST_DAY - EARLIER * DAY
+    await publishEarlierSample(
+      tools.store,
+      manifest,
+      sampleDays({ firstDay, days: EARLIER, perDay: 4 })
+    )
+  }
+
+  it("are open days, and a run can cover them all", async () => {
+    const tools = await desk()
+    await withEarlierDays(tools)
+    const { datasets } = await readSetup(tools)
+    const days = datasets[0]?.days ?? []
+    expect(datasets[0]).toMatchObject({
+      isComplete: false,
+      info: { markets: (EARLIER + DAYS) * 4 },
+    })
+    expect(days[0]).toMatchObject({ day: "2026-09-05", locked: false })
+    expect(days.filter(({ locked }) => locked)).toHaveLength(5)
+
+    const from = FIRST_DAY - EARLIER * DAY
+    const all = ticketOf(await startRun(tools, openStart({ from })))
+    expect(all.days).toHaveLength(EARLIER + 7)
+    const first = await readDay(tools, SAMPLE_DATASET, all.days[0]!.name, null)
+    expect(first.ok).toBe(true)
+    expect((await finishRun(tools, all.run.id, result())).ok).toBe(true)
+  })
+
+  // No day from before the dataset began says when news was due.
+  it("leave the page and the server with one name for a rule", async () => {
+    const tools = await desk()
+    const manifest = await loadDataset(tools.store, SAMPLE_DATASET)
+    if (!manifest) throw new Error("no dataset")
+    await publishDataset(
+      tools.store,
+      manifest.info,
+      manifest.shards.map((shard) => ({ ...shard, events: [] }))
+    )
+    const rule = ruleWith({ filters: { ...RULE.filters, skipNews: true } })
+    await tryOnOpenDays(tools, rule)
+    await withEarlierDays(tools)
+    const [dataset] = (await readSetup(tools)).datasets
+    if (!dataset) throw new Error("no dataset")
+    expect(lockSteps(dataset, [], rule).tested).toBe(true)
+  })
+
+  it("leave the locked weeks and the one look at them as they were", async () => {
+    const tools = await desk()
+    const ruleId = await committed(tools)
+    const alone = await readSetup(tools)
+    await withEarlierDays(tools)
+    const joined = await readSetup(tools)
+    expect(joined.datasets[0]?.tested).toEqual(alone.datasets[0]?.tested)
+    const ticket = ticketOf(await startRun(tools, lockedStart(ruleId)))
+    // Its own days alone, the open ones first for a rule that learns.
+    expect(ticket.days).toHaveLength(DAYS)
+    expect(ticket.days[0]?.day).toBe("2026-10-05")
+    expect((await finishRun(tools, ticket.run.id, result())).ok).toBe(true)
+    expect(reasonOf(await startRun(tools, lockedStart(ruleId)))).not.toBe("ok")
   })
 })
 

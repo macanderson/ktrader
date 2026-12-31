@@ -2,7 +2,12 @@ import { learnFrom } from "@ktrader/core/learning/trust"
 import { DAYS_BEHIND_A_NIGHT, learnNights } from "@ktrader/core/pricing/nightly"
 import type { ModelNight } from "@ktrader/core/pricing/nightly"
 import { modelOf } from "@ktrader/core/pricing/volatility-coins"
-import { memoryStore } from "@ktrader/db"
+import {
+  loadEarlierDataset,
+  memoryStore,
+  publishDataset,
+  saveShard,
+} from "@ktrader/db"
 import type { DocumentStore } from "@ktrader/db"
 import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import type { Coin, UpDownSeries } from "@ktrader/kalshi/coins"
@@ -262,6 +267,45 @@ describe("learnEarlierDays", () => {
       "jobs/earlier-days.json",
       "jobs/leases/kalshi.json",
     ])
+  })
+
+  it("keeps the markets of each day for backtests, and learns the same when it cannot", async () => {
+    const learned = []
+    for (const canKeep of [true, false]) {
+      const store = await begun()
+      const shard = await saveShard(
+        store,
+        "btc-15m",
+        windows(FIRST, FIRST + DAY)
+      )
+      await publishDataset(
+        store,
+        {
+          id: "btc-15m",
+          title: "Bitcoin, 15 minutes",
+          kind: "updown",
+          stepMs: MINUTE,
+          lockedFrom: LAST,
+          source: "Made up for a test.",
+        },
+        [shard]
+      )
+      if (!canKeep) await store.write("datasets/earlier/btc-15m.json", "{}")
+      const { did } = await run(store, past())
+      expect(did.earlier).toEqual({ [BITCOIN]: 1 })
+      learned.push(await known(store))
+      const earlier = await loadEarlierDataset(store, "btc-15m")
+      expect(
+        earlier?.shards.map(({ from, markets }) => [from, markets])
+      ).toEqual(canKeep ? [[FIRST - DAY, 96]] : undefined)
+      if (canKeep) expect(did.problem).toBeNull()
+      else expect(did.problem).toContain("cannot be read")
+      expect((await readEarlierDays(store))[BITCOIN]).toMatchObject({
+        from: FIRST - DAY,
+        failures: 0,
+      })
+    }
+    expect(learned[1]).toEqual(learned[0])
   })
 
   it("stops for good at the first day of the series, and gets past a gap", async () => {

@@ -31,7 +31,7 @@ export interface Surroundings {
 export const EXIT = { done: 0, failed: 1, usage: 2 } as const
 
 /** The owner's own ktrader. Its address is public, on the page of the repository. */
-const OWNERS = "https://ktrader-alpha.vercel.app"
+const OWNERS = "https://api.ktrader.app"
 
 const HELP = `ktrader <command> [--flag value]
 
@@ -42,14 +42,14 @@ const HELP = `ktrader <command> [--flag value]
                                      JSON for a program
 
 Every command happens at once, also with real money.
-The token is the value of AGENT_ACCESS_TOKEN in Vercel. Save it in ~/.config/ktrader/token,
+The token is the value of AGENT_ACCESS_TOKEN at the backend. Save it in ~/.config/ktrader/token,
 which only you may read (chmod 600), or in the file that KTRADER_TOKEN_FILE names, or
 set KTRADER_TOKEN. A cloud session needs none of them: its network adds the saved token.
 KTRADER_URL only for another address than ${OWNERS}.
 Exit code: 0 done, 1 failed, 2 wrong use.`
 
 const NO_TOKEN = `ktrader does not know this caller. On your own computer, save the value of
-AGENT_ACCESS_TOKEN in Vercel in ~/.config/ktrader/token. In a cloud session, save it as a network
+AGENT_ACCESS_TOKEN at the backend in ~/.config/ktrader/token. In a cloud session, save it as a network
 secret of the environment for this host. docs/agent.md says how.`
 
 /** Vercel's own login stands before the whole site and answers in ktrader's place. */
