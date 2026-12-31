@@ -53,6 +53,7 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
     "bot_put_away",
   ],
   "bots/run": ["bot_ledger"],
+  "bots/summary": ["bots_summary"],
   "strategies/runs": ["strategy_runs"],
   "jobs/health": ["system_health"],
   "kalshi/check": ["kalshi_check"],

@@ -22,6 +22,7 @@ import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
+import { DAYS_OF_A_BACKTEST } from "./backtest-days"
 import {
   capability,
   type CapabilityContract,
@@ -232,9 +233,6 @@ const followsEdge = z.strictObject({
     .optional()
     .describe("Days until a result counts half."),
 })
-
-/** How many of the newest open days `backtest_run` reads when nobody says which. */
-export const DAYS_OF_A_BACKTEST = 30
 
 const asJob = z
   .boolean()
@@ -535,7 +533,7 @@ export const CAPABILITIES = {
   backtest_setup: capability({
     title: "Read what backtests can use",
     description:
-      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules.",
+      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules. A test can cover all days from firstOpenDay to lastOpenDay. beginsWithTheSeries says whether there are older ones to come.",
     needs: "backtest",
     effect: "read",
     input: nothing,
@@ -560,7 +558,7 @@ export const CAPABILITIES = {
         .max(365)
         .optional()
         .describe(
-          `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out.`
+          `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out. For all of them give the firstOpenDay of backtest_setup as firstDay.`
         ),
       asJob,
     }),
@@ -728,6 +726,14 @@ export const CAPABILITIES = {
     title: "List the bots",
     description:
       "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. bot_ledger has every number of that run. Of the bots that were put away the newest are here. Any number of bots can run at the same time. Also the newest changes of this list and who made each. Every strategy version has a paper bot of its own: versionsWithoutPaperBot names those that have none, each with the call that makes its bot (toCarryOut), and versionsLeftOut says how many more there are: they come once these are made. Null there means that nobody can tell right now, or that no bot can be made: whyNoNewBot says why. One whose bot was stopped or put away is not named.",
+    needs: "practice_bot",
+    effect: "read",
+    input: nothing,
+  }),
+  bots_summary: capability({
+    title: "Read what the bots made, in short",
+    description:
+      "All bots in a few numbers, for a quick look: whether each one trades, what it made today, in 7 days and in all after fees, and what its open trades stand at if they were sold right now. With the sums for real money and for paper, which also have what bots made that were put away since. A trade without a price is counted in withoutAPrice and left out of the number, and open is null when nobody can tell what a bot holds. The widgets on the owner's phone and Mac show the same. bots_list and bot_ledger say more.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,
