@@ -2,7 +2,8 @@
 -- has one row for each version: take the newest by recv_ns.
 -- poly_frames.sql says what `part` and condition_id are. under_frames.sql, part 1: the common columns.
 -- `body` is the whole market and `event` the whole event without its `markets`, both as ClickHouse writes them anew:
--- equal to what came, not always the same text. The other columns are for asking, NULL or [] when a field is missing.
+-- not always the same text, and a number through a float (under_frames.sql, part 1, says what that can change).
+-- The other columns are for asking, NULL or [] when a field is missing.
 -- event_no: place of the event in the page's `events`, from 1, and 0 when the line is one event and no page.
 -- market_no: place in the event's `markets`, from 1. An event without a market still gets one row, with market_no 0
 -- and no body. asset_ids are the outcomes (`clobTokenIds`), in the order of outcomes.

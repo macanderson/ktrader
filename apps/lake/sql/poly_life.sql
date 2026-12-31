@@ -3,7 +3,8 @@
 -- common columns.
 -- `body` is the whole event. Its columns are for asking: a column is NULL or [] when the field is missing or has
 -- another form, and nothing is lost by that. For a frame of one event `body` is its own text, for an event out of a
--- list ClickHouse has written it anew: equal, not always the same text.
+-- list ClickHouse has written it anew: not always the same text, and a number through a float (under_frames.sql,
+-- part 1, says what that can change).
 -- `extra` names only fields that Polymarket's docs do not list for these events. Not `{}` means: somebody looks.
 -- asset_id is '' except for `tick_size_change`. asset_ids are the outcomes of the market, in the order of outcomes.
 SELECT

@@ -32,3 +32,5 @@ no time	{"channel":"heartbeat"}
 
 1893456303000000004	
 
+1893456307000000001	{"channel": "trade", "type": "update", "data": [ {"symbol": "BTC/USD", "side": "sell", "price": 50000.123456789012345678 , "qty": 0.000000000000000002, "ord_type": "limit", "trade_id": 7200, "timestamp": "2030-01-01T00:05:07.000001Z"} ]}
+

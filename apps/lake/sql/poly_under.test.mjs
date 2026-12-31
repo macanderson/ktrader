@@ -398,17 +398,46 @@ const polyLines = linesOf("poly_testdata")
 const where = (line) => `${line.key}:${line.n}`
 const frameText = (line) => line.line.slice(line.line.indexOf("\t") + 1)
 
-/** The rows of each line, by table: Map("<key>:<n>" -> Map(table -> rows)). */
+/** What a `Decimal` column says: a number as text, without the zeros at its end. */
+class Dec {
+  constructor(text) {
+    this.text = text
+  }
+  toString() {
+    return this.text
+  }
+}
+const asDec = (value) =>
+  typeof value === "string"
+    ? new Dec(value)
+    : Array.isArray(value)
+      ? value.map(asDec)
+      : value && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value).map(([name, v]) => [name, asDec(v)])
+          )
+        : value
+
+/**
+ * The rows of each line, by table: Map("<key>:<n>" -> Map(table -> rows)). The values of `Decimal` columns are
+ * `Dec` here, so that `differs` knows which texts of a frame went through a `Decimal`.
+ */
 function byLine(tables) {
   const found = new Map()
-  for (const table of tables)
-    for (const row of rows[table]) {
+  for (const table of tables) {
+    const decimals = types[table]
+      .filter(([, type]) => type.includes("Decimal"))
+      .map(([name]) => name)
+    for (const plainRow of rows[table]) {
+      const row = { ...plainRow }
+      for (const name of decimals) row[name] = asDec(row[name])
       const at = `${row.src_key}:${row.src_line}`
       if (!found.has(at)) found.set(at, new Map())
       const mine = found.get(at)
       if (!mine.has(table)) mine.set(table, [])
       mine.get(table).push(row)
     }
+  }
   return found
 }
 const underRows = byLine(UNDER_TABLES)
@@ -450,15 +479,17 @@ const isObject = (v) =>
   v !== null &&
   typeof v === "object" &&
   !Array.isArray(v) &&
-  !(v instanceof Num)
+  !(v instanceof Num) &&
+  !(v instanceof Dec)
 
 const DECIMAL_TEXT = /^-?\d+\.\d+$/
 const withoutZeros = (text) =>
   text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text
 
 /**
- * "" when both are the same JSON, else where they differ. The one thing a `Decimal` column cannot say is the
- * zeros at the end of a number that came as text ("0.50000000" comes back as "0.5"): under_frames.sql, part 1.
+ * "" when both are the same JSON, else where they differ. One thing is allowed for: a text of the frame that a
+ * `Decimal` column holds (`Dec`) comes back without the zeros at its end, "0.50000000" as "0.5". The number is the
+ * same, the text is not in the row (under_frames.sql, part 1). Every other text has to come back letter for letter.
  */
 function differs(got, want, path = "frame") {
   if (got instanceof Num || want instanceof Num)
@@ -467,11 +498,12 @@ function differs(got, want, path = "frame") {
       got.digits === want.digits
       ? ""
       : `${path}: ${show(got)} is not ${show(want)}`
-  if (typeof got === "string" && typeof want === "string")
-    return got === want ||
-      (DECIMAL_TEXT.test(want) && withoutZeros(want) === withoutZeros(got))
+  if (got instanceof Dec)
+    return typeof want === "string" &&
+      (want === got.text ||
+        (DECIMAL_TEXT.test(want) && withoutZeros(want) === got.text))
       ? ""
-      : `${path}: ${show(got)} is not ${show(want)}`
+      : `${path}: the decimal ${got.text} is not ${show(want)}`
   if (Array.isArray(got) || Array.isArray(want)) {
     if (
       !Array.isArray(got) ||
@@ -499,7 +531,13 @@ function differs(got, want, path = "frame") {
   return got === want ? "" : `${path}: ${show(got)} is not ${show(want)}`
 }
 const show = (v) =>
-  JSON.stringify(v, (_k, x) => (x instanceof Num ? `number ${x.digits}` : x))
+  JSON.stringify(v, (_k, x) =>
+    x instanceof Num
+      ? `number ${x.digits}`
+      : x instanceof Dec
+        ? `decimal ${x.text}`
+        : x
+  )
 
 // 3 How rows give a frame back.
 
@@ -1353,6 +1391,16 @@ test("no digit of a Kraken number goes through a float", () => {
   )
   assert.equal(trade.price, "12345678901234567890.123456789012345678")
   assert.equal(trade.qty, "0.000000000000000001")
+  // Nor when the frame has spaces around its numbers, which JSON allows.
+  const spaced = only(
+    "under_trades",
+    (row) => row.trade_id === "7200",
+    "the trade of a frame with spaces"
+  )
+  assert.deepEqual(
+    [spaced.price, spaced.qty, spaced.extra],
+    ["50000.123456789012345678", "0.000000000000000002", "{}"]
+  )
 })
 
 test("a form that a column cannot hold stays whole in extra, and the column is empty", () => {

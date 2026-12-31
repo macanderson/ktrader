@@ -22,8 +22,13 @@
 -- `extra` is a JSON object: the left-over fields of the object that the row stands for by their names, the fields
 --   around it under `_frame`, and under `_level` what is left of the row's price level. `{}` when there are none, and
 --   that is so for every frame as the docs of the three sources describe it. Anything else is news: somebody looks.
---   A number in `extra` has gone through a float (15 digits are safe), except the fields of Kraken's own objects,
---   which keep the digits that came. A `body` is the frame's own text.
+-- What ClickHouse writes anew goes through a float, because its JSON functions read every number as one: a number
+--   in `extra`, and a `body` or `event` that is a part of a frame (poly_markets, an event out of a list in poly_life
+--   and poly_notes). A number that a double holds comes back as the same number, so up to 15 digits are safe. One
+--   with more digits comes back rounded, and a whole number beyond 64 bits as a text. Not so the fields of Kraken's
+--   own objects in `extra`: they keep the digits that came, but a number deeper inside, in a list or an object, and
+--   a price level of Kraken in an unknown form under `_level` do not. None of the three sources sends such a number
+--   in a place without a column today. The raw line has every digit, and a `body` that is a whole frame is its text.
 -- A line that no table can give back goes to `notes` whole: `lake: unreadable` when it is not `<ns>\t<JSON object>`
 --   or has a name twice, `lake: unknown type` when no table knows its kind or its shape.
 -- Sort under_* by (stream, recv_ns, src_line, part, level), poly_* by (asset_id, recv_ns, src_line, part).
@@ -126,11 +131,12 @@ FROM
         -- The frame's own text, byte for byte.
         if(tab > 0, substring(line, tab + 1), '') AS body,
         recv_ns = 0 OR NOT isValidJSON(body) OR NOT under_plain(body) AS unreadable,
-        -- Every number in quotes. Two rounds, because one match ends on the comma that the next one starts with.
-        -- A text field that holds `,5,` comes out as broken JSON, and the line then goes to `notes`.
+        -- Every number in quotes, with or without spaces around it. Two rounds, because one match ends on the comma
+        -- that the next one starts with. A text field that holds `,5,` comes out as broken JSON, and the line then
+        -- goes to `notes`.
         replaceRegexpAll(replaceRegexpAll(body,
-            '([:,\\[])(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)([,\\]}])', '\\1"\\2"\\3'),
-            '([:,\\[])(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)([,\\]}])', '\\1"\\2"\\3') AS quoted,
+            '([:,\\[]\\s*)(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)(\\s*[,\\]}])', '\\1"\\2"\\3'),
+            '([:,\\[]\\s*)(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)(\\s*[,\\]}])', '\\1"\\2"\\3') AS quoted,
         under_key(body, 'channel') AS channel,
         under_key(body, 'event') AS event_name,
         -- Kraken: `{"channel":…,"type":"snapshot"|"update","data":[{…},…]}`.

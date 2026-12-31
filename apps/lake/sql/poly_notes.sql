@@ -9,7 +9,8 @@
 --     Somebody has to look;
 --   `lake: unreadable`: not `<time in ns>\t<JSON object or list>`. `body` is then the whole line, the time included.
 -- Otherwise `body` is the frame, byte for byte, and `extra` is `{}`. One exception: for an event out of a list `body`
--- is that event alone, as ClickHouse writes it anew, and `extra` is `{"part":<its place in the list, from 1>}`.
+-- is that event alone, as ClickHouse writes it anew (a number through a float: under_frames.sql, part 1), and `extra`
+-- is `{"part":<its place in the list, from 1>}`.
 SELECT
     recv_ns,
     node,
