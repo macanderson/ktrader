@@ -161,8 +161,14 @@ export interface CommandEntry {
   id: string
   /** When it was given, by the server's clock. */
   ts: number
-  /** Who gave it. */
+  /** The account it was given for. */
   userId: string
+  /**
+   * How it was given: "page" by the owner on the Bot page, or the `WayIn` of an agent. An
+   * entry from before the list said it has none. Any word is good here: an older app has to
+   * read what a newer one wrote. `givenBy` has the words.
+   */
+  by?: string
   command: PastCommand
   /** Null when the answer was never written down: the command may or may not have been carried out. */
   outcome: CommandOutcome | null

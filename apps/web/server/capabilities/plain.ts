@@ -8,6 +8,7 @@ import type {
   Order,
   RiskLimits,
   Rule,
+  StopReason,
 } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
 import type { MoneyShares } from "@ktrader/core/money"
@@ -249,6 +250,10 @@ export const plainOrderStats = (stats: OrderStats) => ({
   filledPercent: inPercent(stats.fillRate),
 })
 
+/** The bot writes "stopped_by_owner" for every stop that it was told, also by an agent. The list of commands says who it was. */
+export const stopWord = (reason: StopReason | null): string | null =>
+  reason === "stopped_by_owner" ? "stopped_by_command" : reason
+
 export const plainRun = (run: RunView) => ({
   id: run.id,
   mode: run.mode,
@@ -260,7 +265,7 @@ export const plainRun = (run: RunView) => ({
   })),
   started: at(run.startedTs),
   ended: at(run.endedTs),
-  stopReason: run.stopReason,
+  stopReason: stopWord(run.stopReason),
   profitDollars: inDollars(run.pnl),
   feesDollars: inDollars(run.fees),
 })
@@ -354,7 +359,7 @@ export function plainReading(
       state: status.state,
       note: status.note,
       problem: status.problem,
-      stopReason: status.stopReason,
+      stopReason: stopWord(status.stopReason),
       lastSign: at(status.heartbeatTs),
       isSilent:
         reading.silentAfter !== null && reading.now > reading.silentAfter,

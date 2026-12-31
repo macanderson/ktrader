@@ -24,6 +24,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
+import type { WayIn } from "@ktrader/capabilities/approval"
 import {
   type BotControl,
   type BotPlan,
@@ -518,7 +519,7 @@ async function readRecord({
   }
 }
 
-const listCommands = async ({
+export const listCommands = async ({
   store,
   viewer,
 }: BotTools): Promise<CommandList> => {
@@ -1097,11 +1098,12 @@ async function carryOut(
 
 /**
  * Writes a command down, carries it out and writes down what came of it.
- * `body` is whatever the page sent.
+ * `body` is whatever the page sent, and `by` how it was given (`CommandEntry`).
  */
 export async function sendCommand(
   tools: BotTools,
-  body: unknown
+  body: unknown,
+  by?: "page" | WayIn
 ): Promise<Answer<CommandAnswer>> {
   const { viewer, store } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
@@ -1113,6 +1115,7 @@ export async function sendCommand(
     id: tools.newId(),
     ts: now,
     userId: viewer.userId,
+    ...(by && { by }),
     command,
     outcome: null,
   }

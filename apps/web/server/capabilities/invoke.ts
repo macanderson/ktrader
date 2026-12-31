@@ -3,12 +3,7 @@
  * account and the input, and answers. A change is written down first and then made, at
  * once: nothing waits for a yes.
  */
-import {
-  type ApprovalCard,
-  ask,
-  cardOf,
-  type WayIn,
-} from "@ktrader/capabilities/approval"
+import { type ApprovalCard, ask, cardOf } from "@ktrader/capabilities/approval"
 import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
 import { inputProblems } from "@ktrader/capabilities/capability"
 import {
@@ -22,13 +17,18 @@ import { logError } from "../log"
 
 import { mayUse } from "./access"
 import { carry } from "./carry"
-import { type Change, type Context, no, type Reader, yes } from "./handler"
+import {
+  type Change,
+  type ChangeContext,
+  no,
+  type Reader,
+  yes,
+} from "./handler"
 import { CHANGES, READERS } from "./handlers"
 import { agentProblem } from "./may-call"
 import { changeApprovals, fileOld } from "./store"
 
-export interface Asker extends Context {
-  via: WayIn
+export interface Asker extends ChangeContext {
   /** The conversation in the app, or the wake of the shepherd. Null for the other ways. */
   conversation: string | null
   /** Fires once nobody waits for the answer any more. A change that has not begun by then does not begin. */

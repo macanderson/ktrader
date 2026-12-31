@@ -3,6 +3,7 @@ import { cardOf } from "@ktrader/capabilities/approval"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
+  listCommands,
   readAccounts,
   readActivity,
   readBot,
@@ -10,7 +11,7 @@ import {
 } from "../../app/api/bot/service"
 import { readAccount } from "../../app/api/settings/service"
 import { readSetupTests } from "../../app/bot/setup-tests"
-import { commandWords, logWords } from "../../app/bot/words"
+import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
 import { missingSettings } from "../../lib/setup"
@@ -18,6 +19,7 @@ import { missingSettings } from "../../lib/setup"
 import { readAgent, showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
+import { plainCommands } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
 import {
   at,
@@ -32,12 +34,15 @@ import {
   plainRun,
   plainTrade,
   plainTradeStats,
+  stopWord,
 } from "./plain"
 import { readChanges } from "./store"
 import { plainSpeed, plainTiming, signalTiming } from "./timings"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
 const MOST_LINES = 40
+/** Enough in `bot_status` to see who started, stopped or changed a bot last. `bot_history` has the others. */
+const NEWEST_COMMANDS = 5
 
 const sourcesOf = ({ tools, viewer }: Context) => ({
   sample: null,
@@ -144,14 +149,16 @@ export const recordReaders: Pick<
 
   async bot_status({ side, timings }, { tools }) {
     const bot = await tools.bot(side)
-    const [answer, setupTests] = await Promise.all([
+    const [answer, setupTests, commands] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
+      listCommands(bot),
     ])
     if (!answer.ok) return answer
     const { status } = answer.value
     return yes({
       ...plainReading(answer.value, setupTests),
+      newestCommands: plainCommands(commands, NEWEST_COMMANDS),
       ...(timings && {
         timings: {
           speed: status?.speed ? plainSpeed(status.speed) : null,
@@ -210,7 +217,7 @@ export const recordReaders: Pick<
                 id: one.id,
                 started: at(one.startedTs),
                 ended: at(one.endedTs),
-                stopReason: one.stopReason,
+                stopReason: stopWord(one.stopReason),
                 markets: one.markets,
                 ordersSent: one.sent,
                 ordersFilled: one.filled,
@@ -232,13 +239,7 @@ export const recordReaders: Pick<
             })
           : { state: log.state },
       olderLine: log.state === "ready" ? (log.older ?? null) : null,
-      commands:
-        commands.state === "ready"
-          ? commands.entries.map((entry) => ({
-              time: at(entry.ts),
-              ...commandWords(entry),
-            }))
-          : commands,
+      commands: plainCommands(commands),
       pricesYouNoted:
         own?.state === "ready"
           ? own.trades.map(({ ticker, side: contract, price, ts }) => ({

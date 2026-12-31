@@ -56,6 +56,20 @@ describe("the list of commands", () => {
     ).toEqual(["d", "c", "b"])
   })
 
+  it("keeps who gave a command, also a word that only a newer app knows", async () => {
+    const store = memoryStore()
+    const all = [
+      entry("a", DECEMBER),
+      { ...entry("b", DECEMBER + 60_000), by: "page" },
+      { ...entry("c", DECEMBER + 120_000), by: "a-later-way-in" },
+    ]
+    for (const one of all) await recordCommand(store, owner, one)
+    expect(await readCommands(store, owner, 20)).toEqual({
+      state: "ready",
+      entries: [...all].reverse(),
+    })
+  })
+
   it("writes a command once, however often it is sent", async () => {
     const store = memoryStore()
     await recordCommand(store, owner, entry("a", DECEMBER))

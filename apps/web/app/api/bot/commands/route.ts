@@ -33,5 +33,5 @@ export const POST = route(
     limit: { by: often, spares: ({ kind }) => takesRiskAway(kind) },
   },
   async ({ viewer, query, body }) =>
-    sendCommand(await botTools(askedSide(query), viewer), body)
+    sendCommand(await botTools(askedSide(query), viewer), body, "page")
 )

@@ -26,6 +26,7 @@ import {
   isText,
   listOf,
   oneOf,
+  orMissing,
   orNull,
   shape,
 } from "@ktrader/db/check"
@@ -110,6 +111,7 @@ const isFile = shape<CommandFile>({
       id: isId,
       ts: isMoment,
       userId: isId,
+      by: orMissing(isId),
       command: isCommand,
       outcome: orNull(isOutcome),
     })

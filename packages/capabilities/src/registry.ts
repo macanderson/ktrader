@@ -607,7 +607,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, our best setups with the K scores of their tests, and whether another version is ready.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, our best setups with the K scores of their tests, and whether another version is ready.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -623,7 +623,7 @@ export const CAPABILITIES = {
   bot_history: capability({
     title: "Read a bot's trades",
     description:
-      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given, and the prices the owner noted.",
+      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given and who gave each, and the prices the owner noted.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
