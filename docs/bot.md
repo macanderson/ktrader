@@ -833,7 +833,8 @@ lines of one page of the log, so a page can be short or empty while `olderLine` 
 ("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the
 account, on paper the results that the trade record goes by, and for both what each run made.
 The days are about all bots with real money together, or all on paper. The cash is that of the
-bot itself: its part of the account when it shares that.
+bot itself: its part of the account when it shares that. Then only the difference is named, and
+otherwise all predictions cash of the account as one amount.
 The panel says when that was last done and up to which day both sides agree, and lists both
 sides of every difference of the last 30 days. `bot_history` says the same to an agent, and a
 report of results quotes it. A difference changes nothing in the books and does not stop a bot.

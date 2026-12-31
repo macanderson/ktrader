@@ -1,7 +1,7 @@
-/** The bots with real money: their days against the account at Kalshi. Their cash: `books-cash.ts`. See `books.ts`. */
-import type { Qty } from "@ktrader/core"
+/** The bots with real money: their days against the accounts at Kalshi. Their cash: `books-cash.ts`. See `books.ts`. */
 import { compareAccount, endedDays } from "@ktrader/core/records/books-check"
 import type {
+  MarketBooks,
   OrderBooks,
   PublishedResult,
   Settlement,
@@ -16,19 +16,21 @@ import {
 } from "@ktrader/db/books-check"
 import { isOrderOf } from "@ktrader/db/deleted-runs"
 import {
+  readAllCash,
   readFills,
   readFillsOn,
   readOrderNames,
-  readSettlements,
 } from "@ktrader/kalshi/account-record"
 import type { FillReport } from "@ktrader/kalshi/order-wire"
 
-import type { AccountToRead } from "./books-account"
+import { checkKey, leftByAccount, readSettlementsIn } from "./books-account"
+import type { LeftIn } from "./books-account"
 import {
   AFTER_MS,
   daysDue,
   didWith,
   NEVER,
+  OPEN_MARKETS_MS,
   OVERDUE_MS,
   readBooks,
   realBots,
@@ -38,7 +40,7 @@ import type { PublishedResults } from "./books-published"
 
 const DAY = 24 * 60 * 60_000
 
-/** @param owner With whom the days are kept. They are about all bots with real money together, as they trade one account. */
+/** @param owner With whom the days are kept. They are about all bots with real money together, in whichever accounts at Kalshi they traded. */
 export async function compareReal(
   request: BooksRequest,
   db: Db,
@@ -58,32 +60,38 @@ export async function compareReal(
     return didWith([])
   }
   if ("problem" in account) throw new Error(account.problem)
-  const { rest, subaccount } = account
+  const { rest } = account
 
   // A day more, so that no order is cut in two at midnight.
-  const range = { subaccount, fromTs: oldest.from - DAY, signal }
-  const [orders, books, fills, settlements] = await Promise.all([
+  const range = { fromTs: oldest.from - DAY, signal }
+  const [orders, books, fills, accounts, bots] = await Promise.all([
     listBookedOrders(db, viewer, "live", range.fromTs),
     readBooks(request, db, "live", oldest.from),
     readFills(rest, range),
-    readSettlements(rest, range),
+    readAllCash(rest, signal).then((all) => [
+      ...new Set(all.map(({ subaccount }) => subaccount)),
+    ]),
+    // A run that is on may not be in the database yet, when that did not answer.
+    realBots(request).then((bots) =>
+      Promise.all(
+        bots.map((bot) => readBotStatus(store, ownerOfBot(viewer, bot)))
+      )
+    ),
   ])
   const booked = new Set(orders.map(({ orderId }) => orderId))
+  const filled = new Set(fills.map(({ orderId }) => orderId))
+  const until = Math.max(...due.map(({ to }) => to))
+  if (orders.some(({ orderId, ts }) => ts < until && !filled.has(orderId)))
+    checkKey(accounts, bots)
   const strange = fills.filter(({ orderId }) => !booked.has(orderId))
   // An order that ktrader has no fill of was either placed by a person or is missing in the books. Its other name tells.
   const names =
     strange.length === 0
       ? []
       : await readOrderNames(rest, { ...range, fromTs: range.fromTs - DAY })
-  // A run that is on may not be in the database yet, when that did not answer.
-  const running = await Promise.all(
-    (await realBots(request)).map((bot) =>
-      readBotStatus(store, ownerOfBot(viewer, bot))
-    )
-  )
   const runIds = [
     ...runs.map(({ id }) => id),
-    ...running.flatMap((status) => status?.runId ?? []),
+    ...bots.flatMap((status) => status?.runId ?? []),
   ]
   const lost = new Set(
     names
@@ -92,6 +100,27 @@ export async function compareReal(
           clientId !== null && runIds.some((id) => isOrderOf(clientId, id))
       )
       .map(({ orderId }) => orderId)
+  )
+
+  const ours = new Set([...booked, ...lost])
+  const traded = leftByAccount(fills, ours)
+  /** The same for markets on which the bots may have bought earlier than that. */
+  const lookBack: LookBack = async (tickers) => {
+    if (tickers.length === 0) return new Map<string, LeftIn>()
+    const [all, older] = await Promise.all([
+      readFillsOn(rest, { signal }, tickers),
+      listBookedOrders(db, viewer, "live", range.fromTs - OPEN_MARKETS_MS),
+    ])
+    return leftByAccount(
+      all,
+      new Set([...ours, ...older.map(({ orderId }) => orderId)])
+    )
+  }
+  const settlements = await settlementsOfBots(
+    await readSettlementsIn(rest, accounts, range),
+    books.markets,
+    traded,
+    lookBack
   )
 
   // Without a gap, because a result that came late shows on a later day.
@@ -117,20 +146,15 @@ export async function compareReal(
     {
       booked: { orders, markets: books.markets },
       kalshi: {
-        orders: ordersOf(
-          fills.filter(
-            ({ orderId }) => booked.has(orderId) || lost.has(orderId)
-          )
-        ),
+        orders: ordersOf(fills.filter(({ orderId }) => ours.has(orderId))),
         settlements: [
           ...settlements,
           ...(await soldByHand(
-            account,
             open.flatMap((ticker) => {
               const one = published.known.get(ticker)
               return one && one.closeTs >= oldest.from ? [one] : []
             }),
-            signal
+            lookBack
           )),
         ],
         unasked: new Set(unasked),
@@ -171,29 +195,54 @@ export async function compareReal(
   }
 }
 
+type LookBack = (tickers: readonly string[]) => Promise<Map<string, LeftIn>>
+
 /**
- * The markets that Kalshi settled with nothing left in the account, although the bot had
- * not sold: a person did. No payout is missing there, and the bot still goes by the result.
- * It takes every fill on them to tell, however long before the close the bot had bought.
+ * The settlements in the accounts in which the bots traded the market. A person can hold it
+ * in another one, and what Kalshi paid there says nothing about the bots.
+ */
+async function settlementsOfBots<T extends Settlement & { subaccount: number }>(
+  rows: readonly T[],
+  markets: readonly MarketBooks[],
+  traded: ReadonlyMap<string, LeftIn>,
+  lookBack: LookBack
+): Promise<T[]> {
+  const elsewhere = new Set(
+    rows
+      .filter(({ ticker, subaccount }) => !traded.get(ticker)?.has(subaccount))
+      .map(({ ticker }) => ticker)
+  )
+  const before = await lookBack(
+    markets
+      .filter(
+        ({ ticker, held }) =>
+          held !== 0 && elsewhere.has(ticker) && !traded.has(ticker)
+      )
+      .map(({ ticker }) => ticker)
+  )
+  return rows.filter(({ ticker, subaccount }) => {
+    const left = traded.get(ticker) ?? before.get(ticker)
+    return !left || left.has(null) || left.has(subaccount)
+  })
+}
+
+/**
+ * The markets that Kalshi settled with nothing left in the account of the bot, although it
+ * had not sold: a person did. No payout is missing there, and the bot still goes by the
+ * result. It takes every fill on them to tell, however long before the close it had bought.
  */
 async function soldByHand(
-  { rest, subaccount }: AccountToRead,
   unpaid: readonly PublishedResult[],
-  signal?: AbortSignal
+  lookBack: LookBack
 ): Promise<Settlement[]> {
   const ended = unpaid.filter(({ result }) => result !== null)
-  const left = new Map<string, Qty>()
-  for (const { ticker, book, qty } of await readFillsOn(
-    rest,
-    { subaccount, signal },
-    ended.map(({ ticker }) => ticker)
-  ))
-    left.set(ticker, (left.get(ticker) ?? 0) + (book === "bid" ? qty : -qty))
-  return ended.flatMap(({ ticker, closeTs, result }) =>
-    left.get(ticker) === 0
+  const left = await lookBack(ended.map(({ ticker }) => ticker))
+  return ended.flatMap(({ ticker, closeTs, result }) => {
+    const there = [...(left.get(ticker)?.values() ?? [])]
+    return there.length > 0 && there.every((qty) => qty === 0)
       ? [{ ticker, ts: closeTs, result, held: null, paid: null }]
       : []
-  )
+  })
 }
 
 /** Kalshi's fills added up for each order. */

@@ -44,21 +44,22 @@ export interface CapitalClaim {
 }
 
 /**
- * The bots that share the money of one account with this one. A bot in another account
- * uses the money there. One that has not said where it is counts as here, so that nobody
- * uses more than its part.
+ * Whether a bot shares the money of this account. A bot in another account uses the money
+ * there. One that has not said where it is counts as here, so that nobody uses more than
+ * its part.
  */
+export const isSharer = (
+  bot: { account?: number | undefined },
+  account: number
+): boolean => bot.account === undefined || bot.account === account
+
+/** The bots that share the money of one account with this one. */
 export const sharersOf = (
   claims: readonly CapitalClaim[],
   id: string,
   account: number
 ): CapitalClaim[] =>
-  claims.filter(
-    (claim) =>
-      claim.id === id ||
-      claim.account === undefined ||
-      claim.account === account
-  )
+  claims.filter((claim) => claim.id === id || isSharer(claim, account))
 
 /** A part of the capital, as two whole numbers. */
 export interface CapitalPart {

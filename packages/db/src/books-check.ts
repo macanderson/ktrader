@@ -185,6 +185,7 @@ const isCheck = shape<BooksCheck>({
       booked: isInteger,
       kalshi: isInteger,
       part: orMissing(shape<CapitalPart>({ of: isInteger, whole: isInteger })),
+      elsewhere: orMissing(isInteger),
       offSince: orMissing(isMoment),
     })
   ),

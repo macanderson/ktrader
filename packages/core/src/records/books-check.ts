@@ -135,17 +135,36 @@ export interface BooksDay {
 
 export const MOST_DIFFERENCES = 50
 
-/** The cash of one bot at one moment, by its books and by Kalshi. */
+/**
+ * The cash of one bot at one moment, by its books and by Kalshi. Both sides are what lies on
+ * the exchange of its markets, so neither is a balance to show: that is `cashOnBothSides`.
+ */
 export interface CashCheck {
   ts: number
   booked: Micros
   /** The cash of the account, or with a `part` what that part of the account comes to. */
   kalshi: Micros
+  /** What lay on Kalshi's other exchanges, by Kalshi. Left out with a `part`, and while the bot was moving cash, because Kalshi then counts that nowhere or twice. */
+  elsewhere?: Micros
   /** The part of the capital that the bot used, when several bots shared the account (`bots/capital.ts`). Left out when all of it was its own. */
   part?: CapitalPart
   /** Since when they differ without a check in between that found them equal. Left out while they agree. */
   offSince?: number
 }
+
+/**
+ * All predictions cash of the account by both sides, which is the only cash that is shown
+ * (`predictions-balance.ts`). Null when it is not known, and for a bot that has a part.
+ */
+export const cashOnBothSides = ({
+  booked,
+  kalshi,
+  elsewhere,
+  part,
+}: CashCheck): Pick<CashCheck, "booked" | "kalshi"> | null =>
+  elsewhere === undefined || part !== undefined
+    ? null
+    : { booked: booked + elsewhere, kalshi: kalshi + elsewhere }
 
 export const isCashOff = ({
   booked,

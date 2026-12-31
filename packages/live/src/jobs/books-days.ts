@@ -32,7 +32,7 @@ const LOOK_AGAIN_MS = 3 * DAY
 /** How far back the first run begins. */
 const DAYS_BACK = 7
 /** A market can be bought this long before it closes. */
-const OPEN_MARKETS_MS = 45 * DAY
+export const OPEN_MARKETS_MS = 45 * DAY
 
 export interface BooksRequest extends JobTools {
   viewer: Viewer

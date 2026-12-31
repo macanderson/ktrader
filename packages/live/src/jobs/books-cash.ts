@@ -2,15 +2,20 @@
  * The cash of every bot with real money, by its books and by Kalshi. Part of the check of
  * the books (`books.ts`).
  *
- * All these bots trade one account, and each holds in its books the cash of its part of it
- * (`@ktrader/core/bots/capital`, `apps/bot/src/shared-capital.ts`). So the job works that
- * part out as the bot does, from what Kalshi says now, and compares every bot on its own.
- * A bot that shares with nobody has the cash of the whole account.
+ * Each bot trades in the account that its owner picked for it. The bots in one account
+ * share it, and each holds in its books the cash of its part (`@ktrader/core/bots/capital`,
+ * `apps/bot/src/shared-capital.ts`). So the job works that part out as the bot does, from
+ * what Kalshi says now, and compares every bot on its own. A bot that shares with nobody
+ * has the cash of the whole account.
+ *
+ * The books of a bot hold only what lies on the exchange of its markets, so that is what is
+ * compared, also while cash comes there from another exchange (`apps/bot/src/cash-moves.ts`).
+ * What lies on the others is kept beside it, because a balance is only shown whole.
  */
 import type { BotStatus, Micros, Position } from "@ktrader/core"
 import type { BotStatusDetails } from "@ktrader/core/bot"
 import { isBotSilent, PAYOUT_MS } from "@ktrader/core/bot"
-import { ALL_CAPITAL, cashOfPart } from "@ktrader/core/bots/capital"
+import { ALL_CAPITAL, cashOfPart, isSharer } from "@ktrader/core/bots/capital"
 import type { CapitalPart } from "@ktrader/core/bots/capital"
 import { withRealMoney } from "@ktrader/core/bots/list"
 import type { BotList, ListedBot } from "@ktrader/core/bots/list"
@@ -21,7 +26,12 @@ import { ownerOfBot, readBotList, readBotStatus } from "@ktrader/db"
 import { readBooksCheck, saveBooksCheck } from "@ktrader/db/books-check"
 import { readBotState } from "@ktrader/db/bot-state"
 import type { BotSaved } from "@ktrader/db/bot-state"
-import { readCash, readPositions } from "@ktrader/kalshi/account-record"
+import {
+  readAllCash,
+  readCash,
+  readPositions,
+} from "@ktrader/kalshi/account-record"
+import type { AccountPlace, PlacedCash } from "@ktrader/kalshi/account-record"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
@@ -67,7 +77,7 @@ export async function compareRealCash(request: BooksRequest): Promise<void> {
   const list = await readBotList(store, viewer)
   if (!list)
     throw new Error(
-      "The list of the bots cannot be read, so nobody knows which of them share the account."
+      "The list of the bots cannot be read, so nobody knows which of them share an account."
     )
   const bots = withRealMoney(list.bots)
   const due: CashDue[] = []
@@ -93,7 +103,7 @@ export async function compareRealCash(request: BooksRequest): Promise<void> {
  * `PAYOUT_MS` to pay it. A trade of another bot, or another share, moves Kalshi's number for
  * this one, which then needs a moment to read it (`takeCash` in `apps/bot/src/trader.ts`).
  *
- * @param bots All that share the account.
+ * @param bots All with real money, also those in other accounts.
  */
 async function compareCash(
   request: BooksRequest,
@@ -112,14 +122,17 @@ async function compareCash(
     // Kalshi is left alone while there is nothing to compare its number with.
     open = open.filter(({ bot }) => trading(bot.id))
     if (open.length === 0) return
-    const shards = open.map(({ bot }) =>
-      shardOf(trading(bot.id)?.saved ?? null)
-    )
-    const accounts = await readAccounts(account, new Set(shards), signal)
+    const places = open.flatMap(({ bot }) => {
+      const one = trading(bot.id)
+      return one ? [placeOf(one, account)] : []
+    })
+    const [accounts, everywhere] = await Promise.all([
+      readAccounts(account, places, signal),
+      readAllCash(account.rest, signal),
+    ])
     const ts = clock.now()
     // After Kalshi has answered, so that no bot knows less than it did.
     known = await readBots(request, bots)
-    const all = new Set(known.flatMap(seriesClaimed))
     const isDone = async ({ bot, before }: CashDue): Promise<boolean> => {
       const one = trading(bot.id)
       // Its number is of no use any more.
@@ -128,16 +141,23 @@ async function compareCash(
       const last = calm.get(bot.id)
       calm.delete(bot.id)
       const part = partOf(status)
-      const there = accounts.get(shardOf(saved))
-      // It has not looked at the account yet, or went to another exchange just now.
-      if (!part || !there) return false
+      const place = placeOf(one, account)
+      const there = accounts.get(nameOf(place))
+      // It has not looked at the account yet, or went to another one or to another exchange just now.
+      if (!part || !there || awaitsCash(saved)) return false
       const own = new Set(seriesClaimed(one))
+      const sharers = known.filter((other) =>
+        isSharer({ account: accountOf(other, account) }, place.subaccount)
+      )
+      const all = new Set(sharers.flatMap(seriesClaimed))
       const { cash } = cashOfPart(there, part, { own, all }, seriesOf)
       const found: CashCheck = {
         ts,
         booked: status.cash,
         kalshi: cash,
-        ...(part.of !== part.whole && { part }),
+        ...(part.of !== part.whole
+          ? { part }
+          : !movesCash(saved) && elsewhereOf(everywhere, place)),
       }
       const keep = async (check: CashCheck): Promise<true> => {
         await saveBooksCheck(store, ownerOfBot(viewer, bot), { cash: check })
@@ -161,20 +181,51 @@ async function compareCash(
   }
 }
 
-/** What the account has on each of these exchanges of Kalshi. */
-async function readAccounts(
-  { rest, subaccount }: AccountToRead,
-  shards: ReadonlySet<number>,
-  signal?: AbortSignal
-): Promise<Map<number, { cash: Micros; positions: Position[] }>> {
-  const read = async (shard: number) => {
-    const [cash, positions] = await Promise.all([
-      readCash(rest, { subaccount, shard }, signal),
-      readPositions(rest, { subaccount, shard }, signal),
-    ])
-    return [shard, { cash, positions }] as const
+/** The account that a bot trades in. One that does not name it trades in that of its server, and one that never reported is nowhere yet. */
+const accountOf = (
+  { status }: BotNow,
+  { subaccount }: AccountToRead
+): number | undefined =>
+  status ? (status.accounts?.used ?? subaccount) : undefined
+
+/** The account and the exchange that the books of a bot are about. */
+const placeOf = (one: BotNow, account: AccountToRead): AccountPlace => ({
+  subaccount: accountOf(one, account) ?? account.subaccount,
+  shard: shardOf(one.saved),
+})
+
+const nameOf = ({ subaccount, shard }: AccountPlace): string =>
+  `${subaccount.toString()} ${shard.toString()}`
+
+/** What the account has on the other exchanges. Nothing when Kalshi did not list the account. */
+function elsewhereOf(
+  everywhere: readonly PlacedCash[],
+  { subaccount, shard }: AccountPlace
+): Pick<CashCheck, "elsewhere"> {
+  const own = everywhere.filter((one) => one.subaccount === subaccount)
+  if (own.length === 0) return {}
+  return {
+    elsewhere: own
+      .filter((one) => one.shard !== shard)
+      .reduce((sum, { cash }) => sum + cash, 0),
   }
-  return new Map(await Promise.all([...shards].map(read)))
+}
+
+/** What lies in each of these places, by `nameOf`. */
+async function readAccounts(
+  { rest }: AccountToRead,
+  places: readonly AccountPlace[],
+  signal?: AbortSignal
+): Promise<Map<string, { cash: Micros; positions: Position[] }>> {
+  const read = async ([name, place]: readonly [string, AccountPlace]) => {
+    const [cash, positions] = await Promise.all([
+      readCash(rest, place, signal),
+      readPositions(rest, place, signal),
+    ])
+    return [name, { cash, positions }] as const
+  }
+  const once = new Map(places.map((place) => [nameOf(place), place]))
+  return new Map(await Promise.all([...once].map(read)))
 }
 
 const readBots = (
@@ -238,3 +289,16 @@ const shardOf = (saved: object | null): number =>
   saved && "shard" in saved && typeof saved.shard === "number"
     ? saved.shard
     : CRYPTO_SHARD
+
+/** Whether a move of cash has no end yet (`CashBooks.open` in `apps/bot/src/cash-lists.ts`). */
+const movesCash = (saved: object | null): boolean =>
+  saved !== null &&
+  "cashMoves" in saved &&
+  typeof saved.cashMoves === "object" &&
+  saved.cashMoves !== null &&
+  "open" in saved.cashMoves &&
+  saved.cashMoves.open !== null
+
+/** Whether the books just went to another account or exchange, and still have the cash of the one before (`Books.awaitsCash` in `apps/bot/src/saved.ts`). */
+const awaitsCash = (saved: object | null): boolean =>
+  saved !== null && "awaitsCash" in saved && saved.awaitsCash === true

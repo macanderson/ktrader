@@ -149,8 +149,9 @@ All bots trade on, and nothing corrects the books by itself. No mail says that i
 1. Open the Bot page, "Checked against Kalshi" on the History tab. It has both sides of each
    difference. The day is compared again every hour for three days, so what only came late
    goes away.
-2. Every order of a day is missing at Kalshi: the web app reads another subaccount than the bots
-   trade in. Set `KALSHI_TRADE_SUBACCOUNT` on Vercel as on the bots' server and deploy again.
+2. "The web app's key does not find" orders: the read key on Vercel is locked to one subaccount
+   and a bot trades in another. Set `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY` there to a
+   read-only key for all accounts and deploy again.
 3. "Profit of the run on this day" differs: the bot of that run went by another result than the one that
    Kalshi published, or never got one. The market is named when it can only be one.
 4. A payout or a result is missing on ktrader's side: the repair job looks for it a day later

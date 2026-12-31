@@ -10,7 +10,7 @@ import type {
   CashCheck,
   DifferenceKind,
 } from "@ktrader/core/records/books-check"
-import { isCashOff } from "@ktrader/core/records/books-check"
+import { cashOnBothSides, isCashOff } from "@ktrader/core/records/books-check"
 import { PRICE_ONE } from "@ktrader/core/units"
 import { cents, dayOfYear, dollars } from "@ktrader/ui/lib/format"
 
@@ -132,7 +132,15 @@ export function orderWords({ orderId, runId }: BooksDifference): string | null {
   return runId === undefined ? null : `Run ${runId}`
 }
 
-export const cashWords = ({ ts, booked, kalshi, part }: CashCheck): string =>
-  isCashOff({ booked, kalshi })
-    ? `The cash differs. On ${momentWords(ts)} the bot counted ${dollars(booked)} and ${part ? "its part of the account at Kalshi was" : "the account at Kalshi held"} ${dollars(kalshi)}.`
-    : `The cash is the same on both sides: ${dollars(kalshi)} on ${momentWords(ts)}.`
+/** Names an amount of cash only when it is all of the account, and the difference otherwise. */
+export function cashWords(check: CashCheck): string {
+  const { ts, booked, kalshi, part } = check
+  const all = cashOnBothSides(check)
+  const when = momentWords(ts)
+  if (!isCashOff(check))
+    return `The cash is the same on both sides${all ? `: ${dollars(all.kalshi)}` : ""} on ${when}.`
+  if (all)
+    return `The cash differs. On ${when} the bot counted ${dollars(all.booked)} and the account at Kalshi held ${dollars(all.kalshi)}.`
+  const more = booked > kalshi ? "more" : "less"
+  return `The cash differs. On ${when} the bot counted ${dollars(Math.abs(booked - kalshi))} ${more} than ${part ? "its part of " : ""}the account at Kalshi held.`
+}

@@ -2,15 +2,22 @@
  * What the account at Kalshi did, read back to check ktrader's books against it.
  * Every request here is a GET. Safe in the browser, and like `rest.ts` it holds no key.
  *
- * It reads one subaccount on all of Kalshi's exchanges at once, because a bot can have
- * moved from one to another. Kalshi keeps in these lists what is not older than some
- * weeks, and has another address for the rest.
+ * It reads all of Kalshi's exchanges at once, and all subaccounts when a request names
+ * none, because a bot can have moved from one to another. A key that is locked to one
+ * subaccount is shown that one alone, without a word about the others: ask
+ * `readAllCash`. Kalshi keeps in these lists what is not older than some weeks,
+ * and has another address for the rest.
  */
 import { endingAt } from "@ktrader/core"
 import type { Ending, Micros, Position, Qty } from "@ktrader/core"
 import type { Settlement } from "@ktrader/core/records/books-check"
 
-import { fillReportFrom, orderNameFrom, positionFrom } from "./order-wire"
+import {
+  fillReportFrom,
+  orderNameFrom,
+  positionFrom,
+  subaccountOf,
+} from "./order-wire"
 import type { FillReport, OrderName } from "./order-wire"
 import type { KalshiRest } from "./rest"
 import {
@@ -19,6 +26,7 @@ import {
   readNumber,
   readPrice,
   readQty,
+  readRows,
   readText,
   readTime,
 } from "./wire"
@@ -27,15 +35,26 @@ import type { Row } from "./wire"
 /** The two ways of reading. `send`, which can also change something, is left out on purpose. */
 export type ReadOnlyRest = Pick<KalshiRest, "read" | "list">
 
+/** A fill with the subaccount that it is in. Null when Kalshi does not say. */
+export type AccountFill = FillReport & { subaccount: number | null }
+
+const accountFillFrom = (row: Row): AccountFill => ({
+  ...fillReportFrom(row),
+  subaccount: subaccountOf(row),
+})
+
 export interface AccountRange {
-  /** 0 is the main account. */
-  subaccount: number
+  /** 0 is the main account. Left out, it is about every one that the key may see. */
+  subaccount?: number
   fromTs: number
   signal?: AbortSignal
 }
 
-const queryOf = ({ subaccount, fromTs }: AccountRange) => ({
-  subaccount,
+const placeOf = ({ subaccount }: Pick<AccountRange, "subaccount">) =>
+  subaccount === undefined ? {} : { subaccount }
+
+const queryOf = ({ fromTs, ...range }: AccountRange) => ({
+  ...placeOf(range),
   limit: 1_000,
   min_ts: Math.floor(fromTs / 1_000),
 })
@@ -44,35 +63,35 @@ const queryOf = ({ subaccount, fromTs }: AccountRange) => ({
 export async function readFills(
   rest: ReadOnlyRest,
   range: AccountRange
-): Promise<FillReport[]> {
+): Promise<AccountFill[]> {
   const rows = await rest.list("/portfolio/fills", "fills", {
     query: queryOf(range),
     signal: range.signal,
   })
-  return rows.map(fillReportFrom)
+  return rows.map(accountFillFrom)
 }
 
 /** The most markets that Kalshi takes in one request for fills. */
 const MARKETS_AT_ONCE = 100
 
 /**
- * Every fill that the account ever had on these markets, of whichever age: what is older
- * than some weeks has another address, and the two may overlap.
+ * Every fill that there ever was on these markets, of whichever age: what is older than
+ * some weeks has another address, and the two may overlap.
  */
 export async function readFillsOn(
   rest: ReadOnlyRest,
-  { subaccount, signal }: Omit<AccountRange, "fromTs">,
+  { signal, ...place }: Omit<AccountRange, "fromTs">,
   tickers: readonly string[]
-): Promise<FillReport[]> {
-  const fills = new Map<string, FillReport>()
+): Promise<AccountFill[]> {
+  const fills = new Map<string, AccountFill>()
   for (let at = 0; at < tickers.length; at += MARKETS_AT_ONCE) {
     const ticker = tickers.slice(at, at + MARKETS_AT_ONCE).join(",")
     for (const path of ["/portfolio/fills", "/historical/fills"])
       for (const row of await rest.list(path, "fills", {
-        query: { subaccount, limit: 1_000, ticker },
+        query: { ...placeOf(place), limit: 1_000, ticker },
         signal,
       })) {
-        const fill = fillReportFrom(row)
+        const fill = accountFillFrom(row)
         fills.set(fill.id, fill)
       }
   }
@@ -136,6 +155,26 @@ export async function readCash(
     signal,
   })
   return readMoney(body, "balance_dollars")
+}
+
+export interface PlacedCash extends AccountPlace {
+  cash: Micros
+}
+
+/**
+ * The cash of every subaccount that the key may see, on each exchange that it is on. A key
+ * that is locked to one is shown that one alone, and any other always the main one too.
+ */
+export async function readAllCash(
+  rest: ReadOnlyRest,
+  signal?: AbortSignal
+): Promise<PlacedCash[]> {
+  const body = await rest.read("/portfolio/subaccounts/balances", { signal })
+  return readRows(body, "subaccount_balances").map((row) => ({
+    subaccount: readNumber(row, "subaccount_number"),
+    shard: readNumber(row, "exchange_index"),
+    cash: readMoney(row, "balance"),
+  }))
 }
 
 export const settlementFrom = (row: Row): Settlement => ({

@@ -3,8 +3,9 @@
  *
  * Its parts, in this order: the tools (`books` runs the job, `list`, `buy`, `settle` and
  * `note` make a market with its trade and its result, `saveFills` and `madeBy` what the bot
- * wrote down), then the books of the bots with real money, the cash of one, the cash of
- * several that share the account, the paper bot, many days at once, the account that is read,
+ * wrote down), then the books of the bots with real money, also in several accounts, the cash
+ * of one, while it comes from another exchange, of several that share the account, and of those
+ * that do not, the paper bot, many days at once, the account that is read,
  * and what happens without a store or a database.
  * What the owner hears of it: `books-news.test.ts`. The math: `core/src/records`.
  */
@@ -12,7 +13,7 @@ import type { BotStatus, Fill, MarketSpec } from "@ktrader/core"
 import { CONTRACT, DOLLAR, endingOf, PAYOUT_MS } from "@ktrader/core"
 import type { BotStatusDetails } from "@ktrader/core/bot"
 import { addBot } from "@ktrader/core/bots/list"
-import { isCashOff } from "@ktrader/core/records/books-check"
+import { cashOnBothSides, isCashOff } from "@ktrader/core/records/books-check"
 import type { BooksDifference } from "@ktrader/core/records/books-check"
 import { openAccount as openBooks } from "@ktrader/core/risk/account"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
@@ -59,10 +60,13 @@ const TODAY = "2027-01-05"
 /** 18 minutes past three in the morning after it: the first run that compares it. */
 const AFTER = NOON + 15 * HOUR + 18 * MINUTE
 const SUBACCOUNT = 3
+/** The one that the second bot trades in where a test says so. */
+const OTHER_SUBACCOUNT = 5
 const ME: Viewer = { userId: "owner", role: "owner" }
 const REAL = { ...ME, side: "real" } as const
 /** A second bot with real money. It is on the list once `addEther` has run, with 40% of the capital. */
 const ETHER = { ...REAL, botId: "b00001" } as const
+const SOLANA = { ...REAL, botId: "b00002" } as const
 
 let test: TestDatabase
 let db: Db
@@ -142,10 +146,11 @@ function list(openTs = NOON, of: UpDownSeries = BITCOIN_15M): MarketSpec {
 const buy = (
   { ticker }: MarketSpec,
   clientId: string,
-  contracts = 10
+  contracts = 10,
+  subaccount = SUBACCOUNT
 ): MockOrder =>
   exchange.floor.place({
-    ...{ clientId, ticker, subaccount: SUBACCOUNT, qty: contracts * CONTRACT },
+    ...{ clientId, ticker, subaccount, qty: contracts * CONTRACT },
     ...{ book: "bid", price: 4_000, tif: "ioc", postOnly: false },
     ...{ reduceOnly: false, expiresTs: null, groupId: null },
   })
@@ -269,6 +274,11 @@ const addEther = () =>
       ...{ series: ELSEWHERE.series, version: null, createdTs: NOON },
     })
   )
+
+/** What a bot says of the account at Kalshi that it trades in. */
+const inAccount = (used: number): Pick<BotStatusDetails, "accounts"> => ({
+  accounts: { used, usable: null, isBound: false },
+})
 
 /** A person sells 10 contracts in the subaccount of the bots. */
 const sellByHand = ({ ticker }: MarketSpec) =>
@@ -721,6 +731,77 @@ describe("the books of the bots with real money", () => {
   })
 })
 
+describe("the books of bots with real money in several accounts at Kalshi", () => {
+  /** One contract for each bot, and a bet of a person on the first one in the main account. */
+  async function trade(): Promise<[bitcoin: MarketSpec, ether: MarketSpec]> {
+    exchange.floor.openSubaccount(OTHER_SUBACCOUNT, 100 * DOLLAR)
+    await addEther()
+    const [bitcoin, ether] = [list(), list(NOON, ELSEWHERE)]
+    now += MINUTE
+    buy(bitcoin, "by hand", 20, 0)
+    await saveFills([
+      fillOf(buy(bitcoin, "m1-A-1")),
+      fillOf(buy(ether, "m1-B-1", 10, OTHER_SUBACCOUNT)),
+    ])
+    await writeBotStatus(store, ETHER, {
+      ...status({}),
+      ...inAccount(OTHER_SUBACCOUNT),
+    })
+    await settle(bitcoin)
+    exchange.floor.settle(ether.ticker, "yes")
+    await note(ether)
+    now = AFTER
+    return [bitcoin, ether]
+  }
+
+  it("agree when each trade is in the account of its bot, whatever a person has in another", async () => {
+    await trade()
+    expect((await books()).failed).toBeUndefined()
+    expect((await readBooksCheck(store, REAL))?.days).toMatchObject([
+      { orders: 2, markets: 2, waiting: 0, differences: [] },
+    ])
+  })
+
+  it("miss the payout of a bot also where a person was paid for the same contract in another", async () => {
+    const [bitcoin] = await trade()
+    const { settlements } = exchange.floor
+    settlements.splice(
+      settlements.findIndex(
+        ({ ticker, subaccount }) =>
+          ticker === bitcoin.ticker && subaccount === SUBACCOUNT
+      ),
+      1
+    )
+    await books()
+    expect(await differences()).toEqual([
+      {
+        ...{ kind: "payout", ticker: bitcoin.ticker, orderId: null },
+        ...{ booked: 10 * DOLLAR, kalshi: null },
+      },
+    ])
+  })
+
+  it("are not called wrong by a key that sees one account alone", async () => {
+    await trade()
+    exchange.lockedTo = SUBACCOUNT
+    expect((await books()).failed).toMatch(
+      /It sees only subaccount 3 at Kalshi\. Set KALSHI_API_KEY_ID/
+    )
+    expect((await readBooksCheck(store, REAL))?.days ?? []).toEqual([])
+  })
+
+  it("agree by such a key when all bots trade in its account", async () => {
+    const market = list()
+    now += MINUTE
+    await saveFills([fillOf(buy(market, "m1-A-1"))])
+    await settle(market)
+    exchange.lockedTo = SUBACCOUNT
+    now = AFTER
+    expect((await books()).failed).toBeUndefined()
+    expect(await differences()).toEqual([])
+  })
+})
+
 describe("the cash of a bot with real money", () => {
   const cash = async () => (await readBooksCheck(store, REAL))?.cash
 
@@ -733,6 +814,7 @@ describe("the cash of a bot with real money", () => {
       ts: AFTER,
       booked: 100 * DOLLAR,
       kalshi: 100 * DOLLAR,
+      elsewhere: 0,
     })
     now += HOUR
     await writeBotStatus(store, REAL, status({ cash: 1 }))
@@ -847,6 +929,94 @@ describe("the cash of a bot with real money", () => {
   })
 })
 
+describe("the cash of a bot while Kalshi keeps some of it on another exchange", () => {
+  const cash = async () => (await readBooksCheck(store, REAL))?.cash
+  const MOVE = { clientId: "6b747264-1", from: 0, to: 2, amount: 95 * DOLLAR }
+  const say = (cash: number) =>
+    writeBotStatus(store, REAL, {
+      ...status({ cash, heartbeatTs: now + 20 * MINUTE }),
+      ...inAccount(0),
+    })
+  /** What the bot has noted of the move that it asked for. */
+  const noteMove = (open: object | null) => {
+    const cashMoves = { open, seen: null, left: [] }
+    return saveState({ ...saved(), ...{ cashMoves } })
+  }
+  beforeEach(async () => {
+    await saveFills([])
+    now = AFTER
+    // Kalshi lets a bot move cash in the main account only.
+    exchange.floor.open(5 * DOLLAR, 95 * DOLLAR)
+  })
+
+  it("is compared where the bot trades, with what lies elsewhere beside it", async () => {
+    await say(5 * DOLLAR)
+    await books()
+    const found = {
+      ...{ ts: AFTER, booked: 5 * DOLLAR, kalshi: 5 * DOLLAR },
+      elsewhere: 95 * DOLLAR,
+    }
+    expect(await cash()).toEqual(found)
+    expect(cashOnBothSides(found)).toEqual({
+      ...{ booked: 100 * DOLLAR, kalshi: 100 * DOLLAR },
+    })
+  })
+
+  it("is no difference while it is on its way, and nobody says how much there is in all", async () => {
+    exchange.floor.transferring = "pending"
+    exchange.floor.transfer(MOVE)
+    await noteMove(MOVE)
+    await say(5 * DOLLAR)
+    await books()
+    expect(await cash()).toEqual({
+      ...{ ts: AFTER, booked: 5 * DOLLAR, kalshi: 5 * DOLLAR },
+    })
+  })
+
+  it("is no difference when it arrives before the bot has heard of it", async () => {
+    exchange.floor.transfer(MOVE)
+    await noteMove(MOVE)
+    await say(5 * DOLLAR)
+    let looks = 0
+    meanwhile = async () => {
+      looks += 1
+      if (looks < 2) return
+      await noteMove(null)
+      await say(100 * DOLLAR)
+    }
+    await books()
+    expect(looks).toBe(2)
+    expect(await cash()).toMatchObject({
+      ...{ booked: 100 * DOLLAR, kalshi: 100 * DOLLAR, elsewhere: 0 },
+    })
+    expect((await cash())?.offSince).toBeUndefined()
+  })
+
+  it("is a difference when the bot never books what arrived", async () => {
+    exchange.floor.transfer(MOVE)
+    await say(5 * DOLLAR)
+    await books()
+    expect(await cash()).toMatchObject({
+      ...{ booked: 5 * DOLLAR, kalshi: 100 * DOLLAR, elsewhere: 0 },
+    })
+    expect((await cash())?.offSince).toBeDefined()
+  })
+
+  it("is not compared while the books still have the cash of the exchange before", async () => {
+    await say(5 * DOLLAR)
+    await saveState({ ...saved(), ...{ shard: 0, awaitsCash: true } })
+    await books()
+    expect(await cash()).toBeNull()
+    // Now they have heard what lies there.
+    await saveState({ ...saved(), ...{ shard: 0 } })
+    await say(95 * DOLLAR)
+    await books()
+    expect(await cash()).toMatchObject({
+      ...{ booked: 95 * DOLLAR, kalshi: 95 * DOLLAR, elsewhere: 5 * DOLLAR },
+    })
+  })
+})
+
 describe("the cash of several bots that share the account", () => {
   const cashOf = async (owner: typeof REAL) =>
     (await readBooksCheck(store, owner))?.cash ?? null
@@ -856,11 +1026,13 @@ describe("the cash of several bots that share the account", () => {
     cash: number,
     of: number,
     whole = 10_000,
-    over: Partial<BotStatus> = {}
+    over: Partial<BotStatus> = {},
+    account = SUBACCOUNT
   ) => {
     const said: BotStatus & BotStatusDetails = {
       ...status({ cash, heartbeatTs: now + 20 * MINUTE, ...over }),
       ...{ listed: true, capital: { all: 0, of, whole } },
+      ...inAccount(account),
     }
     return writeBotStatus(store, owner, said)
   }
@@ -948,7 +1120,7 @@ describe("the cash of several bots that share the account", () => {
     const found = await cashOf(ETHER)
     expect(found).toEqual({
       ...{ ts: found?.ts, booked: 99 * DOLLAR, kalshi: 100 * DOLLAR },
-      offSince: found?.ts,
+      ...{ elsewhere: 0, offSince: found?.ts },
     })
   })
 
@@ -968,6 +1140,51 @@ describe("the cash of several bots that share the account", () => {
     await say(ETHER, 41 * DOLLAR, 4_000)
     await books()
     expect((await cashOf(ETHER))?.offSince).toBeDefined()
+  })
+
+  it("is all of the account for each one that trades in an account of its own", async () => {
+    exchange.floor.openSubaccount(OTHER_SUBACCOUNT, 70 * DOLLAR, 30 * DOLLAR)
+    // Neither leaves a part to the other, whatever their shares say.
+    await say(REAL, 100 * DOLLAR, 6_000, 6_000)
+    await say(ETHER, 70 * DOLLAR, 4_000, 4_000, {}, OTHER_SUBACCOUNT)
+    expect((await books()).failed).toBeUndefined()
+    expect(await cashOf(REAL)).toEqual({
+      ...{ ts: AFTER, booked: 100 * DOLLAR, kalshi: 100 * DOLLAR },
+      elsewhere: 0,
+    })
+    expect(await cashOf(ETHER)).toEqual({
+      ...{ ts: AFTER, booked: 70 * DOLLAR, kalshi: 70 * DOLLAR },
+      elsewhere: 30 * DOLLAR,
+    })
+  })
+
+  it("does not count what a bot in another account holds", async () => {
+    // Another bot shares the account with the first one, so what is held there counts.
+    await changeBotList(store, ME, (bots) =>
+      addBot(bots, {
+        ...{ id: SOLANA.botId, name: "Solana", side: "real", share: 2_000 },
+        ...{ series: quarterHourOf("SOL").series, version: null },
+        createdTs: NOON,
+      })
+    )
+    exchange.floor.openSubaccount(OTHER_SUBACCOUNT, 70 * DOLLAR)
+    now = NOON
+    const ether = list(NOON, ELSEWHERE)
+    now += MINUTE
+    // A person holds the contract of the second bot in the account of the other two.
+    const byHand = buy(ether, "by hand")
+    now = AFTER
+    const there = 96 * DOLLAR - byHand.fees.taker
+    const part = (of: number) => Math.floor((there * of) / 8_000 / 100) * 100
+    await say(REAL, part(6_000), 6_000, 8_000)
+    await say(SOLANA, part(2_000), 2_000, 8_000)
+    await say(ETHER, 70 * DOLLAR, 4_000, 4_000, {}, OTHER_SUBACCOUNT)
+    await books()
+    for (const owner of [REAL, SOLANA, ETHER]) {
+      const found = await cashOf(owner)
+      expect(found?.ts).toBe(AFTER)
+      expect(isCashOff(found ?? { booked: 0, kalshi: DOLLAR })).toBe(false)
+    }
   })
 
   it("is left open for one that has not looked at the account yet", async () => {

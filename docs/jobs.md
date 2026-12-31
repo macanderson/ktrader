@@ -565,8 +565,8 @@ difference or a market without a result it is compared again every hour for thre
 because the repair job finds a lost result a day later. After that it stays as it is. The
 first run begins a week back, or with the first run.
 
-**Any number of bots** ("Many bots" in `docs/bot.md`). All bots with real money trade one
-account, so their days are compared together and lie with the bot `real`. So are the days of
+**Any number of bots** ("Many bots" in `docs/bot.md`). The days of all bots with real money
+are compared together, in whichever accounts at Kalshi they trade, and lie with the bot `real`. So are the days of
 all paper bots, which lie with the bot `paper`. The cash alone is about one bot, and lies with
 it. `readBooksOf` in `packages/db/src/books-check.ts` puts both together for one bot.
 
@@ -586,10 +586,16 @@ bot had wrong or never got, on every kind of contract.
   the bots trade more than those. A market without a result there is no difference. It counts as
   `unfollowed`, and the profit alone speaks for it.
 
-**With real money** it reads the account at Kalshi: the fills, the settlements and the cash
-of the subaccount that the bots trade in (`packages/kalshi/src/account-record.ts`). Every
-request is a `GET`, signed with the read key of the web app. A bot takes its cash from
-Kalshi all day long, so a fee that it booked wrong leaves no trace there. Only this finds it.
+**With real money** it reads the account at Kalshi: the fills, the settlements and the cash of
+every subaccount that the key may see, on all of Kalshi's exchanges
+(`packages/kalshi/src/account-record.ts`). Every request is a `GET`, signed with the read key of
+the web app. A bot takes its cash from Kalshi all day long, so a fee that it booked wrong leaves
+no trace there. Only this finds it.
+
+- Each bot trades in the account that its status names (`accounts.used`), and one that names none
+  in `KALSHI_TRADE_SUBACCOUNT`. A settlement counts only in an account where a bot traded the
+  market. A key that is locked to one account is told nothing of the others, so when an order is
+  missing at Kalshi and the key does not see all accounts, the day fails and says so (`checkKey`).
 
 - An order is compared as a whole: contracts, what they traded for, fees. An order that
   ktrader has no fill of is one of a bot's when its own id begins with a run of any bot with
@@ -603,8 +609,12 @@ Kalshi all day long, so a fee that it booked wrong leaves no trace there. Only t
   however old (`readFillsOn`). Kalshi's results are read in turn with the bulk readers. When no
   turn comes, such a market waits, a difference that was found before stays, and the next run
   asks again. A day that waits for a day is a failure.
-- The cash of every bot that trades is compared once a day, and every hour after it differed.
-  Bots that share the account each have the cash of their part in their books, so the job works
+- The cash of every bot that trades is compared once a day, and every hour after it differed: in
+  its own account, on the exchange of its markets, because its books hold only that. A move of
+  cash to there (`apps/bot/src/cash-moves.ts`) changes both sides, and a bot whose books have not
+  heard the cash of a new place yet is left open (`awaitsCash`). What lies on the other exchanges
+  is kept beside it, so that whoever shows an amount shows all of it (`cashOnBothSides`).
+  Bots that share an account each have the cash of their part in their books, so the job works
   that part out as they do (`cashOfPart` in `packages/core/src/bots/capital.ts`): from the cash
   and the positions at Kalshi, the series that each bot trades, and the part that the bot says
   it uses (`capital` in its status).
@@ -612,7 +622,8 @@ Kalshi all day long, so a fee that it booked wrong leaves no trace there. Only t
   two looks in a row the bot held nothing and Kalshi's number for it was the same, and when it
   booked its last result more than six minutes ago: it adds a payout at once, and Kalshi may
   take five minutes to make it (`PAYOUT_MS`). While the bot holds something it goes by its own
-  sum, so an order under way, a trade by hand or a deposit makes a difference that is none. When
+  sum, so an order under way, a trade by hand, a deposit or a move of cash makes a difference that
+  is none. When
   nothing can be said, the next run tries again.
 - A difference is one of a cent or more. Smaller ones are added up over the day.
 
@@ -793,7 +804,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `archive/<series>/<day>.json.gz`            | archive           | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                                           |
 | `jobs/archive.json`                         | archive           | `ArchiveState`: `{ through, days, cleanedTs }`                                                                                                   |
 | `jobs/repair.json`                          | repair            | `{ through }`: how far it has looked for missing results                                                                                         |
-| `bot/<userId>/books-check.json`             | books             | `BooksCheck`: the days on paper, both sides of each difference. Under `real/` those with real money. The newest 400. Cash: per bot   |
+| `bot/<userId>/books-check.json`             | books             | `BooksCheck`: the days on paper, both sides of each difference. Under `real/` those with real money. The newest 400. Cash: per bot               |
 | `jobs/runs/<job>.json`                      | every job         | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                                           |
 | `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until }`: who reads Kalshi's past right now                                                                                           |
 | `watch/gap-signs.json`                      | watch             | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                                          |
@@ -908,7 +919,7 @@ Notes for whoever wires a page:
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set        |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled |
 |                                           | The books job, once a bot has traded with real money   |
-| `KALSHI_TRADE_SUBACCOUNT`                 | The books job. The same value as on the bot's server   |
+| `KALSHI_TRADE_SUBACCOUNT`                 | The books job, for a bot that does not name its own    |
 | `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md` |
 | `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"    |
 | `SHEPHERD_WAKE_LIMIT_USD`                 | The shepherd, see "The shepherd's job"                 |

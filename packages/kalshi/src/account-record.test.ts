@@ -2,6 +2,7 @@ import { CONTRACT, DOLLAR } from "@ktrader/core"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
+  readAllCash,
   readCash,
   readFills,
   readFillsOn,
@@ -95,6 +96,26 @@ describe("what the account at Kalshi did", () => {
     expect(
       exchange.requests.filter(({ call }) => !call.startsWith("GET "))
     ).toEqual([])
+  })
+})
+
+describe("all cash that the key may see", () => {
+  it("is each subaccount on each exchange that it is on, or that of a locked key alone", async () => {
+    const { exchange, floor, rest } = await setUp()
+    floor.openSubaccount(5, 7 * DOLLAR, 3 * DOLLAR)
+    const all = await readAllCash(rest)
+    expect(new Set(all.map(({ subaccount }) => subaccount))).toEqual(
+      new Set([0, 3, 5])
+    )
+    const own = [
+      { subaccount: 5, shard: 2, cash: 7 * DOLLAR },
+      { subaccount: 5, shard: 0, cash: 3 * DOLLAR },
+    ]
+    expect(all.filter(({ subaccount }) => subaccount === 5)).toEqual(
+      expect.arrayContaining(own)
+    )
+    exchange.lockedTo = 5
+    expect(await readAllCash(rest)).toHaveLength(own.length)
   })
 })
 

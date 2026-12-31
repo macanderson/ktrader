@@ -107,16 +107,35 @@ it("says where a difference is, and which order or run it is about", () => {
 })
 
 it("says whether the cash is the same, and since when", () => {
-  expect(cashWords({ ts: NOW, booked: 5 * DOLLAR, kalshi: 5 * DOLLAR })).toBe(
+  const same = { ts: NOW, booked: 5 * DOLLAR, kalshi: 5 * DOLLAR, elsewhere: 0 }
+  expect(cashWords(same)).toBe(
     "The cash is the same on both sides: $5.00 on Dec 30, 3:18 AM."
   )
-  expect(cashWords({ ts: NOW, booked: 5 * DOLLAR, kalshi: 4 * DOLLAR })).toBe(
+  expect(cashWords({ ...same, kalshi: 4 * DOLLAR })).toBe(
     "The cash differs. On Dec 30, 3:18 AM the bot counted $5.00 and the account at Kalshi held $4.00."
   )
+})
+
+it("names all cash of the account as one amount, and none that is only a part of it", () => {
+  const same = { ts: NOW, booked: 5 * DOLLAR, kalshi: 5 * DOLLAR }
+  const off = { ...same, kalshi: 4 * DOLLAR }
+  const elsewhere = 95 * DOLLAR
+  expect(cashWords({ ...same, elsewhere })).toBe(
+    "The cash is the same on both sides: $100.00 on Dec 30, 3:18 AM."
+  )
+  expect(cashWords({ ...off, elsewhere })).toBe(
+    "The cash differs. On Dec 30, 3:18 AM the bot counted $100.00 and the account at Kalshi held $99.00."
+  )
+  // The bot was moving cash, so nobody could tell what there was in all.
+  expect(cashWords(same)).toBe(
+    "The cash is the same on both sides on Dec 30, 3:18 AM."
+  )
+  expect(cashWords(off)).toBe(
+    "The cash differs. On Dec 30, 3:18 AM the bot counted $1.00 more than the account at Kalshi held."
+  )
   const part = { of: 4_000, whole: 10_000 }
-  expect(
-    cashWords({ ts: NOW, booked: 5 * DOLLAR, kalshi: 4 * DOLLAR, part })
-  ).toBe(
-    "The cash differs. On Dec 30, 3:18 AM the bot counted $5.00 and its part of the account at Kalshi was $4.00."
+  expect(cashWords({ ...same, part })).toBe(cashWords(same))
+  expect(cashWords({ ...off, booked: 3 * DOLLAR, part })).toBe(
+    "The cash differs. On Dec 30, 3:18 AM the bot counted $1.00 less than its part of the account at Kalshi held."
   )
 })
