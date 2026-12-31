@@ -246,7 +246,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys the side ahead at 70¢ to 90¢ with two to five minutes left, then takes 4¢ or stops at 6¢.",
+        note: "Buys the side ahead at 70¢ to 90¢ with two to five minutes left, then takes 4¢, stops at 6¢ or sells after 60 seconds.",
         rule: IDEAS["late-favorite"],
       },
     ]
@@ -274,7 +274,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys against a move of 8¢ in a minute, then takes 5¢ or stops at 5¢.",
+        note: "Buys against a move of 8¢ in a minute, then takes 5¢, stops at 5¢ or sells after 2 minutes.",
         rule: IDEAS["snap-back"],
       },
     ]
@@ -288,7 +288,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys with a move of the coin's price within ten seconds, then takes 6¢ or stops at 4¢.",
+        note: "Buys with a move of the coin's price within ten seconds, then takes 6¢, stops at 4¢, or sells after 60 seconds or when the signal turns.",
         rule: IDEAS["follow-bitcoin"],
       },
     ]
@@ -302,7 +302,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys against the last window's large move as the next one opens, then takes 10¢ or stops at 10¢.",
+        note: "Buys against the last window's large move as the next one opens, then takes 10¢, stops at 10¢ or sells 60 seconds before the close.",
         rule: IDEAS["after-a-big-window"],
       },
     ]
@@ -316,7 +316,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys the side that large orders bought in the last minute, then takes 5¢ or stops at 5¢.",
+        note: "Buys the side that large orders bought in the last minute, then takes 5¢, stops at 5¢, or sells after 2 minutes or when the signal turns.",
         rule: IDEAS["big-orders"],
       },
     ]
@@ -330,7 +330,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Waits at the best bid of both sides, then takes 2¢ or stops at 4¢.",
+        note: "Waits at the best bid of both sides, then takes 2¢, stops at 4¢ or sells after 2 minutes.",
         rule: IDEAS["both-sides"],
       },
     ]

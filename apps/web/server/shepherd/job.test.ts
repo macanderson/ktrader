@@ -32,12 +32,18 @@ const DOWN: Thought = {
   problem: { text: "No model could answer.", again: true },
 }
 
+const ENV = {
+  SHEPHERD_WAKE_LIMIT_USD: "2",
+  STELLA_URL: "https://stella.test",
+  STELLA_TOKEN: "a-made-up-token",
+}
+
 let tools: TestTools
 let think: ReturnType<typeof vi.fn<Think>>
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined)
   const made = testTools()
-  tools = { ...made, env: { SHEPHERD_WAKE_LIMIT_USD: "2" } }
+  tools = { ...made, env: ENV }
   tools.clock.now = AFTERNOON
   await writeBotStatus(
     tools.store,
@@ -129,6 +135,8 @@ describe("a day", () => {
       ["candidates_list", true],
       ["system_health", true],
       ["approvals_list", true],
+      // These tests have no server for coding sessions.
+      ["coding_list", false],
       ["shepherd_read", true],
     ])
 
@@ -199,7 +207,9 @@ describe("a wake that comes to no report", () => {
 
     const between = await run(AFTERNOON + TRY_AGAIN_MS - 1)
     expect(between.did.wake).toBeNull()
-    expect(between.failed).toBe(DOWN.problem?.text)
+    expect(between.failed).toBe(
+      "Nothing wakes the shepherd now. Its last wake did not end well: No model could answer."
+    )
 
     const again = await run(AFTERNOON + TRY_AGAIN_MS)
     expect(again.did.wake?.tries).toBe(2)
@@ -211,7 +221,7 @@ describe("a wake that comes to no report", () => {
     think.mockRejectedValueOnce(new Error("the process died"))
     await expect(run()).rejects.toThrow("the process died")
     expect((await wakes())[0]).toMatchObject({ endedTs: null, report: null })
-    expect((await run(AFTERNOON + HOUR / 2)).failed).toBe(CUT_OFF)
+    expect((await run(AFTERNOON + HOUR / 2)).failed).toContain(CUT_OFF)
     expect((await run(AFTERNOON + HOUR)).did.wake?.tries).toBe(2)
   })
 
@@ -243,14 +253,20 @@ it("does not wait for a slow part of the brief", async () => {
   expect((await runThrough()).failed).toBeUndefined()
   const [wake] = await wakes()
   expect(wake?.brief.filter(({ ok }) => !ok)).toMatchObject(
-    // Each of these asks a bot for something.
     [
-      ...["accounts_read", "bots_list", "bot_status", "bot_status"],
-      "strategies_list",
-    ].map((capability) => ({
-      capability,
-      text: expect.stringContaining("60 seconds") as string,
-    }))
+      // Each of these asks a bot for something.
+      ...[
+        ...["accounts_read", "bots_list", "bot_status", "bot_status"],
+        "strategies_list",
+      ].map((capability) => ({
+        capability,
+        text: expect.stringContaining("60 seconds") as string,
+      })),
+      {
+        capability: "coding_list",
+        text: expect.stringContaining("no server for coding") as string,
+      },
+    ]
   )
   expect(wake?.report).toBe(GOOD.report)
 })
@@ -269,6 +285,21 @@ describe("the shepherd sleeps", () => {
     tools = { ...tools, env: { SHEPHERD_WAKE_LIMIT_USD: "a lot" } }
     expect((await run()).failed).toContain("SHEPHERD_WAKE_LIMIT_USD")
     expect(think).not.toHaveBeenCalled()
+  })
+
+  it("while it cannot reach a model, and wakes for the day once the settings are there", async () => {
+    tools = { ...tools, env: { SHEPHERD_WAKE_LIMIT_USD: "2" } }
+    for (let hour = 0; hour < 5; hour++)
+      expect((await run(AFTERNOON + hour * HOUR)).failed).toContain(
+        "Set STELLA_URL and STELLA_TOKEN"
+      )
+    expect(await wakes()).toEqual([])
+    expect(await readShepherdState(tools.store, OWNER)).toEqual(NEVER_AWAKE)
+
+    tools = { ...tools, env: ENV }
+    const report = await run(AFTERNOON + 5 * HOUR)
+    expect(report.did.wake).toMatchObject({ day: "2026-12-31", tries: 1 })
+    expect(report.failed).toBeUndefined()
   })
 
   it("while another run is awake", async () => {

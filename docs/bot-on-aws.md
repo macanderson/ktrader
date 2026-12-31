@@ -277,15 +277,19 @@ setting the bot saves in the Blob store first, as on any other computer.
 
 The bot looks at once when a price of a market it follows changes, at the exact end of
 each turn, and every quarter of a second in any case. For each order its log has one line
-with the event `order_times`. The field `times` holds five moments in milliseconds:
+with the event `order_times`. The field `times` holds seven moments in milliseconds:
 
-| Field        | When                                                 |
-| ------------ | ---------------------------------------------------- |
-| `priceTs`    | The newest price that the decision could see came in |
-| `decidedTs`  | The decision was made                                |
-| `savedTs`    | The books with the order in them were saved          |
-| `sentTs`     | The order was handed over to be sent                 |
-| `answeredTs` | The exchange had answered. Empty when no answer came |
+| Field          | When                                                                        |
+| -------------- | --------------------------------------------------------------------------- |
+| `indexTs`      | The second that the index reading in the odds describes. Empty without odds |
+| `indexHeardTs` | That reading came in                                                        |
+| `priceTs`      | The newest price that the decision could see came in                        |
+| `decidedTs`    | The decision was made                                                       |
+| `savedTs`      | The books with the order in them were saved                                 |
+| `sentTs`       | The order was handed over to be sent                                        |
+| `answeredTs`   | The exchange had said something of the order. Empty when it said nothing    |
+
+The signal log keeps four of them for good: "From the index to each order" in `docs/bot.md`.
 
 `packages/db/src/journal-store.ts` says at its top what happens in every case.
 
@@ -341,7 +345,7 @@ messages: the Bot page shows how they are. Each message names the bot.
 | the cash of a bot differs from Kalshi's                       | A bot with real money counts other cash than the account at Kalshi has for it, also while it holds nothing                             | The same place                                                                                      |
 | an edge may have faded                                        | A sign of the watch has rung for a bot or for a series. The message says what it saw. Some come by chance, as often as you chose       | Ask the agent in the app how the watch stands (`watch_read`). The bot trades on until you change it |
 | a sign of the watch is in doubt                               | The same sign, earlier and less sure. Only when you chose that in the settings                                                         | Nothing yet                                                                                         |
-| what the bots have learned is old or gone                     | Neither the web app nor the bot's server has learned for a day and a half. The bots trade on with the last weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| what the bots have learned is old or gone                     | Nothing was learned for a day and a half, or no finished market has taught anything for one day. The bots trade on. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the learning is up to date again                              | The learning has caught up                                                                                                             | Nothing                                                                                             |
 | the bot's server learns in place of the web app               | The minute job has learned nothing for a day and a half, or the nights job missed two nights. The server does it. Needs no parameter   | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the web app learns again                                      | Its jobs have learned by themselves what the server did for them. The nights job shows that after the next midnight UTC                | Nothing                                                                                             |

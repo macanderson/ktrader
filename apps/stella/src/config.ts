@@ -16,6 +16,8 @@ export interface Config {
   engine: { host: string; port: number }
   /** How many sessions work at the same time. More wait for a place. */
   atOnce: number
+  /** How long one turn may run. */
+  turnMinutes: number
   /** Where the secrets are in AWS's Parameter Store. */
   parameters: string
   /** Whose repositories may bring hooks, tools and rules of their own. Any other checkout is only read. */
@@ -27,16 +29,20 @@ export interface Config {
   efforts: string
 }
 
+/** A timer of Node takes 2^31 ms at most. With more it goes off at once. */
+const LONGEST_TURN_MINUTES = Math.floor((2 ** 31 - 1) / 60_000)
+
 export function readConfig(env: NodeJS.ProcessEnv): Config {
   const need = (name: string): string => {
     const value = env[name]?.trim()
     if (!value) throw new Error(`${name} is not set.`)
     return value
   }
-  const whole = (name: string): number => {
+  const whole = (name: string, most = Number.MAX_SAFE_INTEGER): number => {
     const value = Number(need(name))
     if (!Number.isInteger(value) || value < 1)
       throw new Error(`${name} has to be a whole number above 0.`)
+    if (value > most) throw new Error(`${name} may be ${most} at most.`)
     return value
   }
   return {
@@ -46,6 +52,7 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
     localPort: whole("CODING_LOCAL_PORT"),
     engine: { host: "127.0.0.1", port: whole("CODING_ENGINE_PORT") },
     atOnce: whole("CODING_AT_ONCE"),
+    turnMinutes: whole("CODING_TURN_MINUTES", LONGEST_TURN_MINUTES),
     parameters: need("CODING_PARAMETERS"),
     trusted: need("CODING_TRUSTED")
       .split(",")

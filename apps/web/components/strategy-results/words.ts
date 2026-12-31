@@ -111,6 +111,16 @@ const newerOf = (
   b: DatedTest | null | undefined
 ): DatedTest | null => (a && b ? (a.ts > b.ts ? a : b) : (a ?? b ?? null))
 
+/** Why the night could not test it, on the first coin where it could not. Null when it could. */
+export function nightProblem({
+  nightly,
+}: Pick<StrategyRow, "nightly">): string | null {
+  const [problem] = nightly.flatMap(({ line }) =>
+    line !== null && "problem" in line ? [line.problem] : []
+  )
+  return problem ?? null
+}
+
 /**
  * The newest test of a strategy: your backtest or the night's, whichever is newer.
  * The night's is the one on the coin of your backtest, and without one on the first
@@ -302,6 +312,8 @@ export function testWords({
     return `No trade in its test since ${dayOfYear(Math.min(...since))}.`
   if (newest !== null)
     return `Its newest ${newest.kind === "nightly" ? "nightly test" : "backtest"} ended without a trade.`
+  const problem = nightProblem({ nightly })
+  if (problem !== null) return `No test. ${problem}`
   return ref.startsWith("version:")
     ? "No test of the last weeks yet. The scheduled jobs work them out, a day at a time."
     : "No saved test yet. Test it on the Backtest page."
@@ -456,10 +468,10 @@ export const unscoredWords = (
 
 /** The same for a strategy, by its newest test. */
 export function noScoresWords(row: Tests): string {
-  const [problem] = row.nightly.flatMap(({ line }) =>
-    line !== null && "problem" in line ? [line.problem] : []
+  return unscoredWords(
+    newestTest(row)?.account ?? null,
+    nightProblem(row) ?? undefined
   )
-  return unscoredWords(newestTest(row)?.account ?? null, problem)
 }
 
 /** How many days of prices scores are read from, and which. */

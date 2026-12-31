@@ -60,9 +60,13 @@ export function openStore(dir: string): Store {
 
   for (const id of readdirSync(root)) {
     try {
-      const saved = JSON.parse(
-        readFileSync(file(id, "session.json"), "utf8")
-      ) as Saved
+      const saved = {
+        // Sessions from before this was written down.
+        isCostReported: true,
+        ...(JSON.parse(
+          readFileSync(file(id, "session.json"), "utf8")
+        ) as Partial<Saved>),
+      } as Saved
       sessions.set(id, saved)
     } catch {
       // The machine stopped before the session was written down for the first time.
