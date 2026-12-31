@@ -37,8 +37,6 @@ import {
   isLocked,
   listRules,
   listTrials,
-  loadDataset,
-  readShard,
   recordTrial,
   saveRule,
 } from "@ktrader/db"
@@ -55,11 +53,8 @@ import {
 import { lockedFromAt } from "@ktrader/live/jobs/history"
 import { readOffers } from "@ktrader/live/book-offers"
 import { isRunMoney, isStats, isVerdict } from "@ktrader/live/result-checks"
-import {
-  loadWholeDataset,
-  loadWholeDatasets,
-  type WholeDataset,
-} from "@ktrader/live/jobs/kept-days"
+import { backtestHistory } from "@ktrader/live/jobs/backtest-history"
+import { type WholeDataset } from "@ktrader/live/jobs/kept-days"
 
 import type {
   BacktestSetup,
@@ -300,7 +295,7 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
   if (store.kind === "memory") setup.missing.push("file_storage")
   else
     try {
-      const readings = await loadWholeDatasets(store)
+      const readings = await backtestHistory(store).datasets()
       const views = await Promise.all(
         readings.map(async (reading) =>
           datasetView(
@@ -409,11 +404,9 @@ export async function startRun(
   const request = isLockedStart(body) ? body : isOpenStart(body) ? body : null
   if (!request) return BAD_START
   if (store.kind === "memory") return NO_FILE_STORAGE
-  const [own, whole] = await Promise.all([
-    loadDataset(store, request.datasetId),
-    loadWholeDataset(store, request.datasetId),
-  ])
-  if (!own || !whole) return NO_DATASET
+  const history = await backtestHistory(store).dataset(request.datasetId)
+  if (!history) return NO_DATASET
+  const { own, whole } = history
   const manifest = request.locked ? own : whole
   const { info } = manifest
   const days = manifest.shards.map(dayOf(manifest))
@@ -571,7 +564,8 @@ export async function readDay(
   if (!can(viewer, "backtest")) return NOT_ALLOWED
   if (store.kind === "memory") return NO_FILE_STORAGE
   if (!isId(datasetId) || !isId(name)) return DATA_CHANGED
-  const manifest = await loadWholeDataset(store, datasetId)
+  const history = backtestHistory(store)
+  const manifest = (await history.dataset(datasetId))?.whole
   if (!manifest) return NO_DATASET
   const shard = manifest.shards.find((one) => one.name === name)
   if (!shard) return DATA_CHANGED
@@ -585,7 +579,7 @@ export async function readDay(
     if (!run?.locked || run.end !== null || age < 0 || age > LOOK_MS)
       return LOCKED_DAY
   }
-  const body = await readShard(store, manifest, shard)
+  const body = await history.day(manifest, shard)
   return body ? yes({ body, locked }) : DATA_CHANGED
 }
 
@@ -686,7 +680,7 @@ export async function finishRun(
       // The record in file storage has the result. The table is a second copy.
     }
   }
-  const reading = (await loadWholeDatasets(store)).find(
+  const reading = (await backtestHistory(store).datasets()).find(
     ({ manifest }) => manifest.info.id === datasetId
   )
   if (!reading) return NO_DATASET

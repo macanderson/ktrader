@@ -7,7 +7,6 @@ import { ruleWith } from "@ktrader/core/sim/testing"
 import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import {
-  addToEarlierDataset,
   commitRule,
   deleteWholeRun,
   listTrials,
@@ -27,6 +26,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import type { RunTicket, StartRequest } from "../api"
 import {
+  publishEarlierSample,
   publishSample,
   SAMPLE_DATASET,
   sampleDays,
@@ -228,15 +228,10 @@ describe("the days from before the dataset began", () => {
     const manifest = await loadDataset(tools.store, SAMPLE_DATASET)
     if (!manifest) throw new Error("no dataset")
     const firstDay = FIRST_DAY - EARLIER * DAY
-    const shards = []
-    for (const day of sampleDays({ firstDay, days: EARLIER, perDay: 4 }))
-      shards.push(await saveShard(tools.store, SAMPLE_DATASET, day))
-    await addToEarlierDataset(
+    await publishEarlierSample(
       tools.store,
-      manifest.info,
-      shards,
-      [],
-      (a, b) => a.to === b.to
+      manifest,
+      sampleDays({ firstDay, days: EARLIER, perDay: 4 })
     )
   }
 

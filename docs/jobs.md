@@ -357,7 +357,7 @@ can cover all of it.
 - **A list of its own.** These days are in `datasets/earlier/<id>.json` and never in the
   dataset's manifest. Whoever learns, scores, follows or trades reads the manifest, so their
   numbers and a running bot stay as they are. Only the Backtest page and the backtest
-  capabilities join the two (`loadWholeDatasets` in `jobs/kept-days.ts`). A look at the locked
+  capabilities join the two (`backtestHistory` in `jobs/backtest-history.ts`, the one place that knows where history lies). A look at the locked
   weeks, and the name of a rule's one look, go by the manifest alone.
 - **Two sources.** Learning goes back through the same archive (below), so it keeps the markets
   of each day (`keepEarlierDay`). This job leaves those series to it, and reads the days that it
@@ -1143,7 +1143,7 @@ Neon still has, so while that is down only old days are missing.
 | `loadScores(db, store, now, query?)`      | Lab, Journal  | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
 | `loadFlowHistory(db, store, now, query?)` | Flow          | both  | `{ from, totals, days, whales }`, without the sealed weeks                             |
 | `loadWeights(store, now)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
-| `loadWholeDatasets(store)`                | Backtest      | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
+| `backtestHistory(store)`                  | Backtest      | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
 | `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                                         |
 | `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
 | `loadFreshness(store)`                    | jobs' health  | Blob  | `{ news, learned, nights, datasets, archive, standInFrom }`: how far each job has come |
