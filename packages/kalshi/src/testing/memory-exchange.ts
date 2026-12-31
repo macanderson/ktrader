@@ -148,7 +148,7 @@ export interface MockTransfer {
   from: number
   to: number
   amount: Micros
-  status: "pending" | "complete" | "failed"
+  status: "complete"
   createdTs: number
 }
 
@@ -170,8 +170,6 @@ export class MemoryExchange {
   readonly groups = new Map<string, MockGroup>()
   /** `trading`: cancels still work. `exchange`: nothing does. */
   paused: "trading" | "exchange" | null = null
-  /** What becomes of a transfer that is asked for from now on. */
-  transferring: MockTransfer["status"] = "complete"
   readonly transfers: MockTransfer[] = []
   readonly payments: MockPayment[] = []
 
@@ -543,10 +541,7 @@ export class MemoryExchange {
     })
   }
 
-  /**
-   * Moves money from one exchange to another. A transfer that waits has left
-   * where it came from and has not arrived yet.
-   */
+  /** Moves money from one exchange to another, at once. */
   transfer(
     input: Pick<MockTransfer, "clientId" | "from" | "to" | "amount"> &
       Partial<Pick<MockTransfer, "subaccount">>
@@ -572,24 +567,14 @@ export class MemoryExchange {
       from,
       to,
       amount,
-      status: this.transferring,
+      status: "complete",
       createdTs: this.now(),
     }
     this.transfers.push(transfer)
-    if (transfer.status !== "failed") add(wallet, from, -amount)
-    if (transfer.status === "complete") add(wallet, to, amount)
+    add(wallet, from, -amount)
+    add(wallet, to, amount)
     this.remember()
     return transfer
-  }
-
-  /** Every transfer that waits arrives. */
-  finishTransfers(): void {
-    for (const transfer of this.transfers) {
-      if (transfer.status !== "pending") continue
-      transfer.status = "complete"
-      add(this.wallet(transfer.subaccount), transfer.to, transfer.amount)
-    }
-    this.remember()
   }
 
   /**
