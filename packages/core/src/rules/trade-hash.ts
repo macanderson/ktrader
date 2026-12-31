@@ -210,6 +210,7 @@ const plainExit = (exit: ExitPlan, { secondsLeft }: Filters): ExitPlan => ({
       : exit.after,
   target: exit.target === null ? null : cents(exit.target),
   stop: exit.stop === null ? null : cents(exit.stop),
+  ...(exit.stopLine !== undefined && { stopLine: cents(exit.stopLine) }),
   targetStyle: exit.target === null ? "wait" : exit.targetStyle,
 })
 

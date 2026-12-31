@@ -3,7 +3,7 @@
  * saved file or a link. What passes makes sense as a whole, not just field by field.
  */
 import { z } from "zod"
-import { BID_FIRST_LEAD, holdsToResult } from "../rule"
+import { BID_FIRST_LEAD, leavesOnlyAtLine } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
 import { MOST_DOLLARS, priceFromCents } from "../units"
 import { hashOf } from "./hash"
@@ -152,6 +152,7 @@ const fields = z.strictObject({
   exit: z.strictObject({
     target: between(0.1, 99).nullable(),
     stop: between(0.1, 99).nullable(),
+    stopLine: between(1, 99).optional(),
     after: seconds.nullable(),
     beforeClose: seconds.nullable(),
     onReversal: z.boolean(),
@@ -264,6 +265,11 @@ function* contradictions({
       "exit.stop",
       `A contract bought at ${price.min}¢ cannot fall by ${exit.stop}¢. Lower the stop or raise the lowest price.`,
     ]
+  if (exit.stopLine !== undefined && exit.stopLine >= price.min)
+    yield [
+      "exit.stopLine",
+      `A contract bought at ${price.min}¢ is at this line already and would be sold at once. Lower the line or raise the lowest price.`,
+    ]
   if (exit.target !== null && price.min + exit.target >= 100)
     yield ["exit.target", "No contract this rule buys can rise that far."]
   if (exit.after !== null && exit.after >= secondsLeft.max)
@@ -333,8 +339,11 @@ function* contradictions({
   if (every === undefined) return
   if (order.kind !== "take")
     yield ["every", "Buying in turns only works with orders that buy at once."]
-  if (!holdsToResult({ exit }))
-    yield ["every", "A rule that buys in turns has to hold to the result."]
+  if (!leavesOnlyAtLine({ exit }))
+    yield [
+      "every",
+      "A rule that buys in turns has to hold to the result. It can only sell at a stop line.",
+    ]
   if (size.kind !== "contracts")
     yield [
       "every",

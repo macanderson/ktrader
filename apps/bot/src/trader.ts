@@ -232,6 +232,7 @@ import {
   bidOverTs,
   hasBidBought,
   sinceTurn,
+  leavesAtLine,
   stepRule,
   withoutFuture,
 } from "@ktrader/core/sim/rule-engine"
@@ -328,6 +329,7 @@ import {
   partFill,
   partResult,
   partSale,
+  sellsAtLine,
   roleOf,
   sellable,
   together,
@@ -2079,7 +2081,11 @@ export class Trader {
         set === null
           ? partSale(
               draft.parts,
-              { id: runId, every: this.everyOf(draft, runId) },
+              {
+                id: runId,
+                every: this.everyOf(draft, runId),
+                sells: sellsAtLine(draft.ledger[clientId]),
+              },
               fill,
               {
                 byBot: heldByBot(draft.shares, ticker),
@@ -3996,7 +4002,7 @@ export class Trader {
       const mayOpen = this.closingOnly === null && hindrance === null
       if (!mayOpen) {
         this.cancelOpening(look, view, rule, held)
-        // A rule that buys in turns never sells. Its turn stays open until it is too late for it.
+        // A rule that buys in turns sells at a stop line only. Its turn stays open until it is too late for it.
         if (hindrance !== null && rule.every !== undefined) {
           const missed =
             this.closingOnly === null
@@ -4012,7 +4018,8 @@ export class Trader {
           const outcome = this.tell(look, view, leg, missed)
           if (outcome !== null) this.count(look, window, leg.id, outcome)
           this.keepTurn(look, leg, missed, outcome)
-          continue
+          // What it holds can still go at its line. Whatever else the rule asks for below is not sent.
+          if (!leavesAtLine(rule, before, view)) continue
         }
         if (view.position.qty === 0) continue
       }
@@ -4059,7 +4066,11 @@ export class Trader {
         isMinuteDue ||
         (waitsFor !== null && turn !== null && now - turn < LAST_TRY_MS)
       // Without a price the rule leaves its turn open. Decided now, the turn would be used up by an order that cannot go, or by odds without their newest minute.
-      const seen = isWaiting ? withoutPrices(view) : view
+      // The sale at a stop line waits for none of that: it goes by the bid, and decides no turn.
+      const seen =
+        isWaiting && !leavesAtLine(rule, before, view)
+          ? withoutPrices(view)
+          : view
       const step = stepRule(rule, before, seen, sizer)
       // A run that may only close buys in no turn, so there is no decision to tell.
       const told = mayOpen
