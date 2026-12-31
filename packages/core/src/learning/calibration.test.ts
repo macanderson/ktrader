@@ -113,6 +113,23 @@ describe("calibrationBins", () => {
     expect(twenty?.predicted).toBeCloseTo(0.65, 12)
   })
 
+  it("is no surer of two hours with many price levels than of two windows", () => {
+    // Half the levels of each hour win, so the two days agree to the last digit.
+    const hours = [0, 1].map((day) => {
+      const hour = hourOfLevels(day * DAY, 20, "yes", { market: 0.55 })
+      const half = hour.outcomes.map((one, i) =>
+        i % 2 === 0 ? one : { ...one, result: "no" as const }
+      )
+      return joinOutcomes(hour.predictions, half)
+    })
+    const [bin] = calibrationBins(hours.flat(), "kalshi")
+    const [windows] = calibrationBins(days([true, false], 0.55), "kalshi")
+    expect(bin?.n).toBe(40)
+    expect(bin?.actual).toBeCloseTo(0.5, 12)
+    expect(bin?.low).toBeCloseTo(windows?.low ?? 0, 12)
+    expect(bin?.high).toBeCloseTo(windows?.high ?? 0, 12)
+  })
+
   it("claims nothing after a single day", () => {
     const [bin] = calibrationBins(days([true], 0.7, 50), "kalshi")
     expect(bin).toMatchObject({ n: 50, actual: 1, low: 0, high: 1 })

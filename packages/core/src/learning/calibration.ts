@@ -10,7 +10,8 @@ const BINS = 10
 /**
  * Sorts the predictions of one source into ten steps of odds and compares each
  * with what happened. Empty steps are left out. `n` counts predictions, and the
- * averages count each by its weight, so an event counts once.
+ * averages count each by its weight, so those about one event count as one
+ * result between them.
  */
 export function calibrationBins(
   resolved: readonly Resolved[],
