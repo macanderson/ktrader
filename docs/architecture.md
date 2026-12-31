@@ -729,7 +729,8 @@ dashboard and the Bot page, which show them larger themselves.
   function that the bot buys by. The rule is the one of the real-money bot while that
   is started, and else the one of the paper bot. The bot itself decides once in every
   turn of its rule and holds what it buys to the result, so that is what its results
-  are about.
+  are about. For a strategy on nightly numbers the bar says nothing here: the page has
+  only the fixed ones, so its odds are not those of the bot.
 - **Real and paper:** what each account is worth: its cash, and what is open at
   what it cost. `GET /api/bot/accounts` reads it every ten seconds from the status of
   the two bots. When a bot has gone quiet, its last total stays with the time of it.

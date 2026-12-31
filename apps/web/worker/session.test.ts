@@ -166,6 +166,21 @@ describe("the rule that is followed", () => {
     expect(updates.at(-1)?.desk?.current?.spec.ticker).toBe(window.ticker)
     expect(updates.at(-1)?.call).toBeNull()
   })
+
+  it("says nothing about a rule on nightly numbers, which the page does not have", () => {
+    const { updates, push, running } = start()
+    push(markets(window))
+    running.receive(follow(rule))
+    expect(updates.at(-1)?.call).not.toBeNull()
+    const entry = {
+      kind: "edge",
+      minEdge: 1,
+      odds: "blended",
+      numbers: "nightly",
+    } as const
+    running.receive(follow({ ...rule, entry }))
+    expect(updates.at(-1)?.call).toBeNull()
+  })
 })
 
 describe("a hidden page", () => {

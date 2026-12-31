@@ -265,6 +265,21 @@ describe("the call on the contract that trades now", () => {
     expect(view.call.kind).toBe("none")
   })
 
+  it("says that only the bot has the odds of a strategy on nightly numbers", () => {
+    const view = viewWith({ call: null })
+    expect(liveWords(view)).toMatch(/^There are no live prices/)
+    const rule = {
+      ...EVERY_MINUTE,
+      entry: {
+        ...{ kind: "edge", minEdge: 1, odds: "blended" },
+        numbers: "nightly",
+      },
+    } as const
+    expect(liveWords({ ...view, rule })).toMatch(
+      /^Only the bot has the nightly numbers/
+    )
+  })
+
   it("keeps the bot's own buy up once the price has gone", () => {
     const turns = [turnAt(1, 0.54), turnAt(2, 0.63), turnAt(3, 0.54)]
     const view = viewWith({

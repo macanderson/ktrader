@@ -1,6 +1,7 @@
 /** The sentences of the Live tab. The numbers come from `live.ts`. */
 import type { MarketKind } from "@ktrader/core"
 import { contractsText } from "@ktrader/core/orders"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
 import type { BotTrade } from "@ktrader/core/records/bot-trades"
 import type { Decision } from "@ktrader/core/records/decisions"
 import { paidMore } from "@ktrader/core/records/own-trades"
@@ -197,9 +198,12 @@ export function liveWords({
   call,
   isDeciding,
   readsPrices,
+  rule,
 }: LiveView): string | null {
   if (!readsPrices)
     return "This page reads live prices of Bitcoin's 15-minute windows only. The numbers here are the ones that the bot itself saw."
+  if (numbersOf(rule) === "nightly")
+    return "Only the bot has the nightly numbers behind the odds of this strategy. The numbers here are the ones that the bot itself saw."
   if (live === null)
     return "There are no live prices of this contract here yet."
   if (isOld) return "The newest price is too old to act on."

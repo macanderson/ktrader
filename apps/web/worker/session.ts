@@ -4,6 +4,7 @@
  */
 import type { Desk, ParentOrder, Rule } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import { BITCOIN_15M } from "@ktrader/kalshi/coins"
@@ -76,10 +77,14 @@ export function startSession(options: SessionOptions): Session {
     settings.backgroundAlerts ||
     Date.now() - hiddenSince < AWAY_MS
 
-  /** What the rule that is followed makes of the current contract. */
+  /**
+   * What the rule that is followed makes of the current contract. Null for one on nightly
+   * numbers: this engine has only the fixed ones, so its odds are not those of the bot.
+   */
   function callOf(rule: Rule, now: number): TurnReading | null {
     const spec = desk?.current?.spec
     if (spec?.kind !== rule.market || spec.status !== "open") return null
+    if (numbersOf(rule) === "nightly") return null
     const view = engine.view(spec.ticker, now)
     return view && readingNow(rule, view)
   }
