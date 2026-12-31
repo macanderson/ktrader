@@ -254,6 +254,7 @@ describe("what a model makes of a wake", () => {
         updatedTs: NOW,
         turns: 0,
         costUsd: 0,
+        isCostReported: true,
         pull: null,
       })
     )
