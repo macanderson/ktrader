@@ -4,15 +4,18 @@ import { lookAt } from "./watch"
 
 const NOW = Date.UTC(2027, 0, 4)
 const SESSION = { repository: "macanderson/ktrader", branch: "stella/x-1" }
+const MINUTE_MS = 60_000
 
 function look({
   pull = {},
   runs = [],
   statuses = [],
+  restsMs = 0,
 }: {
   pull?: object | null
-  runs?: [status: string, conclusion: string | null][]
+  runs?: [status: string, conclusion: string | null, name?: string][]
   statuses?: string[]
+  restsMs?: number
 }) {
   const asked: string[] = []
   const answers: [RegExp, unknown][] = [
@@ -34,8 +37,8 @@ function look({
     [
       /\/check-runs/,
       {
-        check_runs: runs.map(([status, conclusion], index) => ({
-          name: `check ${index}`,
+        check_runs: runs.map(([status, conclusion, name], index) => ({
+          name: name ?? `check ${index}`,
           status,
           conclusion,
           html_url: `https://check/${index}`,
@@ -62,7 +65,7 @@ function look({
         )
       },
     },
-    SESSION,
+    { ...SESSION, updatedTs: NOW - restsMs },
     NOW
   ).then((seen) => ({ ...seen, asked }))
 }
@@ -108,17 +111,32 @@ it("counts what Vercel writes as a check", async () => {
 it("is green when checks were skipped or replaced by newer ones", async () => {
   const { pull, news } = await look({
     runs: [
-      ["completed", "success"],
+      ["completed", "cancelled", "test"],
+      ["completed", "success", "test"],
       ["completed", "skipped"],
-      ["completed", "cancelled"],
     ],
   })
   expect(pull?.checks).toBe("green")
   expect(news).toContain("CI is green")
 })
 
-it("says nothing of a pull request without checks", async () => {
-  expect(await look({})).toMatchObject({ news: null, isOver: false })
+it("is red when a check was cancelled for good, as GitHub does with one that takes too long", async () => {
+  const { pull, news } = await look({
+    runs: [
+      ["completed", "success"],
+      ["completed", "cancelled", "test"],
+    ],
+  })
+  expect(pull?.checks).toBe("red")
+  expect(news).toContain("- test (cancelled): https://check/1")
+})
+
+it("waits for checks to start, and after five minutes says that there are none", async () => {
+  const young = await look({ restsMs: 4 * MINUTE_MS })
+  expect(young).toMatchObject({ news: null, isOver: false })
+  const old = await look({ restsMs: 6 * MINUTE_MS })
+  expect(old.news).toMatch(/^No check runs on Pull request #5[^]*merge it/)
+  expect(old.key).not.toBe(young.key)
 })
 
 it("says when there is a conflict, also while checks run", async () => {

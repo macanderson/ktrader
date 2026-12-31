@@ -13,6 +13,7 @@ start others with `coding-session`.
 | File                     | Holds                                                                        |
 | ------------------------ | ---------------------------------------------------------------------------- |
 | `src/sessions.ts`        | The sessions: places, messages, stop, going on after a restart, waking       |
+| `src/messages.ts`        | How messages get into a turn: in its prompt, or while it runs                |
 | `src/turn.ts`            | One turn of `stella`, and what its events mean                               |
 | `src/watch.ts`           | What GitHub says about a pull request: checks, conflict, deploys             |
 | `src/checkout.ts`        | A session's checkout, made again from its branch when it is gone             |
@@ -81,8 +82,9 @@ machine takes it within five minutes. It is never replaced for that, and running
 the restart. Versions of the tools are in `deploy/install.sh`, the engine's in `deploy/engine.sh`.
 
 Another `instance_type` stops the machine and starts it again. To make it anew, for a newer Ubuntu
-or after a fault: `terraform/run.sh stella apply -replace=aws_instance.stella`. CloudFront moves over
-to the new one before the old one goes. The disk with the sessions stays.
+or after a fault: `terraform/run.sh stella apply -replace=aws_instance.stella`. The disk with the
+sessions moves to the new one, and CloudFront follows. The server is silent for about four minutes,
+and the whole apply takes about 12.
 
 ## When it is silent
 

@@ -23,6 +23,9 @@ EnvironmentFile=/etc/stella/machine.env
 WorkingDirectory=/opt/ktrader/apps/stella
 # The rights of this machine in AWS are the server's. No session gets them.
 ExecStartPre=+/bin/sh -c 'iptables -C OUTPUT -d 169.254.169.254 -m owner --uid-owner stella -j REJECT 2>/dev/null || iptables -I OUTPUT -d 169.254.169.254 -m owner --uid-owner stella -j REJECT'
+# Stella takes a cut-off turn for a running one when any program has the number that its process
+# had. After a boot the numbers start again from 1, so each start here takes them from elsewhere.
+ExecStartPre=+-/bin/sh -c 'echo $$((100000 + $$(date +%%s) %% 4000000)) >/proc/sys/kernel/ns_last_pid'
 ExecStart=/usr/local/bin/node --import tsx src/main.ts
 Restart=always
 RestartSec=5
@@ -40,6 +43,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=/srv/stella
+# Through the bus a session could have the system start programs outside of this service.
+InaccessiblePaths=-/run/dbus
 
 [Install]
 WantedBy=multi-user.target

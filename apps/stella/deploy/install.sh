@@ -67,24 +67,29 @@ if [[ ! -e $tools/browser-libraries ]]; then
 fi
 
 # `coding` is the server and holds the keys. `stella` is who every session runs as: it gets the
-# keys that its work needs and can read no others.
-getent group stella >/dev/null || groupadd --system stella
+# keys that its work needs and can read no others. The numbers are fixed: the disk outlives the
+# machine, and its files belong to numbers.
+getent group stella >/dev/null || groupadd --system --gid 500 stella
 id stella >/dev/null 2>&1 ||
-  useradd --system --gid stella --home-dir /srv/stella/home --no-create-home --shell /bin/bash stella
+  useradd --system --uid 500 --gid stella --home-dir /srv/stella/home --no-create-home --shell /bin/bash stella
 id coding >/dev/null 2>&1 ||
-  useradd --system --gid stella --home-dir /srv/stella --no-create-home --shell /usr/sbin/nologin coding
+  useradd --system --uid 501 --gid stella --home-dir /srv/stella --no-create-home --shell /usr/sbin/nologin coding
 install -d -o root -g root -m 0755 /srv/stella
 install -d -o coding -g stella -m 0750 /srv/stella/sessions
 install -d -o stella -g stella -m 0750 /srv/stella/trees /srv/stella/home
+# The last 5% of the disk are the server's. A session that fills it must not stop the others.
+tune2fs -u coding "$(findmnt --noheadings --output SOURCE /srv/stella)" >/dev/null
 # For everybody on this machine. `gh` finds the sign-in in GH_CONFIG_DIR, where `src/github.ts` keeps it fresh.
 git config --system credential.https://github.com.helper '!gh auth git-credential'
 
 # Stella takes such a file only from a folder of its own user, and sets the rights of the file
-# itself. So it cannot be in /etc, which a session cannot write to.
+# itself. So it cannot be in /etc, which a session cannot write to. That user writes them: in a
+# folder of a session, root could be led to any other file by a link.
 install -d -o stella -g stella -m 0700 /srv/stella/efforts
 for effort in low medium high xhigh max; do
   printf '[meta]\nscope = "overlay"\n\n[agents.default]\neffort = "%s"\n' "$effort" |
-    install -o stella -g stella -m 0600 /dev/stdin "/srv/stella/efforts/$effort.toml"
+    setpriv --reuid=stella --regid=stella --init-groups --no-new-privs -- \
+      tee "/srv/stella/efforts/$effort.toml" >/dev/null
 done
 
 # Six builds at once can want more than the machine has for a moment.
@@ -105,12 +110,17 @@ systemctl enable --quiet stella-engine.service stella.service stella-heartbeat.t
 systemctl restart stella-engine.service stella.service
 systemctl start stella-heartbeat.timer stella-update.timer
 
-for _ in $(seq 60); do
-  if curl --fail --silent --output /dev/null http://127.0.0.1:8090/healthz; then
-    git -C ../../.. rev-parse HEAD >/etc/stella/commit
-    exit 0
-  fi
-  sleep 2
-done
-echo "Stella's server does not answer. journalctl -u stella -u stella-engine says why." >&2
-exit 1
+# The server is well on 8091 as soon as it runs, and on 8090 when the engine is well too.
+is_well() {
+  for _ in $(seq 60); do
+    if curl --fail --silent --output /dev/null "http://127.0.0.1:$1/healthz"; then return 0; fi
+    sleep 2
+  done
+  echo "Port $1 is not well. journalctl -u stella -u stella-engine says why." >&2
+  return 1
+}
+is_well 8091
+# From here on update.sh leaves this version alone. Without that, an engine that does not start
+# would restart the sessions every five minutes.
+git -C ../../.. rev-parse HEAD >/etc/stella/commit
+is_well 8090
