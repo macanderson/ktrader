@@ -44,7 +44,7 @@ const wakeAt = (
   why: { day: "2026-12-28", alarms: [] },
   tries: 1,
   brief: [{ capability: "accounts_read", input: {}, ok: true, text: "{}" }],
-  asked: [{ capability: "bot_history", input: { side: "real" }, ok: true }],
+  asked: [{ capability: "bot_history", input: { bot: "real" }, ok: true }],
   report: `Report of ${id}.`,
   problem: null,
   costUsd: 0.314,
@@ -78,7 +78,7 @@ const change = (id: string, conversation: string | null, askedTs: number) =>
     const asked = ask(saved, {
       ...{ id, conversation, askedTs },
       capability: "bot_stop",
-      input: { side: "paper" },
+      input: { bot: "paper" },
       summary: `Change ${id}.`,
       details: [],
       via: conversation === null ? "cli" : "shepherd",

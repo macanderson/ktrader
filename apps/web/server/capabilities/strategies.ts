@@ -158,12 +158,16 @@ const callOf = ({ side, command }: Proposal) =>
   command.kind === "assign"
     ? {
         capability: "bot_assign_strategy",
-        input: { side, strategy: command.strategy, onPlan: command.onPlan },
+        input: {
+          bot: side,
+          strategy: command.strategy,
+          onPlan: command.onPlan,
+        },
       }
     : {
         capability: "bot_assign_strategies",
         input: {
-          side,
+          bot: side,
           onPlan: command.onPlan,
           strategies: command.legs.map(({ id, strategy, markets }) => ({
             id,
@@ -173,7 +177,7 @@ const callOf = ({ side, command }: Proposal) =>
         },
       }
 
-/** A proposal of the page, with its call where the server takes that from an agent (`notOurBest` in `bot-runs.ts`). */
+/** A proposal of the page, with its call where the server takes that from an agent (`notOurBest` in `our-best.ts`). */
 const plainProposal = (proposal: Proposal) => ({
   bot: proposal.side,
   inPlaceOf: proposal.from,

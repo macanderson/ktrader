@@ -142,7 +142,38 @@ database name their bot. The runs of `real` and `paper` have their ids as before
 that reads the TypeScript files needs three times the memory.
 
 A process from before the list does not know it and runs the two old bots only. `listed` in
-the status says that a process reads it.
+the status says that a process reads it. Until one does, no bot can be made: nobody would
+run it.
+
+**What can be done to the list**: make a bot, rename it, share out the capital, put a bot
+away. `changeBots` in `apps/web/app/api/bots/changes.ts` does each, for `POST /api/bots` and
+for the capabilities `bot_create`, `bot_rename`, `bot_shares_set` and `bot_put_away`. Every
+change is a line of `bot/<user id>/list-changes/<year>-<month>.json` before it is made, with
+who made it (`list-log.ts` there), and `bots_list` tells the newest ones. What a bot then
+trades goes through its own commands, as for the two old ones, and they name the same giver.
+Every address about one bot takes `?bot=<id>`.
+
+### What a run made, and whether that is what the tests found
+
+`GET /api/bots/run` and `bot_ledger` answer both for one run of one bot. `GET /api/bots` and
+`bots_list` do for the newest run of each, and `GET /api/strategies/runs` and
+`strategy_runs` for every run that one strategy took part in.
+
+- **The ledger** (`packages/core/src/records/run-ledger.ts`): one trade is one strategy on
+  one side of one contract. It has what was bought, what was sold or that it was held to
+  the close, the fees, the profit, and the edge at the trade: what a contract was worth by
+  the bot's odds minus what it cost with its fee. The edge comes from the signal log. A
+  strategy that goes by the price alone has none.
+- **Trades against the tests** (`againstTest` in
+  `packages/core/src/strategy/against-test.ts`): how many the run found, how many the tests
+  of the same strategies on the same contracts would have found in that time, and how far
+  that number can be off by chance. Only days of the test from before the run count, so a
+  test that is made again later changes nothing.
+- **Profit against the tests**: what one contract made beside what it made in the tests,
+  with the same words as everywhere (`compareWithTest`).
+
+Both are worked out from the nightly tests (`readVersionTests` in
+`packages/live/src/version-tests.ts`), for each strategy of the run and for all of it.
 
 ## The documents
 
@@ -164,6 +195,7 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `activity.json`                | the bot      | The live log: its newest 500 lines                                   |
 | `commands/<year>-<month>.json` | the web app  | The list of commands: who told the bot what, and the outcome         |
 | `bots.json`                    | the Bot page | The list of bots, and which commands are new. One for all of them    |
+| `list-changes/<month>.json`    | the Bot page | What was done to the list, and the outcome. One for all of them      |
 | `own-trades.json`              | the Bot page | What the owner paid when they bought by hand. The bot never reads it |
 
 The list of commands is the web app's audit log (`apps/web/app/api/bot/audit.ts`).

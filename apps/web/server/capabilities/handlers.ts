@@ -1,5 +1,6 @@
 /** Every capability with what does its work. The types see to it that none is missing. */
 import { backtestReaders } from "./backtests"
+import { botListChanges, botListReaders } from "./bot-list"
 import { candidateChanges, candidateReaders } from "./candidates"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
@@ -15,8 +16,13 @@ export const READERS: Readers = {
   ...strategyReaders,
   ...backtestReaders,
   ...candidateReaders,
+  ...botListReaders,
   chart_draw: buildChart,
   shepherd_read: readShepherd,
 }
 
-export const CHANGES: Changes = { ...changes, ...candidateChanges }
+export const CHANGES: Changes = {
+  ...changes,
+  ...candidateChanges,
+  ...botListChanges,
+}

@@ -39,6 +39,7 @@ import type {
 } from "../../bot/api"
 import { isSetLegs } from "../../bot/plan-set"
 import type { BotOwner } from "../../bot/side"
+import { newestEntries } from "./newest-entries"
 
 interface CommandFile {
   /** Oldest first. */
@@ -186,34 +187,10 @@ export const recordOutcome = (
     }
   })
 
-/**
- * The newest commands, newest first, `most` at the most. Reads the newest
- * month, and older ones only while there is room left. Rejects when file
- * storage does not answer.
- */
-export async function readCommands(
+/** The newest commands, newest first, `most` at the most. Rejects when file storage does not answer. */
+export const readCommands = (
   store: DocumentStore,
   owner: BotOwner,
   most: number
-): Promise<Exclude<CommandList, { state: "unreachable" }>> {
-  const folder = folderOf(owner)
-  const names: string[] = []
-  let next: string | null = null
-  do {
-    const page = await store.list(folder, next)
-    names.push(...page.documents.map(({ name }) => name))
-    next = page.next
-  } while (next !== null)
-  const months = names
-    .filter((name) => /^\d{4}-\d{2}\.json$/.test(name.slice(folder.length)))
-    .sort()
-    .reverse()
-  const entries: CommandEntry[] = []
-  for (const name of months) {
-    if (entries.length >= most) break
-    const { value, etag } = await fileOf(name).load(store)
-    if (value === null && etag !== null) return { state: "damaged", name }
-    entries.push(...[...(value?.entries ?? [])].reverse())
-  }
-  return { state: "ready", entries: entries.slice(0, most) }
-}
+): Promise<Exclude<CommandList, { state: "unreachable" }>> =>
+  newestEntries(store, folderOf(owner), fileOf, most)

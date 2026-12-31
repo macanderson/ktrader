@@ -36,17 +36,18 @@ flowchart LR
    `CapabilityEffect` in `packages/core/src/platform/capability.ts`. One that sends money to
    anybody but the account's owner, or lets anybody else take it, has the effect `money`.
 2. Bind it in `apps/web/server/capabilities/handlers.ts`. The types name what is missing. One that
-   puts a strategy on a bot asks `notOurBest` in `bot-runs.ts` first.
+   puts a strategy on a bot asks `notOurBest` in `our-best.ts` first. One that is about one bot names it
+   `bot`: `invoke()` finds it on the list then, and refuses one that is not there.
 
 The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app,
-a command of the bot or a scheduled job has no capability.
+a command of a bot, a change of the list of bots or a scheduled job has no capability.
 
 ## The two guards, and nothing else
 
-| An agent cannot                                                     | Where it is refused                                                       |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Send the owner's money to anybody else                              | `callProblem` in core: the effect `money` is `PERSON_ONLY`                |
-| Give the bot with real money a strategy that is not one of our best | `notOurBest` in `bot-runs.ts`, which asks `isOurBest` in `setup-parts.ts` |
+| An agent cannot                                                   | Where it is refused                                                       |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Send the owner's money to anybody else                            | `callProblem` in core: the effect `money` is `PERSON_ONLY`                |
+| Give a bot with real money a strategy that is not one of our best | `notOurBest` in `our-best.ts`, which asks `isOurBest` in `setup-parts.ts` |
 
 - No capability has the effect `money` today, so there is nothing to refuse yet. A new one is refused
   to every agent from its first day.
@@ -54,8 +55,9 @@ a command of the bot or a scheduled job has no capability.
   tested on, in the newest version that the bot's engine can trade. `bot_status` lists them under
   `bestSetups`. A strategy goes onto that list when its tests show that it makes more than
   what is there, and agents can use it from then on.
-- What is on the bot with real money already stays allowed there, because a person may have chosen it. On paper
-  an agent tries any strategy. The share of each strategy, the money and the limits are free.
+- What is on a bot with real money already stays allowed there, because a person may have chosen it. On paper
+  an agent tries any strategy. The share of each strategy, the money and the limits are free, and so are the
+  number of bots and the share of the capital that each one with real money has.
 - Everything else happens at once, whoever asks. Do not add an approval, a mandate or a limit for
   agents: the owner had them and took them out.
 - **The guards bind a program that holds a token, and the agent of the panel.** Whoever uses a browser
@@ -76,7 +78,8 @@ How a change is made:
 - **A change that has begun comes to its end,** also when nobody waits for the answer any more: the owner
   closed the page, or the agent's time was up. One that has not begun by then is not made.
 - Each command to a bot is in the list of commands of that bot as well, with who gave it: the owner on
-  the Bot page, or which agent (`CommandEntry.by`). `bot_status` and `bot_history` tell it.
+  the Bot page, or which agent (`CommandEntry.by`). `bot_status` and `bot_history` tell it. A change of
+  the list of bots is written down the same way (`list-log.ts`), and `bots_list` tells the newest.
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
   new version can end the paper run for good, and the card says it with the sentence of the Bot page.
   `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.
@@ -156,7 +159,7 @@ Anthropic with medium effort.
 
    ```bash
    node apps/cli/bin/ktrader.mjs help
-   node apps/cli/bin/ktrader.mjs bot_status --side paper
+   node apps/cli/bin/ktrader.mjs bot_status --bot paper
    ```
 
    It asks the owner's ktrader. `KTRADER_URL` names another one. Exit code 1 means that it
@@ -166,7 +169,7 @@ Anthropic with medium effort.
    `node scripts/agent-access.mjs`, typed in the checkout on the owner's computer, does the work
    in Vercel for this step and the next: it makes both passwords, saves them in `.env.local` at
    the root, sets them on the project and deploys production again. Then:
-   `node --env-file=.env.local apps/cli/bin/ktrader.mjs bot_status --side paper`. With `--new` it
+   `node --env-file=.env.local apps/cli/bin/ktrader.mjs bot_status --bot paper`. With `--new` it
    replaces both. It cannot save the network secrets of a cloud environment, a person does that.
 
 5. **A cloud session** (Claude Code on the web). It uses the same command and never sees the

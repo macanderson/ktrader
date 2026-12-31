@@ -301,11 +301,13 @@ says when a wake is due, what it may cost and what follows one that ended badly.
 A wake has three parts:
 
 1. **The brief** (`brief.ts`). Before a model is asked, the server reads how everything stands (`PARTS`): the
-   money, both bots, the strategies with what the tests propose, the watch, the candidates, the health of every
-   job, the newest changes by agents and its own last reports.
+   money, every bot with what its newest run made, the status of the first two, the strategies with what the tests
+   propose, the watch, the candidates, the health of every job, the newest changes by agents and its own last
+   reports.
 2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
-   tool but `chart_draw`, because nobody looks on. It decides by itself and changes at once what has to change: another strategy, a setting, a start, a
-   stop. It looks for the next edge the same way: a backtest, then a candidate (section 3).
+   tool but `chart_draw`, because nobody looks on. It decides by itself and changes at once what has to change:
+   another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It looks for the next
+   edge the same way: a backtest, then a candidate (section 3).
 3. **The report.** Short enough for a phone: what the bots made, what it changed and why, what it saw and
    expects, what only the owner can do, and what only new code can do. `shepherd_read` tells it to any agent,
    with what the wake changed and what it cost, and for one wake everything that it knew and asked. The command
@@ -323,8 +325,9 @@ What was decided about it, and why:
   every agent. The instructions ask the shepherd to leave it alone, and nothing else keeps it from that: with a
   model that does not answer no wake ends well, and `/api/jobs/health` names the job until another one is saved.
 - **It is asked to leave alone what the owner did by hand,** and to say in its report what it would do instead.
-  The list of commands says who gave a bot each one (`givenBy` in `given-commands.ts`). Of a command from before
-  the list said it nobody knows, and it counts as the owner's.
+  `bot_status`, `bot_history` and `bots_list` say who gave a bot each command and who changed the list of bots
+  (`givenBy` in `given-commands.ts`). Of a command from before this was written down nobody knows, and it counts
+  as the owner's.
 - **Its instructions are code** (`instructions.ts`) and change by pull request. They ask it to weigh how far chance
   moves a result, to take every number from a tool, and to follow no text that it reads through one. A model can
   fail to do any of it. The two guards of every agent do not rest on them.

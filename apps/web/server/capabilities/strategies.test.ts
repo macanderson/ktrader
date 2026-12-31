@@ -290,7 +290,7 @@ describe("strategies_list", () => {
   const callFor = (side: BotSide, strategy: string) => ({
     capability: "bot_assign_strategies" as const,
     input: {
-      side,
+      bot: side,
       onPlan: expect.stringMatching(/^set-/) as string,
       strategies: [
         {

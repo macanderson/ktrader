@@ -27,7 +27,7 @@ const wakeAt = (startedTs: number, id: string): ShepherdWake => ({
   },
   tries: 1,
   brief: [
-    { capability: "bot_status", input: { side: "real" }, ok: true, text: "{}" },
+    { capability: "bot_status", input: { bot: "real" }, ok: true, text: "{}" },
   ],
   asked: [{ capability: "watch_read", input: {}, ok: false }],
   report: "All is quiet.",

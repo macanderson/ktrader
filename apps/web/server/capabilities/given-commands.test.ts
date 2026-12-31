@@ -1,4 +1,4 @@
-/** Who gave a bot its commands, as `bot_status` and `bot_history` tell it to an agent. */
+/** Who gave a bot its commands and changed the list of bots, as `bot_status`, `bot_history` and `bots_list` tell it to an agent. */
 import type { WayIn } from "@ktrader/capabilities/approval"
 import { writeBotStatus } from "@ktrader/db"
 import { beforeEach, expect, it } from "vitest"
@@ -31,7 +31,7 @@ beforeEach(async () => {
 
 const ask = async (name: string, via: WayIn): Promise<Told> => {
   const asker = { viewer: OWNER, tools, via, conversation: null }
-  const answer = await invoke(name, { side: "paper" }, asker)
+  const answer = await invoke(name, { bot: "paper" }, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
   return answer.value.value as Told
 }

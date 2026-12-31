@@ -1,11 +1,10 @@
 import { getDocuments } from "@ktrader/db"
 
-import { askedSide } from "../../../bot/side"
 import { isObject, route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
 
 import { sendCommand, takesRiskAway } from "../service"
-import { botTools } from "../tools"
+import { onAskedBot } from "../tools"
 
 /** A person at the page never gives this many. */
 const COMMANDS_A_MINUTE = 30
@@ -32,6 +31,6 @@ export const POST = route(
     body: isObject,
     limit: { by: often, spares: ({ kind }) => takesRiskAway(kind) },
   },
-  async ({ viewer, query, body }) =>
-    sendCommand(await botTools(askedSide(query), viewer), body, "page")
+  ({ viewer, query, body }) =>
+    onAskedBot(query, viewer, (tools) => sendCommand(tools, body, "page"))
 )

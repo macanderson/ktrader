@@ -147,8 +147,10 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_status({ side, timings }, { tools }) {
-    const bot = await tools.bot(side)
+  async bot_status({ bot: id, timings }, { tools }) {
+    const listed = await tools.listedBot(id)
+    if (!listed.ok) return listed
+    const bot = listed.value
     const [answer, setupTests, commands] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
@@ -168,8 +170,10 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_history({ side, run, before, beforeLine, check }, { tools }) {
-    const answer = await readHistory(await tools.bot(side), {
+  async bot_history({ bot, run, before, beforeLine, check }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readHistory(listed.value, {
       run,
       before,
       beforeLine,
@@ -252,8 +256,10 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_activity({ side, most }, { tools }) {
-    const answer = await readActivity(await tools.bot(side))
+  async bot_activity({ bot, most }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readActivity(listed.value)
     if (!answer.ok) return answer
     const { state, lines } = answer.value
     return yes({

@@ -7,7 +7,7 @@ import { CAPABILITIES } from "@ktrader/capabilities/registry"
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { WayIn } from "@ktrader/capabilities/approval"
 import { callProblem, type Capability } from "@ktrader/core/platform/capability"
-import type { Viewer } from "@ktrader/db"
+import { botIdOf, type BotOwner, type Viewer } from "@ktrader/db"
 
 import type { Answer } from "../http"
 
@@ -20,14 +20,17 @@ export const declared = (name: CapabilityName): Capability => {
     id: name,
     title,
     effect,
-    onBot: "shape" in input && "side" in input.shape,
+    onBot: "shape" in input && "bot" in input.shape,
   }
 }
 
-/** Why a program may not do this. Null when it may. */
+/**
+ * Why a program may not do this. Null when it may.
+ * @param bot The bot that the input names. Null when it names none.
+ */
 export function agentProblem(
   name: CapabilityName,
-  input: Readonly<Record<string, unknown>>,
+  bot: BotOwner | null,
   { viewer, via }: { viewer: Viewer; via: WayIn }
 ): Answer<never> | null {
   const capability = declared(name)
@@ -36,9 +39,7 @@ export function agentProblem(
     capability,
     {
       accountId: viewer.userId,
-      bot: capability.onBot
-        ? { id: String(input.side), realMoney: input.side !== "paper" }
-        : null,
+      bot: bot && { id: botIdOf(bot), realMoney: bot.side === "real" },
     }
   )
   return problem && no(403, problem.code, problem.reason)

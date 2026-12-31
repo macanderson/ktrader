@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { askedSide, MODES_OF, shownSide, sidePath, withSide } from "./side"
+import { askedBot, MODES_OF, shownSide, sidePath, withSide } from "./side"
 
 describe("the side of the Bot page", () => {
   it("opens on real money and shows paper when its address says so", () => {
@@ -24,15 +24,20 @@ describe("the side of the Bot page", () => {
   })
 })
 
-describe("the side of a request", () => {
+describe("the bot of a request", () => {
   const asked = (address: string) =>
-    askedSide(new URL(address, "https://ktrader.test").searchParams)
+    askedBot(new URL(address, "https://ktrader.test").searchParams)
 
   it("is real money only when that is named", () => {
     expect(asked("/api/bot?side=real")).toBe("real")
     expect(asked("/api/bot?side=paper")).toBe("paper")
     expect(asked("/api/bot")).toBe("paper")
     expect(asked("/api/bot?side=REAL")).toBe("paper")
+  })
+
+  it("is any bot of the list by its id", () => {
+    expect(asked("/api/bot?bot=b00001")).toBe("b00001")
+    expect(asked("/api/bot?bot=real&side=paper")).toBe("real")
   })
 
   it("is written into every address", () => {

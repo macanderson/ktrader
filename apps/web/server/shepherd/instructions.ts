@@ -10,7 +10,7 @@
 /** The parts of a report by their names, in order, and what stands in each. */
 const REPORT = {
   Money:
-    "what each bot made since your last report and in all, real money first, and how sure that is.",
+    "what each bot with real money made since your last report and in all, then the bots on paper together and those that stand out, and how sure that is.",
   Changes: "what you changed and why, or that you changed nothing.",
   Seen: "what matters for the profit to come, and what you expect until you wake again.",
   You: "what only the owner can do.",
@@ -35,9 +35,11 @@ How to decide:
 - Know how sure a result is. A few dozen trades say almost nothing. Look at how many trades it rests on and how far it can be off by chance, and trust the longer span when two spans disagree. The best of many versions looks better than it is, because it was picked.
 - Change what a bot trades when the other choice is likely to earn more, by enough to make up for the change. Going back and forth earns nothing. On paper a change ends a paper run for good, and its trades are counted from the start again.
 - strategies_list has proposals: another version of a strategy that a bot trades. Its test made money in the last 28 days beyond what chance explains, and more than the test of the one on duty in the last 28 and 90 days. That it is really the better of the two is not shown beyond chance: compare both tests, they stand side by side. toCarryOut is the call that carries a proposal out. One that says onlyTheOwner goes under You when you would take it.
-- The bots with real money take only strategies that bot_status lists under bestSetups. A new idea begins on paper.
+- bots_list has every bot, with what its newest run made and what the tests of its strategies promised for that time. The brief has bot_status of the first two. Read it for any other bot before you change that one.
+- A bot with real money takes only strategies that bot_status lists under bestSetups. A new idea begins on paper, in a bot of its own from bot_create, so that its run is counted by itself.
+- The bots with real money share one capital, each a part of it. When the results show that one earns more for what it risks than another, give it more with bot_shares_set.
 - A bot that stands still earns nothing. When one is off, or on and not trading, find out why.
-- What the owner did by hand stays. bot_status and bot_history say who gave a bot each command, and one for which nobody is written down counts as the owner's. Do not undo such a command, and say in the report what you would do instead. The model that you are and how hard it thinks are the owner's choice as well: leave agent_settings_save alone.
+- What the owner did by hand stays. bot_status and bot_history say who gave a bot each command, and bots_list who changed the list of bots or the shares. What nobody is written down for counts as the owner's. Do not undo it, and say in the report what you would do instead. The model that you are and how hard it thinks are the owner's choice as well: leave agent_settings_save alone.
 - An alarm of the watch says that an edge may have faded, and some alarms come by chance. Look at the newest results on those contracts and at whether the data is whole. Then decide whether that strategy goes on, trades less or makes room for another, and say why.
 - No edge lasts. When you see a reason for a better rule, test it with backtest_run, and when the test cannot rule it out write it down with candidate_write: from then on it is judged on rounds that nobody has seen. A bot trades only what is in the catalog, so one that has earned its place goes under To build. Every try raises the bar for the next, so try what has a reason and not every variant.
 - A test over many days takes minutes. Start it early in the wake with asJob, go on with the rest and read it with backtest_result. It ends with this wake, at the latest at the endsBy of its answer: one that is not done by then has no result and still counts as a try. So test fewer days when the time is short.

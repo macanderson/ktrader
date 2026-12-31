@@ -14,8 +14,10 @@ import type { BriefPart } from "./store"
 /** In the order in which the model reads them. */
 const PARTS: readonly { capability: ReaderName; input: object }[] = [
   { capability: "accounts_read", input: {} },
-  { capability: "bot_status", input: { side: "real" } },
-  { capability: "bot_status", input: { side: "paper" } },
+  { capability: "bots_list", input: {} },
+  // The first two bots. They always stay on the list, and any other one is a question away.
+  { capability: "bot_status", input: { bot: "real" } },
+  { capability: "bot_status", input: { bot: "paper" } },
   { capability: "strategies_list", input: {} },
   { capability: "watch_read", input: { days: 7 } },
   { capability: "candidates_list", input: {} },

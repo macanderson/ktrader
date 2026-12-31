@@ -22,12 +22,13 @@ export const botFolder = ({ userId, side, botId }: BotOwner): string => {
   return side === "real" ? `bot/${userId}/real/` : `bot/${userId}/`
 }
 
-/** The owner's bot on the list, for everything that takes a `BotOwner`. */
+/** The owner's bot on the list, for everything that takes a `BotOwner`. `viewer` may be the owner of another bot. */
 export const ownerOfBot = (
-  viewer: Viewer,
+  { userId, role }: Viewer,
   { id, side }: Pick<ListedBot, "id" | "side">
 ): BotOwner => ({
-  ...viewer,
+  userId,
+  role,
   ...(side === "real" && { side }),
   ...(id !== "paper" && id !== "real" && { botId: id }),
 })

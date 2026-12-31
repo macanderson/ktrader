@@ -11,6 +11,7 @@ import { type Db, ensureSchema } from "./client"
 import type { Page } from "./paging"
 import { deletePaperRun, listDeletedRuns } from "./deleted-runs"
 import * as inPersonal from "./personal"
+import { listRunFills } from "./run-record"
 import * as schema from "./schema"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
@@ -26,7 +27,12 @@ import {
 import type { Viewer } from "./viewer"
 
 /** Every function that reads or writes the rows of one person. */
-const personal = { ...inPersonal, deletePaperRun, listDeletedRuns }
+const personal = {
+  ...inPersonal,
+  deletePaperRun,
+  listDeletedRuns,
+  listRunFills,
+}
 
 const first: Viewer = { userId: "first", role: "owner" }
 const second: Viewer = { userId: "second", role: "member" }
@@ -125,12 +131,17 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
     personal.findLockedTrial(db, who, "windows", hashOf(n)),
   listTrials: (who) => personal.listTrials(db, who),
   listRuns: (who) => personal.listRuns(db, who),
+  listNewestRuns: (who) => personal.listNewestRuns(db, who),
   getRun: (who) => personal.getRun(db, who, "run-1"),
   listOrders: (who) => personal.listOrders(db, who, "run-1"),
   listTradeTallies: (who) => personal.listTradeTallies(db, who, "paper"),
   listLegTallies: (who) => personal.listLegTallies(db, who, "paper"),
   listOrderTallies: (who) => personal.listOrderTallies(db, who, "paper"),
   listFills: (who) => personal.listFills(db, who, "run-1"),
+  listRunFills: async (who) =>
+    (await personal.listRunFills(db, who, [{ id: "run-1", mode: "paper" }])).of(
+      "run-1"
+    ),
   listEquity: (who) => personal.listEquity(db, who, "run-1"),
   listDeletedRuns: (who) => personal.listDeletedRuns(db, who),
   listAlerts: (who) => personal.listAlerts(db, who),
@@ -442,6 +453,24 @@ describe("trials", () => {
 describe("the bot's record", () => {
   const save = (id: string, history: Partial<inPersonal.BotHistory>) =>
     personal.saveBotHistory(db, first, { run: run({ id }), ...history })
+
+  it("counts the runs of one bot on the list alone when it is named", async () => {
+    const own = newRunId(false, NOW, "b00001")
+    const old = newRunId(false, NOW)
+    for (const id of [own, old])
+      await save(id, { fills: [fill()], orders: [order()] })
+    for (const [botId, id] of [
+      ["b00001", own],
+      ["paper", old],
+    ] as const) {
+      const trades = await personal.listTradeTallies(
+        ...([db, first, "paper", 10, undefined, botId] as const)
+      )
+      const orders = await personal.listOrderTallies(db, first, "paper", botId)
+      expect([...trades, ...orders].map(({ runId }) => runId)).toEqual([id, id])
+    }
+    expect(await personal.listTradeTallies(db, first, "paper")).toHaveLength(2)
+  })
 
   it("adds the fills of a market up and names its result once it is known", async () => {
     await db
@@ -807,6 +836,27 @@ describe("the bot's history", () => {
     expect(await of("real")).toEqual([real])
     for (const row of (await personal.listRuns(db, first)).rows)
       expect(await of(botOfRun(row))).toContain(row.id)
+  })
+
+  it("gives a run on the demo exchange to the bot on paper, and finds the newest of every bot", async () => {
+    const at = (ts: number, botId?: string) => newRunId(false, NOW + ts, botId)
+    const runs = [
+      { id: at(0), mode: "paper" as const },
+      { id: at(1), mode: "demo" as const },
+      { id: at(2, "b00001"), mode: "paper" as const },
+      { id: at(3, "b00001"), mode: "paper" as const },
+      { id: newRunId(true, NOW + 4), mode: "live" as const },
+    ]
+    for (const [index, { id, mode }] of runs.entries())
+      await save({ run: run({ id, mode, startedTs: NOW + index }) })
+    const newest = await personal.listNewestRuns(db, first)
+    expect(newest.map((one) => [botOfRun(one), one.id]).sort()).toEqual([
+      ["b00001", at(3, "b00001")],
+      ["paper", at(1)],
+      ["real", newRunId(true, NOW + 4)],
+    ])
+    const { rows } = await personal.listRuns(db, first, { botId: "paper" })
+    expect(rows.map(({ id }) => id)).toEqual([at(1), at(0)])
   })
 
   it("cannot be attached to somebody else's run, not even by hand", async () => {

@@ -21,7 +21,7 @@ const AFTERNOON = Date.UTC(2026, 11, 31, 14)
 const GOOD: Thought = {
   report: "Money: 12 dollars.",
   problem: null,
-  asked: [{ capability: "bot_history", input: { side: "real" }, ok: true }],
+  asked: [{ capability: "bot_history", input: { bot: "real" }, ok: true }],
   costUsd: 0.4,
   countedUsd: 0.4,
   models: ["maker/large"],
@@ -121,6 +121,7 @@ describe("a day", () => {
     })
     expect(wake?.brief.map(({ capability, ok }) => [capability, ok])).toEqual([
       ["accounts_read", true],
+      ["bots_list", true],
       ["bot_status", true],
       ["bot_status", true],
       ["strategies_list", true],
@@ -225,7 +226,8 @@ describe("a wake that comes to no report", () => {
 })
 
 it("goes on without a part of the brief that could not be read, and says which", async () => {
-  tools = { ...tools, bot: () => Promise.reject(new Error("no answer")) }
+  const noBot = () => Promise.reject(new Error("no answer"))
+  tools = { ...tools, bot: noBot, listedBot: noBot }
   expect((await run()).failed).toBeUndefined()
   const [wake] = await wakes()
   const missing = wake?.brief.filter(({ ok }) => !ok) ?? []
@@ -236,17 +238,19 @@ it("goes on without a part of the brief that could not be read, and says which",
 })
 
 it("does not wait for a slow part of the brief", async () => {
-  tools = { ...tools, bot: () => new Promise(() => undefined) }
+  const slow = () => new Promise<never>(() => undefined)
+  tools = { ...tools, bot: slow, listedBot: slow }
   expect((await runThrough()).failed).toBeUndefined()
   const [wake] = await wakes()
   expect(wake?.brief.filter(({ ok }) => !ok)).toMatchObject(
-    // What each of these four asks a bot for.
-    ["accounts_read", "bot_status", "bot_status", "strategies_list"].map(
-      (capability) => ({
-        capability,
-        text: expect.stringContaining("60 seconds") as string,
-      })
-    )
+    // Each of these asks a bot for something.
+    [
+      ...["accounts_read", "bots_list", "bot_status", "bot_status"],
+      "strategies_list",
+    ].map((capability) => ({
+      capability,
+      text: expect.stringContaining("60 seconds") as string,
+    }))
   )
   expect(wake?.report).toBe(GOOD.report)
 })

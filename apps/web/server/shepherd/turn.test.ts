@@ -114,7 +114,7 @@ async function thought(
   return { ...made, router }
 }
 const START_PAPER: Said = {
-  calls: [{ name: "bot_start", input: { side: "paper", minutes: null } }],
+  calls: [{ name: "bot_start", input: { bot: "paper", minutes: null } }],
 }
 const LOOK: Said = { calls: [{ name: "watch_read", input: {} }] }
 /** A model that always wants to see more, and writes its report only when a tool says that it is due. */
@@ -185,7 +185,7 @@ describe("the message that wakes it", () => {
 describe("what a model makes of a wake", () => {
   it("is its last answer, after what it asked for and changed", async () => {
     const made = await thought([
-      { calls: [{ name: "bot_status", input: { side: "paper" } }], cost: 0.25 },
+      { calls: [{ name: "bot_status", input: { bot: "paper" } }], cost: 0.25 },
       { ...START_PAPER, cost: 0.25 },
       { text: "Money: nothing yet.", cost: 0.25 },
     ])
@@ -193,7 +193,7 @@ describe("what a model makes of a wake", () => {
       report: "Money: nothing yet.",
       problem: null,
       asked: [
-        { capability: "bot_status", input: { side: "paper" }, ok: true },
+        { capability: "bot_status", input: { bot: "paper" }, ok: true },
         { capability: "bot_start", ok: true },
       ],
       costUsd: 0.75,
@@ -222,7 +222,7 @@ describe("what a model makes of a wake", () => {
         calls: [
           {
             name: "bot_assign_strategy",
-            input: { side: "real", strategy: "version:learned-odds@1" },
+            input: { bot: "real", strategy: "version:learned-odds@1" },
           },
         ],
       },
@@ -275,10 +275,10 @@ describe("what a model makes of a wake", () => {
   })
 
   it("does not begin a change once the report is due", async () => {
-    const readBot = tools.bot
-    tools.bot = (side) => {
+    const { listedBot } = tools
+    tools.listedBot = (id) => {
       clock.runUntil(DUE)
-      return readBot(side)
+      return listedBot(id)
     }
     const made = await thought([
       START_PAPER,

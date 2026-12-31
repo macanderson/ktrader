@@ -18,7 +18,7 @@ const NOW = 1_800_000_000_000
 const asked = (id: string, over: Partial<Asked> = {}): Asked => ({
   id,
   capability: "bot_clear_order",
-  input: { side: "real", clientId: "order-1" },
+  input: { bot: "real", clientId: "order-1" },
   summary: "Give up an order of the bot with real money.",
   details: [{ label: "Market", value: "KXBTC15M" }],
   via: "app",
