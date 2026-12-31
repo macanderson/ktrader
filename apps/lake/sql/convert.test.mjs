@@ -885,7 +885,7 @@ test("the indexes: value, the source time and the averages", () => {
   ])
 })
 
-test("notes: the recorder own lines and every answer to a command, with the stream", () => {
+test("notes: the recorder's own lines and every answer to a command, with the stream", () => {
   const events = (stream) =>
     rowsOf("notes")
       .filter((row) => row.stream === stream)
@@ -917,6 +917,8 @@ test("notes: the recorder own lines and every answer to a command, with the stre
   assert.deepEqual(events("index"), ["cfbenchmarks_value_indexlist"])
   assert.deepEqual(events("index-5hz"), ["cfbenchmarks_value_5hz_indexlist"])
   assert.deepEqual(events("life"), ["subscribed", "lake: unknown type"])
+  // A trade in the stream of the tickers: the stream decides, so it is news.
+  assert.deepEqual(events("ticker"), ["lake: unknown type"])
   assert.deepEqual(events("perps"), ["lake: unknown type"])
   const gap = rowWith("notes", '"event":"gap"')
   assert.equal(

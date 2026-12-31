@@ -23,21 +23,21 @@ builds the frame again from its row.
 3. `INSERT INTO ... SELECT * FROM (<text of <table>.sql>)` for each table that the stream
    feeds. A file ends without `;` so that it can stand in brackets.
 
-| Stream                              | Tables                                                    |
-| ----------------------------------- | --------------------------------------------------------- |
-| `books-*`                           | `book_changes`, `book_full`, `notes`                      |
-| `trades`                            | `trades`, `notes`                                         |
-| `ticker`                            | `quotes`, `notes`                                         |
-| `life`, `life-combos`, `life-cover` | `life`, `notes`                                           |
-| `index`                             | `index_1s`, `notes`                                       |
-| `index-5hz`                         | `index_5hz`, `notes`                                      |
-| `perps-books`                       | `perp_changes`, `perp_full`, `notes`                      |
-| `perps`                             | `perp_trades`, `perp_quotes`, `life`, `notes`             |
-| any other                           | all of them: `frames.sql` decides by type, not by stream. |
+| Stream                              | Tables                                        |
+| ----------------------------------- | --------------------------------------------- |
+| `books-*`                           | `book_changes`, `book_full`, `notes`          |
+| `trades`                            | `trades`, `notes`                             |
+| `ticker`                            | `quotes`, `notes`                             |
+| `life`, `life-combos`, `life-cover` | `life`, `notes`                               |
+| `index`                             | `index_1s`, `notes`                           |
+| `index-5hz`                         | `index_5hz`, `notes`                          |
+| `perps-books`                       | `perp_changes`, `perp_full`, `notes`          |
+| `perps`                             | `perp_trades`, `perp_quotes`, `life`, `notes` |
+| any other                           | `notes`                                       |
 
-**Every non-empty line is one row of one table.** `goes_to` in `frames.sql` decides, and
-`notes` takes what no other table does. So lines minus empty ones equals the rows of the
-stream's tables together, for any file.
+**Every non-empty line is one row of one table.** `goes_to` in `frames.sql` decides, by
+the stream and then by the type, and `notes` takes what no other table does. So lines
+minus empty ones equals the rows of the stream's tables together, for any file.
 
 ## What a row holds
 
@@ -46,8 +46,8 @@ stream's tables together, for any file.
   `sending_ts_ms`. A full book never has a `ts_ms`: order by `recv_ns`.
 - A column holds a field only when it gives the field back exactly. Otherwise the column
   is NULL and the field is whole in `extra`. Three kinds of column are never NULL and say
-  "nothing" otherwise: `''` in `ticker` and `trade_id`, `[]` in a side of a book, 0 in
-  the two times.
+  "nothing" otherwise: `''` in `ticker`, `trade_id` and `index_id`, `[]` in a side of a
+  book, 0 in the two times.
 - `extra` is a JSON object: the fields of `msg` that no column holds by their names, and
   the fields around `msg` under `_frame`. `{}` when there are none.
 - `life`, `index_1s`, `index_5hz` and `notes` have `body`: the message byte for byte.

@@ -6,3 +6,5 @@
 
 1893456000004000012	{"type":"ticker","sid":12,"msg":{"market_ticker":"KXMADEUP-30JAN01-T2","price_dollars":"0.50","dollar_volume":"5","volume_fp":10,"ts_ms":1893456000035}}
 
+1893456000005000015	{"type":"trade","sending_ts_ms":1893456000037,"sid":12,"seq":3,"msg":{"trade_id":"99999999-9999-4999-8999-999999999999","market_ticker":"KXMADEUP-30JAN01-T1","yes_price_dollars":"0.3600","no_price_dollars":"0.6400","count_fp":"1.00","taker_side":"no","ts_ms":1893456000036}}
+

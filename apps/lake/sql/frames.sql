@@ -98,7 +98,8 @@ CREATE OR REPLACE FUNCTION lake_unknown AS (table_name, extra) ->
     )[table_name], k), lake_extra_names(extra));
 
 -- 4 The view. `goes_to` is the only place that decides which table a line belongs to, so a
--- line is in one table and in one only: `lake check` (S2) counts on that.
+-- line is in one table and in one only, and a stream feeds only the tables that README.md
+-- lists for it. The loader's count of lines against rows relies on both.
 
 CREATE OR REPLACE VIEW frames AS
 SELECT
@@ -121,19 +122,25 @@ SELECT
         OR length(arrayDistinct(arrayMap(f -> f.1, top))) != length(top)
         OR length(arrayDistinct(arrayMap(f -> f.1, fields))) != length(fields)
         OR arrayExists(f -> f.1 = '_frame', fields) AS unreadable,
-    -- Perpetual futures use the same type names with other fields.
-    stream IN ('perps', 'perps-books') AS perp,
+    -- The stream decides first, then the type: perpetual futures use the same type names with
+    -- other fields, and a type in a stream that should not have it is news (`notes`).
     multiIf(
         unreadable, 'notes',
-        type = 'orderbook_delta', if(perp, 'perp_changes', 'book_changes'),
-        type = 'orderbook_snapshot', if(perp, 'perp_full', 'book_full'),
-        type = 'trade', if(perp, 'perp_trades', 'trades'),
-        type = 'ticker', if(perp, 'perp_quotes', 'quotes'),
-        type = 'cfbenchmarks_value', 'index_1s',
-        type = 'cfbenchmarks_value_5hz', 'index_5hz',
-        type IN ('market_lifecycle_v2', 'multivariate_market_lifecycle', 'cover_market_lifecycle',
-            'event_lifecycle', 'milestone_updated', 'event_fee_update', 'event_finalized',
-            'indicative_opening_price', 'auction', 'exchange_status', 'corporate_actions_delta'), 'life',
+        startsWith(stream, 'books-') AND type = 'orderbook_delta', 'book_changes',
+        startsWith(stream, 'books-') AND type = 'orderbook_snapshot', 'book_full',
+        stream = 'trades' AND type = 'trade', 'trades',
+        stream = 'ticker' AND type = 'ticker', 'quotes',
+        stream = 'index' AND type = 'cfbenchmarks_value', 'index_1s',
+        stream = 'index-5hz' AND type = 'cfbenchmarks_value_5hz', 'index_5hz',
+        stream = 'perps-books' AND type = 'orderbook_delta', 'perp_changes',
+        stream = 'perps-books' AND type = 'orderbook_snapshot', 'perp_full',
+        stream = 'perps' AND type = 'trade', 'perp_trades',
+        stream = 'perps' AND type = 'ticker', 'perp_quotes',
+        stream = 'perps' AND type IN ('market_lifecycle_v2', 'indicative_opening_price', 'auction',
+            'exchange_status', 'corporate_actions_delta'), 'life',
+        stream IN ('life', 'life-combos', 'life-cover') AND type IN ('market_lifecycle_v2',
+            'multivariate_market_lifecycle', 'cover_market_lifecycle', 'event_lifecycle',
+            'milestone_updated', 'event_fee_update', 'event_finalized'), 'life',
         'notes') AS goes_to
 FROM
 (
