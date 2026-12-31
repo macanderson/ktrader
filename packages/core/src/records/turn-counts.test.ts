@@ -4,11 +4,13 @@ import {
   count,
   countLeg,
   countRun,
+  isLostLook,
   noCounts,
   outcomeOf,
   readCounts,
   readTurnReport,
   sumsOf,
+  TURN_OUTCOMES,
   turnReport,
   WINDOWS_KEPT,
 } from "./turn-counts"
@@ -97,6 +99,18 @@ describe("the counts of turns", () => {
     )
     expect(outcomeOf({ why: "spread", needed, sides: [] })).toBe("spread")
     expect(outcomeOf({ why: null, needed, sides: [] })).toBe("bought")
+  })
+
+  it("tells a look that the bot lost from the rule itself, the owner's money and a bot that is off", () => {
+    expect(TURN_OUTCOMES.filter(isLostLook)).toEqual([
+      "no_odds",
+      "no_strike",
+      "no_price",
+      "old_price",
+      "open_order",
+      "not_seen",
+      "exchange",
+    ])
   })
 
   it("counts a look at an hour without the window's strike as a look, and reads it back", () => {

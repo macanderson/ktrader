@@ -5,21 +5,22 @@ The logic lives in `packages/live/src/jobs`, the shepherd's in `apps/web/server/
 routes in `apps/web/app/api/cron` only check the secret, call the job, log one line and answer
 with its report.
 
-| Address                | Runs (UTC)            | Limit | What it does                                             |
-| ---------------------- | --------------------- | ----- | -------------------------------------------------------- |
-| `/api/cron/minute`     | every minute          | 300 s | Learns, writes this minute's odds down, looks up results |
-| `/api/cron/news`       | every minute          | 60 s  | Headlines and scheduled dates for the News page          |
-| `/api/cron/history`    | at 7, 22, 37, 52 past | 800 s | Adds finished days to the data that backtests run on     |
-| `/api/cron/nights`     | at 2, 17, 32, 47 past | 800 s | Learns the numbers of the price model again every night  |
-| `/api/cron/archive`    | at 43 past every hour | 800 s | Saves finished days of all crypto markets, and tidies up |
-| `/api/cron/record`     | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
-| `/api/cron/pack`       | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
-| `/api/cron/repair`     | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
-| `/api/cron/scores`     | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
-| `/api/cron/track`      | at 31 past every hour | 120 s | Writes down how each strategy does against its test      |
-| `/api/cron/watch`      | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
-| `/api/cron/candidates` | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
-| `/api/cron/shepherd`   | at 9, 24, 39, 54 past | 800 s | Wakes the shepherd once a day and at every alarm         |
+| Address                       | Runs (UTC)            | Limit | What it does                                             |
+| ----------------------------- | --------------------- | ----- | -------------------------------------------------------- |
+| `/api/cron/minute`            | every minute          | 300 s | Learns, writes this minute's odds down, looks up results |
+| `/api/cron/news`              | every minute          | 60 s  | Headlines and scheduled dates for the News page          |
+| `/api/cron/history`           | at 7, 22, 37, 52 past | 800 s | Adds finished days to the data that backtests run on     |
+| `/api/cron/nights`            | at 2, 17, 32, 47 past | 800 s | Learns the numbers of the price model again every night  |
+| `/api/cron/archive`           | at 43 past every hour | 800 s | Saves finished days of all crypto markets, and tidies up |
+| `/api/cron/record`            | every 5 minutes       | 800 s | One shift of the recorder: 11 minutes of order books     |
+| `/api/cron/pack`              | at 10 past every hour | 800 s | Joins the shifts' parts into hourly files, in two stores |
+| `/api/cron/repair`            | at 16 past every hour | 120 s | Finds contracts that never got a result                  |
+| `/api/cron/scores`            | at 27 and 57 past     | 800 s | Tests every strategy, and our setups, on the saved days  |
+| `/api/cron/track`             | at 31 past every hour | 120 s | Writes down how each strategy does against its test      |
+| `/api/cron/watch`             | at 12 and 42 past     | 800 s | Gives the signs of the watch the days saved since        |
+| `/api/cron/candidates`        | at 19 and 49 past     | 800 s | Judges the candidate rules on the days saved since       |
+| `/api/cron/shepherd`          | at 9, 24, 39, 54 past | 800 s | Wakes the shepherd once a day and at every alarm         |
+| `/api/cron/underlying-values` | at 26 and 56 past     | 800 s | Saves the prices of Kalshi's other underlyings           |
 
 The schedules and limits are in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when that file and the routes disagree.
@@ -51,18 +52,19 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 - **Failing.** A job that could not do what it is there for answers `500`, with its
   whole report and the reason in `failed`:
 
-  | Job              | Has failed when                                                                                  |
-  | ---------------- | ------------------------------------------------------------------------------------------------ |
-  | minute           | no odds were written down, or the journal could not be copied into the database, or that is full |
-  | news             | no source of headlines could be read, or nothing could be saved                                  |
-  | history, archive | something went wrong before a single day was added                                               |
-  | nights           | something went wrong before a single night was learned                                           |
-  | repair           | the database or the store did not answer                                                         |
-  | shepherd         | the last wake ended without a report, until one ends with it                                     |
-  | track            | the database or the store did not answer                                                         |
-  | scores           | something went wrong before a single strategy or setup was tested                                |
-  | watch            | a sign could not be fed, also when others were                                                   |
-  | candidates       | the candidates or the saved days could not be read, or a day has waited too long for a part      |
+  | Job               | Has failed when                                                                                  |
+  | ----------------- | ------------------------------------------------------------------------------------------------ |
+  | minute            | no odds were written down, or the journal could not be copied into the database, or that is full |
+  | news              | no source of headlines could be read, or nothing could be saved                                  |
+  | history, archive  | something went wrong before a single day was added                                               |
+  | nights            | something went wrong before a single night was learned                                           |
+  | repair            | the database or the store did not answer                                                         |
+  | shepherd          | the last wake ended without a report, until one ends with it                                     |
+  | track             | the database or the store did not answer                                                         |
+  | scores            | something went wrong before a single strategy or setup was tested                                |
+  | watch             | a sign could not be fed, also when others were                                                   |
+  | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
+  | underlying-values | something went wrong and not one chart with prices came                                          |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
   stays `200`. For watch and candidates every `problem` counts as failed. `200` is also the answer of a job that has nothing to work with because
@@ -99,14 +101,15 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
   the 40 a second the project allows itself. Learning, the earlier days, the
-  datasets, the archive, the nights and the recorder's nightly check share one lease,
-  `jobs/leases/kalshi.json`, so only one of them reads in bulk at a time. The datasets, the
-  archive and the nights wait up to five minutes for their turn, and say in the lease that
-  somebody waits. The other three only take a lease that is free. Learning then starts no new step,
+  datasets, the archive, the nights, the prices of the underlyings and the recorder's nightly
+  check share one lease, `jobs/leases/kalshi.json`, so only one of them reads in bulk at a
+  time. The datasets, the archive, the nights and the newest prices of the underlyings wait up
+  to five minutes for their turn, and say in the lease that somebody waits. The others only
+  take a lease that is free. Learning then starts no new step,
   so they get in between two steps. A job whose turn did not come reports `busy` and
   tries again on its next run. A lease runs out by itself soon after its job's time
-  is up. The days before learning began come last of all: they are read only while
-  nobody else wants to.
+  is up. The days before learning began and the past prices of the underlyings come last of
+  all: they are read only while nobody else wants to, with a minute free before each turn.
 - **Strangers use the same allowance.** A server can share its address, and Kalshi gives
   each address 600 tokens and 200 more a second, whoever asks. A list of markets wants 100 at
   once and can be refused several times in a row, so bulk reading bears eight refusals
@@ -269,6 +272,9 @@ results keep the decimals of the coin's row.
   asks again. The state of the report is `waiting` then. Once the next day is due, 27
   hours after the day ended, it is given up. The manifest lists it under `emptyDays`,
   with all of its events as missing.
+- **Closed days.** On a weekend or a holiday of a price that has them (`isClosedDay` in
+  `bars.ts`) Kalshi is asked for nothing. The manifest lists the day under `emptyDays` with
+  no event missing, so whoever reads the saved days can tell it from a day that was lost.
 - **The locked weeks.** `lockedFrom` is the Monday (00:00 UTC) of this week, less
   four weeks. A shard that ends after it is locked (`isLocked`): a rule may see it
   once, after its owner has committed to it. When a new week begins the datasets
@@ -292,7 +298,9 @@ in `packages/core/src/pricing/nightly.ts`.
   coin's official index moved in it, and where it stood at the end (`index-days.ts`). It
   comes from Kalshi's chart of the index, eight requests a day for most coins and 24 for
   Zcash and NEAR. Where the chart has a hole, as in Kalshi's weekly maintenance, the moves
-  are those of Bitstamp's minute prices. A day is saved once and never changed.
+  are those of Bitstamp's minute prices. A price that no exchange trades (`pair: null`) has
+  nothing for a hole: the minute is saved without a price, and no night learns from it. A day
+  is saved once and never changed.
 - **A night** holds from midnight UTC until the next one. It rests on the 77 days before
   it and on nothing later. The job learns it minutes after midnight and adds it to
   `model/nights/<coin>.json`. A night that is there never changes, because odds were
@@ -596,6 +604,69 @@ There is one Blob store, so the archive is not a second copy of anything else.
 Kalshi's data is for the owner's own use: the store is private and nothing in it
 may be shown to anyone else.
 
+## The underlying-values job
+
+`runUnderlyingValues` in `jobs/underlying-values.ts`. Kalshi settles its contracts on
+currencies, stock indices, yields, metals and oil on prices that it draws in the chart of
+each event (`GET /live_data/events/<event>`, without a key). It does not say for how long it
+keeps them. This job saves them, so that a later study of such contracts has their past.
+
+- **Which prices.** One row each in `packages/kalshi/src/underlying-charts.ts`: who makes the
+  price, when its market is open, and which series draw it. An event of a 15-minute series
+  draws one value a second for the hour up to its close. An hourly, daily or weekly event
+  draws one a minute. Kalshi draws a chart for every ticker of the right form, listed or
+  not, so a row holds the form of its tickers and no list of events
+  (`underlying-events.ts` beside it). To learn whether an underlying has seconds, ask for the
+  chart of a 15-minute ticker, and do not look for its contracts: many series draw and list none. A coin has no row: its index is kept by the nights job.
+- **One document per underlying and UTC day** (`UnderlyingDay` in
+  `packages/live/src/underlying-values.ts`): the source, the events that the values are
+  from, the values by the second, those by the minute for each event, when the market was
+  closed, and the events that had no chart. A value that is saved never changes. The same
+  charts give the same document, in whatever order they come.
+- **Two prices of one minute.** A minute has the value of its last second, except in some weeks
+  of the past: there the daily charts of metals draw another price. So the charts by the
+  minute are kept whole. The reader compares each with the seconds of the day. One that
+  agrees fills the holes between them. One that does not comes back under `others`, and never
+  in the same series.
+- **Only while the market is open.** In other hours a chart repeats the last price or shows
+  one that no contract settles on, so those values are left out, and the time is written
+  down as closed. Open time without a value is a gap. A closing value that is worked out
+  after the close is kept (`closingMs`). A holiday that a row does not know is read like any day.
+- **The newest first, then back.** A chart is asked for six minutes after its event closed
+  (`readyTs`; the exception is below). When nothing is due the job goes back day by day, the
+  newest day of all underlyings first, for seconds and for minutes until five trading days in a
+  row had no chart (`WayBack` in `underlyings-kept.ts`). Each of those days is asked for once
+  more a day later. When one has a chart then, Kalshi had only failed to say so, and the job
+  goes on back. `jobs/underlying-values.json` remembers how far it came, which days may still
+  get values and which events were missing. When it is lost the days are gone through again:
+  what they hold is not asked for again.
+- **A chart that is missing** is asked for once more a day later. After that its event stands
+  under `without` in its day and is never asked for again. One that the code cannot read is
+  asked for every day, until the code can: the report names it in `problem`.
+- **A chart that broke off,** so that it lacks the last second or minute in which its market was
+  open, is saved and asked for once more a day later. What it still lacks then is a gap.
+- **An event that Kalshi has an error for** is asked for again after 20 minutes, and then once a
+  day until it has a chart. Its day stays open meanwhile, and the job goes on with the other
+  events. After two errors in a row it goes on with another day, and three in a row end the run.
+- **Charts that nobody can read later.** The seconds of the Nasdaq 100 (`isLiveOnly`) are
+  drawn for the hour before the request, up to the close. The job asks for them every half
+  hour while the market is open, and once more after the close (`liveSeconds`), which brings
+  the end of trading and the closing value. So every second is in the charts of two runs. Of
+  what two runs in a row could not read, only the minutes are left.
+- **What it asks of Kalshi.** It reads at the pace of the bulk readers, under their lease, 300
+  charts in a run at most. An hour of trading brings about 40 new ones. For those of today and
+  yesterday it waits in line, and reads for four minutes at most. Learning waits meanwhile, and
+  a bot gets what it learns that much later: nothing else of this job reaches a bot. All older
+  charts are the way back, tens of thousands of requests in the first weeks. It waits in
+  nobody's way: it reads for a minute at a time, only while nobody else has the lease or waits
+  for it, and leaves it free for a minute before each turn. When Kalshi asks for fewer
+  requests, nothing is read for ten minutes.
+- **Who reads them.** `readUnderlyingValues` gives the values that were known between two
+  moments and nothing later. They are for the owner's studies: no page, no customer and no bot
+  gets them (`.github/checks/bot-imports.test.mjs`), and no model is trained on them ("Source
+  rights" in `AGENTS.md`).
+  `underlying_values_list` tells which days are saved, and gives no value.
+
 ## The record and pack jobs
 
 `runRecord` and `runPack` in `jobs/record`. Together they are the recorder
@@ -648,7 +719,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, candidates, nights, repair, scores, shepherd, track, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -660,8 +731,9 @@ interface JobsHealth {
   history job saves several days at once after a day without a market and while it catches
   up. Or its newest three days in a row had no reading (`gapSignUnreadDays` in
   `gap-signs.ts`): too few of the saved markets carry our odds, or the series had no market.
-  Such a sign takes every day and can never ring. A day with a reading and too few days of
-  its kind raises no alarm: it joins the sign's window, so that passes by itself.
+  Such a sign takes every day and can never ring. A day on which the price of the series is
+  not made is none of the three. A day with a reading and too few days of its kind raises no
+  alarm: it joins the sign's window, so that passes by itself.
 - The candidates job is late as well when its runs end well and it judges nothing
   (`silentJudge` in `jobs/health.ts`). The check asks the judge itself which day is next
   (`readCandidatesDue`), and names that day once it ended more than eight days ago: longer
@@ -674,6 +746,12 @@ interface JobsHealth {
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
+- The underlying-values job is late as well when the newest saved price of an underlying is
+  too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
+  hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
+  of which nothing is saved is late once Kalshi has nothing older or has an error for two of its events, and not before: after the
+  first deploy it can take a week. The job is late too while it has saved no state, as when it
+  never gets its turn at the lease: such runs count as good.
 - A day with missing events is listed in `incompleteDays` and does not change `ok`:
   nothing brings the events back, and an alarm that never ends would hide the next one.
 - `ok` is also false once the database holds 70% of what the journal may fill.
@@ -717,6 +795,8 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `archive/<series>/<day>.json.gz`            | archive           | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                                           |
 | `jobs/archive.json`                         | archive           | `ArchiveState`: `{ through, days, cleanedTs }`                                                                                                   |
 | `jobs/repair.json`                          | repair            | `{ through }`: how far it has looked for missing results                                                                                         |
+| `underlyings/<id>/<yyyy-mm-dd>.json.gz`     | underlying-values | `UnderlyingDay`, gzip: `{ source, closed, events, without, seconds, minutes }`. A saved value never changes                                      |
+| `jobs/underlying-values.json`               | underlying-values | `UnderlyingsKept`: `{ pausedUntil, kept }`, how far it has come with each underlying                                                             |
 | `jobs/runs/<job>.json`                      | every job         | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                                           |
 | `jobs/leases/kalshi.json`                   | bulk readers      | `{ holder, until, wantedUntil }`: who reads Kalshi's past right now                                                                              |
 | `watch/gap-signs.json`                      | watch             | `GapSignsRecord`: by dataset, the sign's state, its newest days and the days it rang on                                                          |
@@ -784,6 +864,7 @@ Readers that existed before and that the jobs keep fresh:
 | `readTrust(store, series)`                                                       | Lab           | `TrustState` with the last 100 nights    |
 | `readStrategies(store, viewer, series)`                                          | Strategies    | `StrategiesRecord`: each version's days  |
 | `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                           | Backtest      | A dataset, a shard, whether it is locked |
+| `readUnderlyingValues(store, id, from, to)` in `@ktrader/live/underlying-values` | studies       | Values, others, closed time and gaps     |
 | `listPredictions`, `listTierDays`, `listWhaleOrders`, `sumTiers` (`@ktrader/db`) | Journal, Flow | Pages of rows from Neon                  |
 
 Notes for whoever wires a page:

@@ -111,6 +111,29 @@ describe("the strike of a look", () => {
     expect(step(looksAt([far, close])).intents).toEqual([])
   })
 
+  it("is the cheapest one in the rule's range when there are no odds, so that its price tells for all of them", () => {
+    const at = (left: number, ...asks: number[]) =>
+      looksAt(
+        asks.map((ask) => ({ ask, bid: ask - 0.1, odds: null })),
+        left
+      )
+    // At 99.8 no odds leave the rule its edge. At 99.5 some do.
+    expect(picked(at(600, 99.8, 99.5, 50))).toBe("STRIKE-1")
+    expect(picked(at(600, 99.5, 99.8, 50))).toBe("STRIKE-0")
+    // Four seconds into its last turn, which began two minutes before the close.
+    expect(picked(at(116, 99.8, 99.5, 50))).toBe("STRIKE-1")
+    // One whose gap keeps the rule out tells nothing about the others.
+    const narrow = {
+      ...LADDER_ABOVE_98,
+      filters: { ...LADDER_ABOVE_98.filters, maxSpread: 3 },
+    }
+    const views = looksAt([
+      { ask: 98.5, bid: 90, odds: null },
+      { ask: 99.5, odds: null },
+    ])
+    expect(bestStrike(narrow, views)?.spec.ticker).toBe("STRIKE-1")
+  })
+
   it("is nothing without a strike, and then the memory of the hour stays as it was", () => {
     const state = { ...NEW_RULE_STATE, entries: 1 }
     expect(step([], state)).toEqual({ view: null, state, intents: [] })

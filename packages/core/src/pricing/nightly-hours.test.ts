@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import { createRandom } from "../testing/random"
 import { CLOSES_AT_NIGHT } from "../testing/trading-hours"
 import { isTradingMinute } from "../trading-hours"
+import type { Stretch, Timetable } from "../trading-hours"
 import {
   DAYS_BEHIND_A_NIGHT,
   learnNights,
@@ -50,6 +51,57 @@ describe("the nights of a price that closes", () => {
   it("know nothing of a closed minute, nor of the jump in the first one of a morning", () => {
     expect(learn(moves(1e-3, 0))).toEqual(nights)
     expect(learn(moves(0, 1e-3))).toEqual(nights)
+  })
+
+  it("know nothing of a minute that no source has, and take none for a quiet one", () => {
+    const { from, moved } = moves(0, 0)
+    /** From 11 to 11:15 AM on every winter day. */
+    const isMissing = (i: number): boolean =>
+      i % 1_440 >= 960 && i % 1_440 < 975
+    const holding = (size: number): MinuteMoves => ({
+      from,
+      moved: moved.map((move, i) => (isMissing(i) ? size : move)),
+    })
+    const unknown = new Set(
+      moved.flatMap((_, i) => (isMissing(i) ? [from + i * MINUTE] : []))
+    )
+    const known = learn({ ...holding(0), unknown })
+    expect(known).toHaveLength(4)
+    expect(learn({ ...holding(1e-3), unknown })).toEqual(known)
+    const against = ([night]: typeof nights): number =>
+      (night?.hours[16] ?? 0) / (night?.hours[17] ?? 0)
+    expect(against(known)).toBeCloseTo(1, 1)
+    // Counted as still, a quarter of that hour is gone.
+    expect(against(learn(holding(0)))).toBeCloseTo(0.75, 1)
+  })
+
+  it("are fitted on no horizon that reaches over a closed night", () => {
+    /** Open every day of the week, for so many minutes from 9:30 AM on. */
+    const openFor = (minutes: number) => {
+      const day: Stretch[] = [[570, 570 + minutes]]
+      const hours: Timetable = {
+        week: Array.from({ length: 7 }, () => day),
+        days: {},
+      }
+      const random = createRandom(5)
+      const moved = Array.from(
+        { length: (LAST - START) / MINUTE },
+        () => USUAL * (0.5 + random.uniform())
+      )
+      return learnNights(
+        BITCOIN_MODEL,
+        { from: START + MINUTE, moved },
+        LAST,
+        LAST,
+        hours
+      )
+    }
+    const longest = Math.max(
+      ...BITCOIN_MODEL.horizons.map(({ minutes }) => minutes)
+    )
+    expect(openFor(longest + 15)).toHaveLength(1)
+    // Too short a day for the longest horizon. The next morning does not lengthen it.
+    expect(openFor(longest - 5)).toEqual([])
   })
 
   it("give every trading hour its own size, and one that never traded the usual one", () => {

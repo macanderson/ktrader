@@ -29,7 +29,7 @@ import { DOLLAR } from "@ktrader/core/units"
 import type { BotPlan, Ending, MarketKind } from "@ktrader/core"
 import { canMoveCash } from "@ktrader/core/bot"
 import { growsFrom, type PlanLeg } from "@ktrader/core/plan-legs"
-import { sumsOf } from "@ktrader/core/records/turn-counts"
+import { isLostLook, sumsOf } from "@ktrader/core/records/turn-counts"
 import type { Tally } from "@ktrader/core/records/turn-counts"
 import type { TradedPart } from "@ktrader/core/strategy/traded-parts"
 import { COINS } from "@ktrader/kalshi/coins"
@@ -71,7 +71,7 @@ import { lostOrders } from "../../app/bot/reading"
 import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
 import { setupsWithout } from "../../app/bot/setups"
 import { speedWords } from "../../app/bot/speed-words"
-import { lookWords, orderWords } from "../../app/bot/turn-words"
+import { lookWords, orderWords, reasonTitle } from "../../app/bot/turn-words"
 import {
   elsewhereWords,
   runningWords,
@@ -414,6 +414,24 @@ const counted = (tally: Tally): string => {
   return `${lookWords(sums)} ${orderWords(sums)}`
 }
 
+/**
+ * Every reason for buying nothing, the most frequent first. `counted` names three. The
+ * rare ones are where a bot that buys less often than its rule was tested shows first,
+ * and `lostLook` marks them.
+ */
+const plainReasons = (tally: Tally) =>
+  sumsOf(tally).reasons.map(({ why, count }) => ({
+    why: reasonTitle(why),
+    times: count,
+    lostLook: isLostLook(why),
+  }))
+
+/** What was decided in the run: by all of the bot, or by one strategy of several. A bot from before it was counted says nothing about that. */
+const decidedBy = (tally: Tally | undefined) => ({
+  decidedInTheRun: tally ? counted(tally) : null,
+  whyNothingWasBoughtInTheRun: tally ? plainReasons(tally) : null,
+})
+
 /** What the button of a setup sends, as the input of the capability that asks for the same of this bot. */
 function setupInput(bot: string, command: SetupChoice["command"]) {
   const strategies =
@@ -556,6 +574,7 @@ export function plainReading(
         status.legs?.map((leg) => ({
           strategy: strategyName(leg.strategy),
           id: leg.id,
+          ...decidedBy(status.counts?.legs?.[leg.id]),
           on: leg.markets
             .map((market) => {
               const rule = versionWith(leg.strategy)?.rule ?? null
@@ -568,7 +587,10 @@ export function plainReading(
           measuredEdge: leg.edge?.sentence ?? null,
         })) ?? null,
       decidedToday: status.counts ? counted(status.counts.today) : null,
-      decidedInTheRun: status.counts ? counted(status.counts.run) : null,
+      whyNothingWasBoughtToday: status.counts
+        ? plainReasons(status.counts.today)
+        : null,
+      ...decidedBy(status.counts?.run),
       speed: status.speed ? speedWords(status.speed) : null,
       paperRun: status.paperRecord
         ? {
