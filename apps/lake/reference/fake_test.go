@@ -177,10 +177,10 @@ func (f *fakeKalshi) serve(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `{"%s":[%s],"cursor":%q}`, field, strings.Join(raws, ","), cursor)
 }
 
-// madeUp gives the object of `testdata/<kind>.json` under another name.
+// madeUp gives the object of `testdata/<kind>.jsonl` under another name.
 func madeUp(t *testing.T, kind, key, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", kind+".json"))
+	data, err := os.ReadFile(filepath.Join("testdata", kind+".jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
