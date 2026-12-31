@@ -6,16 +6,15 @@ import { headers } from "next/headers"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { readBot } from "@/app/api/bot/service"
-import { botTools } from "@/app/api/bot/tools"
 import { Desk } from "@/app/bot/desk"
 import { shownSide } from "@/app/bot/side"
 import { SideSwitch } from "@/app/bot/side-switch"
 import { SampleNote } from "@/app/journal/sample-note"
-import { readTrading } from "@/app/trading/load"
+import { NoAnswer } from "@/components/no-answer"
 import { SetupStatus } from "@/components/setup"
 import { BotHeader, BotSkeleton, BotView } from "@/components/views/bot"
 import { inRequest, requestIdOf } from "@/server/log"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Bot" }
 
@@ -51,12 +50,11 @@ async function WhichBot({ searchParams }: Asked) {
 async function Bot({ searchParams }: Asked) {
   await connection()
   const side = shownSide((await searchParams).side)
-  const [paper, real] = [await botTools("paper"), await botTools("real")]
-  const tools = side === "paper" ? paper : real
   const requestId = requestIdOf(await headers())
   const asked = { route: "/bot", method: "GET", requestId }
-  const read = await inRequest(asked, () => readBot(tools))
-  if (!read.ok)
+  const read = await inRequest(asked, () => pageReading("bot", side))
+  if (!read.ok) return <NoAnswer />
+  if (!read.value)
     return (
       <EmptyState
         size="page"
@@ -80,7 +78,12 @@ async function Bot({ searchParams }: Asked) {
       />
     )
   // Not waited for: it reads the results of every strategy, and the bot's status comes first.
-  const trading = inRequest(asked, () => readTrading({ paper, real }))
+  const trading = inRequest(asked, async () => {
+    const all = await pageReading("trading", null)
+    // The page then asks for it again by itself: see `useTrading`.
+    if (!all.ok || !all.value) throw new Error("The backend did not answer.")
+    return all.value.trading
+  })
   return (
     <>
       <SampleNote sample={reading.sample} />

@@ -11,6 +11,8 @@ import { createStart } from "./start"
 
 export const maxDuration = 30
 
+const HEADERS = { "Cache-Control": "no-store" }
+
 const readStart = createStart({
   history: createMinuteHistory(new KalshiRest()),
   calendar: (now) => loadCalendar({ now, contact: process.env.SOURCE_CONTACT }),
@@ -24,8 +26,6 @@ export async function GET(): Promise<Response> {
   const stranger = await requireOwner()
   if (stranger) return stranger
   if (!can(await getViewer(), "live"))
-    return new Response(null, { status: 403 })
-  return Response.json(await readStart(Date.now()), {
-    headers: { "Cache-Control": "no-store" },
-  })
+    return new Response(null, { status: 403, headers: HEADERS })
+  return Response.json(await readStart(Date.now()), { headers: HEADERS })
 }

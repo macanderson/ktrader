@@ -1,7 +1,7 @@
 /**
- * The servers the browser tests run against. All four serve the same build.
+ * The servers the browser tests run against. The first four serve the same build.
  * They differ only in what they were started with, which is what the owner
- * lock goes by.
+ * lock goes by. The last two serve a frontend, which is a build of its own.
  */
 
 /** A made-up access key for the test server that is locked. It opens nothing anywhere else. */
@@ -16,6 +16,37 @@ export const NO_KEY_PORT = Number(process.env.E2E_NO_KEY_PORT ?? PORT + 2)
 
 /** Started with nothing at all: a production build without a key, so it is locked for everybody. */
 export const BARE_PORT = Number(process.env.E2E_BARE_PORT ?? PORT + 3)
+
+/** A frontend (`BACKEND_URL`) with nothing but the made-up key. The locked server is its backend. */
+export const FRONTEND_PORT = Number(process.env.E2E_FRONTEND_PORT ?? PORT + 4)
+/** The same frontend, whose pages ask a backend that is not there. */
+export const ALONE_PORT = Number(process.env.E2E_ALONE_PORT ?? PORT + 5)
+/** Nothing listens at this port. */
+export const NOBODY = `http://localhost:${ALONE_PORT + 1}`
+
+/** Where the frontend's build goes. The ordinary build empties ".next", so it comes first. */
+export const FRONTEND_DIR = ".next/frontend"
+
+/** A made-up token for programs. Only the backend knows it. */
+export const MADE_UP_TOKEN = "made-up-program-token-for-the-browser-tests-0123"
+
+/** What a test server may take over from the shell. Not one of these opens anything. */
+const HARMLESS =
+  /^(PATH|HOME|USER|SHELL|LANG|LC_.*|TERM|TMPDIR|TEMP|TMP|CI|NODE_ENV|NEXT_TELEMETRY_DISABLED|PLAYWRIGHT_.*|E2E_.*)$/i
+
+/**
+ * Everything else the shell has set, emptied. Playwright gives a server the whole
+ * environment of the shell, and one with the live keys in it would read the real
+ * storage and ask Kalshi with the owner's key.
+ */
+export const withoutTheShell = (
+  shell: Readonly<Record<string, string | undefined>>
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.keys(shell)
+      .filter((name) => !HARMLESS.test(name))
+      .map((name) => [name, ""])
+  )
 
 /** Whatever the shell has set, a server only shows a sign of Vercel when it is started with one. */
 export const NOT_ON_VERCEL = {

@@ -8,7 +8,8 @@
  * Only a production build of main changes the database. Someone can also put another
  * branch live, and its migrations may never be merged: such a build only looks, and
  * fails when one is missing. It signs in with DATABASE_OWNER_URL when that is set, and
- * with the app's own DATABASE_URL otherwise.
+ * with the app's own DATABASE_URL otherwise. A frontend (BACKEND_URL) never changes a
+ * database, also when it has a login: its backend does.
  */
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -18,6 +19,10 @@ import { reason, runDeploy } from "./migrate"
 async function main(env: Record<string, string | undefined>): Promise<void> {
   if (env.VERCEL_ENV !== "production") {
     process.stdout.write("Not a production build: no migration is applied.\n")
+    return
+  }
+  if (env.BACKEND_URL?.trim()) {
+    process.stdout.write("A frontend: its backend applies the migrations.\n")
     return
   }
   const url = env.DATABASE_OWNER_URL || env.DATABASE_URL
