@@ -251,6 +251,9 @@ describe("cash stays where it is", () => {
     const other = desk.trader("b")
     // What is paid in there beside it is brought here.
     floor.deposit(dollars(5), MAIN)
+    await has(desk, other, dollars(60))
+    // Not at once: cash that is new on the other exchange is left there for a few seconds.
+    await reads(desk)
     await has(desk, other, dollars(65))
     await reads(desk)
     expect(floor.elsewhere).toBe(dollars(40))
@@ -582,6 +585,9 @@ describe("a move of cash whose answer never comes", () => {
     held.release()
     floor.deposit(dollars(60), MAIN)
     const other = desk.trader("b")
+    await has(desk, other, dollars(60))
+    // Not at once: cash that is new on the other exchange is left there for a few seconds.
+    await reads(desk)
     await has(desk, other, dollars(120))
     expect(floor.transfers.map(({ amount }) => amount)).toEqual([
       dollars(60),
