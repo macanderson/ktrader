@@ -16,6 +16,7 @@ import type {
   Print,
   Quote,
 } from "@ktrader/core"
+import { LiveBook } from "@ktrader/core/flow/orderbook"
 
 import { BITCOIN, upDownOf } from "./coins"
 import { Connection, REAL_TIMERS } from "./connection"
@@ -29,7 +30,6 @@ import {
   quoteFromTicker,
 } from "./normalize"
 import type { MarketChange } from "./normalize"
-import { LiveBook } from "./orderbook"
 import type { KalshiCredentials } from "./sign"
 import { BITCOIN_SERIES, parseMarket, windowMs } from "./tickers"
 import {
