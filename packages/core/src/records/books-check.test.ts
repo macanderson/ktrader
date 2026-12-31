@@ -231,6 +231,75 @@ describe("the account at Kalshi", () => {
     ])
   })
 
+  describe("with bots that hold one market in two accounts", () => {
+    /** 3 contracts in the first one and 2 in the other. ktrader knows of 5 and not where they are. */
+    const orders = [
+      order({ qty: 300 }),
+      order({ orderId: "order-2", qty: 200 }),
+    ]
+    const kalshi = orders.map((one, at) => ({ ...one, subaccount: 1 + at }))
+    const first = settlement({ subaccount: 1, held: 300, paid: 3_000_000 })
+    const second = settlement({ subaccount: 2, held: 200, paid: 2_000_000 })
+    const booked = { orders, markets: [market({ held: 500 })] }
+    const missing = {
+      ...{ kind: "payout", ticker: "MARKET", orderId: null },
+      ...{ booked: 5_000_000, kalshi: 3_000_000 },
+    }
+
+    it.each([
+      ["paid nothing for what is in one of them", { ...second, paid: 0 }],
+      ["settled nothing in one of them", null],
+    ])("%s", (_, other) => {
+      for (const rows of [
+        [first, other],
+        [other, first],
+      ]) {
+        const settlements = rows.filter((row) => row !== null)
+        expect(differences(booked, { orders: kalshi, settlements })).toEqual([
+          missing,
+        ])
+      }
+    })
+
+    it("paid for both, also after a person sold what was in one", () => {
+      const sold = { ...second, held: null, paid: null }
+      for (const other of [second, sold])
+        expect(
+          compare(booked, { orders: kalshi, settlements: [first, other] })
+        ).toMatchObject([
+          {
+            ...{ markets: 1, waiting: 0, differences: [] },
+            totals: { kalshi: { payouts: 5_000_000 } },
+          },
+        ])
+    })
+
+    it("paid each side of the market where the bots bet against each other", () => {
+      const against = [orders[0], { ...orders[1], qty: -200 }].map((one) =>
+        order(one)
+      )
+      const rows = [first, { ...second, held: -200, paid: 0 }]
+      expect(
+        differences(
+          { orders: against, markets: [market({ held: 100 })] },
+          {
+            orders: against.map((one, at) => ({ ...one, subaccount: 1 + at })),
+            settlements: rows,
+          }
+        )
+      ).toEqual([])
+    })
+
+    it("is not called wrong when nobody knows what is where", () => {
+      // The bots bought 4 more before the orders that are known.
+      const markets = [market({ held: 900 })]
+      const settlements = [first, { ...second, held: 600, paid: 6_000_000 }]
+      expect(
+        differences({ orders, markets }, { orders: kalshi, settlements })
+      ).toEqual([])
+    })
+  })
+
   it("has not paid a payout that ktrader booked", () => {
     expect(differences({}, { settlements: [] })).toEqual([
       {

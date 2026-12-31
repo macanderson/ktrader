@@ -105,25 +105,31 @@ export async function readSettlementsIn(
   return rows.flat()
 }
 
-/** One market: the accounts in which an order of the bots filled, each with what all fills there leave, also those of a person. Null is an account that Kalshi did not name. */
-export type LeftIn = ReadonlyMap<number | null, Qty>
+/** What fills leave of one market in one account: all of them, also those of a person, and those of the bots alone. */
+export interface Left {
+  all: Qty
+  own: Qty
+}
+/** One market: the accounts in which an order of the bots filled. Null is an account that Kalshi did not name. */
+export type LeftIn = ReadonlyMap<number | null, Left>
 
 /** @param ours The orders of the bots, by Kalshi's id. */
 export function leftByAccount(
   fills: readonly AccountFill[],
   ours: ReadonlySet<string>
 ): Map<string, LeftIn> {
-  const left = new Map<string, Map<number | null, Qty>>()
+  const left = new Map<string, Map<number | null, Left>>()
   for (const { orderId, ticker, subaccount } of fills) {
     if (!ours.has(orderId)) continue
-    const there = left.get(ticker) ?? new Map<number | null, Qty>()
-    left.set(ticker, there.set(subaccount, 0))
+    const there = left.get(ticker) ?? new Map<number | null, Left>()
+    left.set(ticker, there.set(subaccount, { all: 0, own: 0 }))
   }
-  for (const { ticker, subaccount, book, qty } of fills) {
-    const there = left.get(ticker)
-    const before = there?.get(subaccount)
-    if (before !== undefined)
-      there?.set(subaccount, before + (book === "bid" ? qty : -qty))
+  for (const { orderId, ticker, subaccount, book, qty } of fills) {
+    const there = left.get(ticker)?.get(subaccount)
+    if (!there) continue
+    const change = book === "bid" ? qty : -qty
+    there.all += change
+    if (ours.has(orderId)) there.own += change
   }
   return left
 }

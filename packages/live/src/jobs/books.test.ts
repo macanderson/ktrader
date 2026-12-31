@@ -281,9 +281,9 @@ const inAccount = (used: number): Pick<BotStatusDetails, "accounts"> => ({
 })
 
 /** A person sells 10 contracts in the subaccount of the bots. */
-const sellByHand = ({ ticker }: MarketSpec) =>
+const sellByHand = ({ ticker }: MarketSpec, subaccount = SUBACCOUNT) =>
   exchange.floor.place({
-    ...{ clientId: "by hand", ticker, subaccount: SUBACCOUNT, book: "ask" },
+    ...{ clientId: "by hand", ticker, subaccount, book: "ask" },
     ...{ price: 3_900, qty: 10 * CONTRACT, tif: "ioc", postOnly: false },
     ...{ reduceOnly: false, expiresTs: null, groupId: null },
   })
@@ -779,6 +779,88 @@ describe("the books of bots with real money in several accounts at Kalshi", () =
         ...{ booked: 10 * DOLLAR, kalshi: null },
       },
     ])
+  })
+
+  describe("that hold the same contract", () => {
+    /** Both bots buy it, 10 contracts each, and it ends in yes `days` later. */
+    async function tradeBoth(days = 0): Promise<MarketSpec> {
+      exchange.floor.openSubaccount(OTHER_SUBACCOUNT, 100 * DOLLAR)
+      await addEther()
+      const listed = list()
+      const market = { ...listed, closeTs: listed.closeTs + days * DAY }
+      exchange.floor.addMarket(market)
+      exchange.floor.setBook(market.ticker, {
+        ask: [[4_000, 100 * CONTRACT]],
+        bid: [[3_900, 100 * CONTRACT]],
+      })
+      now += MINUTE
+      await saveFills([
+        fillOf(buy(market, "m1-A-1")),
+        fillOf(buy(market, "m1-B-1", 10, OTHER_SUBACCOUNT)),
+      ])
+      return market
+    }
+    async function end(market: MarketSpec, days = 0): Promise<void> {
+      // Every night is compared, so the last one reads no fill of the first day by itself.
+      for (let day = 0; day < days; day++) {
+        now = AFTER + day * DAY
+        await books()
+      }
+      await settle(market)
+      now = AFTER + days * DAY
+    }
+    const paidIn = (subaccount: number) =>
+      exchange.floor.settlements.findIndex(
+        (one) => one.subaccount === subaccount
+      )
+    const last = async () => (await readBooksCheck(store, REAL))?.days.at(-1)
+
+    it.each([
+      ["bought today", 0],
+      ["bought days before", 3],
+    ])("miss what one account was not paid, when they %s", async (_, days) => {
+      const market = await tradeBoth(days)
+      await end(market, days)
+      const { settlements } = exchange.floor
+      const [row] = settlements.splice(paidIn(OTHER_SUBACCOUNT), 1)
+      if (!row) throw new Error("Kalshi settled nothing.")
+      const missing = {
+        ...{ kind: "payout", ticker: market.ticker, orderId: null },
+        ...{ booked: 20 * DOLLAR, kalshi: 10 * DOLLAR },
+      }
+      await books()
+      expect(await differences()).toEqual([missing])
+      // The same when Kalshi settled it there and paid nothing.
+      settlements.push({ ...row, paid: 0 })
+      now += HOUR
+      await books()
+      expect(await differences()).toEqual([missing])
+      // And once it is paid, all is right.
+      settlements.splice(-1, 1, row)
+      now += HOUR
+      await books()
+      expect(await last()).toMatchObject({
+        ...{ markets: 1, waiting: 0, differences: [] },
+      })
+    })
+
+    it("miss nothing in the account where a person had sold it", async () => {
+      const market = await tradeBoth()
+      sellByHand(market, OTHER_SUBACCOUNT)
+      await end(market)
+      exchange.floor.settlements.splice(
+        0,
+        Infinity,
+        ...exchange.floor.settlements.filter(
+          ({ subaccount }) => subaccount === SUBACCOUNT
+        )
+      )
+      expect(exchange.floor.settlements).toHaveLength(1)
+      await books()
+      expect(await last()).toMatchObject({
+        ...{ markets: 1, waiting: 0, differences: [] },
+      })
+    })
   })
 
   it("are not called wrong by a key that sees one account alone", async () => {

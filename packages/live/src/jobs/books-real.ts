@@ -1,4 +1,5 @@
 /** The bots with real money: their days against the accounts at Kalshi. Their cash: `books-cash.ts`. See `books.ts`. */
+import type { Qty } from "@ktrader/core"
 import { compareAccount, endedDays } from "@ktrader/core/records/books-check"
 import type {
   MarketBooks,
@@ -21,7 +22,7 @@ import {
   readFillsOn,
   readOrderNames,
 } from "@ktrader/kalshi/account-record"
-import type { FillReport } from "@ktrader/kalshi/order-wire"
+import type { AccountFill } from "@ktrader/kalshi/account-record"
 
 import { checkKey, leftByAccount, readSettlementsIn } from "./books-account"
 import type { LeftIn } from "./books-account"
@@ -103,25 +104,41 @@ export async function compareReal(
   )
 
   const ours = new Set([...booked, ...lost])
-  const traded = leftByAccount(fills, ours)
-  /** The same for markets on which the bots may have bought earlier than that. */
-  const lookBack: LookBack = async (tickers) => {
-    if (tickers.length === 0) return new Map<string, LeftIn>()
+  /** Everything on markets on which the bots may have bought earlier than that. */
+  const lookBack = async (tickers: readonly string[]): Promise<Traded> => {
+    if (tickers.length === 0) return { orders: [], fills: [], left: new Map() }
     const [all, older] = await Promise.all([
       readFillsOn(rest, { signal }, tickers),
       listBookedOrders(db, viewer, "live", range.fromTs - OPEN_MARKETS_MS),
     ])
-    return leftByAccount(
-      all,
-      new Set([...ours, ...older.map(({ orderId }) => orderId)])
-    )
+    const its = older.filter(({ ticker }) => tickers.includes(ticker))
+    const known = new Set([...ours, ...its.map(({ orderId }) => orderId)])
+    return {
+      orders: its,
+      fills: all.filter(({ orderId }) => known.has(orderId)),
+      left: leftByAccount(all, known),
+    }
   }
-  const settlements = await settlementsOfBots(
-    await readSettlementsIn(rest, accounts, range),
-    books.markets,
-    traded,
+  const rows = await readSettlementsIn(rest, accounts, range)
+  const paidFor = new Set(rows.map(({ ticker }) => ticker))
+  const traded = await withEarlier(
+    {
+      orders,
+      fills: fills.filter(({ orderId }) => ours.has(orderId)),
+      left: leftByAccount(fills, ours),
+    },
+    // Where all is in one account, nobody has to know what is where.
+    accounts.length > 1 ? books.markets : [],
+    ({ ticker, closeTs }) =>
+      paidFor.has(ticker) ||
+      (closeTs !== null && closeTs >= oldest.from && closeTs < now),
     lookBack
   )
+  // A person can hold a market in another account than the bots, and what Kalshi paid there says nothing about them.
+  const settlements = rows.filter(({ ticker, subaccount }) => {
+    const left = traded.left.get(ticker)
+    return !left || left.has(null) || left.has(subaccount)
+  })
 
   // Without a gap, because a result that came late shows on a later day.
   const days = endedDays(oldest.from, now - AFTER_MS)
@@ -144,16 +161,20 @@ export async function compareReal(
   const found = compareAccount(
     due.map(({ day }) => day),
     {
-      booked: { orders, markets: books.markets },
+      booked: { orders: traded.orders, markets: books.markets },
       kalshi: {
-        orders: ordersOf(fills.filter(({ orderId }) => ours.has(orderId))),
+        orders: ordersOf(traded.fills),
         settlements: [
           ...settlements,
           ...(await soldByHand(
-            open.flatMap((ticker) => {
-              const one = published.known.get(ticker)
-              return one && one.closeTs >= oldest.from ? [one] : []
-            }),
+            [
+              ...open.flatMap((ticker) => {
+                const one = published.known.get(ticker)
+                return one && one.closeTs >= oldest.from ? [one] : []
+              }),
+              ...paidInPart(paid, settlements, traded.left),
+            ],
+            settlements,
             lookBack
           )),
         ],
@@ -195,60 +216,92 @@ export async function compareReal(
   }
 }
 
-type LookBack = (tickers: readonly string[]) => Promise<Map<string, LeftIn>>
+/** What the bots traded: their orders as ktrader booked them, their fills at Kalshi, and what is left in which account. */
+interface Traded {
+  orders: readonly OrderBooks[]
+  fills: readonly AccountFill[]
+  left: ReadonlyMap<string, LeftIn>
+}
+type LookBack = (tickers: readonly string[]) => Promise<Traded>
 
 /**
- * The settlements in the accounts in which the bots traded the market. A person can hold it
- * in another one, and what Kalshi paid there says nothing about the bots.
+ * Adds what the bots bought earlier than `recent` goes back, for the markets of which it does
+ * not explain all that they hold. Kalshi pays each account on its own, so the check has to know
+ * what is where.
+ *
+ * @param isDue Whether the market ends, or was paid, on a day that is compared.
  */
-async function settlementsOfBots<T extends Settlement & { subaccount: number }>(
-  rows: readonly T[],
+async function withEarlier(
+  recent: Traded,
   markets: readonly MarketBooks[],
-  traded: ReadonlyMap<string, LeftIn>,
+  isDue: (market: MarketBooks) => boolean,
   lookBack: LookBack
-): Promise<T[]> {
-  const elsewhere = new Set(
-    rows
-      .filter(({ ticker, subaccount }) => !traded.get(ticker)?.has(subaccount))
-      .map(({ ticker }) => ticker)
-  )
-  const before = await lookBack(
-    markets
-      .filter(
-        ({ ticker, held }) =>
-          held !== 0 && elsewhere.has(ticker) && !traded.has(ticker)
-      )
-      .map(({ ticker }) => ticker)
-  )
-  return rows.filter(({ ticker, subaccount }) => {
-    const left = traded.get(ticker) ?? before.get(ticker)
-    return !left || left.has(null) || left.has(subaccount)
-  })
+): Promise<Traded> {
+  const bought = new Map<string, Qty>()
+  for (const { ticker, qty } of recent.orders)
+    bought.set(ticker, (bought.get(ticker) ?? 0) + qty)
+  const tickers = markets
+    .filter((one) => one.held !== (bought.get(one.ticker) ?? 0) && isDue(one))
+    .map(({ ticker }) => ticker)
+  if (tickers.length === 0) return recent
+  const all = await lookBack(tickers)
+  const isOther = ({ ticker }: { ticker: string }) => !tickers.includes(ticker)
+  return {
+    orders: [...recent.orders.filter(isOther), ...all.orders],
+    fills: [...recent.fills.filter(isOther), ...all.fills],
+    left: new Map([...recent.left, ...all.left]),
+  }
 }
 
+type SettledIn = Settlement & { subaccount: number | null }
+
+/** The markets that Kalshi paid in one account of the bots and not in another one in which they hold it, too. */
+const paidInPart = (
+  results: readonly PublishedResult[],
+  settlements: readonly SettledIn[],
+  left: ReadonlyMap<string, LeftIn>
+): PublishedResult[] =>
+  [...new Map(results.map((one) => [one.ticker, one])).values()].filter(
+    ({ ticker }) =>
+      [...(left.get(ticker) ?? [])].some(
+        ([account, { own }]) =>
+          account !== null &&
+          own !== 0 &&
+          !settlements.some(
+            (row) => row.ticker === ticker && row.subaccount === account
+          )
+      )
+  )
+
 /**
- * The markets that Kalshi settled with nothing left in the account of the bot, although it
+ * The accounts in which Kalshi settled nothing because nothing was left there, although the bot
  * had not sold: a person did. No payout is missing there, and the bot still goes by the
- * result. It takes every fill on them to tell, however long before the close it had bought.
+ * result. It takes every fill on these markets to tell, however long before the close it had bought.
  */
 async function soldByHand(
   unpaid: readonly PublishedResult[],
+  settlements: readonly SettledIn[],
   lookBack: LookBack
-): Promise<Settlement[]> {
+): Promise<SettledIn[]> {
   const ended = unpaid.filter(({ result }) => result !== null)
-  const left = await lookBack(ended.map(({ ticker }) => ticker))
-  return ended.flatMap(({ ticker, closeTs, result }) => {
-    const there = [...(left.get(ticker)?.values() ?? [])]
-    return there.length > 0 && there.every((qty) => qty === 0)
-      ? [{ ticker, ts: closeTs, result, held: null, paid: null }]
-      : []
-  })
+  const { left } = await lookBack(ended.map(({ ticker }) => ticker))
+  return ended.flatMap(({ ticker, closeTs, result }) =>
+    [...(left.get(ticker) ?? [])].flatMap(([subaccount, { all }]) =>
+      all === 0 &&
+      !settlements.some(
+        (row) => row.ticker === ticker && row.subaccount === subaccount
+      )
+        ? [{ ticker, subaccount, ts: closeTs, result, held: null, paid: null }]
+        : []
+    )
+  )
 }
 
 /** Kalshi's fills added up for each order. */
-function ordersOf(fills: readonly FillReport[]): OrderBooks[] {
+function ordersOf(fills: readonly AccountFill[]): OrderBooks[] {
   const orders = new Map<string, OrderBooks>()
-  for (const { orderId, ticker, ts, book, qty, price, fee } of fills) {
+  for (const fill of fills) {
+    const { orderId, ticker, ts, book, qty, price, fee, subaccount } = fill
     const known = orders.get(orderId)
     orders.set(orderId, {
       orderId,
@@ -257,6 +310,7 @@ function ordersOf(fills: readonly FillReport[]): OrderBooks[] {
       qty: (known?.qty ?? 0) + (book === "bid" ? qty : -qty),
       value: (known?.value ?? 0) + price * qty,
       fees: (known?.fees ?? 0) + fee,
+      subaccount,
     })
   }
   return [...orders.values()]
