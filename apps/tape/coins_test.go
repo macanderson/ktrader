@@ -666,3 +666,14 @@ func TestOnlyAPairThatKrakenDoesNotHaveStaysRefusedOnItsConnection(t *testing.T)
 		}
 	}
 }
+
+func TestARefusalOfAPairThatIsNoLongerWantedIsNothingMissing(t *testing.T) {
+	s := krakenSource("kraken-tokens-00", fixed("AAPLx/USD"))
+	s.held = s.wanted()
+	if leave := s.refuse("GONEx/USD", "refused: Currency pair not supported GONEx/USD"); leave || len(s.missing()) != 0 {
+		t.Fatalf("a pair that left the list counts as missing: %v, leave %t", s.missing(), leave)
+	}
+	if leave := s.refuse("AAPLx/USD", "refused: Currency pair not supported AAPLx/USD"); !leave || len(s.missing()) != 1 {
+		t.Fatalf("the only pair of a connection is refused: %v, leave %t", s.missing(), leave)
+	}
+}

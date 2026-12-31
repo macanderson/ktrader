@@ -331,6 +331,10 @@ func (s *source) nextHour() (held, wanted []string) {
 func (s *source) refuse(pair, why string) (leave bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A token that left Kraken's list is given up at the full hour, and Kraken may refuse that too. Nothing is missing then.
+	if !slices.Contains(s.held, pair) {
+		return false
+	}
 	s.refused[pair] = why
 	for _, held := range s.held {
 		if _, refused := s.refused[held]; !refused {
