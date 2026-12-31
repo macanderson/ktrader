@@ -173,7 +173,7 @@ async function rowsOf<P extends Part>(
 /* Packing */
 
 /** The Journal and the Flow page add up 30 days, from midnight in New York: that much stays in Postgres. */
-export const LEAST_KEPT_DAYS = 31
+const LEAST_KEPT_DAYS = 31
 
 /**
  * How many days stay in Postgres: `JOURNAL_KEEP_DAYS`, and never fewer than the pages add

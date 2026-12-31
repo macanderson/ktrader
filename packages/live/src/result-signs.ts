@@ -71,7 +71,7 @@ const DAY = 24 * HOUR
 /** Only rounds that close after this moment count. The log from before it was there when the signs were set. */
 export const FIRST_ROUND_TS = Date.UTC(2026, 11, 31)
 /** A round is taken this long after its close at the earliest: the bot has written its last fill by then. */
-export const ROUND_READY_MS = 2 * MINUTE
+const ROUND_READY_MS = 2 * MINUTE
 /**
  * How long a round waits for the result of a market, or for the end of an order. Until
  * then it holds back the later rounds of its stream, because a detector takes them in
@@ -423,7 +423,7 @@ export const isDueRound = (closeTs: number, now: number): boolean =>
  * Whether nothing more will be known of a round, so that a sign can take it. A market
  * that nobody has asked Kalshi about is missing in `endings`, and no patience ends that.
  */
-export function isSettledRound(
+function isSettledRound(
   { closeTs, signals, isOver }: StreamRound,
   endings: Endings,
   now: number

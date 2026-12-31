@@ -52,7 +52,7 @@ const DAY = 86_400_000
 /** The newest ones are kept. */
 export const NEWS_KEPT = 20
 /** For how long something is news. The server asks every five minutes, and may be away for a day or two. */
-export const NEWS_LASTS_MS = 7 * DAY
+const NEWS_LASTS_MS = 7 * DAY
 
 /** One thing that the owner has to hear of. */
 export interface WatchNews {
@@ -114,7 +114,7 @@ export function seriesWords(series: string): string {
 }
 
 /** The same for a gap sign, by the dataset that it reads. */
-export const gapSignWords = (dataset: string): string =>
+const gapSignWords = (dataset: string): string =>
   seriesWords(
     UPDOWN_SERIES.find((one) => one.dataset === dataset)?.series ?? dataset
   )
