@@ -29,6 +29,7 @@ import { fill, order, outcome, run } from "@ktrader/db/testing/samples"
 import { choiceOf, type ChoiceParams } from "@ktrader/kalshi/contract-choice"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { readPeriodReport } from "../../app/api/bot/period"
 import { readHistory } from "../../app/api/bot/service"
 import { botStatus, NOW, OWNER, testTools } from "../testing/tools"
 
@@ -615,6 +616,38 @@ describe("the report of a period", () => {
         settled
       )
       expect(report.earlierDaysNotShown).toBe(0)
+    }
+  })
+
+  it("has the numbers that the Bot page shows for the same days and contracts", async () => {
+    for (const { from, asset } of [
+      { from: null, asset: null },
+      { from: "2026-12-28", asset: "BTC" },
+    ]) {
+      const page = await readPeriodReport(
+        bot,
+        { from, to: null },
+        choiceOf({ asset: asset ?? [] })
+      )
+      if (!page.ok) throw new Error(page.refusal.error)
+      const { trades, days, parts, fall, series } = page.value
+      const told = await reportOf({
+        ...(from && { from }),
+        ...(asset && { asset }),
+      })
+      expect(micros(told.trades.profitDollars)).toBe(trades.net)
+      expect(told.trades.settled).toBe(trades.settled)
+      expect(told.byDay.map((one) => micros(one.profitDollars))).toEqual(
+        days.map(({ net }) => net)
+      )
+      expect(told.byStrategy.map((one) => micros(one.profitDollars))).toEqual(
+        parts.map(({ net }) => net)
+      )
+      expect(told.largestFall && micros(told.largestFall.dollars)).toBe(
+        fall && fall.amount
+      )
+      // What can be chosen does not shrink with the choice.
+      expect(series.length).toBeGreaterThan(1)
     }
   })
 

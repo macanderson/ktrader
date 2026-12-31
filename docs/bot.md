@@ -704,7 +704,7 @@ changing the bot keeps the tab.
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Profit and loss | One run, the newest unless another is chosen: what it made, that against the tests, every trade, each strategy of a run with several, and the list of runs                                               |
 | Now             | What is open now, then every contract type that it trades with what it does there                                                                                                                        |
-| History         | What is over in all runs: the trade record, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                                            |
+| History         | What is over in all runs: a report of chosen days, the trade record, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                   |
 | Settings        | What the owner decides: its name, the paper run, the account at Kalshi, the trading settings with the next trade they make, the measured edge, which strategies it has, how far each stop is, the limits |
 
 The page is about what the bot does. What a strategy is, how good it is and in which runs it took
@@ -817,6 +817,10 @@ the sums, each day, each strategy on each series, YES against NO, and the larges
 (`packages/core/src/records/period.ts`, `apps/web/app/api/bot/period.ts`). A trade counts on the New
 York day of its last fill, and a market has one day also when it was bought on two, so the parts add
 up to the whole. Without days its sums are those of the record.
+The History tab shows the same report (`components/bot/period-report.tsx`, `GET /api/bot/report`) for the
+last 7 or 30 days, all trades, or two days of one's own. Both read `readPeriodReport`, so for the same days
+and contracts they say the same. The choice stands in the address: `days=30`, `days=all` or
+`days=2026-12-01_2026-12-30`, and `class`, `asset` and `kind`.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
