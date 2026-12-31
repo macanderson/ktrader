@@ -362,9 +362,9 @@ can cover all of it.
 - **Two sources.** Learning goes back through the same archive (below), so it keeps the markets
   of each day (`keepEarlierDay`). This job leaves those series to it, and reads the days that it
   went through without keeping them, the coins that learning leaves out, and the hourly levels.
-- **The order.** The 15-minute series first, the newest day of any of them first. A day of
-  hourly levels costs about ten times as much, so they come last, and each one after the
-  windows of its date, whose strikes it gets.
+- **The order.** The newest missing day of all datasets, so the one that reaches back least
+  catches up first. On the same day the hourly levels come after the 15-minute windows of
+  their coin, whose strikes they get.
 - **Its place in the line** is the last one: it takes the lease only while nobody has it or
   waits, for two minutes at a time, and leaves it alone for a minute after that. It reads
   nothing in a run in which the history job lacks the time for the newest days. A dataset
