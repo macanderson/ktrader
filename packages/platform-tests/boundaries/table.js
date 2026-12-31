@@ -1,8 +1,9 @@
 /**
- * Which part of the repository may import which. This is the only list: the lint rule
- * and the check of every package.json both read it.
- *
- * A new workspace has to be added here before it can import anything.
+ * Which part of the repository may import which, for the rule in `rule.js` and the check of
+ * every package.json. `packages/eslint-config/boundaries.js` has the same list for the lint of
+ * each workspace. A new workspace or import has to be added to both: `boundaries.test.ts`
+ * fails when they differ. One difference is meant: here the web app may import the recorder,
+ * and there only the files in `EXCEPTIONS` may.
  */
 
 /**

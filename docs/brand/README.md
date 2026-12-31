@@ -10,7 +10,7 @@ browser. The voice guide is in [voice.md](voice.md).
 | Path          | Contents                                                                           |
 | ------------- | ---------------------------------------------------------------------------------- |
 | `logo/`       | The full name and the k, as SVG and PNG, for dark and light backgrounds            |
-| `icons/`      | 16 interface icons, as SVG and PNG                                                 |
+| `icons/`      | 17 interface icons, as SVG and PNG                                                 |
 | `spinner/`    | Animated SVGs for dark and light, a small one for buttons, and a GIF               |
 | `pwa/`        | Favicons, app icons, start screens, web manifest, offline page and head tags       |
 | `tokens/`     | `shadcn.css` for shadcn/ui, `ktrader.css` for any other project, and `tokens.json` |
