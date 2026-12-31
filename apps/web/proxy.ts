@@ -4,6 +4,9 @@
  * decided, and the short list of what needs no session, is in
  * `lib/owner/gate.ts`. The second line of defence is `app/owner.ts`.
  *
+ * A frontend (`BACKEND_URL`) passes /api on to its backend after this, see
+ * `next.config.ts`, and the backend decides everything once more.
+ *
  * In Next.js 16 this file is what `middleware.ts` used to be. It runs on Node.
  */
 import { getViewer } from "@ktrader/db/viewer"
@@ -11,6 +14,11 @@ import { NextResponse } from "next/server"
 import type { NextRequest } from "next/server"
 
 import { MCP_PATH, mcpDoor } from "./lib/mcp-host"
+import {
+  backendAddress,
+  isBackendItself,
+  POINTS_AT_ITSELF,
+} from "./lib/backend/address"
 import { decide, routeClassOf } from "./lib/owner/gate"
 import { deploymentLock } from "./lib/owner/deployment"
 import {
@@ -20,6 +28,7 @@ import {
   SESSION_COOKIE,
   verifySession,
 } from "./lib/owner/session"
+import type { Refusal } from "./server/http"
 import { ACCOUNT_COOKIE, accountCookie } from "./lib/settings/who"
 
 const HEADERS = { "Cache-Control": "no-store" }
@@ -28,6 +37,15 @@ const NOTHING_HERE = {
   reason: "not_found",
   error: "There is nothing at this address.",
 }
+
+const NO_JOBS: Refusal = {
+  reason: "no_jobs",
+  error:
+    "This deployment is a frontend. The scheduled jobs run at its backend.",
+}
+
+const refuse = (status: number, refusal: Refusal): NextResponse =>
+  NextResponse.json(refusal, { status, headers: HEADERS })
 
 /**
  * Lets a request through. With a page the browser also learns whose settings
@@ -59,6 +77,21 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (door === "not_found")
     return NextResponse.json(NOTHING_HERE, { status: 404, headers: HEADERS })
   const pathname = door === "mcp" ? MCP_PATH : request.nextUrl.pathname
+  const backend = backendAddress()
+  if (backend !== null) {
+    if (isBackendItself(backend, request.headers))
+      return refuse(500, { reason: "own_backend", error: POINTS_AT_ITSELF })
+    if (routeClassOf(pathname) === "cron") return refuse(404, NO_JOBS)
+  }
+  /**
+   * A frontend does not know the secret of the jobs or the token of the programs.
+   * Whoever shows one is passed on, and the backend looks at it. Only where the
+   * lock has a key: without one a frontend is shut for them too.
+   */
+  const showsToBackend =
+    backend !== null &&
+    lock.state === "locked" &&
+    request.headers.has("authorization")
   const decision = decide({
     pathname,
     search,
@@ -72,17 +105,21 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         Date.now()
       )),
     hasJobSecret:
-      lock.state !== "open" &&
-      (await carriesJobSecret(
-        request.headers.get("authorization"),
-        process.env
-      )),
+      showsToBackend ||
+      (backend === null &&
+        lock.state !== "open" &&
+        (await carriesJobSecret(
+          request.headers.get("authorization"),
+          process.env
+        ))),
     hasAgentToken:
-      lock.state !== "open" &&
-      (await carriesAgentToken(
-        request.headers.get("authorization"),
-        process.env
-      )),
+      showsToBackend ||
+      (backend === null &&
+        lock.state !== "open" &&
+        (await carriesAgentToken(
+          request.headers.get("authorization"),
+          process.env
+        ))),
   })
   if (decision.do === "pass" && door === "mcp")
     return NextResponse.rewrite(new URL(MCP_PATH, request.url))
@@ -91,10 +128,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return NextResponse.redirect(new URL(decision.to, request.url), {
       headers: HEADERS,
     })
-  return NextResponse.json(decision.refusal, {
-    status: decision.status,
-    headers: HEADERS,
-  })
+  return refuse(decision.status, decision.refusal)
 }
 
 export const config = {

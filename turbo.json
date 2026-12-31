@@ -42,7 +42,7 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "env": ["VERCEL_ENV"],
+      "env": ["BACKEND_URL", "VERCEL_ENV"],
       "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "transit": {

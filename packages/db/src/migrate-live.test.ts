@@ -59,6 +59,16 @@ it("never touches a database from a preview, and passes without one", () => {
   expect(run({ VERCEL_ENV: "production" }).status).toBe(0)
 })
 
+it("never touches a database from a frontend, also when it has a login", () => {
+  const { status, said } = run({
+    VERCEL_ENV: "production",
+    BACKEND_URL: "https://backend.example.com",
+    DATABASE_URL: at(1),
+  })
+  expect(said).toContain("its backend applies the migrations")
+  expect(status).toBe(0)
+})
+
 it("is what Vercel runs, before the build and outside its cache", () => {
   const { buildCommand } = JSON.parse(
     readFileSync(inPackage("../../apps/web/vercel.json"), "utf8")

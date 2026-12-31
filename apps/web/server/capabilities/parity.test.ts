@@ -25,6 +25,8 @@ const ROUTES: Record<string, CapabilityName[] | string> = {
   "agent/settings": ["agent_settings_read", "agent_settings_save"],
   "agent/turn": "It is the agent.",
   capabilities: "It is the list itself.",
+  "pages/[name]":
+    "What a page shows, for a frontend. The capabilities read the same from the same loaders.",
   "capabilities/[name]": "It is the way in to all of them.",
   mcp: "It is the way in for other agents.",
   backtest: ["backtest_setup"],

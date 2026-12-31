@@ -8,7 +8,8 @@
  * Only a production build of main changes the database. Someone can also put another
  * branch live, and its migrations may never be merged: such a build only looks, and
  * fails when one is missing. It signs in with DATABASE_OWNER_URL when that is set, and
- * with the app's own DATABASE_URL otherwise.
+ * with the app's own DATABASE_URL otherwise. A frontend (BACKEND_URL) never changes a
+ * database, also when it has a login: its backend does.
  *
  * On our own server nothing builds before the version goes live, so the one who puts it live
  * runs this first, in the image of the new version:
@@ -46,6 +47,10 @@ export async function onServer(env: Env): Promise<void> {
 async function onVercel(env: Env): Promise<void> {
   if (env.VERCEL_ENV !== "production") {
     process.stdout.write("Not a production build: no migration is applied.\n")
+    return
+  }
+  if (env.BACKEND_URL?.trim()) {
+    process.stdout.write("A frontend: its backend applies the migrations.\n")
     return
   }
   const url = ownerUrl(env)

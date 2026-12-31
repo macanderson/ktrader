@@ -33,6 +33,7 @@ import { POST as postOwnPrice } from "./bot/own-trades/route"
 import { POST as postDeleteRun } from "./bot/runs/delete/route"
 import { GET as getBot } from "./bot/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
+import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
@@ -145,6 +146,13 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
       }),
   ],
   ["GET /api/kalshi/check", () => getKalshiCheck(get("/api/kalshi/check"))],
+  [
+    "GET /api/pages/[name]",
+    () =>
+      getPage(get("/api/pages/account?asked=null"), {
+        params: Promise.resolve({ name: "account" }),
+      }),
+  ],
   ["GET /api/recorder/health", () => getHealth()],
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],
@@ -211,8 +219,12 @@ describe("with the lock on", () => {
     for (const [name, ask] of ROUTES.filter(
       // The stream stays open, and Kalshi is not asked from a test.
       ([name]) => !/stream|kalshi|start/.test(name)
-    ))
-      expect((await ask()).status, name).not.toBe(401)
+    )) {
+      const answer = await ask()
+      expect(answer.status, name).not.toBe(401)
+      // A frontend passes it on through a cache that keeps what does not say this.
+      expect(answer.headers.get("cache-control"), name).toContain("no-store")
+    }
     expect((await getBot()).status).toBe(200)
     expect(await (await getSession()).json()).toEqual({ lock: "locked" })
   })

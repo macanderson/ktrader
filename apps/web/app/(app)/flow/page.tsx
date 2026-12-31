@@ -5,14 +5,13 @@ import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { currentFlowHistory } from "@/app/flow/kept"
-import { requireViewerPage } from "@/app/owner"
 import { Setup } from "@/components/setup"
 import {
   FlowHistorySkeleton,
   FlowHistoryView,
   FlowView,
 } from "@/components/views/flow"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Flow" }
 
@@ -30,14 +29,12 @@ export default function FlowPage() {
   )
 }
 
-/**
- * Read when the page is asked for, once for every quarter of an hour. These are
- * the records that the Journal shows too, so it asks for the same feature.
- */
+/** Read when the page is asked for, once for every quarter of an hour. */
 async function History() {
   await connection()
-  const viewer = await requireViewerPage("journal")
-  if (!viewer)
+  const read = await pageReading("flow", null)
+  if (!read.ok) return <FlowHistoryView reading={{ state: "unreachable" }} />
+  if (!read.value)
     return (
       <Panel
         title="By order size"
@@ -50,5 +47,5 @@ async function History() {
         />
       </Panel>
     )
-  return <FlowHistoryView reading={await currentFlowHistory()} />
+  return <FlowHistoryView reading={read.value} />
 }

@@ -3,10 +3,11 @@ import { connectStella } from "@ktrader/agent/stella"
 import { getDocuments } from "@ktrader/db"
 
 import { senderOf } from "../../../../lib/owner/sender"
-import { isTurnAsked, type TurnSent } from "../../../../lib/agent/conversation"
+import { isTurnAsked } from "../../../../lib/agent/conversation"
 import { connectAgent } from "../../../../server/agent/provider"
 import { agentSettings } from "../../../../server/agent/settings"
-import { answerMessage, eventLine } from "../../../../server/agent/turn"
+import { turnStream } from "../../../../server/agent/stream"
+import { answerMessage } from "../../../../server/agent/turn"
 import { no } from "../../../../server/capabilities/handler"
 import { openTools } from "../../../../server/capabilities/tools"
 import { route } from "../../../../server/http"
@@ -52,48 +53,25 @@ export const POST = route(
     const connected = await connectAgent({ ...tools, viewer }, body)
     if (!connected.ok) return connected
     const { value: connection } = connected
-    const gone = new AbortController()
-    const encoder = new TextEncoder()
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        const send = (event: TurnSent): void => {
-          if (!gone.signal.aborted)
-            controller.enqueue(encoder.encode(eventLine(event)))
+    const { stream, work } = turnStream((send, signal) =>
+      answerMessage(
+        body,
+        { viewer, tools },
+        {
+          stella: connectStella({
+            url: settings.stellaUrl,
+            token: settings.stellaToken,
+          }),
+          ask: askModel(connection),
+          provider: connection.provider,
+          limitUsd: settings.limitUsd,
+          send,
+          signal,
         }
-        const work = answerMessage(
-          body,
-          { viewer, tools },
-          {
-            stella: connectStella({
-              url: settings.stellaUrl,
-              token: settings.stellaToken,
-            }),
-            ask: askModel(connection),
-            provider: connection.provider,
-            limitUsd: settings.limitUsd,
-            send,
-            signal: gone.signal,
-          }
-        )
-          .catch(() => {
-            send({
-              type: "end",
-              ok: false,
-              text: "The storage did not answer. Look at the card before you try again.",
-              costUsd: 0,
-              models: [],
-            })
-          })
-          .finally(() => {
-            if (!gone.signal.aborted) controller.close()
-          })
-        // A change that began is carried out to its end, also when the page is closed.
-        waitUntil(work)
-      },
-      cancel() {
-        gone.abort()
-      },
-    })
+      )
+    )
+    // A change that began is carried out to its end, also when the page is closed.
+    waitUntil(work)
     return new Response(stream, {
       headers: {
         "Content-Type": "text/event-stream; charset=utf-8",
