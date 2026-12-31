@@ -160,8 +160,9 @@ export const recordReaders: Pick<
     )
     if (!answer.ok) return answer
     const { real, paper, signal } = answer.value
-    const plain = ({ total, ts, isOld }: typeof real) => ({
+    const plain = ({ total, elsewhere, ts, isOld }: typeof real) => ({
       dollars: inDollars(total),
+      cashElsewhereDollars: inDollars(elsewhere ?? 0),
       time: at(ts),
       isOld,
     })

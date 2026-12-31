@@ -219,6 +219,14 @@ describe("GET /api/bot/accounts", () => {
     expect(paper).toEqual({ total: null, ts: null, isOld: false })
   })
 
+  it("says how much of the real account the bot cannot use yet", async () => {
+    const status = { ...STATUS, cashElsewhere: 300_000_000 }
+    await writeBotStatus(store, REAL, { ...status, mode: "live" })
+    const { real, paper } = await read()
+    expect(real.elsewhere).toBe(300_000_000)
+    expect(paper.elsewhere).toBeUndefined()
+  })
+
   it("shows a real account that is empty", async () => {
     const checked = { ...STATUS, positionsCheckedTs: now - 1_000 }
     await writeBotStatus(store, REAL, { ...checked, mode: "live", cash: 0 })
