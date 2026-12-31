@@ -119,6 +119,59 @@ describe("a change", () => {
   })
 })
 
+describe("a change that nobody waits for any more", () => {
+  const TOO_LATE = { ok: false, refusal: { reason: "too_late" } }
+  let gone: AbortController
+  beforeEach(() => {
+    gone = new AbortController()
+    asker = { ...asker, over: gone.signal }
+  })
+  const start = () => invoke("bot_start", { bot: "real" }, asker)
+  /** Nobody waits any more once a document whose text has `words` is written. */
+  const leaveAt = (words: string) => {
+    const swap = tools.store.compareAndSwap.bind(tools.store)
+    vi.spyOn(tools.store, "compareAndSwap").mockImplementation(
+      (name, body, etag) => {
+        if (new TextDecoder().decode(body as Uint8Array).includes(words))
+          gone.abort()
+        return swap(name, body, etag)
+      }
+    )
+  }
+
+  it("does not begin, and is not written down", async () => {
+    const { listedBot } = tools
+    tools.listedBot = (id) => {
+      gone.abort()
+      return listedBot(id)
+    }
+    expect(await start()).toMatchObject(TOO_LATE)
+    expect(await isOn()).toBe(false)
+    expect(await readApprovals(tools.store, OWNER)).toEqual([])
+  })
+
+  it("does not begin either once it is written down, and the entry says that nobody carried it out", async () => {
+    leaveAt('"state":"waiting"')
+    expect(await start()).toMatchObject(TOO_LATE)
+    expect(await isOn()).toBe(false)
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      { state: "waiting", claim: null },
+    ])
+  })
+
+  it("comes to its end once it has begun, and keeps the function alive until then", async () => {
+    leaveAt('"state":"running"')
+    const answer = start()
+    await vi.waitFor(() => expect(tools.goingOn).toHaveLength(1))
+    await Promise.all(tools.goingOn)
+    expect(await isOn()).toBe(true)
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      { state: "done" },
+    ])
+    expect(await answer).toMatchObject({ ok: true })
+  })
+})
+
 describe("a change to what is saved", () => {
   it("happens at once too, however it is asked for", async () => {
     for (const via of ["app", "mcp", "cli", "http"] as const)
@@ -268,6 +321,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { bot: "paper", sizing: { kind: "contracts", contracts: 5 } },
     null,
   ],
+  bot_set_kalshi_account: [{ bot: "real", subaccount: 3 }, /older version/],
   bot_start_paper_run: [{}, null],
   bot_start_over: [{ strategy: "saved:none" }, /no strategy/],
   bot_assign_strategy: [{ bot: "real", strategy: "saved:none" }, /no strategy/],

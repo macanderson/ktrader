@@ -13,6 +13,7 @@ import type { BotTools } from "../../app/api/bot/service"
 import { Refused } from "../../app/api/bot/service"
 import { changeBots, planOfNewBot } from "../../app/api/bots/changes"
 import { readBots } from "../../app/api/bots/list"
+import { readListChanges } from "../../app/api/bots/list-log"
 import { readRunLedger, readVersionRuns } from "../../app/api/bots/runs"
 import type { BotListChange } from "../../app/bots/api"
 import { shareWords } from "../../app/bots/words"
@@ -22,17 +23,31 @@ import type { Answer } from "../http"
 import { readingOf } from "./bot-command"
 import { planOfWanted } from "./bot-sets"
 import { botWords, detail, money, plan, planDetails } from "./change-words"
-import { type Changes, no, type Readers, yes } from "./handler"
+import { plainListChanges } from "./given-commands"
+import {
+  type ChangeContext,
+  type Changes,
+  no,
+  type Readers,
+  yes,
+} from "./handler"
 import { notOurBest } from "./our-best"
 import { at, inDollars } from "./plain"
 import { plainBot, plainLedger, plainLine } from "./plain-runs"
+
+/** Enough to see who made a bot, put one away or set the shares last. */
+const NEWEST_CHANGES = 5
 
 export const botListReaders: Pick<
   Readers,
   "bots_list" | "bot_ledger" | "strategy_runs"
 > = {
   async bots_list(_, { tools }) {
-    const answer = await readBots(await tools.bot("paper"))
+    const paper = await tools.bot("paper")
+    const [answer, listChanges] = await Promise.all([
+      readBots(paper),
+      readListChanges(paper.store, paper.viewer, NEWEST_CHANGES),
+    ])
     if (!answer.ok) return answer
     const { now, bots, away, capital, noNewBot, problem } = answer.value
     return yes({
@@ -40,6 +55,7 @@ export const botListReaders: Pick<
       capitalDollars: inDollars(capital),
       whyNoNewBot: noNewBot,
       problem,
+      newestChanges: plainListChanges(listChanges),
       bots: bots.map(plainBot),
       putAway: away.map(({ bot, run }) => ({
         bot: bot.id,
@@ -98,11 +114,11 @@ async function creationOf(
 
 /** Sends a change of the list, and says what came of it. */
 async function change(
-  tools: BotTools,
+  { tools, via }: ChangeContext,
   asked: BotListChange,
   done: string
 ): Promise<Answer<string>> {
-  const answer = await changeBots(tools, asked)
+  const answer = await changeBots(await tools.bot("paper"), asked, via)
   if (!answer.ok) return answer
   const { bot, problem } = answer.value
   if (problem !== null) return yes(problem)
@@ -157,7 +173,7 @@ export const botListChanges: Pick<
       if (!creation.ok) return creation
       const { name, starts } = creation.value
       return change(
-        tools,
+        context,
         creation.value,
         `Made the bot "${name}"${starts ? " and started it" : ""}.`
       )
@@ -171,9 +187,9 @@ export const botListChanges: Pick<
         ? plan(`Call ${botWords(read.value)} "${name.trim()}".`)
         : read
     },
-    run: async ({ bot, name }, { tools }) =>
+    run: ({ bot, name }, context) =>
       change(
-        await tools.bot("paper"),
+        context,
         { kind: "rename", bot, name },
         `It is called "${name.trim()}" now.`
       ),
@@ -201,11 +217,11 @@ export const botListChanges: Pick<
         )
       )
     },
-    async run(input, { tools }) {
+    async run(input, context) {
       const asked = sharesOf(input)
       return asked.ok
         ? change(
-            await tools.bot("paper"),
+            context,
             { kind: "shares", shares: asked.value },
             "Shared out the capital."
           )
@@ -233,11 +249,7 @@ export const botListChanges: Pick<
         money(read.value.side)
       )
     },
-    run: async ({ bot }, { tools }) =>
-      change(
-        await tools.bot("paper"),
-        { kind: "put_away", bot },
-        "Stopped it and put it away."
-      ),
+    run: ({ bot }, context) =>
+      change(context, { kind: "put_away", bot }, "Stopped it and put it away."),
   },
 }

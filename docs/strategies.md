@@ -439,12 +439,14 @@ still tested on the past, or after the nightly job has failed for days.
   between them, one that waits for its minute (`entry.waitsForMinute`) and one that does not
   can buy in the same turn, because they decide it by other odds. So such a pair is never
   proposed.
-- **Nothing moves a bot by itself.** A proposal is worked out when the page is read, and
+- **A proposal moves no bot.** It is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made
   for (`onPlan`), and the server refuses it once the bot has another one, so an old page never
   undoes a later change. During a paper run the page asks first. Agents read the same proposals in
-  `strategies_list`, with the input that carries one out. The owner decides on it.
+  `strategies_list`. An agent, the shepherd among them, may carry one out by itself, as an act of its own
+  that is written down (`docs/agent.md`). For the bot with real money it gets the call only for a version
+  among our best, because the server takes no other from an agent (`Proposal.isOurBest`).
 
 ## Size and limits
 

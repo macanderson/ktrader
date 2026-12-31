@@ -1,0 +1,9 @@
+[Unit]
+Description=A backup of the database, every day
+
+[Timer]
+OnCalendar=*-*-* 11:10 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

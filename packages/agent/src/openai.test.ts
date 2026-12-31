@@ -99,6 +99,13 @@ it("gives the model its thoughts back, in the way they came", async () => {
   })
 })
 
+it("knows an answer that broke off from one that never began, by what it cost", async () => {
+  const { ask } = model([{ text: "The bot is", breaksOff: true }])
+  await expect(ask()).rejects.toMatchObject({ kind: "down", cost: null })
+  const never = model([{ status: 503 }])
+  await expect(never.ask()).rejects.toMatchObject({ kind: "down", cost: 0 })
+})
+
 // What a tool does with no input can be something else than what the model was about to ask for.
 it.each(["length", "content_filter"])(
   "does not take a call that was cut off by %s, also when its input looks whole",

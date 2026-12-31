@@ -421,14 +421,59 @@ export const CAPABILITIES = {
     }),
   }),
 
+  shepherd_read: capability({
+    title: "Read the shepherd's reports",
+    description:
+      "What the shepherd did. It is the agent that looks after ktrader by itself: it wakes once a day and at every alarm of the watch, changes what has to change and writes a report. Answers with whether it is on, when the next day wakes it, and its newest wakes: what woke it, its report, every change that it made and what it cost. costDollars is null when the provider did not say what an answer cost, and countedDollars is what counted against the limit: such an answer at the dearest known price. Give wake to read one wake whole, with all that it knew when it began and every question it asked.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      most: z
+        .int()
+        .min(1)
+        .max(20)
+        .default(3)
+        .describe("How many wakes to tell, the newest first."),
+      before: z
+        .string()
+        .max(200)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for older wakes.'),
+      wake: z
+        .string()
+        .max(200)
+        .nullable()
+        .default(null)
+        .describe('"wake" of one wake in the list, to read that one whole.'),
+    }),
+  }),
+
   /* Strategies and backtests */
   strategies_list: capability({
     title: "List strategies",
     description:
-      "The strategies that ktrader offers, those that a bot trades, and every saved rule, with their results: coin by coin what it made on Kalshi's prices, on paper and with real money, its nightly test on every coin and its newest backtest, both with K Profit Score and K Safety Score, and which bot it is assigned to. The best strategies are those with the highest scores. passesTheBar says whether one made something there and is within a tenth of the best, by itself or in a setup. One that is not offered is listed only while a bot trades it. Under recent stands what a contract made in the last 7, 28 and 90 days, in the test and with each bot. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. The owner decides on a proposal, so carry one out only when asked to.",
+      "The best strategies for each kind of contract, with their K Profit Score and K Safety Score of the nightly test, whether they pass the bar there, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot each is assigned to. One that ktrader does not offer any more is listed only while a bot has it. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. strategy_read has every number of one strategy.",
     needs: "backtest",
     effect: "read",
-    input: nothing,
+    input: z.strictObject({
+      series: z
+        .string()
+        .regex(/^[A-Z0-9]{2,40}$/)
+        .nullable()
+        .default(null)
+        .describe(
+          "Only this kind of contract, by Kalshi's name of the series, as KXETH15M. Null for all."
+        ),
+      most: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(6)
+        .describe(
+          "How many strategies of each kind, best first. One that a bot has is always there."
+        ),
+    }),
   }),
   strategies_record: capability({
     title: "Compare strategies with their tests",
@@ -444,9 +489,9 @@ export const CAPABILITIES = {
     }),
   }),
   strategy_read: capability({
-    title: "Read a strategy's rule",
+    title: "Read a strategy",
     description:
-      "The full rule behind one strategy: when it buys, how, how much and when it sells.",
+      "One strategy whole. Its rule in words and as data: when it buys, how, how much and when it sells. And its results on every kind of contract: what it made on Kalshi's prices, on paper and with real money, in all and in the last 7, 28 and 90 days, its nightly test with the K Profit Score and the K Safety Score, and its newest backtest.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({ strategy }),
@@ -607,7 +652,7 @@ export const CAPABILITIES = {
   bots_list: capability({
     title: "List the bots",
     description:
-      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. Any number of bots can run at the same time.",
+      "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. Any number of bots can run at the same time. Also the newest changes of this list and who made each.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,
@@ -728,7 +773,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -745,7 +790,7 @@ export const CAPABILITIES = {
   bot_history: capability({
     title: "Read a bot's trades",
     description:
-      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given, and the prices the owner noted. With class, asset or kind, the orders and their profitNowDollars, record, signals and pricesYouNoted are about those contracts alone, and record.everyContract has the sums of all beside them. Everything else is always about the whole bot. So orders.runs has the profit and fees of whole runs, and record.runs what the chosen contracts made in each. For the strategies one by one, ask bot_status.",
+      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given and who gave each, and the prices the owner noted. With class, asset or kind, the orders and their profitNowDollars, record, signals and pricesYouNoted are about those contracts alone, and record.everyContract has the sums of all beside them. Everything else is always about the whole bot. So orders.runs has the profit and fees of whole runs, and record.runs what the chosen contracts made in each. For the strategies one by one, ask bot_status.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -856,6 +901,21 @@ export const CAPABILITIES = {
         .optional()
         .describe("On paper only: opens a new account with this much."),
       limits: limits.optional(),
+    }),
+  }),
+  bot_set_kalshi_account: capability({
+    title: "Change the Kalshi account",
+    description:
+      "Tells a bot with real money in which account at Kalshi it trades. bot_status lists them under kalshiAccounts: cashDollars is what the bot could trade with there, and cashElsewhereDollars lies on Kalshi's other exchanges, where no order of the bot can use it. A bot that is on ends its run and goes on there in a new one. Refused while it has orders, or contracts without a result, in the account that it is in.",
+    needs: "practice_bot",
+    effect: "setting",
+    input: z.strictObject({
+      bot,
+      subaccount: z
+        .int()
+        .min(0)
+        .max(63)
+        .describe("The number of the account. 0 is the main one."),
     }),
   }),
   bot_start_paper_run: capability({
@@ -1149,6 +1209,7 @@ export const CAPABILITIES = {
         "track",
         "watch",
         "candidates",
+        "shepherd",
       ]),
     }),
   }),
