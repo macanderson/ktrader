@@ -10,6 +10,7 @@
  *
  * The numbers are worked out from Kalshi's prices: `readGapSigns` says who may get them.
  */
+import { daySignLine } from "@ktrader/core/watch/day-sign"
 import { alarmShare, isInDoubt } from "@ktrader/core/watch/e-detector"
 import type { DocumentStore } from "@ktrader/db"
 
@@ -85,7 +86,7 @@ export interface GapSignStanding {
   falseAlarmOnceInDays: number
   /** How far the level is on its way to the alarm, from 0 to 1, counted in doublings (`alarmShare`). */
   wayToAlarm: number
-  /** The level has reached the line of a run length ten times shorter (`isInDoubt`): a mark to look at, and no alarm. */
+  /** The level has reached a line ten times lower than that of the alarm (`isInDoubt`): a mark to look at, and no alarm. */
   inDoubt: boolean
   /** Days whose evidence went in. */
   daysCounted: number
@@ -154,8 +155,8 @@ export function gapSignStanding(
         ? { days: state?.fill.length ?? 0, of: rule.sign.fillDays }
         : null,
     falseAlarmOnceInDays: rule.sign.runLength,
-    wayToAlarm: detector ? alarmShare(detector, rule.sign.runLength) : 0,
-    inDoubt: detector ? isInDoubt(detector, rule.sign.runLength) : false,
+    wayToAlarm: detector ? alarmShare(detector, daySignLine(rule.sign)) : 0,
+    inDoubt: detector ? isInDoubt(detector, daySignLine(rule.sign)) : false,
     daysCounted: state?.sign.counted ?? 0,
     daysRefused: state?.sign.refused ?? 0,
     unreadDays: saved ? gapSignUnreadDays(plan, saved) : 0,

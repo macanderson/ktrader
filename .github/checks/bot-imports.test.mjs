@@ -40,6 +40,7 @@ const WATCH = [
   /^packages\/live\/src\/candidate-standing\.ts$/,
   /^packages\/live\/src\/candidate-store\.ts$/,
   /^packages\/live\/src\/candidate-tests\.ts$/,
+  /^packages\/live\/src\/gap-sign-lean\.ts$/,
   /^packages\/live\/src\/gap-sign-standing\.ts$/,
   /^packages\/live\/src\/gap-signs\.ts$/,
   /^packages\/live\/src\/jobs\/candidate-series-day\.ts$/,

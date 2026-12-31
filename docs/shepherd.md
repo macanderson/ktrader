@@ -101,22 +101,31 @@ Every change is written down before it is made. Three parts of the trail have no
 
 `packages/core/src/watch/e-detector.ts` explains the guarantee and its proof. In short: the watch turns each
 round into fair evidence, multiplies it up, and rings when the level reaches the run length. A false alarm
-comes at most once in a run length of rounds on average, whatever the distribution of the stream. The owner
-sets how rare a false alarm has to be. Nobody sets a threshold in cents, counts or seconds.
+comes at most once in a run length of rounds on average, whatever the distribution of the stream, as long as each
+round's evidence is fair given everything before it. For a sign that is fed once a day that is counted and not
+proven (`day-sign.ts`). The owner sets how rare a false alarm has to be. Nobody sets a threshold in cents, counts
+or seconds.
 
-| Sign                 | Stream, one value a round or a day                                                   | Evidence                          | What it shows, and how soon                                                                                                                                                            |
-| -------------------- | ------------------------------------------------------------------------------------ | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Results              | What a contract made after fees, minus its line                                      | `shortfallEvidence`               | The edge is gone. Slow: the result of a contract is far larger than its edge                                                                                                           |
-| The price afterwards | The price some minutes after an order, minus what was paid                           | `shortfallEvidence`               | The market no longer moves our way. Much less noise, so much sooner. Silent for an edge that the market only pays at the close                                                         |
-| Our odds             | The odds the rule trades on and the market's price at each decision, with the result | `oddsEvidence`                    | The rule's odds say more than the results hold: the truth lies part of the way toward the price. On every market, traded or not. As slow as the two odds are close (`oddsRoundsToSee`) |
-| Chances              | Signals a day, and the gap between our odds and the price                            | `addSignDay`                      | The market has closed the gap. No result is needed, so days                                                                                                                            |
-| Orders               | Cost above the price seen, the share that fills, the age of the price at decision    | `rankAmong`, then `shiftEvidence` | The way we trade got worse                                                                                                                                                             |
-| Inputs               | Gaps and delays of each price source and of Kalshi's stream                          | `rankAmong`, then `shiftEvidence` | What the model reads has changed                                                                                                                                                       |
+Three rows of the table have code: "Results", "Our odds", and of "Chances" the gap. The price afterwards, the
+number of signals a day, "Orders" and "Inputs" have none yet.
+
+| Sign                 | Stream, one value a round or a day                                                   | Evidence                          | What it shows, and how soon                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------ | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Results              | What a contract made after fees, minus its line                                      | `shortfallEvidence`               | The edge is gone. Slow: the result of a contract is far larger than its edge                                                                                                                        |
+| The price afterwards | The price some minutes after an order, minus what was paid                           | `shortfallEvidence`               | The market no longer moves our way. Much less noise, so much sooner. Silent for an edge that the market only pays at the close                                                                      |
+| Our odds             | The odds the rule trades on and the market's price at each decision, with the result | `oddsEvidence`                    | The rule's odds say more than the results hold: the truth lies part of the way toward the price. In every round with a signal, traded or not. As slow as the two odds are close (`oddsRoundsToSee`) |
+| Chances              | Signals a day, and the gap between our odds and the price                            | `addSignDay`                      | The market has closed the gap. No result is needed, so days                                                                                                                                         |
+| Orders               | Cost above the price seen, the share that fills, the age of the price at decision    | `rankAmong`, then `shiftEvidence` | The way we trade got worse                                                                                                                                                                          |
+| Inputs               | Gaps and delays of each price source and of Kalshi's stream                          | `rankAmong`, then `shiftEvidence` | What the model reads has changed                                                                                                                                                                    |
 
 Rules that every use of the watch keeps:
 
 - **A round is everything that got its result at the same moment.** Orders of one window, and markets of two
-  coins that close together, go through `roundEvidence` with a fixed number of places.
+  coins that close together, go through `roundEvidence` with a fixed number of places. Where there are more
+  orders than places, the first ones count.
+- **No round is left out for how it ended.** The rounds that stay would be the worse ones, and the detector would
+  ring while nothing has changed. So `shortfallEvidence` counts a surplus above its limit too. In the test of a
+  candidate a round that breaks a limit ends the test (`evidenceOfRound`).
 - **Streams whose rounds overlap in time get one detector each**, such as 15-minute and hourly markets. Their
   false alarms add up, so each gets a longer run length.
 - **The line is known before the result.** For results it is a share of the edge that the rule expected when
@@ -133,6 +142,11 @@ Rules that every use of the watch keeps:
   window, and what the sign sees depends on its gap, the days right before a day that its window leaves out.
   A gap is chosen on real days, by a rule that was written down first. Made-up days look better with a gap
   whatever it costs, because they cannot show a level that moves for a reason that is no loss.
+- **Days that lean on the day before raise the line.** Days cannot change places while a high one is followed by
+  high ones, and the plain sign then rings too often. So a gap sign rings at its run length times the `leanFactor`
+  of its series (`packages/live/src/gap-sign-lean.ts`), counted on made-up days that lean like the series. It grows
+  with the run length. `falseAlarmOnceInDays` in `watch_read` stays the run length: that is the promise. The factor
+  costs days until a true alarm, so a series whose days lean less has a lower one.
 - **The gap of a day is read from finished markets, by `gap-day.ts`.** `gapDaysOf` measures each UTC day of
   one series from the markets that `packages/live/src/bars.ts` loads: how far the gaps spread at the looks that
   learning reads (`learningGaps` in `packages/core/src/learning/trust.ts`), so the watch and the learner cannot
@@ -193,9 +207,9 @@ Rules that every use of the watch keeps:
   `packages/live/src/watch-state.ts`). It follows from the alarms that the signs keep in their documents and
   from no report of a run, which can miss one or name one twice. `GET /api/jobs/health` passes it on for a week without
   calling it a fault, and the bots' server sends each one once ("Messages" in `docs/bot-on-aws.md`).
-- **An alarm of a gap sign wakes the shepherd as well** (section 4). `apps/web/server/shepherd/alarms.ts` reads
-  it in `SavedGapSign.alarms` of `watch/gap-signs.json`, and the shepherd keeps a mark of its own for what woke
-  it. The alarms of the two signs on a bot do not wake it: that file reads the gap signs alone.
+- **Every alarm wakes the shepherd as well** (section 4), of a gap sign and of the two signs on a bot.
+  `apps/web/server/shepherd/alarms.ts` works them out with `watchNews` from the documents of the signs, and the
+  shepherd keeps a mark of its own for what woke it. A doubt wakes nobody, also when the owner gets a message for it.
 - **No bot runs the watch or reads what it stores.** `.github/checks/bot-imports.test.mjs` walks every import from the bot's files through the packages
   and fails when one arrives at a file of the watch, with the way it took. The watch's documents all lie under
   `watch/` in the store, and the same check fails when a file that the bot loads names one. A new file or
@@ -210,7 +224,8 @@ Rules that every use of the watch keeps:
   what the watch job stored, and it says so when that cannot be read. A sign starts again at zero on the day it rings, so the days of its alarms are part
   of the answer. The numbers are worked out from Kalshi's prices: the capability needs an account that may read
   the journal.
-- **`roundsToSee` says how long a drop takes to show.** A page that shows a level shows that number beside it.
+- **`roundsToSee` says how long a drop takes to show.** `watch_read` tells it beside the level of each sign that
+  reads a bot, and a page that shows such a level shows it too.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
   that out from the odds alone, before any result. At six years and a distance of 10 points it is six days of
   15-minute markets, at 3 points ten weeks, at 1 point almost two years, and no detector with the same rate of
@@ -229,11 +244,11 @@ Two levels come from one detector with two run lengths: "in doubt" and "faded". 
 read with a run length `DOUBT_TIMES_SHORTER` times shorter (`isInDoubt` in `e-detector.ts`), so chance crosses
 its line at most that many times as often: it is a mark to look at, and sends a message only when the owner
 wants that (`TELLS_DOUBT_KEY`). No alarm stops anything by itself (the owner's decision of 30 December 2026):
-one of a gap sign wakes the shepherd, and what the shepherd does about it is an act of its own that is
+it wakes the shepherd, and what the shepherd does about it is an act of its own that is
 written down.
 
-The detectors are code that the server runs after each round. They need no agent. When the shepherd is down,
-the alarms still ring.
+The detectors are code that the server runs on a timer (`docs/jobs.md`, "The watch job"), each round or day once. They
+need no agent. When the shepherd is down, the alarms still ring.
 
 ## 3. Learning and research
 
@@ -335,7 +350,7 @@ the date.
 
 An agent that wakes by itself and looks after the owner's ktrader. Its goal is the owner's word above: the most
 profit after fees, now and over the years, from any contract on Kalshi about a price, an amount or a volume of
-something financial. It wakes once a day and at every alarm of a gap sign. `docs/jobs.md`, "The shepherd's job",
+something financial. It wakes once a day and at every alarm of the watch. `docs/jobs.md`, "The shepherd's job",
 says when a wake is due, what it may cost and what follows one that ended badly.
 
 A wake has three parts:

@@ -42,25 +42,35 @@ export const BET_PARTS = BET_FRACTIONS.length
  *
  * @param surplus The value minus its line. For an order: what one contract made after fees, minus what it had to make.
  * @param most The largest surplus there can be. A contract pays at most a dollar, so with a line of zero or more it is one dollar.
- * @returns Null when the surplus is above `most` or no number. Then the limit was wrong, and the round does not count.
+ *   A surplus above it counts all the same: a round that is dropped for its result leaves
+ *   the worse ones, and their evidence rises while nothing has changed. The bets stay fair
+ *   up to twice this limit, because the largest stakes half. Beyond that a bet stops at 0.
+ * @returns Null when the surplus is no number, or `most` is not above zero.
  */
 export function shortfallEvidence(
   surplus: number,
   most: number
 ): number[] | null {
-  if (!Number.isFinite(surplus) || !(most > 0) || surplus > most) return null
-  return BET_FRACTIONS.map((fraction) => 1 - (fraction * surplus) / most)
+  if (!Number.isFinite(surplus) || !(most > 0)) return null
+  return BET_FRACTIONS.map((fraction) =>
+    Math.max(0, 1 - (fraction * surplus) / most)
+  )
 }
 
 /**
  * Evidence that a stream earns more than its line: `shortfallEvidence` turned around,
  * for the test of a candidate (candidate.ts). `surplus` is the value of a round minus
  * its line, and `least` says how far below its line a round can fall at most. Fair
- * while the stream earns its line or less on average. Null for a round that fell
- * further than `least`: then `least` was wrong, and the test would not be fair.
+ * while the stream is expected to earn its line or less in every round, given everything
+ * before it. Null for a round that fell further than `least`: then `least` was wrong. The
+ * caller ends the test there (`evidenceOfRound` in candidate-judge.ts). A test that left
+ * the round out and went on would keep the better ones.
  */
-export const earnEvidence = (surplus: number, least: number): number[] | null =>
-  shortfallEvidence(-surplus, least)
+export const earnEvidence = (
+  surplus: number,
+  least: number
+): number[] | null =>
+  -surplus > least ? null : shortfallEvidence(-surplus, least)
 
 /**
  * Evidence that our odds say more than the results hold: that the truth lies part of
@@ -149,12 +159,13 @@ export function oddsRoundsToSee(
  * or "years", not to count days.
  *
  * @param spread The standard deviation of one round, in the unit of `drop`.
+ * @returns Infinity without a drop, and when the run length is not above 1.
  */
 export const roundsToSee = (
   drop: number,
   spread: number,
   runLength: number
 ): number =>
-  drop > 0
+  drop > 0 && runLength > 1
     ? Math.ceil((2 * spread ** 2 * Math.log(runLength)) / drop ** 2)
     : Number.POSITIVE_INFINITY
