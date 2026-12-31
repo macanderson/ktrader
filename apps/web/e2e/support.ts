@@ -177,6 +177,19 @@ export async function accessibilityProblems(page: Page): Promise<string[]> {
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
     return sheet
   })
+  // A dialog that fades in is an animation and no transition: half of it on the page has too little contrast.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(
+          ({ playState, effect }) =>
+            playState === "running" &&
+            effect?.getComputedTiming().endTime !== Infinity
+        )
+        .map(({ finished }) => finished)
+    )
+  )
   const { violations } = await new AxeBuilder({ page }).analyze()
   await still.evaluate((sheet) => {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(

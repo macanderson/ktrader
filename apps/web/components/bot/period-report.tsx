@@ -292,7 +292,8 @@ function Numbers({ report }: { report: PeriodReport }) {
         <StatTile size="large" label="Fees" value={paidDollars(trades.fees)} />
       </StatRow>
       <WinBar trades={trades} />
-      {days.length > 1 && (
+      {/* Over fewer days the chart would name hours, and the table says it all. */}
+      {days.length > 2 && (
         <EquityChart
           points={[
             { ts: startOf(first.day), pnl: 0 },
