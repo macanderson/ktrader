@@ -53,11 +53,12 @@ export function toPage<T>(
 ): Page<T> {
   const last = rows[size - 1]
   return rows.length > size && last !== undefined
-    ? { rows: rows.slice(0, size), next: encode(positionOf(last)) }
+    ? { rows: rows.slice(0, size), next: writeCursor(positionOf(last)) }
     : { rows, next: null }
 }
 
-const encode = ({ ts, id }: Position): string =>
+/** What `readCursor` reads. */
+export const writeCursor = ({ ts, id }: Position): string =>
   Buffer.from(`${ts}:${id}`).toString("base64url")
 
 /** The row that a page comes after. Null for the first page, and for a cursor that cannot be read. */

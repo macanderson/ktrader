@@ -42,6 +42,7 @@ import type { Db } from "./client"
 import {
   allSince,
   inPostgres,
+  listPackedDays,
   newestOf,
   type Source,
   withPacked,
@@ -54,6 +55,8 @@ import {
   type PageRequest,
   pageSize,
   toPage,
+  readCursor,
+  writeCursor,
 } from "./paging"
 import {
   newsItems,
@@ -96,14 +99,22 @@ export interface PredictionQuery extends PageRequest {
  * `secondsLeft` to get one per contract instead of one per minute. Collect every
  * page before `joinOutcomes`: it weighs a prediction by how many others there are
  * about the same event.
+ *
+ * With `series` and without `from` a page can have few rows, or none, and still have a next
+ * one: it opens the files of `MOST_OPENED` old days and no more.
  */
 export async function listPredictions(
   db: Db,
   store: DocumentStore,
   query: PredictionQuery = {}
 ): Promise<Page<JournalEntry>> {
-  const { from, to, kind, series, ticker, secondsLeft, cursor } = query
+  const { to, kind, series, ticker, secondsLeft, cursor } = query
   const size = pageSize(query.limit, 5_000)
+  const goesOnBefore =
+    series && !query.trades && query.from === undefined
+      ? await endOfPage(db, cursor, to)
+      : undefined
+  const from = query.from ?? goesOnBefore
   const made = alias(predictions, "made")
   const columns = getTableColumns(made)
   const read = (source: Source) =>
@@ -146,7 +157,7 @@ export async function listPredictions(
         read,
         ({ prediction }) => ({ ts: prediction.ts, id: prediction.ticker })
       )
-  return toPage(
+  const page = toPage(
     rows.map(({ prediction, outcome }) => ({
       prediction: toPrediction(prediction),
       outcome: outcome && toOutcome(outcome),
@@ -154,6 +165,24 @@ export async function listPredictions(
     size,
     ({ prediction: { ts, ticker } }) => ({ ts, id: ticker })
   )
+  return page.next === null && goesOnBefore !== undefined
+    ? // No ticker comes before "0", so the next page has nothing of this moment again.
+      { ...page, next: writeCursor({ ts: goesOnBefore, id: "0" }) }
+    : page
+}
+
+/** How many old days one page about chosen series opens the files of. Few rows of a day may pass, or none in any. */
+const MOST_OPENED = 10
+
+/** Where such a page ends at the latest. Undefined when the days that are left are no more than that. */
+async function endOfPage(
+  db: Db,
+  cursor: PredictionQuery["cursor"],
+  to = Infinity
+): Promise<number | undefined> {
+  const newest = Math.min(readCursor(cursor)?.ts ?? Infinity, to)
+  const days = await listPackedDays(db, { to: newest })
+  return days.length > MOST_OPENED ? days[MOST_OPENED - 1] : undefined
 }
 
 /** Predictions made with this many seconds left. */

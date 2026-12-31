@@ -823,8 +823,8 @@ Neon still has, so while that is down only old days are missing.
 - A page of a list opens the file of each day that it reaches into: none for the newest page.
 - The list of the calls to buy opens none, however far it goes back.
 - A new list with a filter that few rows pass would open the files of every day. Keep its rows
-  in Neon as the calls are (`LEAVES`), or give it a first day. The list of `loadJournal` with a
-  `choice` of contracts is one: whoever shows it passes `entries.from`.
+  in Neon as the calls are (`LEAVES`), or end a page early, as `listPredictions` does for chosen
+  series (`MOST_OPENED`): the page may be empty then and still have a next one.
 
 | Reader                                    | For           | Reads | Returns                                                                   |
 | ----------------------------------------- | ------------- | ----- | ------------------------------------------------------------------------- |
