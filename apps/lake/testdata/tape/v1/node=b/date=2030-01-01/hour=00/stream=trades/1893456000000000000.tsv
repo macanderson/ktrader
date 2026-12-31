@@ -1,0 +1,14 @@
+1893456000001000003	{"type":"tape","event":"connected"}
+
+1893456000002000006	{"type":"trade","sending_ts_ms":1893456000021,"sid":11,"seq":1,"msg":{"trade_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","market_ticker":"KXMADEUP-30JAN01-T1","yes_price_dollars":"0.3600","no_price_dollars":"0.6400","count_fp":"136.00","taker_side":"no","taker_outcome_side":"no","taker_book_side":"ask","is_block_trade":false,"ts":1893456000,"ts_ms":1893456000020}}
+
+1893456000003000009	{"type":"trade","sid":11,"seq":2,"msg":{"trade_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","market_ticker":"KXMADEUP-30JAN01-T2","yes_price_dollars":"0.9990","no_price_dollars":"0.0010","count_fp":"0.25","taker_side":"yes","taker_outcome_side":"yes","taker_book_side":"bid","is_block_trade":true,"ts":1893456000,"ts_ms":1893456000022}}
+
+1893456000004000012	{"type":"trade","sending_ts_ms":1893456000024,"sid":11,"seq":3,"venue":"made-up","msg":{"trade_id":"cccccccc-cccc-4ccc-8ccc-cccccccccccc","market_ticker":"KXMADEUP-30JAN01-T1","yes_price_dollars":"0.3700","no_price_dollars":"0.6300","count_fp":"1.00","taker_side":"yes","taker_outcome_side":"yes","taker_book_side":"bid","is_block_trade":false,"ts":1893456000,"ts_ms":1893456000023,"new_tomorrow":1.50}}
+
+1893456000005000015	{"type":"trade","sid":11,"seq":4,"msg":{"trade_id":null,"market_ticker":"KXMADEUP-30JAN01-T1","yes_price_dollars":0.36,"no_price_dollars":"0.64","count_fp":"136","taker_side":null,"taker_outcome_side":["no"],"taker_book_side":"","is_block_trade":"false","ts_ms":1893456000025.5}}
+
+1893456000006000018	{"type":"trade","sid":11,"seq":5,"msg":{"trade_id":"","market_ticker":"KXMADEUP-30JAN01-T1","yes_price_dollars":"1234567890123456789012.0000","no_price_dollars":"-0.0000","count_fp":"1e2","is_block_trade":1}}
+
+1893456000007000021	{"type":"tape","event":"stopped"}
+

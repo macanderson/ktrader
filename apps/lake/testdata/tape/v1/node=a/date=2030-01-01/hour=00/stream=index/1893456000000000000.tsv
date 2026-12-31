@@ -1,0 +1,8 @@
+1893456000001000003	{"type":"cfbenchmarks_value_indexlist","sending_ts_ms":1893456000080,"id":2,"sid":1,"seq":1,"msg":{"index_ids":["MADEUP_RTI"]}}
+
+1893456000002000006	{"type":"cfbenchmarks_value","sending_ts_ms":1893456000082,"sid":1,"seq":2,"msg":{"index_id":"MADEUP_RTI","received_at":1893456000081,"data":"{\"type\":\"value\",\"id\":\"MADEUP_RTI\",\"time\":1893456000080,\"value\":\"123.45\"}","avg_60s_data":{"value":"123.45000000","window_size":3,"window_start_ts_ms":1893455940081,"window_end_ts_exclusive":1893456000081},"last_60s_windowed_average_15min":{"value":"123.46000000","window_size":14,"window_start_ts_ms":1893455980081,"window_end_ts_exclusive":1893456000081}}}
+
+1893456000003000009	{"type":"cfbenchmarks_value","sending_ts_ms":1893456001082,"sid":1,"seq":3,"msg":{"index_id":"MADEUP_RTI","received_at":1893456001081,"data":"{\"type\":\"value\",\"id\":\"MADEUP_RTI\",\"time\":1893456001080,\"value\":\"123.50\"}","avg_60s_data":{"value":"123.47000000","window_size":4,"window_start_ts_ms":1893455941081,"window_end_ts_exclusive":1893456001081},"new_tomorrow":"x"}}
+
+1893456000004000012	{"type":"cfbenchmarks_value","sid":1,"seq":4,"msg":{"index_id":"MADEUP_RTI","data":"not JSON","avg_60s_data":"none"}}
+

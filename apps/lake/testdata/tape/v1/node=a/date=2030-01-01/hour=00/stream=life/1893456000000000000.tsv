@@ -1,0 +1,30 @@
+1893456000001000003	{"id":1,"type":"subscribed","sending_ts_ms":1893456000040,"msg":{"channel":"market_lifecycle_v2","sid":13}}
+
+1893456000002000006	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000041,"sid":13,"seq":1,"msg":{"market_ticker":"KXMADEUP-30JAN01-T1","exchange_index":0,"open_ts":1893456000,"close_ts":1893456900,"additional_metadata":{"name":"Made-up market","title":"Will the made-up caf\u00e9 open?","yes_sub_title":"Opens","no_sub_title":"Opens","rules_primary":"A made-up rule with a \"quote\" and a tab\there.","rules_secondary":"","can_close_early":true,"event_ticker":"KXMADEUP-30JAN01","expected_expiration_ts":1893456900,"strike_type":"greater","floor_strike":1.50},"event_type":"created","price_level_structure":"linear_cent"}}
+
+1893456000003000009	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000042,"sid":13,"seq":2,"msg":{"market_ticker":"KXMADEUP-30JAN01-T1","event_type":"price_level_structure_updated","price_level_structure":"deci_cent","price_ranges":[{"start":"0.0000","end":"1.0000","step":"0.0010"}]}}
+
+1893456000004000012	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000043,"sid":13,"seq":3,"msg":{"event_type":"metadata_updated","market_ticker":"KXMADEUP-30JAN01-T1","strike_type":"between","floor_strike":95000,"cap_strike":95250}}
+
+1893456000005000015	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000044,"sid":13,"seq":4,"msg":{"market_ticker":"KXMADEUP-30JAN01-T1","event_type":"deactivated","is_deactivated":true}}
+
+1893456000006000018	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000045,"sid":13,"seq":5,"msg":{"market_ticker":"KXMADEUP-30JAN01-T1","determination_ts":1893456901,"result":"yes","settlement_value":"1.0000","event_type":"determined"}}
+
+1893456000007000021	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000046,"sid":13,"seq":6,"msg":{"market_ticker":"KXMADEUP-30JAN01-T1","settled_ts":1893456902,"event_type":"settled"}}
+
+1893456000008000024	{"type":"event_lifecycle","sending_ts_ms":1893456000047,"sid":13,"seq":7,"msg":{"event_ticker":"KXMADEUP-30JAN01","exchange_index":0,"title":"A made-up event","subtitle":"On 1 January","collateral_return_type":"MECNET","series_ticker":"KXMADEUP","strike_date":"2030-01-01T00:15:00Z","strike_period":"15min"}}
+
+1893456000009000027	{"type":"milestone_updated","sending_ts_ms":1893456000048,"sid":13,"seq":8,"msg":{"milestone_id":"33333333-3333-4333-8333-333333333333","last_updated_ts_us":1893456000100001,"milestone":{"id":"33333333-3333-4333-8333-333333333333","category":"Sports","type":"football_game","start_date":"2030-01-01T18:00:00Z","related_event_tickers":["KXMADEUP-30JAN01"],"primary_event_tickers":["KXMADEUP-30JAN01"],"title":"Made-up at Nowhere","notification_message":"Game starts soon","details":{"home_team_id":"h","away_team_id":"a"},"source_ids":{},"last_updated_ts":"2030-01-01T00:00:00.100001Z"}}}
+
+1893456000010000030	{"type":"event_fee_update","sending_ts_ms":1893456000049,"sid":13,"seq":9,"msg":{"event_ticker":"KXMADEUP-30JAN01","fee_type_override":"quadratic","fee_multiplier_override":1}}
+
+1893456000011000033	{"type":"event_fee_update","sending_ts_ms":1893456000050,"sid":13,"seq":10,"msg":{"event_ticker":"KXMADEUP-30JAN01","fee_type_override":null,"fee_multiplier_override":null}}
+
+1893456000012000036	{"type":"event_finalized","sending_ts_ms":1893456000051,"sid":13,"seq":11,"msg":{"event_ticker":"KXMADEUP-30JAN01","finalized_ts":1893456903}}
+
+1893456000013000039	{"type":"market_lifecycle_v2","sending_ts_ms":1893456000052,"sid":13,"seq":12,"region":"made-up","msg":{"market_ticker":"KXMADEUP-30JAN01-T2","event_type":"activated","is_deactivated":false,"new_tomorrow":[1,2]}}
+
+1893456000014000042	{"type":"market_lifecycle_v2","sid":13,"seq":13,"msg":{"market_ticker":7,"open_ts":"early","result":null,"settlement_value":"1.00","event_type":["created"]}}
+
+1893456000015000045	{"type":"life_weather","sending_ts_ms":1893456000053,"sid":13,"seq":14,"msg":{"sky":"clear"}}
+
