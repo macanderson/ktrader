@@ -7,7 +7,7 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { HOUR, hourOf } from "./format"
 import type { Line } from "./format"
@@ -15,7 +15,36 @@ import { Journal, restartGapId } from "./journal"
 import type { ClosedHour } from "./journal"
 import { cleanFolders, only, tempFolder, walLines } from "./testing/files"
 
-afterEach(cleanFolders)
+/** Bytes that still fit on the disk. A full disk takes a part first and fails with the next write. */
+const disk = vi.hoisted(() => ({ room: Infinity }))
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>()
+  const { promisify } = await import("node:util")
+  const real = promisify(fs.write) as (
+    ...args: unknown[]
+  ) => Promise<{ bytesWritten: number }>
+  const write = Object.assign((): void => undefined, {
+    [promisify.custom]: async (
+      fd: number,
+      data: Uint8Array,
+      offset: number,
+      length: number,
+      position: number
+    ) => {
+      if (disk.room === 0) throw new Error("ENOSPC: no space left on device")
+      const fits = Math.min(length, disk.room)
+      disk.room -= fits
+      return real(fd, data, offset, fits, position)
+    },
+  })
+  return { ...fs, write, default: { ...fs, write } }
+})
+
+afterEach(() => {
+  disk.room = Infinity
+  cleanFolders()
+})
 
 const START = Date.parse("2026-12-28T15:10:00Z")
 
@@ -304,6 +333,31 @@ describe("the write-ahead files", () => {
     expect(
       only(walLines(fileOf(dir, START)), "trade").map((l) => l.msg.trade_id)
     ).toEqual(["a", "b", "c"])
+    await journal.close()
+  })
+
+  it("writes every line again after a write that the full disk took only a part of", async () => {
+    const dir = tempFolder()
+    const { journal, errors } = await open(dir, START)
+    journal.add("KXBTC15M")
+    await journal.flush()
+    disk.room = 1_000
+    for (let i = 0; i < 200; i++) journal.write("KXBTC15M", trade(START + i))
+    const waiting = journal.backlogBytes
+    await journal.flush()
+    expect(errors.map(({ message }) => message)).toEqual([
+      expect.stringContaining("ENOSPC"),
+    ])
+    expect(journal.backlogBytes).toBe(waiting)
+
+    disk.room = Infinity
+    for (let i = 200; i < 210; i++) journal.write("KXBTC15M", trade(START + i))
+    await journal.flush()
+    expect(
+      walLines(fileOf(dir, START))
+        .slice(1)
+        .map(({ seenTs }) => seenTs)
+    ).toEqual(Array.from({ length: 210 }, (_, i) => START + i))
     await journal.close()
   })
 
