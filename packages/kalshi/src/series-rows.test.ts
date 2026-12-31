@@ -280,8 +280,9 @@ describe("a row for a price that closes at night", () => {
 
   it("is grouped under the class that its row names", () => {
     expect(factsOf("KXIDX15M-27JAN080945-45")).toMatchObject({
-      class: { id: "stock-indexes" },
+      class: { id: "stock-indexes", name: "Stock indexes" },
       asset: { id: "IDX", name: "Abc 100" },
+      kind: { id: "updown-15" },
     })
     // A row that names none is a coin's.
     expect(factsOf("KXABC15M").class.id).toBe("crypto")

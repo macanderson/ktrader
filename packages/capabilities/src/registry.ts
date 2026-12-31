@@ -27,6 +27,23 @@ import { bot, chartInput, coin } from "./chart"
 
 const ticker = z.string().min(1).max(60).describe("A market ticker.")
 const nothing = z.strictObject({})
+const ids = (what: string) =>
+  z
+    .string()
+    .max(400)
+    .optional()
+    .describe(`${what} Several with commas between them. Left out, all.`)
+/**
+ * Which contracts an answer is about. The server reads these with `choiceProblem` and `choiceOf`
+ * in `packages/kalshi/src/contract-choice.ts`, and names the ids there are when it is given another.
+ */
+const contracts = {
+  class: ids("What kind of thing the contracts are about: crypto, currencies."),
+  asset: ids("What the contracts are about: BTC, EURUSD, SPX."),
+  kind: ids(
+    "What the contracts ask, with their length in minutes: updown-15, above-60."
+  ),
+}
 const codingId = z
   .string()
   .regex(/^[a-z0-9]{4,40}$/)
@@ -710,7 +727,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, our best setups with the K scores of their tests, and whether another version is ready.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -721,12 +738,13 @@ export const CAPABILITIES = {
         .describe(
           "Also how old the index and the price were at each of the newest decisions, and each step of the last 24 hours, in milliseconds."
         ),
+      ...contracts,
     }),
   }),
   bot_history: capability({
     title: "Read a bot's trades",
     description:
-      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given, and the prices the owner noted.",
+      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given, and the prices the owner noted. With class, asset or kind, the orders and their profitNowDollars, record, signals and pricesYouNoted are about those contracts alone, and record.everyContract has the sums of all beside them. Everything else is always about the whole bot. So orders.runs has the profit and fees of whole runs, and record.runs what the chosen contracts made in each. For the strategies one by one, ask bot_status.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -757,6 +775,7 @@ export const CAPABILITIES = {
         .describe(
           "Also prove that the signal log was never changed. true goes on from the last check, and all reads every line, which is slow."
         ),
+      ...contracts,
     }),
   }),
   bot_activity: capability({

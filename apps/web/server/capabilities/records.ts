@@ -5,10 +5,12 @@ import type { RecentEdge } from "@ktrader/core/strategy/recent"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
+  askedContracts,
   readAccounts,
   readActivity,
   readBot,
   readHistory,
+  readRecord,
 } from "../../app/api/bot/service"
 import { readAccount } from "../../app/api/settings/service"
 import { readSetupTests } from "../../app/bot/setup-tests"
@@ -39,14 +41,14 @@ import {
   inDollars,
   inPercent,
   plainMoney,
+  plainChoice,
   plainOrder,
-  plainOrderStats,
   plainReading,
   plainRule,
   plainRun,
+  plainSums,
   plainStats,
   plainTrade,
-  plainTradeStats,
 } from "./plain"
 import { readChanges } from "./store"
 import { plainSpeed, plainTiming, signalTiming } from "./timings"
@@ -327,18 +329,21 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_status({ bot: id, timings }, { tools }) {
+  async bot_status({ bot: id, timings, ...asked }, { tools }) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
     const listed = await tools.listedBot(id)
     if (!listed.ok) return listed
     const bot = listed.value
-    const [answer, setupTests] = await Promise.all([
+    const [answer, setupTests, record] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
+      readRecord(bot, choice.value),
     ])
     if (!answer.ok) return answer
     const { status } = answer.value
     return yes({
-      ...plainReading(answer.value, setupTests),
+      ...plainReading(answer.value, setupTests, record, choice.value),
       ...(timings && {
         timings: {
           speed: status?.speed ? plainSpeed(status.speed) : null,
@@ -348,7 +353,12 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_history({ bot, run, before, beforeLine, check }, { tools }) {
+  async bot_history(
+    { bot, run, before, beforeLine, check, ...asked },
+    { tools }
+  ) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
     const listed = await tools.listedBot(bot)
     if (!listed.ok) return listed
     const answer = await readHistory(listed.value, {
@@ -357,6 +367,7 @@ export const recordReaders: Pick<
       beforeLine,
       check,
       most: MOST_LINES,
+      choice: choice.value,
     })
     if (!answer.ok) return answer
     const {
@@ -385,16 +396,12 @@ export const recordReaders: Pick<
         record?.state === "ready"
           ? {
               mode: record.mode,
-              isCut: record.isCut,
+              ...plainChoice(choice.value, record),
               allRuns: {
-                trades: plainTradeStats(record.all.trades),
-                orders: plainOrderStats(record.all.orders),
+                ...plainSums(record.all),
                 newest: record.all.recent.slice(0, MOST_LINES).map(plainTrade),
               },
-              newestRun: record.run && {
-                trades: plainTradeStats(record.run.trades),
-                orders: plainOrderStats(record.run.orders),
-              },
+              newestRun: record.run && plainSums(record.run),
               runs: record.runs.map((one) => ({
                 id: one.id,
                 started: at(one.startedTs),
