@@ -39,7 +39,7 @@ export function agentProblem(
     capability,
     {
       accountId: viewer.userId,
-      bot: bot && { id: botIdOf(bot), realMoney: bot.side === "real" },
+      bot: bot && { id: botIdOf(bot) },
     }
   )
   return problem && no(403, problem.code, problem.reason)

@@ -174,7 +174,7 @@ const LISTED = [
                 type: "choice",
                 key: FALSE_ALARMS_KEY,
                 label: "False alarms",
-                help: "The watch looks for signs that a bot has lost its edge, and mails you when it finds one. Some alarms come by chance. This is how many all signs together may give. They follow your choice at once.",
+                help: "The watch looks for signs that a bot has lost its edge, and mails you when it finds one. Some alarms come by chance. This is how many all signs together aim at. Those that follow the distance between our odds and Kalshi's price can give more. All follow your choice at once.",
                 default: USUAL_FALSE_ALARMS,
                 options: [
                   {
@@ -197,12 +197,12 @@ const LISTED = [
                     value: "every_three_months",
                     label: "Four a year",
                     detail:
-                      "Sooner still, with a false alarm every three months.",
+                      "Sooner still. Aims at a false alarm every three months.",
                   },
                   {
                     value: "monthly",
                     label: "Twelve a year",
-                    detail: "Soonest, with a false alarm every month.",
+                    detail: "Soonest. Aims at a false alarm every month.",
                   },
                 ] satisfies readonly {
                   value: FalseAlarmChoice

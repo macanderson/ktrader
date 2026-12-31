@@ -121,6 +121,26 @@ describe("the guarantee", () => {
     }
   })
 
+  it("holds for evidence that goes by the rounds before it", () => {
+    // Bolder the higher the level stands. Whatever the stake is, the evidence is expected to be 1.
+    const stakeAt = (level: number): number =>
+      level >= 4 ? 3 : level > 1 ? 2.5 : 1.5
+    const [rounds, runLength] = [9, 20]
+    let alarm = 0
+    for (const [ups, chance] of everyWay(rounds)) {
+      let detector = startEDetector(1)
+      let rang = false
+      for (const up of ups) {
+        const stake = stakeAt(eDetectorLevel(detector))
+        detector = addEvidence(detector, [up ? stake : (3 - stake) / 2])
+        rang ||= isAlarm(detector, runLength)
+      }
+      if (rang) alarm += chance
+    }
+    expect(alarm).toBeGreaterThan(0)
+    expect(alarm).toBeLessThanOrEqual(rounds / runLength)
+  })
+
   it('holds for "in doubt" with a line ten times lower: chance crosses it at most ten times as often', () => {
     expect(DOUBT_TIMES_SHORTER).toBe(10)
     for (const [rounds, runLength] of [
@@ -276,13 +296,32 @@ describe("the evidence of a round", () => {
   })
 
   it.each<[string, (readonly number[] | null)[], number]>([
-    ["more entries than places", [[1], [1], [1]], 2],
     ["no place", [], 0],
     ["an entry without evidence", [[1], null], 2],
     ["an entry for other parts", [[1, 1]], 2],
     ["an entry below zero", [[-1]], 2],
   ])("is refused with %s", (_name, entries, places) => {
     expect(roundEvidence(entries, places, 1)).toBeNull()
+  })
+
+  it("counts the first entries when there are more than places", () => {
+    expect(roundEvidence([[1.5], [0.5], [9]], 2, 1)).toEqual([1])
+    // One that does not count spoils nothing.
+    expect(roundEvidence([[1.5], [0.5], null], 2, 1)).toEqual([1])
+  })
+
+  it("does not ring for a rule that enters twice when a round goes well", () => {
+    // Well: two orders with 0.5 each. Badly: one with 1.5. In turn, so nothing changes.
+    // Leaving out the rounds with two would keep the bad ones alone: 1.5 to the power of 18 is over 1,000.
+    let detector = startEDetector(1)
+    let highest = 0
+    for (let round = 0; round < 2_000; round++) {
+      const entries = round % 2 === 0 ? [[0.5], [0.5]] : [[1.5]]
+      detector = addEvidence(detector, roundEvidence(entries, 1, 1))
+      highest = Math.max(highest, eDetectorLevel(detector))
+    }
+    expect(detector).toMatchObject({ seen: 2_000, refused: 0 })
+    expect(highest).toBeLessThan(2)
   })
 
   it("stays fair for a rule that buys again when its first order looks good, which an average over the entries does not", () => {
