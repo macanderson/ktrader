@@ -127,6 +127,8 @@ markets. They share the first thread of the process.
   a bot may use less than its part and never more.
 - **Each may trade in another account at Kalshi** ("A subaccount of its own"). Only bots in the
   same account share its money, and one that is alone there uses all of it (`sharersOf`).
+  A bot that is made trades in the account of the bot `real`, or in the one that was asked for
+  (`accountOfNew` in `apps/web/app/api/bots/changes.ts`).
 - The capital is the cash on the exchange of the bot's contracts. Bots whose contracts are on
   different exchanges of Kalshi each share the cash of their own.
 - **One bot brings the cash** from Kalshi's other exchanges to its own: the first one on the list
@@ -253,7 +255,8 @@ setup has no scores, all of them stand in the order of the list. Nothing else de
 `readSetupTests` in `apps/web/app/bot/setup-tests.ts` reads them once, with the page, and for the
 agent's `bot_status`.
 
-Each setup has one button, which sends the strategies that the card shows (`commandOfSetup` in
+Each setup has one button. It opens the list of those strategies with their K scores
+(`docs/strategies.md`, "The K Profit Score and the K Safety Score"), and the button there sends them (`commandOfSetup` in
 `apps/web/app/bot/setups.ts`):
 
 - **On paper** it sends `start_over`, so one click opens one new account that all of them trade.
@@ -294,9 +297,8 @@ bot stops in every case.
 
 ### Which strategy a bot trades
 
-The page **Strategies** lists the strategy versions that pass the bar ("The bar" in
-`docs/strategies.md`), each under the asset classes that it is proven on, the best one first.
-A version that does not pass is there only while a bot trades it or will. The owner's saved
+The page **Strategies** lists every strategy version that the owner did not delete ("The list and
+what the owner deletes" in `docs/strategies.md`), each under its asset classes, the best one first. The owner's saved
 rules, and any other rule that a bot has traded or was given, have a list of their own.
 A row opens to its results, and a button in it assigns the strategy to the real-money bot or to
 the paper bot. `docs/strategies.md` says how the results are worked out.
@@ -679,31 +681,44 @@ end of its own. The plan, the money and the limits are in
 - **An older bot** cannot count the run. So the page starts it only with a bot that
   reports `paperRecord`, and shows the command that updates it.
 
+## The Bots page
+
+`/bots` lists every bot in use, those with real money first: how it is, what it trades, its
+share of the capital or its paper account, and what its newest run made. Beside the profit
+stands how many trades the run found against how many the tests expect (`1.47×`, 44 of 30) and
+whether its profit is better or worse than tested. Here a bot is made ("New bot") and the
+capital is shared out ("Change shares"). The form for a bot with real money offers only
+contract types that no other bot has (`taken` in `GET /api/bots`). Bots that were put away
+stand below, with their runs.
+
 ## The Bot page
 
-The switch beside the title picks one of the two bots, real money or paper, and
-everything on the page is about that one. The status and its numbers stay at the top.
-Below it one of three tabs is open. The address keeps the bot and the tab
-(`?side=paper&tab=history`, and `tab=setup` for Settings), and changing the bot keeps the
-tab.
+The page is about one bot, and its name is the heading. The menu beside it picks another one.
+The status stays at the top. Below it one of four tabs is open. The address keeps the bot, the
+tab and the run (`?bot=b0a9z1&tab=history`, `?side=paper` for the first paper bot), and
+changing the bot keeps the tab.
 
-| Tab      | Holds                                                                                                                                                                               |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Now      | What is open now, then every strategy that it trades, by asset class, each with its edge against its test                                                                           |
-| History  | What is over: the trade record, every run, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                        |
-| Settings | What the owner decides: the paper run, the account at Kalshi, the trading settings with the next trade they make, the measured edge, the strategy, how far each stop is, the limits |
+| Tab             | Holds                                                                                                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Profit and loss | One run, the newest unless another is chosen: what it made, that against the tests, every trade, each strategy of a run with several, and the list of runs                                               |
+| Now             | What is open now, then every contract type that it trades with what it does there                                                                                                                        |
+| History         | What is over in all runs: the trade record, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                                            |
+| Settings        | What the owner decides: its name, the paper run, the account at Kalshi, the trading settings with the next trade they make, the measured edge, which strategies it has, how far each stop is, the limits |
 
-The page is about what the bot does. How good a strategy is, which others there are and what the
-last days propose is on the Strategies page, and a contract type has a page of its own.
+The page is about what the bot does. What a strategy is, how good it is and in which runs it took
+part is on the page of that version (`docs/strategies.md`, "One version"), and a contract type has
+a page of its own.
 
-**Better or worse than its test.** The card at the top has one verdict for each asset class that
-the bot trades, and "What it trades" one for each strategy on each contract type (`Traded` in
-`apps/web/components/bot/traded.tsx`). `compareWithTest` in
-`packages/core/src/strategy/compare.ts` gives it: the bot's average for a contract after fees,
-against the average of the test on the same series. Below it stands the money: what the trades
-made, and what the test would have made with as many contracts. `compareTogether` adds the
-strategies of an asset class up. With too few trades to tell, it says how many it takes, and
-without a test on that series it says that there is nothing to compare.
+**Whether a run does what the tests found** (`AgainstTests` in
+`apps/web/components/against-tests.tsx`) stands right below its profit: the trades it found for
+each one that the tests would have found, the profit over or under what the tests made on as many
+contracts, what one contract made, and the edge when it bought. "What a run made" above says how
+they are worked out. With too few trades to tell luck from a difference it says how many it
+takes, and without a test on that series it says that there is nothing to compare.
+
+**Every trade is a line** (`RunTrades` in `apps/web/components/bot/run-trades.tsx`): what was
+bought, what was sold or that it was held to the close and how that ended, the edge at the
+trade, the fees and the profit.
 
 **A row opens to every decision.** The row that is open is the strategy that the call and the
 decisions in it are about (`LiveViewProvider` in `components/bot/live-view.tsx`). This browser
@@ -793,9 +808,13 @@ which scores odds against the side that was right. The minute job notes it in
 of the journal (`packages/db/src/payouts.ts`). The record reads both, so it is right
 before migration `0011_market_payouts` is applied and after it. A merge to `main` applies
 the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
-losses of the average size to cancel out. The panel "Runs" lists the 20 newest runs with their
-markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
-run that is chosen there. Every line is read, one for each strategy of a run on each market.
+losses of the average size to cancel out. Every line is read, one for each strategy of a run on each market.
+
+**Over a period.** `bot_report` says what a bot's trades made between two days, over all its runs:
+the sums, each day, each strategy on each series, YES against NO, and the largest fall from a high
+(`packages/core/src/records/period.ts`, `apps/web/app/api/bot/period.ts`). A trade counts on the New
+York day of its last fill, and a market has one day also when it was bought on two, so the parts add
+up to the whole. Without days its sums are those of the record.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
@@ -805,12 +824,12 @@ the profit and fees that the bot booked for all their contracts. What the chosen
 run is in `record.runs`. `record.all.parts` has a row for each strategy
 on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
 strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
-together, so the curve of a choice is made of its results (`listTradeTallies` of that run and
+together, so the curve of a choice is made of its results (`listLegTallies` of that run and
 `records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
 lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
 
-**Deleting a run.** A run on paper that has ended can be deleted there, for example when a
-mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
+**Deleting a run.** A run on paper that has ended can be deleted in the list of runs on the first
+tab, for example when a mistake in the code made its numbers wrong. It goes whole: the run, its orders, its fills
 and its profit curve, and nothing counts it any more. Nobody can delete or change a part of
 a run, and a run with real money or on the demo exchange stays for ever. The database holds
 to that by itself, whoever asks (`packages/db/migrations/0012_deleted_runs.sql`):

@@ -10,7 +10,8 @@
  *
  * A name is `bot-<scene>`, or `bot-<scene>.<key>` for documents of one's own:
  * a test that gives commands changes them, and tests run side by side. A scene
- * is about one of the two bots, and the other one has not reported yet.
+ * is about one of the two bots, and the other one has not reported yet. "trading" and "many"
+ * are about all of them.
  */
 import { randomUUID } from "node:crypto"
 
@@ -102,6 +103,7 @@ import {
   HOURS_TURNS,
   writeHourlyResults,
 } from "./bot-hours"
+import { writeManyBots } from "./bot-many"
 import { SET_LEGS, SET_SENT, SET_TURNS } from "./bot-set"
 import { writeSetupTests } from "./bot-setup-tests"
 import {
@@ -166,6 +168,8 @@ export const BOT_SCENES = [
   "hours",
   /** Both bots, over several contract types and asset classes, with the trades of two weeks and their tests: see `bot-trading.ts`. */
   "trading",
+  /** Two bots with real money that share the capital and three on paper, with their runs and tests, in one storage: see `bot-many.ts`. */
+  "many",
 ] as const
 export type BotScene = (typeof BOT_SCENES)[number]
 
@@ -843,6 +847,7 @@ async function writeScene(
     })
   }
   if (scene === "trading") return writeTrading(store, viewer)
+  if (scene === "many") throw new Error("`build` writes this scene itself.")
   if (scene === "off") return writeBotStatus(store, viewer, OFF)
   // The owner's settings are there from before. Writing them is not one of the commands on the page.
   const settings =
@@ -1427,6 +1432,8 @@ interface Kept {
   /** One for each name of the Strategies page's scenes, for both bots: a test deletes a rule. */
   records?: Map<string, Promise<Db>>
   tools: Map<string, Promise<BotTools>>
+  /** One storage and one database for all the bots of a scene "many", by its name. */
+  many?: Map<string, Promise<{ store: DocumentStore; db: Db }>>
 }
 
 // On `globalThis`, because a built server keeps pages and routes in bundles of their own.
@@ -1452,6 +1459,22 @@ function recordsOf(name: string, viewer: Viewer): Promise<Db> {
   return found
 }
 
+/** Every bot of the scene "many" asks for the same documents. */
+function manyBots(name: string, viewer: Viewer) {
+  const known = (keptSamples().many ??= new Map())
+  const write = async () => {
+    const store = sampleStore()
+    const db = await writeManyBots(store, viewer, {
+      paper: { ...RUNNING, ...TODAY },
+      real: { ...REAL_OFF, ...TODAY },
+    })
+    return { store, db }
+  }
+  const found = known.get(name) ?? write()
+  known.set(name, found)
+  return found
+}
+
 async function build(
   name: string,
   scene: BotScene,
@@ -1465,6 +1488,10 @@ async function build(
       ...toolsOn(name, viewer, brokenStore, null, clock),
       openDb: noAnswer,
     }
+  if (scene === "many") {
+    const { store, db } = await manyBots(name, await getViewer())
+    return toolsOn(name, viewer, store, db, clock)
+  }
   const db = /^bot-(?:strategies|several|trading)/.test(name)
     ? await recordsOf(name, viewer)
     : WITH_HISTORY.includes(scene)
@@ -1492,7 +1519,7 @@ export function sampleBotTools(name: string, side: BotSide): Promise<BotTools> {
   if (found) return found
   // File storage that is away is away for both of them, and "trading" has something for each.
   const told =
-    scene === "failed" || scene === "trading" || sideOfScene(scene) === side
+    ["failed", "trading", "many"].includes(scene) || sideOfScene(scene) === side
       ? scene
       : "new"
   const built = build(name, told, side)

@@ -8,7 +8,6 @@
  */
 import type {
   BotState,
-  BotStatus,
   BotStatusDetails,
   EdgeStatus,
   OrderStatus,
@@ -320,20 +319,6 @@ export function edgeWords({
   }
 }
 
-/**
- * The fees below the profit of "This run". A bot from before `feesRun` only says those of its
- * books, and the books of the paper run go on over every stop and start.
- */
-export const runFeesWords = ({
-  feesRun,
-  feesTotal,
-  rule,
-}: Pick<BotStatus, "feesTotal" | "rule"> &
-  Pick<BotStatusDetails, "feesRun">): string =>
-  feesRun === undefined && rule?.counted
-    ? `Fees ${paidDollars(feesTotal)} since the paper run began`
-    : `Fees ${paidDollars(feesRun ?? feesTotal)}`
-
 /** What the measured edge does to a stake right now, as a figure. Both ends are said as they are, not as a rounded percent. */
 function stakeFigure({ follows, share }: EdgeStatus): Figure {
   const label = "Stakes are at"
@@ -639,7 +624,7 @@ export function elsewhereWords({
 }: Pick<BotStatusDetails, "cashElsewhere" | "movesCash" | "cashStuck">):
   string | null {
   if (cashElsewhere < DOLLAR / 100) return null
-  const words = `Another ${dollars(cashElsewhere)} is in your Kalshi account, outside the part for crypto.`
+  const words = `Another ${dollars(cashElsewhere)} is in your Kalshi predictions account, in a part that does not pay for these contracts.`
   return movesCash && cashStuck === undefined
     ? `${words} The bot is moving it.`
     : [words, "The bot can't use it there.", cashStuck]

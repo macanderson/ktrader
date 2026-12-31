@@ -1,5 +1,7 @@
 /** The readers of what is written down: the journal, the lab, the watch, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
+import { isDay } from "@ktrader/core/records/period"
+import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
@@ -11,11 +13,13 @@ import {
   readHistory,
   readRecord,
 } from "../../app/api/bot/service"
+import { readPeriodReport } from "../../app/api/bot/period"
 import { readAccount } from "../../app/api/settings/service"
 import { readSetupTests } from "../../app/bot/setup-tests"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
+import { readDeletedStrategies } from "../../app/strategies/deleted"
 import { missingSettings } from "../../lib/setup"
 
 import { readAgent, showAgent } from "../agent/provider"
@@ -33,6 +37,7 @@ import {
   plainChoice,
   plainOrder,
   plainReading,
+  plainReport,
   plainRun,
   plainSums,
   plainTrade,
@@ -70,6 +75,7 @@ export const recordReaders: Pick<
   | "accounts_read"
   | "bot_status"
   | "bot_history"
+  | "bot_report"
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
@@ -77,10 +83,12 @@ export const recordReaders: Pick<
   | "kalshi_check"
   | "approvals_list"
 > = {
-  async journal_read({ show, before, most }, context) {
+  async journal_read({ show, before, most, ...asked }, context) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
     const { data, held, problems, older, ts, from } = await readJournal(
       sourcesOf(context),
-      { show, before }
+      { show, before, choice: choice.value }
     )
     const entries = data?.entries ?? []
     return yes({
@@ -163,16 +171,24 @@ export const recordReaders: Pick<
     const listed = await tools.listedBot(id)
     if (!listed.ok) return listed
     const bot = listed.value
-    const [answer, setupTests, record, commands] = await Promise.all([
+    const [answer, setupTests, deleted, record, commands] = await Promise.all([
       readBot(bot),
       readSetupTests(bot),
+      // The setups are the least of this answer: it does not fail for them.
+      readDeletedStrategies(bot.store, bot.viewer).catch(() => []),
       readRecord(bot, choice.value),
       listCommands(bot),
     ])
     if (!answer.ok) return answer
     const { status } = answer.value
     return yes({
-      ...plainReading(answer.value, setupTests, record, choice.value),
+      ...plainReading(
+        answer.value,
+        setupTests,
+        deleted.map(({ hash }) => hash),
+        record,
+        choice.value
+      ),
       newestCommands: plainCommands(commands, NEWEST_COMMANDS),
       ...(timings && {
         timings: {
@@ -268,6 +284,35 @@ export const recordReaders: Pick<
               time: at(ts),
             }))
           : own,
+    })
+  },
+
+  async bot_report({ bot, from = null, to = null, ...asked }, { tools }) {
+    for (const day of [from, to])
+      if (day !== null && !isDay(day))
+        return no(400, "bad_request", `There is no day ${day}.`)
+    if (from !== null && to !== null && from > to)
+      return no(
+        400,
+        "bad_request",
+        `The first day, ${from}, is after the last day, ${to}. Swap them.`
+      )
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readPeriodReport(
+      listed.value,
+      { from, to },
+      choice.value
+    )
+    if (!answer.ok) return answer
+    return yes({
+      time: at(tools.now()),
+      from,
+      to,
+      contracts: choiceWords(choice.value) ?? "All contracts",
+      ...plainReport(answer.value),
     })
   },
 

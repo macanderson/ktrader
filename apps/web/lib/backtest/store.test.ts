@@ -78,6 +78,7 @@ const SETUP: BacktestSetup = {
   problems: [],
   datasets: [dataset()],
   rules: [],
+  gone: [],
 }
 
 const ticket = (id: string, locked = false, tried = 1): RunTicket => ({

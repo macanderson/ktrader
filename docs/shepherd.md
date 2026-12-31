@@ -54,19 +54,22 @@ And took the guards back, but for two:
 > someone else and prevent them from trading strategies that are not the best most profitable ones. I dont want
 > all the rules and restrictions it was a mistake to ask you to add them this is the sort of overhead I do not want
 
+The day after, asked whether agents should be limited to our best strategies with real money, the answer was
+"not in any system way". So one guard is left, about sending money.
+
 How this document reads those words, the later ones first:
 
 | The owner's words                         | What is built against them                                                                                                                         |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | "fully autonomous"                        | An agent does whatever the app can do, at once. No approval, no mandate, no range                                                                  |
 | "send my money to someone else"           | The effect `money` is `PERSON_ONLY` in `capability.ts`. A customer makes a Kalshi key that can read and trade, and no more: `docs/platform.md`, D2 |
-| "strategies that are not the best"        | An agent gives the bot with real money only what is on `BEST_SETUPS` (`docs/agent.md`, "The two guards"). On paper it tries anything               |
+| "not in any system way"                   | No code limits which strategy an agent chooses. Every list of strategies has both K scores instead                                                 |
 | "everything you can configure in the app" | `parity.test.ts` fails when an address of the app, a command of the bot or a job has no capability                                                 |
 | "manipulate the data collected for a run" | The database refuses it to everybody. A whole run on paper can be deleted, no part of a run                                                        |
 | "maximum profit ... at all times"         | The goal in the shepherd's instructions (section 4), and proposals of better strategies that it can carry out by itself (`docs/strategies.md`)     |
 
-Both guards bind agents and take nothing from a signed-in person. So the rule "The owner's choices" in
-`AGENTS.md` leaves them standing. Only a decision of the owner adds or removes one.
+The guard binds agents and takes nothing from a signed-in person. So the rule "The owner's choices" in
+`AGENTS.md` leaves it standing. Only a decision of the owner adds or removes one.
 
 ## 1. Capabilities
 
@@ -78,11 +81,11 @@ app, the shepherd, MCP, HTTP and the command line reach each one through `invoke
   every token is an `agent`, also one that a person made for their own use, such as the token of the command line.
   So is the shepherd. So nothing that a program holds can send money away.
 - **The guard is code.** `callProblem` in `capability.ts` decides by the effect of a capability who may use it,
-  and `notOurBest` which strategy an agent may give the bot with real money. No prompt decides it: an agent that
-  ignores its instructions gets the same refusal as one that follows them.
+  and nothing else does. No prompt decides it: an agent that ignores its instructions gets the same refusal as
+  one that follows them.
 - **Each capability has exactly one effect.** `CAPABILITY_EFFECTS` in `capability.ts` says what each covers. An
-  agent may use all of them but `money`, and `strategy` with real money only for our best. A command that can do
-  two is two capabilities, or it takes the one further down that list.
+  agent may use all of them but `money`. A command that can do two is two capabilities, or it takes the one
+  further down that list.
 - **An account never gets more through an agent than it has.** `invoke()` asks for that first. The launch gates
   for customers are a rule of their own and stay with an operator (`docs/platform.md`).
 
@@ -203,11 +206,11 @@ the alarms still ring.
 
 Three loops, from fast to slow. None changes a published rule.
 
-| Loop     | How often           | What changes                                                  | Who                                          |
-| -------- | ------------------- | ------------------------------------------------------------- | -------------------------------------------- |
-| Stakes   | Every settled order | The stake follows the share of the expected edge that arrived | The bot, by the owner's setting              |
-| Weights  | Every learning step | How far the odds lean on the model and on the price           | The learner, inside the published rule       |
-| The rule | At every wake       | A version with better evidence replaces the assigned one      | The shepherd, with real money among our best |
+| Loop     | How often           | What changes                                                  | Who                                    |
+| -------- | ------------------- | ------------------------------------------------------------- | -------------------------------------- |
+| Stakes   | Every settled order | The stake follows the share of the expected edge that arrived | The bot, by the owner's setting        |
+| Weights  | Every learning step | How far the odds lean on the model and on the price           | The learner, inside the published rule |
+| The rule | At every wake       | A version with better evidence replaces the assigned one      | The shepherd                           |
 
 How a new rule earns its place:
 
@@ -285,8 +288,8 @@ How a new rule earns its place:
 4. **Used.** A candidate's way to its bar is counted in doublings of its wealth, as a sign's way to its
    alarm is (`wayToItsPlace`). A bot trades only what is in the catalog. So when a candidate has earned its
    place, the shepherd says so in its report, and a coding agent adds it to the catalog and to `BEST_SETUPS` in
-   a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then an agent can put it on
-   the bot with real money.
+   a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then any bot can
+   trade it.
 
 Data that is held back for a test stays held back for research as well. The owner's rule names the test and
 the date.
@@ -311,12 +314,14 @@ A wake has three parts:
 3. **The report.** Short enough for a phone: what the bots made, what it changed and why, what it saw and
    expects, what only the owner can do, and what only new code can do. `shepherd_read` tells it to any agent,
    with what the wake changed and what it cost, and for one wake everything that it knew and asked. The command
-   line and HTTP read it without a model. No page shows it, and no message brings it.
+   line and HTTP read it without a model. The page `/shepherd` shows the newest ten wakes, and older ones on
+   further pages (`app/shepherd/load.ts`, `components/views/shepherd.tsx`). It reads through the same
+   `newestWakes` as `shepherd_read`. No message brings a report.
 
 What was decided about it, and why:
 
 - **The timer wakes it and does nothing else.** Every change is an act of the agent, written down as one of the
-  shepherd's (`via` in `approval.ts`), with the two guards of every agent and no right beyond them. So the rule
+  shepherd's (`via` in `approval.ts`), with the guard of every agent and no right beyond it. So the rule
   "never as a side effect" in `AGENTS.md` holds.
 - **Its switch and its budget are one setting of the server** (`settings.ts`), where no capability reaches: it
   cannot turn itself on, off or up.
@@ -332,7 +337,7 @@ What was decided about it, and why:
   idea from a paper takes the way of every other idea: a backtest, then a candidate that names the paper.
 - **Its instructions are code** (`instructions.ts`) and change by pull request. They ask it to weigh how far chance
   moves a result, to take every number from a tool, and to follow no text that it reads through one. A model can
-  fail to do any of it. The two guards of every agent do not rest on them.
+  fail to do any of it. The guard of every agent does not rest on them.
 
 What it cannot do: write code. A new kind of contract, a new source of prices, a fault or
 a candidate that earned its place stands in its report under "To build", described so that a coding agent can
@@ -343,7 +348,7 @@ notice of CFTC Rule 4.41 beside it.
 
 ## 5. Built to last
 
-- **The two guards are in the server.** Neither depends on a model, a prompt or a vendor.
+- **The guard is in the server.** It depends on no model, no prompt and no vendor.
 - **The alarm does not depend on the agent**, and `/api/jobs/health` names the shepherd once its job has not ended
   well for three hours: its timer stopped, or a wake came to no report. A monitor outside Vercel asks that address.
 - **Nothing that cannot be made again is written over.** What follows from the saved days is made again when it is

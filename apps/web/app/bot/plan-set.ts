@@ -253,12 +253,14 @@ const NOT_HELD = "A rule that the plan no longer holds"
 
 /**
  * The rules to choose from: what the plan holds that is no version of the
- * catalog, then every version that is offered, under its strategy. `now` is what
- * the strategy names at the moment, and it is always one of the choices.
+ * catalog, then every version of the catalog that the owner did not delete (`gone`, by
+ * `bodyHash`), under its strategy. `now` is what the strategy names at the moment, and it
+ * is always one of the choices.
  */
 export function strategyChoices(
   plan: BotPlan | null,
-  now: string
+  now: string,
+  gone: readonly string[] = []
 ): PlanChoice[] {
   const held = rulesOf(plan ?? defaultPlan())
   const kept = new Map(
@@ -266,11 +268,13 @@ export function strategyChoices(
       .filter((rule) => strategyOf(rule).startsWith(KEPT))
       .map((rule) => [keptRef(rule), legName(rule)])
   )
-  // A version that is offered to nobody new stays a choice for the plan that holds it.
+  // A deleted version stays a choice for the plan that holds it.
   const heldIds = new Set(held.map(strategyOf))
   const catalog = STRATEGIES.flatMap(({ name, versions }) =>
     versions
-      .filter(({ id, retired }) => !retired || heldIds.has(`${VERSION}${id}`))
+      .filter(
+        ({ id, hash }) => !gone.includes(hash) || heldIds.has(`${VERSION}${id}`)
+      )
       .map((version) => ({
         value: `${VERSION}${version.id}`,
         label: versionName(version),

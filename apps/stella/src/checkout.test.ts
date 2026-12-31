@@ -62,8 +62,11 @@ it("keeps a checkout as it is, and makes one that was deleted again from what wa
   writeFileSync(path.join(tree, "note"), "x")
   await checkouts.prepare(SESSION)
   expect(existsSync(path.join(tree, "note"))).toBe(true)
+  // What was left of one that was cut off while it was deleted.
+  mkdirSync(`${tree}.half`)
   await checkouts.remove("id01")
   expect(existsSync(tree)).toBe(false)
+  expect(existsSync(`${tree}.half`)).toBe(false)
   await checkouts.prepare(SESSION)
   expect(git(tree, "log", "-1", "--format=%s")).toBe("work")
 })

@@ -16,7 +16,6 @@ import {
   type ContractTrade,
   type ContractTrading,
   type StrategyHere,
-  strategiesOn,
   type TradedLine,
 } from "../../app/trading/model"
 import type { Answer } from "../http"
@@ -96,9 +95,9 @@ const plainContract = ({ facts, sides, lines }: ContractTrading) => ({
   ),
 })
 
-const plainHere = ({ title, ref, test, proven }: StrategyHere) => ({
-  ...{ title, ref, passesTheBar: proven !== null },
-  kProfitScore: proven?.scores?.profit ?? null,
+const plainHere = ({ title, ref, test, scores }: StrategyHere) => ({
+  ...{ title, ref },
+  kProfitScore: scores?.profit ?? null,
   test: average(test?.stats ?? null),
 })
 
@@ -142,7 +141,7 @@ export async function readOverview(
     )
   return yes({
     ...plainContract(one.contract),
-    strategies: strategiesOn(one.contract).map(plainHere),
+    strategies: one.strategies.map(plainHere),
     newestTrades: one.trades.map(plainTrade),
     problems: one.problems,
   })

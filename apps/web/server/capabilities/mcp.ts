@@ -40,7 +40,7 @@ const problem = (id: Id | null, code: number, message: string): Response =>
   reply({ id, error: { code, message } })
 
 const INSTRUCTIONS =
-  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Every tool that changes something does it at once, also for the bot with real money. Two things are closed to you: no tool sends money away, and the bot with real money takes only our best strategies, which bot_status lists under bestSetups."
+  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Every tool that changes something does it at once, also for the bot with real money. One thing is closed to you: no tool sends money away. Any strategy can run on any bot. strategies_list has the K Profit Score and the K Safety Score of each, and bot_status has the best setups under bestSetups."
 
 const toolsOf = () =>
   listAll().map(({ name, title, description, effect, input }) => ({

@@ -26,12 +26,13 @@ import {
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
 
+import type { VenueSwitches } from "./config"
 import { Crew } from "./crew"
-import { shareCapital } from "./shared-capital"
+import { openShared, wordOf } from "./shared-capital"
 import { OWNER } from "./testing/bench"
 import { A, positionOf, setUp, stopAll } from "./testing/exchange-desk"
 import { NO_LIMITS } from "./testing/shared-account"
-import type { Trader, TraderOptions } from "./trader"
+import type { Trader } from "./trader"
 
 afterEach(stopAll)
 
@@ -61,8 +62,12 @@ const NEW_BOT = {
   createdTs: 1,
 } as const
 
-/** $1,000 on one account, the old bot on Bitcoin with 60 percent and a new one on Ether with 40. */
+/**
+ * $1,000 on one account, the old bot on Bitcoin with 60 percent and a new one on Ether with 40.
+ * `switches` names the account that they trade in until one is picked.
+ */
 async function account(
+  switches: VenueSwitches = { allowDemo: false },
   paidIn: "where they trade" | "elsewhere" = "where they trade"
 ) {
   const desk = await setUp("real")
@@ -81,34 +86,29 @@ async function account(
     const listed = crew.bots.find((one) => one.id === id) as ListedBot
     const owner: BotOwner = ownerOfBot(OWNER, listed)
     let allotment: Allotment | null = null
-    // What `start.ts` puts around the gateway.
-    const open: TraderOptions["open"] = (...about) => {
-      const venue = desk.openFor(id)(...about)
-      const [, , , , , subaccount = 0] = about
-      shareCapital(
-        venue.gateway,
-        listed,
-        subaccount,
-        () => crew.claims(),
-        (now) => (allotment = now)
-      )
-      return venue
-    }
     const trader: Trader = desk.trader(id, {
       viewer: owner,
-      open,
+      switches,
+      open: openShared(
+        desk.openFor(id, switches),
+        listed,
+        crew,
+        switches,
+        (now) => (allotment = now)
+      ),
       series: { updown: series, ladder: series },
       allotment: () => allotment,
       cashPeers: (at) => cashPeers(sharersOf(crew.claims(), id, at), id),
       log: (_, text) => void words.push(`${id}: ${text}`),
     })
-    const say = (): void =>
-      crew.say(id, {
-        isOn: trader.state?.run?.endedTs === null,
-        series: [series],
-        account: trader.state?.subaccount ?? 0,
-        ...trader.cashPlace,
-      })
+    const say = (): void => {
+      const { state } = trader
+      if (state)
+        crew.say(id, {
+          ...wordOf(state, [series], switches),
+          ...trader.cashPlace,
+        })
+    }
     return {
       trader,
       say,
@@ -250,7 +250,10 @@ describe("two bots with real money on one account", () => {
   })
 
   it("bring cash from another of Kalshi's exchanges once, and share it like the rest", async () => {
-    const { desk, bitcoin, ether, until, words } = await account("elsewhere")
+    const { desk, bitcoin, ether, until, words } = await account(
+      { allowDemo: false },
+      "elsewhere"
+    )
     await bitcoin.turn(true)
     await ether.turn(true)
     await until(() => {
@@ -296,6 +299,43 @@ describe("two bots with real money on one account", () => {
     await have(200, 1_000)
     await ether.pick(3)
     await have(120, 80)
+  })
+
+  it("share the account that the server names while nobody picked one", async () => {
+    const { desk, bitcoin, ether, until } = await account({
+      allowDemo: false,
+      tradeSubaccount: 3,
+    })
+    desk.exchange.floor.openSubaccount(3, 200 * DOLLAR)
+    await bitcoin.turn(true)
+    await ether.turn(true)
+    await until(() =>
+      expect([
+        bitcoin.trader.state?.account.cash,
+        ether.trader.state?.account.cash,
+      ]).toEqual([120 * DOLLAR, 80 * DOLLAR])
+    )
+  })
+
+  it("each show all of the cash of the account that they share, not their part", async () => {
+    const { desk, bitcoin, ether, until } = await account()
+    desk.exchange.floor.openSubaccount(3, 200 * DOLLAR)
+    await bitcoin.turn(true)
+    await ether.turn(true)
+    const usable = [
+      { subaccount: 0, cash: 1_000 * DOLLAR, cashElsewhere: 0 },
+      { subaccount: 3, cash: 200 * DOLLAR, cashElsewhere: 0 },
+    ]
+    await until(async () => {
+      expect(await bitcoin.status()).toMatchObject({
+        cash: 600 * DOLLAR,
+        accounts: { used: 0, usable },
+      })
+      expect(await ether.status()).toMatchObject({
+        cash: 400 * DOLLAR,
+        accounts: { used: 0, usable },
+      })
+    })
   })
 
   it("follow new shares while they run, without a new run and without a profit from it", async () => {

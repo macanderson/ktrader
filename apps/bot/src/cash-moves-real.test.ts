@@ -113,7 +113,7 @@ describe("an account with all its cash on another of Kalshi's exchanges", () => 
       expect(desk.exchange.floor.elsewhere).toBe(0)
       expect(moves(desk)).toHaveLength(1)
       expect(about("cash_moved")).toEqual([
-        `cash_moved: Moved $${cash}.00 from Kalshi's main exchange to Kalshi's crypto exchange. The bot trades with it from now on.`,
+        `cash_moved: Moved $${cash}.00 from Kalshi's main exchange to Kalshi's exchange for crypto predictions. The bot trades with it from now on.`,
       ])
       // The cash is no profit of the run: only the fee has gone so far.
       const { pnlRun = NaN, feesRun = NaN } = (await desk.status()) ?? {}

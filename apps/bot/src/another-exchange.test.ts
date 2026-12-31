@@ -203,7 +203,11 @@ describe("a bot whose next market is on another of Kalshi's exchanges", () => {
   it("trades with the cash there from the first order on, also where a person holds contracts by hand", async () => {
     // As rarely as in truth. Asked five times a second, the bot would soon know better than the first answer.
     const timing = { ...TIMING, positionsMs: 30_000, recheckMs: 5_000 }
-    const { desk, trader } = await started(dollars(100), {}, 0, { timing })
+    // It leaves the cash there until it follows, so that the person can buy with it first.
+    const money = { ...HALF, moveCash: false } as const
+    const { desk, trader } = await started(dollars(100), { money }, 0, {
+      timing,
+    })
     const { floor } = desk.exchange
     floor.deposit(dollars(660), NEW)
     // A person is faster than the list that the bot reads.

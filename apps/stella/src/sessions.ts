@@ -9,6 +9,7 @@
  */
 import type {
   CodingAsked,
+  CodingEntry,
   CodingList,
   CodingRead,
   CodingSession,
@@ -17,10 +18,10 @@ import type {
 import type { Checkouts } from "./checkout"
 import type { Command } from "./command"
 import type { GitHub } from "./github"
-import { introduction } from "./prompt"
+import { messageOf, newPlace, openMessages, type Place } from "./messages"
 import type { Secrets } from "./secrets"
 import type { Saved, Store } from "./store"
-import type { RunTurn, Turn } from "./turn"
+import type { RunTurn } from "./turn"
 import { lookAt } from "./watch"
 
 export interface Tools {
@@ -68,20 +69,37 @@ export interface Sessions {
   tidy(): Promise<void>
 }
 
-/** Entries in one answer. */
+/** Entries in one answer, and their letters. The agent of the web app cuts off what is longer. */
 const MOST_ENTRIES = 200
+const MOST_LETTERS = 30_000
 /** Letters that can wait for one turn. */
 const MOST_WAITING = 200_000
 const DAY_MS = 24 * 60 * 60_000
 /** A pull request that nobody touched for this long is not looked at any more. */
 const WATCH_MS = 14 * DAY_MS
+/** The longer a session rests, the longer the pause between two looks: GitHub counts requests. */
+const PART_OF_REST = 1 / 20
+const LONGEST_PAUSE_MS = 15 * 60_000
 const KEEP_CHECKOUT_MS = 3 * DAY_MS
 const LETTERS_OF_TITLE = 40
 
 export function openSessions(tools: Tools): Sessions {
   const { store, checkouts, github, secrets, now } = tools
-  /** The turns of this moment. Null while the checkout is made. */
-  const running = new Map<string, Turn | null>()
+  /** The sessions that work at this moment. */
+  const running = new Map<string, Place>()
+  /** Checkouts that are being deleted. */
+  const removing = new Map<string, Promise<void>>()
+  /** When the pull request of a session was looked at. */
+  const looked = new Map<string, number>()
+
+  /** An error here, such as a full disk, must not end the server and with it every turn. */
+  const guard = (what: string, work: () => void): void => {
+    try {
+      work()
+    } catch (error) {
+      tools.report(what, error)
+    }
+  }
 
   const need = (id: string): Saved => {
     const session = store.get(id)
@@ -91,6 +109,8 @@ export function openSessions(tools: Tools): Sessions {
   }
   const change = (id: string, to: Partial<Saved>): Saved =>
     store.save({ ...need(id), updatedTs: now(), ...to })
+
+  const messages = openMessages({ tools, need, change, guard })
 
   const lacks = (): string[] => [
     ...(Object.keys(secrets().models).length === 0
@@ -108,14 +128,18 @@ export function openSessions(tools: Tools): Sessions {
   /** Hands a message to a session that rests or waits. */
   function queue(id: string, text: string): Saved {
     const { state, next, queuedTs } = need(id)
-    if ([...next, text].join("").length > MOST_WAITING)
+    if (
+      next.reduce((sum, one) => sum + one.text.length, text.length) >
+      MOST_WAITING
+    )
       throw new Refusal(413, "Too much waits for this session already.")
     store.log(id, { kind: "asked", text })
     return change(id, {
       state: "queued",
       problem: null,
-      next: [...next, text],
+      next: [...next, messageOf(text)],
       queuedTs: state === "queued" ? queuedTs : now(),
+      isReported: false,
     })
   }
 
@@ -125,20 +149,24 @@ export function openSessions(tools: Tools): Sessions {
       .all()
       .filter(({ id, state }) => state === "queued" && !running.has(id))
       .sort((a, b) => a.queuedTs - b.queuedTs)
-    for (const { id } of waiting.slice(
+    for (const { id, turns } of waiting.slice(
       0,
       Math.max(0, tools.atOnce - running.size)
     )) {
-      running.set(id, null)
-      change(id, { state: "working", turns: need(id).turns + 1 })
-      void work(id)
+      const place = newPlace()
+      running.set(id, place)
+      void work(id, place)
         .catch((error: unknown) => {
           tools.report(`session ${id}`, error)
-          fail(id, error instanceof Error ? error.message : String(error))
+          guard(`session ${id}`, () => {
+            fail(id, error instanceof Error ? error.message : String(error))
+          })
+          // It could not even begin. `watch` tries again in a minute, not this at once and for ever.
+          return need(id).turns === turns
         })
-        .finally(() => {
+        .then((isStuck) => {
           running.delete(id)
-          fill()
+          if (!isStuck) guard("the next session", fill)
         })
     }
   }
@@ -150,47 +178,19 @@ export function openSessions(tools: Tools): Sessions {
     tellParent(id)
   }
 
-  async function work(id: string): Promise<void> {
+  async function work(id: string, place: Place): Promise<void> {
+    change(id, { state: "working", turns: need(id).turns + 1 })
+    await removing.get(id)
     await checkouts.prepare(need(id))
-    const session = need(id)
     // Stopped while the checkout was made.
-    if (session.state !== "working") return
-
-    /** Messages that went into the running turn and did not reach the model yet. */
-    const given = session.next.length
-    const turn = tools.runTurn(
-      {
-        command: tools.stella,
-        cwd: checkouts.folder(id),
-        env: tools.envOf(session),
-        model: session.model,
-        overlay: session.effort && tools.overlayOf(session.effort),
-        resume: session.stella,
-        prompt:
-          given === 0
-            ? null
-            : `${session.stella === null ? introduction(session) : ""}${session.next.join("\n\n")}`,
-      },
-      {
-        onRead: (stella) => {
-          change(id, { stella, next: need(id).next.slice(given) })
-        },
-        onSteered: () => {
-          change(id, { next: need(id).next.slice(1) })
-        },
-        onEntry: (entry) => {
-          store.log(id, entry)
-        },
-        onCost: (usd) => {
-          change(id, { costUsd: need(id).costUsd + usd })
-        },
-      }
-    )
-    running.set(id, turn)
-    const { ok, problem } = await turn.ended
     if (need(id).state !== "working") return
-    if (!ok) {
-      fail(id, problem ?? "Stella gave no reason.")
+
+    let end = await messages.turnOf(id, place, true)
+    if (end.isPartway && need(id).state === "working")
+      end = await messages.turnOf(id, place, false)
+    if (need(id).state !== "working") return
+    if (!end.ok) {
+      fail(id, end.problem ?? "Stella gave no reason.")
       return
     }
     // A message that came too late for this turn starts the next one.
@@ -200,15 +200,14 @@ export function openSessions(tools: Tools): Sessions {
     }
     change(id, { state: "done", problem: null, isWatched: true, seen: null })
     await look(id)
-    const { isWatched, seen, told } = need(id)
-    // Nothing will wake it by itself: nothing is watched, or it left things as it was told they are.
-    if (!isWatched || seen === told) tellParent(id)
   }
 
   /** What came of a session, for the one that started it. */
   function tellParent(id: string): void {
-    const { parent, title, state, problem, branch, pull } = need(id)
-    if (parent === null || store.get(parent) === null) return
+    const session = need(id)
+    const { parent, title, state, problem, branch, pull, isReported } = session
+    if (isReported || parent === null || store.get(parent) === null) return
+    store.save({ ...session, isReported: true })
     const last = store.entries(id).findLast(({ kind }) => kind === "said")?.text
     void send(
       parent,
@@ -226,49 +225,50 @@ export function openSessions(tools: Tools): Sessions {
     })
   }
 
-  /** Looks at the pull request of a session that rests, and wakes it when there is news. */
+  /**
+   * Looks at the pull request of a session that rests. Wakes it when there is news, and tells
+   * the one that started it once nothing more comes of it by itself.
+   */
   async function look(id: string): Promise<void> {
     if (!github.isSignedIn()) return
+    looked.set(id, now())
     const { pull, key, news, isOver } = await lookAt(github, need(id), now())
     const session = need(id)
     if (session.state !== "done") return
     // Checks are added one after the other. What was the same twice has settled.
     const isSettled = session.seen === key
     const isIdle = now() - session.updatedTs > WATCH_MS
+    // Somebody can have ended the watch while GitHub was asked.
+    const isWatched =
+      session.isWatched && !(isIdle || (isOver && (isSettled || pull === null)))
     store.save({
       ...session,
       pull: pull ?? session.pull,
       seen: key,
-      isWatched: !(isIdle || (isOver && (isSettled || pull === null))),
+      isWatched,
     })
-    if (news === null || !isSettled || session.told === key) return
-    change(id, { told: key })
-    queue(id, news)
-    fill()
+    if (news !== null && isSettled && session.told !== key) {
+      change(id, { told: key })
+      queue(id, news)
+      fill()
+      return
+    }
+    // It left things as it was told they are, or nothing is watched.
+    if (!isWatched || session.told === key) tellParent(id)
   }
 
   async function send(id: string, text: string): Promise<Saved> {
     const session = need(id)
-    if (session.state !== "working") {
+    const place = running.get(id)
+    if (session.state !== "working" || !place) {
       const queued = queue(id, text)
       fill()
       return need(queued.id)
     }
     // It goes into the running turn. When that is over already, `work` begins the next one with it.
     store.log(id, { kind: "asked", text })
-    change(id, { next: [...session.next, text] })
-    const stella = running.get(id)?.stella()
-    if (stella) {
-      await tools
-        .run("stella", ["whistle", "--session", stella, "--", text], {
-          cwd: checkouts.folder(id),
-          env: tools.envOf(session),
-          timeoutMs: 15_000,
-        })
-        .catch((error: unknown) => {
-          tools.report(`a message into the turn of ${id}`, error)
-        })
-    }
+    change(id, { next: [...session.next, messageOf(text)] })
+    await messages.pass(id, place)
     return need(id)
   }
 
@@ -281,8 +281,17 @@ export function openSessions(tools: Tools): Sessions {
       lacks: lacks(),
     }),
     read(id, after) {
-      const entries = store.entries(id).slice(after, after + MOST_ENTRIES)
-      return { session: shown(need(id)), entries, next: after + entries.length }
+      const entries: CodingEntry[] = []
+      let letters = 0
+      for (const entry of store
+        .entries(id)
+        .slice(after, after + MOST_ENTRIES)) {
+        letters += entry.text.length
+        if (letters > MOST_LETTERS && entries.length > 0) break
+        entries.push(entry)
+      }
+      // `next` in front: whoever cuts a long answer off still has it.
+      return { session: shown(need(id)), next: after + entries.length, entries }
     },
     start({ repository, prompt, title, model, effort, base }, parent) {
       const [missing] = lacks()
@@ -312,6 +321,7 @@ export function openSessions(tools: Tools): Sessions {
         isWatched: false,
         seen: null,
         told: null,
+        isReported: false,
       })
       queue(id, prompt)
       fill()
@@ -319,39 +329,56 @@ export function openSessions(tools: Tools): Sessions {
     },
     send: async (id, text) => shown(await send(id, text)),
     stop(id) {
-      const { state } = need(id)
+      const { state, stella, next } = need(id)
       if (state === "queued" || state === "working")
-        change(id, { state: "stopped", next: [] })
+        // Without its task a session would know nothing. So that stays until the model has read it.
+        change(id, { state: "stopped", next: stella === null ? next : [] })
       else change(id, { isWatched: false })
-      running.get(id)?.stop()
+      running.get(id)?.turn?.stop()
       return shown(need(id))
     },
     goOn() {
       for (const { id, state } of store.all())
-        // An empty `next` lets Stella go on in the middle of the turn.
-        if (state === "working") change(id, { state: "queued" })
+        if (state === "working")
+          guard(`session ${id}`, () => {
+            change(id, { state: "queued" })
+          })
       fill()
     },
     async watch() {
       // The keys may have come in the meantime.
       fill()
-      for (const { id, state, isWatched } of store.all()) {
+      for (const { id, state, isWatched, updatedTs } of store.all()) {
         if (state !== "done" || !isWatched) continue
+        const pause = Math.min(
+          (now() - updatedTs) * PART_OF_REST,
+          LONGEST_PAUSE_MS
+        )
+        if (now() - (looked.get(id) ?? 0) < pause) continue
         await look(id).catch((error: unknown) => {
           tools.report(`looking at the pull request of ${id}`, error)
         })
-        const session = need(id)
-        if (session.state === "done" && !session.isWatched) tellParent(id)
       }
     },
     async tidy() {
-      for (const { id, state, updatedTs } of store.all())
+      for (const { id } of store.all()) {
+        // As it stands now: a message can have come while another checkout was deleted.
+        const { state, updatedTs } = need(id)
         if (
-          state !== "working" &&
-          state !== "queued" &&
-          now() - updatedTs > KEEP_CHECKOUT_MS
+          running.has(id) ||
+          state === "working" ||
+          state === "queued" ||
+          now() - updatedTs <= KEEP_CHECKOUT_MS
         )
-          await checkouts.remove(id)
+          continue
+        const removal = checkouts.remove(id)
+        // `work` waits for it, whatever comes of it.
+        removing.set(
+          id,
+          removal.catch(() => undefined)
+        )
+        await removal.finally(() => removing.delete(id))
+      }
     },
   }
 }

@@ -1113,13 +1113,6 @@ export const knowsAccounts = <T extends Pick<BotStatusDetails, "accounts">>(
   status: T | null
 ): status is T & { accounts: BotAccounts } => status?.accounts !== undefined
 
-/** The profit of the run alone. An older bot does not say it, and then the total is all there is. */
-export const runPnl = ({
-  pnlRun,
-  pnlTotal,
-}: Pick<BotStatus, "pnlTotal"> & Pick<BotStatusDetails, "pnlRun">): Micros =>
-  Number.isSafeInteger(pnlRun) ? (pnlRun ?? pnlTotal) : pnlTotal
-
 /** The bot writes a sign of life at least every 30 seconds. After a minute without one it is taken to be gone. */
 export const BOT_SILENT_MS = 60_000
 

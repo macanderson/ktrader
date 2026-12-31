@@ -155,6 +155,7 @@ export function Controls({
   datasets,
   dataset,
   rules,
+  gone,
   settings,
   onSettings,
   problem,
@@ -170,6 +171,8 @@ export function Controls({
   datasets: readonly DatasetView[]
   dataset: DatasetView
   rules: readonly SavedRuleView[]
+  /** `BacktestSetup.gone`. */
+  gone: readonly string[]
   settings: Settings
   onSettings: (settings: Settings) => void
   /** Why a run cannot start with these settings. */
@@ -189,7 +192,7 @@ export function Controls({
   const [isRuleOpen, setRuleOpen] = React.useState(false)
   const { draft } = settings
   const { problems } = checkDraft(draft)
-  const choices = ruleChoices(dataset, rules)
+  const choices = ruleChoices(dataset, rules, gone)
   const source = sourceOf(settings, choices)
   const picked = choices.find(({ value }) => value === source)
   const open = openDays(dataset)
@@ -218,7 +221,7 @@ export function Controls({
           ].join(", ")}
           onChange={(id) => {
             const next = datasets.find(({ info }) => info.id === id)
-            if (next) onSettings(withDataset(settings, next, rules))
+            if (next) onSettings(withDataset(settings, next, rules, gone))
           }}
         />
         <SelectField

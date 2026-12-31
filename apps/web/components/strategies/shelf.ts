@@ -1,9 +1,13 @@
 /**
- * The strategies of the catalog sorted into asset classes, best first: which contracts each
- * one is proven on, and how it did there. Pure: `shelf-list.tsx` shows it.
+ * The strategies of the catalog sorted into asset classes: which contracts each one is
+ * tested on, how it did there, and in which order they stand. Pure: `shelf-list.tsx` shows it.
  */
 import { byKProfit, type KScores } from "@ktrader/core/account"
-import { isProven } from "@ktrader/core/strategy/proven"
+import {
+  type Average,
+  COMPARE_DAYS,
+  COMPARE_TRADES,
+} from "@ktrader/core/strategy/compare"
 import { type ContractChoice, isChosen } from "@ktrader/kalshi/contract-choice"
 import {
   factsOf,
@@ -14,7 +18,7 @@ import {
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import { type BotSide, SIDES } from "@/app/bot/side"
-import type { NightlyTest, StrategyRow } from "@/app/strategies/load"
+import type { Followed, NightlyTest, StrategyRow } from "@/app/strategies/load"
 import { byClass } from "@/app/trading/contracts"
 import { lacks } from "@/components/strategy-results/words"
 
@@ -25,11 +29,15 @@ export interface ShelfLine {
   scores: KScores | null
   /** Why it has no scores, where it has none. */
   unscored: string
+  /** What the newest test there made on one contract. Null without a trade. */
+  each: Average | null
+  /** What it made week by week, and whether that gets better. Null where it is not followed. */
+  trend: Pick<Followed, "weeks" | "trend"> | null
 }
 
 export interface ShelfRow {
   row: StrategyRow
-  /** The best contract type first. */
+  /** The first contract type by the order of the list, then the others. */
   lines: ShelfLine[]
   /** Each bot that has it on one of these contracts, and whether it trades it now. */
   bots: { side: BotSide; isRunning: boolean }[]
@@ -40,41 +48,51 @@ export interface Shelf {
   rows: ShelfRow[]
 }
 
+/** What the list can be sorted by. */
+export const ORDERS = [
+  { value: "score", label: "K Profit" },
+  { value: "each", label: "Per contract" },
+  { value: "trend", label: "Trend" },
+] as const
+export type Order = (typeof ORDERS)[number]["value"]
+
 /** Its test of the last weeks can still be there: only the nights with a real account give scores. */
 const NO_SCORES = "No scores yet"
 
-function lineOf({ series, line }: NightlyTest): ShelfLine {
+function lineOf(
+  series: string,
+  line: NightlyTest["line"],
+  { coins }: Pick<StrategyRow, "coins">
+): ShelfLine {
   const problem = line !== null && "problem" in line ? line.problem : null
   const account = line !== null && "account" in line ? line.account : null
+  const followed = coins.find((one) => one.series === series)?.followed ?? null
+  const stats =
+    line !== null && "stats" in line ? line.stats : (followed?.stats ?? null)
   return {
     facts: factsOf(series),
     scores: account?.kScores ?? null,
     unscored: problem ?? (account === null ? NO_SCORES : lacks(account)),
+    each: stats !== null && stats.trades > 0 ? stats : null,
+    trend: followed,
   }
 }
 
-const unscored = (series: string): ShelfLine => ({
-  facts: factsOf(series),
-  scores: null,
-  unscored: NO_SCORES,
-})
-
-/**
- * The contracts that a strategy passes the bar on, and those that a bot trades it on,
- * whatever it made there. With neither of them no night has scored it yet, so all of its
- * contracts say how it did.
- */
-function linesOf({ nightly, duty, rule }: StrategyRow): ShelfLine[] {
-  const traded = new Set(duty.map(({ series }) => series))
-  const wanted = nightly.filter(
-    ({ series, standing }) => isProven(standing) || traded.has(series)
-  )
-  for (const { series } of nightly) traded.delete(series)
-  const here = [...wanted.map(lineOf), ...Array.from(traded, unscored)]
+/** Every contract that the nights test it on, and those that a bot trades it on besides. */
+function linesOf(row: StrategyRow): ShelfLine[] {
+  const { nightly, duty, rule } = row
+  const tested = nightly.map(({ series }) => series)
+  const traded = duty
+    .map(({ series }) => series)
+    .filter((series, at, all) => all.indexOf(series) === at)
+    .filter((series) => !tested.includes(series))
+  const here = [
+    ...nightly.map(({ series, line }) => lineOf(series, line, row)),
+    ...traded.map((series) => lineOf(series, null, row)),
+  ]
   if (here.length > 0) return here
-  if (nightly.length > 0) return nightly.map(lineOf)
   const series = DEFAULT_SERIES[rule.market]
-  return series === undefined ? [] : [unscored(series)]
+  return series === undefined ? [] : [lineOf(series, null, row)]
 }
 
 /** The higher K Profit Score first. What nothing scored stands at the end, in the order of the list of contracts. */
@@ -84,7 +102,33 @@ function byScore(a: ShelfLine, b: ShelfLine): number {
   return placeOf(a.facts.series) - placeOf(b.facts.series)
 }
 
-/** A bot can have a strategy on one asset class and not on another one that it is proven on. */
+/** The larger number first, and what has none after all that do. */
+const byNumber =
+  (numberOf: (line: ShelfLine) => number | null) =>
+  (a: ShelfLine, b: ShelfLine): number => {
+    const [one, other] = [numberOf(a), numberOf(b)]
+    if (one !== null && other !== null && one !== other) return other - one
+    if ((one === null) !== (other === null)) return one === null ? 1 : -1
+    return byScore(a, b)
+  }
+
+const COMPARE: Record<Order, (a: ShelfLine, b: ShelfLine) => number> = {
+  score: byScore,
+  // An average of a few trades can be anything, so it does not lead the list.
+  each: byNumber(({ each }) =>
+    each !== null && each.trades >= COMPARE_TRADES && each.days >= COMPARE_DAYS
+      ? each.net
+      : null
+  ),
+  // How sure the change is, not how large: above 1 it is "improving", below -1 "getting worse".
+  trend: byNumber(({ trend }) => {
+    if (trend === null || trend.trend.kind === "too_early") return null
+    const { difference, margin } = trend.trend
+    return margin > 0 ? difference / margin : 0
+  }),
+}
+
+/** A bot can have a strategy on one asset class and not on another one that it is tested on. */
 function botsOf(
   { duty }: StrategyRow,
   lines: readonly ShelfLine[]
@@ -100,13 +144,12 @@ function botsOf(
   })
 }
 
-const best = ({ lines: [first] }: ShelfRow): KScores | null =>
-  first?.scores ?? null
-
 export function shelvesOf(
   rows: readonly StrategyRow[],
-  choice: ContractChoice
+  choice: ContractChoice,
+  order: Order = "score"
 ): Shelf[] {
+  const compare = COMPARE[order]
   const all = rows
     .flatMap((row) => linesOf(row).map((line) => ({ row, line })))
     .filter(({ line }) => isChosen(choice, line.facts.series))
@@ -120,13 +163,16 @@ export function shelvesOf(
       rows: [...byRow]
         .map(([row, lines]) => ({
           row,
-          lines: lines.sort(byScore),
+          lines: lines.sort(compare),
           bots: botsOf(row, lines),
         }))
+        // Two without a score stay in the order of the catalog, whatever they trade.
         .sort((a, b) => {
-          const [one, other] = [best(a), best(b)]
-          if (one && other) return byKProfit(one, other)
-          return Number(other !== null) - Number(one !== null)
+          const [one, other] = [a.lines[0], b.lines[0]]
+          if (!one || !other) return 0
+          return order === "score" && !one.scores && !other.scores
+            ? 0
+            : compare(one, other)
         }),
     }
   })

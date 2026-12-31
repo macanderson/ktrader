@@ -38,6 +38,7 @@ import type { AccountTotal, BotReading } from "../bot/api"
 import type { BotSide } from "../bot/side"
 import type { Everything, StrategyRow } from "../strategies/load"
 import type { StrategyRef } from "../strategies/names"
+import { scoreBook, type ScoreBook } from "../strategies/picked"
 import { byClass } from "./contracts"
 
 /** Real money first, as on every page. */
@@ -78,8 +79,8 @@ export interface ContractSide {
   verdict: Comparison["kind"] | null
 }
 
-/** A strategy of the catalog that passes the bar on a contract type, whether or not a bot trades it. */
-export interface ProvenLine {
+/** A strategy that the nights test on a contract type, whether or not a bot trades it. */
+export interface TestedLine {
   hash: string
   ref: StrategyRef
   title: string
@@ -87,8 +88,6 @@ export interface ProvenLine {
   test: Pick<TestOf, "kind" | "stats"> | null
   /** Null while its last night has too few days to score. */
   scores: KScores | null
-  /** The setups that it passes with. Empty when it passes by itself alone. */
-  setups: readonly string[]
 }
 
 export interface ContractTrading {
@@ -96,8 +95,8 @@ export interface ContractTrading {
   sides: Record<BotSide, ContractSide>
   /** Real money first, and for each bot in the order of its plan. */
   lines: TradedLine[]
-  /** The best K Profit Score first. */
-  proven: ProvenLine[]
+  /** How many strategies the nights test there (`testedOn`). */
+  strategies: number
 }
 
 /** One bot in one asset class: all strategies that it is on there, held against their tests together. */
@@ -134,12 +133,16 @@ export interface Trading {
   contracts: ContractTrading[]
   /** Only for what a bot is on now. Real money first, and the classes in the order of the list. */
   classes: ClassEdge[]
+  /** The strategies that the owner deleted, by `bodyHash`: no choice for a bot. */
+  gone: string[]
+  /** Of every strategy that can be picked, for the pages where one is. */
+  scores: ScoreBook
   problems: string[]
 }
 
 type Sources = Pick<
   Everything,
-  "byHash" | "onDuty" | "fills" | "daysOf" | "readings" | "now"
+  "byHash" | "onDuty" | "fills" | "daysOf" | "readings" | "gone" | "now"
 >
 
 /** The test of a strategy on a series that its trades there are held against. */
@@ -152,28 +155,24 @@ function testOn(
   return test && { kind: test.kind, stats: test.stats }
 }
 
-/** What passes the bar on each series. A retired version is offered to nobody, so it is left out. */
-function provenOn({
-  byHash,
-}: Pick<Sources, "byHash">): Map<string, ProvenLine[]> {
-  const found = new Map<string, ProvenLine[]>()
-  for (const [hash, row] of byHash)
-    for (const { series, line, standing } of row.isOffered ? row.nightly : []) {
-      if (standing.kind !== "alone" && standing.kind !== "in_setup") continue
+/** Every strategy that the nights test on a series, the best K Profit Score first. One that the owner deleted is left out. */
+export const testedOn = (
+  { byHash }: Pick<Sources, "byHash">,
+  series: string
+): TestedLine[] =>
+  Array.from(byHash)
+    .flatMap(([hash, row]) => {
+      const night = row.nightly.find((one) => one.series === series)
+      if (row.isDeleted || !night) return []
+      const { line } = night
       const scores =
         line !== null && "account" in line
           ? (line.account?.kScores ?? null)
           : null
-      const one = {
-        ...{ hash, ref: row.ref, title: row.title },
-        ...{ test: testOn(row, series), scores, setups: standing.setups },
-      }
-      found.set(series, [...(found.get(series) ?? []), one])
-    }
-  for (const lines of found.values())
-    lines.sort((a, b) => (b.scores?.profit ?? 0) - (a.scores?.profit ?? 0))
-  return found
-}
+      const { ref, title } = row
+      return [{ hash, ref, title, test: testOn(row, series), scores }]
+    })
+    .sort((a, b) => (b.scores?.profit ?? 0) - (a.scores?.profit ?? 0))
 
 /** A strategy on a series, whoever knows of it first. */
 const lineKey = (side: BotSide, hash: string, series: string): string =>
@@ -295,12 +294,11 @@ export function tradingOf(
   ) => Pick<BotTrading, "word" | "dot" | "isTrading">,
   accountOf: (reading: BotReading | null) => AccountTotal
 ): Trading {
-  const { fills, readings, now, problems } = sources
+  const { fills, readings, gone, now, problems } = sources
   const lines = {
     real: linesOf("real", sources),
     paper: linesOf("paper", sources),
   }
-  const proven = provenOn(sources)
   const filled = { real: bySeries(fills.real), paper: bySeries(fills.paper) }
   const held = (side: BotSide): string[] =>
     (readings[side]?.status?.positions ?? []).map(({ ticker }) =>
@@ -347,17 +345,19 @@ export function tradingOf(
   return {
     now,
     bots: { real: botOf("real"), paper: botOf("paper") },
+    scores: scoreBook(sources.byHash.values()),
     contracts: series.map((of) => ({
       facts: factsOf(of),
       sides: { real: sideOf("real", of), paper: sideOf("paper", of) },
       lines: BOTH.flatMap((side) =>
         lines[side].filter(({ facts }) => facts.series === of)
       ),
-      proven: proven.get(of) ?? [],
+      strategies: testedOn(sources, of).length,
     })),
     classes: BOTH.flatMap((side) =>
       classesOf(side, lines[side], sources.daysOf)
     ),
+    gone,
     problems: [...problems],
   }
 }
@@ -373,7 +373,7 @@ const nothing: ContractSide = {
 export const NOT_TRADED: Omit<ContractTrading, "facts"> = {
   sides: { real: nothing, paper: nothing },
   lines: [],
-  proven: [],
+  strategies: 0,
 }
 
 /** A strategy on one contract type: its test, and what each bot made with it. */
@@ -382,25 +382,25 @@ export interface StrategyHere {
   ref: StrategyRef
   title: string
   test: TradedLine["test"]
-  /** Null while it does not pass the bar there. */
-  proven: Pick<ProvenLine, "scores" | "setups"> | null
+  /** Null while no night has scored it there. */
+  scores: KScores | null
   sides: Record<BotSide, TradedLine | null>
 }
 
-/** Every strategy that a bot trades or traded there, those on duty first, and then every other one that passes the bar. */
-export function strategiesOn({
-  lines,
-  proven,
-}: Pick<ContractTrading, "lines" | "proven">): StrategyHere[] {
+/** Every strategy that a bot trades or traded there, those on duty first, and then every other one that is tested there. */
+export function strategiesOn(
+  lines: readonly TradedLine[],
+  tested: readonly TestedLine[]
+): StrategyHere[] {
   const order = [...lines].sort(
     (a, b) => ORDER.indexOf(a.duty) - ORDER.indexOf(b.duty)
   )
   const found = new Map<string, StrategyHere>()
-  for (const { hash, ref, title, test } of [...order, ...proven])
+  for (const { hash, ref, title, test } of [...order, ...tested])
     if (!found.has(hash))
       found.set(hash, {
         ...{ hash, ref, title, test },
-        proven: proven.find((one) => one.hash === hash) ?? null,
+        scores: tested.find((one) => one.hash === hash)?.scores ?? null,
         sides: {
           real: lines.find((o) => o.hash === hash && o.side === "real") ?? null,
           paper:

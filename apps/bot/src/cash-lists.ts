@@ -243,7 +243,7 @@ export const exchangeName = (shard: number): string =>
   shard === 0
     ? "Kalshi's main exchange"
     : shard === 2
-      ? "Kalshi's crypto exchange"
+      ? "Kalshi's exchange for crypto predictions"
       : `Kalshi's exchange number ${shard}`
 
 export const cashWords = (micros: Micros): string =>

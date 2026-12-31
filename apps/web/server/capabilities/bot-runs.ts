@@ -1,9 +1,6 @@
 /**
  * What a bot trades and from when: every start, another strategy, and another version.
  * Each of them can end a paper run for good, and then its card says so.
- *
- * Only agents come this way, so `notOurBest` is asked here: it keeps them from giving the
- * bot with real money a strategy that is not among the best. A person uses the pages.
  */
 import { lateSettings, readBot } from "../../app/api/bot/service"
 import { readingOf, send } from "./bot-command"
@@ -48,7 +45,6 @@ import { ruleOf } from "../../app/strategies/names"
 import { planOfWanted, type Wanted } from "./bot-sets"
 import type { Answer } from "../http"
 import { type Changes, type Context, no, yes } from "./handler"
-import { notOurBest } from "./our-best"
 import { legMarkets, limitNow } from "./plain"
 import {
   type Detail,
@@ -165,11 +161,6 @@ export const botRuns: Pick<
       // Without a plan the start puts the first strategy of the catalog on duty.
       if (reading.control.plan !== null && planProblem !== null)
         return no(409, "bad_plan", planProblem)
-      const refused =
-        reading.side === "real" && reading.control.plan === null
-          ? notOurBest(defaultPlan(), null, reading.status)
-          : null
-      if (refused !== null) return refused
       const missing = noBotForReal(reading, reading.now)
       if (missing !== null) return no(409, "no_bot", missing)
       const next = afterStart(reading)
@@ -267,12 +258,6 @@ export const botRuns: Pick<
       if (!read.ok) return read
       const rule = await ruleOf(strategy, await context.tools.bot("paper"))
       if (rule === null) return NO_SUCH_STRATEGY
-      const { control, status } = read.value
-      const refused =
-        read.value.side === "real"
-          ? notOurBest(planFor(rule), control.plan, status)
-          : null
-      if (refused !== null) return refused
       return plan(
         `Put another strategy on duty for ${botWords(read.value)}.`,
         money(read.value.side),
@@ -313,11 +298,6 @@ export const botRuns: Pick<
         await context.tools.bot("paper")
       )
       if (!made.ok) return made
-      const refused =
-        read.value.side === "real"
-          ? notOurBest(made.value.plan, control.plan, status)
-          : null
-      if (refused !== null) return refused
       return plan(
         `Put other strategies on duty for ${botWords(read.value)}, in place of all it has.`,
         money(read.value.side),
@@ -356,18 +336,6 @@ export const botRuns: Pick<
 
   bot_move: {
     async prepare({ commit: to, paper, real }, context) {
-      if (real !== null) {
-        const version = findVersion(real)
-        if (version === null)
-          return no(
-            403,
-            "not_our_best",
-            `${real} is not one of our best strategies. Leave "real" out to keep the strategy, or name one of bestSetups in bot_status.`
-          )
-        // The engine that trades it then is the one of the new version.
-        const refused = notOurBest(planFor(version.rule), null, null)
-        if (refused !== null) return refused
-      }
       const read = await readingOf("paper", context)
       if (!read.ok) return read
       const { release, now } = read.value

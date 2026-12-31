@@ -9,22 +9,32 @@ import * as React from "react"
 import type { BotReading, SetupTests } from "@/app/bot/api"
 import { BestSetup } from "@/app/bot/best-setup"
 import { setupWords } from "@/app/bot/setup-words"
+import { setupsWithout } from "@/app/bot/setups"
 import { type BotSide, SIDES } from "@/app/bot/side"
 import { sendTo } from "@/app/strategies/actions"
+import type { ScoreBook } from "@/app/strategies/picked"
 import { useReading } from "@/app/strategies/use-reading"
 
 /** Strategies that were tested together in one account, and that a bot takes over with one press. */
 export function Setups({
   readings,
   tests,
+  gone,
+  scores,
 }: {
   readings: Record<BotSide, BotReading | null>
   tests: SetupTests | null
+  /** What the owner deleted, by `bodyHash`: no setup with it is shown. */
+  gone: readonly string[]
+  /** Of each strategy by itself. */
+  scores: ScoreBook
 }) {
   const router = useRouter()
   const [side, setSide] = React.useState<BotSide>("paper")
   const reading = useReading(readings, side)
-  const words = reading && setupWords(reading, reading.now, tests)
+  const words =
+    reading &&
+    setupWords(reading, reading.now, tests, setupsWithout(gone, reading.status))
   return (
     <Panel
       title="Setups"
@@ -49,6 +59,7 @@ export function Setups({
           key={side}
           side={side}
           words={words}
+          scores={scores}
           onCommand={async (command) => {
             const sent = await sendTo(side, command)
             if (sent.ok) router.refresh()

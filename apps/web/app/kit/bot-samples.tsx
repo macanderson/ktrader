@@ -49,7 +49,7 @@ import {
   windowQuote,
   windowSpec,
 } from "@/app/kit/samples"
-import { sampleTrading } from "@/app/kit/sample-trading"
+import { sampleLedger } from "@/app/kit/sample-ledger"
 import type { BotData, BotHandlers } from "@/components/bot/data"
 import { BotHeader, BotView } from "@/components/views/bot"
 
@@ -439,17 +439,25 @@ const HANDLERS: BotHandlers = {
       ok: false,
       text: "This is a sample page. Nothing was deleted.",
     }),
+  onList: () =>
+    Promise.resolve({
+      ok: false,
+      text: "This is a sample page. Nothing was changed.",
+    }),
 }
 
 /** The page with tabs that open. The gallery's address stays as it is. */
 function SampleBotView({ data }: { data: BotData }) {
-  const [tab, setTab] = React.useState<Tab>("live")
+  const [tab, setTab] = React.useState<Tab>("run")
+  const [run, setRun] = React.useState<string | null>(null)
   return (
     <BotView
       data={data}
       now={SAMPLE_NOW}
       tab={tab}
       onTab={setTab}
+      askedRun={run}
+      onAskedRun={setRun}
       handlers={HANDLERS}
     />
   )
@@ -583,7 +591,7 @@ function botSample({
   }
   return (
     <>
-      <BotHeader />
+      <BotHeader name={status.mode === "live" ? "Real money" : "Paper"} />
       <SampleBotView
         data={{
           reading,
@@ -600,7 +608,10 @@ function botSample({
             checkpoint: null,
             notes: [],
           },
-          trading: sampleTrading(reading),
+          ledger: sampleLedger(reading),
+          ledgerProblem: null,
+          scores: {},
+          gone: [],
         }}
       />
     </>

@@ -597,7 +597,7 @@ describe("a move that has no end", () => {
     expect(names.size).toBe(0)
     expect(stuckAt).toBe(MINUTE)
     expect(said).toEqual([
-      "Kalshi has had $10.00 on its way from Kalshi's crypto exchange to Kalshi's main exchange for more than a minute. The bot moves nothing else until that is over.",
+      "Kalshi has had $10.00 on its way from Kalshi's exchange for crypto predictions to Kalshi's main exchange for more than a minute. The bot moves nothing else until that is over.",
     ])
   })
 

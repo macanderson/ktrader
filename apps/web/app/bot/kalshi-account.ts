@@ -71,7 +71,7 @@ export const accountLine = (account: KalshiAccount): string => {
   const { subaccount, cash, cashElsewhere } = account
   const line = `${nameOf(subaccount)}: ${dollars(cash)} in cash`
   return hasCashElsewhere(account)
-    ? `${line}, and ${dollars(cashElsewhere)} outside the part for crypto`
+    ? `${line}, and ${dollars(cashElsewhere)} in other parts of your predictions account`
     : line
 }
 
@@ -123,7 +123,7 @@ export function accountPick({
     chosen,
     locked: problems.includes(null) ? null : (problems[0] ?? null),
     note: usable.some(hasCashElsewhere)
-      ? `${note} The bot can only trade with what is in the part for crypto.`
+      ? `${note} The bot can only trade with what is in the part that pays for its contracts.`
       : note,
   }
 }

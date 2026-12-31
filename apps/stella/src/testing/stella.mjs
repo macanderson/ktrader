@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * A stand-in for the `stella` program. Its words and events are those of stella 0.9.539. The
- * prompt says what it does, line by line: `say x`, `use x`, `fail x`, `wait`, `echo`.
+ * prompt says what it does, line by line: `say x`, `use x`, `fail x`, `wait`, `steer x`. The
+ * conversation `ses-cut` was cut off in the middle of a turn.
  */
 import { appendFileSync } from "node:fs"
 
@@ -18,6 +19,12 @@ if (process.env.CODING_TEST_LOG)
 const at = args.indexOf("--resume")
 console.error(`stella: session ${at < 0 ? "ses-1-2" : args[at + 1]}`)
 console.error("  models: discovering models")
+if (args.includes("ses-cut") && args.at(-1) === "-") {
+  const reason =
+    "session `ses-cut` stopped partway through a turn, and a new prompt would skip the rest of it. Run `stella run --resume ses-cut` with no prompt to finish that turn, then give the next prompt"
+  say({ schema_version: 1, status: "error", text: null, reason })
+  process.exit(1)
+}
 say({ type: "step_usage", cost_usd: 0.25 })
 process.on("SIGTERM", () => {
   say({ schema_version: 1, status: "error", text: null, reason: "terminated" })
@@ -40,7 +47,12 @@ for (const line of prompt.split("\n")) {
     say({ type: "text", text: "from the subagent", sub_agent_id: "a" })
     say({ type: "step_usage", cost_usd: 0.5, sub_agent_id: "a" })
   }
-  if (word === "steer") say({ type: "steered", text, cause: "user" })
+  if (word === "steer")
+    say({
+      type: "steered",
+      text: `[whistle — steering from another session] ${text}`,
+      cause: "user",
+    })
   if (word === "fail") {
     say({ schema_version: 1, status: "error", text: null, reason: text })
     process.exit(1)
