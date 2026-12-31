@@ -15,7 +15,7 @@
  * - in a file that imports "node:fs", a string such as "apps/cli" is a path too, read from the
  *   repository. So it does not matter in how many steps the code gets there;
  * - a file that a test reaches by following imports, or that a program it starts reads, is not
- *   seen. Name the folder that holds them all, as "recorder#test" does.
+ *   seen. Name the folder that holds them all, as "web#test" does.
  */
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
@@ -170,6 +170,7 @@ describe("a test that reads outside its package", () => {
       "apps/bot/deploy/aws/memory.test.mjs",
       "apps/bot/vitest.config.mjs",
       "apps/recorder/src/shift/reads-only.test.ts",
+      "apps/web/deploy/deploy.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
       "apps/web/vitest.config.ts",
@@ -186,6 +187,7 @@ describe("a test that reads outside its package", () => {
         ),
         'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
         'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
+        'apps/web/deploy/deploy.test.ts reads terraform/live/backend/main.tf. Add "$TURBO_ROOT$/terraform/live/backend/main.tf" to the "inputs" of "web#test".',
         'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
         'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
         'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',

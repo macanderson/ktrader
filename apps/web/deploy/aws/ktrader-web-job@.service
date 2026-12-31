@@ -1,0 +1,13 @@
+# Starts one scheduled job, `ktrader-web-job@news` for /api/cron/news. Its timer has the
+# schedule. See docs/web-on-aws.md.
+
+[Unit]
+Description=ktrader scheduled job: %i
+After=ktrader-web.service
+
+[Service]
+Type=oneshot
+# It only starts the call, as a unit of its own, and does not wait for it. As on Vercel, a job
+# starts on its minute also when the run before it still goes on. The odds of a minute that
+# was passed over cannot be made again.
+ExecStart=/usr/local/bin/ktrader-web job %i

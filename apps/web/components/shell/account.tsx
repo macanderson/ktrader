@@ -1,11 +1,11 @@
-import { getProfile, getViewer } from "@ktrader/db"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import { lockState, requireOwnerPage } from "@/app/owner"
+import { lockState } from "@/app/owner"
 import { UserAvatar } from "@/components/shell/user-avatar"
 import { UserMenu } from "@/components/shell/user-menu"
 import { SIGN_OUT_PATH } from "@/lib/owner/gate"
+import { pageReading } from "@/server/pages/ask"
 
 type Place = React.ComponentProps<typeof UserMenu>["place"]
 
@@ -41,9 +41,13 @@ export function Account({ place }: { place: Place }) {
 
 async function Menu({ place }: { place: Place }) {
   await connection()
-  await requireOwnerPage()
-  const { name } = await getProfile(await getViewer())
+  const read = await pageReading("account", null)
   return (
-    <UserMenu name={name} canSignOut={lockState() === "locked"} place={place} />
+    <UserMenu
+      // A backend that does not answer leaves the way to the settings and out.
+      name={read.ok ? read.value.name : "Account"}
+      canSignOut={lockState() === "locked"}
+      place={place}
+    />
   )
 }

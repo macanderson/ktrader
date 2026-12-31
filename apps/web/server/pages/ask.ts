@@ -1,0 +1,85 @@
+/**
+ * What a page shows, from wherever it is: read here, or asked of the backend when
+ * this deployment is a frontend (`BACKEND_URL`). The one place that decides it.
+ */
+import { cookies } from "next/headers"
+
+import { SAMPLE_COOKIE } from "@/app/journal/sources"
+import { requireOwnerPage } from "@/app/owner"
+import { BACKEND_NAME, backendAddress } from "@/lib/backend/address"
+import { ACCESS_KEY_NAME } from "@/lib/owner/lock"
+import { SESSION_COOKIE } from "@/lib/owner/session"
+import { logError } from "@/server/log"
+
+import { pack, unpack } from "./plain"
+import {
+  type Asked,
+  ASKED,
+  PAGES_PATH,
+  type ReadingName,
+  READINGS,
+  type Told,
+} from "./readings"
+
+/** `ok` is only ever false on a frontend whose backend does not answer. Show `<NoAnswer />` then. */
+export type Read<T> = { ok: true; value: T } | { ok: false }
+
+/** The backend reads for as long as it takes. After this it is as good as gone. */
+const LONGEST_MS = 60_000
+
+/** All that the backend needs to know about the visitor. Nothing else of theirs is passed on. */
+const PASSED_ON = [SESSION_COOKIE, SAMPLE_COOKIE]
+
+/**
+ * The reading `name` for the owner only: anybody else is sent to the sign-in page.
+ * Call `await connection()` first.
+ */
+export async function pageReading<N extends ReadingName>(
+  name: N,
+  asked: Asked<N>
+): Promise<Read<Told<N>>> {
+  await requireOwnerPage()
+  const backend = backendAddress()
+  if (backend !== null) return askBackend(backend, name, asked)
+  const { read } = READINGS[name] as unknown as {
+    read(asked: Asked<N>): Promise<Told<N>>
+  }
+  return { ok: true, value: await read(asked) }
+}
+
+async function askBackend<N extends ReadingName>(
+  backend: string,
+  name: N,
+  asked: Asked<N>
+): Promise<Read<Told<N>>> {
+  const jar = await cookies()
+  const url = new URL(`${PAGES_PATH}/${name}`, backend)
+  url.searchParams.set(ASKED, pack(asked))
+  try {
+    const answer = await fetch(url, {
+      cache: "no-store",
+      // Nothing of the backend's is somewhere else, and the cookie goes nowhere else.
+      redirect: "error",
+      signal: AbortSignal.timeout(LONGEST_MS),
+      headers: {
+        Cookie: PASSED_ON.flatMap((one) => {
+          const value = jar.get(one)?.value
+          return value === undefined ? [] : [`${one}=${value}`]
+        }).join("; "),
+      },
+    })
+    if (answer.status === 401)
+      throw new Error(
+        `The backend refused a session that this deployment accepts. ${ACCESS_KEY_NAME} has to be the same on both sides.`
+      )
+    if (!answer.ok)
+      throw new Error(
+        `The backend answered ${answer.status}. ${BACKEND_NAME} has to be the address of ktrader, in a version that has this page.`
+      )
+    const { told } = unpack(await answer.text()) as { told: Told<N> }
+    return { ok: true, value: told }
+  } catch (error) {
+    logError(`asking the backend for the reading "${name}"`, error)
+    return { ok: false }
+  }
+}

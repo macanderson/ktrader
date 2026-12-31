@@ -187,7 +187,12 @@ async function send(
   const where = whereOf(request)
   try {
     const reply = await inRequest(where, work)
-    if (reply instanceof Response) return reply
+    if (reply instanceof Response) {
+      // Whatever passes the answer on would otherwise decide by itself whether to keep it.
+      if (!reply.headers.has("Cache-Control"))
+        reply.headers.set("Cache-Control", HEADERS["Cache-Control"])
+      return reply
+    }
     return reply.ok
       ? Response.json(reply.value, { headers: HEADERS })
       : refuse(reply.status, reply.refusal)

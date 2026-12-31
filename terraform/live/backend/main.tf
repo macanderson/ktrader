@@ -50,6 +50,8 @@ locals {
   silence = 900
   # Only this machine runs the scheduled jobs: two would write over each other. README.md says how they change over.
   jobs_on = "a"
+  # Its private name, for the other machine.
+  jobs_name = "jobs.ktrader.internal"
 }
 
 variable "commit" {

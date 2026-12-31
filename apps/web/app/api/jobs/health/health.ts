@@ -2,6 +2,7 @@ import { type DocumentStore, getDocuments, type Viewer } from "@ktrader/db"
 import { jobsHealth } from "@ktrader/live/jobs/health"
 import { sentenceOf } from "@ktrader/live/jobs/learn"
 
+import { jobsElsewhere } from "../../../../server/job-switch"
 import { answer } from "../../cron/cron"
 
 export interface HealthOptions {
@@ -25,6 +26,7 @@ export function createHealth(options: HealthOptions): () => Promise<Response> {
         now: options.now(),
         viewer: await options.viewer(),
         hasDatabase: Boolean(options.env.DATABASE_URL),
+        elsewhere: jobsElsewhere(options.env),
       })
       return answer(health, health.ok ? 200 : 503)
     } catch (error) {
