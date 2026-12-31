@@ -102,8 +102,8 @@ Every change is written down before it is made. Three parts of the trail have no
 `packages/core/src/watch/e-detector.ts` explains the guarantee and its proof. In short: the watch turns each
 round into fair evidence, multiplies it up, and rings when the level reaches the run length. A false alarm
 comes at most once in a run length of rounds on average, whatever the distribution of the stream, as long as each
-round's evidence is fair given everything before it. For a sign that is fed once a day that is counted and not
-proven (`day-sign.ts`). The owner sets how rare a false alarm has to be. Nobody sets a threshold in cents, counts
+round's evidence is fair given everything before it. A sign that is fed once a day does not have that: the
+rules below say what holds for it (`day-sign.ts`). The owner sets how rare a false alarm has to be. Nobody sets a threshold in cents, counts
 or seconds.
 
 Three rows of the table have code: "Results", "Our odds", and of "Chances" the gap. The price afterwards, the
@@ -124,8 +124,9 @@ Rules that every use of the watch keeps:
   coins that close together, go through `roundEvidence` with a fixed number of places. Where there are more
   orders than places, the first ones count.
 - **No round is left out for how it ended.** The rounds that stay would be the worse ones, and the detector would
-  ring while nothing has changed. So `shortfallEvidence` counts a surplus above its limit too. In the test of a
-  candidate a round that breaks a limit ends the test (`evidenceOfRound`).
+  ring while nothing has changed. So `shortfallEvidence` counts a surplus above its limit too. That keeps the
+  promise of the run length up to twice the limit and not beyond, so the limit has to be a true one, and
+  `result-sign.test.ts` holds the one caller to it. In the test of a candidate a round that breaks a limit ends the test (`evidenceOfRound`).
 - **Streams whose rounds overlap in time get one detector each**, such as 15-minute and hourly markets. Their
   false alarms add up, so each gets a longer run length.
 - **The line is known before the result.** For results it is a share of the edge that the rule expected when
@@ -144,9 +145,16 @@ Rules that every use of the watch keeps:
   whatever it costs, because they cannot show a level that moves for a reason that is no loss.
 - **Days that lean on the day before raise the line.** Days cannot change places while a high one is followed by
   high ones, and the plain sign then rings too often. So a gap sign rings at its run length times the `leanFactor`
-  of its series (`packages/live/src/gap-sign-lean.ts`), counted on made-up days that lean like the series. It grows
-  with the run length. `falseAlarmOnceInDays` in `watch_read` stays the run length: that is the promise. The factor
-  costs days until a true alarm, so a series whose days lean less has a lower one.
+  of its series (`packages/live/src/gap-sign-lean.ts`), counted on made-up days that lean on the day before as the
+  series does. It grows with the run length. `falseAlarmOnceInDays` in `watch_read` stays the run length: that is
+  what the sign is meant to keep. The factor costs days until a true alarm, so a series whose days lean less has a
+  lower one.
+- **A gap sign can ring by mistake more often than its number, and it says so.** The factor is right for a lean on
+  the day before. The gap also follows a level that moves over weeks while nothing is wrong, and the cut points of
+  the kinds are fixed, so a window can hold one kind of day only. The factors are too low for such days, and no
+  higher one that was tried keeps the promise and still sees half of the falls. One exception: at the choice with the most
+  false alarms such a factor was found for two series. It was not taken: that choice would then ring later than the others.
+  The message of an alarm and `watch_read` tell it, and the sign's own test counts its false alarms.
 - **The gap of a day is read from finished markets, by `gap-day.ts`.** `gapDaysOf` measures each UTC day of
   one series from the markets that `packages/live/src/bars.ts` loads: how far the gaps spread at the looks that
   learning reads (`learningGaps` in `packages/core/src/learning/trust.ts`), so the watch and the learner cannot
@@ -196,7 +204,8 @@ Rules that every use of the watch keeps:
   take nothing before the test of January 2027. The rounds that they pass until then are not lost: `waits` in
   the documents keeps where in the log they begin, and once the wait has an end, those after it are taken. Lines
   of a deleted run count nowhere, and a stream that had taken some begins again at zero.
-- **The owner's one number is how many false alarms a year the watch may give** (`false-alarms.ts` in the core).
+- **The owner's one number is how many false alarms a year the watch aims at** (`false-alarms.ts` in the core).
+  The lines are set by it, and the gap signs can miss it (above).
   Alarm rates add up, so it is divided among all detectors. One half goes to the gap signs, because they are
   few and the only ones that see a fade early. The other half goes to the signs that read the bots: one for each
   sign of each stream that had a round in the last 30 days. A new choice moves the lines of all of them, and a

@@ -122,6 +122,15 @@ describe("the registry", () => {
     expect(field.options.map(({ value }) => value)).toEqual(FALSE_ALARM_CHOICES)
   })
 
+  it("calls that number an aim, because the watch can miss it", () => {
+    const field = SETTING_FIELDS.find(({ key }) => key === "watchFalseAlarms")
+    if (field?.type !== "choice") throw new Error("it is one of a few")
+    expect(field.help).toContain("all signs together aim at")
+    for (const { detail } of field.options)
+      if (/a false alarm every/.test(detail ?? ""))
+        expect(detail).toContain("Aims at a false alarm every")
+  })
+
   it("gives every setting its own type", () => {
     expectTypeOf<Settings>().toEqualTypeOf<{
       bankroll: number

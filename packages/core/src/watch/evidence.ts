@@ -42,9 +42,11 @@ export const BET_PARTS = BET_FRACTIONS.length
  *
  * @param surplus The value minus its line. For an order: what one contract made after fees, minus what it had to make.
  * @param most The largest surplus there can be. A contract pays at most a dollar, so with a line of zero or more it is one dollar.
- *   A surplus above it counts all the same: a round that is dropped for its result leaves
- *   the worse ones, and their evidence rises while nothing has changed. The bets stay fair
- *   up to twice this limit, because the largest stakes half. Beyond that a bet stops at 0.
+ *   It has to be a true limit. A surplus above it counts all the same: a round that is
+ *   dropped for its result leaves the worse ones, and their evidence rises while nothing
+ *   has changed. The bets stay fair up to twice this limit, because the largest stakes
+ *   half. Beyond that a bet stops at 0 and is expected to gain while nothing has changed,
+ *   so the detector can ring many times as often as its run length says.
  * @returns Null when the surplus is no number, or `most` is not above zero.
  */
 export function shortfallEvidence(

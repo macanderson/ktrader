@@ -41,7 +41,10 @@
  * too often: a high day is followed by high days. `leanFactor` pays for that with a line
  * that lies higher. How high it has to lie is counted for each series before its sign is
  * set, and it grows with the run length: `gap-sign-lean.ts` in packages/live has the
- * numbers of the gap signs, and day-sign.test.ts counts one lean with and without.
+ * numbers of the gap signs, and day-sign.test.ts counts one lean with and without. That
+ * is about a lean on the day before alone. Where the level of the series moves over weeks
+ * by itself, the factor that is enough for the day before is not enough: the same test
+ * counts that too.
  *
  * The first `fillDays` days with a reading only fill the past. After that every day
  * either gives evidence or is refused, and a day that was never fed counts as refused.
@@ -79,7 +82,7 @@ export interface DaySignRule {
   runLength: number
   /**
    * The sign rings at `runLength` times this, so that days which lean on the day before
-   * keep the promise of `runLength` too. 1 or more. Left out: 1, for days that can change places.
+   * keep the promise of `runLength` too, as far as the header says. 1 or more. Left out: 1, for days that can change places.
    */
   leanFactor?: number
   /** Any whole number that stands for the series. Equal values share their places by it. */

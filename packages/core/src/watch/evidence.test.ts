@@ -86,6 +86,21 @@ describe("a surplus above the largest there was said to be", () => {
     expect(shortfallEvidence(3, 1)?.slice(0, 2)).toEqual([0, 0.25])
   })
 
+  it("is fair up to twice that limit and no longer beyond it", () => {
+    // Each stream is worth nothing on average, so fair evidence is expected to be 1.
+    for (const one of expectedOf([
+      [2 * DOLLAR, 1 / 3],
+      [-DOLLAR, 2 / 3],
+    ]))
+      expect(one).toBeCloseTo(1, 12)
+    const [largest, ...others] = expectedOf([
+      [3 * DOLLAR, 1 / 4],
+      [-DOLLAR, 3 / 4],
+    ])
+    expect(largest).toBeCloseTo(1.125, 12)
+    for (const one of others) expect(one).toBeCloseTo(1, 12)
+  })
+
   it("lets a detector stay silent on a stream above its line", () => {
     // +3 and -1 in turn: 1 a round. Without the rounds of +3 the alarm would ring within 50 rounds.
     let detector = startEDetector(BET_PARTS)

@@ -443,7 +443,7 @@ export const CAPABILITIES = {
   }),
   watch_read: capability({
     title: "Read the watch",
-    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of each bot on each series, round by round (bot is its id in bots_list). A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} By chance they ring at most falseAlarmsAYear times a year together (settings_save). An alarm hints at a lost edge, proves nothing and stops no bot. Says for each sign its stage (idle: the strategy gave no signal there for 30 days), how far its level is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
+    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of each bot on each series, round by round (bot is its id in bots_list). A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} falseAlarmsAYear (settings_save) is the aim for all together, and those in signs can ring by chance more often. An alarm hints at a lost edge, proves nothing and stops no bot. Says of each its stage (idle: no signal there for 30 days), how far it is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
     needs: "journal",
     effect: "read",
     input: z.strictObject({
@@ -1133,7 +1133,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: the bankroll, how careful suggestions are, and how many false alarms a year the watch may give.",
+      "The settings kept in the account: the bankroll, how careful suggestions are, and how many false alarms a year the watch aims at.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1141,7 +1141,7 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together may give, or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
+      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z
@@ -1152,7 +1152,7 @@ export const CAPABILITIES = {
           .enum(FALSE_ALARM_CHOICES)
           .optional()
           .describe(
-            "How often all signs of the watch together may ring by chance."
+            "How often all signs of the watch together aim to ring by chance. An aim, no limit."
           ),
         mailWhenInDoubt: z.boolean().optional(),
       })
