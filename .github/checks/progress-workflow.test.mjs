@@ -82,10 +82,26 @@ describe("the workflow that finishes lanes", () => {
   it("lands a lane whose first agent or whose review ended early", async () => {
     const first = await run([LANE], (phase) => (phase === "Land" ? done : null))
     assert.match(first.said.at(-1).prompt, /Finish its work first/)
+    assert.match(first.said.at(-1).prompt, /Review the change yourself first/)
     const second = await run([LANE], (phase) =>
       phase === "Finish" ? ready : phase === "Land" ? done : null
     )
     assert.match(second.said.at(-1).prompt, /Review the change yourself first/)
+  })
+
+  it("says that nobody reviewed the pull requests of a lane that is stuck", async () => {
+    const land = async (state) => {
+      const { said } = await run([LANE], (phase) =>
+        phase === "Finish" ? { ...ready, state } : done
+      )
+      assert.deepEqual(
+        said.map(({ phase }) => phase),
+        ["Finish", "Land"]
+      )
+      return said[1].prompt
+    }
+    assert.match(await land("stuck"), /Review the change yourself first/)
+    assert.match(await land("nothing to merge"), /What the review found: \[\]/)
   })
 
   it("goes on with the other lanes when one ends with an error", async () => {
