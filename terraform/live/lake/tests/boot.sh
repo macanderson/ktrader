@@ -174,6 +174,7 @@ inside bash /opt/ktrader/terraform/live/lake/server/install.sh >"$work/again.log
 }
 [[ $(inside systemctl show --property MainPID --value clickhouse-server) == "$before" ]] || fail "install.sh restarted ClickHouse."
 [[ $(ask "SELECT n FROM kept") == 7 ]] || fail "A second install lost a table."
+! grep -q 'Needs a restart' "$work/again.log" || fail "install.sh asked for a restart though no setting had changed."
 
 # A restart of the machine: the disk is mounted again before ClickHouse, with what it held.
 inside systemctl stop ktrader-lake-disk

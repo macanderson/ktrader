@@ -33,7 +33,7 @@ gpgcheck=0
 repo_gpgcheck=1
 enabled=1
 X
-dnf install -y -q awscli-2 golang jq \
+dnf install -y -q awscli-2 diffutils golang jq \
   "clickhouse-common-static-$clickhouse" "clickhouse-server-$clickhouse" "clickhouse-client-$clickhouse"
 
 # The loader and the sign of life run as this user, ClickHouse as its own.
