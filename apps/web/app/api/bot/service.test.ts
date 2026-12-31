@@ -2809,7 +2809,6 @@ describe("the history", () => {
           },
           { id: "run-0", stopReason: "expired", markets: 0, sent: 1 },
         ],
-        isCut: false,
       })
       if (first.state !== "ready") throw new Error("No orders were read.")
       expect(first.runs.map(({ id }) => id)).toEqual(["run-1", "run-0"])
