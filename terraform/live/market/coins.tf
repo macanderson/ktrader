@@ -2,9 +2,18 @@
 # Any change of a list below, or of the commit, replaces the machine: a gap of a few minutes.
 locals {
   region = "us-east-2"
-  # Every price that is free: one connection and one stream for each pair, spelled as the exchange spells
-  # it. "The coins" in apps/tape/README.md. Kraken's socket says BTC and DOGE where its REST says XBT and XDG.
-  kraken_pairs = [
+  # The version of apps/tape that the machine builds.
+  commit = "e11545c6e4115848efed4e9fd4e3c6ba618796fa"
+}
+
+# Every price that is free: one connection and one stream for each pair, spelled as the exchange spells it.
+# "The coins" in apps/tape/README.md. Kraken's socket says BTC and DOGE where its REST says XBT and XDG.
+# The lists are variables only so that tests/market.tftest.hcl can name other ones: nothing else sets them,
+# and the defaults are what runs.
+variable "kraken_pairs" {
+  description = "The pairs of Kraken that the recorder holds, one connection each. A change replaces the machine."
+  type        = list(string)
+  default = [
     # The nine coins that Kalshi has markets on.
     "BTC/USD", "ETH/USD", "SOL/USD", "XRP/USD", "DOGE/USD", "HYPE/USD", "BNB/USD", "ZEC/USD", "NEAR/USD",
     # Gold, as two tokens.
@@ -13,16 +22,24 @@ locals {
     "EUR/USD", "GBP/USD", "AUD/USD", "USD/JPY", "USD/CHF", "USD/CAD",
     "EUR/GBP", "EUR/JPY", "EUR/CHF", "EUR/CAD", "EUR/AUD", "AUD/JPY",
   ]
-  bitstamp_pairs = [
+}
+
+variable "bitstamp_pairs" {
+  description = "The pairs of Bitstamp that the recorder holds, one connection each. A change replaces the machine."
+  type        = list(string)
+  default = [
     "btcusd", "ethusd", "solusd", "xrpusd", "dogeusd", "hypeusd", "bnbusd", "zecusd", "nearusd",
     "paxgusd", "eurusd", "gbpusd",
   ]
-  # Connections that share every stock and fund that Kraken lists as a token, some hundred pairs with
-  # little trade. The recorder reads the list itself, so a new token needs no change here. Another number
-  # moves pairs between the streams `kraken-tokens-NN`. 0: no tokens.
-  kraken_token_connections = 8
-  # The version of apps/tape that the machine builds.
-  commit = "dac321a23be62137d99e5231be97bd540e96e8ab"
+}
+
+# Connections that share every stock and fund that Kraken lists as a token, some hundred pairs with little
+# trade. The recorder reads the list itself, so a new token needs no change here. Another number moves pairs
+# between the streams `kraken-tokens-NN`. 0: no tokens.
+variable "kraken_token_connections" {
+  description = "How many connections share all of Kraken's tokens. A change replaces the machine."
+  type        = number
+  default     = 8
 }
 
 # The network is made in ../platform. Read here, never changed.
@@ -105,9 +122,9 @@ resource "aws_instance" "coins" {
     commit                   = local.commit
     bucket                   = aws_s3_bucket.market.id
     region                   = local.region
-    kraken_pairs             = join(",", local.kraken_pairs)
-    bitstamp_pairs           = join(",", local.bitstamp_pairs)
-    kraken_token_connections = local.kraken_token_connections
+    kraken_pairs             = join(",", var.kraken_pairs)
+    bitstamp_pairs           = join(",", var.bitstamp_pairs)
+    kraken_token_connections = var.kraken_token_connections
     heartbeat                = file("${path.module}/../platform/tape-heartbeat.sh")
   })
 
@@ -134,15 +151,24 @@ resource "aws_instance" "coins" {
       condition     = can(regex("^[0-9a-f]{40}$", local.commit))
       error_message = "commit must be the full id of a commit on GitHub."
     }
-    # The recorder ends with code 78 on a pair that is misspelt or named twice, and the old machine is gone by then.
+    # The recorder ends with code 78 on a pair that is misspelt or named twice and when it has nothing to
+    # record, and the old machine is gone by then.
     precondition {
       condition = (
-        alltrue([for pair in local.kraken_pairs : can(regex("^[A-Za-z0-9.]+/[A-Z0-9]+$", pair))]) &&
-        alltrue([for pair in local.bitstamp_pairs : can(regex("^[a-z0-9]+$", pair))]) &&
-        length(distinct(local.kraken_pairs)) == length(local.kraken_pairs) &&
-        length(distinct(local.bitstamp_pairs)) == length(local.bitstamp_pairs)
+        alltrue([for pair in var.kraken_pairs : can(regex("^[A-Za-z0-9.]+/[A-Z0-9]+$", pair))]) &&
+        alltrue([for pair in var.bitstamp_pairs : can(regex("^[a-z0-9]+$", pair))]) &&
+        length(distinct(var.kraken_pairs)) == length(var.kraken_pairs) &&
+        length(distinct(var.bitstamp_pairs)) == length(var.bitstamp_pairs)
       )
       error_message = "Spell a pair as its exchange does, once: BTC/USD for Kraken, btcusd for Bitstamp. readCoinSettings in apps/tape/coins.go has the rule."
+    }
+    precondition {
+      condition = (
+        var.kraken_token_connections >= 0 && var.kraken_token_connections <= 99 &&
+        floor(var.kraken_token_connections) == var.kraken_token_connections &&
+        length(var.kraken_pairs) + length(var.bitstamp_pairs) + var.kraken_token_connections > 0
+      )
+      error_message = "The recorder needs a pair or a connection for Kraken's tokens, and takes 0 to 99 of those connections. readCoinSettings in apps/tape/coins.go has the rule."
     }
   }
   depends_on = [aws_iam_role_policy.coins, aws_iam_role_policy_attachment.sessions]
