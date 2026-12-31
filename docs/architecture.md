@@ -419,6 +419,11 @@ can be compared by it.
 - **Practice.** `/backtest?practice` runs the whole page on made-up contracts in the
   browser, without storage and without a server's record.
 
+**How far to trust the judge.** `packages/core/src/factory/` tests whoever judges rules, and the data
+they are judged on. `planted-days.ts` copies saved days so that a rule is worth nothing in them, or earns an
+edge of a known size. `planted-batch.ts` hides both among real candidates and reads the judge's words: a
+fake that passes, or a plant that is missed too often, puts the results since the last good check in doubt.
+
 **How far to trust a result.** `runChecks` (`packages/core/src/sim/robust.ts`) asks what the
 numbers of a run do not say by themselves. It replays the same rule on the same markets, so
 it is no new try.
