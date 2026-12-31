@@ -8,13 +8,13 @@ import type { LiveEvent } from "@ktrader/core/stream"
 import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { isTradingMinute, tradingSince } from "@ktrader/core/trading-hours"
 import { DOLLAR } from "@ktrader/core/units"
-import { listDatasets, loadDataset } from "@ktrader/db"
+import { listDatasets, loadDataset, readMinutes } from "@ktrader/db"
 import type { DocumentStore } from "@ktrader/db"
 import type * as Rows from "@ktrader/kalshi/coin-rows"
 import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import type { SocketStatus } from "@ktrader/kalshi/socket"
 import { pauseOf, priceIsMade } from "@ktrader/kalshi/tickers"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createBarsLoader, eventsIn, isClosedDay, nextBars } from "./bars"
 import type { BarsLoader, BarsRest } from "./bars"
@@ -32,7 +32,8 @@ import {
   runHistory,
 } from "./jobs/history"
 import { ALWAYS, judge, wish, writeDown } from "./jobs/testing/candidates"
-import { blobLike } from "./jobs/testing/market"
+import { runMinute } from "./jobs/minute"
+import { blobLike, fakeMarket, finish } from "./jobs/testing/market"
 import { clockAt, OWNER } from "./jobs/testing/scores"
 import { runWatch } from "./jobs/watch"
 import { eventsAround } from "./listing"
@@ -70,7 +71,7 @@ const LIVE: SocketStatus = {
   clockGapMs: 0,
   isRefused: false,
   problem: null,
-  index: { isRefused: false, lastTs: null, delayMs: null, problem: null },
+  index: { canArrive: true, lastTs: null, delayMs: null, problem: null },
 }
 
 describe("listing", () => {
@@ -182,6 +183,54 @@ describe("what is loaded for the forecast", () => {
     expect(MORNING - since).toBeGreaterThan(5 * DAY)
     expect(closes[0]?.ts).toBeLessThanOrEqual(since + MINUTE)
     expect(statuses).toHaveLength(1)
+  })
+
+  it("asks the exchanges for as many minutes, when they trade the price", async () => {
+    const loadExchanges = vi.fn(() =>
+      Promise.resolve({ closes: [], statuses: [] })
+    )
+    const read = createMinuteHistory(
+      fakeCharts(MORNING, () => 3_000),
+      loadExchanges,
+      { ...ETHER.coin, pair: "ETH" }
+    )
+    await read(MORNING)
+    const since = tradingSince(CLOSES_AT_NIGHT, MORNING, DAY)
+    const [[asked]] = loadExchanges.mock.calls as unknown as [
+      [{ minutes?: number }],
+    ]
+    expect(asked.minutes).toBeGreaterThanOrEqual((MORNING - since) / MINUTE)
+  })
+})
+
+describe("the minute job", () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it("writes down odds in the first contract after a weekend", async () => {
+    const now = MORNING + 5 * MINUTE
+    vi.setSystemTime(now)
+    const store = blobLike()
+    const market = fakeMarket({ price: 3_010, of: ETHER })
+    await finish(
+      runMinute({
+        store,
+        clock: systemClock,
+        deadline: now + 5 * MINUTE,
+        openHub: market.openHub,
+        rest: market.rest,
+        load: () => Promise.resolve([]),
+        // Nothing of the morning yet.
+        history: () =>
+          Promise.resolve({ closes: closesUntil(EVENING), statuses: [] }),
+        viewer: OWNER,
+        openDb: () => Promise.resolve(null),
+      })
+    )
+    const { predictions } = await readMinutes(store, now, now)
+    expect(predictions.map(({ ticker }) => ticker)).toEqual([
+      "KXETH15M-26NOV090945-45",
+    ])
   })
 })
 

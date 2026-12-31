@@ -1,6 +1,8 @@
 import type { LiveEvent, MarketSpec, Print } from "@ktrader/core"
 import { market, OPEN, print } from "@ktrader/core/flow/testing"
+import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 import { EVERY_MINUTE as rule } from "@ktrader/core/rules/learned-odds"
+import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Update } from "../lib/live/messages"
@@ -50,7 +52,8 @@ function start(
   })
   session = running
   const push = (event: LiveEvent) => intake?.push(event)
-  return { updates, calls, push, running }
+  const load = (closes: MinuteClose[]) => intake?.update({ closes })
+  return { updates, calls, push, load, running }
 }
 
 const markets = (...specs: MarketSpec[]): LiveEvent => ({
@@ -126,6 +129,32 @@ it("shows the price of the coin that the page is about, and of no other", () => 
     expect(updates.at(-1)?.desk?.index?.value, of.series).toBe(value)
     running.stop()
   }
+})
+
+it("has odds in the first seconds after a closed night, for a price that has some", () => {
+  const ether = upDownOf("KXETH15M")
+  if (ether === null) throw new Error("nobody follows Ethereum")
+  const coin = { ...ether.coin, tradingHours: CLOSES_AT_NIGHT }
+  // 9:30 AM in New York on the day after the evening whose minutes are known.
+  const openTs = Date.UTC(2026, 11, 29, 14, 30)
+  const evening = Date.UTC(2026, 11, 28, 21)
+  vi.setSystemTime(openTs + SECOND)
+  const { updates, push, load } = start(true, DEFAULT_SETTINGS, {
+    ...ether,
+    coin,
+  })
+  load(
+    Array.from({ length: 300 }, (_, i) => ({
+      ts: evening - (299 - i) * MINUTE,
+      close: i % 2 === 0 ? 3_000 : 3_001.8,
+    }))
+  )
+  const ticker = "KXETH15M-26DEC290945-45"
+  const closeTs = openTs + 15 * MINUTE
+  push(markets(market({ ticker, openTs, closeTs, floorStrike: 3_000 })))
+  push(tick(3_002, "ETH"))
+  vi.advanceTimersByTime(SECOND)
+  expect(updates.at(-1)?.desk?.current?.fair?.yes).toBeGreaterThan(0.5)
 })
 
 describe("the rule that is followed", () => {

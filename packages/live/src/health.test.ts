@@ -77,10 +77,11 @@ describe("indexHealth", () => {
       now: number,
       lastTs: number | null,
       problem: string | null = null,
-      coin = night
+      coin = night,
+      canArrive = problem !== refusal
     ) => {
       const { state, note } = indexHealth(
-        { isRefused: problem === refusal, lastTs, delayMs: null, problem },
+        { canArrive, lastTs, delayMs: null, problem },
         now,
         coin
       )
@@ -107,6 +108,12 @@ describe("indexHealth", () => {
         state: "down",
         note: `${refusal} ${closed.note} ${without}`,
       })
+    // Nor is a line on which Kalshi is no longer heard, or not yet.
+    expect(said(now, evening, silence, night, false)).toEqual({
+      state: "down",
+      note: `${silence} ${closed.note} ${without}`,
+    })
+    expect(said(now, null, null, night, false).state).toBe("connecting")
     // Without a feed nothing comes in the morning, so it is as bad as by day.
     expect(indexHealth(null, evening - HOUR, night).state).toBe("down")
     expect(indexHealth(null, now, night)).toMatchObject({
@@ -134,10 +141,10 @@ describe("indexHealth", () => {
 
   it("puts the feed's own reason first, and says nothing while the index arrives", () => {
     const problem = "This API key may not read the official index."
-    const arriving = { isRefused: false, delayMs: 40, problem: null }
+    const arriving = { canArrive: true, delayMs: 40, problem: null }
     expect(
       indexHealth(
-        { isRefused: true, lastTs: null, delayMs: null, problem },
+        { canArrive: false, lastTs: null, delayMs: null, problem },
         10_000,
         ether
       )

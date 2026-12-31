@@ -3,6 +3,7 @@
  * index, the nights learned from them, and the odds in saved days. No row has such
  * hours yet, so here Ether closes at night and has no pair on the exchanges.
  */
+import type { MarketSpec } from "@ktrader/core"
 import { DAYS_BEHIND_A_NIGHT } from "@ktrader/core/pricing/nightly"
 import { CLOSES_AT_NIGHT } from "@ktrader/core/testing/trading-hours"
 import {
@@ -13,12 +14,13 @@ import {
 import type { DocumentStore } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars } from "@ktrader/db"
 import type * as Rows from "@ktrader/kalshi/coin-rows"
-import { BITCOIN, coinOf } from "@ktrader/kalshi/coins"
+import { BITCOIN, BITCOIN_15M, coinOf, upDownOf } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import { closeOf } from "@ktrader/kalshi/tickers"
 import { describe, expect, it, vi } from "vitest"
 
+import { createBarsLoader } from "./bars"
 import type { BarsLoader } from "./bars"
 import { systemClock } from "./clock"
 import { createIndexDays, readIndexDay, saveIndexDay } from "./index-days"
@@ -36,6 +38,7 @@ import {
 import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
 import { indexDayOf, nightOf } from "./testing/nights"
+import { windowSpec } from "./testing/specs"
 
 vi.mock("@ktrader/kalshi/coin-rows", async (original) => {
   const rows = await original<typeof Rows>()
@@ -250,6 +253,76 @@ describe("a night that rests on days with a hole", () => {
     expect(await learned(ETHER)).toBeCloseTo(1, 1)
     // An exchange was asked about the hole, and it says that nothing moved.
     expect(await learned({ ...ETHER, pair: "ETH" })).toBeCloseTo(0.75, 1)
+  })
+})
+
+describe("markets that are read from Kalshi", () => {
+  /** 9:30 AM in New York, the first minute since Friday evening. */
+  const morning = SUNDAY + 14.5 * HOUR
+  const ether15 = upDownOf("KXETH15M") ?? BITCOIN_15M
+  const spec: MarketSpec = {
+    ...windowSpec(morning, { status: "settled", result: "yes" }, ether15),
+    floorStrike: 3_000,
+  }
+
+  it("have both kinds of odds in the first contract of a Monday, resting on the evening of the Friday", async () => {
+    const flat = (value: number) => ({
+      open: value,
+      high: value,
+      low: value,
+      close: value,
+    })
+    const load = createBarsLoader(
+      {
+        ...charts(morning + 6 * HOUR).rest,
+        cutoff: () => Promise.resolve({ marketsTs: 0, tradesTs: 0 }),
+        markets: () =>
+          Promise.resolve([
+            {
+              spec,
+              quote: {
+                ticker: spec.ticker,
+                ts: spec.closeTs,
+                bid: null,
+                bidQty: 0,
+                ask: null,
+                askQty: 0,
+                last: null,
+              },
+              volume: 1_000,
+              openInterest: 0,
+            },
+          ]),
+        candles: () =>
+          Promise.resolve(
+            new Map([
+              [
+                spec.ticker,
+                Array.from({ length: 15 }, (_, i) => ({
+                  endTs: morning + (i + 1) * MINUTE,
+                  bid: flat(4_900),
+                  ask: flat(5_100),
+                  price: flat(5_000),
+                  qty: 500,
+                })),
+              ],
+            ])
+          ),
+      },
+      () => Promise.resolve([nightOf(SUNDAY, 1, "ETH")])
+    )
+    const [first] = await load({
+      series: "KXETH15M",
+      from: spec.closeTs,
+      to: spec.closeTs,
+    })
+    for (const said of [first, first?.nightly]) {
+      expect(said?.expectedMove).toBeGreaterThan(0)
+      // The last bar ends with the contract, so nobody asks for its odds.
+      expect(said?.odds.indexOf(0)).toBe(14)
+      // The quarter hour before it was closed, although the chart shows it.
+      expect(said?.lastWindowSd).toBeNull()
+    }
   })
 })
 
