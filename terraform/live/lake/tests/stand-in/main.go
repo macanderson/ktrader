@@ -16,7 +16,7 @@ import (
 )
 
 // What the machine hands to the program: ../../server/lake.sh and the unit of the loader.
-var settings = []string{"REGION", "AWS_REGION", "LAKE_BUCKET", "TAPE_BUCKET", "MARKET_BUCKET"}
+var settings = []string{"REGION", "AWS_REGION", "LAKE_BUCKET", "TAPE_BUCKET", "MARKET_BUCKET", "CLICKHOUSE_USER", "CLICKHOUSE_PASSWORD"}
 
 func problems() []string {
 	var found []string
@@ -26,7 +26,9 @@ func problems() []string {
 		}
 	}
 	client := http.Client{Timeout: 10 * time.Second}
-	answer, err := client.Get("http://127.0.0.1:8123/?query=SELECT%201")
+	question, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:8123/?query=SELECT%201", nil)
+	question.SetBasicAuth(os.Getenv("CLICKHOUSE_USER"), os.Getenv("CLICKHOUSE_PASSWORD"))
+	answer, err := client.Do(question)
 	if err != nil {
 		return append(found, "ClickHouse does not answer: "+err.Error())
 	}

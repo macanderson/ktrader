@@ -46,6 +46,15 @@ variable "commit" {
   }
 }
 
+variable "hold_days" {
+  description = "How many whole days the held tables stay shut for the login `author`: apps/lake/door/README.md. No default, so that nobody takes a number for decided that is not. Write it into commit.auto.tfvars beside main.tf."
+  type        = number
+  validation {
+    condition     = var.hold_days >= 0 && var.hold_days <= 99999 && floor(var.hold_days) == var.hold_days
+    error_message = "hold_days must be a whole number of days."
+  }
+}
+
 variable "alarm_topic" {
   description = "The topic that mails the owner when the lake is not well. run.sh looks it up. Empty: no alarm."
   type        = string

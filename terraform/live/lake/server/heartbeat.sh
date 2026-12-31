@@ -18,6 +18,12 @@ mountpoint -q /var/lib/clickhouse || {
 used=$(df --output=pcent /var/lib/clickhouse | tail -1 | tr -dc 0-9)
 send "MetricName=DiskUsedPercent,Value=$used"
 
+# A door that failed leaves a table shut or a hold that does not count, or the log of reads is not copied.
+! systemctl is-failed --quiet ktrader-lake-door || {
+  echo "Not well: the door failed. journalctl -u ktrader-lake-door says why." >&2
+  exit 1
+}
+
 said=$(lake health) || {
   echo "Not well: lake health says: $said" >&2
   exit 1
