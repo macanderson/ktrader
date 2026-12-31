@@ -938,6 +938,40 @@ export const CAPABILITIES = {
         .describe("How many days, today included."),
     }),
   }),
+  bot_capture: capability({
+    title: "Read what a bot caught of a day, and why it missed the rest",
+    description:
+      "The capture ledger of one day. First the growth of the bot's own trades: the sum over the results of the day of the log of 1 + what its orders on that result made as a part of what the account was worth before, as percent a day and times a week, beside the goal. Money paid in or taken out does not change it. Then every signal of every published strategy on the open series: taken, or missed with one cause (not_watched, no_model, filtered_out, too_slow, not_filled, no_cash), what each cause cost, and the largest. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that a published strategy could price. A day is one in UTC, by the close of the markets. Of Bitcoin it has the bot's own trades alone until a test has run, and names other series that wait for a test. Series and strategies that could not be worked out are named and are in no sum. parts and signals begin with what cost most.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      day: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional()
+        .describe(
+          "A day in UTC, as 2026-11-30. Left out, the newest that is saved."
+        ),
+      cause: z
+        .enum([
+          "not_watched",
+          "no_model",
+          "filtered_out",
+          "too_slow",
+          "not_filled",
+          "no_cash",
+        ])
+        .optional()
+        .describe("Lists the signals that were missed for this cause."),
+      most: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(20)
+        .describe("The most parts and signals in the answer."),
+    }),
+  }),
   bot_activity: capability({
     title: "Read a bot's live log",
     description: "The newest lines of what a bot is doing, newest first.",
