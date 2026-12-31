@@ -42,6 +42,7 @@ export {
   setBotLimits,
   setBotMoney,
   setBotPlan,
+  setKalshiAccount,
   startOver,
   startPaperRun,
   stopBot,

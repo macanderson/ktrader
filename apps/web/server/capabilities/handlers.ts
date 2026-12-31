@@ -1,4 +1,5 @@
 /** Every capability with what does its work. The types see to it that none is missing. */
+import { searchArxiv } from "./arxiv"
 import { backtestReaders } from "./backtests"
 import { botListChanges, botListReaders } from "./bot-list"
 import { candidateChanges, candidateReaders } from "./candidates"
@@ -19,6 +20,7 @@ export const READERS: Readers = {
   ...candidateReaders,
   ...codingReaders,
   ...botListReaders,
+  arxiv_search: searchArxiv,
   chart_draw: buildChart,
   shepherd_read: readShepherd,
 }

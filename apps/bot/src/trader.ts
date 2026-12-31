@@ -38,6 +38,7 @@ import { createHash } from "node:crypto"
 
 import type {
   ActivityLine,
+  BotAccounts,
   Book,
   BotControl,
   BotMoney,
@@ -46,12 +47,12 @@ import type {
   BotStatus,
   BotStatusDetails,
   BotSide,
-  BotSwitches,
   BotTurn,
   EdgeFollowing,
   EdgeStatus,
   Ending,
   Fill,
+  KalshiAccount,
   LiveEvent,
   MarketSpec,
   MarketView,
@@ -74,6 +75,7 @@ import type {
   StopReason,
 } from "@ktrader/core"
 import {
+  accountName,
   accountValue,
   accountWorth,
   confirmedTs,
@@ -282,6 +284,7 @@ import {
 } from "./books"
 import { CashWatch } from "./cash"
 import { CLOCK_GAP_MS } from "./clock"
+import type { VenueSwitches } from "./config"
 import type { RunGain } from "./books"
 import {
   forgetEdge,
@@ -323,6 +326,7 @@ import {
   booksOf,
   gainOfRun,
   isNewStart,
+  kalshiAccountOf,
   nextSizes,
   runIdOf,
   shardOf,
@@ -450,8 +454,8 @@ export interface TraderOptions {
   holder: string
   /** Whether that process ran in this one's place before and was ended there: `RestartPlace.ranBefore`. Its lease is not waited for. Left out, every lease is. */
   ranBefore?: (holder: string) => boolean
-  /** Which exchange this process is connected to. */
-  switches: BotSwitches
+  /** Which exchange this process is connected to, and the account there that its server names. */
+  switches: VenueSwitches
   /** Paper money to start with, when there are no paper books yet. */
   paperCash: Micros
   /** When this shift hands over. Null for a process that runs until it is told to leave. */
@@ -473,13 +477,14 @@ export interface TraderOptions {
    * Left out, a plan with one rule trades every market of its kind that it is shown.
    */
   series?: DefaultSeries
-  /** Opens the place to trade for a mode, at Kalshi on the exchange `shard`. The gateway notes in `ownGroups` which order groups this bot makes. Throws one plain sentence when that is not possible here. */
+  /** Opens the place to trade for a mode, at Kalshi on the exchange `shard`, and with real money in the account `subaccount`, or without one in the account that the server names. The gateway notes in `ownGroups` which order groups this bot makes. Throws one plain sentence when that is not possible here. */
   open(
     mode: RunMode,
     account: Account,
     now: number,
     ownGroups: Set<string>,
-    shard: number
+    shard: number,
+    subaccount?: number
   ): Venue
   /**
    * Looks up what one YES contract paid on a market that the stream no longer lists:
@@ -559,6 +564,13 @@ type News =
       fills: string[]
       points: string[]
     }
+
+/** News of the bot's own orders and of its history. It counts wherever the books go. All other news is about the place to trade that told it. */
+const OF_THE_BOT: ReadonlySet<News["kind"]> = new Set([
+  "fill",
+  "order",
+  "saved history",
+])
 
 /** One look: the copy of the state it works on, and what it wants done once that copy is saved. */
 interface Look {
@@ -681,6 +693,9 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
 
 /** How often the bot asks for the cash on Kalshi's other exchanges. Nothing is decided by it: it stands on the Bot page. */
 const ELSEWHERE_MS = 60_000
+
+/** How often it asks for the accounts of its key at Kalshi, for the same reason. */
+const ACCOUNTS_MS = 60_000
 
 const dollarWords = (micros: Micros): string =>
   `$${(micros / DOLLAR).toFixed(2)}`
@@ -873,6 +888,8 @@ export class Trader {
   private cash = new CashWatch()
   /** Cash of the account on Kalshi's other exchanges, for the status alone. Null until the exchange has said. */
   private cashElsewhere: Micros | null = null
+  /** The accounts that the key may use, for the status alone. Null until Kalshi has said. */
+  private usableAccounts: KalshiAccount[] | null = null
   /** Since when the books and the exchange hold something else on a market the bot follows. Null while they agree. */
   private apartSince: number | null = null
   /** By order that a turn sent: the rule's memory of its market before that turn, so that a refusal for lack of money gives the turn back. */
@@ -1362,7 +1379,8 @@ export class Trader {
         saved.account,
         now,
         this.ownGroups,
-        shardOf(saved)
+        shardOf(saved),
+        saved.subaccount
       )
     } catch (error) {
       const problem = sentence(reasonOf(error))
@@ -1377,6 +1395,8 @@ export class Trader {
     this.isAskingPositions = false
     this.missedChecks = 0
     this.positionsCheckedTs = null
+    // Also when the key cannot use the account of the books, so that another one can be picked.
+    this.askAccounts(venue, now)
     const { gateway } = venue
     const isMine = (): boolean => this.venue === venue
     const tell = (news: News): void => {
@@ -1785,8 +1805,10 @@ export class Trader {
    * other not, a trade by hand that the books have not taken yet, or a fill that
    * is still to be reported. That last wait ends by itself after a while. An
    * order that waits in the book is no reason to wait: it moves no cash before it
-   * trades. And the first balance after a refusal for lack of money always counts:
-   * the exchange has said that the books' number is wrong.
+   * trades. Two balances always count, because the books' number is known to be
+   * wrong: the first after a refusal for lack of money, and the first of an account
+   * or exchange that the books have just gone to (`Books.awaitsCash`). That one
+   * comes with the answer that opens the place, so nothing is bought there before.
    *
    * @param bookedAt When something was last booked that this answer did not show itself.
    */
@@ -1804,7 +1826,9 @@ export class Trader {
       return
     }
     const wasShort = this.cash.hear(cash, askedAt, now)
-    if (bookedAt > askedAt) return
+    const isFirst = draft.awaitsCash === true
+    delete draft.awaitsCash
+    if (bookedAt > askedAt && !isFirst) return
     const isApart = this.holdsApart(look, theirs)
     // The exchange tells its cash to a hundredth of a cent, and the books count finer. Books that say the same are left alone.
     const { cash: mine } = draft.account
@@ -1816,7 +1840,7 @@ export class Trader {
     const isBusy =
       held.length > 0 ||
       openOrders(draft.ledger).some(({ status }) => status !== "resting")
-    if (!wasShort && (isBusy || isApart)) return
+    if (!isFirst && !wasShort && (isBusy || isApart)) return
     this.moveCash(look, cash)
     look.hasNews = true
   }
@@ -2640,6 +2664,12 @@ export class Trader {
           look,
           `The bot was told to trade on ${MODE_WORDS[control.mode]}.`
         )
+      const next = this.accountPicked(draft)
+      if (next !== null)
+        return this.replaceRun(
+          look,
+          `The bot was told to trade in ${accountName(next)} at Kalshi. It goes on there.`
+        )
       // Before the stops: the new limits can be why the run ends.
       this.noteLimits(look, run)
       // Settings are compared with settings. What the code makes of them is another question, asked below.
@@ -2691,7 +2721,15 @@ export class Trader {
       else this.alarm = look.mismatch
     }
     if (this.phase !== "holding") return
-    if (!this.mayStart(run, now).ok) return
+    const mayStart = this.mayStart(run, now).ok
+    // Also while the bot is off, so that the page shows what lies in the account that was picked.
+    const account = this.accountPicked(draft)
+    if (account !== null) {
+      this.changeAccount(look, account)
+      if (mayStart) this.settleFirst(look, run)
+      return
+    }
+    if (!mayStart) return
     const { plan } = control
     if (!plan || planProblem(plan) !== null) return
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
@@ -3156,37 +3194,70 @@ export class Trader {
    * once nothing of its own is left on the old one. Until then it buys nothing more
    * there: otherwise strategies whose markets stay could hold it back for ever.
    *
-   * The run goes on. The books take the cash that lies on the other exchange, as
-   * after a payment. What a person holds by hand on the old one is out of their sight.
+   * The run goes on.
    */
   private followMarkets(look: Look): void {
     const { draft, now } = look
     const next = this.nextShard(draft, now)
     this.isLeaving = next !== null && next !== shardOf(draft)
     if (!this.isLeaving || next === null || this.phase !== "holding") return
-    const isDone =
-      openOrders(draft.ledger).length === 0 &&
-      look.held.length === 0 &&
-      sharedMarkets(draft.shares).length === 0
-    if (!isDone) return
+    if (!hasNothingOpen(draft, look.held)) return
+    draft.shard = next
+    this.isLeaving = false
+    this.openElsewhere(look, "exchange_changed", [
+      `Kalshi lists the next contracts on its exchange number ${next}.`,
+      "The bot trades there from now on, with the cash that lies there.",
+    ])
+  }
+
+  /**
+   * The books go on at another place at Kalshi, where cash, orders and positions are
+   * kept apart from those here. They take the cash that lies there with its first
+   * answer, as after a payment, whatever a person holds there. Only once
+   * `hasNothingOpen`. What a person holds by hand here is out of their sight.
+   */
+  private openElsewhere(look: Look, event: LogEvent, words: string[]): void {
+    const { draft, now } = look
     for (const { ticker } of openPositions(draft.account))
       draft.account = withPosition(draft.account, flatPosition(ticker))
     draft.byHand = {}
-    draft.shard = next
-    this.isLeaving = false
+    draft.awaitsCash = true
     look.isMoving = true
     look.after.push(() => {
       this.dropVenue(now, null)
-      // What the old exchange said since this look began about what the account holds there. The books are no longer about that.
-      this.inbox = this.inbox.filter(({ kind }) => kind !== "positions")
+      // What the old place said since this look began is not about the new one. Of its own orders everything counts.
+      this.inbox = this.inbox.filter(({ kind }) => OF_THE_BOT.has(kind))
       this.differedAt = null
+      this.apartSince = null
+      // Which part of each account's cash the bot can use depends on the place.
+      this.asked.delete("accounts")
       this.startVenue(now)
-      this.say(
-        "info",
-        "exchange_changed",
-        `Kalshi lists the next contracts on its exchange number ${next}. The bot trades there from now on, with the cash that lies there.`
-      )
+      this.say("info", event, words.join(" "))
     })
+  }
+
+  /** The account at Kalshi that was picked, while the books are still about another one. Null when there is nothing to change, as when nobody picked one. */
+  private accountPicked(draft: Books): number | null {
+    const { subaccount: picked } = this.control
+    if (draft.mode !== "live" || picked === undefined) return null
+    if (picked !== kalshiAccountOf(draft, this.options.switches)) return picked
+    // Kept with the books: another setting of the server does not move them any more.
+    draft.subaccount = picked
+    return null
+  }
+
+  /** Goes to the account at Kalshi that was picked, once nothing of the bot's own is left in the one before. */
+  private changeAccount(look: Look, next: number): void {
+    const { draft } = look
+    const before = accountName(kalshiAccountOf(draft, this.options.switches))
+    if (!hasNothingOpen(draft, look.held)) {
+      this.blocked = `The bot still has orders, or contracts without a result, in ${before}. Once they have ended it goes to ${accountName(next)}.`
+      return
+    }
+    draft.subaccount = next
+    this.openElsewhere(look, "kalshi_account_changed", [
+      `The bot goes from ${before} at Kalshi to ${accountName(next)} and trades with the cash that lies there.`,
+    ])
   }
 
   /** Where Kalshi lists what the run on duty, or else the chosen plan, trades next. Null on paper, and while nobody can say. */
@@ -4784,6 +4855,7 @@ export class Trader {
         // The last number stays. Nothing is decided by it, and the next question is a minute away.
         () => undefined
       )
+    this.askAccounts(venue, now)
     const { findResult } = this.options
     if (!findResult) return
     // Also where two runs hold opposite sides, so that the account holds nothing: each of them needs the result.
@@ -4806,6 +4878,19 @@ export class Trader {
         }
       )
     }
+  }
+
+  /** Asks which accounts the key may use, and what lies in each. */
+  private askAccounts({ gateway }: Venue, now: number): void {
+    if (gateway.mode !== "live" || !gateway.accounts) return
+    if (!this.isDue("accounts", now, ACCOUNTS_MS)) return
+    gateway.accounts().then(
+      (accounts) => {
+        this.usableAccounts = accounts
+      },
+      // The last list stays, and the next question is a minute away.
+      () => undefined
+    )
   }
 
   /**
@@ -4992,6 +5077,18 @@ export class Trader {
     return null
   }
 
+  /** The accounts at Kalshi. The cash of the one in use is that of the books, which are newer than the list. */
+  private accountsStatus(saved: Books): BotAccounts {
+    const used = kalshiAccountOf(saved, this.options.switches)
+    const usable =
+      this.usableAccounts?.map((one) =>
+        one.subaccount === used && !saved.awaitsCash
+          ? { ...one, cash: saved.account.cash }
+          : one
+      ) ?? null
+    return { used, usable, isBound: !hasNothingOpen(saved, this.held) }
+  }
+
   private statusOf(saved: Books, now: number): BotStatus & BotStatusDetails {
     const { run, account, ledger, signals } = saved
     const clockGapMs = this.options.clockGapMs?.() ?? 0
@@ -5045,6 +5142,7 @@ export class Trader {
       limits: limitsBeside(bookedLosses(account, now), limits, lost),
       worth: accountValue(account.cash, openPositions(account)),
       ...(this.cashElsewhere && { cashElsewhere: this.cashElsewhere }),
+      ...(saved.mode === "live" && { accounts: this.accountsStatus(saved) }),
       ...(allotment && {
         capital: { all: allotment.capital, ...allotment.part },
       }),
@@ -5321,6 +5419,15 @@ const lateness = ({
 /** False once a signal's order is over and the prices after it are all written down. */
 const isWatched = ({ isOver: over, quoted }: WatchedSignal): boolean =>
   !(over && quoted.length === QUOTE_AFTER_MS.length)
+
+/** Whether no order of the bot can still trade and each of its own contracts has a result. What a person holds by hand does not count. */
+const hasNothingOpen = (
+  { ledger, shares }: Books,
+  held: Look["held"]
+): boolean =>
+  openOrders(ledger).length === 0 &&
+  held.length === 0 &&
+  sharedMarkets(shares).length === 0
 
 /** Nothing held, nothing waiting, nothing owed: the books can be put aside. */
 function isClean(saved: BotSaved, held: Look["held"]): boolean {
