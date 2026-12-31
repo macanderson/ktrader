@@ -241,7 +241,7 @@ export function afterMove(
 /**
  * Why the owner cannot move the bot to this version now. Null when it can.
  *
- * @param inUse What `settingsInUse` finds in the settings of the two bots.
+ * @param inUse What `settingsInUse` finds in the settings of the bots.
  */
 export function moveProblem(
   release: BotRelease | null,

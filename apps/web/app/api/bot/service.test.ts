@@ -19,6 +19,7 @@ import {
   PAPER_RUN_PLAN,
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
+import { addBot } from "@ktrader/core/bots/list"
 import type { BotRelease } from "@ktrader/core/release"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
@@ -31,6 +32,7 @@ import { ENGINE_VERSION, engineNeeded } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
   chainSignal,
+  changeBotList,
   changeBotControl,
   changeBotRelease,
   type Db,
@@ -174,7 +176,7 @@ const REAL_BOT = {
 /** A bot that says which paper account it trades with, as the paper run needs. */
 const TODAY = { ...REPORT, paperOpenedTs: 0, paperRecord: null }
 const START: BotCommand = { kind: "paper_run", starts: true }
-/** The button of "Our best setup". */
+/** The button of a setup. */
 const OVER = {
   kind: "start_over",
   strategy: "version:learned-odds@5",
@@ -1516,12 +1518,10 @@ describe("a command", () => {
         grows: true,
       }
       await writeBotStatus(tools.store, owner, newest)
-      // What the card "Our best setup" sends for it.
-      const command = setupWords(
-        valueOf(await readBot(tools)),
-        NOW,
-        {}
-      )?.choices.find((choice) => choice.name === name)?.command
+      // What the button of a setup sends for it.
+      const command = setupWords(valueOf(await readBot(tools)), NOW, {}, [
+        setup,
+      ])?.choices.find((choice) => choice.name === name)?.command
       const plan = planOfSetup(setup, newest)?.plan
       if (!command || !plan) throw new Error("The card does not offer it.")
       const { reading, commands } = valueOf(await sendCommand(tools, command))
@@ -1541,8 +1541,9 @@ describe("a command", () => {
       })
       // It is on now, so there is nothing to start.
       expect(
-        setupWords(reading, NOW, {})?.choices.find(({ has }) => has !== null)
-          ?.name
+        setupWords(reading, NOW, {}, [setup])?.choices.find(
+          ({ has }) => has !== null
+        )?.name
       ).toBe(name)
     }
   )
@@ -1578,11 +1579,12 @@ describe("a command", () => {
         const { control: before } = await readBotControl(tools.store, REAL)
         expect(before.enabled).toBe(isOn)
         tools.clock.now += MINUTE
-        // What the card "Our best setup" sends for it.
+        // What the button of a setup sends for it.
         const command = setupWords(
           valueOf(await readBot(tools)),
           tools.clock.now,
-          {}
+          {},
+          [setup]
         )?.choices.find((choice) => choice.name === name)?.command
         const plan = planOfSetup(setup, newest)?.plan
         if (!command || !plan) throw new Error("The card does not offer it.")
@@ -1602,8 +1604,8 @@ describe("a command", () => {
           "missing"
         )
         expect(
-          setupWords(reading, now, {})?.choices.flatMap(({ has, name }) =>
-            has === null ? [] : [[name, has]]
+          setupWords(reading, now, {}, [setup])?.choices.flatMap(
+            ({ has, name }) => (has === null ? [] : [[name, has]])
           )
         ).toEqual([
           [
@@ -2059,9 +2061,27 @@ describe("a command", () => {
       const reads = { ...release, settings: { [BEFORE]: ["moveCash"] } }
       await changeBotRelease(tools.store, owner, () => reads)
       valueOf(await sendCommand(tools, back))
-      // With the setting on there is nothing that an older one could not read.
+      // Every bot with real money counts, also a new one of the list.
       await changeBotRelease(tools.store, owner, () => release)
       valueOf(await sendCommand(real, setMoney({ bankroll: 0 })))
+      const id = "b00001"
+      await changeBotList(tools.store, owner, (bots) =>
+        addBot(bots, {
+          ...{ id, name: "Ether", side: "real", series: "KXETH15M" },
+          ...{ share: 4_000, version: null, createdTs: NOW },
+        })
+      )
+      const listed = { ...REAL, botId: id }
+      const money = (await readBotControl(tools.store, REAL)).control.money
+      if (!money) throw new Error("The bot has no settings.")
+      const set = (moveCash?: false) =>
+        changeBotControl(tools.store, listed, NOW, () => ({
+          money: { ...money, ...(moveCash === false && { moveCash }) },
+        }))
+      await set(false)
+      expect(await sendCommand(tools, back)).toMatchObject({ status: 409 })
+      // With the setting on there is nothing that an older one could not read.
+      await set()
       valueOf(await sendCommand(tools, back))
     })
 
@@ -2734,7 +2754,6 @@ describe("the history", () => {
           },
           { id: "run-0", stopReason: "expired", markets: 0, sent: 1 },
         ],
-        isCut: false,
       })
       if (first.state !== "ready") throw new Error("No orders were read.")
       expect(first.runs.map(({ id }) => id)).toEqual(["run-1", "run-0"])

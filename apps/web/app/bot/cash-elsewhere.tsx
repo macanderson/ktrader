@@ -12,7 +12,7 @@ export function CashElsewhere({
   if (words === null) return null
   const isComing = status.movesCash === true && status.cashStuck === undefined
   return (
-    <p className="border-t pt-5 text-soft">
+    <p className="border-t pt-4 text-ui text-soft">
       {words}
       {/* While the bot is moving it, there is nothing for a person to do. */}
       {!isComing && (

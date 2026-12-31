@@ -2,13 +2,12 @@ import {
   BacktestIcon,
   BotIcon,
   FlowIcon,
+  HomeIcon,
   type Icon,
   JournalIcon,
   LabIcon,
-  LevelsIcon,
   MarketsIcon,
   NewsIcon,
-  NowIcon,
   StrategiesIcon,
 } from "@ktrader/ui/kit/icons"
 import type { Route } from "next"
@@ -21,19 +20,18 @@ export interface Section {
 
 /** Every page, in the order of the rail. */
 export const SECTIONS: Section[] = [
-  { href: "/", label: "Now", icon: NowIcon },
-  { href: "/levels", label: "Levels", icon: LevelsIcon },
-  { href: "/flow", label: "Flow", icon: FlowIcon },
+  { href: "/", label: "Home", icon: HomeIcon },
   { href: "/markets", label: "Markets", icon: MarketsIcon },
+  { href: "/bot", label: "Bot", icon: BotIcon },
   { href: "/strategies", label: "Strategies", icon: StrategiesIcon },
   { href: "/backtest", label: "Backtest", icon: BacktestIcon },
-  { href: "/bot", label: "Bot", icon: BotIcon },
-  { href: "/news", label: "News", icon: NewsIcon },
   { href: "/journal", label: "Journal", icon: JournalIcon },
+  { href: "/flow", label: "Flow", icon: FlowIcon },
+  { href: "/news", label: "News", icon: NewsIcon },
   { href: "/lab", label: "Lab", icon: LabIcon },
 ]
 
-const ON_TABS = new Set(["/", "/levels", "/flow", "/bot"])
+const ON_TABS = new Set(["/", "/markets", "/bot", "/strategies"])
 
 /** A phone has room for four of them. The rest sit behind "More". */
 export const TAB_SECTIONS = SECTIONS.filter(({ href }) => ON_TABS.has(href))

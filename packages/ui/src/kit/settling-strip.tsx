@@ -1,6 +1,7 @@
 import * as React from "react"
 
 import { Countdown, FINAL_MINUTE } from "@ktrader/ui/kit/countdown"
+import { Explain } from "@ktrader/ui/kit/explain"
 import type { Settling } from "@ktrader/ui/lib/contract"
 import { bitcoin } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
@@ -12,10 +13,9 @@ const PRICE = "figure leading-none font-medium text-foreground"
 const WIDEST = bitcoin(100_000)
 /** The most this strip ever says. A price belongs between each two. */
 const LONGEST = [
-  "The average so far is ",
-  ", level with the target of ",
-  ". To change the result, the rest has to average above ",
-  ".",
+  "Average so far ",
+  ", level with the target. The rest has to average above ",
+  " to change the result.",
 ]
 
 /**
@@ -30,7 +30,7 @@ const stepsAbove = (average: number, target: number, decimals: number) =>
  * less and less can still change it.
  *
  * It is there for the whole window and keeps one height, so that nothing under it
- * moves when the minute starts or ends. Until then it says what will count.
+ * moves when the minute starts or ends. Until then it says which price wins.
  */
 export function SettlingStrip({
   settling,
@@ -62,8 +62,13 @@ export function SettlingStrip({
       aria-label="Final minute"
       className={cn("rounded-xl border bg-card p-4", className)}
     >
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="font-semibold">Final minute</h2>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1">
+          <h2 className="font-semibold">Final minute</h2>
+          <Explain about="the final minute">
+            The average of {READINGS} readings, one a second, is the result.
+          </Explain>
+        </div>
         <p className="figure text-ui text-muted-foreground">
           {settling ? (
             `${readings} of ${READINGS} readings in`
@@ -97,16 +102,11 @@ export function SettlingStrip({
             decimals={decimals}
           />
         ) : (
-          <p>
-            The average of {READINGS} readings, one a second, is the result.
-            {target !== null && (
-              <>
-                {" "}
-                Up wins at the target of{" "}
-                <Price value={target} decimals={decimals} /> or above.
-              </>
-            )}
-          </p>
+          target !== null && (
+            <p>
+              Up wins at <Price value={target} decimals={decimals} /> or above.
+            </p>
+          )
         )}
       </div>
     </section>
@@ -129,15 +129,13 @@ function AverageSoFar({
   const done = needed === null
   return (
     <p>
-      The average {done ? "is" : "so far is"}{" "}
-      <Price value={average} decimals={decimals} />, {place} the target of{" "}
-      <Price value={target} decimals={decimals} />.
+      Average {!done && "so far "}
+      <Price value={average} decimals={decimals} />, {place} the target.
       {needed !== null && (
         <>
           {" "}
-          To change the result, the rest has to average{" "}
-          {ahead >= 0 ? "below" : "above"}{" "}
-          <Price value={needed} decimals={decimals} />.
+          The rest has to average {ahead >= 0 ? "below" : "above"}{" "}
+          <Price value={needed} decimals={decimals} /> to change the result.
         </>
       )}
     </p>

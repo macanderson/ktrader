@@ -1,5 +1,6 @@
 import { CheckIcon, CircleDashedIcon, XIcon } from "lucide-react"
 
+import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 
 /**
@@ -18,7 +19,7 @@ export interface CheckLine {
   answer: CheckAnswer
   /** The answer in one sentence. */
   title: string
-  /** How it was asked and what came out. */
+  /** How it was asked and what came out. It stands behind an icon. */
   detail: string
 }
 
@@ -52,10 +53,10 @@ export function CheckList({
                 <span>{name}</span>
                 <span className={tone}>{word}</span>
               </p>
-              <p className="font-medium">{title}</p>
-              <p className="max-w-[70ch] text-ui text-muted-foreground">
-                {detail}
-              </p>
+              <div className="flex items-start gap-1">
+                <p className="font-medium">{title}</p>
+                <Explain about={`the question "${name}"`}>{detail}</Explain>
+              </div>
             </div>
           </li>
         )

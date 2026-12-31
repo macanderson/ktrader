@@ -32,7 +32,7 @@ export function SettingsForm({
   if (!page) return null
   return (
     <>
-      <PageHeader title={page.title} description={page.description} />
+      <PageHeader title={page.title} explain={page.description} />
       {isMounted ? (
         <div className="grid gap-10">
           {page.sections.map(({ title, fields }) => (

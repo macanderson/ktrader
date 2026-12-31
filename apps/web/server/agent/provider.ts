@@ -281,6 +281,26 @@ export async function connectAgent(
   })
 }
 
+/**
+ * The model of the settings as Stella's own program names it, for a coding session. Null for a
+ * provider that it does not know. The key is the server's own (`apps/stella/README.md`).
+ */
+export async function modelForCoding(
+  tools: ProviderTools
+): Promise<Pick<Provider, "model" | "effort"> | null> {
+  const agent = await readAgent(tools)
+  const provider = agent.providers[agent.used]
+  if (agent.used === "openrouter")
+    return { model: `openrouter/${provider.model}`, effort: provider.effort }
+  if (!isAnthropic(provider)) return null
+  const { claudes } = await claudesOf(agent, tools)
+  const claude = claudeFor(provider.model, claudes)
+  return {
+    model: `anthropic/${claude.id}`,
+    effort: effortFor(claude, provider.effort),
+  }
+}
+
 export type Saving = Omit<Extract<AgentSettingsAsked, { kind: "save" }>, "kind">
 
 /** Saves one provider and makes it the one that answers. Taking a key away changes nothing about who answers. */

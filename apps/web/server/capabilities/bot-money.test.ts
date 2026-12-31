@@ -30,7 +30,7 @@ beforeEach(async () => {
 
 /** Makes a change and answers with its card and what is stored then. */
 async function set(name: string, input: object) {
-  const answer = await invoke(name, { side: "paper", ...input }, asker)
+  const answer = await invoke(name, { bot: "paper", ...input }, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
   const { approval: card } = answer.value
   if (card?.state !== "done") throw new Error("It was not done.")
@@ -38,7 +38,7 @@ async function set(name: string, input: object) {
   return { card, control }
 }
 const refused = async (name: string, input: object): Promise<string> => {
-  const answer = await invoke(name, { side: "paper", ...input }, asker)
+  const answer = await invoke(name, { bot: "paper", ...input }, asker)
   return answer.ok ? "It was done." : answer.refusal.error
 }
 
@@ -105,10 +105,10 @@ it("turns the moving of cash at Kalshi off and on again, for a bot with real mon
   const moneyOfReal = async () =>
     (await readBotControl(tools.store, REAL)).control.money
   await report()
-  const off = { side: "real", movesCash: false }
+  const off = { bot: "real", movesCash: false }
   // Whether it is asked to begin or to leave off, a bot that cannot do it says so.
   for (const movesCash of [false, true])
-    expect(await refused("bot_set_money", { side: "real", movesCash })).toMatch(
+    expect(await refused("bot_set_money", { bot: "real", movesCash })).toMatch(
       /older version/
     )
   expect(await moneyOfReal()).not.toHaveProperty("moveCash")
@@ -118,9 +118,9 @@ it("turns the moving of cash at Kalshi off and on again, for a bot with real mon
   expect(JSON.stringify(card.details)).toContain("The bot leaves the cash")
   expect(await moneyOfReal()).toMatchObject({ moveCash: false })
   // What is not named stays.
-  await set("bot_set_money", { side: "real", maxTradePercent: 10 })
+  await set("bot_set_money", { bot: "real", maxTradePercent: 10 })
   expect(await moneyOfReal()).toMatchObject({ moveCash: false })
-  await set("bot_set_money", { side: "real", movesCash: true })
+  await set("bot_set_money", { bot: "real", movesCash: true })
   expect(await moneyOfReal()).not.toHaveProperty("moveCash")
 
   expect(await refused("bot_set_money", { movesCash: false })).toMatch(
@@ -130,12 +130,12 @@ it("turns the moving of cash at Kalshi off and on again, for a bot with real mon
   // In a numbered subaccount what was set stays, and can be switched on again. After that there is nothing to switch.
   await set("bot_set_money", off)
   await report(false)
-  await set("bot_set_money", { side: "real", maxTradePercent: 12 })
+  await set("bot_set_money", { bot: "real", maxTradePercent: 12 })
   expect(await moneyOfReal()).toMatchObject({ moveCash: false })
-  await set("bot_set_money", { side: "real", movesCash: true })
+  await set("bot_set_money", { bot: "real", movesCash: true })
   expect(await moneyOfReal()).not.toHaveProperty("moveCash")
   for (const movesCash of [false, true])
-    expect(await refused("bot_set_money", { side: "real", movesCash })).toMatch(
+    expect(await refused("bot_set_money", { bot: "real", movesCash })).toMatch(
       /numbered subaccount/
     )
 })
@@ -151,7 +151,7 @@ it("shows every strategy of a set, and where each one trades, before a start", a
       ],
     },
   ])
-  const answer = await invoke("bot_start", { side: "paper" }, asker)
+  const answer = await invoke("bot_start", { bot: "paper" }, asker)
   expect(answer.ok, JSON.stringify(answer)).toBe(true)
   const [card] = await readApprovals(tools.store, OWNER)
   expect(card?.details).toEqual(

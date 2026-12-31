@@ -3,7 +3,7 @@ locals {
   # a gap. `commit` is the version of apps/tape that the machine builds.
   nodes = {
     a = { zone = "a", type = "c8g.2xlarge", commit = "86eff1c22a5b6099663a2506c73d16ba9ab94848" }
-    b = { zone = "b", type = "c8g.2xlarge", commit = "86eff1c22a5b6099663a2506c73d16ba9ab94848" }
+    b = { zone = "b", type = "c8g.2xlarge", commit = "4bf9899cbbcdc8b86f7d3994a271711866b50dbd" }
   }
 }
 

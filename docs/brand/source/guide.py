@@ -181,7 +181,7 @@ def icons():
     names = "now levels flow markets backtest bot news journal lab up down wait edge money stop alert".split()
     grid = "".join(f'<li class="{n}" style="--icon-accent:{tint.get(n, "currentColor")}">{icon(n)}{n.capitalize()}</li>' for n in names)
     spinner = lambda look: f'<img src="spinner/spinner-on-{look}.svg" alt="Spinner" width="72" height="88">'
-    apps = [("icon-192", "App icon"), ("icon-maskable-192", "Android app icon"), ("shortcut-now", "Now shortcut"), ("shortcut-levels", "Levels shortcut"), ("shortcut-bot", "Bot shortcut"), ("shortcut-journal", "Journal shortcut")]
+    apps = [("icon-192", "App icon"), ("icon-maskable-192", "Android app icon"), ("shortcut-home", "Home shortcut"), ("shortcut-markets", "Markets shortcut"), ("shortcut-bot", "Bot shortcut"), ("shortcut-journal", "Journal shortcut")]
     return section(
         "icons", "Icons and spinner", "Icons are 24 pixels square with 2-pixel lines and sharp corners. Money icons get mint. The rest match the text.",
         f'<ul class="icons">{grid}</ul><h3>Spinner</h3><div class="g2">'

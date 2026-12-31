@@ -1,3 +1,6 @@
+"use client"
+
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import {
   Collapsible,
   CollapsibleContent,
@@ -5,30 +8,54 @@ import {
 } from "@ktrader/ui/components/collapsible"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
+import { plainDollars } from "@ktrader/ui/lib/format"
 import { ChevronDownIcon } from "lucide-react"
 
-import type { BotSide } from "@/app/bot/side"
-import { AssignButtons, DeleteSaved, Proposals } from "@/app/strategies/actions"
-import type { StrategiesRead, StrategyRow } from "@/app/strategies/load"
+import { Proposals } from "@/app/strategies/actions"
+import type { StrategiesPage, StrategyRow } from "@/app/strategies/load"
+import {
+  ContractChoiceBar,
+  useContractChoice,
+} from "@/components/contract-choice"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
-import { EveryStrategy } from "@/components/strategy-results/every-strategy"
-import { RecentEdges } from "@/components/strategy-results/recent-edges"
-import { recentGroups } from "@/components/strategy-results/recent-words"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import {
-  StrategyResults,
-  TestLink,
-} from "@/components/strategy-results/results"
-import { rankedLines } from "@/components/strategy-results/words"
-import { RuleSummary } from "@/components/views/backtest"
-import { RowsSkeleton } from "@/components/views/now"
+  type Assigning,
+  StrategyDetails,
+} from "@/components/strategies/details"
+import { TrackRecord } from "@/components/strategies/record"
+import { Setups } from "@/components/strategies/setups"
+import { seriesOnShelves, shelvesOf } from "@/components/strategies/shelf"
+import { ShelfList } from "@/components/strategies/shelf-list"
+import {
+  K_PROFIT,
+  K_SAFETY,
+  testWords,
+} from "@/components/strategy-results/words"
 
 export function StrategiesHeader() {
   return (
     <PageHeader
       title="Strategies"
-      description="What each strategy would have made, what your bots made with it, and which bot trades it."
+      details={
+        <>
+          <p>
+            What a bot can trade, by asset class, the best first. Each night
+            tests every strategy again with{" "}
+            {plainDollars(DEFAULT_ACCOUNT.start)} and the newest days.
+          </p>
+          <p>
+            Both scores run from 1 to 100, higher is better. The {K_PROFIT} says
+            how much the test made of the money, the {K_SAFETY} how surely.
+          </p>
+          <p>
+            A strategy that lost money, or that is more than a tenth behind the
+            best one of its contract type, is not offered.
+          </p>
+        </>
+      }
     />
   )
 }
@@ -39,142 +66,109 @@ export const StrategiesSkeleton = () => (
   </div>
 )
 
-/** Every strategy with its versions, then the owner's own rules. */
+/**
+ * What can be traded, by asset class and best first, then how it did live, what goes
+ * together in one account, and the owner's own rules.
+ */
 export function StrategiesView({
   strategies,
   own,
-  paperRunEnds,
-  strategiesOn,
-  canAdd,
   testedTs,
   proposals,
   problems,
-}: StrategiesRead) {
+  tracks,
+  setupTests,
+  readings,
+  ...assigning
+}: StrategiesPage) {
+  const [choice, setChoice] = useContractChoice()
+  const rows = strategies.flatMap((one) => one.rows)
+  const shelves = shelvesOf(rows, choice)
   return (
-    <div className="grid gap-12">
+    <div className="grid gap-10">
       <Problems problems={problems} />
-      <p className="max-w-[75ch] text-muted-foreground">
-        Each strategy shows what its test made on Kalshi&apos;s real prices next
-        to what your bots made with it, coin by coin. All profits are in
-        dollars, after fees.
-      </p>
-      <Panel
-        title="What the last days propose"
-        description="ktrader only proposes. A bot gets another strategy when you press, and at no other time. A proposal names another version of a strategy that a bot trades: one with an edge beyond its margin in the last 28 days, a profit in the last 90, and more made than the version on duty in both."
-      >
-        <Proposals proposals={proposals} paperRunEnds={paperRunEnds} />
-      </Panel>
-      <EveryStrategy
-        lines={rankedLines({ strategies, own })}
-        testedTs={testedTs}
-      />
-      <RecentEdges groups={recentGroups({ strategies, own })} />
-      {strategies.map(({ id, name, note, rows }) => (
-        <Panel key={id} title={name} description={note}>
-          <ul className="grid gap-5">
-            {rows.map((row, index) => (
-              <Version
-                key={row.ref}
-                row={row}
-                title={`${index + 1}. ${row.name ?? ""}`}
-                label={`${name} ${index + 1}`}
-                paperRunEnds={paperRunEnds}
-                strategiesOn={strategiesOn}
-                canAdd={canAdd}
-              />
-            ))}
-          </ul>
-        </Panel>
-      ))}
-      <Panel
-        title="Your own"
-        description="Rules that you committed on the Backtest page, and others that a bot has traded"
-        action={<MoreLink href="/backtest">Backtest</MoreLink>}
-      >
-        {own.length === 0 ? (
+      <div className="grid gap-5">
+        <ContractChoiceBar
+          tickers={[
+            ...seriesOnShelves(rows),
+            ...(tracks ?? []).map(({ series }) => series),
+          ]}
+          choice={choice}
+          onChange={setChoice}
+        />
+        {shelves.length === 0 ? (
           <EmptyState
-            title="None yet"
-            description="Change a rule on the Backtest page, test it and commit it. It is then listed here, and a bot can trade it."
+            title="No strategy for these contracts yet"
+            description="The nights test every strategy on the contracts that they have saved days of. One that passes shows up here."
           />
         ) : (
-          <ul className="grid gap-5">
-            {own.map((row) => {
-              const title = row.name ?? "A rule that a bot traded"
-              return (
-                <Version
-                  key={row.ref}
-                  row={row}
-                  title={title}
-                  label={title}
-                  paperRunEnds={paperRunEnds}
-                  strategiesOn={strategiesOn}
-                  canAdd={canAdd}
-                />
-              )
-            })}
-          </ul>
+          <ShelfList
+            shelves={shelves}
+            testedTs={testedTs}
+            assigning={assigning}
+          />
         )}
-      </Panel>
+      </div>
+      {proposals.length > 0 && (
+        <Panel
+          title="What the last days propose"
+          explain="Another version of a strategy that a bot trades did surely better. A bot gets it when you press, and at no other time."
+        >
+          <Proposals
+            proposals={proposals}
+            paperRunEnds={assigning.paperRunEnds}
+          />
+        </Panel>
+      )}
+      <TrackRecord tracks={tracks} choice={choice} />
+      <Setups readings={readings} tests={setupTests} />
+      <Own rows={own} assigning={assigning} />
     </div>
   )
 }
 
-function Version({
-  row,
-  title,
-  label,
-  paperRunEnds,
-  strategiesOn,
-  canAdd,
+function Own({
+  rows,
+  assigning,
 }: {
-  row: StrategyRow
-  title: string
-  label: string
-} & Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd">) {
-  const { note, ref, rule, assigned } = row
-  const savedId = ref.startsWith("saved:") ? ref.slice("saved:".length) : null
+  rows: readonly StrategyRow[]
+  assigning: Assigning
+}) {
   return (
-    <li className="grid min-w-0 content-start gap-5 rounded-xl border bg-card p-5 [--results-surface:var(--card)] md:p-6">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h3 className="text-lg headline">{title}</h3>
-          {note !== null && (
-            <p className="mt-1 text-ui text-muted-foreground">{note}</p>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {savedId !== null && <DeleteSaved id={savedId} name={title} />}
-          <TestLink strategy={ref} />
-        </div>
-      </div>
-      <StrategyResults row={row} title={label} />
-      {rule.order.kind === "wait" && (
-        <p className="text-ui text-muted-foreground">
-          Its orders wait, and a test cannot know whether they would have been
-          filled. Here one counts as filled only when a trade went through its
-          price.
-        </p>
+    <Panel
+      title="Your own"
+      explain="Rules that you committed on the Backtest page, and others that a bot has traded."
+      action={<MoreLink href="/backtest">Backtest</MoreLink>}
+    >
+      {rows.length === 0 ? (
+        <EmptyState
+          size="small"
+          title="None yet"
+          description="Change a rule on the Backtest page, test it and commit it. It is then listed here, and a bot can trade it."
+        />
+      ) : (
+        <ul className="divide-y border-y">
+          {rows.map((row) => (
+            <li key={row.ref}>
+              <Collapsible>
+                <CollapsibleTrigger className="group flex w-full items-start gap-4 py-3.5 text-left hover:bg-muted/40">
+                  <span className="grid min-w-0 flex-1 gap-0.5">
+                    <span className="font-semibold">{row.title}</span>
+                    <span className="text-ui text-soft">{testWords(row)}</span>
+                  </span>
+                  <ChevronDownIcon
+                    aria-hidden="true"
+                    className="mt-1 size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180"
+                  />
+                </CollapsibleTrigger>
+                <CollapsibleContent className="pb-4">
+                  <StrategyDetails row={row} assigning={assigning} />
+                </CollapsibleContent>
+              </Collapsible>
+            </li>
+          ))}
+        </ul>
       )}
-      <Collapsible>
-        <CollapsibleTrigger className="group inline-flex min-h-6 items-center gap-1 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground">
-          The rule
-          <ChevronDownIcon
-            aria-hidden="true"
-            className="size-4 transition-transform group-data-panel-open:rotate-180"
-          />
-        </CollapsibleTrigger>
-        <CollapsibleContent className="mt-3">
-          <RuleSummary rule={rule} />
-        </CollapsibleContent>
-      </Collapsible>
-      <AssignButtons
-        strategy={ref}
-        label={label}
-        assigned={assigned satisfies readonly BotSide[]}
-        paperRunEnds={paperRunEnds}
-        strategiesOn={strategiesOn}
-        canAdd={canAdd}
-      />
-    </li>
+    </Panel>
   )
 }

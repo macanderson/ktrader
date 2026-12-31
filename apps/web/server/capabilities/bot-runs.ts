@@ -5,29 +5,21 @@
  * Only agents come this way, so `notOurBest` is asked here: it keeps them from giving the
  * bot with real money a strategy that is not among the best. A person uses the pages.
  */
-import { readBot } from "../../app/api/bot/service"
+import { lateSettings, readBot } from "../../app/api/bot/service"
 import { readingOf, send } from "./bot-command"
 import type { BotCommand, BotReading } from "../../app/bot/api"
-import type { BotControl, BotPlan, BotStatusDetails } from "@ktrader/core"
+import type { BotControl, BotPlan } from "@ktrader/core"
 import {
   defaultPlan,
   knowsMoney,
   knowsOpenEnds,
   planFor,
-  ruleChecksum,
   usesMoney,
 } from "@ktrader/core"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
-import { legsOf } from "@ktrader/core/plan-legs"
-import { moveProblem, settingsInUse } from "@ktrader/core/release"
-import {
-  bodyHash,
-  findVersion,
-  versionName,
-} from "@ktrader/core/strategy/catalog"
-import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
-import { isOurBest } from "@ktrader/kalshi/setup-parts"
+import { moveProblem } from "@ktrader/core/release"
+import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
 import { dollars } from "@ktrader/ui/lib/format"
 import { LIMIT_FIELDS } from "../../app/bot/limits"
 import {
@@ -56,14 +48,16 @@ import { ruleOf } from "../../app/strategies/names"
 import { planOfWanted, type Wanted } from "./bot-sets"
 import type { Answer } from "../http"
 import { type Changes, type Context, no, yes } from "./handler"
-import { legMarkets, limitNow, plainRule } from "./plain"
+import { notOurBest } from "./our-best"
+import { legMarkets, limitNow } from "./plain"
 import {
   type Detail,
-  BOT,
+  botWords,
   detail,
   money,
   nameOf,
   plan,
+  planDetails,
   ruleDetails,
 } from "./change-words"
 
@@ -125,60 +119,11 @@ const eachOf = (of: BotPlan): string =>
         .map((leg) => `${nameOf(leg.rule)} on ${legMarkets(leg)}`)
         .join("; ")
 
-/** What a plan trades, with a mark for each rule that changes with the smallest part of it. */
-const planDetails = (of: BotPlan): Detail[] =>
-  of.kind === "rule"
-    ? ruleDetails(of.rule)
-    : of.legs.flatMap((leg, index) => [
-        detail(
-          `Strategy ${index + 1}`,
-          `${nameOf(leg.rule)}, named "${leg.id}" in its orders`
-        ),
-        detail(`Trades ${index + 1}`, legMarkets(leg)),
-        detail(`Rule ${index + 1}`, plainRule(leg.rule)),
-        detail(`Fingerprint ${index + 1}`, ruleChecksum(leg.rule)),
-      ])
-
 const NO_SUCH_STRATEGY = no(
   404,
   "no_such_strategy",
   "There is no strategy with this name."
 )
-
-/** Every strategy of a plan on every series it trades, a name each. */
-const tradedBy = (of: BotPlan | null) =>
-  of === null
-    ? []
-    : legsOf(of, DEFAULT_SERIES).flatMap(({ rule, markets }) =>
-        markets.map(({ series }) => ({
-          rule,
-          series,
-          key: `${bodyHash(rule)} ${series}`,
-        }))
-      )
-
-/**
- * Why an agent may not put this plan on the bot with real money. Null when each strategy
- * is one of our best, or is on that bot already, where a person may have put it. On paper
- * an agent tries whatever it likes: that is how the next best one is found.
- */
-function notOurBest(
-  next: BotPlan,
-  held: BotPlan | null,
-  status: Pick<BotStatusDetails, "engine"> | null
-): Answer<never> | null {
-  const has = new Set(tradedBy(held).map(({ key }) => key))
-  const other = tradedBy(next).find(
-    ({ rule, series, key }) => !has.has(key) && !isOurBest(rule, series, status)
-  )
-  return other === undefined
-    ? null
-    : no(
-        403,
-        "not_our_best",
-        `${nameOf(other.rule)} on ${other.series} is not one of our best strategies, so an agent cannot give it to the bot with real money. bot_status lists the best ones under bestSetups. On paper every strategy can run.`
-      )
-}
 
 /** What starting over puts on duty, and the command for it. */
 async function startOverOn(
@@ -211,8 +156,8 @@ export const botRuns: Pick<
   | "bot_move"
 > = {
   bot_start: {
-    async prepare({ side, minutes }, context) {
-      const read = await readingOf(side, context)
+    async prepare({ bot, minutes }, context) {
+      const read = await readingOf(bot, context)
       if (!read.ok) return read
       const reading = read.value
       const { lost = [], planProblem } = reading
@@ -221,7 +166,7 @@ export const botRuns: Pick<
       if (reading.control.plan !== null && planProblem !== null)
         return no(409, "bad_plan", planProblem)
       const refused =
-        side === "real" && reading.control.plan === null
+        reading.side === "real" && reading.control.plan === null
           ? notOurBest(defaultPlan(), null, reading.status)
           : null
       if (refused !== null) return refused
@@ -233,19 +178,19 @@ export const botRuns: Pick<
           ? "until you stop it"
           : `for ${spanWords(minutes * MINUTE)}`
       return plan(
-        `Start ${BOT[side]}, ${until}. It then buys and sells by itself.`,
-        money(side),
+        `Start ${botWords(read.value)}, ${until}. It then buys and sells by itself.`,
+        money(read.value.side),
         ...paperRunEnds(reading),
         ...planDetails(next.plan ?? defaultPlan()),
         ...moneyDetails(usesMoney(next) ? next : { ...next, money: null })
       )
     },
-    run: ({ side, minutes }, context) =>
+    run: ({ bot, minutes }, context) =>
       send(
-        side,
+        bot,
         { kind: "arm", forMs: minutes === null ? null : minutes * MINUTE },
         context,
-        `Started ${BOT[side]}.`
+        (name) => `Started ${name}.`
       ),
   },
 
@@ -274,21 +219,23 @@ export const botRuns: Pick<
         "paper",
         { kind: "paper_run", starts: true },
         context,
-        "Started the paper run."
+        () => "Started the paper run."
       ),
   },
 
   bot_start_over: {
     async prepare(input, context) {
-      const read = await readingOf("paper", context)
+      const read = await readingOf(input.bot, context)
       if (!read.ok) return read
-      const { status } = read.value
+      const { status, side } = read.value
+      if (side === "real")
+        return no(400, "bad_request", "Only a bot on paper can start over.")
       if (!knowsMoney(status)) return no(409, "old_bot", OLD_BOT)
       if (!knowsOpenEnds(status)) return no(409, "old_bot", OLD_FOR_OPEN_ENDS)
       const wanted = await startOverOn(input, read.value, context)
       if (!wanted.ok) return wanted
       return plan(
-        "Start the bot on paper over, in a new paper account, until you stop it.",
+        `Start ${botWords(read.value)} over, in a new paper account, until you stop it.`,
         money("paper"),
         detail(
           "Paper account",
@@ -300,33 +247,35 @@ export const botRuns: Pick<
       )
     },
     async run(input, context) {
-      const read = await readingOf("paper", context)
+      const read = await readingOf(input.bot, context)
       if (!read.ok) return read
       const wanted = await startOverOn(input, read.value, context)
       return wanted.ok
         ? send(
-            "paper",
+            input.bot,
             wanted.value.command,
             context,
-            "Started the bot on paper over."
+            (name) => `Started ${name} over.`
           )
         : wanted
     },
   },
 
   bot_assign_strategy: {
-    async prepare({ side, strategy }, context) {
-      const read = await readingOf(side, context)
+    async prepare({ bot, strategy }, context) {
+      const read = await readingOf(bot, context)
       if (!read.ok) return read
-      const rule = await ruleOf(strategy, await context.tools.bot(side))
+      const rule = await ruleOf(strategy, await context.tools.bot("paper"))
       if (rule === null) return NO_SUCH_STRATEGY
       const { control, status } = read.value
       const refused =
-        side === "real" ? notOurBest(planFor(rule), control.plan, status) : null
+        read.value.side === "real"
+          ? notOurBest(planFor(rule), control.plan, status)
+          : null
       if (refused !== null) return refused
       return plan(
-        `Put another strategy on duty for ${BOT[side]}.`,
-        money(side),
+        `Put another strategy on duty for ${botWords(read.value)}.`,
+        money(read.value.side),
         detail(
           "Strategy now",
           planName(read.value.control.plan ?? defaultPlan())
@@ -343,35 +292,35 @@ export const botRuns: Pick<
         )
       )
     },
-    run: ({ side, strategy, onPlan }, context) =>
+    run: ({ bot, strategy, onPlan }, context) =>
       send(
-        side,
+        bot,
         { kind: "assign", strategy, ...(onPlan !== undefined && { onPlan }) },
         context,
-        `Assigned the strategy to ${BOT[side]}.`
+        (name) => `Assigned the strategy to ${name}.`
       ),
   },
 
   bot_assign_strategies: {
-    async prepare({ side, strategies }, context) {
-      const read = await readingOf(side, context)
+    async prepare({ bot, strategies }, context) {
+      const read = await readingOf(bot, context)
       if (!read.ok) return read
       const { control, status } = read.value
       const made = await planOfWanted(
         strategies,
         control.plan,
         status,
-        await context.tools.bot(side)
+        await context.tools.bot("paper")
       )
       if (!made.ok) return made
       const refused =
-        side === "real"
+        read.value.side === "real"
           ? notOurBest(made.value.plan, control.plan, status)
           : null
       if (refused !== null) return refused
       return plan(
-        `Put other strategies on duty for ${BOT[side]}, in place of all it has.`,
-        money(side),
+        `Put other strategies on duty for ${botWords(read.value)}, in place of all it has.`,
+        money(read.value.side),
         detail("Strategies now", eachOf(control.plan ?? defaultPlan())),
         ...planDetails(made.value.plan),
         ...(paperRunStart(control) === null
@@ -380,26 +329,26 @@ export const botRuns: Pick<
         detail("What it does", planEditLines(read.value).join(" "))
       )
     },
-    async run({ side, strategies, onPlan }, context) {
-      const read = await readingOf(side, context)
+    async run({ bot, strategies, onPlan }, context) {
+      const read = await readingOf(bot, context)
       if (!read.ok) return read
       const { control, status } = read.value
       const made = await planOfWanted(
         strategies,
         control.plan,
         status,
-        await context.tools.bot(side)
+        await context.tools.bot("paper")
       )
       return made.ok
         ? send(
-            side,
+            bot,
             {
               kind: "assign_set",
               legs: made.value.legs,
               ...(onPlan !== undefined && { onPlan }),
             },
             context,
-            `Assigned the strategies to ${BOT[side]}.`
+            (name) => `Assigned the strategies to ${name}.`
           )
         : made
     },
@@ -422,15 +371,14 @@ export const botRuns: Pick<
       const read = await readingOf("paper", context)
       if (!read.ok) return read
       const { release, now } = read.value
-      // Both bots move, and the settings for real money can hold what an older version does not read.
-      // When nobody can read them, no bot trades by them. That may not hold up a move.
+      // Says in words when the settings for real money do not answer.
       const readReal = await readBot(await context.tools.bot("real"))
       if (!readReal.ok) return readReal
       const problem = moveProblem(
         release,
         { commit: to, strategies: { paper, real } },
         now,
-        settingsInUse(readReal.value.control.money)
+        await lateSettings(await context.tools.bot("real"))
       )
       if (release === null || problem !== null)
         return no(409, "not_ready", problem ?? "No other version is ready.")
@@ -456,7 +404,7 @@ export const botRuns: Pick<
         "paper",
         { kind: "move", commit: to, strategies: { paper, real } },
         context,
-        "Asked the bot's server to move to the other version."
+        () => "Asked the bot's server to move to the other version."
       ),
   },
 }

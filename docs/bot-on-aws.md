@@ -373,7 +373,7 @@ image has to be public, because the server fetches it without a login: on GitHub
 package `ktrader-bot`, Package settings, Change visibility. Until then the page says
 that the server cannot fetch new versions. CI warns about it too.
 
-**When nothing new shows up**, the panel "Version" under Setup says why. On the server,
+**When nothing new shows up**, the panel "Version" under Settings says why. On the server,
 `journalctl -u ktrader-bot-releases -n 50` has the details.
 
 **By hand.** On your own computer, in the folder of this repository:

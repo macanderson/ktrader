@@ -11,6 +11,7 @@ import { type Db, ensureSchema } from "./client"
 import type { Page } from "./paging"
 import { deletePaperRun, listDeletedRuns } from "./deleted-runs"
 import * as inPersonal from "./personal"
+import { listRunFills } from "./run-record"
 import * as schema from "./schema"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
@@ -26,7 +27,12 @@ import {
 import type { Viewer } from "./viewer"
 
 /** Every function that reads or writes the rows of one person. */
-const personal = { ...inPersonal, deletePaperRun, listDeletedRuns }
+const personal = {
+  ...inPersonal,
+  deletePaperRun,
+  listDeletedRuns,
+  listRunFills,
+}
 
 const first: Viewer = { userId: "first", role: "owner" }
 const second: Viewer = { userId: "second", role: "member" }
@@ -125,12 +131,17 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
     personal.findLockedTrial(db, who, "windows", hashOf(n)),
   listTrials: (who) => personal.listTrials(db, who),
   listRuns: (who) => personal.listRuns(db, who),
+  listNewestRuns: (who) => personal.listNewestRuns(db, who),
   getRun: (who) => personal.getRun(db, who, "run-1"),
   listOrders: (who) => personal.listOrders(db, who, "run-1"),
   listTradeTallies: (who) => personal.listTradeTallies(db, who, "paper"),
   listLegTallies: (who) => personal.listLegTallies(db, who, "paper"),
   listOrderTallies: (who) => personal.listOrderTallies(db, who, "paper"),
   listFills: (who) => personal.listFills(db, who, "run-1"),
+  listRunFills: async (who) =>
+    (await personal.listRunFills(db, who, [{ id: "run-1", mode: "paper" }])).of(
+      "run-1"
+    ),
   listEquity: (who) => personal.listEquity(db, who, "run-1"),
   listDeletedRuns: (who) => personal.listDeletedRuns(db, who),
   listAlerts: (who) => personal.listAlerts(db, who),
@@ -443,6 +454,29 @@ describe("the bot's record", () => {
   const save = (id: string, history: Partial<inPersonal.BotHistory>) =>
     personal.saveBotHistory(db, first, { run: run({ id }), ...history })
 
+  it("counts the runs of one bot on the list alone when it is named", async () => {
+    const own = newRunId(false, NOW, "b00001")
+    const old = newRunId(false, NOW)
+    for (const id of [own, old])
+      await save(id, { fills: [fill()], orders: [order()] })
+    for (const [botId, id] of [
+      ["b00001", own],
+      ["paper", old],
+    ] as const) {
+      const trades = await personal.listTradeTallies(db, first, "paper", {
+        botId,
+      })
+      const legs = await personal.listLegTallies(db, first, "paper", { botId })
+      const orders = await personal.listOrderTallies(db, first, "paper", {
+        botId,
+      })
+      expect([...trades, ...legs, ...orders].map(({ runId }) => runId)).toEqual(
+        [id, id, id]
+      )
+    }
+    expect(await personal.listTradeTallies(db, first, "paper")).toHaveLength(2)
+  })
+
   it("adds the fills of a market up and names its result once it is known", async () => {
     await db
       .insert(schema.outcomes)
@@ -494,10 +528,16 @@ describe("the bot's record", () => {
         fees: 90_000,
       },
     ])
-    expect(await personal.listTradeTallies(db, first, "paper", 1)).toHaveLength(
-      1
-    )
+    expect(
+      await personal.listTradeTallies(db, first, "paper", { limit: 1 })
+    ).toHaveLength(1)
     expect(await personal.listTradeTallies(db, first, "demo")).toEqual([])
+    const only = await personal.listTradeTallies(db, first, "paper", {
+      runId: "run-2",
+    })
+    expect(only.map(({ runId, ticker }) => [runId, ticker])).toEqual([
+      ["run-2", "WON"],
+    ])
   })
 
   it("adds the fills up for each strategy of a set, as the ids of its orders name it", async () => {
@@ -575,14 +615,26 @@ describe("the bot's record", () => {
       expect(sum((part) => part.fees)).toBe(fees)
       expect(Math.max(...parts.map((part) => part.ts))).toBe(ts)
     }
-    expect(await personal.listLegTallies(db, first, "paper", 3)).toHaveLength(3)
+    // A bot of the list has its name at the end of its runs. The others are of the old one.
+    const named = "rmjq2x0abb0000z"
+    await save(named, {
+      fills: [bought(window, sent(named, "btc", window, 1))],
+    })
+    const of = async (botId: string) =>
+      (await personal.listLegTallies(db, first, "paper", { botId })).length
+    expect(await of("b0000z")).toBe(1)
+    expect(await of("paper")).toBe(8)
     expect(await personal.listLegTallies(db, first, "demo")).toEqual([])
     expect(await personal.listLegTallies(db, second, "paper")).toEqual([])
   })
 
-  it("counts what became of the orders of each run", async () => {
-    const ended = (id: string, status: Order["status"], filledQty: number) =>
-      order({ clientId: id, status, qty: 300, filledQty })
+  it("counts what became of the orders of each run, on each series by itself", async () => {
+    const ended = (
+      id: string,
+      status: Order["status"],
+      filledQty: number,
+      ticker = "KXBTC15M-1"
+    ) => order({ clientId: id, status, qty: 300, filledQty, ticker })
     await save("run-1", {
       orders: [
         ended("a", "filled", 300),
@@ -590,11 +642,14 @@ describe("the bot's record", () => {
         ended("c", "canceled", 0),
         ended("d", "rejected", 0),
         ended("e", "resting", 100),
+        ended("f", "filled", 300, "KXEURUSD15M-1"),
       ],
     })
-    expect(await personal.listOrderTallies(db, first, "paper")).toEqual([
+    const found = await personal.listOrderTallies(db, first, "paper")
+    expect(found.sort((a, b) => (a.series < b.series ? -1 : 1))).toEqual([
       {
         runId: "run-1",
+        series: "KXBTC15M",
         sent: 5,
         filled: 1,
         partly: 1,
@@ -602,6 +657,10 @@ describe("the bot's record", () => {
         open: 1,
         qty: 1_500,
         filledQty: 500,
+      },
+      {
+        ...{ runId: "run-1", series: "KXEURUSD15M", sent: 1, filled: 1 },
+        ...{ partly: 0, unfilled: 0, open: 0, qty: 300, filledQty: 300 },
       },
     ])
     expect(await personal.listOrderTallies(db, first, "live")).toEqual([])
@@ -644,6 +703,33 @@ describe("the bot's history", () => {
     expect((await personal.listRuns(db, first)).rows).toEqual([
       run({ pnl: 5, updatedTs: NOW + 10, endedTs: NOW + 10 }),
     ])
+  })
+
+  it("lists the orders on some series alone, page by page", async () => {
+    const tickers = [
+      "KXBTC15M-1",
+      "KXEURUSD15M-1",
+      "KXEURUSDAH-1",
+      "KXBTC15M-2",
+    ]
+    await save({
+      orders: tickers.map((ticker, at) =>
+        order({ clientId: `order-${at}`, ticker, createdTs: NOW + at })
+      ),
+    })
+    const listed = async (series: string[], cursor: string | null = null) => {
+      const { rows, next } = await personal.listOrders(db, first, "run-1", {
+        ...{ series, cursor, limit: 1 },
+      })
+      return { tickers: rows.map(({ ticker }) => ticker), next }
+    }
+    const page = await listed(["KXBTC15M"])
+    expect(page.tickers).toEqual(["KXBTC15M-2"])
+    const last = await listed(["KXBTC15M"], page.next)
+    expect(last).toEqual({ tickers: ["KXBTC15M-1"], next: null })
+    // A series whose name only begins the same way is another one.
+    expect((await listed(["KXEURUSD15M"])).next).toBeNull()
+    expect((await listed([])).tickers).toEqual([])
   })
 
   it("keeps the first version of a fill and of a point in time", async () => {
@@ -807,6 +893,27 @@ describe("the bot's history", () => {
     expect(await of("real")).toEqual([real])
     for (const row of (await personal.listRuns(db, first)).rows)
       expect(await of(botOfRun(row))).toContain(row.id)
+  })
+
+  it("gives a run on the demo exchange to the bot on paper, and finds the newest of every bot", async () => {
+    const at = (ts: number, botId?: string) => newRunId(false, NOW + ts, botId)
+    const runs = [
+      { id: at(0), mode: "paper" as const },
+      { id: at(1), mode: "demo" as const },
+      { id: at(2, "b00001"), mode: "paper" as const },
+      { id: at(3, "b00001"), mode: "paper" as const },
+      { id: newRunId(true, NOW + 4), mode: "live" as const },
+    ]
+    for (const [index, { id, mode }] of runs.entries())
+      await save({ run: run({ id, mode, startedTs: NOW + index }) })
+    const newest = await personal.listNewestRuns(db, first)
+    expect(newest.map((one) => [botOfRun(one), one.id]).sort()).toEqual([
+      ["b00001", at(3, "b00001")],
+      ["paper", at(1)],
+      ["real", newRunId(true, NOW + 4)],
+    ])
+    const { rows } = await personal.listRuns(db, first, { botId: "paper" })
+    expect(rows.map(({ id }) => id)).toEqual([at(1), at(0)])
   })
 
   it("cannot be attached to somebody else's run, not even by hand", async () => {

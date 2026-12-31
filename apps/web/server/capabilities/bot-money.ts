@@ -22,7 +22,6 @@ import {
   needsShares,
   settingsNow,
 } from "../../app/bot/money"
-import type { BotSide } from "../../app/bot/side"
 import {
   NO_MOVES_THERE,
   OLD_FOR_MOVE_CASH,
@@ -116,10 +115,11 @@ export const limitChanges = (
 
 /** The money settings as they will be, from what is there and what was asked. */
 export function nextMoney(
-  input: Parameters<Changes["bot_set_money"]["prepare"]>[0],
+  input: Omit<Parameters<Changes["bot_set_money"]["prepare"]>[0], "bot">,
   reading: BotReading
 ): Answer<Extract<BotCommand, { kind: "money" }>> {
-  const { side, sizing, followsEdge } = input
+  const { sizing, followsEdge } = input
+  const { side } = reading
   const now = settingsNow(reading)
   const newAccount = input.paperAccountDollars !== undefined
   if (newAccount && side === "real")
@@ -197,12 +197,11 @@ export function nextMoney(
  * shares of the account too, so the limits go with them.
  */
 export function nextLimits(
-  side: BotSide,
   asked: LimitsAsked,
   reading: BotReading
 ): Answer<Extract<BotCommand, { kind: "money" | "limits" }>> {
   if (usesMoney(reading.control) && knowsMoney(reading.status))
-    return nextMoney({ side, limits: asked }, reading)
+    return nextMoney({ limits: asked }, reading)
   const next = withLimits(settingsNow(reading), asked)
   if (!next.ok) return next
   return Object.keys(next.value.shares).length > 0

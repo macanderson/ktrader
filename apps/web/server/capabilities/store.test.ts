@@ -36,7 +36,7 @@ async function make(from: number, count: number): Promise<void> {
       list = ask(list, {
         id,
         capability: "bot_stop",
-        input: { side: "paper" },
+        input: { bot: "paper" },
         summary: `Change ${String(n)}.`,
         details: [],
         via: "cli",

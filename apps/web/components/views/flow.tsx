@@ -36,12 +36,12 @@ import { type Column, DataTable } from "@/components/data-table"
 import { useClock } from "@/components/live-provider"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
-import { RowsSkeleton } from "@/components/views/now"
+import { RowsSkeleton } from "@/components/rows-skeleton"
 import { emptyOrdersNotice, flowNotice } from "@/lib/flow-notice"
 import { useDesk, useLiveState, useOrders, useProblem } from "@/lib/live"
 import { type FlowWindow, flowWindow } from "@/lib/live/parts"
 import { offTitle } from "@/lib/live/problem-words"
-import { tickerName } from "@/lib/records"
+import { tickerMoment } from "@/lib/records"
 
 /**
  * Two columns on a wide screen: the window with the history under it, and the
@@ -191,10 +191,13 @@ function WindowFlow({ window, span }: { window: FlowWindow; span: Span }) {
   return (
     <Panel
       title={`${timeRange(openTs, closeTs)} window`}
-      description={
-        flow && !notice && flowFrom !== null && span === "all"
-          ? `Counted since ${timeOfDay(flowFrom)}. Trades from before are missing`
-          : "Dollars on YES minus dollars on NO, by order size"
+      explain="Dollars on YES minus dollars on NO, by order size."
+      fact={
+        flow &&
+        !notice &&
+        flowFrom !== null &&
+        span === "all" &&
+        `Counted since ${timeOfDay(flowFrom)}. Trades from before are missing`
       }
       action={<MoreLink href="/journal">Who was right?</MoreLink>}
     >
@@ -229,12 +232,12 @@ function FlowNumbers({ flow }: { flow: FlowStats }) {
             : `${percent(Math.abs(flow.imbalance))} ${lean > 0 ? "YES" : "NO"}`
         }
         direction={lean === 0 ? undefined : lean > 0 ? "up" : "down"}
-        note="0% is even, 100% is all one way"
+        explain="0% is even, 100% is all one way."
       />
       <StatTile
         label="Sweeps"
         value={String(flow.sweeps)}
-        note="Orders that took 3 or more price levels"
+        explain="Orders that took 3 or more price levels."
       />
       <StatTile
         label="Pace"
@@ -244,7 +247,7 @@ function FlowNumbers({ flow }: { flow: FlowStats }) {
       <StatTile
         label="Near-certain"
         value={compactDollars(flow.tailCost)}
-        note="Spent at 90¢ and up, or 10¢ and down"
+        explain="Spent at 90¢ and up, or 10¢ and down."
       />
     </StatRow>
   )
@@ -263,7 +266,7 @@ function Orders({ window }: { window: FlowWindow }) {
   return (
     <Panel
       title="Orders"
-      description="Sizes are about the order. The tape never says who."
+      explain="Sizes are about the order. The tape never says who."
       action={
         <Segmented
           label="Which orders"
@@ -290,7 +293,7 @@ function FlowHeader({ action }: { action?: React.ReactNode }) {
   return (
     <PageHeader
       title="Flow"
-      description="Where the money goes in the window that is trading now, and where it went before."
+      explain="Where the money goes in the window that is trading now, and where it went before."
       action={action}
     />
   )
@@ -318,7 +321,7 @@ export function FlowHistoryView({ reading }: { reading: FlowHistoryReading }) {
     return (
       <Panel
         title="By order size"
-        description="What each order size did in finished markets"
+        explain="What each order size did in finished markets."
       >
         <EmptyState
           icon={<HistoryIcon />}
@@ -341,7 +344,8 @@ export function FlowHistoryView({ reading }: { reading: FlowHistoryReading }) {
     <>
       <Panel
         title="By order size"
-        description={`Markets that finished since ${dayOfYear(from)}. Up to a quarter of an hour behind`}
+        explain="What each order size did in finished markets. Up to a quarter of an hour behind."
+        fact={`Since ${dayOfYear(from)}`}
       >
         {totals.length > 0 ? (
           <Totals totals={totals} />
@@ -424,7 +428,7 @@ function Days({ days }: { days: FlowHistoryData["days"] }) {
   return (
     <Panel
       title="Day by day"
-      description="Trading days in New York, newest first"
+      explain="Trading days in New York."
       action={
         <Segmented
           label="Which order size"
@@ -482,7 +486,7 @@ function PastOrders({ orders }: { orders: readonly ParentOrder[] }) {
   return (
     <Panel
       title="Past big orders"
-      description="Whale and mega orders in finished markets, newest first"
+      explain="Whale and mega orders in finished markets."
       action={
         <Segmented
           label="Which order size"
@@ -513,7 +517,7 @@ function PastOrders({ orders }: { orders: readonly ParentOrder[] }) {
               {
                 head: "Contract",
                 wideOnly: true,
-                cell: ({ ticker }) => tickerName(ticker),
+                cell: ({ ticker }) => tickerMoment(ticker),
               },
               {
                 head: "Size",

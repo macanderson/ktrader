@@ -289,7 +289,7 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
           value={known(trades.winRate, (rate) => percent(rate, 1))}
           note={
             trades.neededWinRate === null
-              ? "Trades that made money"
+              ? null
               : `Breaks even at ${percent(trades.neededWinRate, 1)}`
           }
         />
@@ -314,7 +314,6 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
               ? counted(n, "win", "wins")
               : counted(n, "loss", "losses")
           )}
-          note="In a row, up to the newest result"
         />
       </StatRow>
       <WinBar trades={trades} />
@@ -336,10 +335,10 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
               factor === "endless" ? "∞" : decimal(factor, 2)
             )}
             note={
-              trades.profitFactor === "endless"
-                ? `${paidDollars(trades.won)} won, nothing lost yet`
-                : "Dollars won for each dollar lost"
+              trades.profitFactor === "endless" &&
+              `${paidDollars(trades.won)} won, nothing lost yet`
             }
+            explain="Dollars won for each dollar lost. Above 1 the trades made money."
           />
           <StatTile
             label="Best trade"
@@ -376,7 +375,7 @@ function Stats({ view, own }: { view: RecordView; own: readonly OwnTrade[] }) {
           <StatTile
             label="Return"
             value={known(trades.returnOnPaid, (share) => percent(share, 1))}
-            note="Profit for the money paid"
+            explain="Profit as a share of the money paid."
           />
         </StatRow>
       </Group>
@@ -453,7 +452,7 @@ export function Runs({
   return (
     <Panel
       title="Runs"
-      description="A run lasts from a start of the bot to its end. Choose one to see its profit and its orders below"
+      explain="A run lasts from a start of the bot to its end. Choose one to see its profit and its orders below."
     >
       <div className="max-h-96 overflow-y-auto">
         <DataTable
@@ -565,10 +564,17 @@ export function BotRecord({
   return (
     <Panel
       title="Trade record"
-      description={
-        ready
-          ? `One trade is one market, however many orders it took. All of these are ${MODE_NOTE[ready.mode]}.`
-          : "Wins, losses and orders so far"
+      explain={
+        <>
+          <p>
+            One trade is one market, however many orders it took.
+            {ready && ` All of these are ${MODE_NOTE[ready.mode]}.`}
+          </p>
+          <p>
+            The bot saves its trades about every 15 minutes, so the newest ones
+            can be missing.
+          </p>
+        </>
       }
       action={
         ready?.run && (
@@ -594,11 +600,6 @@ export function BotRecord({
         ) : (
           <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
             <Stats view={view} own={own?.state === "ready" ? own.trades : []} />
-            <p className="text-xs text-muted-foreground">
-              The bot saves its trades about every 15 minutes, so the newest
-              ones can be missing.
-              {ready.isCut && " Only the newest 5,000 trades are counted."}
-            </p>
           </div>
         )
       ) : record?.state === "no_database" ? (

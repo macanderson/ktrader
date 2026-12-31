@@ -3,7 +3,11 @@ import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { contractKind } from "@ktrader/core/rule"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { backtestHash } from "@ktrader/core/rules/trade-hash"
-import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
+import {
+  OFFERED_VERSIONS,
+  STRATEGY_VERSIONS,
+  versionName,
+} from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import { FIRST_ACCOUNT } from "./account"
@@ -62,8 +66,10 @@ const dataset = (
   ...changes,
 })
 
-const [once, , , favorites] = STRATEGY_VERSIONS
+const [once, favorites] = OFFERED_VERSIONS
 if (!once || !favorites) throw new Error("the strategies are gone")
+const ONCE = `version:${once.id}`
+const FAVORITES = `version:${favorites.id}`
 
 const saved = (
   id: string,
@@ -80,12 +86,8 @@ const saved = (
 
 describe("the rules to start from", () => {
   it("are the owner's own, then ktrader's strategies, for this kind of market only", () => {
-    const forHours = STRATEGY_VERSIONS.filter(
+    const forHours = OFFERED_VERSIONS.filter(
       ({ rule }) => contractKind(rule.market) === "above"
-    )
-    // One that takes each level by itself, and one that takes an hour as a whole.
-    expect(new Set(forHours.map(({ rule }) => rule.market))).toEqual(
-      new Set(["above", "ladder"])
     )
     const [hourly] = forHours
     if (!hourly) throw new Error("no hourly strategy")
@@ -102,8 +104,11 @@ describe("the rules to start from", () => {
       true
     )
     expect(quarter.every(({ rule }) => rule.market === "updown")).toBe(true)
-    expect(quarter.map(({ value }) => value)).toContain(
-      "version:learned-odds@1"
+    // Each version that is offered, and none that is not.
+    expect(quarter.slice(1).map(({ value }) => value)).toEqual(
+      OFFERED_VERSIONS.filter(({ rule }) => rule.market === "updown").map(
+        ({ id }) => `version:${id}`
+      )
     )
 
     const hour = ruleChoices(dataset("above"), rules)
@@ -123,7 +128,7 @@ describe("the form", () => {
   it("opens with the first rule for the data, on all of its open days", () => {
     expect(settingsFor(dataset(), [])).toEqual({
       datasetId: "btc-15m",
-      source: "version:learned-odds@1",
+      source: ONCE,
       draft: once.rule,
       firstDay: "2026-10-05",
       lastDay: "2026-10-09",
@@ -151,26 +156,24 @@ describe("the form", () => {
 
   it("opens with the rule that a link names, on the data it is for", () => {
     const both = [dataset("updown"), dataset("above")]
-    const [hourly] = STRATEGY_VERSIONS.filter(
-      ({ rule }) => rule.market === "above"
-    )
-    if (!hourly) throw new Error("no hourly strategy")
-    expect(settingsWith("version:learned-odds@4", both, [])).toMatchObject({
+    expect(settingsWith(FAVORITES, both, [])).toMatchObject({
       datasetId: "btc-15m",
-      source: "version:learned-odds@4",
+      source: FAVORITES,
       draft: favorites.rule,
     })
-    expect(settingsWith(`version:${hourly.id}`, both, [])).toMatchObject({
-      datasetId: "btc-hourly",
-      draft: hourly.rule,
-    })
+    const byLevel = { ...favorites.rule, market: "above" } as const
+    expect(
+      settingsWith("saved:level", both, [saved("level", byLevel)])
+    ).toMatchObject({ datasetId: "btc-hourly", draft: byLevel })
     expect(settingsWith("version:ladder-above-98@1", both, [])).toMatchObject({
       datasetId: "btc-hourly",
       draft: { market: "ladder" },
     })
     expect(settingsWith("saved:a", both, [saved("a")])?.source).toBe("saved:a")
     expect(settingsWith("saved:gone", both, [])).toBeNull()
-    expect(settingsWith("version:learned-odds@4", [], [])).toBeNull()
+    // A bot can still trade it, but nobody starts a new test from it.
+    expect(settingsWith("version:learned-odds@1", both, [])).toBeNull()
+    expect(settingsWith(FAVORITES, [], [])).toBeNull()
   })
 
   it("has nothing to open with when no rule fits the data", () => {
@@ -183,7 +186,7 @@ describe("the form", () => {
     const choices = ruleChoices(dataset(), [])
     const settings = settingsFor(dataset(), [])
     if (!settings) throw new Error("no settings")
-    expect(sourceOf(settings, choices)).toBe("version:learned-odds@1")
+    expect(sourceOf(settings, choices)).toBe(ONCE)
 
     const changed = {
       ...settings,
@@ -199,14 +202,14 @@ describe("the form", () => {
       ...changed,
       draft: withValue(changed.draft, "cooldown", once.rule.cooldown),
     }
-    expect(sourceOf(undone, choices)).toBe("version:learned-odds@1")
+    expect(sourceOf(undone, choices)).toBe(ONCE)
 
     const other = withRule(
       changed,
       choices.find((c) => c.rule === favorites.rule)
     )
     expect(other).toMatchObject({
-      source: "version:learned-odds@4",
+      source: FAVORITES,
       draft: favorites.rule,
       firstDay: "2026-10-05",
     })
@@ -215,8 +218,11 @@ describe("the form", () => {
 })
 
 describe("a Kelly size from before the cap", () => {
+  // A rule that buys once, whatever the size: the ones that buy in turns have a fixed number.
+  const [first] = STRATEGY_VERSIONS
+  if (!first) throw new Error("the strategies are gone")
   const old = {
-    ...once.rule,
+    ...first.rule,
     size: { kind: "kelly", fraction: 0.25, maxDollars: 20 },
   } as const
   const rules = [saved("a", old, 5)]

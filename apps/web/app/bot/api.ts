@@ -37,6 +37,7 @@ import type {
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import type { BotRelease, StrategyPicks } from "@ktrader/core/release"
+import type { TradedPart } from "@ktrader/core/strategy/traded-parts"
 
 import type { SetLeg } from "./plan-set"
 import type { BotSide } from "./side"
@@ -173,6 +174,10 @@ export type Storage = "blob" | "folder" | "memory"
 
 /** The bot as it stands: its commands and its last status. Read again every few seconds. */
 export interface BotReading {
+  /** Its id on the list of bots. */
+  bot: string
+  /** Its name on the list. Null for the two from before the list: `side` says which. */
+  name: string | null
   /** Which of the two bots this is. */
   side: BotSide
   /** The stand-in that was read, by name. Null for the deployment's own storage. */
@@ -205,7 +210,7 @@ export interface BotReading {
   release: BotRelease | null
 }
 
-/** The newest nightly test of a setup of the card "Our best setup": one new account that trades all of it. */
+/** The newest nightly test of one of our setups: one new account that trades all of it. */
 export type SetupTest =
   | {
       /** How many days of prices it had, with the first open and the last close of them. */
@@ -267,7 +272,10 @@ export type OrderHistory =
   | { state: "unreachable" }
   | {
       state: "ready"
-      /** Newest first. */
+      /**
+       * Newest first, and always whole: profit and fees are of every contract of the run,
+       * whatever was chosen. What the chosen ones made in a run is in `TradeRecord.runs`.
+       */
       runs: RunView[]
       /** The run whose orders are listed. Null when there is no run yet. */
       runId: string | null
@@ -275,7 +283,10 @@ export type OrderHistory =
       orders: Order[]
       /** For the next page of orders. Null when these are the last. */
       older: string | null
-      /** The run's profit after fees over time, oldest first. */
+      /**
+       * The run's profit after fees over time, oldest first. For a choice of contracts it
+       * is what their trades had made each time a market of theirs ended.
+       */
       equity: EquityPoint[]
     }
 
@@ -285,7 +296,16 @@ export interface RecordView {
   orders: OrderStats
   /** The newest trades, newest first. */
   recent: BotTrade[]
+  /**
+   * What each strategy made on each series, the bot's plan first. Profit and fees of all
+   * parts together are those of `trades`. `factsOf` in `@ktrader/kalshi/contract-kinds` says
+   * the class, asset and kind of a series.
+   */
+  parts: TradedPart[]
 }
+
+/** The sums of a record, without what they are made of. */
+export type RecordSums = Pick<RecordView, "trades" | "orders">
 
 /** One run in a line: what it bought and what that brought. */
 export interface RunSum {
@@ -301,11 +321,11 @@ export interface RunSum {
   filled: number
   /** Contracts that changed hands. */
   qty: Qty
-  /** Profit after fees, in micro-dollars, as the bot booked it. */
+  /** Profit after fees, in micro-dollars, as the bot booked it. For a choice of contracts, what their trades with a result made. */
   pnl: Micros
 }
 
-/** The bot's record: wins, losses and what its orders came to. */
+/** The bot's record: wins, losses and what its orders came to. `all`, `run` and `runs` count the contracts that were chosen. */
 export type TradeRecord =
   | { state: "no_database" }
   | { state: "unreachable" }
@@ -317,10 +337,10 @@ export type TradeRecord =
       all: RecordView
       /** The newest run in this mode. Null when there is none. */
       run: RecordView | null
+      /** The sums of every contract, whatever was chosen. The same as those above while nothing is. */
+      every: { all: RecordSums; run: RecordSums | null }
       /** The newest runs one by one, newest first. */
       runs: RunSum[]
-      /** True when there are more trades than were read, so the oldest are left out. */
-      isCut: boolean
     }
 
 export type CommandList =
@@ -398,6 +418,9 @@ export type RefusalReason =
   | "bad_price"
   | "not_lost"
   | "not_ready"
+  | "no_such_bot"
+  | "bad_bot"
+  | "series_taken"
 
 /** Why the server said no, in words for the person. */
 export interface Refusal {

@@ -1,5 +1,5 @@
 /**
- * Reads what the nightly tests made of the setups of the card "Our best setup", for the Bot
+ * Reads what the nightly tests made of our setups, for the Strategies
  * page and for the agent's `bot_status`. The page reads it once, with itself: the setups
  * then stand in their order from the start, and no button moves under a finger.
  */

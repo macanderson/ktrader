@@ -304,12 +304,14 @@ describe("the headline", () => {
     ])
   })
 
-  it("does not repeat the checksum that the bot says it trades", () => {
-    expect(
-      said({ note: "Trading the rule r1-abc on paper money." }).lines
-    ).toEqual([
-      "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 28, 5:22 PM.",
+  it("does not repeat what the bot says it trades", () => {
+    for (const note of [
+      "Trading the rule r1-abc on paper money.",
+      "Trading 5 strategies on paper money.",
     ])
+      expect(said({ note }).lines).toEqual([
+        "Trades Learned odds 5: favorites, pays up to 10¢ more with paper money, until Dec 28, 5:22 PM.",
+      ])
   })
 
   it("calls a bot with real money what it calls one on paper", () => {
@@ -568,18 +570,18 @@ describe("the paper run", () => {
       "judged after 1,000, 2,500 and 5,000 orders, and then after every 5,000"
     )
     expect(PAPER_RUN_TERMS).toContain("more than 1.00¢ a contract after fees")
-    expect(words()).toEqual([PAPER_RUN_TERMS])
-    expect(words({}, { armedUntil: 0 })[1]).toBe(
+    expect(words()).toEqual([])
+    expect(words({}, { armedUntil: 0 })[0]).toBe(
       "The bot is stopped. The run goes on when you start it again."
     )
     const before = { paperOpenedTs: 0 }
-    expect(words(before, { armedUntil: 0 })[1]).toBe(
+    expect(words(before, { armedUntil: 0 })[0]).toBe(
       "Its paper account opens when you start the bot."
     )
-    expect(words(before)[1]).toBe(
+    expect(words(before)[0]).toBe(
       "Its paper account opens once everything the old one holds has its result."
     )
-    expect(words({ pnlTotal: -9_950 * DOLLAR })[1]).toBe(
+    expect(words({ pnlTotal: -9_950 * DOLLAR })[0]).toBe(
       "Only $50.00 is left in its paper account, so an order that costs more can no longer go out in full. For a new account, start the bot on a strategy and then on the paper run again."
     )
     expect(words({}, OLD)[0]).toContain("began with the lines of before")
@@ -647,9 +649,8 @@ describe("the paper run", () => {
     expect(actionWords("paper_run", now, NOW)[0]).toBe(goesOn)
     const unknown =
       "How the run stands is not known, because there is no status from the bot."
-    expect(words(null)).toEqual([PAPER_RUN_TERMS, unknown])
+    expect(words(null)).toEqual([unknown])
     expect(words(null, { armedUntil: 0 })).toEqual([
-      PAPER_RUN_TERMS,
       unknown,
       "The bot is stopped. The run goes on when you start it again.",
     ])
@@ -1221,7 +1222,7 @@ const SIGNAL: Extract<SignalLine, { kind: "signal" }> = {
 describe("a line of the signal log", () => {
   it("says what a signal bought, at the price of the side that was bought", () => {
     expect(logWords(entryOf(9, SIGNAL))).toEqual({
-      title: "Signal: buy NO of 2:15 – 2:30 PM",
+      title: "Signal: buy NO of Bitcoin, 2:15 – 2:30 PM",
       detail:
         "The combined odds beat the price by 2.2¢ after the fee. Order for 10 contracts at 37¢.",
     })
@@ -1256,7 +1257,7 @@ describe("a line of the signal log", () => {
         })
       )
     ).toEqual({
-      title: "Signal held back by a limit: buy YES of 2:15 – 2:30 PM",
+      title: "Signal held back by a limit: buy YES of Bitcoin, 2:15 – 2:30 PM",
       detail:
         "The combined odds beat the price by 2.2¢ after the fee. The price is 2.4 seconds old. The limit is 2 seconds.",
     })
@@ -1346,7 +1347,7 @@ describe("a line of the signal log", () => {
       )
     ).toEqual({
       title: "Price 3 minutes after the signal in line 9",
-      detail: "Bid 63¢, offer 65¢ for YES of 2:15 – 2:30 PM.",
+      detail: "Bid 63¢, offer 65¢ for YES of Bitcoin, 2:15 – 2:30 PM.",
     })
     expect(
       logWords(
@@ -1441,6 +1442,7 @@ describe("the result of the chain check", () => {
       title: "The chain check passed",
       detail:
         "All 13 lines were read at 2:22:30 PM. Each follows the one before it and none was changed, and the log ends where the bot says it ends.",
+      open: null,
     })
   })
 
@@ -1451,23 +1453,24 @@ describe("the result of the chain check", () => {
         title: "The chain check passed",
         detail:
           "The newest 3 lines were read at 2:22:30 PM. Each follows the one before it and none was changed, and the log ends where the bot says it ends. The lines up to 12,000 were read by earlier checks.",
+        open: null,
       }
     )
   })
 
   it("says what else was not as it should be", () => {
     const notes = ["The checkpoint does not fit."]
-    for (const ok of [true, false])
-      expect(checkWords({ ...passed, ok, notes }, 13).detail).toMatch(
-        / The checkpoint does not fit\.$/
-      )
+    expect(checkWords({ ...passed, notes }, 13).open).toBe(notes[0])
+    expect(checkWords({ ...passed, ok: false, notes }, 13).detail).toMatch(
+      / The checkpoint does not fit\.$/
+    )
   })
 
   it("does not pass off lines written since as checked", () => {
-    expect(checkWords(passed, 15).detail).toContain(
+    expect(checkWords(passed, 15).open).toBe(
       "2 more lines were written since. Check again to include them."
     )
-    expect(checkWords(passed, 14).detail).toContain(
+    expect(checkWords(passed, 14).open).toContain(
       "1 more line was written since."
     )
   })
@@ -1503,6 +1506,7 @@ describe("the result of the chain check", () => {
       title: "The signal log is broken at line 9",
       detail:
         "Line 9 was changed after it was written. Checked at 2:22:30 PM. From there on the log cannot be trusted. Find out what changed it before you start the bot again.",
+      open: null,
     })
   })
 
@@ -1686,7 +1690,8 @@ describe("the measured edge on the Setup tab", () => {
           note: "Of the size by your settings",
         },
       ],
-      lines: [sentence, SETTING],
+      line: sentence,
+      about: SETTING,
     })
   })
 
@@ -1723,7 +1728,7 @@ describe("the measured edge on the Setup tab", () => {
       ...DEFAULT_MONEY,
       edge: { follows: true, priorOrders: 1, halfLifeDays: 1 },
     }
-    expect(words({ edge }, { money: own })?.lines[1]).toBe(
+    expect(words({ edge }, { money: own })?.about).toBe(
       "The strategy's own estimate counts for 1 settled order, and a result counts half after 1 day."
     )
     const off = {
@@ -1741,16 +1746,15 @@ describe("the measured edge on the Setup tab", () => {
           note: "They do not follow the measured edge",
         },
       ],
-      lines: [
-        "Said by the bot.",
+      line: "Said by the bot.",
+      about:
         "Stakes do not follow the measured edge. The bot measures it all the same, so you can see how the strategy does.",
-      ],
     })
     const fixed = {
       ...DEFAULT_MONEY,
       sizing: { kind: "contracts", contracts: 5 },
     } as const
-    expect(words({ edge: apart }, { money: fixed })?.lines[1]).toBe(
+    expect(words({ edge: apart }, { money: fixed })?.about).toBe(
       "Only a size by the edge follows the measured edge. Your trades have the size you set."
     )
   })
@@ -1758,10 +1762,8 @@ describe("the measured edge on the Setup tab", () => {
   it("says so while the bot has measured nothing", () => {
     const nothing = {
       figures: [],
-      lines: [
-        "The bot says what it measured once it trades a strategy.",
-        SETTING,
-      ],
+      line: "The bot says what it measured once it trades a strategy.",
+      about: SETTING,
     }
     expect(words(null)).toEqual(nothing)
     expect(words({ edge: null })).toEqual(nothing)
@@ -1771,7 +1773,7 @@ describe("the measured edge on the Setup tab", () => {
   it("says that an older bot does not measure it", () => {
     expect(
       edgeWords(reading({ money: DEFAULT_MONEY }, { money: DEFAULT_MONEY }))
-    ).toEqual({ figures: [], lines: [OLD_FOR_EDGE] })
+    ).toEqual({ figures: [], line: OLD_FOR_EDGE, about: null })
   })
 
   it("is not there where the size in the rule trades", () => {
