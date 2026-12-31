@@ -141,6 +141,6 @@ needs `s3:PutObject` below `rest/v1/` of the bucket and nothing else.
 env -i HOME="$HOME" PATH="$PATH" CI=1 go test -race ./...
 ```
 
-Every object in `testdata/` and in the tests is made up. `sql_test.go` runs the files of
+Every object in `madeup_test.go` and in the tests is made up. `sql_test.go` runs the files of
 `sql/` in ClickHouse: the program `clickhouse` in `PATH`, or its path in `CLICKHOUSE`. With
 `CI` set a missing ClickHouse fails the tests, without it they are skipped with a note.

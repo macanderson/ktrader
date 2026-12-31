@@ -160,13 +160,9 @@ func rawFile(t *testing.T, dir, stream string, lines ...string) {
 func TestEveryFieldOfAnObjectIsInItsRow(t *testing.T) {
 	for _, c := range tables {
 		t.Run(c.table, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("testdata", c.kind+".jsonl"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			object := strings.TrimSpace(string(data))
+			object := madeUpObjects[c.kind]
 			var sent map[string]json.RawMessage
-			if err := json.Unmarshal(data, &sent); err != nil {
+			if err := json.Unmarshal([]byte(object), &sent); err != nil {
 				t.Fatal(err)
 			}
 			bare := fmt.Sprintf(`{%q:"A-BARE-ONE"}`, c.key)

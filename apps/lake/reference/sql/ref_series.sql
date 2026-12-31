@@ -7,7 +7,7 @@
 -- Columns carry Kalshi's own field names. `body` is the object byte for byte. `extra` is a
 -- JSON object of the fields that have no column: a field that Kalshi adds lands there. Its
 -- values are written anew by ClickHouse (`2.50` becomes `2.5`), `body` has them as sent.
--- `../sql_test.go` checks every column against `../testdata/series.jsonl`.
+-- `../sql_test.go` checks every column against the object of this kind in `../madeup_test.go`.
 WITH
     substring(line, position(line, '\t') + 1) AS frame,
     -- Cut out, not parsed: a JSON function would write numbers and escapes anew.

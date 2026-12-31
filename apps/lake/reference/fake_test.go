@@ -177,19 +177,16 @@ func (f *fakeKalshi) serve(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `{"%s":[%s],"cursor":%q}`, field, strings.Join(raws, ","), cursor)
 }
 
-// madeUp gives the object of `testdata/<kind>.jsonl` under another name.
+// madeUp gives the object of this kind from madeup_test.go under another name.
 func madeUp(t *testing.T, kind, key, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", kind+".jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := madeUpObjects[kind]
 	var object map[string]json.RawMessage
-	if err := json.Unmarshal(data, &object); err != nil {
+	if err := json.Unmarshal([]byte(data), &object); err != nil {
 		t.Fatal(err)
 	}
 	old := string(object[key])
-	return strings.TrimSpace(strings.Replace(string(data), `"`+key+`":`+old, `"`+key+`":`+strconv.Quote(name), 1))
+	return strings.Replace(data, `"`+key+`":`+old, `"`+key+`":`+strconv.Quote(name), 1)
 }
 
 func market(t *testing.T, name string) thing {
