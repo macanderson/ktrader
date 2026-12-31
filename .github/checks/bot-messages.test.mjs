@@ -506,6 +506,15 @@ describe("the settings that the bot starts with", () => {
     ])
   })
 
+  it("name the authority of our own Postgres in one line once there is one", () => {
+    const pem =
+      "-----BEGIN CERTIFICATE-----\nmade-up\n-----END CERTIFICATE-----"
+    parameter("DATABASE_CA", pem)
+    const line = secrets().find((some) => some.startsWith("DATABASE_CA="))
+    const text = Buffer.from(line.slice("DATABASE_CA=".length), "base64")
+    assert.equal(text.toString("utf8").trim(), pem)
+  })
+
   it("name the bucket with its region and not the Blob store once there is one", () => {
     parameter("DOCUMENTS_BUCKET", "my-bucket")
     const lines = secrets()

@@ -74,7 +74,7 @@ export function poolLimits(size: string | undefined): PoolConfig {
 
 async function open(url: string): Promise<Db> {
   const pool = new Pool({
-    connectionString: withStrictTls(url),
+    ...connectionTo(url, process.env.DATABASE_CA),
     ...poolLimits(process.env.DATABASE_POOL_SIZE),
     connectionTimeoutMillis: 15_000,
     query_timeout: 30_000,
@@ -131,6 +131,32 @@ export function withStrictTls(url: string): string {
     /([?&]sslmode=)(?:prefer|require|verify-ca)\b/,
     "$1verify-full"
   )
+}
+
+/**
+ * How `pg` is told where to connect. `authority` is for a container that has no file to name
+ * in `sslrootcert`, such as the bot's: the certificate of the private authority itself, as PEM
+ * or as base64 of it in one line. Only that authority counts then, whatever the address says.
+ */
+export function connectionTo(
+  url: string,
+  authority: string | undefined
+): Pick<PoolConfig, "connectionString" | "ssl"> {
+  if (!authority) return { connectionString: withStrictTls(url) }
+  const ca = authority.startsWith("-----BEGIN")
+    ? authority
+    : Buffer.from(authority, "base64").toString("utf8")
+  // Node would trust the public authorities instead of saying that this is no certificate.
+  if (!ca.startsWith("-----BEGIN CERTIFICATE-----"))
+    throw new Error("DATABASE_CA is no certificate in PEM form.")
+  const address = new URL(url)
+  // `pg` lets what the address says about TLS win over `ssl`.
+  for (const name of [...address.searchParams.keys()])
+    if (name.startsWith("ssl")) address.searchParams.delete(name)
+  return {
+    connectionString: address.toString(),
+    ssl: { ca, rejectUnauthorized: true },
+  }
 }
 
 /** Where drizzle-kit keeps its own log, so that `drizzle-kit migrate` and the deploy step agree on what has been applied. */

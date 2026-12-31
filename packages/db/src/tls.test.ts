@@ -14,7 +14,7 @@ import { promisify } from "node:util"
 import { Client } from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { withStrictTls } from "./client"
+import { connectionTo } from "./client"
 
 let folder = ""
 const file = (name: string): string => join(folder, name)
@@ -100,9 +100,9 @@ async function serve(certificate: string): Promise<number> {
   return (server.address() as AddressInfo).port
 }
 
-async function connect(url: string): Promise<void> {
+async function connect(url: string, authority?: string): Promise<void> {
   const client = new Client({
-    connectionString: withStrictTls(url),
+    ...connectionTo(url, authority),
     connectionTimeoutMillis: 20_000,
   })
   client.on("error", () => undefined)
@@ -167,6 +167,26 @@ describe("a Postgres with a certificate of a private authority", () => {
         /certificate/
       )
     expect(welcomed).toBe(before)
+  })
+
+  it("is reached with the certificate itself in DATABASE_CA, and checked as strictly", async () => {
+    const pem = readFileSync(file("ours.pem"), "utf8")
+    const inOneLine = Buffer.from(pem).toString("base64")
+    const before = welcomed
+    for (const authority of [pem, inOneLine])
+      for (const query of ["sslmode=verify-full", "sslmode=disable", ""])
+        await connect(at(right, query), authority)
+    expect(welcomed).toBe(before + 6)
+
+    await expect(
+      connect(at(otherName, "sslmode=require"), pem)
+    ).rejects.toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" })
+    const theirs = readFileSync(file("theirs.pem"), "utf8")
+    await expect(connect(at(right, ""), theirs)).rejects.toThrow(/certificate/)
+    await expect(connect(at(right, ""), "not a certificate")).rejects.toThrow(
+      "DATABASE_CA"
+    )
+    expect(welcomed).toBe(before + 6)
   })
 
   it("is also reached with NODE_EXTRA_CA_CERTS, which Node only reads as it starts", async () => {

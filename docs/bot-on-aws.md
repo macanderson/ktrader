@@ -97,7 +97,12 @@ bot then reads and writes there from its next start on, and
   so that it never trades by the old books.
 - The role of the server may use the bucket, and the container reaches that role.
   `stack.yaml` keeps the container away from it with `HttpPutResponseHopLimit: 1`, and
-  gives the role no bucket.
+  gives the role no bucket. So set the limit to 2 and give the role that one bucket.
+
+A Postgres of our own has a certificate of a private authority. Put that certificate, never
+its key, into `/ktrader/bot/DATABASE_CA` as PEM, together with the new
+`/ktrader/bot/DATABASE_URL`. The bot then trusts that authority alone, and only under the name
+in the address. A version from before this setting refuses the certificate and does not start.
 
 ### 2. The server
 

@@ -21,6 +21,7 @@
     "VAULT_*",
     "KALSHI_*",
     "KTRADER_*",
+    "DATABASE_CA",
     "DATABASE_POOL_SIZE",
     "DATABASE_URL",
     "BLOB_*",

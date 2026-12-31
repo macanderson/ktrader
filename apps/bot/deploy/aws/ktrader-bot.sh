@@ -47,7 +47,7 @@ one_line() {
 
 # Called by systemd before every start.
 secrets() {
-  local file=/run/ktrader/bot-$1.env id key trade_id trade_key trade_subaccount bucket token="" database
+  local file=/run/ktrader/bot-$1.env id key trade_id trade_key trade_subaccount bucket token="" database authority
   id=$(parameter KALSHI_API_KEY_ID)
   key=$(parameter KALSHI_PRIVATE_KEY)
   # The S3 bucket of the web app's documents, in the region of this server. With it the
@@ -56,6 +56,8 @@ secrets() {
   bucket=$(optional_parameter DOCUMENTS_BUCKET)
   if [[ -z $bucket ]]; then token=$(parameter BLOB_READ_WRITE_TOKEN); fi
   database=$(parameter DATABASE_URL)
+  # The certificate of the private authority behind our own Postgres. Neon needs none.
+  authority=$(one_line "$(optional_parameter DATABASE_CA)")
   key=$(one_line "$key")
   # Another key for real orders, for whoever wants one.
   trade_id=$(optional_parameter KALSHI_TRADE_API_KEY_ID)
@@ -80,6 +82,7 @@ secrets() {
     fi
     # In quotes, because a "#" would start a comment.
     echo "DATABASE_URL='$database'"
+    if [[ -n $authority ]]; then echo "DATABASE_CA=$authority"; fi
   } >"$file"
   # 1000 is the user "node" in the container, which reads it. Nobody can change it.
   chown 1000:1000 "$file"
