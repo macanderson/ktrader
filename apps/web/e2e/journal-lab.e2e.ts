@@ -9,7 +9,7 @@ import { accessibilityProblems, explained, seen, test } from "./support"
  * A test asks for them by name in a cookie, which only this test server reads.
  */
 const SCREENS = "test-results/screens"
-type Sample = "sealed" | "behind" | "opened" | "failed"
+type Sample = "sealed" | "opened" | "failed"
 
 async function ask(context: BrowserContext, sample: Sample): Promise<void> {
   const { baseURL } = test.info().project.use
