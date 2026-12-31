@@ -226,3 +226,52 @@ func TestAListThatFailsIsOnTheTapeAndIsAskedForAgain(t *testing.T) {
 		t.Fatal("the list came and the page does not know")
 	}
 }
+
+func TestAnEventIsKeptWithItsFollowedMarketsOnly(t *testing.T) {
+	ours := `{"id":"m1","conditionId":"` + conditionA + `","question":"A made-up question with a twin?","lastTradePrice":0.5,"a_field_of_tomorrow":{"kept":true}}`
+	theirs := func(price string) string {
+		return `{"id":"m9","conditionId":"` + stranger + `","description":"text of a market without a twin","lastTradePrice":` + price + `}`
+	}
+	price := "0.37"
+	event := func(markets ...string) string {
+		return `{"id":"1", "title":"A made-up event","markets": [` + strings.Join(markets, " , ") + `],"tags":[{"label":"made up"}],"markets_of_tomorrow":7}`
+	}
+	address, _ := gamma(t, func() [][]string { return [][]string{{event(theirs(price), ours, `{"id":"m8"}`)}} })
+	l := testLister(address, conditionA)
+	at := time.Date(2027, 1, 20, 10, 5, 0, 0, time.UTC)
+	if err := l.pass(context.Background(), at); err != nil {
+		t.Fatal(err)
+	}
+	tape := drainNow(l.frames)
+	// Everything of the event stands as it came. Only the list of its markets is shorter.
+	if want := `{"id":"1", "title":"A made-up event","markets": [` + ours + `],"tags":[{"label":"made up"}],"markets_of_tomorrow":7}`; !slices.Contains(tape, want) {
+		t.Fatalf("the event is not on the tape with its followed market alone: %v", tape)
+	}
+	if onTape(tape, stranger) || onTape(tape, "without a twin") || onTape(tape, "0.37") || onTape(tape, "m8") {
+		t.Fatalf("a market without a twin is on the tape: %v", tape)
+	}
+	// Nothing is left out without a word.
+	if !onTape(tape, `"left_out":2`) {
+		t.Fatalf("the tape does not say how many markets were left out: %v", tape)
+	}
+
+	// What changes in a market that is not kept writes nothing.
+	price = "0.61"
+	if err := l.pass(context.Background(), at.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if tape := drainNow(l.frames); len(tape) != 1 || !strings.Contains(tape[0], `"written":0`) {
+		t.Fatalf("a market without a twin changed and the tape says %v", tape)
+	}
+
+	// An event with all its markets followed is not touched at all.
+	whole := event(ours)
+	address, _ = gamma(t, func() [][]string { return [][]string{{whole}} })
+	l = testLister(address, conditionA)
+	if err := l.pass(context.Background(), at); err != nil {
+		t.Fatal(err)
+	}
+	if tape := drainNow(l.frames); !slices.Contains(tape, whole) || !onTape(tape, `"left_out":0`) {
+		t.Fatalf("an event with followed markets only is not on the tape as it came: %v", tape)
+	}
+}

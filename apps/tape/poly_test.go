@@ -411,8 +411,11 @@ func TestAListThatChangesIsFollowed(t *testing.T) {
 		t.Fatalf("%d connections for three assets", n)
 	}
 
-	// A list that was cut short takes nothing out.
-	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0)}, false, now)
+	// A list that was cut short takes nothing out, however long ago the match of an asset ended.
+	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0)}, false, now.Add(polyAfterEnd+2*time.Minute))
+	if state, size := r.hub.state(), r.hub.all()[0].size(); state.markets != 2 || state.assets != 3 || size != 3 {
+		t.Fatalf("a list that was cut left %d markets and %d assets, %d of them asked for, want 2, 3 and 3", state.markets, state.assets, size)
+	}
 	// A market leaves the list, and the match of an asset ends.
 	// Right after the end of a match its result is still to come.
 	r.hub.apply([]matchRow{twin(conditionA, assetA1, 0), twin(conditionA, assetA2, later), twin(conditionB, assetB1, 0)}, true, now.Add(2*time.Minute))
@@ -575,24 +578,39 @@ func TestAMatchListThatCannotBeReadTakesNothingOut(t *testing.T) {
 	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) { answerPings(ctx, conn, nil) })
 	r := recordWith(t, url, 200)
 	list := filepath.Join(t.TempDir(), "match.jsonl")
-	if err := os.WriteFile(list, []byte(good+"\n"), 0o600); err != nil {
+	other := `{"condition_id":"` + conditionB + `","asset_id":"` + assetB1 + `","kalshi_ticker":"KXMADEUP-2","kind":"same"}`
+	if err := os.WriteFile(list, []byte(good+"\n"+other+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go r.hub.keep(ctx, list, time.Millisecond)
-	untilIt(t, "the market is followed", func() bool { return r.hub.state().assets == 1 })
+	untilIt(t, "both markets are followed", func() bool { return r.hub.state().assets == 2 })
+	stays := func(what string) {
+		t.Helper()
+		untilIt(t, "the hub says that "+what, func() bool { return r.hub.state().problem != "" })
+		// The list is read every millisecond: what it would take out is out long before this ends.
+		for range 20 {
+			if state, size := r.hub.state(), r.hub.all()[0].size(); state.markets != 2 || state.assets != 2 || size != 2 {
+				t.Fatalf("%s, and %d markets with %d assets are left, %d of them asked for: %+v", what, state.markets, state.assets, size, state)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		now := time.Now()
+		if h := lookAtPoly(now, now.Add(-time.Hour), r.hub.all(), r.hub.state(), now, 0, 0); h.OK {
+			t.Fatalf("%s and the page says ok", what)
+		}
+	}
+	// Written in place and read halfway: the first row is whole, the second one is cut.
+	if err := os.WriteFile(list, []byte(good+"\n"+other[:40]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stays("the list is cut")
 	if err := os.Remove(list); err != nil {
 		t.Fatal(err)
 	}
-	untilIt(t, "the hub says that the list is gone", func() bool { return r.hub.state().problem != "" })
-	if state := r.hub.state(); state.assets != 1 {
-		t.Fatalf("a list that is gone took the market out: %+v", state)
-	}
-	now := time.Now()
-	if h := lookAtPoly(now, now.Add(-time.Hour), r.hub.all(), r.hub.state(), now, 0, 0); h.OK {
-		t.Fatal("the list is gone and the page says ok")
-	}
+	untilIt(t, "the hub says that the list is gone", func() bool { return strings.Contains(r.hub.state().problem, "cannot be read: open") })
+	stays("the list is gone")
 }
 
 func TestThePageOfPolymarketSaysWhatIsWrong(t *testing.T) {

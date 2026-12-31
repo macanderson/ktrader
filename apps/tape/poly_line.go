@@ -403,3 +403,17 @@ func (l *polyLine) sift(data []byte) (keep []byte, ended []string, refusal strin
 	}
 	return append(keep, ']'), ended, ""
 }
+
+// oneLine gives a message as one line of the tape: a line break inside it would end the line,
+// and the rest would stand there without a time of receipt. A break between two fields of JSON
+// is taken out, which changes no value. ok is false when a break stays, in a text that is no JSON.
+func oneLine(data []byte) (line []byte, ok bool) {
+	if !bytes.ContainsAny(data, "\n\r") {
+		return data, true
+	}
+	var tight bytes.Buffer
+	if json.Compact(&tight, data) != nil || bytes.ContainsAny(tight.Bytes(), "\n\r") {
+		return nil, false
+	}
+	return tight.Bytes(), true
+}
