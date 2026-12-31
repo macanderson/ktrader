@@ -31,6 +31,12 @@ export const AFTER_MS = 3 * HOUR
 const LOOK_AGAIN_MS = 3 * DAY
 /** How far back the first run begins. */
 const DAYS_BACK = 7
+/**
+ * How far back a run goes for days that an outage left out. Kalshi keeps in its recent lists
+ * only what is not older than some weeks (`kalshi/account-record`), and what is gone from
+ * them would show as a difference.
+ */
+const CATCH_UP_DAYS = 30
 /** A market can be bought this long before it closes. */
 export const OPEN_MARKETS_MS = 45 * DAY
 
@@ -87,17 +93,22 @@ export async function realBots({
   return bots.filter(({ side }) => side === "real")
 }
 
-/** The days that have to be compared now, oldest first. */
+/** The days that have to be compared now, oldest first. After an outage those since the newest saved one, however old. */
 export function daysDue(
   saved: BooksCheck | null,
   startedTs: number,
   now: number
 ): DayRange[] {
   const known = new Map((saved?.days ?? []).map((one) => [one.day, one]))
-  const from = Math.max(startedTs, now - DAYS_BACK * DAY)
+  // Saved days are in their order (`saveBooksCheck`).
+  const newest = saved?.days.at(-1)?.day
+  const reach = newest === undefined ? DAYS_BACK : CATCH_UP_DAYS
+  const from = Math.max(startedTs, now - reach * DAY)
   return endedDays(from, now - AFTER_MS).filter(({ day, to }) => {
     const before = known.get(day)
-    return !before || (isOpen(before) && now - to < LOOK_AGAIN_MS)
+    if (before) return isOpen(before) && now - to < LOOK_AGAIN_MS
+    // A hole before the newest saved day is filled only as far as a first run goes.
+    return newest === undefined || day > newest || to > now - DAYS_BACK * DAY
   })
 }
 
