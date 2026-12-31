@@ -5,6 +5,7 @@
  * the list of series does not have.
  */
 import type { SignalEntry, SignalLine } from "@ktrader/core"
+import { newRunId } from "@ktrader/core/bots/run-id"
 import { orderPrefix, type SetPlan } from "@ktrader/core/plan-legs"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { findVersion } from "@ktrader/core/strategy/catalog"
@@ -62,6 +63,7 @@ const PLAN: SetPlan = {
 
 const BITCOIN = "KXBTC15M-26DEC281330-30"
 const BITCOIN_TOO = "KXBTC15M-26DEC281345-45"
+const BITCOIN_OTHER = "KXBTC15M-26DEC281400-00"
 const EURO = "KXEURUSD15M-26DEC281345-45"
 const EURO_OPEN = "KXEURUSD15M-26DEC281430-30"
 const BITCOIN_OPEN = "KXBTC15M-26DEC281430-30"
@@ -84,12 +86,11 @@ let bot: Awaited<ReturnType<Asker["tools"]["bot"]>>
 beforeAll(async () => {
   database = await openTestDatabase()
   await ensureSchema(database.db)
-  const tools = testTools()
-  const openDb = () => Promise.resolve(database.db)
-  bot = { ...(await tools.bot("paper")), openDb }
+  const tools = testTools(OWNER, () => Promise.resolve(database.db))
+  bot = await tools.bot("paper")
   asker = {
     viewer: OWNER,
-    tools: { ...tools, bot: () => Promise.resolve(bot) },
+    tools,
     via: "mcp",
     conversation: null,
   }
@@ -136,6 +137,27 @@ beforeAll(async () => {
       ),
     })
   }
+  // Another bot of the list, whose newer run counts in no number of this one.
+  const otherRun = newRunId(false, NOW - MINUTE, "b00001")
+  const other = {
+    clientId: newClientId(orderPrefix(otherRun, "a"), BITCOIN_OTHER, 99),
+    ...{ ticker: BITCOIN_OTHER, qty: 900, price: 2_000, fees: 50_000 },
+  }
+  await saveBotHistory(database.db, PAPER, {
+    run: run({
+      ...{ id: otherRun, mode: "paper" },
+      ...{ plan: PLAN, updatedTs: NOW, startedTs: NOW - MINUTE },
+    }),
+    orders: [
+      order({
+        ...{ ...other, filledQty: 900, status: "filled" },
+        createdTs: NOW - MINUTE,
+      }),
+    ],
+    fills: [
+      fill({ ...other, id: "fill-99", fee: 50_000, book: "bid", ts: NOW }),
+    ],
+  })
   const results = new Map(
     BOUGHT.flatMap(([, , ticker, , , , result]) =>
       result === null ? [] : [[ticker, result] as const]
@@ -218,7 +240,7 @@ interface History {
 }
 
 async function read<T>(name: string, choice: object): Promise<T> {
-  const answer = await invoke(name, { side: "paper", ...choice }, asker)
+  const answer = await invoke(name, { bot: "paper", ...choice }, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
   if (answer.value.kind !== "done") throw new Error("It asked first.")
   return answer.value.value as T
@@ -403,7 +425,7 @@ describe("a bot's trades for a choice of contracts", () => {
   ])(
     "refuses in %s the asset %s, which no contract has, and says what there is",
     async (name, asset, says) => {
-      const answer = await invoke(name, { side: "paper", asset }, asker)
+      const answer = await invoke(name, { bot: "paper", asset }, asker)
       expect(answer).toMatchObject({
         ok: false,
         status: 400,

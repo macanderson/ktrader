@@ -113,7 +113,7 @@ it("hands on what the last days propose, with an input that the named capability
   expect(carry).toEqual({
     capability: "bot_assign_strategies",
     input: {
-      side: "real",
+      bot: "real",
       onPlan: expect.stringMatching(/^set-/) as string,
       strategies: [
         {

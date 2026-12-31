@@ -238,7 +238,7 @@ const HOST = new URL(SITE).host
 const finish = (path) =>
   say(`
 On this computer:
-  node --env-file=${path} apps/cli/bin/ktrader.mjs bot_status --side paper
+  node --env-file=${path} apps/cli/bin/ktrader.mjs bot_status --bot paper
 
 For cloud sessions, save two network secrets for ${HOST} in the settings of the
 cloud environment. On a Mac, these copy each value:

@@ -19,10 +19,10 @@ const LIST = {
       input: {
         type: "object",
         properties: {
-          side: { type: "string", enum: ["real", "paper"] },
+          bot: { type: "string", enum: ["real", "paper"] },
           minutes: { anyOf: [{ type: "integer" }, { type: "null" }] },
         },
-        required: ["side"],
+        required: ["bot"],
       },
     },
     {
@@ -67,7 +67,7 @@ describe("ktrader", () => {
 
   it("makes a change at once, and prints what was done", async () => {
     const { code, asked, out } = await type(
-      ["bot_start", "--side", "real", "--minutes", "none"],
+      ["bot_start", "--bot", "real", "--minutes", "none"],
       {
         "/api/capabilities/bot_start": [
           200,
@@ -79,7 +79,7 @@ describe("ktrader", () => {
     expect(JSON.parse(out)).toEqual({ done: "Started the bot." })
     const [, sent] = asked
     expect(JSON.parse(sent?.init.body as string)).toEqual({
-      side: "real",
+      bot: "real",
       minutes: null,
     })
     expect(sent?.init.headers).toMatchObject({ "X-Ktrader-Client": "cli" })
@@ -93,7 +93,7 @@ describe("ktrader", () => {
   it("lists what there is, and what one takes", async () => {
     expect((await type(["help"])).out).toMatch(/bot_start +Start the bot$/m)
     const { out } = await type(["help", "bot_start"])
-    expect(out).toContain("--side  real | paper  (needed)")
+    expect(out).toContain("--bot  real | paper  (needed)")
     expect(out).toContain("--minutes  integer or none")
   })
 

@@ -1,0 +1,168 @@
+/** What a program reads of the list of bots and of a run's ledger. Reads nothing itself: `bot-list.ts` does. */
+import type { LedgerSide, LedgerTrade } from "@ktrader/core/records/run-ledger"
+import type { AgainstTest } from "@ktrader/core/strategy/against-test"
+import type { Comparison } from "@ktrader/core/strategy/compare"
+
+import type {
+  BotLine,
+  RunLedger,
+  RunLine,
+  RunPart,
+  RunTotals,
+} from "../../app/bots/api"
+
+import { at, inCents, inContracts, inDollars, inPercent } from "./plain"
+
+/** An average in price units as cents, to a hundredth of one. */
+const averageInCents = (value: number | null): number | null =>
+  value === null ? null : inCents(Math.round(value))
+
+const plainTotals = ({
+  stats,
+  heldToClose,
+  sold,
+  open,
+  edge,
+  odds,
+  byEdge,
+  gain3m,
+  maxDrawdown,
+}: RunTotals) => ({
+  profitDollars: inDollars(stats.net),
+  tradesOver: stats.settled,
+  wins: stats.wins,
+  losses: stats.losses,
+  winPercent: inPercent(stats.winRate),
+  neededWinPercent: inPercent(stats.neededWinRate),
+  heldToTheClose: heldToClose,
+  soldBefore: sold,
+  paidDollars: inDollars(stats.paid),
+  feesDollars: inDollars(stats.fees),
+  returnPercent: inPercent(stats.returnOnPaid),
+  largestFallDollars: inDollars(maxDrawdown),
+  open: { trades: open.trades, paidDollars: inDollars(open.paid) },
+  averageEdgeAtTheTradeCents: averageInCents(edge),
+  averageOddsAtTheTradePercent: inPercent(odds),
+  ifEveryEdgeCameTrue: byEdge && {
+    expectedDollars: inDollars(byEdge.expected),
+    madeDollars: inDollars(byEdge.made),
+  },
+  averageGainAfter3MinutesCents: averageInCents(gain3m),
+})
+
+const plainComparison = (profit: Comparison) =>
+  "difference" in profit
+    ? {
+        verdict: profit.kind,
+        differenceForOneContractCents: averageInCents(profit.difference),
+        marginCents: averageInCents(profit.margin),
+      }
+    : profit
+
+const plainAgainst = (against: AgainstTest | null) =>
+  against && {
+    trades: against.trades && {
+      ...against.trades,
+      expected: Math.round(against.trades.expected * 10) / 10,
+      margin: Math.round(against.trades.margin * 10) / 10,
+      ratio: Math.round(against.trades.ratio * 100) / 100,
+    },
+    profit: plainComparison(against.profit),
+    money: against.money && {
+      madeDollars: inDollars(against.money.made),
+      testsPromisedDollars: inDollars(against.money.promised),
+    },
+    testedEdgeCents: averageInCents(against.testedEdge),
+  }
+
+export const plainLine = (line: RunLine) => ({
+  run: line.id,
+  bot: line.bot,
+  mode: line.mode,
+  started: at(line.startedTs),
+  ended: at(line.endedTs),
+  stopReason: line.stopReason,
+  ...plainTotals(line.totals),
+  againstTheTests: plainAgainst(line.against),
+})
+
+const plainPart = (part: RunPart) => ({
+  strategy: part.strategy,
+  id: part.leg,
+  trades: part.contracts,
+  series: part.series,
+  ...plainTotals(part.totals),
+  againstTheTests: plainAgainst(part.against),
+})
+
+const plainSide = (side: LedgerSide) => ({
+  time: at(side.fromTs),
+  contracts: inContracts(side.qty),
+  averagePriceCents: averageInCents(side.price),
+  dollars: inDollars(side.value),
+  feesDollars: inDollars(side.fees),
+})
+
+const ENDS = {
+  open: "still open",
+  held: "held to the close",
+  sold: "sold before the close",
+  partly_sold: "one part sold, the other held to the close",
+} as const satisfies Record<LedgerTrade["end"], string>
+
+const plainLedgerTrade = (trade: LedgerTrade) => ({
+  ticker: trade.ticker,
+  strategy: trade.leg,
+  contract: trade.side,
+  bought: plainSide(trade.bought),
+  sold: trade.sold && plainSide(trade.sold),
+  ended: ENDS[trade.end],
+  contractsHeld: inContracts(trade.held),
+  closes: at(trade.closeTs),
+  result: trade.result,
+  paidOutDollars: inDollars(trade.payout),
+  profitDollars: inDollars(trade.pnl),
+  edgeAtTheTradeCents: averageInCents(trade.edge),
+  oddsAtTheTradePercent: inPercent(trade.odds),
+  gainAfter3MinutesCents: averageInCents(trade.gain3m),
+})
+
+export const plainLedger = (
+  { now, bot, runs, run }: RunLedger,
+  most: number
+) => ({
+  time: at(now),
+  bot: bot.id,
+  name: bot.name,
+  run: run && {
+    ...plainLine(run),
+    strategies: run.parts.map(plainPart),
+    trades: run.trades.slice(0, most).map(plainLedgerTrade),
+    tradesLeftOut: Math.max(0, run.trades.length - most),
+    ...(!run.knowsEdges && {
+      edges: "The signal log did not answer, so no trade says its edge.",
+    }),
+  },
+  runs: runs.map(plainLine),
+})
+
+export const plainBot = ({
+  bot,
+  state,
+  isOn,
+  strategy,
+  account,
+  run,
+}: BotLine) => ({
+  bot: bot.id,
+  name: bot.name,
+  money: bot.side,
+  onlySeries: bot.series,
+  sharePercent: bot.share === null ? null : bot.share / 100,
+  state: state.word,
+  trouble: state.trouble ? state.line : null,
+  isAllowedToTrade: isOn,
+  trades: strategy,
+  accountDollars: inDollars(account),
+  newestRun: run && plainLine(run),
+})
