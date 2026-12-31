@@ -772,7 +772,7 @@ function TriedRange({ scores }: { scores: KScores | null }) {
   const { inside, source } = projectionWords(scores)
   return (
     <span className="flex items-center justify-end gap-1 text-xs font-normal text-muted-foreground">
-      {endsWords(scores)} in {scores.days} days
+      {endsWords(scores)}
       <Explain about="this range" isLong>
         <p>{inside}</p>
         {source !== null && <p>{source}</p>}

@@ -402,7 +402,7 @@ can be compared by it.
   where a contract makes half of what it made, or loses its fee.
 - **The range comes first in the words.** `projectionWords`
   (`apps/web/components/strategy-results/projection-words.ts`) says a projection: from the low
-  end with no edge to the high end with all of it, then the three middles, then the source. The
+  end with no edge to the high end with all of it at the count of trades that it takes, then the three middles, then the source. The
   agent gets it as `inWords` of the K scores (`plainMoney`), and `KScoresView` shows it on the Backtest
   and Strategies pages with its `mark`: a few words of the source that are always in view. What a test
   itself ended with is one order of days, so no page leads with it where there is a range, and the list of runs has the range

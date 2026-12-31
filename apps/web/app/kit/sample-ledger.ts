@@ -76,7 +76,10 @@ const testDays = (now: number, markets: number): DayTally[] =>
     ...{ paid: markets * 520_000, fees: markets * 17_000 },
   }))
 
-export function sampleLedger({ now, side: money }: BotReading): RunLedger {
+export function sampleLedger({
+  now,
+  side: money,
+}: Pick<BotReading, "now" | "side">): RunLedger {
   const [bot] = OLD_BOTS.filter((one) => one.id === money)
   if (!bot) throw new Error("The two old bots are always on the list.")
   const { rule } = defaultPlan()
@@ -131,7 +134,7 @@ export function sampleLedger({ now, side: money }: BotReading): RunLedger {
       ],
       months: projectedMonths([part], trades, seriesOf, {
         startedTs: run.startedTs,
-        untilTs: now,
+        ...{ untilTs: now, isOn: true, now },
       }),
       knowsEdges: true,
     },

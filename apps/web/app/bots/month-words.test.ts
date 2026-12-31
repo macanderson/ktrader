@@ -2,8 +2,12 @@ import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
 
 import {
+  edgeWords,
+  marketsWords,
   middlesWords,
-  monthNote,
+  MONTH_NOTES,
+  MONTH_WORDS,
+  partOfMonth,
   projectedWords,
   projectionSource,
 } from "./month-words"
@@ -14,7 +18,7 @@ const ends = (low: number, middle: number, high: number) => ({
   high: high * DOLLAR,
 })
 const projected = {
-  ...{ low: -30 * DOLLAR, high: 60 * DOLLAR, tellsEdge: false },
+  ...{ low: -30 * DOLLAR, high: 60 * DOLLAR },
   whole: ends(-10, 25, 60),
   half: ends(-20, 10, 40),
   none: ends(-30, -5, 20),
@@ -26,16 +30,40 @@ describe("a month against its projection, in words", () => {
     expect(middlesWords(projected)).toMatch(/^\$25 \/ \$10 \/ .\$5$/)
   })
 
-  it("says what a month in the range shows of the edge, or that it proves nothing", () => {
-    const within = { verdict: "within", made: 5 * DOLLAR, projected } as const
-    expect(monthNote(within)).toBe("Cannot tell the edge from none")
-    // The low end with all the edge is ten dollars lost.
-    expect(monthNote({ ...within, made: -11 * DOLLAR })).toBe(
-      "Too low for all of the edge"
+  it("gives a verdict against or for the edge its rate, and never as a finding", () => {
+    expect(MONTH_NOTES.low).toBe(
+      "About 1 month in 20 is this low with all of the edge"
     )
-    const sure = { ...projected, tellsEdge: true }
-    expect(monthNote({ ...within, projected: sure })).toBeNull()
-    expect(monthNote({ ...within, verdict: "below" })).toBeNull()
+    expect(MONTH_NOTES.high).toBe(
+      "About 1 month in 20 gets this high with no edge"
+    )
+    expect(MONTH_NOTES.part).toContain("1 in 20")
+    // Between the two ends the verdict itself says that nothing can be told.
+    expect(MONTH_WORDS.unclear).toBe("Cannot tell the edge from none")
+    expect(MONTH_NOTES.unclear).toBeNull()
+    expect(MONTH_NOTES.not_over).toBeNull()
+  })
+
+  it("says how much of a month there is, and how many markets were found of those projected", () => {
+    expect(partOfMonth({ days: 31, isWhole: true })).toBeNull()
+    expect(partOfMonth({ days: 10.6, isWhole: false })).toBe("11 days of it")
+    expect(partOfMonth({ days: 1.2, isWhole: false })).toBe("1 day of it")
+    expect(partOfMonth({ days: 0.2, isWhole: false })).toBe(
+      "Less than a day of it"
+    )
+    expect(marketsWords({ markets: { found: 1042, projected: 57.6 } })).toBe(
+      "1,042 of 58"
+    )
+  })
+
+  it("names the two ends that the verdict goes by", () => {
+    const each = (low: number, high: number) => ({ low, middle: 0, high })
+    expect(
+      edgeWords({
+        ...{ made: 230, whole: each(120, 700), half: each(0, 0) },
+        none: each(-500, 290),
+      })
+    ).toBe("All of the edge from $0.012, none up to $0.029")
   })
 
   it("names the days and the trades behind it, and that the rule was chosen on them", () => {

@@ -168,7 +168,8 @@ describe("the ledger of a run", () => {
     // The month so far beside what the days before the run had projected for it.
     const month = read?.months?.months[0]
     expect(month).toMatchObject({ trades: 2, made: -170_000 })
-    expect(month?.verdict).toBe("too_early")
+    expect(month?.verdict).toBe("not_over")
+    expect(month?.markets.found).toBe(2)
     expect(month?.projected?.low).toBeLessThan(month?.projected?.high ?? 0)
     expect(read?.months?.basis.trades).toBeGreaterThan(24 * 50)
   })

@@ -3,11 +3,17 @@ import type { LedgerSide, LedgerTrade } from "@ktrader/core/records/run-ledger"
 import type { AgainstTest } from "@ktrader/core/strategy/against-test"
 import type { Comparison } from "@ktrader/core/strategy/compare"
 import type {
+  EdgeEnds,
   MonthEnds,
   ProjectedMonths,
 } from "@ktrader/core/strategy/projected-months"
 
-import { projectionSource } from "../../app/bots/month-words"
+import {
+  MONTH_NOTES,
+  MONTH_RANGE,
+  MONTH_VERDICT,
+  projectionSource,
+} from "../../app/bots/month-words"
 import type {
   BotLine,
   RunLedger,
@@ -136,25 +142,49 @@ const plainMonthEnds = ({ low, middle, high }: MonthEnds) => ({
   highDollars: inDollars(high),
 })
 
+const plainEdgeEnds = ({ low, middle, high }: MonthEnds) => ({
+  lowCents: averageInCents(low),
+  middleCents: averageInCents(middle),
+  highCents: averageInCents(high),
+})
+
+const plainEdges = <Ends>(
+  { whole, half, none }: EdgeEnds,
+  plain: (ends: MonthEnds) => Ends
+) => ({
+  withAllOfTheEdge: plain(whole),
+  withHalfOfTheEdge: plain(half),
+  withNoEdge: plain(none),
+})
+
 /** What the run made in each month beside what the tests had projected for it. Whoever tells the sums tells the source with them. */
 const plainMonths = ({ basis, months }: ProjectedMonths) => ({
   restsOn: projectionSource(basis),
-  leavesOut:
-    "The range takes the days to come to be like those of the tests. With more or fewer trades than there, a month ends outside of it more often than 10 times in 100.",
-  months: months.map(({ month, days, trades, made, projected, verdict }) => ({
+  range: MONTH_RANGE,
+  howFarToTrustAVerdict: MONTH_VERDICT,
+  months: months.map(({ month, days, trades, made, ...one }) => ({
     month,
     days: Math.round(days * 10) / 10,
+    isWholeMonth: one.isWhole,
     tradesOver: trades,
     madeDollars: inDollars(made),
-    projected: projected && {
-      lowDollars: inDollars(projected.low),
-      highDollars: inDollars(projected.high),
-      withAllOfTheEdge: plainMonthEnds(projected.whole),
-      withHalfOfTheEdge: plainMonthEnds(projected.half),
-      withNoEdge: plainMonthEnds(projected.none),
-      canTellTheEdgeFromNone: projected.tellsEdge,
+    markets: {
+      found: one.markets.found,
+      projected: Math.round(one.markets.projected * 10) / 10,
     },
-    verdict,
+    projectedAtTheseMarkets: one.projected && {
+      lowDollars: inDollars(one.projected.low),
+      highDollars: inDollars(one.projected.high),
+      ...plainEdges(one.projected, plainMonthEnds),
+    },
+    forOneContract: one.edge && {
+      madeCents: averageInCents(one.edge.made),
+      ...plainEdges(one.edge, plainEdgeEnds),
+    },
+    verdictOnTheEdge: one.verdict,
+    ...(MONTH_NOTES[one.verdict] !== null && {
+      verdictInWords: MONTH_NOTES[one.verdict],
+    }),
   })),
 })
 

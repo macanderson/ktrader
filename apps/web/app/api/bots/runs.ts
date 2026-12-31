@@ -23,6 +23,7 @@ import { bodyHash } from "@ktrader/core/strategy/catalog"
 import {
   type ProjectedMonths,
   projectedMonths,
+  type RunSpan,
 } from "@ktrader/core/strategy/projected-months"
 import {
   botIdOf,
@@ -108,7 +109,7 @@ interface RunRecords {
 type Reads = Pick<BotTools, "store" | "viewer" | "now">
 
 /**
- * Until when each run traded that nobody ended. A later run of its bot began after it. The
+ * When each run traded, also one that nobody ended. A later run of its bot began after it. The
  * newest one goes on, or it was cut off, and then the bot's last sign of life was its end.
  *
  * @param among Every run that can be the later one, also those that nobody asked about.
@@ -117,7 +118,7 @@ async function lastSigns(
   { store, viewer, now }: Reads,
   runs: readonly BotRun[],
   among: readonly BotRun[]
-): Promise<(run: BotRun) => number> {
+): Promise<(run: BotRun) => RunSpan> {
   const after = (run: BotRun): number | undefined =>
     among
       .filter(
@@ -138,11 +139,14 @@ async function lastSigns(
       signs.set(run.id, status?.heartbeatTs ?? now())
     })
   )
-  return (run) =>
-    Math.max(
-      run.startedTs,
-      run.endedTs ?? after(run) ?? signs.get(run.id) ?? now()
-    )
+  return (run) => {
+    const ended = run.endedTs ?? after(run)
+    return {
+      startedTs: run.startedTs,
+      untilTs: Math.max(run.startedTs, ended ?? signs.get(run.id) ?? now()),
+      ...{ isOn: ended === undefined, now: now() },
+    }
+  }
 }
 
 /**
@@ -157,7 +161,7 @@ async function recordsOf(
   among = runs
 ): Promise<RunRecords> {
   const { store, viewer } = reads
-  const [fills, testOn, untilOf] = await Promise.all([
+  const [fills, testOn, spanOf] = await Promise.all([
     // Without the payouts that wait outside the database, a few trades stay open for longer.
     notedPayouts(store)
       .catch(without("reading what markets paid", undefined))
@@ -178,10 +182,6 @@ async function recordsOf(
       hash: hashes.get(part.leg) ?? "",
     }))
   }
-  const spanOf = (run: BotRun) => ({
-    startedTs: run.startedTs,
-    untilTs: untilOf(run),
-  })
   return {
     tradesOf: ({ id }, signals = []) =>
       runLedger({

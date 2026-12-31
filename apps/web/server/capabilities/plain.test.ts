@@ -81,7 +81,8 @@ describe("the K scores of a backtest", () => {
     })
     expect(kScores).toMatchObject({
       inWords: {
-        range: "In 90 days $100 became between $10 and $900",
+        range:
+          "In 90 days $100 became between $10 and $900, at 195 trades a month, as in the last four weeks of the test",
         source: expect.stringContaining(
           "It rests on 300 trades on 29 days"
         ) as string,

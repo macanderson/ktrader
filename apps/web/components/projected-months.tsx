@@ -8,21 +8,28 @@ import {
   directionOf,
   DirectionMark,
 } from "@ktrader/ui/kit/direction"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { Panel } from "@ktrader/ui/kit/panel"
-import { signedDollars } from "@ktrader/ui/lib/format"
+import { signedDollars, signedEachDollars } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  CircleHelpIcon,
   EqualIcon,
   HourglassIcon,
 } from "lucide-react"
 
 import { monthName } from "@/app/backtest/money-result"
 import {
+  edgeWords,
+  marketsWords,
   middlesWords,
+  MONTH_NOTES,
+  MONTH_RANGE,
+  MONTH_VERDICT,
   MONTH_WORDS,
-  monthNote,
+  partOfMonth,
   projectedWords,
   projectionSource,
 } from "@/app/bots/month-words"
@@ -30,34 +37,51 @@ import {
 import { type Column, DataTable } from "./data-table"
 
 const ICONS = {
+  not_over: HourglassIcon,
   too_early: HourglassIcon,
-  below: ArrowDownIcon,
-  within: EqualIcon,
-  above: ArrowUpIcon,
+  low: ArrowDownIcon,
+  high: ArrowUpIcon,
+  part: EqualIcon,
+  unclear: CircleHelpIcon,
 } as const
 
-function MonthVerdict({ row }: { row: ProjectedMonth }) {
-  const { verdict } = row
+const Small = ({ children }: { children: React.ReactNode }) => (
+  <span className="block text-xs font-normal text-muted-foreground">
+    {children}
+  </span>
+)
+
+function MonthVerdict({ verdict }: Pick<ProjectedMonth, "verdict">) {
   const Icon = ICONS[verdict]
-  const note = monthNote(row)
+  const note = MONTH_NOTES[verdict]
+  const isSure = verdict === "low" || verdict === "high" || verdict === "part"
   return (
     <span className="grid justify-items-end gap-1">
       <Badge
-        variant={verdict === "too_early" ? "outline" : "secondary"}
-        className={cn(verdict === "too_early" && "text-muted-foreground")}
+        variant={isSure ? "secondary" : "outline"}
+        className={cn(!isSure && "text-muted-foreground")}
       >
         <Icon aria-hidden="true" data-icon="inline-start" />
         {MONTH_WORDS[verdict]}
       </Badge>
-      {note !== null && (
-        <span className="text-xs text-muted-foreground">{note}</span>
-      )}
+      {note !== null && <Small>{note}</Small>}
     </span>
   )
 }
 
 const COLUMNS: Column<ProjectedMonth>[] = [
-  { head: "Month", cell: ({ month }) => monthName(month) },
+  {
+    head: "Month",
+    cell: (row) => {
+      const part = partOfMonth(row)
+      return (
+        <>
+          {monthName(row.month)}
+          {part !== null && <Small>{part}</Small>}
+        </>
+      )
+    },
+  },
   {
     head: "Made",
     numeric: true,
@@ -77,7 +101,7 @@ const COLUMNS: Column<ProjectedMonth>[] = [
     },
   },
   {
-    head: "Projected",
+    head: "Projected at these trades",
     numeric: true,
     cell: ({ projected }) =>
       projected === null ? "–" : projectedWords(projected),
@@ -90,9 +114,28 @@ const COLUMNS: Column<ProjectedMonth>[] = [
       projected === null ? "–" : middlesWords(projected),
   },
   {
-    head: "Verdict",
+    head: "Markets of projected",
     numeric: true,
-    cell: (row) => <MonthVerdict row={row} />,
+    cell: marketsWords,
+  },
+  {
+    head: "Each contract",
+    numeric: true,
+    wideOnly: true,
+    cell: ({ edge }) =>
+      edge === null ? (
+        "–"
+      ) : (
+        <>
+          {signedEachDollars(edge.made)}
+          <Small>{edgeWords(edge)}</Small>
+        </>
+      ),
+  },
+  {
+    head: "Edge",
+    numeric: true,
+    cell: ({ verdict }) => <MonthVerdict verdict={verdict} />,
   },
 ]
 
@@ -105,7 +148,7 @@ export const MonthsAgainstTests = ({
 }) => (
   <Panel
     title="Month by month against the projection"
-    explain="The projection is what the tests from before the run say for as many days, at the size that the bot bought. Its low end is with no edge left and its high end with all the edge of the tests, and the middles stand beside it. It takes the days to come to be like those of the tests: when the strategies find more or fewer trades than they did there, a month ends outside of it more often than luck alone would explain."
+    explain={`${MONTH_RANGE} The projected markets go by the last four weeks of the tests, or by all of them where that is fewer.`}
   >
     {projected === null ? (
       <p className="max-w-[75ch] text-ui text-muted-foreground">
@@ -123,6 +166,12 @@ export const MonthsAgainstTests = ({
         <p className="max-w-[75ch] text-ui text-muted-foreground">
           {projectionSource(projected.basis)}
         </p>
+        <div className="flex items-center gap-1 text-ui text-muted-foreground">
+          <p>The verdict on the edge goes by the profit of one contract.</p>
+          <Explain about="the verdict on the edge" isLong>
+            {MONTH_VERDICT}
+          </Explain>
+        </div>
       </div>
     )}
   </Panel>

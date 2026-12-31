@@ -184,12 +184,17 @@ Every address about one bot takes `?bot=<id>`.
 
 - **Month by month against the projection** (`projectedMonths` in
   `packages/core/src/strategy/projected-months.ts`, `months` of the run): what each New York month
-  of the run made, beside the range that the tests from before the run had projected for as many
-  days. The range goes from the low end with no edge left to the high end with all the edge, as
-  `projectionWords` does. Its size is what the bot bought in a market that month, so growing stakes do
-  not count as edge. `tellsEdge` says whether a month like that can tell all the edge from none at
-  all: while it is false, a month in the range proves little. The range leaves out that a strategy can
-  find more or fewer trades than in its tests. A run with a strategy that has no test from before it has none.
+  of the run made, split into its three causes. `markets` has how many it found beside how many the
+  tests from before the run had projected, without a range, because the pace drifts and the tests
+  cannot say how far. `projected` is the range in dollars at the markets found and at the bot's own sizes,
+  from the low end with no edge left to the high end with all the edge, as `projectionWords` does. It is a
+  description: a stake that follows the account makes the losses after a good start weigh more, so
+  such a month ends low in dollars more often than its edge deserves, and a test of small orders leaves out what a
+  large one costs. `edge` is the same for one contract, every market weighing the same, and `verdict` goes by it
+  alone. Below the low end with all the edge it says so, above the high end with no edge too, each with the
+  rate at which luck alone does it (5 of 100 months), and between the two it cannot tell. A month that goes on has no
+  verdict. Months are looked at one after another, so a low one within a year is no surprise.
+  A run with a strategy that has no test from before it has none.
 
 All are worked out from the nightly tests (`readVersionTests` in
 `packages/live/src/version-tests.ts`), for each strategy of the run and for all of it.
