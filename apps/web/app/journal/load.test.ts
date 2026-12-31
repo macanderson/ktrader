@@ -6,6 +6,7 @@ import { sampleSources } from "../../e2e/journal-lab-samples"
 import { journalPath, journalRequest } from "./address"
 import {
   DATABASE_PROBLEM,
+  emptyList,
   type JournalRead,
   readJournal,
   STORAGE_PROBLEM,
@@ -275,4 +276,13 @@ describe("where the pages read from", () => {
     expect(quarterOf(OPENING)).toBe(OPENING)
     expect(quarterOf(OPENING + 14 * MINUTE + 59_999)).toBe(OPENING)
   })
+})
+
+it("does not call the record empty when it could not be read", () => {
+  for (const show of ["calls", "all"] as const)
+    expect(emptyList(show, { problems: [DATABASE_PROBLEM] })).toBe(
+      "The journal could not be read just now."
+    )
+  expect(emptyList("calls", { problems: [] })).toMatch(/has not said buy yet/)
+  expect(emptyList("all", { problems: [] })).toMatch(/^No prediction/)
 })
