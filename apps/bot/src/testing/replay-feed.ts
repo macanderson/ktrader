@@ -30,7 +30,7 @@ export interface FeedOptions {
    * of a backtest (`ReplaySettings.gone`) for a bot that is a second late.
    */
   between?: "hold" | "line" | "jump"
-  /** Contracts on offer at the best price. */
+  /** Contracts on offer at the best price. The paper exchange and the backtest count what an order took of them as gone for as long as that price stays. */
   depth?: number
   /** From a market's close to its result. The backtest has it at once. */
   resultAfterMs?: number | ((market: MarketBars) => number)

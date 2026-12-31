@@ -41,6 +41,7 @@ import { isHourly } from "@ktrader/kalshi/tickers"
 
 import { GAP_SIGNS, readGapSigns } from "./gap-signs"
 import type { GapSignsRecord } from "./gap-signs"
+import type { OwnerNews } from "./owner-news"
 import {
   readResultSigns,
   resultSignDocuments,
@@ -54,22 +55,11 @@ export const NEWS_KEPT = 20
 /** For how long something is news. The server asks every five minutes, and may be away for a day or two. */
 const NEWS_LASTS_MS = 7 * DAY
 
-/** One thing that the owner has to hear of. */
-export interface WatchNews {
-  /** Names the event: letters, digits and hyphens. The same event always has the same one. */
-  id: string
-  /** When the round or the day ended that brought it. */
-  ts: number
-  /** The subject of the message, after "ktrader: ". */
-  title: string
-  text: string
-}
-
 export interface WatchState extends WatchChoice {
   /** How many detectors read the bots: the half of the number for them is divided among these. */
   resultDetectors: number
   /** The newest last. */
-  news: WatchNews[]
+  news: OwnerNews[]
 }
 
 const isState = shape<WatchState>({
@@ -77,7 +67,7 @@ const isState = shape<WatchState>({
   tellsDoubt: isBoolean,
   resultDetectors: isCount,
   news: listOf(
-    shape<WatchNews>({ id: isId, ts: isMoment, title: isText, text: isText })
+    shape<OwnerNews>({ id: isId, ts: isMoment, title: isText, text: isText })
   ),
 })
 
@@ -169,8 +159,8 @@ export function watchNews(
   gaps: GapSignsRecord | null,
   streams: Readonly<ResultRecords>,
   tellsDoubt: boolean
-): WatchNews[] {
-  const news: WatchNews[] = []
+): OwnerNews[] {
+  const news: OwnerNews[] = []
   const add = (
     state: State,
     times: readonly number[],
@@ -267,7 +257,7 @@ export const saveWatchChoice = (
 export async function readWatchNews(
   store: DocumentStore,
   now: number
-): Promise<WatchNews[]> {
+): Promise<OwnerNews[]> {
   const { value } = await watchStateDocument.load(store)
   return (value?.news ?? []).filter(({ ts }) => ts > now - NEWS_LASTS_MS)
 }

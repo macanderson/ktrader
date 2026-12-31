@@ -31,12 +31,82 @@ describe("the K scores of a backtest", () => {
       replays: 1000,
       daysOfEachReplay: 90,
       startDollars: 100,
+      inWords: {
+        range: "In 90 days $100 became between $40 and $900",
+        inside:
+          "That is the range of 1,000 replays, without the worst and the best 5 of 100. In the middle $100 became $251.",
+        source: null,
+      },
       worstTwentiethDollars: 40,
       middleDollars: 251,
       bestTwentiethDollars: 900,
+      // From before the scores said what they rest on.
+      withHalfOfTheEdge: null,
+      withNoEdge: null,
+      restsOn: null,
       endedAboveTheStartPercent: 80,
       lostNearlyEverythingPercent: 1,
       typicalFallFromAHighPercent: 25,
+    })
+  })
+
+  it("say what they rest on, and what is left with half the edge and with none", () => {
+    const ends = (low: number, middle: number, high: number) => ({
+      low: low * DOLLAR,
+      middle: middle * DOLLAR,
+      high: high * DOLLAR,
+      profitable: 0.5,
+    })
+    const { kScores } = plainMoney({
+      ...money,
+      kScores: {
+        ...ends(40, 251, 900),
+        ...{ profit: 20, safety: 61, days: 90, paths: 1000 },
+        ...{ start: 100 * DOLLAR, dead: 0.01, fall: 0.25 },
+        weaker: { half: ends(30, 150, 500), none: ends(10, 60, 120) },
+        basis: {
+          from: Date.UTC(2026, 8, 1),
+          to: Date.UTC(2026, 9, 1),
+          trades: 300,
+          tradingDays: 29,
+          net: 230,
+          margin: 110,
+          tradesADay: 10,
+          lately: 6.5,
+          isLocked: false,
+          looks: 500,
+        },
+      },
+    })
+    expect(kScores).toMatchObject({
+      inWords: {
+        range: "In 90 days $100 became between $10 and $900",
+        source: expect.stringContaining(
+          "It rests on 300 trades on 29 days"
+        ) as string,
+      },
+      withHalfOfTheEdge: {
+        worstTwentiethDollars: 30,
+        middleDollars: 150,
+        bestTwentiethDollars: 500,
+      },
+      withNoEdge: {
+        worstTwentiethDollars: 10,
+        middleDollars: 60,
+        bestTwentiethDollars: 120,
+      },
+      restsOn: {
+        from: "2026-09-01T00:00:00.000Z",
+        to: "2026-10-01T00:00:00.000Z",
+        trades: 300,
+        daysWithATrade: 29,
+        centsAContractAfterFees: 2.3,
+        plusOrMinusCents: 1.1,
+        tradesADay: 10,
+        tradesADayInTheLastFourWeeks: 6.5,
+        areTheLockedWeeks: false,
+        looksAtOrderBooks: 500,
+      },
     })
   })
 

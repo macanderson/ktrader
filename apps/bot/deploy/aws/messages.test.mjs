@@ -341,7 +341,14 @@ describe("the health of the jobs and the recorder", () => {
   })
 })
 
-describe("what the watch has to tell", () => {
+describe("what the web app has to tell", () => {
+  const day = (id) => ({
+    ...{ id: `books-real-${id}`, ts: 1 },
+    title: "the books with real money differ from Kalshi's",
+    text: `What ktrader booked on ${id} differs.`,
+  })
+  const [FIRST, SECOND] = [day("2026-12-26"), day("2026-12-27")]
+  /** The other source: a sign of the watch. */
   const FADED = {
     id: "faded-results-paper-KXETH15M-abc-1",
     ts: 1,
@@ -360,23 +367,38 @@ describe("what the watch has to tell", () => {
   }
   const well = (...news) => ({ ok: true, late: [], problems: [], news })
 
-  it("is sent at once and once, in the words of the web app", () => {
+  it("is sent at once and once, and a second one also while the first one stands", () => {
     const round = rounds()
     expect(round(well())).toEqual([])
-    expect(round(well(FADED))).toEqual([
+    expect(round(well(FIRST))).toEqual([
       {
-        id: `watch-${FADED.id}`,
+        id: `web-${FIRST.id}`,
+        subject: `ktrader: ${FIRST.title}`,
+        text: FIRST.text,
+      },
+    ])
+    expect(round(well(FIRST))).toEqual([])
+    expect(round(well(FIRST, SECOND)).map(({ text }) => text)).toEqual([
+      SECOND.text,
+    ])
+    expect(round(well(FIRST, SECOND))).toEqual([])
+  })
+
+  it("is sent once from each source: the books, and the signs of the watch", () => {
+    const round = rounds()
+    round(well(FIRST))
+    expect(round(well(FIRST, FADED))).toEqual([
+      {
+        id: `web-${FADED.id}`,
         subject: "ktrader: an edge may have faded",
         text: FADED.text,
       },
     ])
-    expect(round(well(FADED))).toEqual([])
-    // One answer without it is no reason to send it a second time.
-    expect(round(well())).toEqual([])
     const doubt = { ...FADED, id: "doubt-1", title: "a sign is in doubt" }
-    expect(subjects(round(well(FADED, doubt)))).toEqual([
+    expect(subjects(round(well(FIRST, FADED, doubt)))).toEqual([
       "ktrader: a sign is in doubt",
     ])
+    expect(round(well(FIRST, FADED, doubt))).toEqual([])
   })
 
   it("is not sent again after rounds in which the web app was away", () => {
@@ -391,26 +413,41 @@ describe("what the watch has to tell", () => {
     ])
   })
 
+  it("is never called over when the web app no longer names it, and not sent again", () => {
+    const round = rounds()
+    round(well(FIRST))
+    for (let count = 0; count < 5; count++) expect(round(well())).toEqual([])
+    expect(round(well(FIRST))).toEqual([])
+  })
+
   it("hides no fault of a job, and is none itself", () => {
     const round = rounds()
     const late = {
-      ...well(FADED),
+      ...well(FIRST),
       ok: false,
       late: ["news"],
       problems: ["The news job is late."],
     }
-    expect(round(late)).toHaveLength(1)
+    expect(subjects(round(late))).toEqual([`ktrader: ${FIRST.title}`])
     expect(subjects(round(late))).toEqual([
       "ktrader: a scheduled job of the web app needs a look",
     ])
+    expect(subjects(round(well(FIRST)))).toEqual([
+      "ktrader: the scheduled jobs are well again",
+    ])
   })
 
-  it("takes an answer of an older web app, and leaves out what it cannot read", () => {
+  it("takes an answer of an older web app and a memory of an older server", () => {
     const round = rounds()
     expect(round({ ok: true, late: [], problems: [] })).toEqual([])
-    expect(round(well(null, "x", { id: 4 }, { ...FADED, text: 1 }))).toEqual([])
-    const [message] = round(well({ ...FADED, id: "a b/c" }))
-    expect(message?.id).toBe("watch-a-b-c")
+    expect(round(null, 0)).toEqual([])
+    expect(readMemory('{"healthTs":1}').heard).toEqual([])
+  })
+
+  it("leaves out what it cannot read, and cleans an id for the name of a file", () => {
+    const round = rounds()
+    expect(round(well(null, "x", { id: 4 }, { ...FIRST, text: 1 }))).toEqual([])
+    expect(round(well({ ...FIRST, id: "a b/c" }))[0]?.id).toBe("web-a-b-c")
   })
 })
 

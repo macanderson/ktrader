@@ -133,7 +133,10 @@ export async function runTicket(
       calendar: calendarOf(days),
       locked: run.locked,
       tried,
-      account: canRun && noMoney === undefined ? account : undefined,
+      account:
+        canRun && noMoney === undefined
+          ? { ...account, offers: ticket.offers }
+          : undefined,
     }
     result = runBacktest(input)
   } catch (error) {

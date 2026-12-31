@@ -559,6 +559,23 @@ describe("markets", () => {
     expect(requests[0]?.url.searchParams.get("tickers")).toBe(tickers.join())
   })
 
+  it("says when Kalshi settled a market, and leaves out what is no time", async () => {
+    const settled = [
+      { settlement_ts: "2027-01-05T17:16:00Z" },
+      { settlement_ts: null },
+      { settlement_ts: "soon" },
+      {},
+    ].map((row, index) => ({ ...market(`KXBTC15M-A-${index}`), ...row }))
+    const { rest } = connect(listing([settled], () => ""))
+    const found = await rest.markets({ seriesTicker: "KXBTC15M" })
+    expect(found.map(({ settledTs }) => settledTs)).toEqual([
+      Date.UTC(2027, 0, 5, 17, 16),
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
   it("does not go round in circles when Kalshi repeats a page marker", async () => {
     const { rest, requests } = connect(
       listing([[market("KXBTC15M-A-1")]], () => "0")

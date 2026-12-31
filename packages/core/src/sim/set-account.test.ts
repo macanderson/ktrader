@@ -479,6 +479,28 @@ describe("the days of a set", () => {
     expect(play(parts).kScores).toEqual(result.kScores)
   })
 
+  it("and the trades of all its strategies are what its scores rest on", () => {
+    const count = MIN_DAYS_TO_DRAW + 4
+    const { account, from, to } = test([
+      part(
+        BY_ODDS,
+        some("A", count, () => true)
+      ),
+      part(
+        BY_ODDS,
+        some("B", count, (day) => day % 2 === 0)
+      ),
+    ])
+    expect(account.kScores?.basis).toMatchObject({
+      from,
+      to,
+      trades: 1.5 * count,
+      tradingDays: count,
+      isLocked: false,
+      looks: null,
+    })
+  })
+
   const yes = days("A", "yes", "yes", "yes", "yes", "yes")
   const other = days("B", "no", "no", "no", "no", "no", "no", "no")
   /** A set of two: the days of data of the first one, and those of the second. */

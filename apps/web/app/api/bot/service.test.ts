@@ -49,6 +49,7 @@ import {
   type Viewer,
   writeBotStatus,
 } from "@ktrader/db"
+import { saveBooksCheck } from "@ktrader/db/books-check"
 import { ensureSchema } from "@ktrader/db/client"
 import { MIGRATIONS } from "@ktrader/db/migrations"
 import { copyPayouts } from "@ktrader/db/payouts"
@@ -72,6 +73,7 @@ import {
 } from "../../bot/words"
 import { commandsName, readCommands } from "./audit"
 import {
+  BOOK_DAYS_LISTED,
   type BotTools,
   LOG_LINES,
   readBot,
@@ -2656,6 +2658,57 @@ describe("the history", () => {
     expect(log.entries).toHaveLength(LOG_LINES)
     expect(log.entries[0]?.seq).toBe(LOG_LINES + 130)
     expect(log.entries.at(-1)?.seq).toBe(131)
+  })
+
+  it("brings what the check against Kalshi found for this bot, the newest day first", async () => {
+    const store = blobStore()
+    const on = (viewer: BotOwner) =>
+      readHistory(bench(viewer, store), { ...ask, check: false })
+    const day = {
+      ...{ comparedTs: NOW, orders: 1, markets: 1, runs: 1, unfollowed: 0 },
+      ...{ waiting: 0, totals: null, differences: [], more: 0 },
+    }
+    const days = Array.from({ length: BOOK_DAYS_LISTED + 1 }, (_, n) => ({
+      ...day,
+      day: new Date(Date.UTC(2026, 10, 20 + n)).toISOString().slice(0, 10),
+    }))
+    await saveBooksCheck(store, REAL, { days })
+    const last = days.at(-1)?.day
+    const { books } = valueOf(await on(REAL))
+    expect(books).toMatchObject({
+      state: "ready",
+      agreement: { through: last, comparedThrough: last, except: [] },
+      cash: null,
+      problem: null,
+    })
+    expect(
+      books?.state === "ready" && books.days.map((one) => one.day)
+    ).toEqual(
+      days
+        .slice(1)
+        .map((one) => one.day)
+        .reverse()
+    )
+    expect(valueOf(await on(owner)).books).toEqual({
+      ...{ state: "ready", days: [], cash: null, problem: null },
+      agreement: null,
+    })
+    // Bots that share the account share its days, and each has the cash of its own.
+    const ether = { ...REAL, botId: "b00001" }
+    const cash = {
+      ...{ ts: NOW, booked: 40, kalshi: 40 },
+      part: { of: 4_000, whole: 10_000 },
+    }
+    await saveBooksCheck(store, ether, { cash })
+    expect(valueOf(await on(ether)).books).toEqual({ ...books, cash })
+    expect(valueOf(await on(REAL)).books).toEqual(books)
+  })
+
+  it("says so when the check against Kalshi cannot be read, and still reads the rest", async () => {
+    const store = breaking(blobStore(), (name) => name.includes("books-check"))
+    const history = valueOf(await readHistory(bench(owner, store), ask))
+    expect(history.books).toEqual({ state: "unreachable" })
+    expect(history.log.state).toBe("ready")
   })
 
   it("pages back to the first line of the log, each line once, with what its signal cost", async () => {

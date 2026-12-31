@@ -100,6 +100,7 @@ const run = (
     store,
     clock,
     viewer: OWNER,
+    openDb: () => Promise.resolve(null),
     catalog,
     datasets: [BTC, ETH, HOURLY],
     sets,

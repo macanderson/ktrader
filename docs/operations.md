@@ -143,6 +143,21 @@ be a wrong clock.
    what is wrong.
 5. The database fills up: see "What is stored where" in `docs/jobs.md`.
 
+**"The books with real money differ from Kalshi's", or those on paper, or the cash of a bot does**
+
+All bots trade on, and nothing corrects the books by itself. No mail says that it is over.
+
+1. Open the Bot page, "Checked against Kalshi" on the History tab. It has both sides of each
+   difference. The day is compared again every hour for three days, so what only came late
+   goes away.
+2. "The web app's key does not find" orders: the read key on Vercel is locked to one subaccount
+   and a bot trades in another. Set `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY` there to a
+   read-only key for all accounts and deploy again.
+3. "Profit of the run on this day" differs: the bot of that run went by another result than the one that
+   Kalshi published, or never got one. The market is named when it can only be one.
+4. A payout or a result is missing on ktrader's side: the repair job looks for it a day later
+   ("The repair job" in `docs/jobs.md`), and the next look after that agrees.
+
 **"The bot's server learns in place of the web app"**
 
 The bots are well, and nothing is urgent. The minute job has learned nothing for a day and a

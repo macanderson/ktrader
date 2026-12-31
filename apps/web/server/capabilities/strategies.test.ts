@@ -362,6 +362,7 @@ describe("strategy_read", () => {
       store: tools.store,
       clock: { ...systemClock, now: () => NOW },
       viewer: OWNER,
+      openDb: () => Promise.resolve(null),
       catalog: [tested],
       deadline: NOW + 800_000,
     })

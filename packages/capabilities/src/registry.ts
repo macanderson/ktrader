@@ -875,7 +875,7 @@ export const CAPABILITIES = {
   bot_history: capability({
     title: "Read a bot's trades",
     description:
-      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given and who gave each, and the prices the owner noted. With class, asset or kind, the orders and their profitNowDollars, record, signals and pricesYouNoted are about those contracts alone, and record.everyContract has the sums of all beside them. Everything else is always about the whole bot. So orders.runs has the profit and fees of whole runs, and record.runs what the chosen contracts made in each. For the strategies one by one, ask bot_status.",
+      "A bot's orders with their reasons, wins and losses, runs, its signal log, the commands it was given and who gave each, the prices the owner noted, and up to which day Kalshi agrees with these books. With class, asset or kind, the orders and their profitNowDollars, record, signals and pricesYouNoted are about those contracts alone, and record.everyContract has the sums of all beside them. Everything else is always about the whole bot. So orders.runs has the profit and fees of whole runs, and record.runs what the chosen contracts made in each. For the strategies one by one, ask bot_status.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1319,6 +1319,7 @@ export const CAPABILITIES = {
         "record",
         "pack",
         "repair",
+        "books",
         "scores",
         "track",
         "watch",

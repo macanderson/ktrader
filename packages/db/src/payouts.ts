@@ -61,13 +61,26 @@ export async function notePayouts(
   ])
 }
 
+/** What one market paid, and when it closed. */
+export type PaidMarket = Pick<MarketPayout, "payout" | "closeTs">
+
 /** What is noted and not in the database yet, by ticker. One small read. */
-export async function notedPayouts(
+export async function notedMarkets(
   store: DocumentStore
-): Promise<ReadonlyMap<string, Price>> {
+): Promise<ReadonlyMap<string, PaidMarket>> {
   const { value } = await document.load(store)
-  return new Map((value ?? []).map(({ ticker, payout }) => [ticker, payout]))
+  return new Map((value ?? []).map((one) => [one.ticker, one]))
 }
+
+/** The same with nothing but the price. */
+export const notedPayouts = async (
+  store: DocumentStore
+): Promise<ReadonlyMap<string, Price>> => pricesOf(await notedMarkets(store))
+
+const pricesOf = (
+  markets: ReadonlyMap<string, PaidMarket>
+): ReadonlyMap<string, Price> =>
+  new Map([...markets].map(([ticker, { payout }]) => [ticker, payout]))
 
 /**
  * False for a database from before migration 0011. This asks first, because a query
@@ -103,15 +116,22 @@ export async function copyPayouts(store: DocumentStore, db: Db): Promise<void> {
 }
 
 /** What these markets paid, as far as the database knows. */
-export async function payoutsOf(
+export async function paidMarketsOf(
   db: Db,
   tickers: readonly string[]
-): Promise<ReadonlyMap<string, Price>> {
+): Promise<ReadonlyMap<string, PaidMarket>> {
   if (tickers.length === 0 || !(await hasTable(db))) return new Map()
-  const { ticker, payout } = marketPayouts
+  const { ticker, payout, closeTs } = marketPayouts
   const rows = await db
-    .select({ ticker, payout })
+    .select({ ticker, payout, closeTs })
     .from(marketPayouts)
     .where(inArray(ticker, [...tickers]))
-  return new Map(rows.map((row) => [row.ticker, row.payout]))
+  return new Map(rows.map((row) => [row.ticker, row]))
 }
+
+/** The same with nothing but the price. */
+export const payoutsOf = async (
+  db: Db,
+  tickers: readonly string[]
+): Promise<ReadonlyMap<string, Price>> =>
+  pricesOf(await paidMarketsOf(db, tickers))

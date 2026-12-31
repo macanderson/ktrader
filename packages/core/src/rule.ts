@@ -175,6 +175,12 @@ export interface Rule {
   every?: number
 }
 
+/** Whether whatever this rule buys is held until its result comes. */
+export const holdsToResult = ({
+  exit: { target, stop, after, beforeClose, onReversal },
+}: Pick<Rule, "exit">): boolean =>
+  [target, stop, after, beforeClose].every((way) => way === null) && !onReversal
+
 /**
  * How many seconds after a turn that bought a rule that buys in turns may buy
  * again: at the first turn that is no earlier than the pause. A pause that is no

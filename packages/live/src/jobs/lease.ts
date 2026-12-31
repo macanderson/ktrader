@@ -7,8 +7,9 @@
  * came first. There are three ways to it:
  * - `takeTurns`, for a job that waits for its turn and gives the lease back in between
  *   whenever somebody waits: the datasets and the archive.
- * - `waitForLease`, for one that waits and then keeps it: the nights, the newest prices of
- *   the underlyings, the recorder's nightly check, and the bot's server (`self-learning.ts`).
+ * - `waitForLease`, for one that waits and then keeps it: the nights, the check of the
+ *   books, the newest prices of the underlyings, the recorder's nightly check, and the bot's
+ *   server (`self-learning.ts`).
  * - `takeLease`, for one that asks again later. Learning does that every minute, and keeps
  *   its place in line until then (`Queued`). A job without a place gets the lease only when
  *   nobody waits: the days before learning began (`earlier-days.ts`) and the past prices of

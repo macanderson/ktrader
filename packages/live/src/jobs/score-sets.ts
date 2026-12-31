@@ -13,7 +13,11 @@
  */
 import type { MarketBars, Rule, TestMarket } from "@ktrader/core"
 import { BOT_REACTION } from "@ktrader/core"
-import { DEFAULT_ACCOUNT, runMoneyOf } from "@ktrader/core/account"
+import {
+  type AccountSettings,
+  DEFAULT_ACCOUNT,
+  runMoneyOf,
+} from "@ktrader/core/account"
 import { calendarOf } from "@ktrader/core/live/calendar"
 import type { PlanMarket } from "@ktrader/core/plan-legs"
 import { isLadder } from "@ktrader/core/rules/ladder"
@@ -42,7 +46,7 @@ import {
 } from "./score-days"
 
 /** Raise this when the same days would give a set other results than before. `SCORING` is that of a strategy by itself. */
-export const SET_SCORING = 2
+export const SET_SCORING = 3
 
 const DAY = 86_400_000
 /**
@@ -50,6 +54,7 @@ const DAY = 86_400_000
  * a setup of one strategy has a test here too, beside the one of that strategy, which takes
  * all days. A set holds the days of all of its coins at once: a year of five series takes
  * about 1 GB at its peak (measured with a purchase in every window), in a function of 2 GB.
+ * Rules that ask in every minute add 0.4 GB: `sim/day-book.ts` of the core keeps every ask.
  */
 export const SET_DAYS = 365
 
@@ -142,12 +147,15 @@ export async function dueSets(
 /**
  * Tests one set on the newest days of its first strategy, so many of them. Throws when a
  * saved day cannot be read: the next run tries again.
+ *
+ * @param offers What order books really offered (`../book-offers.ts`).
  */
 export async function testSet(
   store: DocumentStore,
   { parts }: DueSet,
   now: number,
   newest: number,
+  offers: AccountSettings["offers"],
   signal: AbortSignal
 ): Promise<SetScore> {
   const since = (parts[0]?.manifest.info.to ?? 0) - newest * DAY
@@ -172,7 +180,7 @@ export async function testSet(
       parts.map(({ manifest: { info } }) => [info.id, info.version])
     ),
     scoring: SET_SCORING,
-    ...resultOf(parts, found),
+    ...resultOf(parts, found, { ...DEFAULT_ACCOUNT, offers }),
   }
 }
 
@@ -183,15 +191,15 @@ export async function testSet(
 function resultOf(
   parts: DueSet["parts"],
   /** In the order of the parts. */
-  found: readonly Testable<TestMarket>[]
+  found: readonly Testable<TestMarket>[],
+  money: AccountSettings
 ) {
   try {
     const { from, to, days, joined, account } = runSetBacktest({
       parts: parts.map(({ rule, market, manifest: { info, shards } }, at) => {
         const { series, share, grows } = market
         const { markets = [], problem = null } = found[at] ?? {}
-        const cannot =
-          problem ?? backtestProblem(rule, markets, DEFAULT_ACCOUNT)
+        const cannot = problem ?? backtestProblem(rule, markets, money)
         const coin = coinOfTicker(series)?.name ?? series
         const where = isLadder(rule) ? `${coin} (hourly levels)` : coin
         if (cannot !== null) throw new Error(`On ${where}: ${cannot}`)
@@ -206,7 +214,7 @@ function resultOf(
       }),
       reaction: BOT_REACTION,
       locked: false,
-      account: DEFAULT_ACCOUNT,
+      account: money,
     })
     return { from, through: to, days, joined, account: runMoneyOf(account) }
   } catch (error) {

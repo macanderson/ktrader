@@ -194,6 +194,13 @@ describe("what the account could not buy", () => {
     expect(limitsWords(account({ beyondOffer: undefined }))).toEqual([])
   })
 
+  it("names the orders for which the order books did not offer enough", () => {
+    expect(limitsWords(account({ cutToBook: 0 }))).toEqual([])
+    expect(limitsWords(account({ cutToBook: 214 }))).toEqual([
+      "214 of 900 orders were made smaller, because the order books offered no more at the price of the signal when the bot looked at them.",
+    ])
+  })
+
   /** What the engine makes of a strategy and that many dollars, on made-up days. */
   const traded = (id: string, dollars: number): AccountResult => {
     const firstDay = Date.UTC(2026, 8, 7)

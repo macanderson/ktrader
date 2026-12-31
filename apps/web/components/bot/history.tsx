@@ -44,6 +44,7 @@ import {
   priceWords,
   watchWords,
 } from "@/app/bot/words"
+import { BooksPanel } from "@/components/views/bot-books"
 import { BotRecord } from "@/components/views/bot-record"
 import { SpeedPanel } from "@/components/views/bot-speed"
 import { TurnsPanel } from "@/components/views/bot-turns"
@@ -89,6 +90,7 @@ export function HistoryTab({
         own={history?.own ?? null}
         failed={failed}
       />
+      <BooksPanel books={history?.books} side={reading.side} failed={failed} />
       <EndedPaperRuns status={reading.status} />
       <Profit orders={orders} failed={failed} />
       <Workings status={reading.status} now={now} />

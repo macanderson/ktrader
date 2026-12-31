@@ -15,6 +15,7 @@ with its report.
 | `/api/cron/record`            | every 5 minutes        | 800 s | One shift of the recorder: 11 minutes of order books     |
 | `/api/cron/pack`              | at 10 past every hour  | 800 s | Joins the shifts' parts into hourly files, in two stores |
 | `/api/cron/repair`            | at 16 past every hour  | 120 s | Finds contracts without a result, packs old days         |
+| `/api/cron/books`             | at 18 past every hour  | 800 s | Compares each finished day of all bots with Kalshi       |
 | `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days  |
 | `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test      |
 | `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days   |
@@ -60,6 +61,7 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   | nights            | something went wrong before a single night was learned                                           |
   | repair            | the database or the store did not answer                                                         |
   | shepherd          | the last wake ended without a report, until one ends with it                                     |
+  | books             | the books with real money, those on paper or the cash could not be compared                      |
   | track             | the database or the store did not answer                                                         |
   | scores            | something went wrong before a single strategy or setup was tested                                |
   | watch             | a sign could not be fed, also when others were                                                   |
@@ -102,8 +104,8 @@ The schedules and limits are in `apps/web/vercel.json`. A test
   clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
   second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
   the 40 a second the project allows itself. Learning, the datasets, the archive, the nights,
-  the prices of the underlyings and the recorder's nightly check share one lease, `jobs/leases/kalshi.json`, so only one of them reads in
-  bulk at a time. "Reading the past" says who is next.
+  the books, the prices of the underlyings and the recorder's nightly check share one lease,
+  `jobs/leases/kalshi.json`, so only one of them reads in bulk at a time. "Reading the past" says who is next.
 - **A bot's server can learn in their place.** While what a bot trades by is hours late, it
   does the learning of the minute job and the nights job, with their functions, documents,
   and lease ("Learning in place of the web app" in `docs/bot.md`). The results of strategies,
@@ -122,12 +124,14 @@ The schedules and limits are in `apps/web/vercel.json`. A test
 - **How often Kalshi refuses.** The line `job_run` in the log says it for each run, under
   `kalshi`: how many requests went out in bulk and quickly, and how many of them were refused.
   Runs that share a process at the same time count together.
-- **Neon.** Four jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
+- **Neon.** Six jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
-  after that, once an hour, and the watch job four minutes after, twice an hour, while
-  Neon is still awake. The watch asks it only when a round of a bot has closed since. The track
-  job reads the bots' runs and trades at minute 31 of every hour, a minute after the copy of the
-  half hour. The shepherd can read it too while it is awake, through the capabilities.
+  after that, once an hour, the books job two minutes later, and the watch job four minutes after
+  the copy, twice an hour, while Neon is still awake. The watch asks it only when a round of a bot
+  has closed since. The track job reads the bots' runs and trades at minute 31 of every hour, a
+  minute after the copy of the half hour. The scores job reads which runs were deleted
+  (`book-offers.ts`), at minutes 27 and 57, but only when a test is due. Those are the minutes right
+  before a copy. The shepherd can read it too while it is awake, through the capabilities.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
   `packages/live/src/bars.ts`. Kalshi's weekly maintenance takes two. Learning waits
   that long for a market that Kalshi lists without a result, and one hour for one
@@ -154,7 +158,7 @@ them and the recorder's check together against a Kalshi that refuses seven of ei
   coin was there, for whoever wants the nightly odds.
 - **Turns.** Whoever wants the lease stands in line in its document, and the one who came first is
   next (`jobs/lease.ts`). The history job and the archive hold it for two minutes at a time
-  (`TURN_MS`) and give it back between two parts when somebody waits. They, the nights, the newest
+  (`TURN_MS`) and give it back between two parts when somebody waits. They, the nights, the books, the newest
   prices of the underlyings and the recorder's nightly check wait up to five minutes for a turn. A job whose turn did not come
   reports `busy`, or `behind` when it had one, and its next run within two hours counts as having
   waited since then. So the check, which asks once an hour, gets its turn after a few hours at
@@ -416,7 +420,11 @@ watched all along.
 for every strategy of the catalog on every dataset, with the account that the page opens
 with, so that each one has its numbers and its K scores. After them it tests every set of
 strategies that a setup of the Strategies page starts in one account (`jobs/score-sets.ts`). It
-asks Kalshi for nothing, and it changes nothing that a bot reads. The top of
+asks Kalshi for nothing, and it changes nothing that a bot reads. Before the first test it
+measures what order books offered at the newest signals of all bots (`book-offers.ts`), and no
+order of a test buys more than that. Every look is saved with its runs, and whoever reads them
+leaves out the runs that were deleted since. While the list of deleted runs cannot be read,
+nothing is tested. The top of
 `score-strategies.ts` says which days are tested and why only the newest ones of a very
 large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.
 
@@ -667,6 +675,88 @@ that were moved. When it cannot make room, the job has failed and says why.
   `ktrader_runtime` the right to do that. Postgres skips the tables without an error when a
   login lacks it, so the job asks in every run and fails with the line that gives the right.
 
+## The books job
+
+`runBooks` in `jobs/books.ts` compares what ktrader booked with what Kalshi says, for every
+day of New York on its own. A day is due three hours after it ended. While it has a
+difference or a market without a result it is compared again every hour for three days,
+because the repair job finds a lost result a day later. After that it stays as it is. The
+first run begins a week back, or with the first run.
+
+**Any number of bots** ("Many bots" in `docs/bot.md`). The days of all bots with real money
+are compared together, in whichever accounts at Kalshi they trade, and lie with the bot `real`. So are the days of
+all paper bots, which lie with the bot `paper`. The cash alone is about one bot, and lies with
+it. `readBooksOf` in `packages/db/src/books-check.ts` puts both together for one bot.
+
+**The profit of every run, on both sides.** A bot keeps a result for an hour and writes no list
+of them. What it went by shows in the profit curve of its run alone (`bot_equity`). So the job
+plays the run's fills again with the results that Kalshi published and compares the two profits
+(`compareProfit` in `packages/core/src/records/books-profit.ts`). This finds a result that the
+bot had wrong or never got, on every kind of contract.
+
+- It compares at one calm moment for each day: at least three minutes after the last market
+  that the run held was settled, and not within a minute of a fill.
+- A wrong result makes every later total wrong. The gap is followed from day to day, so it
+  counts on one day. One that closes again was a result that came late, and is taken back.
+- A bot that was down books on its return what ended meanwhile. So the books of a run begin a
+  little more than a day before its last word, however long ago that is (`listRunBooks`).
+- ktrader's own journal has results only of the contracts that it makes predictions about, and
+  the bots trade more than those. A market without a result there is no difference. It counts as
+  `unfollowed`, and the profit alone speaks for it.
+
+**With real money** it reads the account at Kalshi: the fills, the settlements and the cash of
+every subaccount that the key may see, on all of Kalshi's exchanges
+(`packages/kalshi/src/account-record.ts`). Every request is a `GET`, signed with the read key of
+the web app. A bot takes its cash from Kalshi all day long, so a fee that it booked wrong leaves
+no trace there. Only this finds it.
+
+- Each bot trades in the account that its status names (`accounts.used`), and one that names none
+  in `KALSHI_TRADE_SUBACCOUNT`. A settlement counts only in an account where a bot traded the
+  market. A key that is locked to one account is told nothing of the others, so when an order is
+  missing at Kalshi and the key does not see all accounts, the day fails and says so (`checkKey`).
+
+- An order is compared as a whole: contracts, what they traded for, fees. An order that
+  ktrader has no fill of is one of a bot's when its own id begins with a run of any bot with
+  real money. Any other was placed by a person and is left out.
+- A market is compared by what it paid, on the day on which Kalshi settled it. A payout that
+  Kalshi never made belongs to the day of the close. When ktrader learned a result
+  (`outcomes.settled_ts`) says nothing about Kalshi and is not used. Where a person held
+  contracts of the market too, Kalshi's payout is about both, and only its result is compared.
+- Kalshi settles nothing where a person had sold what the bot held. No payout is missing
+  there. Two answers show that: the result that Kalshi published, and every fill on the market,
+  however old (`readFillsOn`). Kalshi's results are read in turn with the bulk readers. When no
+  turn comes, such a market waits, a difference that was found before stays, and the next run
+  asks again. A day that waits for a day is a failure.
+- The cash of every bot that trades is compared once a day, and every hour after it differed: in
+  its own account, on the exchange of its markets, because its books hold only that. A move of
+  cash to there (`apps/bot/src/cash-moves.ts`) changes both sides, and a bot whose books have not
+  heard the cash of a new place yet is left open (`awaitsCash`). What lies on the other exchanges
+  is kept beside it, so that whoever shows an amount shows all of it (`cashOnBothSides`).
+  Bots that share an account each have the cash of their part in their books, so the job works
+  that part out as they do (`cashOfPart` in `packages/core/src/bots/capital.ts`): from the cash
+  and the positions at Kalshi, the series that each bot trades, and the part that the bot says
+  it uses (`capital` in its status).
+- The job looks at the cash up to twelve times, 40 seconds apart. A difference counts when at
+  two looks in a row the bot held nothing and Kalshi's number for it was the same, and when it
+  booked its last result more than six minutes ago: it adds a payout at once, and Kalshi may
+  take five minutes to make it (`PAYOUT_MS`). The bot's own word has to be a minute newer than the
+  first look with that number, because its status is some seconds old at every look. While the bot holds something it goes by its own
+  sum, so an order under way, a trade by hand, a deposit or a move of cash makes a difference that
+  is none. When
+  nothing can be said, the next run tries again.
+- A difference is one of a cent or more. Smaller ones are added up over the day.
+
+**On paper** there is no account. The job compares the profit of the runs, as above, and the
+result that ktrader's journal has for each market with the one that Kalshi published: the trade
+record goes by the journal, and the bot does not. It takes its turn with the bulk readers, keeps
+what it found after every day, and fails when a day found no turn for a day. Runs on the
+demo exchange are not compared.
+
+What it found is in `books-check.json` beside the bots' documents, with both sides of each
+difference. The Bot page shows it (`docs/bot.md`, "The trade record"), and
+`GET /api/jobs/health` has each day that differs in `news`, and the cash of each bot that does,
+for a mail. The math is in `packages/core/src/records/books-check.ts`.
+
 ## The archive job
 
 `runArchive` in `jobs/archive.ts`. Kalshi keeps minute prices on its quick endpoints
@@ -818,12 +908,14 @@ interface JobsHealth {
   /** When the journal was last copied, and how full the database was. */
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /** What the owner has to hear of once and what is no fault of a job: { id, ts, title, text }. */
+  news: OwnerNews[]
 }
 ```
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, books, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -854,8 +946,16 @@ interface JobsHealth {
 - The minute job is late as well when a finished event has waited more than two hours
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
-- `news` is what the watch has to tell the owner: an edge that may have faded is no fault of a
-  job, so it does not change `ok`. Each stays for a week, and the bots' server sends it once.
+- `news` is what the owner has to hear of and what is no fault of a job, so it does not change
+  `ok`. Each has an `id` that stays the same, and the bots' server mails each id once. That one
+  is no longer named says nothing. It has two sources:
+  - The books (`booksNews` in `jobs/books-news.ts`): a day whose books differ from Kalshi's, with
+    real money or on paper, and the cash of a bot that does. Nothing says when a difference is
+    over, and as one more problem under one name the first would hide the second. Each is named
+    until four days after the last look at it. The text names the day or the bot and what
+    differs, and no amounts.
+  - The watch (`readWatchNews` in `watch-state.ts`): an edge that may have faded. Each is named
+    for a week.
 - The underlying-values job is late as well when the newest saved price of an underlying is
   too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
   hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
@@ -891,6 +991,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/<series>.json`         | minute                   | What every strategy version made. Read it with `readStrategies`                                                                                  |
 | `strategies/<userId>/scores/<id>.json`      | scores                   | What each version made on the saved days of a dataset (`ScoresRecord`)                                                                           |
 | `strategies/<userId>/scores/sets.json`      | scores                   | What each set of strategies made in one account (`SetScoresRecord`)                                                                              |
+| `strategies/<userId>/scores/offers.json`    | scores                   | What the best price offered at the newest signals of the bots, by series, each with its runs. Read it with `readOffers`                          |
 | `strategies/<userId>/deleted.json`          | the owner                | What the owner deleted from the lists. The Strategies page and two capabilities write it, no job reads it (`apps/web/app/strategies/deleted.ts`) |
 | `strategies/<userId>/track/<month>.json`    | track                    | `TrackMonth`: `{ lines }`, a `TrackLine` for each bot, strategy, series and day with a trade. Read it with `readTrack`                           |
 | `news/latest.json`                          | news                     | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                                           |
@@ -906,6 +1007,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `archive/<series>/<day>.json.gz`            | archive                  | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                                           |
 | `jobs/archive.json`                         | archive                  | `ArchiveState`: `{ through, days, cleanedTs, waiting }`                                                                                          |
 | `jobs/repair.json`                          | repair                   | `{ through }`: how far it has looked for missing results                                                                                         |
+| `bot/<userId>/books-check.json`             | books                    | `BooksCheck`: the days on paper, both sides of each difference. Under `real/` those with real money. The newest 400. Cash: per bot               |
 | `underlyings/<id>/<yyyy-mm-dd>.json.gz`     | underlying-values        | `UnderlyingDay`, gzip: `{ source, closed, events, without, seconds, minutes }`. A saved value never changes                                      |
 | `jobs/underlying-values.json`               | underlying-values        | `UnderlyingsKept`: `{ pausedUntil, kept }`, how far it has come with each underlying                                                             |
 | `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                                           |
@@ -1045,6 +1147,8 @@ Notes for whoever wires a page:
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set                                                    |
 | `JOURNAL_KEEP_DAYS`                       | How many days of the journal stay in Neon, at least 31. Not set: all of them. See "The repair job" |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled                                             |
+|                                           | The books job, once a bot has traded with real money                                               |
+| `KALSHI_TRADE_SUBACCOUNT`                 | The books job, for a bot that does not name its own                                                |
 | `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md`                                             |
 | `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"                                                |
 | `SHEPHERD_WAKE_LIMIT_USD`                 | The shepherd, see "The shepherd's job"                                                             |

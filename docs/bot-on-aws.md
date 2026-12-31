@@ -317,6 +317,8 @@ messages: the Bot page shows how they are. Each message names the bot.
 | a scheduled job of the web app needs a look                   | A job is late, the database fills up, or the web app does not answer. See "The jobs and the recorder"                                  | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the recorder needs a look                                     | It records nothing, or it names a problem                                                                                              | The same place                                                                                      |
 | the scheduled jobs are well again, the recorder is well again | What the last message about it named is over                                                                                           | Nothing                                                                                             |
+| the books with real money, or on paper, differ from Kalshi's  | What ktrader booked for a day is not what Kalshi says. One message for each day. The bots trade on                                     | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| the cash of a bot differs from Kalshi's                       | A bot with real money counts other cash than the account at Kalshi has for it, also while it holds nothing                             | The same place                                                                                      |
 | an edge may have faded                                        | A sign of the watch has rung for a bot or for a series. The message says what it saw. Some come by chance, as often as you chose       | Ask the agent in the app how the watch stands (`watch_read`). The bot trades on until you change it |
 | a sign of the watch is in doubt                               | The same sign, earlier and less sure. Only when you chose that in the settings                                                         | Nothing yet                                                                                         |
 | what the bots have learned is old or gone                     | Neither the web app nor the bot's server has learned for a day and a half. The bots trade on with the last weights. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
@@ -353,9 +355,12 @@ While one of them is missing, nobody asks the web app, and that is no error. No 
 needed: the next round reads them. After a change of `CRON_SECRET`, change `JOBS_SECRET`
 too. The bots do not need the web app, and nothing of this touches their trading.
 
-The answer about the jobs also carries what the watch has to tell: a sign that an edge of a
-bot may have faded (`docs/shepherd.md`, section 2). Each comes once, at the first round that
-names it, in the words of the web app. It is no trouble of a job, and it stops no bot.
+The answer about the jobs also carries `news`: what the owner has to hear of once and what is no
+fault of a job, such as a day whose books differ from Kalshi's, or a sign of the watch that an edge
+of a bot may have faded (`docs/shepherd.md`, section 2). Each comes once by its id, at the
+first round that names it, in the words of the web app. None is ever called over, and none stops
+a bot. It needs a version of the bots and of `ktrader-bot.sh` that knows it: an older one sends
+nothing about it.
 
 For the jobs and the recorder a message comes when two rounds in a row show the same
 trouble, so after five to ten minutes. A deployment does not send one. It comes once, and again only when another job is

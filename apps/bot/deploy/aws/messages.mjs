@@ -55,7 +55,7 @@
  * @property {number} healthTs The round that was looked at last.
  * @property {Doubt} jobs
  * @property {Doubt} recorder
- * @property {string[]} heard Which news of the watch the owner was told of, by id: the newest `HEARD`.
+ * @property {string[]} heard Which news of the web app the owner was told of, by id: the newest `HEARD`.
  * @property {boolean} isLearningOld Whether the owner was told that the learning is old or gone.
  * @property {Pick<StandIn, "key" | "job">[]} standsIn What the owner was told that the bot's server learns in place of the web app. Empty once the web app learns all of it again.
  * @property {number} noMemoryTs The end of the learning for want of memory that the owner was told of last.
@@ -603,19 +603,24 @@ function newsOfLearning(
   return { memory: { isLearningOld: isOld, standsIn }, messages }
 }
 
-/** More than the web app ever names at once (`NEWS_KEPT` in packages/live/src/watch-state.ts). */
-const HEARD = 60
+/**
+ * More than the web app names at once: the newest of the watch (`NEWS_KEPT` in
+ * packages/live/src/watch-state.ts), and of the books one for each day of a week with real money
+ * and on paper, and one for the cash of each bot (packages/live/src/jobs/books-news.ts).
+ */
+const HEARD = 100
 
 /**
- * What the watch of the web app has to tell: signs that an edge may have faded. The web app says
- * what is news and in which words (`WatchNews` in packages/live/src/watch-state.ts).
- * Here each one is sent once. Nothing of it reaches a bot.
+ * What the web app has to tell the owner that is no fault of a job, such as a day whose books
+ * differ from Kalshi's, or a sign of the watch that an edge may have faded. The web app says what is news and in which words (`OwnerNews` in
+ * packages/live/src/owner-news.ts), and each one is sent once by its id. So a second one is
+ * told while the first one stands, and one that the web app no longer names is not called over.
  *
  * @param {HealthAnswer} answer
  * @param {readonly string[]} heard
  * @returns {{ heard: string[], messages: Message[] } | null} Null when this answer names no news, also not that there is none.
  */
-function newsOfWatch({ body }, heard) {
+function newsOfWebApp({ body }, heard) {
   if (!Array.isArray(body?.news)) return null
   /** @type {Message[]} */
   const all = body.news.flatMap((/** @type {unknown} */ one) => {
@@ -627,7 +632,7 @@ function newsOfWatch({ body }, heard) {
       typeof text === "string"
       ? [
           {
-            id: `watch-${id}`.replaceAll(/[^\w.-]/g, "-"),
+            id: `web-${id}`.replaceAll(/[^\w.-]/g, "-"),
             subject: `ktrader: ${title}`,
             text,
           },
@@ -702,10 +707,10 @@ export function newsFor(
       next[what] = news.memory
       messages.push(...news.messages)
     }
-    const watch = health.jobs && newsOfWatch(health.jobs, memory.heard)
-    if (watch) {
-      next.heard = watch.heard
-      messages.push(...watch.messages)
+    const told = health.jobs && newsOfWebApp(health.jobs, memory.heard)
+    if (told) {
+      next.heard = told.heard
+      messages.push(...told.messages)
     }
   }
 

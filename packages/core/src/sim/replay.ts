@@ -46,7 +46,7 @@ import type { Fill, Order, OrderRequest, Position } from "../orders"
 import type { Rule } from "../rule"
 import type { EntrySizer } from "../rules/signal"
 import { PRICE_ONE } from "../units"
-import type { Qty } from "../units"
+import type { Price, Qty } from "../units"
 import {
   newOrder,
   nothingBooked,
@@ -57,6 +57,7 @@ import {
   showBar,
   viewOf,
   withTurnFreed,
+  wouldMeet,
 } from "./contract-books"
 import type { Arriving, Now } from "./contract-books"
 import { startHour } from "./ladder-replay"
@@ -148,6 +149,13 @@ export interface ReplaySteps {
   traded(): readonly string[]
   /** What rounding took from all fills so far, in micro-dollars and no whole number: `roundingIn`. */
   rounding(): number
+  /**
+   * What an order would trade for that went out now to buy at once, and when it would get
+   * there: for one that the money behind it does not let go. Null when it would be too late.
+   */
+  meets(
+    order: Pick<OrderRequest, "ticker" | "book" | "price">
+  ): { ts: number; price: Price | null } | null
   /** What happened so far. */
   result(): Replay
 }
@@ -432,6 +440,8 @@ export function startReplay(
     fills: () => booked.fills,
     traded: () => booked.fills.map(({ clientId }) => clientId),
     rounding: () => booked.rounding,
+    meets: (order) =>
+      wouldMeet(bars, order, settings, now, books.leaves(order.book)),
     result: () => ({
       trades: booked.trades,
       unfilled: run.unfilled,

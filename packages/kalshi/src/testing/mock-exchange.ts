@@ -50,6 +50,7 @@ import type {
   MockGroup,
   MockOrder,
   MockPayment,
+  MockSettlement,
   MockTransfer,
 } from "./memory-exchange"
 
@@ -154,6 +155,8 @@ export class MockExchange {
   tellsTime = true
   /** The one subaccount that the key is locked to. Null: it may use them all. */
   lockedTo: number | null = null
+  /** Fills from before this moment are only in the archive. */
+  archivedBefore = Date.UTC(2026, 0, 1)
   /** Channels whose messages all get lost. */
   readonly muted = new Set<string>()
   /** Whether socket messages say when they were sent. Kalshi calls that optional. */
@@ -513,7 +516,7 @@ export class MockExchange {
       case "GET /historical/cutoff":
         return ok({
           market_settled_ts: "2026-01-01T00:00:00Z",
-          trades_created_ts: "2026-01-01T00:00:00Z",
+          trades_created_ts: new Date(this.archivedBefore).toISOString(),
         })
       case "GET /markets":
         return ok(page("markets", this.listMarkets(query), query))
@@ -624,21 +627,36 @@ export class MockExchange {
       }
       case "GET /portfolio/orders":
         return ok(page("orders", this.listOrders(query, named), query))
+      case "GET /historical/fills":
       case "GET /portfolio/fills": {
         const after = Number(query.get("min_ts") ?? 0) * 1_000
-        const ticker = query.get("ticker")
+        const tickers = query.get("ticker")?.split(",") ?? null
+        const isArchive = call === "GET /historical/fills"
         const orderId = query.get("order_id")
         const rows = account(named)
           .fills.filter(
             ({ ts, order }) =>
               ts >= after &&
+              ts < this.archivedBefore === isArchive &&
               (asked === null || order.shard === asked) &&
-              (ticker === null || order.ticker === ticker) &&
+              (tickers === null || tickers.includes(order.ticker)) &&
               (orderId === null || order.orderId === orderId)
           )
           .reverse()
           .map(fillRow)
         return ok(page("fills", rows, query))
+      }
+      case "GET /portfolio/settlements": {
+        const from = Number(query.get("min_ts") ?? 0) * 1_000
+        const to = Number(query.get("max_ts") ?? Infinity) * 1_000 + 999
+        const rows = floor.settlements
+          .filter(
+            ({ ts, subaccount }) =>
+              ts >= from && ts <= to && (named === null || subaccount === named)
+          )
+          .reverse()
+          .map(settlementRow)
+        return ok(page("settlements", rows, query))
       }
       case "POST /portfolio/events/orders":
         return ok(this.create(body, own), 201)
@@ -857,6 +875,7 @@ export class MockExchange {
   private marketRow(spec: MarketSpec): Row {
     const now = this.now()
     const ending = endingOf(spec)
+    const settledTs = this.floor.settledAt.get(spec.ticker)
     const strike = spec.floorStrike
     const status =
       spec.status === "settled"
@@ -892,6 +911,9 @@ export class MockExchange {
       result: ending === null ? "" : resultWire(ending),
       ...(ending !== null && {
         settlement_value_dollars: formatPriceWire(payoutOf(ending)),
+      }),
+      ...(settledTs !== undefined && {
+        settlement_ts: new Date(settledTs).toISOString(),
       }),
     }
   }
@@ -1264,6 +1286,24 @@ const fillRow = (fill: MockFill): Row => ({
   created_time: new Date(fill.ts).toISOString(),
   subaccount_number: fill.order.subaccount,
 })
+
+const settlementRow = (one: MockSettlement): Row => {
+  const { ticker, shard, result, qty, cost, paid, fees, ts } = one
+  return {
+    ticker,
+    exchange_index: shard,
+    market_result: resultWire(result),
+    yes_count_fp: formatQtyWire(Math.max(0, qty)),
+    yes_total_cost_dollars: money(qty > 0 ? cost : 0),
+    no_count_fp: formatQtyWire(Math.max(0, -qty)),
+    no_total_cost_dollars: money(qty < 0 ? cost : 0),
+    revenue: Math.round(paid / 10_000),
+    revenue_dollars: money(paid),
+    settled_time: new Date(ts).toISOString(),
+    fee_cost: money(fees),
+    value_dollars: formatPriceWire(payoutOf(result)),
+  }
+}
 
 const fillMessage = (fill: MockFill): Row => ({
   trade_id: fill.id,

@@ -57,6 +57,8 @@ import {
 } from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
+import { booksAgreement } from "@ktrader/core/records/books-check"
+import type { BooksCheck } from "@ktrader/core/records/books-check"
 import {
   rulesOf,
   seriesOfPlan,
@@ -119,6 +121,7 @@ import {
   startPaperRun,
   stopBot,
 } from "@ktrader/db"
+import { readBooksOf } from "@ktrader/db/books-check"
 import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
 import { isId, isPrice } from "@ktrader/db/check"
 import { seriesOf } from "@ktrader/kalshi/coins"
@@ -137,6 +140,7 @@ import { forgetRun } from "@ktrader/live/watch-state"
 
 import type {
   Accounts,
+  BooksReading,
   BotActivity,
   BotCommand,
   BotHistory,
@@ -264,6 +268,9 @@ export const MOST_RUNS = 500
 export const TRADES_LISTED = 50
 /** Commands on the page. */
 export const NEWEST_COMMANDS = 20
+/** Days of the check against Kalshi in one answer. */
+export const BOOK_DAYS_LISTED = 30
+const NOTHING_COMPARED: BooksCheck = { days: [], cash: null, problem: null }
 
 const MODE_WORDS: Record<Exclude<RunMode, "live">, string> = {
   paper: "paper money",
@@ -725,6 +732,23 @@ async function readOwn(
   }
 }
 
+async function readBooks({ store, viewer }: BotTools): Promise<BooksReading> {
+  try {
+    const check = await readBooksOf(store, viewer)
+    const { days, cash, problem } = check ?? NOTHING_COMPARED
+    return {
+      state: "ready",
+      agreement: booksAgreement(days),
+      days: days.slice(-BOOK_DAYS_LISTED).reverse(),
+      cash,
+      problem,
+    }
+  } catch (error) {
+    logError("reading the check of the books", error)
+    return { state: "unreachable" }
+  }
+}
+
 /** Every order with its reason, the signal log with its check, and the commands so far. */
 export async function readHistory(
   tools: BotTools,
@@ -734,14 +758,15 @@ export async function readHistory(
   if (tools.store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
   const { choice = EVERY_CONTRACT } = request
-  const [log, orders, record, commands, own] = await Promise.all([
+  const [log, orders, record, commands, own, books] = await Promise.all([
     readLog(tools, request, now),
     readOrders(tools, request),
     request.before === null ? readRecord(tools, choice) : null,
     listCommands(tools),
     request.before === null ? readOwn(tools, choice) : null,
+    request.before === null ? readBooks(tools) : null,
   ])
-  return yes({ now, ...log, orders, record, commands, own })
+  return yes({ now, ...log, orders, record, commands, own, books })
 }
 
 /** The bot's live log, newest line first. */

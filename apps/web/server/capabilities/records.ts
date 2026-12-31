@@ -15,7 +15,16 @@ import {
 } from "../../app/api/bot/service"
 import { askedPeriod, readPeriodReport } from "../../app/api/bot/period"
 import { readAccount } from "../../app/api/settings/service"
+import type { BooksReading } from "../../app/bot/api"
+import {
+  agreementWords,
+  amountWords,
+  cashWords,
+  dayWords,
+  KIND_WORDS,
+} from "../../app/bot/books-words"
 import { readSetupTests } from "../../app/bot/setup-tests"
+import { type BotSide, sideOf } from "../../app/bot/side"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
@@ -64,6 +73,33 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
 /** A share of the Kelly stake, which the settings keep in hundredths of a percent. */
 const inKellyPercent = (share: number): number => share / 100
 const DEFAULTS_NOTE = `A setting that is not listed has its default: a bankroll of ${dollars(DEFAULT_SETTINGS.bankroll, 0)}, ${inKellyPercent(Number(DEFAULT_SETTINGS.risk))}% of the Kelly stake, and no cap on a trade. The watch may give one false alarm a year, and sends no mail when a sign is only in doubt.`
+
+const plainBooks = (
+  books: Extract<BooksReading, { state: "ready" }>,
+  side: BotSide
+) => ({
+  summary: agreementWords(books.agreement, side) ?? "No day was compared yet.",
+  agreesThrough: books.agreement?.through ?? null,
+  comparedThrough: books.agreement?.comparedThrough ?? null,
+  daysThatDiffer: books.agreement?.except ?? [],
+  lastCompared: at(books.days[0]?.comparedTs),
+  days: books.days.map((day) => ({ day: day.day, found: dayWords(day) })),
+  problem: books.problem,
+  cash: books.cash && cashWords(books.cash),
+  differences: books.days
+    .flatMap(({ day, differences }) =>
+      differences.map(({ kind, ticker, orderId, runId, booked, kalshi }) => ({
+        day,
+        market: ticker,
+        order: orderId,
+        run: runId ?? null,
+        what: KIND_WORDS[kind],
+        ktrader: amountWords(kind, booked),
+        kalshi: amountWords(kind, kalshi),
+      }))
+    )
+    .slice(0, MOST_LINES),
+})
 
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
 const found = async (check: () => Promise<Response>): Promise<unknown> => {
@@ -239,6 +275,7 @@ export const recordReaders: Pick<
       record,
       commands,
       own,
+      books,
       check: proof,
     } = answer.value
     return yes({
@@ -277,6 +314,10 @@ export const recordReaders: Pick<
               })),
             }
           : record,
+      checkedAgainstKalshi:
+        books?.state === "ready"
+          ? plainBooks(books, sideOf(listed.value.viewer))
+          : books,
       signals:
         log.state === "ready"
           ? log.entries.map((entry) => {

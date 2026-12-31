@@ -514,21 +514,34 @@ export interface StakeShares {
  *
  * @param orders The open orders on this market that the asking strategy did not send. Its own are replaced by the one it asks for.
  */
-export function atStake(
+export const atStake = (
   held: Position,
-  orders: readonly Pick<Order, "book" | "price" | "qty" | "filledQty">[]
-): Record<Side, Micros | null> {
-  const on = (side: Side): Micros | null => {
-    const { qty, cost } = orders
-      .filter(({ book }) => (book === "bid") === (side === "yes"))
-      .reduce(
-        (position, { book, price, qty, filledQty }) =>
-          applyFill(position, { book, price, qty: qty - filledQty, fee: 0 }),
-        held
-      )
-    return (side === "yes" ? qty > 0 : qty < 0) ? cost : null
-  }
-  return { yes: on("yes"), no: on("no") }
+  orders: readonly BuyingOrder[]
+): Record<Side, Micros | null> => ({
+  yes: stakeOn("yes", held, orders),
+  no: stakeOn("no", held, orders),
+})
+
+/** An order that can still buy, as `atStake` counts it. */
+export type BuyingOrder = Pick<Order, "book" | "price" | "qty" | "filledQty">
+
+/** One side of `atStake`. */
+export function stakeOn(
+  side: Side,
+  held: Position,
+  orders: readonly BuyingOrder[]
+): Micros | null {
+  let position = held
+  for (const { book, price, qty, filledQty } of orders)
+    if ((book === "bid") === (side === "yes"))
+      position = applyFill(position, {
+        book,
+        price,
+        qty: qty - filledQty,
+        fee: 0,
+      })
+  const { qty, cost } = position
+  return (side === "yes" ? qty > 0 : qty < 0) ? cost : null
 }
 
 /** What is held on one strike of an hour and what is on its way there. */
@@ -536,7 +549,7 @@ export interface StrikeStakes {
   /** What the account holds there, whoever bought it. */
   held: Position
   /** The `orders` of `atStake`: the open ones there that the asking strategy did not send. */
-  others: Parameters<typeof atStake>[1]
+  others: readonly BuyingOrder[]
   /** What the asking strategy bought there itself. */
   own: Position
 }
@@ -759,6 +772,49 @@ export function mostPaid(
   return Math.max(price, most)
 }
 
+/** A trade that a rule asks for, as `stakeQty` sees it, whatever is held already. */
+export type AskedTrade = Required<
+  Pick<StakeCase, "each" | "eachAtMost" | "kelly">
+>
+
+export const askedTrade = (
+  ...[rule, side, price, view]: Parameters<EntrySizer>
+): AskedTrade => ({
+  each: entryCost(rule, price, view) * CONTRACT,
+  eachAtMost:
+    entryCost(rule, mostPaid(rule, side, price, view), view) * CONTRACT,
+  kelly: kellyShare(rule, side, price, view),
+})
+
+/**
+ * `stakeQty` of such a trade beside what lies on the market already.
+ *
+ * @param held What the account holds on that side, at cost, whoever bought it. Null for nothing.
+ * @param own What the strategy that asks holds of it.
+ */
+export const stakeBeside = (
+  money: BotMoney,
+  worth: Micros,
+  { each, eachAtMost, kelly }: AskedTrade,
+  { held, own }: { held: Micros | null; own: Micros | null },
+  shares: StakeShares = {},
+  sizes: SizeChoices = NEW_RUN_SIZES
+): Qty =>
+  stakeQty(
+    money,
+    worth,
+    {
+      each,
+      eachAtMost,
+      kelly,
+      // The account can be flat where the strategy is not: someone else holds the other side.
+      held: held ?? (own === null ? null : 0),
+      own,
+    },
+    shares,
+    sizes
+  )
+
 /**
  * Sizes every entry by the owner's settings instead of the size in the rule:
  * `stakeQty` says how.
@@ -774,23 +830,15 @@ export const moneySizer =
     shares: StakeShares = {},
     sizes: SizeChoices = NEW_RUN_SIZES
   ): EntrySizer =>
-  (rule, side, price, view) => {
-    const { qty, cost: paid } = view.position
-    const isHeld = side === "yes" ? qty > 0 : qty < 0
-    const own = shares.own ? shares.own[side] : isHeld ? paid : null
-    const all = shares.held === undefined ? own : shares.held[side]
-    const most = mostPaid(rule, side, price, view)
-    return stakeQty(
+  (...asked) => {
+    const [, side, , view] = asked
+    const own = shares.own ? shares.own[side] : stakeOn(side, view.position, [])
+    const held = shares.held === undefined ? own : shares.held[side]
+    return stakeBeside(
       money,
       worth,
-      {
-        each: entryCost(rule, price, view) * CONTRACT,
-        eachAtMost: entryCost(rule, most, view) * CONTRACT,
-        kelly: kellyShare(rule, side, price, view),
-        // The account can be flat where the strategy is not: someone else holds the other side.
-        held: all ?? (own === null ? null : 0),
-        own,
-      },
+      askedTrade(...asked),
+      { held, own },
       shares,
       sizes
     )

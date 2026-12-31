@@ -47,6 +47,7 @@ import {
   shape,
 } from "@ktrader/db/check"
 import { lockedFromAt } from "@ktrader/live/jobs/history"
+import { readOffers } from "@ktrader/live/book-offers"
 import { isRunMoney, isStats, isVerdict } from "@ktrader/live/result-checks"
 import type { DatasetReading } from "@ktrader/live/jobs/history"
 import { loadDatasets } from "@ktrader/live/jobs/readers"
@@ -517,6 +518,13 @@ export async function startRun(
       to: info.to,
     },
     days: load,
+    offers: await readOffers(store, viewer, tools.database).catch(
+      (error: unknown) => {
+        // Nobody can say which runs of the bot were deleted, so none of their looks count. The result says so.
+        logError("reading what order books offered", error)
+        return {}
+      }
+    ),
   })
 }
 

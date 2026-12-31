@@ -8,8 +8,9 @@
  *    read nothing
  * 4. the judge of the candidates: its three hours, a day that it has not taken, what
  *    it leaves out
- * 5. the saved prices of the underlyings
- * 6. days that lack events, results that cannot be looked up, the journal, no file
+ * 5. a day on which the books differ from Kalshi's
+ * 6. the saved prices of the underlyings
+ * 7. days that lack events, results that cannot be looked up, the journal, no file
  *    storage
  */
 import type { MarketBars } from "@ktrader/core"
@@ -19,6 +20,7 @@ import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { memoryStore, publishDataset, saveShard } from "@ktrader/db"
+import { saveBooksCheck } from "@ktrader/db/books-check"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -28,6 +30,7 @@ import type { CandidateGap } from "../candidate-gaps"
 import { candidateTestsDocument, startCandidateTests } from "../candidate-tests"
 import { systemClock } from "../clock"
 import { GAP_SIGNS, gapSignsDocument } from "../gap-signs"
+import type { OwnerNews } from "../owner-news"
 import { scoresDocument, setScoresDocument } from "../scores"
 import { ONE } from "../testing/candidate-days"
 import { fakePast, windowAt } from "../testing/fake-past"
@@ -166,21 +169,25 @@ async function lookUp(ts: number, failure: Error): Promise<number> {
 const look = (now = NOW, hasDatabase = true) =>
   jobsHealth({ store, now, viewer: OWNER, hasDatabase })
 
+/** What a sign of the watch has to tell. */
+const faded = (id: string, ts: number): OwnerNews => ({
+  id,
+  ts,
+  title: "an edge may have faded",
+  text: "Test",
+})
+const saveSigns = (...news: OwnerNews[]) =>
+  watchStateDocument.save(store, {
+    falseAlarmsAYear: 1,
+    tellsDoubt: false,
+    resultDetectors: 0,
+    news,
+  })
+
 describe("jobsHealth", () => {
   it("passes on what the watch has to tell for a week, and calls it no fault", async () => {
-    const news = (id: string, ts: number) => ({
-      id,
-      ts,
-      title: "an edge may have faded",
-      text: "Test",
-    })
-    const [old, fresh] = [news("a", NOW - 7 * DAY), news("b", NOW - 6 * DAY)]
-    await watchStateDocument.save(store, {
-      falseAlarmsAYear: 1,
-      tellsDoubt: false,
-      resultDetectors: 0,
-      news: [old, fresh],
-    })
+    const [old, fresh] = [faded("a", NOW - 7 * DAY), faded("b", NOW - 6 * DAY)]
+    await saveSigns(old, fresh)
     expect(await look()).toMatchObject({ ok: true, late: [], news: [fresh] })
   })
 
@@ -799,6 +806,44 @@ describe("jobsHealth", () => {
     expect(health.late).toEqual([])
     expect(health.problems).toEqual([
       "The database holds 630 MB of the 900 MB the journal may fill (70%). At 100% nothing more is copied into it. docs/jobs.md says how to make room.",
+    ])
+  })
+
+  it("has news of a day on which the books differ from Kalshi's, and calls no job late for it", async () => {
+    const day = {
+      day: "2026-12-27",
+      comparedTs: NOW - HOUR,
+      orders: 1,
+      markets: 0,
+      runs: 0,
+      unfollowed: 0,
+      waiting: 0,
+      totals: null,
+      differences: [],
+      more: 0,
+    }
+    const real = { ...OWNER, side: "real" } as const
+    await saveBooksCheck(store, real, { days: [day] })
+    expect(await look()).toMatchObject({ ok: true, news: [] })
+    const fee = {
+      kind: "fee",
+      ticker: "T",
+      orderId: "o",
+      booked: 0,
+      kalshi: 7_654_321,
+    } as const
+    await saveBooksCheck(store, real, {
+      days: [{ ...day, differences: [fee] }],
+    })
+    const health = await look()
+    expect(health).toMatchObject({ ok: true, late: [], problems: [] })
+    expect(health.news).toMatchObject([{ id: "books-real-2026-12-27" }])
+    expect(JSON.stringify(health.news)).not.toMatch(/7[.,]?65/)
+    // The watch has news of its own, and neither hides the other.
+    await saveSigns(faded("faded-1", NOW - DAY))
+    expect((await look()).news.map(({ id }) => id)).toEqual([
+      "books-real-2026-12-27",
+      "faded-1",
     ])
   })
 

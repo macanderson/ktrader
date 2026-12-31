@@ -163,6 +163,7 @@ const historyWith = (
   record: { state: "no_database" },
   commands: { state: "ready", entries: [] },
   own,
+  books: null,
 })
 
 const BOUGHT_DOWN: SignalLine[] = [
