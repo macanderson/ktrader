@@ -291,8 +291,9 @@ export async function runScoreStrategies(
 
 /**
  * The same work in two parts. After a change of the scoring the first one brings back the tests
- * of our setups and of their strategies, which most pages and bots go by. The rest follows, and
- * all other nights know no first part.
+ * of our setups and of their strategies: the Strategies page offers those to start, and shows
+ * these scores beside them. No bot goes by a score. The rest follows, and all other nights know
+ * no first part.
  */
 function inTurn(
   work: readonly Work[],
