@@ -39,7 +39,7 @@ export function fakeRest(listed: Record<string, FakeMarket[]>): FakeRest {
   const find = (ticker: string): FakeMarket | undefined =>
     [...markets.values()].flat().find((market) => market.ticker === ticker)
 
-  const list: Rest["list"] = (path, field, { query } = {}) => {
+  const list: Rest["list"] = (path, field, { query, max } = {}) => {
     const family = String(query?.series_ticker)
     called(`list ${family}`)
     if (path !== "/markets" || field !== "markets")
@@ -56,9 +56,12 @@ export function fakeRest(listed: Record<string, FakeMarket[]>): FakeRest {
         open_time: new Date(market.openTs).toISOString(),
         close_time: new Date(market.closeTs).toISOString(),
         status: market.result ? "finalized" : "active",
+        volume_fp: (
+          market.trades.reduce((sum, { qty }) => sum + qty, 0) / 100
+        ).toFixed(2),
         result: market.result ?? "",
       }))
-    return Promise.resolve(rows)
+    return Promise.resolve(rows.slice(0, max))
   }
 
   const candles: Rest["candles"] = (tickers, { fromTs, toTs, minutes }) => {

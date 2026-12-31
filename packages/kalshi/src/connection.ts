@@ -6,6 +6,7 @@
  */
 import type { Agent } from "node:http"
 
+import type { PingReport } from "@ktrader/core"
 import { WebSocket } from "ws"
 
 import { authHeaders, SOCKET_SIGN_PATH } from "./sign"
@@ -123,6 +124,9 @@ export interface DialOptions {
   now: () => number
 }
 
+/** Every connection that is given these adds to them. */
+export type PingCounts = Omit<PingReport, "sinceTs">
+
 /** For a caller that goes by Kalshi's time: its clock without that correction, and where to say how large it has to be. */
 export interface ClockMeasure {
   /** The caller's `now` before it was corrected. It may never go back. */
@@ -131,6 +135,7 @@ export interface ClockMeasure {
   ahead: () => number | null
   /** Kalshi's clock is `ms` ahead of `base`, below zero when it is behind. The true difference may be larger by `doubtMs`. */
   set: (ms: number, doubtMs?: number) => void
+  pings?: PingCounts
 }
 
 /** Opens a signed line to Kalshi's socket. */
@@ -459,6 +464,10 @@ export class Connection {
     return measure && now ? now() - measure.base() : 0
   }
 
+  private get pings(): PingCounts | undefined {
+    return this.options.measure?.pings
+  }
+
   /** What Kalshi's clock shows, as well as we know. */
   private theirNow(): number {
     const now = this.now()
@@ -544,6 +553,7 @@ export class Connection {
     if (!this.isOpen || !line) return
     if (asked && now - asked.ts < this.timing.answerMs) return
     this.asked = { text: String(++this.lastPing), ts: now }
+    if (this.pings) this.pings.sent++
     line.ping(this.asked.text)
   }
 
@@ -591,6 +601,7 @@ export class Connection {
     const line = this.dial({
       onOpen: () => {
         this.isOpen = true
+        if (this.pings) this.pings.opened++
         this.refusals = 0
         this.problem = null
         this.sentTs = this.pongTs = this.asked = this.toldAhead = null
@@ -794,10 +805,14 @@ export class Connection {
    */
   private answered(text: string): void {
     // The clock may have been set back since the question left.
-    this.now()
-    const { asked, delays, pongTs } = this
+    const now = this.now()
+    const { asked, delays, pongTs, pings } = this
     if (asked?.text !== text) return
     this.asked = null
+    if (pings) {
+      pings.answered++
+      pings.slowestMs = Math.max(pings.slowestMs, now - asked.ts)
+    }
     const ts = asked.ts - (delays.length > 0 ? Math.min(...delays) : 0)
     // Without a delay this would be our time, which does not compare with Kalshi's.
     if (delays.length > 0 || this.sentTs === null)

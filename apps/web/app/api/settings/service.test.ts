@@ -1,9 +1,14 @@
 import { DOLLAR } from "@ktrader/core/units"
+import {
+  FALSE_ALARMS_KEY,
+  TELLS_DOUBT_KEY,
+} from "@ktrader/core/watch/false-alarms"
 import type { Viewer } from "@ktrader/db"
-import { readSettings, saveSetting } from "@ktrader/db"
+import { memoryStore, readSettings, saveSetting } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
+import { watchStateDocument } from "@ktrader/live/watch-state"
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
 import { readAccount, saveAccount } from "./service"
@@ -23,6 +28,7 @@ beforeEach(() => test.postgres.exec("delete from ktrader.users"))
 
 const tools = (over: Partial<SettingsTools> = {}): SettingsTools => ({
   viewer: owner,
+  store: memoryStore(),
   openDb: () => Promise.resolve(test.db),
   now: () => NOW,
   ...over,
@@ -152,4 +158,30 @@ it("refuses a change from a page that was loaded for somebody else", async () =>
   expect(
     await saveAccount(tools(), { account: "owner", values })
   ).toMatchObject({ ok: true, value: { account: "owner", values } })
+})
+
+it("has the watch go by a new choice at once, with the one that it leaves alone", async () => {
+  const store = memoryStore()
+  await save({ [TELLS_DOUBT_KEY]: true }, { store })
+  await save({ [FALSE_ALARMS_KEY]: "monthly" }, { store })
+  expect((await watchStateDocument.load(store)).value).toMatchObject({
+    falseAlarmsAYear: 12,
+    tellsDoubt: true,
+  })
+  const other = memoryStore()
+  await save({ risk: 500 }, { store: other })
+  expect((await watchStateDocument.load(other)).etag).toBeNull()
+})
+
+it("saves a choice for the watch also while file storage is away", async () => {
+  const store = {
+    ...memoryStore(),
+    read: () => Promise.reject(new Error("The store is away.")),
+  }
+  const values = { [FALSE_ALARMS_KEY]: "monthly" }
+  expect(await save(values, { store })).toMatchObject({
+    ok: true,
+    value: { values },
+  })
+  expect(await readSettings(test.db, owner)).toEqual(values)
 })

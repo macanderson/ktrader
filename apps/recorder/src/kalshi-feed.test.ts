@@ -1,7 +1,7 @@
 import type { Book } from "@ktrader/core"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { TAIL } from "./following"
+import { Following, TAIL } from "./following"
 import { MINUTE } from "./format"
 import type { GapCause, Line } from "./format"
 import { breakCause, KalshiFeed } from "./kalshi-feed"
@@ -17,10 +17,13 @@ interface Running extends TestExchange {
   of(family?: string): Line[]
   logs: string[]
   whole(): Promise<void>
+  /** From now on the test calls `feed.tick` itself. */
+  stopTicking(): void
 }
 
 const stop: (() => Promise<void>)[] = []
 afterEach(async () => {
+  vi.restoreAllMocks()
   for (const one of stop.splice(0)) await one()
 })
 
@@ -78,6 +81,9 @@ async function run(
     logs,
     of: (family = "KXBTC15M") => lines.get(family) ?? [],
     whole: () => until(() => !feed.contracts.hasGap, "the gaps to end", 15_000),
+    stopTicking: () => {
+      clearInterval(timer)
+    },
   }
 }
 
@@ -268,6 +274,29 @@ describe("following the markets", () => {
     )
   })
 
+  it("works out what to follow once for a whole ladder that is announced one by one", async () => {
+    const test = await run({ families: ["KXINXU"], start: NOON + MINUTE })
+    await test.whole()
+    test.stopTicking()
+    const worked = vi.spyOn(Following.prototype, "wanted")
+    for (let i = 0; i < 300; i++)
+      test.exchange.announce({
+        event_type: "created",
+        market_ticker: `KXINXU-NEW-T${i}`,
+        open_ts: NOON / 1_000,
+        close_ts: (NOON + 60 * MINUTE) / 1_000,
+      })
+    await until(
+      () => only(test.of("KXINXU"), "market").length === 300,
+      "the news of every new market"
+    )
+    expect(worked).toHaveBeenCalledTimes(0)
+    // The next tick follows them all, without waiting for the second to be over.
+    test.feed.tick()
+    expect(worked).toHaveBeenCalledTimes(1)
+    expect(test.feed.contracts.followed).toHaveLength(300)
+  })
+
   it("finds a new market in the list when the news did not name it, and drops the closed one", async () => {
     const first = marketOf("KXBTC15M", NOON)
     const next = marketOf("KXBTC15M", NOON + 15 * MINUTE)
@@ -354,6 +383,78 @@ describe("following the markets", () => {
     expect(test.logs.at(-1)).toBe(
       "The list of KXBTC15M markets can be read again."
     )
+  })
+
+  it("takes a family without an open market for one that rests: no problem, no open gap, and it goes on by itself", async () => {
+    const test = await run({
+      families: ["KXBTC15M", "KXGOLD15M", "KXGOLDH"],
+      start: NOON + MINUTE,
+      before: ({ exchange }) => {
+        exchange.floor.addMarket(
+          marketOf("KXBTC15M", NOON, { closeTs: NOON + 30 * 60 * MINUTE })
+        )
+        exchange.floor.addMarket(marketOf("KXGOLD15M", NOON + 600 * MINUTE))
+      },
+    })
+    await test.whole()
+    for (const family of ["KXGOLD15M", "KXGOLDH"])
+      expect(test.of(family).map(({ t }) => t)).toEqual(["gap", "resume"])
+    expect(test.feed.status()).toMatchObject({ problems: [], hasGap: false })
+
+    // Hours later it still rests, and then its first market opens.
+    test.clock.jump(500 * MINUTE)
+    await test.whole()
+    expect(test.feed.status().problems).toEqual([])
+    test.clock.jump(100 * MINUTE)
+    await until(
+      () => only(test.of("KXGOLD15M"), "snapshot").length > 0,
+      "the first book after the rest"
+    )
+  })
+
+  it("records the contract of a day in a ladder from two minutes before its last hour, with a whole book", async () => {
+    const daily = marketOf("KXETHD", NOON - 23 * 60 * MINUTE, {
+      closeTs: NOON + 120 * MINUTE,
+    })
+    const test = await run({
+      families: ["KXETHD"],
+      start: NOON,
+      before: ({ exchange }) => {
+        exchange.floor.addMarket(daily)
+      },
+    })
+    await test.whole()
+    test.clock.jump(57 * MINUTE)
+    await until(
+      () => test.exchange.requests.length > 1,
+      "the list to be read again"
+    )
+    expect(only(test.of("KXETHD"), "follow")).toEqual([])
+    test.clock.jump(MINUTE)
+    await until(
+      () => only(test.of("KXETHD"), "snapshot").length > 0,
+      "the book of the last hour"
+    )
+    expect(only(test.of("KXETHD"), "follow")).toMatchObject([
+      { ticker: daily.ticker, closeTs: NOON + 120 * MINUTE },
+    ])
+    await test.whole()
+  })
+
+  it("asks for a ladder's contracts three hours ahead, and for any other family's eight days", async () => {
+    const start = NOON + MINUTE
+    const test = await run({ families: ["KXBTC15M", "KXETHD"], start })
+    await test.whole()
+    const ahead = new Map(
+      test.exchange.requests
+        .filter(({ call }) => call === "GET /markets")
+        .map(({ query }) => [
+          query.series_ticker,
+          Math.round((Number(query.max_close_ts) - start / 1_000) / 60) * 60,
+        ])
+    )
+    expect(ahead.get("KXETHD")).toBe(3 * 3_600)
+    expect(ahead.get("KXBTC15M")).toBe(8 * 86_400)
   })
 })
 

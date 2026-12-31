@@ -129,10 +129,24 @@ test("alerts are switched on for this browser and stay on", async ({
   await sound.click()
   await expect(sound).toBeChecked()
   await expect(
-    page.getByText("These settings stay in this browser.")
+    page
+      .getByRole("region", { name: "Ways to alert you" })
+      .getByText("These settings stay in this browser.")
   ).toBeVisible()
   await page.reload()
   await expect(sound).toBeChecked()
+})
+
+test("on a page with settings of both kinds each group says where its own are kept", async ({
+  page,
+}) => {
+  await openPage(page, "/settings/alerts")
+  const alarms = page.getByRole("region", { name: "When an edge fades" })
+  await expect(alarms.getByRole("status")).toContainText("your account")
+  await expect(alarms).not.toContainText("stay in this browser")
+  await expect(
+    page.getByRole("region", { name: "Ways to alert you" }).getByRole("status")
+  ).toHaveCount(0)
 })
 
 test("without a database the page says that the choices stay in the browser", async ({

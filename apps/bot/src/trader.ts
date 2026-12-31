@@ -62,6 +62,7 @@ import type {
   OrderGateway,
   OrderRequest,
   Permission,
+  PingReport,
   Position,
   Price,
   Qty,
@@ -95,6 +96,7 @@ import {
   endingAt,
   endingOf,
   expectedEdge,
+  fitTrade,
   followsEdge,
   hasSmallestTrade,
   isOlder,
@@ -514,6 +516,8 @@ export interface TraderOptions {
   hasNewCommands?: (revision: number) => boolean
   /** How far Kalshi's clock is ahead of the computer's, for the status alone: `KalshiClock.gapMs`. Every time that the trader is given is Kalshi's already. */
   clockGapMs?: () => number
+  /** How Kalshi answers the pings of this process, for the status alone. */
+  pings?: () => PingReport
   log?: Log
   /** Hears what the rule decides in every turn, and what becomes of every order. */
   trace?: (line: TraceLine, runId: string | null) => void
@@ -702,6 +706,7 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     positionsCheckedTs: status.positionsCheckedTs == null ? null : 0,
     prices: status.prices && { source: status.prices.source },
     clockGapMs: Math.sign(status.clockGapMs ?? 0),
+    pings: null,
   })
 
 /** Whether the cash is all that keeps an order from being sent. */
@@ -4211,33 +4216,31 @@ export class Trader {
     const { spec, quoteAgeMs } = view
     const { request } = command
     const context = this.contextOf(look, spec, quoteAgeMs)
-    const fitted = fitOrder(request, context, this.stepOn(run, spec.ticker))
-    if (!fitted.ok || fitted.qty === request.qty) return command
-    const smaller = { ...request, qty: fitted.qty }
-    // Only the room for rounding came off: no limit to name, and no smallest trade that it falls below.
-    if (fitted.cut === null) return { ...command, request: smaller }
-    const why =
-      sentence(fitted.cut) +
+    const fitted = fitTrade(
+      request,
+      context,
+      minTrade,
+      this.stepOn(run, spec.ticker)
+    )
+    const why = (limit: string): string =>
+      sentence(limit) +
       (lacksCash(request, context) ? moreWords(look.coming) : "")
-    const cost = stakeOf(smaller, spec.fees)
-    if (cost < minTrade) {
-      this.refuse(
-        look,
-        view,
-        request,
-        `Only ${dollarWords(cost)} of it fits, and your smallest trade is ${dollarWords(minTrade)}. ${why}`,
-        leg,
-        true
-      )
+    if (!fitted.ok) {
+      if (!fitted.isBelowSmallest) return command
+      this.refuse(look, view, request, why(fitted.reason), leg, true)
       return null
     }
-    this.trace(
-      look,
-      "order",
-      spec.ticker,
-      `Made smaller to fit your limits: ${contractsText(request.qty)} contracts became ${contractsText(fitted.qty)}. ${why}`
-    )
-    return { ...command, request: smaller }
+    const { qty, cut } = fitted
+    if (qty === request.qty) return command
+    // Without a limit to name, only the room for rounding came off.
+    if (cut !== null)
+      this.trace(
+        look,
+        "order",
+        spec.ticker,
+        `Made smaller to fit your limits: ${contractsText(request.qty)} contracts became ${contractsText(qty)}. ${why(cut)}`
+      )
+    return { ...command, request: { ...request, qty } }
   }
 
   /**
@@ -5427,6 +5430,7 @@ export class Trader {
       ...(saved.counts && { counts: turnReport(saved.counts, now) }),
       ...(saved.speed && { speed: speedReport(saved.speed, now) }),
       ...(Math.abs(clockGapMs) >= CLOCK_GAP_MS && { clockGapMs }),
+      ...(this.options.pings && { pings: this.options.pings() }),
     }
   }
 

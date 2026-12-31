@@ -39,6 +39,7 @@ import {
   type MoneySizing,
   type Order,
   type OrderStatus,
+  type PingReport,
   opensAccount,
   type OwnChoice,
   PAPER_LIMITS,
@@ -880,6 +881,14 @@ const isLegStatus = shape<LegStatus>({
   edge: orNull(isEdgeStatus),
 })
 
+const isPingReport = shape<PingReport>({
+  sinceTs: isMoment,
+  opened: isCount,
+  sent: isCount,
+  answered: isCount,
+  slowestMs: isCount,
+})
+
 /** The details are optional, and a bot of any age may leave them out. */
 const isReport: Check<BotStatus & BotStatusDetails> = (
   value
@@ -961,6 +970,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     counts,
     speed,
     clockGapMs,
+    pings,
     worth,
     capital,
     listed,
@@ -986,6 +996,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(report && { counts: report }),
     ...(measured && { speed: measured }),
     ...(isInteger(clockGapMs) && { clockGapMs }),
+    ...(isPingReport(pings) && { pings }),
     ...(isInteger(worth) && { worth }),
     ...(isCapital(capital) && { capital }),
     ...(listed === true && { listed }),

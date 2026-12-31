@@ -43,6 +43,7 @@ import type {
 } from "@ktrader/core"
 import {
   BOT_REACTION,
+  CONTRACT,
   DEFAULT_LIMITS,
   feePerContract,
   normCdf,
@@ -528,7 +529,7 @@ export const sampleHour = hourOf(HOUR_CLOSE, [
       { ticker: levelTicker(HOUR_CLOSE, 49_700), side: "no", price: cents(4) },
     ],
     profit: cents(0.4),
-    sets: 25,
+    qty: 25 * CONTRACT,
   },
 ])
 

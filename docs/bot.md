@@ -367,8 +367,9 @@ fee, and the strategy puts it at 85%. Half of the Kelly stake is then 10.28% of 
 | $10,000 | $1,027.54 | 1,266.69 contracts | $1,027.54 |
 
 The Settings tab shows the same example with the owner's own settings, for the account as it
-is now and for ten and a hundred times that (`exampleTrade`). It goes through the same
-limits and the same check of the cash as a real order, and it names the limit that cut it.
+is now and for ten and a hundred times that (`exampleTrade`). The function that decides the
+size of a real order decides this one too (`fitTrade`), with the same limits, cash and
+smallest trade, and it names the limit that cut it.
 
 - **By the edge.** The Kelly stake is the share of the account that grows it
   fastest over time when the odds are right. It is larger the more the odds beat
@@ -390,9 +391,10 @@ limits and the same check of the cash as a real order, and it names the limit th
   price at that moment. A rule with `maxSlippage`, or one that pays up to its edge, names a
   higher price in its order. No fill then makes a trade larger than the owner set.
 - **An order that is too large for a limit or for the cash is made smaller**, to the
-  largest size that fits, to the hundredth of a contract (`fitOrder`). The live log says
+  largest size that fits, to the hundredth of a contract (`fitTrade`). The live log says
   so. When that is worth less than the smallest trade, nothing is sent, and the signal
-  log has the reason.
+  log has the reason. A limit refuses the size in a rule and the two orders of a strategy
+  that quotes both sides whole: "Size and limits" in `docs/strategies.md`.
 - **A bot that trades several strategies** gives each of them its own part of the stake in
   each series: 1 is the whole stake, 0.5 is half of it, and 2 is twice as much. The
   smallest and the largest trade are for one order, so they are not multiplied. When two
@@ -541,6 +543,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `counts`                                                          | How often it looked and what came of it. See "The count of turns". Missing from an older bot           |
 | `speed`                                                           | How late the numbers of its turns were. See "How fast it is". Missing from an older bot                |
 | `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500  |
+| `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot          |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                              |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                            |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                      |
@@ -1604,7 +1607,10 @@ only.
   Kalshi does not answer, or has been silent about order books for 13 seconds,
   prices grow old, and above `maxQuoteAgeMs` (5 seconds by default) a buy is
   refused, also one that only sets off what is held. The refusal is in the log. A
-  sale goes out at any age, so that the bot can always get out.
+  sale goes out at any age, so that the bot can always get out. `pings` in the status,
+  `pingsToKalshi` in `ktrader bot_status`, says how many pings were sent and answered
+  since the bot started, how long the slowest answer took, and how many connections were
+  opened. `old_price` in `counts` is how often a turn was refused for the age of a price.
 - **How sure an age is.** The bot dates Kalshi's messages by a question: what comes after
   the answer left Kalshi after the question left the bot. An age is never younger than that
   proves, and it can come out older by about the time a ping takes there and back. The

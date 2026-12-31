@@ -13,9 +13,9 @@ import { WireError } from "@ktrader/kalshi/wire"
 import type { Frame } from "@ktrader/kalshi/wire"
 
 import { ContractRecorder } from "./contracts"
-import { inMaintenance } from "./families"
+import { horizonOf, inMaintenance } from "./families"
 import { Following, listedFrom, TAIL } from "./following"
-import { DAY, MINUTE, SECOND } from "./format"
+import { MINUTE, SECOND } from "./format"
 import type { GapCause, Line } from "./format"
 import { reasonOf, sentence } from "./log"
 import type { Log } from "./log"
@@ -24,8 +24,6 @@ const BOOKS = "orderbook_delta"
 const TRADES = "trade"
 const NEWS = "market_lifecycle_v2"
 
-/** The longest any of these contracts trades is a week and an hour. */
-const HORIZON = 8 * DAY
 const FIRST_RETRY = 5 * SECOND
 const LONGEST_RETRY = MINUTE
 /** After news about a market nobody knew, its family's list is read this much later. */
@@ -266,8 +264,9 @@ export class KalshiFeed {
         onMessage: guarded(NEWS, (frame) => {
           const msg = this.contracts.onNews(frame)
           const family = msg && this.following.announce(msg, this.options.now())
-          if (msg) this.refollow()
           if (!family) return
+          // At the next tick: a ladder's 300 new markets are announced one by one.
+          this.followedTs = -Infinity
           const listing = this.listings.get(family)
           if (listing)
             listing.nextTs = Math.min(listing.nextTs, this.options.now() + SOON)
@@ -310,7 +309,7 @@ export class KalshiFeed {
           series_ticker: family,
           limit: 1_000,
           min_close_ts: Math.floor((askedTs - TAIL) / SECOND),
-          max_close_ts: Math.ceil((askedTs + HORIZON) / SECOND),
+          max_close_ts: Math.ceil((askedTs + horizonOf(family)) / SECOND),
         },
         signal: this.stopping.signal,
       })
