@@ -98,12 +98,13 @@ its live call shows.
 
 **The index.** These contracts settle on a 60-second average of the CF Benchmarks
 real-time index. If the key is entitled to it we use it (`official`). Otherwise we
-use the median of several exchanges (`estimate`), and the page says so. When the
-official index says nothing for more than two seconds, the estimate stands in until it
-is back. Odds need a reading that is at most two seconds old, so on the page they go on
-without a break (`live/coin-price.ts`). The hub that the server and the bot read makes its
-first estimate only after three seconds without the index (`estimateIndex` in
-`packages/live/src/hub.ts`), so their odds pause for one to two seconds. The odds also rest on how much the coin moved in each
+use the median of several exchanges (`estimate`), and the page says so. Odds need a reading
+that is at most two seconds old. So when the newest official one is older, because the
+index says nothing or because its readings arrive late, the estimate stands in until a
+young one is back (`live/coin-price.ts`). The page's worker makes an estimate all the
+time, and the hub that the server and the bot read makes one once a second while it
+is needed (`estimateIndex` in `packages/live/src/hub.ts`), so their odds can pause for up to
+a second. The odds also rest on how much the coin moved in each
 minute that has ended. A minute ends with the reading that is dated exactly on it, and
 it is in the odds as soon as that reading arrives. `minuteTs` of a view says which
 minute was the last one, and `waitForMinute` (`live/minute-wait.ts`) says how long a
