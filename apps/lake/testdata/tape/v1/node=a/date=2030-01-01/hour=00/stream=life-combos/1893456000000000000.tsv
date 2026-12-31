@@ -1,0 +1,2 @@
+1893456000001000003	{"type":"multivariate_market_lifecycle","sending_ts_ms":1893456000060,"sid":14,"seq":1,"msg":{"market_ticker":"KXMVEMADEUP-30JAN01-M1","exchange_index":0,"open_ts":1893456000,"close_ts":1893542400,"additional_metadata":{"name":"Made-up combo","title":"Market 1","yes_sub_title":"YES 1","no_sub_title":"YES 1","rules_primary":"Rule 1","rules_secondary":"Rule 2","can_close_early":true,"event_ticker":"KXMVEMADEUP-30JAN01","expected_expiration_ts":1893546000},"event_type":"created"}}
+

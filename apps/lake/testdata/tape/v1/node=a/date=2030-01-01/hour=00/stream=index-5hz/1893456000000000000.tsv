@@ -1,0 +1,6 @@
+1893456000001000003	{"type":"cfbenchmarks_value_5hz_indexlist","sending_ts_ms":1893456000090,"id":2,"sid":1,"seq":1,"msg":{"index_ids":["MADEUP_RTI"]}}
+
+1893456000002000006	{"type":"cfbenchmarks_value_5hz","sending_ts_ms":1893456000093,"sid":1,"seq":2,"msg":{"index_id":"MADEUP_RTI","value_usd":"123.45000000","source_ts_ms":1893456000091,"received_at":1893456000092,"data":"{\"type\":\"value\",\"id\":\"MADEUP_RTI\",\"time\":1893456000091,\"value\":\"123.45\"}"}}
+
+1893456000003000009	{"type":"cfbenchmarks_value_5hz","sending_ts_ms":1893456000293,"sid":1,"seq":3,"msg":{"index_id":"MADEUP_RTI","value_usd":"123.4","source_ts_ms":"late","received_at":1893456000292,"new_tomorrow":0}}
+

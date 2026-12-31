@@ -16,6 +16,7 @@ import { changeBots, planOfNewBot } from "../../app/api/bots/changes"
 import { readBots } from "../../app/api/bots/list"
 import { readListChanges } from "../../app/api/bots/list-log"
 import { readRunLedger, readVersionRuns } from "../../app/api/bots/runs"
+import { readBotsSummary } from "../../app/api/bots/summary/summary"
 import type { BotListChange, VersionBot } from "../../app/bots/api"
 import { shareWords } from "../../app/bots/words"
 import { marketName } from "../../app/strategies/markets"
@@ -34,6 +35,7 @@ import {
 } from "./handler"
 import { at, inDollars } from "./plain"
 import { plainBot, plainLedger, plainLine, plainNewest } from "./plain-runs"
+import { plainSummary } from "./plain-summary"
 
 /** Enough to see who made a bot, put one away or set the shares last. */
 const NEWEST_CHANGES = 5
@@ -66,7 +68,7 @@ const plainToMake = ({
 
 export const botListReaders: Pick<
   Readers,
-  "bots_list" | "bot_ledger" | "strategy_runs"
+  "bots_list" | "bots_summary" | "bot_ledger" | "strategy_runs"
 > = {
   async bots_list(_, { tools }) {
     const paper = await tools.bot("paper")
@@ -97,6 +99,11 @@ export const botListReaders: Pick<
         })),
       putAwayLeftOut: Math.max(0, away.length - NEWEST_AWAY),
     })
+  },
+
+  async bots_summary(_, { tools }) {
+    const answer = await readBotsSummary(await tools.bot("paper"), tools.rest)
+    return answer.ok ? yes(plainSummary(answer.value)) : answer
   },
 
   async bot_ledger({ bot, run, most }, { tools }) {

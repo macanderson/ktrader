@@ -1,6 +1,13 @@
 import { posix, relative, sep } from "node:path"
 
-import { BOT_ONLY, LOADER, MAY_IMPORT, PRIVATE_SCOPE, TOOLS } from "./table.js"
+import {
+  BOT_ONLY,
+  LOADER,
+  MAY_IMPORT,
+  OUTSIDE,
+  PRIVATE_SCOPE,
+  TOOLS,
+} from "./table.js"
 
 const SCOPE = "@ktrader/"
 
@@ -25,9 +32,9 @@ const folderOf = (name) =>
  */
 export function importProblem(file, specifier) {
   const home = workspaceOf(file)
-  const allowed = MAY_IMPORT[home]
+  const allowed = MAY_IMPORT[home] ?? (OUTSIDE.includes(home) ? [] : undefined)
   if (!allowed)
-    return `${home} is not in packages/platform-tests/boundaries/table.js. Say there, and in packages/eslint-config/boundaries.js, what it may import.`
+    return `${home} is not in packages/platform-tests/boundaries/table.js. Say there, and in packages/eslint-config/boundaries.js, what it may import. A folder without a package.json goes into OUTSIDE there.`
 
   if (specifier.startsWith(PRIVATE_SCOPE))
     return "Private packages are never imported by name. The loader finds them through the setting CONTRACT_PACKAGES."

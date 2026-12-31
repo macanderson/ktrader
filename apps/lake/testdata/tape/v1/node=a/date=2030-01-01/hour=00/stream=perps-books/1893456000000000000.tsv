@@ -1,0 +1,16 @@
+1893456000001000003	{"type":"tape","event":"connected"}
+
+1893456000002000006	{"type":"orderbook_snapshot","id":9,"sending_ts_ms":1893456000100,"sid":21,"seq":1,"msg":{"market_ticker":"KXMADEUPPERP","bid":[["101.0000","10.00"],["100.5000","2.50"]],"ask":[["101.5000","4.00"]]}}
+
+1893456000003000009	{"type":"orderbook_snapshot","sid":21,"seq":2,"msg":{"market_ticker":"KXMADEUP2PERP"}}
+
+1893456000004000012	{"type":"orderbook_delta","sending_ts_ms":1893456000102,"sid":21,"seq":3,"msg":{"market_ticker":"KXMADEUPPERP","price":"101.0000","delta":"-1.00","side":"bid","ts":"2030-01-01T00:00:00.502456Z","ts_ms":1893456000101}}
+
+1893456000005000015	{"type":"orderbook_delta","sending_ts_ms":1893456000104,"sid":21,"seq":4,"msg":{"market_ticker":"KXMADEUPPERP","price":"101.5000","delta":"3.00","side":"ask","last_update_reason":"made_up","client_order_id":"made-up-order","ts":"2030-01-01T00:00:00.602456Z","ts_ms":1893456000103,"subaccount":0,"subaccount_type":"made_up"}}
+
+1893456000006000018	{"type":"orderbook_delta","sending_ts_ms":1893456000106,"sid":21,"seq":5,"shard":"x1","msg":{"market_ticker":"KXMADEUPPERP","price":"101.5000","delta":"1.00","side":"ask","ts_ms":1893456000105,"new_tomorrow":"x"}}
+
+1893456000007000021	{"type":"orderbook_snapshot","sid":21,"seq":6,"msg":{"market_ticker":"KXMADEUPPERP","bid":[["101","10.00"]],"ask":{"101.5000":"4.00"},"new_tomorrow":"x"}}
+
+1893456000008000024	{"type":"orderbook_delta","sid":21,"seq":7,"msg":{"market_ticker":"KXMADEUPPERP","price":101.5,"delta":"1","side":null,"ts_ms":1893456000107}}
+
