@@ -112,10 +112,10 @@ five of ten minutes (`terraform/README.md`).
 `tape coins` is a second recorder in the same program, on a machine of its own (`terraform/live/market`). It needs no
 key and reads the public feeds of Kraken and Bitstamp, one connection per coin and exchange:
 
-| Stream         | Holds                                                                                                                                                                                                          |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `kraken-BTC`   | `book`, 1,000 prices on each side and every change, with Kraken's checksum. `trade`, with buyer or seller and market or limit order                                                                              |
-| `bitstamp-BTC` | `live_orders`, every single order when it is placed, changed or taken away. `diff_order_book`, every change of a price. `live_trades`, with the ids of both orders                                               |
+| Stream         | Holds                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kraken-BTC`   | `book`, 1,000 prices on each side and every change, with Kraken's checksum. `trade`, with buyer or seller and market or limit order                                |
+| `bitstamp-BTC` | `live_orders`, every single order when it is placed, changed or taken away. `diff_order_book`, every change of a price. `live_trades`, with the ids of both orders |
 
 Files, lines and notes are as above, under `live/v1/date=<UTC>/hour=<UTC>/stream=<s>/`. The time of receipt comes first,
 the exchange's own time is in the frame. A book is whole again after `connected` and every full hour: Kraken sends a new
