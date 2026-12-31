@@ -218,7 +218,8 @@ describe("several strategies", () => {
 
   it("starts over on each setup exactly as bot_status hands it out", async () => {
     const read = await invoke("bot_status", { bot: "paper" }, asker)
-    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    if (!read.ok || read.value.kind !== "done")
+      throw new Error(`No status: ${JSON.stringify(read)}`)
     const { bestSetups } = read.value.value as {
       bestSetups: {
         setups: { name: string; inputOfBotStartOver: object }[]
@@ -252,7 +253,8 @@ describe("several strategies", () => {
       limits: { ...REAL_LIMITS, maxDailyLoss: 60_000_000 },
     }))
     const read = await invoke("bot_status", { bot: "real" }, asker)
-    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    if (!read.ok || read.value.kind !== "done")
+      throw new Error(`No status: ${JSON.stringify(read)}`)
     const { bestSetups } = read.value.value as {
       bestSetups: {
         setups: {
@@ -287,7 +289,8 @@ describe("several strategies", () => {
   it("reads the K scores of each setup, in the order of the card", async () => {
     const scoresOf = async (): Promise<object[]> => {
       const read = await invoke("bot_status", { bot: "paper" }, asker)
-      if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+      if (!read.ok || read.value.kind !== "done")
+        throw new Error(`No status: ${JSON.stringify(read)}`)
       const { bestSetups } = read.value.value as {
         bestSetups: { setups: { name: string; kScores: object }[] }
       }
@@ -316,7 +319,8 @@ describe("several strategies", () => {
     await card("bot_assign_strategies", { bot: "paper", strategies: SET })
     const before = await control()
     const read = await invoke("bot_status", { bot: "paper" }, asker)
-    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    if (!read.ok || read.value.kind !== "done")
+      throw new Error(`No status: ${JSON.stringify(read)}`)
     const { trades } = read.value.value as {
       trades: { id: string; ref: string; markets: object[] }[]
     }
@@ -357,8 +361,9 @@ describe("several strategies", () => {
         windows: [],
       },
     })
-    const read = await invoke("bot_status", { side: "paper" }, asker)
-    if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+    const read = await invoke("bot_status", { bot: "paper" }, asker)
+    if (!read.ok || read.value.kind !== "done")
+      throw new Error(`No status: ${JSON.stringify(read)}`)
     const { bot } = read.value.value as { bot: Record<string, unknown> }
     const all = [
       { why: "The price was fair", times: 70, lostLook: false },
