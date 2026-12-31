@@ -1,5 +1,7 @@
 /** The readers of what is written down: the journal, the lab, the watch, the bots and the app itself. */
 import { cardOf } from "@ktrader/capabilities/approval"
+import { isDay } from "@ktrader/core/records/period"
+import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 
 import {
@@ -11,6 +13,7 @@ import {
   readHistory,
   readRecord,
 } from "../../app/api/bot/service"
+import { readPeriodReport } from "../../app/api/bot/period"
 import { readAccount } from "../../app/api/settings/service"
 import { readSetupTests } from "../../app/bot/setup-tests"
 import { logWords } from "../../app/bot/words"
@@ -34,6 +37,7 @@ import {
   plainChoice,
   plainOrder,
   plainReading,
+  plainReport,
   plainRun,
   plainSums,
   plainTrade,
@@ -71,6 +75,7 @@ export const recordReaders: Pick<
   | "accounts_read"
   | "bot_status"
   | "bot_history"
+  | "bot_report"
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
@@ -277,6 +282,35 @@ export const recordReaders: Pick<
               time: at(ts),
             }))
           : own,
+    })
+  },
+
+  async bot_report({ bot, from = null, to = null, ...asked }, { tools }) {
+    for (const day of [from, to])
+      if (day !== null && !isDay(day))
+        return no(400, "bad_request", `There is no day ${day}.`)
+    if (from !== null && to !== null && from > to)
+      return no(
+        400,
+        "bad_request",
+        `The first day, ${from}, is after the last day, ${to}. Swap them.`
+      )
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readPeriodReport(
+      listed.value,
+      { from, to },
+      choice.value
+    )
+    if (!answer.ok) return answer
+    return yes({
+      time: at(tools.now()),
+      from,
+      to,
+      contracts: choiceWords(choice.value) ?? "All contracts",
+      ...plainReport(answer.value),
     })
   },
 

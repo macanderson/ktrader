@@ -791,6 +791,12 @@ losses of the average size to cancel out. The panel "Runs" lists the 20 newest r
 markets, orders, contracts and profit in dollars. Profit and orders below it are those of the
 run that is chosen there. Every line is read, one for each strategy of a run on each market.
 
+**Over a period.** `bot_report` says what a bot's trades made between two days, over all its runs:
+the sums, each day, each strategy on each series, YES against NO, and the largest fall from a high
+(`packages/core/src/records/period.ts`, `apps/web/app/api/bot/period.ts`). A trade counts on the New
+York day of its last fill, and a market has one day also when it was bought on two, so the parts add
+up to the whole. Without days its sums are those of the record.
+
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
 same. Orders, record, curve, signals and noted prices are then about those contracts alone,

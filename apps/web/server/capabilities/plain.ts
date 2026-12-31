@@ -15,6 +15,7 @@ import type { MoneyShares } from "@ktrader/core/money"
 import type {
   BotTrade,
   OrderStats,
+  TradeGroup,
   TradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { ruleInWords } from "@ktrader/core/rules/describe"
@@ -35,6 +36,7 @@ import {
 import { factsOf } from "@ktrader/kalshi/contract-kinds"
 import { contractName } from "@ktrader/ui/lib/words"
 
+import type { PeriodReport } from "../../app/api/bot/period"
 import type {
   BotReading,
   RecordSums,
@@ -295,6 +297,50 @@ const plainPart = ({ series, rule, market, ...made }: TradedPart) => {
 export const plainSums = ({ trades, orders }: RecordSums) => ({
   trades: plainTradeStats(trades),
   orders: plainOrderStats(orders),
+})
+
+/** The newest days of a report, a quarter of a year. The sums cover the earlier ones too. */
+const MOST_DAYS = 92
+
+const plainSide = ({ settled, wins, winRate, paid, net }: TradeGroup) => ({
+  ...{ trades: settled, wins, winPercent: inPercent(winRate) },
+  ...{ paidDollars: inDollars(paid), profitDollars: inDollars(net) },
+})
+
+export const plainReport = ({
+  mode,
+  trades,
+  days,
+  parts,
+  fall,
+}: PeriodReport) => ({
+  mode,
+  trades: plainTradeStats(trades),
+  largestFall: fall && {
+    dollars: inDollars(fall.amount),
+    // Null when the period began with it.
+    fromTime: at(fall.fromTs),
+    toTime: at(fall.toTs),
+  },
+  bySide: {
+    yes: plainSide(trades.bySide.yes),
+    no: plainSide(trades.bySide.no),
+    both: plainSide(trades.bySide.both),
+  },
+  // Without the shares of the plan: they are about now and not about the period.
+  byStrategy: parts.map((part) => {
+    const { sharePercent: _share, grows: _grows, ...made } = plainPart(part)
+    return made
+  }),
+  byDay: days.slice(-MOST_DAYS).map((one) => ({
+    ...{ day: one.day, trades: one.trades },
+    ...{ wins: one.wins, losses: one.losses, waitingForResult: one.waiting },
+    ...{ paidDollars: inDollars(one.paid), feesDollars: inDollars(one.fees) },
+    profitDollars: inDollars(one.net),
+    profitSoFarDollars: inDollars(one.soFar),
+  })),
+  // Ask again with "to" before the first day of the list to see them.
+  earlierDaysNotShown: Math.max(0, days.length - MOST_DAYS),
 })
 
 /** Which contracts an answer is about, and the sums of all contracts beside those of a choice. */

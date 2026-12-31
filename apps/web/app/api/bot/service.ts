@@ -206,14 +206,18 @@ export interface BotTools {
 export type Answer<T> =
   { ok: true; value: T } | { ok: false; status: number; refusal: Refusal }
 
-const yes = <T>(value: T): Answer<T> => ({ ok: true, value })
-const no = (
+export const yes = <T>(value: T): Answer<T> => ({ ok: true, value })
+export const no = (
   status: number,
   reason: RefusalReason,
   error: string
 ): Answer<never> => ({ ok: false, status, refusal: { reason, error } })
 
-const NOT_ALLOWED = no(403, "not_allowed", "This account may not use the bot.")
+export const NOT_ALLOWED = no(
+  403,
+  "not_allowed",
+  "This account may not use the bot."
+)
 export const NO_FILE_STORAGE = no(
   503,
   "no_file_storage",
@@ -238,7 +242,7 @@ export const ORDERS_AT_ONCE = 100
 /** Runs to choose from. */
 const NEWEST_RUNS = 20
 /** Runs whose plans say which strategy made a trade. */
-const MOST_RUNS = 500
+export const MOST_RUNS = 500
 /** Trades that the record lists. It counts every one. */
 export const TRADES_LISTED = 50
 /** Commands on the page. */
@@ -444,7 +448,7 @@ const unread =
     return null
   }
 
-const readNoted = (
+export const readNoted = (
   store: DocumentStore
 ): Promise<ReadonlyMap<string, number> | undefined> =>
   notedPayouts(store)
@@ -566,7 +570,7 @@ async function readOrders(
 }
 
 /** Whose money the record is about: where the bot last traded, or else where it is told to. */
-async function modeOf({
+export async function modeOf({
   store,
   viewer,
 }: Pick<BotTools, "store" | "viewer">): Promise<RunMode> {
@@ -771,7 +775,7 @@ export async function saveOwnPrice(
   }
 }
 
-const DATABASE_DOWN = no(
+export const DATABASE_DOWN = no(
   503,
   "unreachable",
   "The database did not answer. Try again in a moment."

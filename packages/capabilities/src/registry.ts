@@ -54,6 +54,14 @@ const day = (what: string) =>
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional()
     .describe(`${what} A day in UTC, as 2026-11-30.`)
+const newYorkDay = (what: string) =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .describe(
+      `${what} A day in New York, as 2026-11-30. Left out, there is no end on this side.`
+    )
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
@@ -870,6 +878,19 @@ export const CAPABILITIES = {
         .describe(
           "Also prove that the signal log was never changed. true goes on from the last check, and all reads every line, which is slow."
         ),
+      ...contracts,
+    }),
+  }),
+  bot_report: capability({
+    title: "Report what a bot's trades made over a period",
+    description:
+      "What a bot's trades made between two days, over all its runs: the sums with wins, losses and fees, each day with the profit up to its end, each strategy on each kind of contract, YES against NO, and the largest fall from a high. Profit is after fees. A trade counts on the New York day of its last fill, and once its market has a result. Without days it is about all trades. With class, asset or kind it is about those contracts alone. A paper run that was deleted is not in it. bot_history has the trades and orders one by one.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      from: newYorkDay("The first day of the period."),
+      to: newYorkDay("The last day of the period."),
       ...contracts,
     }),
   }),
