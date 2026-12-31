@@ -190,6 +190,20 @@ export {
   withoutRuns,
 } from "./deleted-runs"
 export {
+  type ExperimentClash,
+  type ExperimentQuery,
+  type ExperimentRecorded,
+  type ExperimentRegistered,
+  type ExperimentWish,
+  findExperimentClash,
+  listExperiments,
+  NO_EXPERIMENT_REGISTRY,
+  type NoExperimentRegistry,
+  readExperiment,
+  recordExperimentResult,
+  registerExperiment,
+} from "./experiments"
+export {
   type AccountScope,
   type Operator,
   type OperatorScope,

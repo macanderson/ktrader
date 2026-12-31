@@ -26,6 +26,9 @@ export type ExperimentStatus = (typeof EXPERIMENT_STATUSES)[number]
 export const EXPERIMENT_VERDICTS = ["passes", "fails", "unclear"] as const
 export type ExperimentVerdict = (typeof EXPERIMENT_VERDICTS)[number]
 
+/** An id and a subject: lower case, with hyphens between the words, such as `fast-exit-65`. The database refuses any other. */
+export const EXPERIMENT_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/
+
 /** What sets an experiment apart from the others on its subject, such as `{ exit: "bid<=65", delaySeconds: 1 }`. */
 export type ExperimentVariation = Readonly<
   Record<string, string | number | boolean>
