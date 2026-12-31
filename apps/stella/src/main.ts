@@ -66,6 +66,7 @@ const sessions = openSessions({
   stella: [...config.as, "stella"],
   overlayOf: (effort) => path.join(config.efforts, `${effort}.toml`),
   atOnce: config.atOnce,
+  turnLimitMs: config.turnMinutes * MINUTE_MS,
   parameters: config.parameters,
   now,
   newId: () => randomBytes(4).toString("hex"),

@@ -72,6 +72,9 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           setBack: (ms) => {
             gateway.setBack(ms)
           },
+          settle: (ticker, result, ts) => {
+            gateway.settle(ticker, result, ts)
+          },
         }
       }
       case "demo": {

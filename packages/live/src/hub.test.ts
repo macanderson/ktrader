@@ -1,5 +1,5 @@
 import { fromNewYork } from "@ktrader/core"
-import { BOOK_LEVELS_SENT } from "@ktrader/core"
+import { BOOK_LEVELS_SENT, quoteAge } from "@ktrader/core"
 import type {
   Book,
   CompleteFrom,
@@ -758,6 +758,62 @@ describe("with the exchanges", () => {
     )
     hub.stop()
     expect(exchanges.isStopped).toBe(true)
+  })
+
+  /**
+   * Both exchanges say their price every second, and the official index comes once
+   * a second too, each reading `lagMs` old when it arrives.
+   */
+  async function withLateIndex(lagMs: number, seconds: number) {
+    let options: WatchOptions | null = null
+    const feed = fakeFeed()
+    feed.status = { ...feed.status, clockGapMs: 0 }
+    const { events } = start(NOON + 5 * MINUTE, {
+      openFeed: feed.open,
+      watchExchanges: (given) => {
+        options = given
+        return { health: () => [], stop: () => {} }
+      },
+    })
+    for (let i = 0; i < seconds; i++) {
+      const now = Date.now()
+      for (const venue of ["kraken", "bitstamp"])
+        (options as WatchOptions | null)?.onQuote({
+          venue,
+          ts: now,
+          seenTs: now,
+          bid: 50_004,
+          ask: 50_006,
+          last: null,
+        })
+      const ts = now - lagMs
+      feed.sink?.index({ ts, provenTs: ts, value: 50_020, source: "official" })
+      await pass(SECOND)
+    }
+    return only(events, "index").map(({ tick }) => tick)
+  }
+
+  it("estimates the index while the official one arrives too late for odds", async () => {
+    const ticks = await withLateIndex(4 * SECOND, 8)
+    const official = ticks.filter(({ source }) => source === "official")
+    const ours = ticks.filter(({ source }) => source === "estimate")
+    expect(official).toHaveLength(8)
+    expect(ours.length).toBeGreaterThanOrEqual(7)
+    expect(ours.at(-1)).toMatchObject({ venues: 2 })
+    // The exchanges' price, moved towards what they were seen to be off the official one.
+    expect(ours.at(-1)?.value).toBeGreaterThanOrEqual(50_005)
+    expect(ours.at(-1)?.value).toBeLessThanOrEqual(50_020)
+    // The newest one is good for odds, which no official reading here ever is.
+    expect(quoteAge(ours.at(-1) ?? { ts: 0 }, Date.now())).toBeLessThanOrEqual(
+      THRESHOLDS.maxIndexAgeMs
+    )
+  })
+
+  it("leaves the estimate out while the official one is young enough", async () => {
+    const ticks = await withLateIndex(500, 8)
+    expect(ticks.map(({ source }) => source)).toEqual(
+      Array<string>(8).fill("official")
+    )
   })
 })
 

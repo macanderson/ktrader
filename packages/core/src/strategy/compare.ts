@@ -132,25 +132,12 @@ export function compareTogether(parts: readonly Compared[]): Together {
   }
 }
 
-/** The fills that bought something. Without a purchase the sale stands for itself: it closed what an earlier run held. */
-const purchasesOf = (tally: TradeTally): TradeTally => {
-  const { closed, ...all } = tally
-  if (closed === undefined) return all
-  const bought = {
-    ...all,
-    yesQty: all.yesQty - closed.yesQty,
-    yesValue: all.yesValue - closed.yesValue,
-    noQty: all.noQty - closed.noQty,
-    noValue: all.noValue - closed.noValue,
-  }
-  return bought.yesQty + bought.noQty > 0 ? bought : all
-}
-
 /** The trade of a market in the shape of a tested one. It counts the contracts that were bought, as a test does, and what a sale brought is in `pnl`. */
 const asTested = (tally: TradeTally): BacktestTrade[] => {
-  const { ticker, ts, fees, pnl, result, qty: traded } = tradeOf(tally)
+  const { ticker, ts, fees, pnl, result, side, qty, price, paid } =
+    tradeOf(tally)
+  const traded = tally.yesQty + tally.noQty
   if (pnl === null || result === null || traded === 0) return []
-  const { side, qty, price, paid } = tradeOf(purchasesOf(tally))
   // Of a trade on both sides the one that won is shown, and YES where neither did.
   const shown: Side = side !== "both" ? side : result === "no" ? "no" : "yes"
   const isSold = qty < traded
@@ -225,8 +212,11 @@ export function talliesByStrategy<T extends TradeTally & { runId: string }>(
   const groups = new Map<string, T[]>()
   for (const tally of tallies) {
     const hash = hashes.get(tally.runId)
-    if (hash !== undefined)
-      groups.set(hash, [...(groups.get(hash) ?? []), tally])
+    if (hash === undefined) continue
+    // Pushed, as everywhere a long record is grouped: a copy of the group for each line costs its square.
+    const group = groups.get(hash)
+    if (group) group.push(tally)
+    else groups.set(hash, [tally])
   }
   return groups
 }
@@ -256,7 +246,9 @@ export const liveByPart = (
       const parts = new Map<string, TradeTally[]>()
       for (const tally of group) {
         const part = partOf(tally.ticker)
-        parts.set(part, [...(parts.get(part) ?? []), tally])
+        const fills = parts.get(part)
+        if (fills) fills.push(tally)
+        else parts.set(part, [tally])
       }
       return [
         hash,

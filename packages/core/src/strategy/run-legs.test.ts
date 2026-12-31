@@ -30,6 +30,7 @@ const SET: SetPlan = {
 }
 const run = (id: string, startedTs = 1, plan: SetPlan = SET) => ({
   id,
+  mode: "paper" as const,
   plan,
   startedTs,
 })
@@ -105,7 +106,10 @@ describe("the strategies of a run", () => {
   })
 
   it("are the run itself where it trades one rule, with every trade of the run", () => {
-    const single = { id: "m1", plan: planFor(EVERY_MINUTE), startedTs: 3 }
+    const single = {
+      ...{ id: "m1", mode: "live" as const },
+      ...{ plan: planFor(EVERY_MINUTE), startedTs: 3 },
+    }
     const { runs, tallies } = legRuns(
       [single],
       [
@@ -255,7 +259,10 @@ describe("a sale after a stop, which one order makes for the whole run", () => {
         run("r3", 30, both),
         run("r2", 20, both),
         run("r1", 10, both),
-        { id: "r0", plan: planFor(EVERY_MINUTE), startedTs: 5 },
+        {
+          ...{ id: "r0", mode: "paper" as const },
+          ...{ plan: planFor(EVERY_MINUTE), startedTs: 5 },
+        },
       ],
       [
         // The run after the stop: this sale cannot have been of its contracts.
@@ -279,6 +286,30 @@ describe("a sale after a stop, which one order makes for the whole run", () => {
       "r2/eth BTC": 1,
       "r1/eth BTC": 1,
       "r0 BTC": 1,
+    })
+  })
+
+  it("closes nothing that another bot holds", () => {
+    // The ids of two runs of two bots on the list, with the same strategies.
+    const [first, second] = ["r00000001b0000a", "r00000002b0000b"]
+    const { tallies } = legRuns(
+      [run(first, 10, both), run(second, 20, both)],
+      [
+        ...[first, second].flatMap((id) => [
+          tally(id, "btc", BITCOIN, { bought: [1, 60] }),
+          tally(id, "eth", BITCOIN, { bought: [1, 60] }),
+        ]),
+        tally(second, null, BITCOIN, { sold: [2, 40], ts: 2_000 }),
+      ]
+    )
+    const sold = Object.fromEntries(
+      Object.entries(told(tallies)).map(([key, one]) => [key, one.sold[0]])
+    )
+    expect(sold).toEqual({
+      [`${first}/btc BTC`]: 0,
+      [`${first}/eth BTC`]: 0,
+      [`${second}/btc BTC`]: 1,
+      [`${second}/eth BTC`]: 1,
     })
   })
 

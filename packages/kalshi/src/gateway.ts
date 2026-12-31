@@ -28,6 +28,7 @@ import type {
   Micros,
   Order,
   OrderGateway,
+  OrderReach,
   OrderRequest,
   Position,
   Qty,
@@ -449,6 +450,16 @@ export class KalshiGateway implements OrderGateway {
     })
     this.placing.set(clientId, placing)
     return placing
+  }
+
+  reachOf(clientId: string): OrderReach {
+    const record = this.log.get(clientId)
+    if (!record) return "kept"
+    const { phase, isSent } = record
+    if (phase === "sent" || phase === "written off") return "sent"
+    return phase === "queued" || (phase === "refused" && !isSent)
+      ? "kept"
+      : "answered"
   }
 
   private async send(request: OrderRequest): Promise<Order> {

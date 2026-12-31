@@ -378,10 +378,10 @@ async function readCheck(
 }
 
 /** None while the database does not answer. */
-async function readDeleted({
+export async function readDeleted({
   openDb,
   viewer,
-}: BotTools): Promise<DeletedRun[]> {
+}: Pick<BotTools, "openDb" | "viewer">): Promise<DeletedRun[]> {
   try {
     const db = await openDb()
     return db ? await listDeletedRuns(db, viewer) : []

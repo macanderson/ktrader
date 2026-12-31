@@ -60,7 +60,11 @@ const partsOf = (
   tradedParts({
     plan,
     defaults: DEFAULTS,
-    runs: runs.map((run, at) => ({ ...run, startedTs: 100 - at })),
+    runs: runs.map((run, at) => ({
+      ...run,
+      mode: "paper" as const,
+      startedTs: 100 - at,
+    })),
     tallies,
     seriesOf,
   })
