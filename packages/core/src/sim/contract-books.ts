@@ -204,6 +204,15 @@ export const sendOff = <
     priceIsGone(bars, order.book, order.price, bar),
 })
 
+/** The best price that the bars show at the moment an order is priced. A bar that ends at this very moment is known. */
+const shownTo = (
+  bars: MarketBars,
+  { order, pricedAt }: Arriving<Pick<Order, "book">>,
+  bar: number,
+  nextEnd: number
+): Price | null =>
+  offeredAt(bars, order.book, pricedAt >= nextEnd ? bar + 1 : bar)
+
 /**
  * The price that an order meets at the moment it is priced: the last one that the bars
  * show by then. Null when it trades nothing: the price it saw is gone, nobody is there,
@@ -213,18 +222,14 @@ export const sendOff = <
  */
 export function priceMet(
   bars: MarketBars,
-  {
-    order: { book, price: limit },
-    pricedAt,
-    isGone,
-  }: Arriving<Pick<Order, "book" | "price">>,
+  arriving: Arriving<Pick<Order, "book" | "price">>,
   bands: readonly PriceBand[],
   { bar }: Readonly<Now>,
   nextEnd: number
 ): Price | null {
-  if (isGone) return null
-  // A bar that ends at this very moment is known.
-  const shown = offeredAt(bars, book, pricedAt >= nextEnd ? bar + 1 : bar)
+  if (arriving.isGone) return null
+  const { book, price: limit } = arriving.order
+  const shown = shownTo(bars, arriving, bar, nextEnd)
   if (shown === null) return null
   const found = nearest(shown, book, bands) ?? shown
   const isPast = book === "bid" ? found > limit : found < limit
@@ -232,7 +237,8 @@ export function priceMet(
 }
 
 /**
- * What an order would trade for that went out now, and when it would get there. Null when it
+ * What an order would trade for that went out now, when it would get there, and what the book
+ * shows there (`shown`), which can lie between two prices that the market takes. Null when it
  * would be too late. A replay says so of an order that the money behind it did not let go.
  *
  * @param leaves Whether the order works against what is held.
@@ -243,7 +249,7 @@ export function wouldMeet(
   { delayMs, gone, bands }: Pick<ReplaySettings, "delayMs" | "gone" | "bands">,
   now: Readonly<Now>,
   leaves: boolean
-): { ts: number; price: Price | null } | null {
+): { ts: number; price: Price | null; shown: Price | null } | null {
   const { openTs, closeTs, stepMs } = bars
   const ts = now.ts + delayMs
   if (ts >= closeTs) return null
@@ -252,11 +258,13 @@ export function wouldMeet(
   const order = { book, price, createdTs: ts }
   const arriving = sendOff(bars, order, gone, now, leaves)
   const nextEnd = Math.min(closeTs, openTs + (bar + 2) * stepMs)
-  return { ts, price: priceMet(bars, arriving, bands, { ts, bar }, nextEnd) }
+  const met = priceMet(bars, arriving, bands, { ts, bar }, nextEnd)
+  const shown = met === null ? null : shownTo(bars, arriving, bar, nextEnd)
+  return { ts, price: met, shown }
 }
 
 /**
- * Where a price that an order of this side paid at `from` stands in the book at `to`. "best":
+ * Where a price that the book showed an order of this side at `from` stands in it at `to`. "best":
  * it is the best one. "behind": a better one is in front of it. "gone": in between the best
  * price was a worse one, or nobody was there, so the book stopped showing it. A real book shows
  * the prices behind its best one too. Bars have the best one alone, and one that changed and
