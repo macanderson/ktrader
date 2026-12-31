@@ -376,6 +376,53 @@ describe("the start", () => {
     ])
   })
 
+  it("goes by the news dates it has read while the calendar cannot be read, and says so", async () => {
+    const store = sharedStore()
+    const write = async (body: string): Promise<void> => {
+      await store.write("news/latest.json", new TextEncoder().encode(body))
+    }
+    const calendar = (events: unknown[]): Promise<void> =>
+      write(JSON.stringify({ ts: START, events, items: [], sources: [] }))
+    await calendar([
+      {
+        id: "cpi",
+        ts: START,
+        title: "Consumer Price Index",
+        source: "BLS",
+        url: null,
+        impact: 3,
+        topic: "inflation",
+        quietFrom: START - 60_000,
+        quietTo: START + 3_600_000,
+        exact: true,
+      },
+    ])
+    const bot = processWith({}, {}, { store })
+    const told = (): string[] =>
+      bot.lines.flatMap(({ event, message }) =>
+        message.startsWith("The news calendar") ? [event] : []
+      )
+    await bot.settle()
+    const rule = ruleWith({ filters: { skipNews: true } })
+    await bot.arm({
+      plan: { kind: "rule", rule, counted: false, checksum: null },
+    })
+    await bot.run(10_000)
+    expect((await bot.state())?.ledger).toEqual({})
+    expect(told()).toEqual([])
+
+    await write("not a calendar")
+    await bot.run(70_000)
+    expect((await bot.state())?.ledger).toEqual({})
+    expect(told()).toEqual(["inputs_failed"])
+
+    // A calendar that can be read counts again, also one with no dates.
+    await calendar([])
+    await bot.run(70_000)
+    expect((await bot.state())?.ledger).not.toEqual({})
+    expect(told()).toEqual(["inputs_failed", "inputs_read"])
+  })
+
   it("says when the learning of what it trades has stopped, and trades on", async () => {
     const bot = await trading({})
     await leaveLearning(bot.store, bot.now())

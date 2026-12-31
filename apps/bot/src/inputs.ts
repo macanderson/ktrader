@@ -1,13 +1,16 @@
-/** What is said about what the odds rest on besides the stream. */
+/** What the odds rest on besides the stream: what is said about it, and how the calendar is read. */
+import type { CalendarEvent } from "@ktrader/core"
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { numbersOf } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { HISTORY_MINUTES, isOutdated } from "@ktrader/core/pricing/volatility"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import { isTradingMinute } from "@ktrader/core/trading-hours"
+import type { DocumentStore } from "@ktrader/db"
 import type { Coin } from "@ktrader/kalshi/coins"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import type { MinuteHistory } from "@ktrader/live/history"
+import { loadNewsDocument } from "@ktrader/live/jobs/news"
 import { isUntaught } from "@ktrader/live/trust"
 import type { Learning } from "@ktrader/live/trust"
 
@@ -39,6 +42,29 @@ export function hoursNews(
   return isEnough
     ? null
     : `Too little came for a forecast, so there may be no odds. Failed: ${failed.join("; ")}.`
+}
+
+/**
+ * Hands over the dates of the calendar each time they can be read, and answers what is
+ * wrong. A calendar that is damaged or gone takes no dates away: a rule that stays out
+ * around news would buy inside a quiet time that was known a minute before. One that
+ * was never written is no problem.
+ */
+export function createNewsReader(
+  store: DocumentStore,
+  hand: (events: CalendarEvent[]) => void
+): () => Promise<string | null> {
+  let hasRead = false
+  return async () => {
+    const { value, etag } = await loadNewsDocument(store)
+    if (value) {
+      hasRead = true
+      hand(value.events)
+      return null
+    }
+    if (etag === null && !hasRead) return null
+    return `It is missing or cannot be read. ${hasRead ? "The dates read before still hold." : "No dates of news are known."}`
+  }
 }
 
 const seriesOf = (legs: readonly TradedLeg[]): string[] =>

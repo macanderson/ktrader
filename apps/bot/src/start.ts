@@ -47,7 +47,6 @@ import type { Clock } from "@ktrader/live/clock"
 import { indexesSent } from "@ktrader/live/health"
 import type { MinuteHistory } from "@ktrader/live/history"
 import type { Hub } from "@ktrader/live/hub"
-import { readNewsDocument } from "@ktrader/live/jobs/news"
 import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { createDesk } from "@ktrader/live/live-desk"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
@@ -64,6 +63,7 @@ import type { Env } from "./config"
 import { Crew } from "./crew"
 import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
 import {
+  createNewsReader,
   hoursNews,
   inputNews,
   learnedNews,
@@ -490,6 +490,9 @@ export async function runBot(
     }
     const learnedProblem = learnedNews()
     const readNightly = createNightlyReader(store)
+    const readNews = createNewsReader(store, (events) => {
+      desk.update({ events })
+    })
     const tellOfInputs = {
       learned: inputNews(log, "What the app has learned"),
       nightly: inputNews(log, "The nightly numbers"),
@@ -577,13 +580,7 @@ export async function runBot(
             }
           )
         ),
-        read(
-          tellOfInputs.news,
-          readNewsDocument(store).then((news) => {
-            desk.update({ events: news?.events ?? [] })
-            return null
-          })
-        ),
+        read(tellOfInputs.news, readNews()),
       ])
       // By Kalshi's time only: a computer whose clock is wrong would find everything late.
       if (got.learning && got.nightly && clock.measure.ahead() !== null)
