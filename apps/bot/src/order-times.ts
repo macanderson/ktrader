@@ -103,6 +103,11 @@ export class OrderTimes implements OrderClock {
   private readonly rests = new Map<string, IndexMoments>()
   /** By order, once it has left. */
   private readonly moments = new Map<string, OrderMoments>()
+  /** By order, until its answer is here: looks up the save of its decision, and notes when the exchange spoke. */
+  private readonly notes = new Map<
+    string,
+    (answeredTs: number | null) => OrderMoments
+  >()
 
   /** When each market that has a price closes. */
   private readonly closes = new Map<string, number>()
@@ -188,8 +193,11 @@ export class OrderTimes implements OrderClock {
   /** The stream can say what became of an order before its answer is here. */
   private hearOf(clientId: string): void {
     const moments = this.moments.get(clientId)
-    if (moments?.answeredTs === null)
-      this.moments.set(clientId, { ...moments, answeredTs: this.now() })
+    if (moments?.answeredTs !== null) return
+    const answeredTs = this.now()
+    const note = this.notes.get(clientId)
+    if (note) note(answeredTs)
+    else this.moments.set(clientId, { ...moments, answeredTs })
   }
 
   /** Sends an order with `place`, and tells its times once it is answered. */
@@ -213,13 +221,20 @@ export class OrderTimes implements OrderClock {
         answeredTs: this.moments.get(clientId)?.answeredTs ?? answeredTs,
       }
       this.moments.set(clientId, moments)
-      keepNewest(this.moments)
       return moments
     }
-    // Before it goes, because the stream can be faster than the answer.
-    note(null)
+    // Before it goes, because the stream can be faster than the answer. The save is looked
+    // up afterwards: that reads through the saved books, and the order would wait for it.
+    this.moments.set(clientId, {
+      ...(this.rests.get(clientId) ?? NO_INDEX),
+      ...{ priceTs: null, decidedTs: null, savedTs: null },
+      ...{ sentTs, answeredTs: null },
+    })
+    keepNewest(this.moments)
+    this.notes.set(clientId, note)
     const answer = place(request)
     const tell = (answeredTs: number | null): void => {
+      this.notes.delete(clientId)
       this.tell(clientId, note(answeredTs))
     }
     answer.then(

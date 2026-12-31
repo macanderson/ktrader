@@ -141,6 +141,18 @@ it("knows when an order left before its answer is here", () => {
   expect(lineTimes(times.momentsOf("r-A-2"))).toBeUndefined()
 })
 
+it("does not look for the save of an order before the order has left", async () => {
+  const { told, times } = timing()
+  const store = times.watch(memoryStore())
+  await store.compareAndSwap("bot/o/state.json", '{"a":"r-A-1"}', null)
+  await times.time(request, () => {
+    expect(times.momentsOf("r-A-1")).toMatchObject({ decidedTs: null })
+    return Promise.resolve({ status: "filled" } as Order)
+  })
+  expect(told).toMatchObject([{ decidedTs: 100, savedTs: 100 }])
+  expect(times.momentsOf("r-A-1")).toEqual(told[0])
+})
+
 it("takes the first word of the exchange, whichever way it comes", async () => {
   const { clock, told, times } = timing()
   const listeners: ((order: Order) => void)[] = []
