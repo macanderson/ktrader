@@ -160,6 +160,66 @@ func TestTheBucketThatTakesNothingIsAProblem(t *testing.T) {
 	}
 }
 
+// bookProblem is what the page says about a connected source an hour and a bit after `from`.
+func bookProblem(s *source, from, now time.Time) string {
+	s.stats.connected.Store(true)
+	return strings.Join(lookAtCoins(now, from, []*source{s}, 0, 0).Problems, " ")
+}
+
+func TestABookThatDoesNotComeIsAProblem(t *testing.T) {
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer refusing.Close()
+	s := bitstampSource("BTC")
+	s.book, s.pause = refusing.URL, time.Millisecond
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	ended := make(chan struct{})
+	started := time.Now()
+	go func() {
+		defer close(ended)
+		s.wholeBook(ctx)
+	}()
+	if f := <-s.frames; !strings.Contains(string(f.data), `"event":"no book"`) {
+		t.Fatalf("the tape says %s", f.data)
+	}
+	stop()
+	for {
+		select {
+		case <-s.frames:
+			continue
+		case <-ended:
+		}
+		break
+	}
+	if said := bookProblem(s, started, started.Add(time.Minute)); said != "" {
+		t.Fatalf("after a minute the page says %q", said)
+	}
+	if said := bookProblem(s, started, started.Add(66*time.Minute)); !strings.Contains(said, "bitstamp-BTC has had no full book for 66 minutes") {
+		t.Fatalf("with no book at all the page says %q", said)
+	}
+}
+
+func TestABookAgesFromWhenItCame(t *testing.T) {
+	server := exchange(t, `{"microtimestamp":"7"}`, nil)
+	s := bitstampSource("BTC")
+	s.book = server.URL + "/book"
+	s.wholeBook(context.Background())
+	now := time.Now()
+	long := now.Add(-24 * time.Hour)
+	if said := bookProblem(s, long, now); said != "" {
+		t.Fatalf("just after a book the page says %q", said)
+	}
+	if said := bookProblem(s, long, now.Add(66*time.Minute)); !strings.Contains(said, "no full book") {
+		t.Fatalf("an hour and more after the last book the page says %q", said)
+	}
+	// Kraken sends its book on the socket, so there is none to miss.
+	if said := bookProblem(krakenSource("BTC"), long, now); said != "" {
+		t.Fatalf("Kraken has no book to ask for, and the page says %q", said)
+	}
+}
+
 func TestCoinSettingsNeedNoKalshiKey(t *testing.T) {
 	env := map[string]string{"TAPE_BUCKET": "b", "AWS_REGION": "r", "TAPE_DIR": "/d", "TAPE_COINS": " btc, ETH ,"}
 	s, err := readCoinSettings(func(name string) string { return env[name] })
