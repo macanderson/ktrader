@@ -643,7 +643,7 @@ export async function listLegTallies(
   return withPayouts(
     db,
     tallies.map(({ closed, ...tally }): LegTally =>
-      closed && closed.yesQty + closed.noQty > 0 ? { ...tally, closed } : tally
+      closed.yesQty + closed.noQty > 0 ? { ...tally, closed } : tally
     ),
     noted
   )

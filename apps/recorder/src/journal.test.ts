@@ -1,3 +1,4 @@
+import type * as NodeFs from "node:fs"
 import {
   appendFileSync,
   existsSync,
@@ -19,7 +20,7 @@ import { cleanFolders, only, tempFolder, walLines } from "./testing/files"
 const disk = vi.hoisted(() => ({ room: Infinity }))
 
 vi.mock("node:fs", async (importOriginal) => {
-  const fs = await importOriginal<typeof import("node:fs")>()
+  const fs = await importOriginal<typeof NodeFs>()
   const { promisify } = await import("node:util")
   const real = promisify(fs.write) as (
     ...args: unknown[]

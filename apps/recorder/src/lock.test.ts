@@ -1,3 +1,4 @@
+import type * as NodeFs from "node:fs"
 import { spawn } from "node:child_process"
 import {
   existsSync,
@@ -22,7 +23,7 @@ const T = Date.parse("2027-01-05T17:00:00Z")
 const between = vi.hoisted(() => ({ run: null as (() => void) | null }))
 
 vi.mock("node:fs", async (importOriginal) => {
-  const fs = await importOriginal<typeof import("node:fs")>()
+  const fs = await importOriginal<typeof NodeFs>()
   const renameSync: typeof fs.renameSync = (from, to) => {
     const run = between.run
     between.run = null

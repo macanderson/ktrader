@@ -189,6 +189,7 @@ describe("the threads of the process", () => {
   it("keeps a bot that was added while a slow read of the list was under way", async () => {
     const made = sharedStore()
     let isSlow = false
+    const isWaiting = (): boolean => isSlow
     const store: DocumentStore = {
       ...made,
       async read(name) {
@@ -202,7 +203,7 @@ describe("the threads of the process", () => {
     const all = threaded(store)
     await all.run(3_000)
     isSlow = true
-    while (isSlow) await all.run(LOOK_MS)
+    while (isWaiting()) await all.run(LOOK_MS)
     await all.list((bots) => addBot(bots, bot("b00002", "paper")))
     const from = all.process.lines.length
     await all.run(20_000)
