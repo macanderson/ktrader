@@ -43,12 +43,14 @@ import { POST as postDeleteRun } from "./bot/runs/delete/route"
 import { GET as getBot } from "./bot/route"
 import { GET as getBots, POST as postBots } from "./bots/route"
 import { GET as getRunOfBot } from "./bots/run/route"
+import { GET as getSummary } from "./bots/summary/route"
 import { POST as postCapability } from "./capabilities/[name]/route"
 import { GET as getCapabilities } from "./capabilities/route"
 import { GET as getCoins } from "./coins/route"
 import { GET as getJobs } from "./jobs/health/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
 import { POST as postMcp } from "./mcp/route"
+import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
@@ -183,6 +185,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     () => postBots(post("/api/bots", { kind: "nothing" }, SAME_SITE)),
   ],
   ["GET /api/bots/run", () => getRunOfBot(get("/api/bots/run"))],
+  ["GET /api/bots/summary", () => getSummary(get("/api/bots/summary"))],
   [
     "GET /api/strategies/results",
     () => getResults(get("/api/strategies/results?bot=paper")),
@@ -227,6 +230,13 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["POST /api/mcp", () => postMcp(post("/api/mcp", {}, SAME_SITE))],
   ["GET /api/jobs/health", () => getJobs()],
   ["GET /api/kalshi/check", () => getKalshiCheck(get("/api/kalshi/check"))],
+  [
+    "GET /api/pages/[name]",
+    () =>
+      getPage(get("/api/pages/account?asked=null"), {
+        params: Promise.resolve({ name: "account" }),
+      }),
+  ],
   ["GET /api/recorder/health", () => getHealth()],
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],
@@ -309,10 +319,50 @@ describe("with the lock on", () => {
     for (const [name, ask] of ROUTES.filter(
       // The stream stays open, and Kalshi and Kraken are not asked from a test.
       ([name]) => !/stream|kalshi|start|coins/.test(name)
-    ))
-      expect((await ask()).status, name).not.toBe(401)
+    )) {
+      const answer = await ask()
+      expect(answer.status, name).not.toBe(401)
+      // A frontend passes it on through a cache that keeps what does not say this.
+      expect(answer.headers.get("cache-control"), name).toContain("no-store")
+    }
     expect((await getBot()).status).toBe(200)
     expect(await (await getSession()).json()).toEqual({ lock: "locked" })
+  })
+})
+
+describe("the token of the widgets, with the lock on", () => {
+  const TOKEN = "a-made-up-token-for-widgets-0123456789"
+  const SUMMARY = "GET /api/bots/summary"
+  beforeEach(() => {
+    vi.stubEnv("KTRADER_WIDGET_TOKEN", TOKEN)
+  })
+
+  it("opens the summary of the bots", async () => {
+    carry(null, `Bearer ${TOKEN}`)
+    const response = await getSummary(get("/api/bots/summary"))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      sides: { real: { bots: 1, made: null }, paper: { bots: 1, made: null } },
+    })
+  })
+
+  it.each(ROUTES.filter(([name]) => name !== SUMMARY))(
+    "does not open %s",
+    async (_, ask) => {
+      carry(null, `Bearer ${TOKEN}`)
+      await expectTurnedAway(await ask())
+    }
+  )
+
+  it("is refused when it is wrong, too short or not set", async () => {
+    const ask = () => getSummary(get("/api/bots/summary"))
+    carry(null, `Bearer ${TOKEN}0`)
+    await expectTurnedAway(await ask())
+    for (const setting of ["short", ""]) {
+      vi.stubEnv("KTRADER_WIDGET_TOKEN", setting)
+      carry(null, `Bearer ${setting}`)
+      await expectTurnedAway(await ask())
+    }
   })
 })
 

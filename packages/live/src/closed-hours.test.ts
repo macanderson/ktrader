@@ -42,6 +42,7 @@ import { fakeCharts } from "./testing/fake-charts"
 import { fakePast } from "./testing/fake-past"
 import { BEGIN, dayOf, placeAt, planOf } from "./testing/gap-days"
 import { windowSpec } from "./testing/specs"
+import { isUntaught } from "./trust"
 
 vi.mock("@ktrader/kalshi/series-rows", async (original) => {
   const rows = await original<typeof Rows>()
@@ -280,6 +281,18 @@ describe("the past", () => {
     expect(isClosedDay(series, SATURDAY + DAY)).toBe(true)
     expect(isClosedDay("KXBTC15M", SATURDAY + DAY)).toBe(false)
     expect(isClosedDay("KXBTCD", SATURDAY + DAY)).toBe(false)
+  })
+
+  it("teaches nothing on a closed weekend, and nobody misses that", () => {
+    const { series } = ETHER
+    const friday = SATURDAY / DAY - 1
+    const at = (days: number) => SATURDAY + days * DAY + HOUR
+    // Saturday and Sunday are over, and Monday has just begun.
+    expect(isUntaught(series, at(2), friday)).toBe(false)
+    // Monday is over, and none of its contracts has come.
+    expect(isUntaught(series, at(3), friday)).toBe(true)
+    // Bitcoin's windows close all weekend long.
+    expect(isUntaught("KXBTC15M", at(1), friday)).toBe(true)
   })
 
   it("is saved with its weekends as days without markets, which are neither waited for nor missing", async () => {

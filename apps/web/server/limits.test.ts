@@ -2,6 +2,11 @@ import { memoryStore } from "@ktrader/db"
 import type { DocumentStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
+import {
+  FORWARD_ADDRESS_HEADER,
+  FORWARD_SECRET_HEADER,
+  withForwardedAddress,
+} from "./forwarded"
 import { memoryLimiter, networkAddressOf, sharedLimiter } from "./limits"
 import type { Limiter } from "./limits"
 
@@ -138,5 +143,104 @@ describe("the network address", () => {
     expect(from({ "x-real-ip": "2001:db8:1:3::9" })).not.toBe(home)
     expect(from({ "x-real-ip": "2001:db8::1" })).toBe("2001:db8:0:0")
     expect(from({ "x-real-ip": "::ffff:192.0.2.7" })).toBe("::ffff:192.0.2.7")
+  })
+})
+
+describe("the network address on our own server", () => {
+  /** Made up. It opens nothing. */
+  const SECRET = "a-made-up-secret-that-vercel-and-we-know"
+  const BEHIND = { KTRADER_BALANCER: "on", KTRADER_FORWARD_SECRET: SECRET }
+  const from = (
+    headers: Record<string, string> | Headers,
+    env: Record<string, string> = BEHIND
+  ) => networkAddressOf(new Headers(headers), false, env)
+
+  it("is the last one of the list, which the load balancer adds itself", () => {
+    expect(from({ "x-forwarded-for": "192.0.2.7" })).toBe("192.0.2.7")
+    expect(
+      from({
+        "x-forwarded-for": "198.51.100.1, 203.0.113.5 , 192.0.2.7",
+        "x-real-ip": "198.51.100.1",
+      })
+    ).toBe("192.0.2.7")
+    expect(from({ "x-forwarded-for": "10.0.0.1, 2001:db8:1:2::9" })).toBe(
+      "2001:db8:1:2"
+    )
+  })
+
+  it("is read without the port that the balancer can add", () => {
+    expect(from({ "x-forwarded-for": "192.0.2.7:51234" })).toBe("192.0.2.7")
+    expect(from({ "x-forwarded-for": "[2001:db8:1:2::9]:51234" })).toBe(
+      "2001:db8:1:2"
+    )
+  })
+
+  it("is one for all whose address cannot be read", () => {
+    for (const list of ["", "192.0.2.7,", "192.0.2.7, somebody", "1.2.3:4"])
+      expect(from({ "x-forwarded-for": list }), list).toBe("unknown")
+    expect(from({ "x-real-ip": "192.0.2.7" })).toBe("unknown")
+  })
+
+  it("is one for everybody while no balancer is set", () => {
+    const off: Record<string, string>[] = [{}, { KTRADER_BALANCER: "off" }]
+    for (const env of off)
+      expect(from({ "x-forwarded-for": "192.0.2.7" }, env)).toBe("here")
+  })
+
+  it("is the visitor's own when Vercel passes the request on", () => {
+    const sent = withForwardedAddress(
+      new Headers({ "x-forwarded-for": "203.0.113.5" }),
+      "192.0.2.7",
+      BEHIND
+    )
+    expect(from(sent)).toBe("192.0.2.7")
+    expect(from(sent, { KTRADER_FORWARD_SECRET: SECRET })).toBe("192.0.2.7")
+  })
+
+  it("takes nobody's word without the right secret", () => {
+    const claims = (secret: string) => ({
+      [FORWARD_SECRET_HEADER]: secret,
+      [FORWARD_ADDRESS_HEADER]: "198.51.100.1",
+      "x-forwarded-for": "192.0.2.7",
+    })
+    for (const secret of ["", "wrong", `${SECRET}x`, SECRET.slice(1)])
+      expect(from(claims(secret)), secret).toBe("192.0.2.7")
+    // Without a secret of our own, or with one that could be guessed, none is right.
+    expect(from(claims(SECRET), { KTRADER_BALANCER: "on" })).toBe("192.0.2.7")
+    expect(
+      from(claims("short"), {
+        KTRADER_BALANCER: "on",
+        KTRADER_FORWARD_SECRET: "short",
+      })
+    ).toBe("192.0.2.7")
+    expect(from(claims(""), { KTRADER_FORWARD_SECRET: "" })).toBe("here")
+  })
+
+  it("goes by the balancer when what Vercel says is no address", () => {
+    expect(
+      from({
+        [FORWARD_SECRET_HEADER]: SECRET,
+        [FORWARD_ADDRESS_HEADER]: "somebody",
+        "x-forwarded-for": "192.0.2.7",
+      })
+    ).toBe("192.0.2.7")
+  })
+
+  it("is not taken from a visitor who writes our headers to Vercel", () => {
+    const visitor = new Headers({
+      [FORWARD_SECRET_HEADER]: "guess",
+      [FORWARD_ADDRESS_HEADER]: "198.51.100.1",
+    })
+    const none: Record<string, string>[] = [
+      {},
+      { KTRADER_FORWARD_SECRET: "short" },
+    ]
+    for (const env of none) {
+      const sent = withForwardedAddress(visitor, "192.0.2.7", env)
+      expect(sent.has(FORWARD_SECRET_HEADER)).toBe(false)
+      expect(sent.has(FORWARD_ADDRESS_HEADER)).toBe(false)
+    }
+    const sent = withForwardedAddress(visitor, "192.0.2.7", BEHIND)
+    expect(sent.get(FORWARD_ADDRESS_HEADER)).toBe("192.0.2.7")
   })
 })

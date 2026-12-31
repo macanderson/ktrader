@@ -1,10 +1,15 @@
 /** The list of bots by the way that programs take: what an agent can make, what it is refused, and what it reads of a run. */
 import { planFor } from "@ktrader/core"
-import { addBot, putAway } from "@ktrader/core/bots/list"
+import { addBot, isOldBot, putAway } from "@ktrader/core/bots/list"
 import { newRunId } from "@ktrader/core/bots/run-id"
-import { BEST_SETUPS, findVersion } from "@ktrader/core/strategy/catalog"
+import {
+  BEST_SETUPS,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import {
+  botFolder,
   changeBotList,
   ownerOfBot,
   readBotControl,
@@ -19,6 +24,7 @@ import { fill, order, outcome, run } from "@ktrader/db/testing/samples"
 import { partsOfSetup } from "@ktrader/kalshi/setup-parts"
 import { beforeEach, describe, expect, it } from "vitest"
 
+import { sendCommand } from "../../app/api/bot/service"
 import { changeBots } from "../../app/api/bots/changes"
 import { listLogName } from "../../app/api/bots/list-log"
 import {
@@ -58,6 +64,9 @@ const refusal = async (name: string, input: object) => {
   return answer.refusal
 }
 const bots = async () => (await readBotList(tools.store, OWNER))?.bots ?? []
+const controlOf = async (id: "paper" | "real") =>
+  (await readBotControl(tools.store, ownerOfBot(OWNER, { id, side: id })))
+    .control
 const idOf = async (name: string) =>
   (await bots()).find((bot) => bot.name === name)?.id ?? ""
 
@@ -101,6 +110,68 @@ describe("an agent", () => {
       (await readBotControl(tools.store, of)).control.enabled
     expect(await enabled(owner)).toBe(false)
     expect(await enabled(ownerOfBot(OWNER, first))).toBe(true)
+  })
+
+  it("finds the call for the paper bot of each strategy version, and nothing more to make once they are carried out", async () => {
+    type ToMake = {
+      version: string
+      toCarryOut: { capability: string; input: object }
+    }[]
+    const missing = async () => {
+      const read = await ask("bots_list", {})
+      const { versionsWithoutPaperBot, versionsLeftOut } = read
+      return { toMake: versionsWithoutPaperBot as ToMake, versionsLeftOut }
+    }
+    const nothing = { toMake: [], versionsLeftOut: 0 }
+    const [gone, ...kept] = STRATEGY_VERSIONS.map(({ id }) => id)
+    await ask("strategy_delete", { strategies: [`version:${gone}`] })
+    const before = await controlOf("paper")
+
+    const first = await missing()
+    expect(first.toMake.length).toBeGreaterThan(0)
+    expect(first.versionsLeftOut).toBe(kept.length - first.toMake.length)
+    for (
+      let next = first.toMake;
+      next.length > 0;
+      next = (await missing()).toMake
+    )
+      for (const { toCarryOut } of next) {
+        const { capability, input } = toCarryOut
+        const { done } = await ask(capability, input)
+        expect(done).toMatch(/ and started it\. Its id is /)
+      }
+    expect(await missing()).toEqual(nothing)
+    const made = (await bots()).filter(({ id }) => !isOldBot(id))
+    expect(made.map(({ version, side }) => [version, side])).toEqual(
+      kept.map((version) => [version, "paper"])
+    )
+    // The bots that were there go on as they were.
+    expect(await controlOf("paper")).toEqual(before)
+
+    // Neither one that was stopped nor one that was put away is made again.
+    const [stopped, away] = made
+    await ask("bot_stop", { bot: stopped?.id })
+    await ask("bot_put_away", { bot: away?.id })
+    expect(await missing()).toEqual(nothing)
+  })
+
+  it("is offered no bot for a version while it cannot be known which ones have one", async () => {
+    const paper = ownerOfBot(OWNER, { id: "paper", side: "paper" })
+    const name = `${botFolder(paper)}control.json`
+    await tools.store.write(name, "not json")
+    expect((await ask("bots_list", {})).versionsWithoutPaperBot).toBe(null)
+    // A stop writes commands that can be read, and what the bot was to trade is still lost.
+    const stopped = await sendCommand(await tools.bot("paper"), {
+      kind: "stop",
+    })
+    expect(stopped.ok).toBe(true)
+    expect((await controlOf("paper")).plan).toBe(null)
+    expect((await ask("bots_list", {})).versionsWithoutPaperBot).toBe(null)
+    // A program from before the list runs no other bot.
+    await writeBotStatus(tools.store, paper, botStatus("paper"))
+    expect(await ask("bots_list", {})).toMatchObject({
+      ...{ whyNoNewBot: expect.any(String), versionsWithoutPaperBot: null },
+    })
   })
 
   it("reads each of our best setups as an input for the bot that it asked about", async () => {
@@ -216,6 +287,19 @@ describe("an agent", () => {
     expect((await refusal("bot_put_away", { bot: id })).error).toMatch(
       /put away already/
     )
+  })
+
+  it("puts a bot away whose commands cannot be read, and stops it with that", async () => {
+    await ask("bot_create", real())
+    const id = await idOf("Mine")
+    const owner = ownerOfBot(OWNER, { id, side: "real" })
+    await tools.store.write(`${botFolder(owner)}control.json`, "{")
+    await ask("bot_put_away", { bot: id })
+    expect((await ask("bots_list", {})).putAway).toMatchObject([{ bot: id }])
+    expect(await readBotControl(tools.store, owner)).toMatchObject({
+      problem: null,
+      control: { enabled: false },
+    })
   })
 
   it("reads who changed the list last, and the commands of a change have the same giver", async () => {
@@ -342,7 +426,7 @@ it("reads the ledger of a run: what was bought, and that it was held to the clos
   await database.close()
 })
 
-it("tells a model of 60 bots at once, each with its newest run, and of the newest that were put away", async () => {
+it("tells a model of 60 bots at once, each with its newest run, of versions without a paper bot, and of the newest that were put away", async () => {
   const database = await openTestDatabase()
   await ensureSchema(database.db)
   const withDatabase = testTools(OWNER, () => Promise.resolve(database.db))
@@ -381,11 +465,16 @@ it("tells a model of 60 bots at once, each with its newest run, and of the newes
   const text = forModel("bots_list", answer.value)
   expect(text).not.toMatch(/Cut off here/)
   const read = JSON.parse(text) as {
+    versionsWithoutPaperBot: unknown[]
+    versionsLeftOut: number
     bots: { bot: string; newestRun: { run: string } | null }[]
     putAway: { bot: string }[]
     putAwayLeftOut: number
   }
   expect(read.bots).toHaveLength(60)
+  expect(read.versionsWithoutPaperBot.length + read.versionsLeftOut).toBe(
+    STRATEGY_VERSIONS.length
+  )
   expect(read.bots.filter(({ newestRun }) => newestRun !== null)).toHaveLength(
     58
   )

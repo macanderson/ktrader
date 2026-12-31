@@ -193,6 +193,22 @@ describe("what the tests say", () => {
     )
   })
 
+  it("says why a strategy without a test cannot be tested", () => {
+    const problem = "This data does not say how large orders were."
+    const nightly = [
+      {
+        series: "KXBTC15M",
+        market: "Bitcoin",
+        line: { ts: DEC_5, problem },
+      },
+    ]
+    expect(testWords(row({ nightly }))).toBe(`No test. ${problem}`)
+    // A test that there is stands before it.
+    expect(testWords(row({ nightly, backtested: backtested() }))).toContain(
+      "The newest of its 2 backtests"
+    )
+  })
+
   it("takes the days that were followed before a backtest", () => {
     const coin = bitcoin({ followed: followed() })
     expect(testOf(coin, backtested())?.kind).toBe("followed")

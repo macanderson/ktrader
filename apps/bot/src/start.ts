@@ -24,6 +24,7 @@ import type { Numbers } from "@ktrader/core/pricing/nightly"
 import {
   environmentVault,
   getViewer,
+  listDeletedRuns,
   ownerOfBot,
   readBotList,
   saveBotHistory,
@@ -46,7 +47,6 @@ import type { Clock } from "@ktrader/live/clock"
 import { indexesSent } from "@ktrader/live/health"
 import type { MinuteHistory } from "@ktrader/live/history"
 import type { Hub } from "@ktrader/live/hub"
-import { readNewsDocument } from "@ktrader/live/jobs/news"
 import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { createDesk } from "@ktrader/live/live-desk"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
@@ -62,9 +62,17 @@ import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
 import { Crew } from "./crew"
 import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
-import { inputNews, learnedNews, seriesLearned, seriesOnNight } from "./inputs"
+import {
+  createNewsReader,
+  hoursNews,
+  inputNews,
+  learnedNews,
+  seriesLearned,
+  seriesOnNight,
+} from "./inputs"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
+import { openLastingDocuments } from "./lasting-documents"
 import { isOrderOf, legsOfRun } from "./legs"
 import {
   calmly,
@@ -90,6 +98,7 @@ import {
 } from "./self-learning"
 import type { SelfLearningProcess } from "./self-learning-process"
 import { openShared, wordOf } from "./shared-capital"
+import { TurnLog } from "./turn-log"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
 import { venueOpener } from "./venues"
@@ -134,7 +143,10 @@ export interface BotClients {
   /** Public reads of the real exchange, for results that the stream no longer shows. */
   rest: Pick<KalshiRest, "event" | "markets">
   /** The last hours of a coin. Bitcoin's unless another coin is named. */
-  readMinutes(now: number, coin?: Coin): Promise<Pick<MinuteHistory, "closes">>
+  readMinutes(
+    now: number,
+    coin?: Coin
+  ): Promise<Pick<MinuteHistory, "closes" | "statuses">>
   /** The computer's clock. The process goes by Kalshi's time as soon as that is known: see `clock.ts`. */
   clock: Clock
   /** `timePassed()`. Left out, nobody ever sets `clock`. */
@@ -247,6 +259,8 @@ export async function runBot(
   )
   /** The same lines for the Bot page, one log for each bot. Empty until the process knows whose bots these are. */
   const activities: ActivityLog[] = []
+  /** What became of every turn of the bots that are at work, by their ids. */
+  const turnLogs = new Map<string, TurnLog>()
 
   /** Writes a line to the output and to the pages of these bots. */
   const logTo =
@@ -277,18 +291,18 @@ export async function runBot(
   /** The last lines say why the process ended, so they are waited for, but not for long. */
   const saveLastLines = (): Promise<unknown> =>
     Promise.race([
-      Promise.all(activities.map((page) => page.close())),
+      Promise.all(
+        [...activities, ...turnLogs.values()].map((kept) => kept.close())
+      ),
       new Promise<void>((done) => clock.after(LAST_LINES_MS, done)),
     ])
 
   const run = async (): Promise<number> => {
     const config = readConfig(env)
     const { switches } = config
-    const shared = clients.openDocuments(env)
-    if (shared.kind === "memory")
-      throw new ConfigError(
-        "The bot has nowhere to keep its books and to read its commands from. Set BLOB_READ_WRITE_TOKEN to the token of the web app's Blob store."
-      )
+    const shared = openLastingDocuments(env, (settings) =>
+      clients.openDocuments(settings)
+    )
     const viewer = await getViewer()
     botId = viewer.userId
     const tradeKey = await findTradeKey(env, viewer)
@@ -466,6 +480,9 @@ export async function runBot(
           measure: clock.measure,
           ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
         }),
+      onIndex: (event) => {
+        orderTimes.hear(event, clock.now())
+      },
       inputs: {
         learned: {},
         events: [],
@@ -480,6 +497,9 @@ export async function runBot(
     }
     const learnedProblem = learnedNews()
     const readNightly = createNightlyReader(store)
+    const readNews = createNewsReader(store, (events) => {
+      desk.update({ events })
+    })
     const tellOfInputs = {
       learned: inputNews(log, "What the app has learned"),
       nightly: inputNews(log, "The nightly numbers"),
@@ -534,9 +554,10 @@ export async function runBot(
         ...desk.followed().map(({ series, coin }) =>
           read(
             tellOf(`${coin.name}'s last hours`),
-            clients.readMinutes(now, coin).then(({ closes }) => {
+            clients.readMinutes(now, coin).then((history) => {
+              const { closes } = history
               if (closes.length > 0) desk.addCloses(series, closes)
-              return null
+              return hoursNews(history, coin, now)
             })
           )
         ),
@@ -566,13 +587,7 @@ export async function runBot(
             }
           )
         ),
-        read(
-          tellOfInputs.news,
-          readNewsDocument(store).then((news) => {
-            desk.update({ events: news?.events ?? [] })
-            return null
-          })
-        ),
+        read(tellOfInputs.news, readNews()),
       ])
       // By Kalshi's time only: a computer whose clock is wrong would find everything late.
       if (got.learning && got.nightly && clock.measure.ahead() !== null)
@@ -615,6 +630,11 @@ export async function runBot(
       const db = await clients.getDb()
       if (db) await saveBotHistory(db, viewer, history)
     }
+    const deletedRuns = async (): Promise<string[]> => {
+      const db = await clients.getDb()
+      const rows = db ? await listDeletedRuns(db, viewer) : []
+      return rows.map(({ runId }) => runId)
+    }
 
     /**
      * Every order is timed. With a journal the lease is looked at once more before it leaves.
@@ -635,9 +655,7 @@ export async function runBot(
       const open = openShared(own, bot, crew, switches, tell)
       return (...about) => {
         const venue = open(...about)
-        const { gateway } = venue
-        const place = gateway.place.bind(gateway)
-        gateway.place = (request) => orderTimes.time(request, place)
+        orderTimes.follow(venue.gateway)
         return journal === null
           ? venue
           : guarded(venue, {
@@ -654,6 +672,8 @@ export async function runBot(
       const owner = ownerOfBot(viewer, bot)
       const prefix = prefixOf(bot)
       let allotment: Allotment | null = null
+      const turns = new TurnLog({ store, viewer: owner })
+      turnLogs.set(bot.id, turns)
       return new Trader({
         store,
         ...(journal !== null && { timing: { storeWaitMs: STORE_WAIT_MS } }),
@@ -678,6 +698,7 @@ export async function runBot(
         // The demo exchange settles its own markets. The public read above asks the real one.
         findResult: switches.allowDemo ? undefined : findResult,
         saveHistory: env.DATABASE_URL ? saveHistory : undefined,
+        deletedRuns: env.DATABASE_URL ? deletedRuns : undefined,
         indexes: () => indexes,
         allotment: () => allotment,
         ...(bot.side === "real" && {
@@ -689,11 +710,15 @@ export async function runBot(
           bot.side === "paper" && {
             hasNewCommands: (revision) => crew.hasNewCommands(bot.id, revision),
           }),
+        orderClock: orderTimes,
         learnerOutOfMemoryTs: () => crew.learnerOutOfMemoryTs,
         clockGapMs: () => clock.gapMs(),
         pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
+        turns: (turn) => {
+          turns.add(turn)
+        },
       })
     }
 
@@ -708,10 +733,17 @@ export async function runBot(
       now: number
     ): Promise<void> => {
       await trader.look(now)
-      followSeries(books().flatMap(seriesNeeded))
+      // Also of a bot that still waits for the lease: see `booksToHear`.
+      followSeries(
+        [...bots.values()].flatMap(({ trader }) => {
+          const heard = trader.booksToHear
+          return heard ? seriesNeeded(heard) : []
+        })
+      )
       followed.forget(now)
       // Not waited for: the page's log must never hold up a trade.
       void page.flush(now)
+      void turnLogs.get(bot.id)?.flush(now)
       const took = clock.now() - now
       if (took > SLOW_LOOK_MS)
         logTo([page], prefixOf(bot))(
@@ -732,6 +764,8 @@ export async function runBot(
       pages.delete(id)
       activities.splice(activities.indexOf(page), 1)
       void page.close()
+      void turnLogs.get(id)?.close()
+      turnLogs.delete(id)
     }
     /** Puts a bot to work. It hears everything from now on, and looks for the first time once `ready` resolves. */
     const begin = (bot: ListedBot, ready: Promise<unknown>): void => {

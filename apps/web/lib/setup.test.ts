@@ -35,6 +35,16 @@ describe("missingSettings", () => {
     expect(ids(token)).toEqual([])
   })
 
+  it("accepts a bucket in S3 as file storage, together with its region", () => {
+    const bucket = {
+      ...EVERYTHING,
+      BLOB_STORE_ID: undefined,
+      DOCUMENTS_BUCKET: "bucket",
+    }
+    expect(ids(bucket)).toEqual(["storage"])
+    expect(ids({ ...bucket, AWS_REGION: "us-east-2" })).toEqual([])
+  })
+
   it("never hands a value on", () => {
     const secret = "do-not-show-me"
     const missing = missingSettings({

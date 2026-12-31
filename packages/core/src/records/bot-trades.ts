@@ -117,15 +117,36 @@ export interface TradeStats extends TradeGroup {
   byPrice: Record<PriceRange, TradeGroup>
 }
 
+/** The fills that bought something. Without a purchase the sale stands for itself: it closed what an earlier run held. */
+const purchasesOf = (tally: TradeTally): TradeTally => {
+  const { closed, ...all } = tally
+  if (closed === undefined) return all
+  const bought = {
+    ...all,
+    yesQty: all.yesQty - closed.yesQty,
+    yesValue: all.yesValue - closed.yesValue,
+    noQty: all.noQty - closed.noQty,
+    noValue: all.noValue - closed.noValue,
+  }
+  return bought.yesQty + bought.noQty > 0 ? bought : all
+}
+
+/** What the fills of both sides cost together. */
+const costOf = ({ yesValue, noQty, noValue }: BoughtAndSold): Micros =>
+  yesValue + noQty * PRICE_ONE - noValue
+
 /**
- * One trade from its fills. Contracts of both sides are no special case: of each
- * pair the two together pay a dollar, whatever the result, and so the sums come out
- * the same as when the exchange sets the two off against each other.
+ * One trade from its fills. Its side, contracts, price and what was paid are those of the
+ * purchases (`closed` is left out). Its profit is the money of all fills, so a sale counts
+ * with its price. Contracts of both sides are no special case: of each pair the two
+ * together pay a dollar, whatever the result, and so the sums come out the same as when
+ * the exchange sets the two off against each other.
  */
 export function tradeOf(tally: TradeTally): BotTrade {
-  const { ticker, ts, result, yesQty, yesValue, noQty, noValue, fees } = tally
-  const qty = yesQty + noQty
-  const paid = yesValue + noQty * PRICE_ONE - noValue
+  const { ticker, ts, result, yesQty, noQty, fees } = tally
+  const bought = purchasesOf(tally)
+  const qty = bought.yesQty + bought.noQty
+  const paid = costOf(bought)
   const payout =
     result === null
       ? null
@@ -133,13 +154,13 @@ export function tradeOf(tally: TradeTally): BotTrade {
   return {
     ticker,
     ts,
-    side: noQty === 0 ? "yes" : yesQty === 0 ? "no" : "both",
+    side: bought.noQty === 0 ? "yes" : bought.yesQty === 0 ? "no" : "both",
     qty,
     paid,
     price: qty === 0 ? 0 : Math.round(paid / qty),
     fees,
     result,
-    pnl: payout === null ? null : payout - paid - fees,
+    pnl: payout === null ? null : payout - costOf(tally) - fees,
   }
 }
 

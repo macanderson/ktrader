@@ -6,6 +6,7 @@
  * run, gets a ticket that lists what it may load, and reports what came of it.
  */
 import type {
+  IgnoredInput,
   BacktestStats,
   BacktestVerdict,
   DatasetInfo,
@@ -96,6 +97,10 @@ export interface DatasetView {
   info: DatasetInfo
   /** Oldest first. */
   days: DayView[]
+  /** Whether the first of them is the first day of the series. Not when older ones are still to be read (`earlier-datasets.ts`). */
+  isComplete?: boolean
+  /** What `tested` and `looks` leave out of a rule. The days from before the dataset began have no say in it. */
+  ignored?: IgnoredInput[]
   /** The days in between that have no data at all, oldest first. */
   emptyDays: EmptyDayView[]
   /** When the oldest locked week opens. Null when nothing is locked. */

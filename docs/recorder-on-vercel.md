@@ -66,7 +66,8 @@ and three routes in `apps/web/app/api`.
 
 1. In Vercel, create a second private Blob store. Copy its read-write token
    into a setting of the project named `RECORDER_SECOND_BLOB_TOKEN`.
-   `BLOB_READ_WRITE_TOKEN` must stay the token of the first store.
+   `BLOB_READ_WRITE_TOKEN` must stay the token of the first store. With
+   `DOCUMENTS_BUCKET` (`docs/architecture.md`) the first copy is in that S3 bucket.
 2. Make sure these are set, as the other jobs need them too: `CRON_SECRET`,
    `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY` (a read-only key), and the
    project's own Blob store.

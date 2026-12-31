@@ -3,11 +3,12 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 import type { CodingEntry } from "@ktrader/agent/sessions"
-import { expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { runTurn, type TurnAsked } from "./turn"
 
 const STAND_IN = path.join(import.meta.dirname, "testing", "stella.mjs")
+const LIMIT_MS = 55 * 60_000
 
 function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "turn-"))
@@ -15,6 +16,7 @@ function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
   const entries: CodingEntry[] = []
   const read: string[] = []
   let cost = 0
+  const costs: { usd: number; isReported: boolean }[] = []
   const steered: string[] = []
   const turn = runTurn(
     {
@@ -25,13 +27,17 @@ function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
       overlay: "/etc/stella/medium.toml",
       resume: null,
       prompt,
+      limitMs: LIMIT_MS,
       ...rest,
     },
     {
       onRead: (id) => read.push(id),
       onEntry: (entry) => entries.push(entry),
       onSteered: (text) => steered.push(text),
-      onCost: (usd) => (cost += usd),
+      onCost: (usd, isReported) => {
+        cost += usd
+        costs.push({ usd, isReported })
+      },
     }
   )
   return {
@@ -39,6 +45,7 @@ function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
     entries,
     read,
     cost: () => cost,
+    costs,
     steered,
     asked: () =>
       JSON.parse(readFileSync(log, "utf8")) as {
@@ -113,4 +120,135 @@ it("can be stopped", async () => {
   await expect.poll(() => read.length).toBe(1)
   turn.stop()
   expect(await turn.ended).toEqual({ ok: false, problem: "terminated" })
+})
+
+describe("what an answer counts that nobody gave a cost for", () => {
+  // A million tokens written cost $20 at Opus 5.6, and $50 at the dearest model that is known.
+  const answer = {
+    type: "step_usage",
+    model: "claude-opus-5-6",
+    input_tokens: 0,
+    output_tokens: 1_000_000,
+    cached_input_tokens: 0,
+    cost_usd: 0,
+    complete: true,
+  }
+  const counted = async (...events: object[]) => {
+    const { turn, costs } = run(
+      events.map((event) => `event ${JSON.stringify(event)}`).join("\n")
+    )
+    expect(await turn.ended).toEqual({ ok: true, problem: null })
+    // The first is the answer with which the stand-in begins every turn.
+    expect(costs[0]).toEqual({ usd: 0.25, isReported: true })
+    return costs.slice(1)
+  }
+
+  it("is the price of its model, whichever way Stella leaves the cost out", async () => {
+    const { cost_usd: _, ...unsaid } = answer
+    const guess = { usd: 20, isReported: false }
+    expect(
+      await counted(
+        unsaid,
+        // Stella has no price for the model.
+        answer,
+        // The provider ended without its last word, so this is Stella's own estimate.
+        { ...answer, cost_usd: 1, complete: false }
+      )
+    ).toEqual([guess, guess, guess])
+  })
+
+  it("is the dearest price that is known for any other model", async () => {
+    expect(await counted({ ...answer, model: "a/new-one" })).toEqual([
+      { usd: 50, isReported: false },
+    ])
+  })
+
+  it("is never below Stella's own estimate", async () => {
+    expect(await counted({ ...answer, cost_usd: 30, complete: false })).toEqual(
+      [{ usd: 30, isReported: false }]
+    )
+  })
+
+  it("takes the cached tokens out of those that were read, and adds those put into the cache", async () => {
+    const [cost] = await counted({
+      ...answer,
+      input_tokens: 1_000_000,
+      cached_input_tokens: 500_000,
+      cache_write_tokens: 1_000_000,
+      output_tokens: 0,
+    })
+    expect(cost?.usd).toBeCloseTo(0.5 * 4 + 0.5 * 0.2 + 4 * 1.25)
+  })
+
+  it("counts an answer that broke off: its tokens, or else like the dearest so far", async () => {
+    const broken = {
+      type: "usage_incomplete",
+      model: "claude-opus-5-6",
+      reason: "provider_error",
+    }
+    const { input_tokens, output_tokens, cached_input_tokens } = answer
+    const usage = { input_tokens, output_tokens, cached_input_tokens }
+    expect(
+      await counted(
+        broken,
+        { ...broken, partial: { usage, cost_usd: 0 } },
+        { ...broken, reason: "timeout" }
+      )
+    ).toEqual([
+      { usd: 0.25, isReported: false },
+      { usd: 20, isReported: false },
+      { usd: 20, isReported: false },
+    ])
+  })
+
+  it("leaves a cost alone that was reported, and a zero for no tokens", async () => {
+    expect(
+      await counted({ ...answer, cost_usd: 3 }, { ...answer, output_tokens: 0 })
+    ).toEqual([
+      { usd: 3, isReported: true },
+      { usd: 0, isReported: true },
+    ])
+  })
+})
+
+describe("the time limit of a turn", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const onTestClock = () =>
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  const timedOut = {
+    ok: false,
+    problem: "The turn timed out: it ran for 55 minutes, which is its limit.",
+  }
+
+  it("ends a turn that hangs, and says that it timed out", async () => {
+    onTestClock()
+    const { turn, read } = run("wait")
+    await vi.waitFor(() => {
+      expect(read.length).toBe(1)
+    })
+    vi.advanceTimersByTime(LIMIT_MS)
+    expect(await turn.ended).toEqual(timedOut)
+  })
+
+  it("ends one that ignores the stop while its output is held open", async () => {
+    onTestClock()
+    const { turn, entries } = run("hang")
+    await vi.waitFor(() => {
+      expect(entries.length).toBe(1)
+    })
+    vi.advanceTimersByTime(LIMIT_MS)
+    // The time that Stella has to end by itself.
+    vi.advanceTimersByTime(10_000)
+    expect(await turn.ended).toEqual(timedOut)
+    process.kill(Number(entries[0]?.text.split(" ").at(-1)))
+  })
+
+  it("leaves the end of a turn alone that was over in time", async () => {
+    onTestClock()
+    const { turn } = run("say Hello")
+    expect(await turn.ended).toEqual({ ok: true, problem: null })
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

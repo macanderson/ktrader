@@ -1,6 +1,11 @@
 /** The list of the owner's bots: how each one is, and what its newest run made. Only reads. */
 import { knowsList, type Micros } from "@ktrader/core"
-import { isOldBot, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
+import {
+  type BotList,
+  isOldBot,
+  type ListedBot,
+  OLD_BOTS,
+} from "@ktrader/core/bots/list"
 import { accountValue } from "@ktrader/core/money"
 import {
   predictionsBalance,
@@ -17,10 +22,12 @@ import {
 
 import { logError } from "../../../server/log"
 import type { BotReading } from "../../bot/api"
-import { readingOf } from "../../bot/reading"
+import { isPlanUnknown, readingOf } from "../../bot/reading"
 import { OLD_FOR_LIST, strategyNow } from "../../bot/words"
-import type { BotLine, BotsView, RunLine } from "../../bots/api"
+import type { BotLine, BotsView, RunLine, VersionBot } from "../../bots/api"
+import { versionBots } from "../../bots/each-version"
 import { botWord } from "../../bots/words"
+import { readDeletedStrategies } from "../../strategies/deleted"
 import { type Answer, type BotTools, seriesHeld } from "../bot/service"
 import { DATABASE_DOWN, NO_DATABASE, NOT_ALLOWED, runLines } from "./runs"
 
@@ -50,7 +57,10 @@ async function newestRuns(
 }
 
 /** The commands and the status of one bot. The versions on the server are about all of them, and left out. */
-async function readOne(tools: BotTools, bot: ListedBot): Promise<BotReading> {
+export async function readOne(
+  tools: BotTools,
+  bot: ListedBot
+): Promise<BotReading> {
   const { store, sample, commit } = tools
   const owner = ownerOfBot(tools.viewer, bot)
   const [{ control, problem, lost }, status] = await Promise.all([
@@ -122,6 +132,28 @@ function capitalOf(statuses: readonly BotReading["status"][]): Micros | null {
       )
 }
 
+/** `BotsView.toMake`, while a bot can be made. */
+async function readToMake(
+  { store, viewer }: BotTools,
+  all: BotList,
+  readings: readonly BotReading[],
+  status: BotReading["status"]
+): Promise<VersionBot[] | null> {
+  const paper = readings.filter(({ side }) => side === "paper")
+  // Who takes an unknown plan for none makes a second bot for the same version.
+  if (paper.some(isPlanUnknown)) return null
+  try {
+    const gone = await readDeletedStrategies(store, viewer)
+    return versionBots({
+      ...{ bots: all, status, gone: gone.map(({ hash }) => hash) },
+      plans: new Map(paper.map(({ bot, control }) => [bot, control.plan])),
+    })
+  } catch (error) {
+    logError("reading which strategies were deleted", error)
+    return null
+  }
+}
+
 /** `tools` may be those of any bot: this is about all of them. */
 export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
   const { store, viewer } = tools
@@ -140,6 +172,9 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
       .map(async (bot) => ({ bot, reading: await readOne(tools, bot) }))
   )
   const old = bots.find(({ bot }) => bot.id === "paper")?.reading.status ?? null
+  const noNewBot =
+    list === null ? LIST_DOWN : knowsList(old) ? null : OLD_FOR_LIST
+  const readings = bots.map(({ reading }) => reading)
   const line = ({ bot, reading }: (typeof bots)[number]) =>
     lineOf(bot, reading, runs.get(bot.id) ?? null)
   return {
@@ -153,7 +188,7 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
       away: all
         .filter(({ archivedTs }) => archivedTs !== null)
         .map((bot) => ({ bot, run: runs.get(bot.id) ?? null })),
-      capital: capitalOf(bots.map(({ reading }) => reading.status)),
+      capital: capitalOf(readings.map(({ status }) => status)),
       taken: bots.flatMap(({ bot, reading: { control, status } }) =>
         bot.side === "paper"
           ? []
@@ -161,8 +196,9 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
             ? seriesHeld(control, status)
             : [bot.series]
       ),
-      noNewBot:
-        list === null ? LIST_DOWN : knowsList(old) ? null : OLD_FOR_LIST,
+      noNewBot,
+      toMake:
+        noNewBot === null ? await readToMake(tools, all, readings, old) : null,
       problem,
     },
   }

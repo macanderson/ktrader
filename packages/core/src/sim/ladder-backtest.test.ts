@@ -113,7 +113,8 @@ describe("the checks of a ladder rule", () => {
 
   it("start from the run, hour by hour", () => {
     expect(checks.real).toEqual(summarize(trades))
-    expect(checks.luck.held).toBe(trades.length)
+    expect(checks.luck.early).toBe(0)
+    expect(checks.luck.real).toBe(checks.real.pnl)
   })
 
   it("count an order that found its price gone at what its own strike paid", () => {

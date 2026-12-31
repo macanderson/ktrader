@@ -1,0 +1,9 @@
+[Unit]
+Description=The sign of life of the lake's server, every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

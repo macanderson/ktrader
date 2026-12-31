@@ -431,7 +431,7 @@ describe("GET /api/cron/shepherd", () => {
     expect(offline).not.toHaveBeenCalled()
   })
 
-  it("wakes the shepherd for the day, and answers 500 with what it lacks to think", async () => {
+  it("begins no wake without what it needs to think, and answers 500 with what is missing", async () => {
     vi.stubEnv("SHEPHERD_WAKE_LIMIT_USD", "2")
     vi.stubEnv("STELLA_URL", "")
     const store = blobLike()
@@ -439,12 +439,9 @@ describe("GET /api/cron/shepherd", () => {
     const { status, report } = await call<ShepherdDid>("shepherd")
     expect(status).toBe(500)
     expect(report.failed).toContain("STELLA_URL")
-    expect(report.did.wake).toMatchObject({ day: "2026-12-28", tries: 1 })
-    // What it had read by then is kept.
-    const { documents } = await store.list("agent/")
-    expect(
-      documents.filter(({ name }) => name.includes("/shepherd/wakes/"))
-    ).toHaveLength(1)
+    expect(report.did.wake).toBeNull()
+    // The day keeps all its tries for when the setting is there.
+    expect((await store.list("agent/")).documents).toEqual([])
   })
 })
 

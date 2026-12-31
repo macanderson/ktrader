@@ -16,12 +16,13 @@ import { changeBots, planOfNewBot } from "../../app/api/bots/changes"
 import { readBots } from "../../app/api/bots/list"
 import { readListChanges } from "../../app/api/bots/list-log"
 import { readRunLedger, readVersionRuns } from "../../app/api/bots/runs"
-import type { BotListChange } from "../../app/bots/api"
+import { readBotsSummary } from "../../app/api/bots/summary/summary"
+import type { BotListChange, VersionBot } from "../../app/bots/api"
 import { shareWords } from "../../app/bots/words"
 import { marketName } from "../../app/strategies/markets"
 import type { Answer } from "../http"
 
-import { readingOf } from "./bot-command"
+import { readingForStop, readingOf } from "./bot-command"
 import { planOfWanted } from "./bot-sets"
 import { botWords, detail, money, plan, planDetails } from "./change-words"
 import { plainListChanges } from "./given-commands"
@@ -34,15 +35,40 @@ import {
 } from "./handler"
 import { at, inDollars } from "./plain"
 import { plainBot, plainLedger, plainLine, plainNewest } from "./plain-runs"
+import { plainSummary } from "./plain-summary"
 
 /** Enough to see who made a bot, put one away or set the shares last. */
 const NEWEST_CHANGES = 5
 /** Bots that were put away pile up for ever, so `bots_list` tells the newest of them. */
 const NEWEST_AWAY = 10
 
+/** The calls that make paper bots are long, so `bots_list` tells these at a time. Once they are carried out it tells the next. */
+const MOST_TO_MAKE = 15
+
+/** A paper bot that is missing, with the call that makes and starts it. */
+const plainToMake = ({
+  version,
+  change: { name, side, legs },
+}: VersionBot): {
+  version: string
+  toCarryOut: { capability: "bot_create"; input: object }
+} => ({
+  version,
+  toCarryOut: {
+    capability: "bot_create",
+    input: {
+      ...{ name, money: side },
+      strategies: legs.map(({ strategy, markets }) => ({
+        strategy,
+        markets: markets.map(({ series }) => ({ series })),
+      })),
+    },
+  },
+})
+
 export const botListReaders: Pick<
   Readers,
-  "bots_list" | "bot_ledger" | "strategy_runs"
+  "bots_list" | "bots_summary" | "bot_ledger" | "strategy_runs"
 > = {
   async bots_list(_, { tools }) {
     const paper = await tools.bot("paper")
@@ -51,11 +77,14 @@ export const botListReaders: Pick<
       readListChanges(paper.store, paper.viewer, NEWEST_CHANGES),
     ])
     if (!answer.ok) return answer
-    const { now, bots, away, capital, noNewBot, problem } = answer.value
+    const { now, bots, away, capital, noNewBot, toMake, problem } = answer.value
     return yes({
       time: at(now),
       capitalDollars: inDollars(capital),
       whyNoNewBot: noNewBot,
+      versionsWithoutPaperBot:
+        toMake && toMake.slice(0, MOST_TO_MAKE).map(plainToMake),
+      versionsLeftOut: Math.max(0, (toMake?.length ?? 0) - MOST_TO_MAKE),
       problem,
       newestChanges: plainListChanges(listChanges),
       bots: bots.map(plainBot),
@@ -70,6 +99,11 @@ export const botListReaders: Pick<
         })),
       putAwayLeftOut: Math.max(0, away.length - NEWEST_AWAY),
     })
+  },
+
+  async bots_summary(_, { tools }) {
+    const answer = await readBotsSummary(await tools.bot("paper"), tools.rest)
+    return answer.ok ? yes(plainSummary(answer.value)) : answer
   },
 
   async bot_ledger({ bot, run, most }, { tools }) {
@@ -240,7 +274,8 @@ export const botListChanges: Pick<
 
   bot_put_away: {
     async prepare({ bot }, context) {
-      const read = await readingOf(bot, context)
+      // Putting a bot away stops it, so it goes ahead where a stop does.
+      const read = await readingForStop(bot, context)
       if (!read.ok) return read
       const words = botWords(read.value)
       if (isOldBot(bot))

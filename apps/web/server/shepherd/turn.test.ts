@@ -1,4 +1,5 @@
 import { askModel } from "@ktrader/agent/ask"
+import type { CodingServer } from "@ktrader/agent/sessions"
 import { connectStella } from "@ktrader/agent/stella"
 import { fakeEngine, type FakeEngine } from "@ktrader/agent/testing/engine"
 import {
@@ -129,6 +130,7 @@ describe("what it is told about its job", () => {
   it("names only tools that it has", () => {
     const named = INSTRUCTIONS.match(/\b[a-z]+_[a-z_]+\b/g) ?? []
     expect(named).toContain("backtest_run")
+    expect(named).toContain("coding_start")
     expect(named.filter((name) => !isCapabilityName(name))).toEqual([])
   })
 
@@ -233,6 +235,49 @@ describe("what a model makes of a wake", () => {
     ])
     expect(await readApprovals(tools.store, OWNER)).toMatchObject([
       { capability: "bot_assign_strategy", via: "shepherd", state: "done" },
+    ])
+  })
+
+  it("has code written by a coding session, as an act of the shepherd", async () => {
+    const start = vi.fn<CodingServer["start"]>(({ title }) =>
+      Promise.resolve({
+        id: "abcd1234",
+        title,
+        repository: "macanderson/ktrader",
+        branch: "stella/add-a-source-abcd1234",
+        state: "queued",
+        problem: null,
+        model: "anthropic/claude-opus-5-6",
+        effort: null,
+        parent: null,
+        createdTs: NOW,
+        updatedTs: NOW,
+        turns: 0,
+        costUsd: 0,
+        isCostReported: true,
+        pull: null,
+      })
+    )
+    tools.coding = { start } as Partial<CodingServer> as CodingServer
+    const made = await thought([
+      {
+        calls: [
+          {
+            name: "coding_start",
+            input: {
+              title: "Add a source",
+              task: "Silver has no source of prices.",
+              model: "anthropic/claude-opus-5-6",
+            },
+          },
+        ],
+      },
+      { text: "To build: a session adds a source for silver." },
+    ])
+    expect(made.asked).toMatchObject([{ capability: "coding_start", ok: true }])
+    expect(start).toHaveBeenCalledOnce()
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      { capability: "coding_start", via: "shepherd", state: "done" },
     ])
   })
 

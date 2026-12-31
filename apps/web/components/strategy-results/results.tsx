@@ -28,6 +28,7 @@ import {
   isFollowed,
   moneyWords,
   newestTest,
+  nightProblem,
   noScoresWords,
   type ResultLine,
   resultLines,
@@ -124,6 +125,13 @@ export function StrategyResults({
   const isNightly = newestTest(row)?.kind === "nightly"
   const followed = isFollowed(row)
   const scores = scoresOf(row)
+  const tests = testWords(row)
+  // Why there is no test is said once.
+  const problem = nightProblem(row)
+  const unscored =
+    problem !== null && tests.includes(problem)
+      ? "K scores: none."
+      : noScoresWords(row)
   // A table without a line says less than the sentence above it.
   const hasNumbers = lines.length > 0
   return (
@@ -137,7 +145,7 @@ export function StrategyResults({
       >
         <div className="grid max-w-[75ch] content-start gap-1.5">
           <div className="flex items-start gap-1">
-            <p>{testWords(row)}</p>
+            <p>{tests}</p>
             {followed && (
               <Explain about="the test">
                 The test buys one contract at a time. The bots buy the size that
@@ -148,9 +156,7 @@ export function StrategyResults({
           {scores !== null ? (
             <KScoresView scores={scores} />
           ) : (
-            <p className="text-ui text-muted-foreground">
-              {noScoresWords(row)}
-            </p>
+            <p className="text-ui text-muted-foreground">{unscored}</p>
           )}
           {/* One order of days. The range above says how far another one could end from it. */}
           {money !== null && (

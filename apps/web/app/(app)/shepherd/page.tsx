@@ -4,13 +4,10 @@ import type { Metadata } from "next"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
-import {
-  readCandidates,
-  requestCandidates,
-  rulesBeforeOf,
-} from "@/app/shepherd/candidates"
-import { beforeOf, readShepherdPage, requestWakes } from "@/app/shepherd/load"
+import { rulesBeforeOf } from "@/app/shepherd/candidates"
+import { beforeOf } from "@/app/shepherd/load"
 import { Problems } from "@/components/held-back"
+import { NoAnswer } from "@/components/no-answer"
 import {
   CandidatesSkeleton,
   CandidatesView,
@@ -20,7 +17,7 @@ import {
   ShepherdSkeleton,
   ShepherdView,
 } from "@/components/views/shepherd"
-import { logError } from "@/server/log"
+import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Shepherd" }
 
@@ -45,8 +42,10 @@ async function ShepherdBody({
   searchParams,
 }: Pick<PageProps<"/shepherd">, "searchParams">) {
   await connection()
-  const wakes = await requestWakes()
-  if (wakes === null)
+  const from = beforeOf((await searchParams).before)
+  const read = await pageReading("wakes", from)
+  if (!read.ok) return <NoAnswer />
+  if (!read.value)
     return (
       <EmptyState
         size="page"
@@ -55,13 +54,7 @@ async function ShepherdBody({
         description="It looks after the owner's bots, so its reports are for the owner only."
       />
     )
-  const from = beforeOf((await searchParams).before)
-  const reading = await readShepherdPage(from, wakes).catch(
-    (error: unknown) => {
-      logError("reading the shepherd's reports", error)
-      return null
-    }
-  )
+  const { reading } = read.value
   return reading === null ? (
     <Problems
       problems={[
@@ -78,14 +71,11 @@ async function CandidatesBody({
   searchParams,
 }: Pick<PageProps<"/shepherd">, "searchParams">) {
   await connection()
-  const context = await requestCandidates()
-  // The reports above say whose page this is.
-  if (context === null) return null
   const before = rulesBeforeOf((await searchParams).rules)
-  const page = await readCandidates(before, context).catch((error: unknown) => {
-    logError("reading the rules on trial", error)
-    return null
-  })
+  const read = await pageReading("candidates", before)
+  // The reports above say whose page this is, or that nobody answers.
+  if (!read.ok || !read.value) return null
+  const { page } = read.value
   return page === null ? (
     <Problems
       problems={[

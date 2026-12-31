@@ -12,6 +12,7 @@
  */
 import type {
   Book,
+  Ending,
   Fill,
   LiveEvent,
   Micros,
@@ -40,6 +41,8 @@ export interface PaperGateway extends OrderGateway {
   hear(event: LiveEvent, now: number): void
   /** Lets time pass, so that orders arrive and expire while the stream is quiet. */
   advance(now: number): void
+  /** Pays out a market whose result did not come through the stream. A market is paid one time. */
+  settle(ticker: string, result: Ending, now: number): void
   /** The clock that tells `now` was set back by `ms`. */
   setBack(ms: number): void
   /** Since when no prices have arrived. Null while they do. */
@@ -181,6 +184,12 @@ export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
       })
     },
 
+    reachOf(clientId) {
+      const order = latest.get(clientId)
+      if (order) return order.status === "pending" ? "sent" : "answered"
+      return refused.has(clientId) ? "kept" : "sent"
+    },
+
     renew({ clientId }, expiresTs) {
       const order = latest.get(clientId)
       if (!order)
@@ -228,6 +237,11 @@ export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
     advance(now) {
       clock = Math.max(clock, now)
       tell(exchange.advance(clock))
+    },
+
+    settle(ticker, result, now) {
+      clock = Math.max(clock, now)
+      tell(exchange.settle(ticker, result, clock))
     },
 
     setBack(ms) {
