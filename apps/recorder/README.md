@@ -113,7 +113,7 @@ The kinds of lines (`t`):
 | `trade`    | One trade, as Kalshi sent it                                                                  |
 | `market`   | News about a market or an event, as Kalshi sent it                                            |
 | `follow`   | A market is recorded from here on                                                             |
-| `unfollow` | A market is no longer recorded                                                                |
+| `unfollow` | A market is no longer recorded. A gap of its own ends here, without a `resume`                |
 | `index`    | One reading of the official index, as Kalshi sent it, with the coin                           |
 | `spot`     | Best bid, best ask and last trade on one exchange for one coin                                |
 | `halt`     | An exchange stopped matching orders, or started again                                         |
