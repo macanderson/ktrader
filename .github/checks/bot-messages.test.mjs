@@ -509,3 +509,20 @@ describe("the folder that the bot and the recorder share", () => {
     }
   })
 })
+
+describe("a move to another version", () => {
+  it("reads the words with which the bot on paper says that it is ready", () => {
+    const [, filter = ""] =
+      /^ready_sides\(\) \{\n([^]*?)^\}$/m.exec(
+        read("apps/bot/deploy/aws/ktrader-bot.sh")
+      ) ?? []
+    const trader = read("apps/bot/src/trader.ts")
+    const words = [...filter.matchAll(/startswith\("(.+?)"\)/g)]
+      .map(([, text]) => text)
+      .filter((text) => text !== "Real money: ")
+    assert.equal(words.length, 2)
+    // Versions that are built already say exactly these, and a move back reads them too.
+    for (const text of words)
+      assert.match(trader, new RegExp(`["\`]${text.replace(".", "\\.")}`))
+  })
+})
