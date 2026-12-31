@@ -8,7 +8,7 @@
  * With `?practice` in the address everything runs on made-up prices, without a
  * server or a network. The desk's `feeds` then say so.
  */
-import type { Alert, Desk, ParentOrder, Rule } from "@ktrader/core"
+import type { Desk, ParentOrder, Rule } from "@ktrader/core"
 import type { TurnReading } from "@ktrader/core/sim/turn-reading"
 import * as React from "react"
 import { leaveForSignIn, ownerFetch } from "../owner/leave"
