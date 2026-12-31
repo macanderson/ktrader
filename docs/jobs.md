@@ -298,7 +298,7 @@ in `packages/core/src/pricing/nightly.ts`.
 - **When something fails**, the document stays as it is, and whoever reads it goes on
   with the newest night there is. The next run tries again, and makes up for every night
   that was missed. A day that Kalshi or Bitstamp does not give for a whole day is saved
-  without that source.
+  without that source, and so are the newer days that it does not give by then.
 - Every coin gets the day that has just ended before one that is new goes back in time. A
   coin that fails waits for the next run, and the others go on without it.
 - **A price that closes** (`tradingHours` of its row) gets a night after every day, also a
