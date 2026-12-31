@@ -30,6 +30,7 @@ import type { CandidateGap } from "../candidate-gaps"
 import { candidateTestsDocument, startCandidateTests } from "../candidate-tests"
 import { systemClock } from "../clock"
 import { GAP_SIGNS, gapSignsDocument } from "../gap-signs"
+import { rememberNights } from "../nights"
 import type { OwnerNews } from "../owner-news"
 import { scoresDocument, setScoresDocument } from "../scores"
 import { ONE } from "../testing/candidate-days"
@@ -310,6 +311,66 @@ describe("jobsHealth", () => {
     await nights(TODAY - DAY)
     await trust(TODAY)
     expect((await look()).late).toEqual(["nights"])
+  })
+
+  describe("hours of the nightly odds that open all at once", () => {
+    const { load } = fakePast({ since: TODAY - DAY })
+    /** One look, when all but the nightly odds has kept up. */
+    const lookAt = async (now: number) => {
+      await saveRun(store, "minute", { ts: now, failed: null })
+      for (const series of PAST_SERIES)
+        while (await advanceTrust(store, series, load, now));
+      const { problems } = await look(now)
+      return problems.filter((one) => one.includes("nightly odds"))
+    }
+    const trust = (state: object) =>
+      store.write(
+        "trust/nightly/KXBTC15M.json",
+        JSON.stringify({ learned: null, nights: [], ...state })
+      )
+    const onlyTo = (moment: string) => [
+      `Learning from the nightly odds of KXBTC15M has only come to ${moment} UTC.`,
+    ]
+    const CAME = TODAY + 7 * HOUR
+
+    it("gives the minute job its six hours from when a late night came", async () => {
+      await rememberNights(store, { nights: { BTC: TODAY - DAY } })
+      await trust({ through: TODAY })
+      expect(await lookAt(CAME - MINUTE)).toEqual([])
+      await rememberNights(store, { nights: { BTC: TODAY }, madeTs: CAME })
+      expect(await lookAt(CAME)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR - 1)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR)).toEqual(onlyTo("2026-12-28 00:00"))
+
+      // The same when the server is quick and the job is not.
+      await trust({ through: CAME + 6 * HOUR, standInFrom: TODAY })
+      expect(await lookAt(CAME + 6 * HOUR - 1)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR)).toEqual([
+        "The minute job has learned nothing from the nightly odds of KXBTC15M since 2026-12-28 00:00 UTC. The bot's server does it.",
+      ])
+    })
+
+    it("still names what the job left before the night came", async () => {
+      await rememberNights(store, { nights: { BTC: TODAY - DAY } })
+      await rememberNights(store, {
+        nights: { BTC: TODAY },
+        madeTs: TODAY + 5 * MINUTE,
+      })
+      const stopped = TODAY - 5 * HOUR
+      await trust({ through: stopped })
+      expect(await lookAt(stopped + 6 * HOUR)).toEqual([])
+      expect(await lookAt(stopped + 6 * HOUR + 1)).toEqual(
+        onlyTo("2026-12-27 19:00")
+      )
+    })
+
+    it("gives it six hours from when the trust began", async () => {
+      await rememberNights(store, { nights: { BTC: TODAY } })
+      await trust({ through: TODAY, begunTs: CAME })
+      expect(await lookAt(CAME)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR - 1)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR)).toEqual(onlyTo("2026-12-28 00:00"))
+    })
   })
 
   it("names a job whose work the bot's server does, although nothing is behind", async () => {

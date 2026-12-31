@@ -362,18 +362,22 @@ export async function jobsHealth({
             ? `Learning from ${series} has only come to ${when(through)}.`
             : `The minute job has learned nothing from ${series} since ${when(standInFrom.learned[series] ?? through)}. The bot's server does it.`
       )
-  // The odds of the nightly numbers teach on their own, only until their newest night ends, and not before they have begun.
+  // The odds of the nightly numbers teach on their own, only until their newest night ends, and not before they have
+  // begun. So it counts what could be learned as long ago as the usual limit: a night that comes late, or a trust that
+  // begins late, opens many hours at once, and the job needs its time for them.
+  const askedTs = now - LEARNING_LATE_MS
   for (const [series, through] of Object.entries(freshness.nightly)) {
-    if (through === null) continue
+    if (through === null || (freshness.nightlyBegun[series] ?? 0) > askedTs)
+      continue
     const until = Math.min(
-      now,
-      nightsHoldUntil(freshness, coinOfTicker(series)?.id ?? "")
+      askedTs,
+      nightsHoldUntil(freshness, coinOfTicker(series)?.id ?? "", askedTs)
     )
     const own = standInFrom.nightly[series] ?? through
-    if (until - own > LEARNING_LATE_MS)
+    if (own < until)
       markLate(
         "minute",
-        until - through > LEARNING_LATE_MS
+        through < until
           ? `Learning from the nightly odds of ${series} has only come to ${when(through)}.`
           : `The minute job has learned nothing from the nightly odds of ${series} since ${when(own)}. The bot's server does it.`
       )

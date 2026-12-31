@@ -395,8 +395,10 @@ describe("the readers, after the jobs have run", () => {
       news: null,
       learned: Object.fromEntries(PAST_SERIES.map((series) => [series, null])),
       nightly: {},
+      nightlyBegun: {},
       earlierDays: {},
       nights: {},
+      came: {},
       datasets: {},
       archive: {},
       standInFrom: { learned: {}, nightly: {}, nights: {} },
@@ -406,10 +408,17 @@ describe("the readers, after the jobs have run", () => {
   it("loadFreshness says how far the nightly odds have taught, of the coins that have a night", async () => {
     const own = blobLike()
     const trust = (through: number, standInFrom?: number) =>
-      JSON.stringify({ through, learned: null, nights: [], standInFrom })
+      JSON.stringify({
+        ...{ through, learned: null, nights: [], standInFrom },
+        begunTs: standInFrom,
+      })
     await own.write(
       "jobs/nights.json",
-      JSON.stringify({ nights: { BTC: START, ETH: START }, stuck: {} })
+      JSON.stringify({
+        nights: { BTC: START, ETH: START },
+        stuck: {},
+        came: { BTC: [{ ts: END, heldUntil: START }] },
+      })
     )
     await own.write("trust/nightly/KXBTC15M.json", trust(END))
     await own.write("trust/nightly/KXBTCD.json", trust(END, START))
@@ -419,6 +428,8 @@ describe("the readers, after the jobs have run", () => {
 
     expect(await loadFreshness(own)).toMatchObject({
       nightly: { KXBTC15M: END, KXBTCD: END, KXETH15M: null },
+      nightlyBegun: { KXBTCD: START },
+      came: { BTC: [{ ts: END, heldUntil: START }] },
       earlierDays: { KXBTC15M: days },
       standInFrom: { learned: {}, nightly: { KXBTCD: START }, nights: {} },
     })

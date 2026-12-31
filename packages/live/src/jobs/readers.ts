@@ -67,6 +67,7 @@ import type { PastSeries } from "../bars"
 import { readEarlierDays } from "../earlier-days"
 import type { EarlierDays } from "../earlier-days"
 import { readNightsState } from "../nights"
+import type { NightsState } from "../nights"
 import { readTrust } from "../trust"
 import type { TrustState } from "../trust"
 import { readArchiveDay, readArchiveState } from "./archive"
@@ -465,10 +466,14 @@ export interface Freshness {
    * until the history job has begun with it: a rule that needs this trust buys nothing then.
    */
   nightly: Record<string, number | null>
+  /** By series: when the trust in those odds began. Left out where nobody wrote it down. */
+  nightlyBegun: Record<string, number>
   /** By series: how far back the nights job has gone through the days before learning began. */
   earlierDays: Record<string, EarlierDays>
   /** By coin: midnight of the newest night whose numbers are there. */
   nights: Record<string, number>
+  /** By coin: when its last nights came (`NightsState`). */
+  came: NonNullable<NightsState["came"]>
   /** By dataset: every day that ended by then is in. */
   datasets: Record<string, number>
   /** By series: every day that ended by then is in the archive. */
@@ -487,13 +492,16 @@ const throughOf = (
   Object.fromEntries(
     trust.map(([series, state]) => [series, state?.through ?? null])
   )
-const standInOf = (
+/** By series, where the document has it. */
+const momentsOf = (
+  field: "standInFrom" | "begunTs",
   trust: readonly (readonly [string, TrustState | null])[]
 ): Record<string, number> =>
   Object.fromEntries(
-    trust.flatMap(([series, state]) =>
-      state?.standInFrom === undefined ? [] : [[series, state.standInFrom]]
-    )
+    trust.flatMap(([series, state]) => {
+      const ts = state?.[field]
+      return ts === undefined ? [] : [[series, ts]]
+    })
   )
 
 /** One look at how far every job has come, for `/api/jobs/health`. A few small reads from file storage. */
@@ -522,13 +530,15 @@ export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
     news: news?.ts ?? null,
     learned: throughOf(usual),
     nightly: throughOf(nightly),
+    nightlyBegun: momentsOf("begunTs", nightly),
     earlierDays,
     nights: nights.nights,
+    came: nights.came ?? {},
     datasets: history.through,
     archive: archive.through,
     standInFrom: {
-      learned: standInOf(usual),
-      nightly: standInOf(nightly),
+      learned: momentsOf("standInFrom", usual),
+      nightly: momentsOf("standInFrom", nightly),
       nights: nights.standInFrom ?? {},
     },
   }

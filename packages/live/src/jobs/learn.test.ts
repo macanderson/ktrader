@@ -109,7 +109,7 @@ describe("learn", () => {
         through: MIDNIGHT,
       })
     }
-    await beginNightlyTrust(store, "KXBTC15M", saved())
+    await beginNightlyTrust(store, "KXBTC15M", saved(), clock.now())
     expect((await learn(request)).state).toBe("up_to_date")
     expect((await nightly("KXBTC15M"))?.through).toBe(NOW - 20 * SECOND)
     expect(await nightly("KXETH15M")).toBeNull()
@@ -138,7 +138,7 @@ describe("learn", () => {
         through,
       })
     }
-    await beginNightlyTrust(store, "KXBTC15M", saved())
+    await beginNightlyTrust(store, "KXBTC15M", saved(), clock.now())
     await rememberNights(store, { nights: { BTC: MIDNIGHT - 24 * HOUR } })
     const run = () =>
       learn({ store, load, viewer, clock, until: clock.now() + 10 * MINUTE })
@@ -174,7 +174,7 @@ describe("learn", () => {
         through: MIDNIGHT,
       })
     }
-    await beginNightlyTrust(store, "KXETH15M", saved())
+    await beginNightlyTrust(store, "KXETH15M", saved(), clock.now())
     await rememberNights(store, { nights: { ETH: MIDNIGHT - DAY } })
     const through = async () => {
       const until = clock.now() + 10 * MINUTE
@@ -285,7 +285,8 @@ describe("learn", () => {
           (async function* () {
             const bars = [windowAt(MIDNIGHT, 0.7, 0.6)]
             yield await Promise.resolve({ bars, through: MIDNIGHT })
-          })()
+          })(),
+          MIDNIGHT
         )
       return store
     }
@@ -362,7 +363,8 @@ describe("learn", () => {
             bars: [windowAt(MIDNIGHT, 0.7, 0.7)],
             through: MIDNIGHT,
           })
-        })()
+        })(),
+        MIDNIGHT
       )
     const past = fakePast({ ...SHORT, nightly: 0.7 })
     const ODD = MIDNIGHT + 3 * HOUR

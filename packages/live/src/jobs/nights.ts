@@ -189,7 +189,8 @@ export async function runNights(
       if (one.state !== "open" || one.missing.length > 0) return
       const added = await learnCoin(store, one, newest)
       if (added > 0) did.nights[id] = added
-      await rememberNights(store, { nights: { [id]: newest } }, isStandIn)
+      const made = { nights: { [id]: newest }, madeTs: clock.now() }
+      await rememberNights(store, made, isStandIn)
       one.state = "learned"
       await removeIndexDays(
         store,
