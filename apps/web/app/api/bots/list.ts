@@ -57,7 +57,10 @@ async function newestRuns(
 }
 
 /** The commands and the status of one bot. The versions on the server are about all of them, and left out. */
-async function readOne(tools: BotTools, bot: ListedBot): Promise<BotReading> {
+export async function readOne(
+  tools: BotTools,
+  bot: ListedBot
+): Promise<BotReading> {
   const { store, sample, commit } = tools
   const owner = ownerOfBot(tools.viewer, bot)
   const [{ control, problem, lost }, status] = await Promise.all([

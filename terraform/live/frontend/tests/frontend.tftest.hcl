@@ -1,11 +1,11 @@
 # Planned against a made-up Vercel: `terraform test`. It needs no account.
 mock_provider "vercel" {}
 
-run "nothing_builds_or_blocks_by_itself" {
+run "only_main_goes_live_and_only_the_app_locks" {
   command = plan
   assert {
-    condition     = vercel_project.ktrader.git_repository == null
-    error_message = "While apps/web/vercel.json migrates the database and starts the jobs, no push may build this project."
+    condition     = vercel_project.ktrader.git_repository.production_branch == "main"
+    error_message = "Production has to be built from main."
   }
   assert {
     condition     = vercel_project.ktrader.vercel_authentication.deployment_type == "none"
