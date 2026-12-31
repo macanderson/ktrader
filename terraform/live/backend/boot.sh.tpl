@@ -22,6 +22,9 @@ AWS_REGION=${region}
 KTRADER_BALANCER=on
 KTRADER_MCP_HOST=${mcp_host}
 KTRADER_JOBS=${jobs}
+%{ if jobs_at != "" ~}
+KTRADER_ADDRESS=${jobs_at}
+%{ endif ~}
 DATABASE_POOL_SIZE=10
 X
 aws ssm get-parameter --region "${region}" --name /ktrader/database/CA --query Parameter.Value --output text \

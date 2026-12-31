@@ -30,6 +30,11 @@ branch to production, its build only looks, and fails when a migration is missin
 the branch instead. The same goes for a deployment that was started with Vercel's command
 line, which may not say which branch it is.
 
+**On our own server** nothing builds before a version goes live. Run the step in the image
+of the new version, before that version starts: `ktrader-web migrate`, which is
+`migrate-live.ts --server` (`apps/web/deploy/aws/ktrader-web.sh`). Only an image that was
+built from main changes the tables. It needs a database and ends with 1 without one.
+
 **Going back.** Vercel's Instant Rollback keeps the new tables, and the older version
 works with them. From then on merges are built and still change the tables, but none goes
 live until you promote one. When you revert a pull request that had a migration, keep the

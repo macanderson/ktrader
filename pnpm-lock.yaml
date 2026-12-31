@@ -12,6 +12,9 @@ catalogs:
     '@aws-sdk/client-kms':
       specifier: 3.1197.0
       version: 3.1197.0
+    '@aws-sdk/client-s3':
+      specifier: ^3.1197.0
+      version: 3.1197.0
     '@better-auth/passkey':
       specifier: 1.7.32
       version: 1.7.32
@@ -218,7 +221,7 @@ importers:
   apps/recorder:
     dependencies:
       '@aws-sdk/client-s3':
-        specifier: ^3.1197.0
+        specifier: 'catalog:'
         version: 3.1197.0
       '@ktrader/core':
         specifier: workspace:*
@@ -589,6 +592,9 @@ importers:
 
   packages/db:
     dependencies:
+      '@aws-sdk/client-s3':
+        specifier: 'catalog:'
+        version: 3.1197.0
       '@ktrader/core':
         specifier: workspace:*
         version: link:../core
@@ -604,6 +610,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
     devDependencies:
       '@electric-sql/pglite':
         specifier: ^0.6.4
@@ -626,9 +635,6 @@ importers:
       eslint:
         specifier: 'catalog:'
         version: 10.17.0(jiti@2.7.0)
-      tsx:
-        specifier: ^4.23.16
-        version: 4.23.16
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

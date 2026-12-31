@@ -16,7 +16,7 @@ import { changeBots, planOfNewBot } from "../../app/api/bots/changes"
 import { readBots } from "../../app/api/bots/list"
 import { readListChanges } from "../../app/api/bots/list-log"
 import { readRunLedger, readVersionRuns } from "../../app/api/bots/runs"
-import type { BotListChange } from "../../app/bots/api"
+import type { BotListChange, VersionBot } from "../../app/bots/api"
 import { shareWords } from "../../app/bots/words"
 import { marketName } from "../../app/strategies/markets"
 import type { Answer } from "../http"
@@ -40,6 +40,30 @@ const NEWEST_CHANGES = 5
 /** Bots that were put away pile up for ever, so `bots_list` tells the newest of them. */
 const NEWEST_AWAY = 10
 
+/** The calls that make paper bots are long, so `bots_list` tells these at a time. Once they are carried out it tells the next. */
+const MOST_TO_MAKE = 15
+
+/** A paper bot that is missing, with the call that makes and starts it. */
+const plainToMake = ({
+  version,
+  change: { name, side, legs },
+}: VersionBot): {
+  version: string
+  toCarryOut: { capability: "bot_create"; input: object }
+} => ({
+  version,
+  toCarryOut: {
+    capability: "bot_create",
+    input: {
+      ...{ name, money: side },
+      strategies: legs.map(({ strategy, markets }) => ({
+        strategy,
+        markets: markets.map(({ series }) => ({ series })),
+      })),
+    },
+  },
+})
+
 export const botListReaders: Pick<
   Readers,
   "bots_list" | "bot_ledger" | "strategy_runs"
@@ -51,11 +75,14 @@ export const botListReaders: Pick<
       readListChanges(paper.store, paper.viewer, NEWEST_CHANGES),
     ])
     if (!answer.ok) return answer
-    const { now, bots, away, capital, noNewBot, problem } = answer.value
+    const { now, bots, away, capital, noNewBot, toMake, problem } = answer.value
     return yes({
       time: at(now),
       capitalDollars: inDollars(capital),
       whyNoNewBot: noNewBot,
+      versionsWithoutPaperBot:
+        toMake && toMake.slice(0, MOST_TO_MAKE).map(plainToMake),
+      versionsLeftOut: Math.max(0, (toMake?.length ?? 0) - MOST_TO_MAKE),
       problem,
       newestChanges: plainListChanges(listChanges),
       bots: bots.map(plainBot),

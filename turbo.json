@@ -20,8 +20,12 @@
     "VALKEY_*",
     "VAULT_*",
     "KALSHI_*",
+    "KTRADER_*",
+    "DATABASE_CA",
+    "DATABASE_POOL_SIZE",
     "DATABASE_URL",
     "BLOB_*",
+    "DOCUMENTS_BUCKET",
     "CRON_SECRET",
     "OWNER_ACCESS_KEY",
     "OWNER_LOCK",
@@ -40,7 +44,7 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "env": ["VERCEL_ENV"],
+      "env": ["BACKEND_URL", "VERCEL_ENV"],
       "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "transit": {
@@ -72,20 +76,6 @@
       "env": ["SIM_SEEDS"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
     },
-    "recorder#test": {
-      "dependsOn": ["transit"],
-      "env": ["SIM_SEEDS"],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/apps/web/**",
-        "!$TURBO_ROOT$/apps/web/**/node_modules/**",
-        "!$TURBO_ROOT$/apps/web/.turbo/**",
-        "!$TURBO_ROOT$/apps/web/**/.next/**",
-        "!$TURBO_ROOT$/apps/web/test-results/**",
-        "!$TURBO_ROOT$/apps/web/playwright-report/**",
-        "!$TURBO_ROOT$/apps/web/next-env.d.ts"
-      ]
-    },
     "web#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
@@ -97,7 +87,8 @@
         "$TURBO_ROOT$/packages/**",
         "!$TURBO_ROOT$/packages/*/node_modules/**",
         "!$TURBO_ROOT$/packages/*/.turbo/**",
-        "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs",
+        "$TURBO_ROOT$/terraform/live/backend/main.tf"
       ]
     },
     "@ktrader/eslint-config#test": {

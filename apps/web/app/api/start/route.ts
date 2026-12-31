@@ -14,6 +14,7 @@ export const maxDuration = 30
 
 /** Kept, because it remembers the nights that it has read. */
 let readNightly: ReturnType<typeof createNightlyReader> | null = null
+const HEADERS = { "Cache-Control": "no-store" }
 
 const readStart = createStart({
   history: createMinuteHistory(new KalshiRest()),
@@ -32,8 +33,6 @@ export async function GET(): Promise<Response> {
   const stranger = await requireOwner()
   if (stranger) return stranger
   if (!can(await getViewer(), "live"))
-    return new Response(null, { status: 403 })
-  return Response.json(await readStart(Date.now()), {
-    headers: { "Cache-Control": "no-store" },
-  })
+    return new Response(null, { status: 403, headers: HEADERS })
+  return Response.json(await readStart(Date.now()), { headers: HEADERS })
 }

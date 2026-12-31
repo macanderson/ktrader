@@ -86,6 +86,24 @@ Real orders go to the main account at Kalshi until another one is picked on the 
 `docs/bot.md`, "A subaccount of its own". `/ktrader/bot/KALSHI_TRADE_SUBACCOUNT` names another one
 to begin with. It is not needed.
 
+When the web app keeps its documents in an S3 bucket (`DOCUMENTS_BUCKET` in
+`docs/architecture.md`), make `/ktrader/bot/DOCUMENTS_BUCKET` with the bucket's name. The
+bot then reads and writes there from its next start on, and
+`/ktrader/bot/BLOB_READ_WRITE_TOKEN` is not needed. Before you make it:
+
+- The bucket is in the server's region, and every document has been copied into it while
+  neither the bot nor the web app wrote. Both change over together.
+- The bot's version knows the bucket. An older one refuses to start with this parameter,
+  so that it never trades by the old books.
+- The role of the server may use the bucket, and the container reaches that role.
+  `stack.yaml` keeps the container away from it with `HttpPutResponseHopLimit: 1`, and
+  gives the role no bucket. So set the limit to 2 and give the role that one bucket.
+
+A Postgres of our own has a certificate of a private authority. Put that certificate, never
+its key, into `/ktrader/bot/DATABASE_CA` as PEM, together with the new
+`/ktrader/bot/DATABASE_URL`. The bot then trusts that authority alone, and only under the name
+in the address. A version from before this setting refuses the certificate and does not start.
+
 ### 2. The server
 
 From the root of the repository, with `main` pushed:
@@ -138,6 +156,8 @@ bots with real money:
 | Each bot with real money, in a thread of its own                | 40 MB  |
 | The process that learns in place of the web app, while it works | 330 MB |
 
+A paper bot more takes less than 1 MB of the first thread and about a tenth of a second of a processor a
+minute, measured with 28 of them on four series each.
 These were measured with stand-ins for Kalshi and the store, so look at `docker stats` when
 bots are added. A `t4g.small` has about 1.85 GB for programs. Its system and the sign of life
 take up to 560 MB of that, so more bots need a larger server first, and then a higher limit

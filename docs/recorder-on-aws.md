@@ -190,8 +190,8 @@ After the day has started, and not before:
   (`packages/capabilities/src/registry.ts`),
 - its row and the sentences about it in `docs/jobs.md`,
 - what the tests say about it: `apps/web/app/api/cron/vercel.test.ts`,
-  `apps/recorder/src/shift/reads-only.test.ts`, `packages/live/src/jobs/health.test.ts` and
-  `packages/eslint-config/boundaries.test.js`.
+  `packages/platform-tests/src/recorder-reads-only.test.ts`,
+  `packages/live/src/jobs/health.test.ts` and `packages/eslint-config/boundaries.test.js`.
 
 `packages/live/src/jobs/record` and `/api/recorder/health` stay: the health page of the server
 needs them.
