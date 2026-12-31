@@ -19,7 +19,12 @@
  * the stand-in, and `problem` says why nothing is opened while the index is away.
  */
 import { confirmedTs } from "@ktrader/core"
-import type { FeedHealth, LiveEvent, MarketSpec } from "@ktrader/core"
+import type {
+  FeedHealth,
+  LiveEvent,
+  LiveEventOf,
+  MarketSpec,
+} from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine, EngineInputs } from "@ktrader/core/live/engine"
 import {
@@ -43,6 +48,11 @@ export interface DeskOptions {
   inputs: SharedInputs
   /** The series that is followed from the first moment to the last. Bitcoin's 15-minute contracts unless told otherwise. */
   home?: UpDownSeries
+  /**
+   * Hears every reading of the index that an engine goes by, of every coin, before the
+   * listeners hear anything of it. They hear the home coin's alone.
+   */
+  onIndex?(event: LiveEventOf<"index">): void
 }
 
 export interface SeriesProblem {
@@ -143,7 +153,10 @@ export function createDesk(options: DeskOptions): Desk {
   /** What the desk itself has to know of an event, and what the engine of the series hears. */
   function take(one: Following, event: LiveEvent): void {
     // An engine trades on what it hears. A stand-in that nobody checked is not for trading.
-    if (!isStandIn(event) || one.of.coin.estimateChecked) one.engine.push(event)
+    if (!isStandIn(event) || one.of.coin.estimateChecked) {
+      one.engine.push(event)
+      if (event.type === "index") options.onIndex?.(event)
+    }
     if (event.type === "markets") {
       one.markets = event.markets
       one.tickers = new Set(event.markets.map(({ ticker }) => ticker))

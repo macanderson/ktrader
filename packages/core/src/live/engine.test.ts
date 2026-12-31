@@ -1482,6 +1482,17 @@ describe("one contract for a trading rule", () => {
       expect(delay(engine, 203)).toBe(-100)
     })
 
+    it("names the moment of the reading in the odds by our own clock, however old the price is", () => {
+      const engine = start(proven)
+      play(engine, hello(180), markets(window))
+      play(engine, reading(200, 5), priced(200, 5))
+      const indexTs = (seconds: number) =>
+        engine.view(window.ticker, at(seconds))?.indexTs
+      expect(indexTs(200.6)).toBe(at(199.7))
+      play(engine, reading(201, 5))
+      expect(indexTs(201.2)).toBe(at(200.7))
+    })
+
     it("tells whether the minute that just ended is in the forecast", () => {
       const engine = start(proven)
       play(engine, hello(100), markets(window), priced(100))
