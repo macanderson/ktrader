@@ -627,10 +627,33 @@ func TestTradesThatWereDownloadedBeforeTheLakeBecomeExactRows(t *testing.T) {
 	}
 }
 
-// Both ways into `trades` have to give the columns of apps/lake/sql/trades.sql, in its order
-// and with its types, or one table cannot hold them.
-func TestRowsOfTradesHaveTheColumnsOfTheTapesTrades(t *testing.T) {
+// Both ways into `trades` and into `notes` have to give the columns of ../sql/trades.sql and
+// ../sql/notes.sql, the tape's, in their order and with their types, or one table cannot hold
+// them. Both are asked here, so a change of either side fails this test.
+func TestRowsOfTradesAndNotesHaveTheColumnsOfTheTapes(t *testing.T) {
+	tape := func(name string) string {
+		data, err := os.ReadFile(filepath.Join("..", "sql", name+".sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSuffix(strings.TrimSpace(string(data)), ";")
+	}
 	_, first := frames(t, "testdata/past-trades.tsv", TradeStream)
+	columns := func(statements ...string) []string {
+		var got []string
+		for _, r := range ask(t, statements...) {
+			got = append(got, fmt.Sprint(r["name"], " ", r["type"]))
+		}
+		return got
+	}
+	for table, file := range map[string]string{"trades": "past_trades", "notes": "past_notes"} {
+		got := columns(append(first, "DESCRIBE (SELECT * FROM ("+sqlOf(t, file)+"))")...)
+		want := columns(first[0], tape("frames"), "DESCRIBE (SELECT * FROM ("+tape(table)+"))")
+		if len(want) < 10 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s.sql gives the columns\n%s\nand ../sql/%s.sql the columns\n%s", file, strings.Join(got, "\n"), table, strings.Join(want, "\n"))
+		}
+	}
+	// The types of `trades`, written out once: the test above would pass if both sides lost a column.
 	rows := ask(t, append(first, "DESCRIBE (SELECT * FROM ("+sqlOf(t, "past_trades")+"))")...)
 	want := []string{
 		"recv_ns UInt64", "node String", "src_key String", "src_line UInt32", "ts_ms Int64", "sent_ms Int64", "extra String",
