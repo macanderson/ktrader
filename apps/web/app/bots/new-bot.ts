@@ -3,7 +3,7 @@
  * share of the capital. A paper bot can get more strategies later, on its settings tab.
  * Pure: `components/bots/new-bot.tsx` shows it, and the server checks it all again.
  */
-import type { BotPlan } from "@ktrader/core"
+import { type BotPlan, defaultPlan } from "@ktrader/core"
 import {
   addBot,
   type BotList,
@@ -11,7 +11,7 @@ import {
   withRealMoney,
   WHOLE_SHARE,
 } from "@ktrader/core/bots/list"
-import { OFFERED_STRATEGIES, versionName } from "@ktrader/core/strategy/catalog"
+import { STRATEGIES, versionName } from "@ktrader/core/strategy/catalog"
 
 import {
   coinChoices,
@@ -41,15 +41,35 @@ export interface Others {
   taken: readonly string[]
 }
 
-/** Every version that is offered, under its strategy. */
-export const newStrategies = (): PlanChoice[] =>
-  OFFERED_STRATEGIES.flatMap(({ name, versions }) =>
-    versions.map((version) => ({
-      value: strategyOf(version.rule),
-      label: versionName(version),
-      group: name,
-    }))
+/**
+ * Every version that the owner did not delete (`gone`, by `bodyHash`), under its strategy.
+ * With nothing left all of them are there, because a bot needs one.
+ */
+export function newStrategies(gone: readonly string[] = []): PlanChoice[] {
+  const choicesOf = (without: readonly string[]): PlanChoice[] =>
+    STRATEGIES.flatMap(({ name, versions }) =>
+      versions
+        .filter(({ hash }) => !without.includes(hash))
+        .map((version) => ({
+          value: strategyOf(version.rule),
+          label: versionName(version),
+          group: name,
+        }))
+    )
+  const left = choicesOf(gone)
+  return left.length > 0 ? left : choicesOf([])
+}
+
+/** What the form opens with: the strategy that a bot without a choice trades, or the first one left. */
+function firstStrategy(gone: readonly string[]): string {
+  const choices = newStrategies(gone)
+  const standard = strategyOf(defaultPlan().rule)
+  return (
+    choices.find(({ value }) => value === standard)?.value ??
+    choices[0]?.value ??
+    ""
   )
+}
 
 /** The contracts that the strategy can trade. With real money without those that another bot trades already: Kalshi nets an account by market. */
 export function newContracts(
@@ -76,11 +96,15 @@ export function fitted(
     : { ...form, series: contracts[0]?.value ?? "" }
 }
 
-export const emptyForm = (others: Others, strategy?: string): NewBotForm =>
+export const emptyForm = (
+  others: Others,
+  strategy?: string,
+  gone: readonly string[] = []
+): NewBotForm =>
   fitted(
     {
       ...{ side: "paper", series: "", name: null, starts: true },
-      strategy: strategy ?? newStrategies()[0]?.value ?? "",
+      strategy: strategy ?? firstStrategy(gone),
       percent: fairPercent(others.bots),
     },
     others

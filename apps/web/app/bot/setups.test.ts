@@ -9,7 +9,7 @@ import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import { describe, expect, it } from "vitest"
 
 import { seriesFor } from "./plan-set"
-import { commandOfSetup, planOfSetup } from "./setups"
+import { commandOfSetup, planOfSetup, setupsWithout } from "./setups"
 
 const NEWEST = { engine: ENGINE_VERSION, sets: true, grows: true }
 const LEARNED = "learned-odds@10"
@@ -123,4 +123,21 @@ describe("the command of a setup", () => {
     expect(sent("real", bitcoin)).toEqual({ kind: "assign", strategy })
     expect(sent("real", { ...bitcoin, share: 0.5 }).kind).toBe("assign_set")
   })
+})
+
+it("leaves out every setup that would trade a strategy that the owner deleted", () => {
+  const names = (...ids: string[]) =>
+    setupsWithout(
+      ids.flatMap((id) => findVersion(id)?.hash ?? []),
+      NEWEST
+    ).map(({ name }) => name)
+  expect(names()).toEqual(BEST_SETUPS.map(({ name }) => name))
+  // Only the first one trades the hourly levels.
+  expect(names("ladder-above-98@1")).toEqual(
+    BEST_SETUPS.slice(1).map(({ name }) => name)
+  )
+  // Every setup trades the favorites on Bitcoin.
+  expect(names("learned-odds@12")).toEqual([])
+  // No setup gives a bot of today an older version.
+  expect(names("learned-odds@5")).toHaveLength(BEST_SETUPS.length)
 })

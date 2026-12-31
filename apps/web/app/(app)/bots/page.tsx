@@ -8,9 +8,10 @@ import { Suspense } from "react"
 import { botTools } from "@/app/api/bot/tools"
 import { readBots } from "@/app/api/bots/list"
 import { newStrategies } from "@/app/bots/new-bot"
+import { readDeletedStrategies } from "@/app/strategies/deleted"
 import { SampleNote } from "@/app/journal/sample-note"
 import { BotsHeader, BotsSkeleton, BotsView } from "@/components/views/bots"
-import { inRequest, requestIdOf } from "@/server/log"
+import { inRequest, logError, requestIdOf } from "@/server/log"
 
 export const metadata: Metadata = { title: "Bots" }
 
@@ -23,6 +24,18 @@ export default function BotsPage({ searchParams }: PageProps<"/bots">) {
   )
 }
 
+/** The strategies that the owner deleted. None when that cannot be read: the bots are shown all the same. */
+const goneFrom = async ({
+  store,
+  viewer,
+}: Awaited<ReturnType<typeof botTools>>): Promise<string[]> =>
+  (
+    await readDeletedStrategies(store, viewer).catch((error: unknown) => {
+      logError("reading which strategies were deleted", error)
+      return []
+    })
+  ).map(({ hash }) => hash)
+
 async function Bots({
   searchParams,
 }: Pick<PageProps<"/bots">, "searchParams">) {
@@ -30,9 +43,9 @@ async function Bots({
   const asked = (await searchParams).new
   const tools = await botTools("paper")
   const requestId = requestIdOf(await headers())
-  const read = await inRequest(
+  const [read, gone] = await inRequest(
     { route: "/bots", method: "GET", requestId },
-    () => readBots(tools)
+    () => Promise.all([readBots(tools), goneFrom(tools)])
   )
   if (!read.ok)
     return (
@@ -51,7 +64,10 @@ async function Bots({
       <SampleNote sample={tools.sample} />
       <BotsView
         first={read.value}
-        strategy={newStrategies().find(({ value }) => value === asked)?.value}
+        strategy={
+          newStrategies(gone).find(({ value }) => value === asked)?.value
+        }
+        gone={gone}
       />
     </>
   )

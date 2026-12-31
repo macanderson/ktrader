@@ -1,5 +1,9 @@
-/** `shepherd_read`: what the shepherd (`../shepherd/job.ts`) did in its last wakes. */
+/**
+ * What the shepherd (`../shepherd/job.ts`) did in its last wakes: `shepherd_read`, and
+ * `newestWakes` for the page (`app/(app)/shepherd`), so that both say the same.
+ */
 import { type Approval, stateAt } from "@ktrader/capabilities/approval"
+import type { Viewer } from "@ktrader/db"
 
 import { shepherdSwitch } from "../shepherd/settings"
 import {
@@ -11,12 +15,19 @@ import {
 import { CUT_OFF, nextDayTs } from "../shepherd/wake"
 import { logError } from "../log"
 
-import { type Context, no, type Reader, yes } from "./handler"
+import { no, type Reader, yes } from "./handler"
 import { at } from "./plain"
 import { changesBetween } from "./store"
+import type { Tools } from "./tools"
 
 /** A run of its job is over by then. A wake that has no end yet was cut off. */
 const OVER_AFTER_MS = 15 * 60_000
+
+/** What it takes to read them. `Context` of the capabilities has it. */
+export interface WakesContext {
+  viewer: Viewer
+  tools: Pick<Tools, "store" | "now" | "env">
+}
 
 /** What these wakes changed, and what is wrong when nobody can tell: the reports are told all the same. */
 interface Changed {
@@ -27,7 +38,7 @@ interface Changed {
 /** The log of changes has a wake's id as the conversation. */
 async function changesOf(
   wakes: readonly ShepherdWake[],
-  { tools, viewer }: Context
+  { tools, viewer }: WakesContext
 ): Promise<Changed> {
   if (wakes.length === 0) return { changes: [], changesProblem: null }
   const starts = wakes.map(({ startedTs }) => startedTs)
@@ -49,6 +60,7 @@ async function changesOf(
   }
 }
 
+export type PlainWake = ReturnType<typeof plainWake>
 const plainWake = (
   name: string,
   wake: ShepherdWake,
@@ -89,6 +101,39 @@ const plainWake = (
 const inWholeCents = (usd: number | null): number | null =>
   usd === null ? null : Math.round(usd * 100) / 100
 
+/** Whether it is on, when it wakes next, and its newest `most` wakes, or those before `before`. */
+export async function newestWakes(
+  { most, before }: { most: number; before: string | null },
+  context: WakesContext
+) {
+  const { tools, viewer } = context
+  const { store } = tools
+  const now = tools.now()
+  const [state, { wakes, older }] = await Promise.all([
+    readShepherdState(store, viewer),
+    readWakes(store, viewer, { before, most }),
+  ])
+  const { changes, changesProblem } = await changesOf(
+    wakes.flatMap(({ wake }) => (wake ? [wake] : [])),
+    context
+  )
+  const power = shepherdSwitch(tools.env)
+  return {
+    isOn: power.isOn,
+    whyOff: power.isOn ? null : power.why,
+    mayCostDollarsAWake: power.isOn ? power.limitUsd : null,
+    nextDayWakes: at(nextDayTs(now)),
+    problem: state.problem,
+    changesProblem,
+    older,
+    wakes: wakes.map(({ name, wake }) =>
+      wake
+        ? plainWake(name, wake, changes, now)
+        : { wake: name, problem: "This wake cannot be read." }
+    ),
+  }
+}
+
 export const readShepherd: Reader<"shepherd_read"> = async (
   { most, before, wake: name },
   context
@@ -112,27 +157,5 @@ export const readShepherd: Reader<"shepherd_read"> = async (
       brief: wake.brief,
     })
   }
-  const [state, { wakes, older }] = await Promise.all([
-    readShepherdState(store, viewer),
-    readWakes(store, viewer, { before, most }),
-  ])
-  const { changes, changesProblem } = await changesOf(
-    wakes.flatMap(({ wake }) => (wake ? [wake] : [])),
-    context
-  )
-  const power = shepherdSwitch(tools.env)
-  return yes({
-    isOn: power.isOn,
-    whyOff: power.isOn ? null : power.why,
-    mayCostDollarsAWake: power.isOn ? power.limitUsd : null,
-    nextDayWakes: at(nextDayTs(now)),
-    problem: state.problem,
-    changesProblem,
-    older,
-    wakes: wakes.map(({ name, wake }) =>
-      wake
-        ? plainWake(name, wake, changes, now)
-        : { wake: name, problem: "This wake cannot be read." }
-    ),
-  })
+  return yes(await newestWakes({ most, before }, context))
 }

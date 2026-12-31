@@ -1,5 +1,6 @@
 import type { BacktestStats } from "@ktrader/core"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
+import { trendOf } from "@ktrader/core/strategy/trend"
 import { DOLLAR } from "@ktrader/core/units"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it } from "vitest"
@@ -24,11 +25,13 @@ const stats = (net: number, pnl: number): BacktestStats => ({
   bestDay: DOLLAR,
 })
 
+const NO_TREND = trendOf([], Date.UTC(2026, 11, 28, 17))
+
 /** Followed on two coins. The paper bot traded it on the first one. */
 const row: StrategyRow = {
   ref: "version:learned-odds@2",
   title: "Learned odds 2: every minute",
-  isOffered: true,
+  isDeleted: false,
   name: "Every minute",
   note: null,
   rule: EVERY_MINUTE,
@@ -42,12 +45,15 @@ const row: StrategyRow = {
         through: Date.UTC(2026, 11, 28, 17),
         tradesADay: 20,
         recent: [],
+        weeks: [],
+        trend: NO_TREND,
       },
       traded: {
         paper: {
           each: stats(440, 2.21 * DOLLAR),
           tradesADay: null,
           recent: [],
+          weeks: [],
         },
         real: null,
       },
@@ -61,6 +67,8 @@ const row: StrategyRow = {
         through: Date.UTC(2026, 11, 28, 17),
         tradesADay: 8,
         recent: [],
+        weeks: [],
+        trend: NO_TREND,
       },
       traded: { paper: null, real: null },
     },

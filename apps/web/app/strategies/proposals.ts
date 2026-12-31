@@ -106,11 +106,13 @@ function planAfter(
 /**
  * @param reading The bot as it was read. Null when it could not be.
  * @param evidence The tests of two versions over the same days (`recentPair`).
+ * @param gone The strategies that the owner deleted, by `bodyHash`. None of them is proposed.
  */
 export function proposalsFor(
   side: BotSide,
   reading: ProposalReading | null,
-  evidence: ProposalEvidence
+  evidence: ProposalEvidence,
+  gone: ReadonlySet<string> = new Set()
 ): Proposal[] {
   if (reading === null || isUnknown(reading)) return []
   const { plan } = reading.control
@@ -129,7 +131,8 @@ export function proposalsFor(
     places,
     catalog: STRATEGY_VERSIONS,
     evidence,
-    canTrade: (rule) => engineGap(reading.status, rule) === null,
+    canTrade: (rule) =>
+      engineGap(reading.status, rule) === null && !gone.has(hashOf(rule) ?? ""),
   }).map((proposal) => ({
     key: `${side} ${proposal.legId ?? ""} ${proposal.to.id}`,
     side,

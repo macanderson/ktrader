@@ -54,11 +54,20 @@ const day = (what: string) =>
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .optional()
     .describe(`${what} A day in UTC, as 2026-11-30.`)
+const newYorkDay = (what: string) =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .describe(
+      `${what} A day in New York, as 2026-11-30. Left out, there is no end on this side.`
+    )
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
   .max(200)
   .describe('A strategy as strategies_list names it in "ref".')
+const strategyRefs = z.array(strategy).min(1).max(100)
 /** How many strategies one request may name. The log of changes holds the lines of so many (`approval.ts`). */
 export const MOST_STRATEGIES = 40
 /** Several strategies in one account, side by side. `bot-sets.ts` in the web app reads them. */
@@ -452,7 +461,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "The best strategies for each kind of contract, with their K Profit Score and K Safety Score of the nightly test, whether they pass the bar there, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot each is assigned to. One that ktrader does not offer any more is listed only while a bot has it. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. strategy_read has every number of one strategy.",
+      "Every strategy for each kind of contract, best first, with its K Profit Score and K Safety Score of the nightly test, whether it improves, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot it is assigned to. The owner picks strategies alone: say which is most likely the best only when asked. Under deleted stands what strategy_restore puts back. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. strategy_read has every number of one strategy, week by week.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -570,6 +579,22 @@ export const CAPABILITIES = {
       rule: ruleSchema.optional(),
     }),
   }),
+  strategy_delete: capability({
+    title: "Delete strategies",
+    description:
+      "Deletes strategies from every list to pick from: the Strategies and the Backtest page, the pages of the markets, the setups and the proposals. A bot that trades one goes on, and what was recorded stays. strategy_restore puts them back, except a saved rule, which is gone.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({ strategies: strategyRefs }),
+  }),
+  strategy_restore: capability({
+    title: "Put deleted strategies back",
+    description:
+      "Puts strategies that were deleted back into every list. strategies_list names them under deleted.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({ strategies: strategyRefs }),
+  }),
   rule_delete: capability({
     title: "Delete a saved rule",
     description:
@@ -658,7 +683,7 @@ export const CAPABILITIES = {
   trading_overview: capability({
     title: "What the bots trade",
     description:
-      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all. Give contract for one contract type alone with its newest trades and every strategy that passes the bar there, whether or not a bot trades it. bots_list has every other bot.",
+      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all. Give contract for one contract type alone with its newest trades and every strategy that is tested there, whether or not a bot trades it. bots_list has every other bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -714,7 +739,7 @@ export const CAPABILITIES = {
   bot_create: capability({
     title: "Make a bot",
     description:
-      "Makes one more bot. On paper it gets a paper account of its own, and there can be as many as you like. With real money it trades one contract type that no other bot trades with real money, and uses its share of the capital: the others keep their proportions in what is left, so that all of the capital is always in use.",
+      "Makes one more bot. On paper it gets a paper account of its own, and there can be as many as you like. With real money it trades one contract type that no other bot trades with real money, in the account at Kalshi that the bot real trades in, unless subaccount names another one. It uses its share of the capital there: the capital is shared among the bots in the same account at Kalshi, and the others keep their proportions in what is left, so that all of the capital is always in use.",
     needs: "practice_bot",
     effect: "power",
     input: z
@@ -738,6 +763,15 @@ export const CAPABILITIES = {
           .describe(
             "With real money: its share of the capital. Null on paper."
           ),
+        subaccount: z
+          .int()
+          .min(0)
+          .max(63)
+          .nullable()
+          .default(null)
+          .describe(
+            "With real money: the number of the account at Kalshi that it trades in, 0 for the main one. bot_status of the bot real lists them under kalshiAccounts. Null for the account of the bot real, and on paper."
+          ),
         strategies,
         starts: z
           .boolean()
@@ -745,10 +779,11 @@ export const CAPABILITIES = {
           .describe("Whether it begins to trade at once."),
       })
       .refine(
-        ({ money, series, sharePercent }) =>
+        ({ money, series, sharePercent, subaccount }) =>
           (money === "real") === (series !== null) &&
-          (money === "real") === (sharePercent !== null),
-        "A bot with real money needs series and sharePercent, and one on paper takes neither."
+          (money === "real") === (sharePercent !== null) &&
+          (money === "real" || subaccount === null),
+        "A bot with real money needs series and sharePercent, and one on paper takes neither of them and no subaccount."
       ),
   }),
   bot_rename: capability({
@@ -761,7 +796,7 @@ export const CAPABILITIES = {
   bot_shares_set: capability({
     title: "Share out the capital",
     description:
-      "Sets how much of the capital each bot with real money uses. All shares make up 100 percent. A bot that is left out keeps its proportion in what is left. A bot that is off leaves its share to those that are on.",
+      "Sets how much of the capital each bot with real money uses. All shares make up 100 percent. A bot that is left out keeps its proportion in what is left. The capital is shared among the bots in the same account at Kalshi, in the proportions of their shares: one that is off, or in another account, leaves its share to those that are on there.",
     needs: "practice_bot",
     effect: "setting",
     input: z.strictObject({
@@ -843,6 +878,19 @@ export const CAPABILITIES = {
         .describe(
           "Also prove that the signal log was never changed. true goes on from the last check, and all reads every line, which is slow."
         ),
+      ...contracts,
+    }),
+  }),
+  bot_report: capability({
+    title: "Report what a bot's trades made over a period",
+    description:
+      "What a bot's trades made between two days, over all its runs: the sums with wins, losses and fees, each day with the profit up to its end, each strategy on each kind of contract, YES against NO, and the largest fall from a high. Profit is after fees. A trade counts on the New York day of its last fill, and once its market has a result. Without days it is about all trades. With class, asset or kind it is about those contracts alone. A paper run that was deleted is not in it. bot_history has the trades and orders one by one.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      from: newYorkDay("The first day of the period."),
+      to: newYorkDay("The last day of the period."),
       ...contracts,
     }),
   }),

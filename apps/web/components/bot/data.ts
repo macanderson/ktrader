@@ -23,6 +23,8 @@ export interface BotData {
   ledgerProblem: string | null
   /** Of every strategy that can be picked. Null until they have been read. */
   scores: ScoreBook | null
+  /** The strategies that the owner deleted, by `bodyHash`. None of them can be picked. Empty until they have been read. */
+  gone: readonly string[]
 }
 
 /** What the page can be asked to do. The view itself changes nothing. */

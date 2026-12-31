@@ -15,8 +15,8 @@ import type { ListedBot } from "@ktrader/core/bots/list"
 import { inUse, withRealMoney } from "@ktrader/core/bots/list"
 import type { SavedBotList } from "@ktrader/db"
 
-/** What one bot with real money says of itself. */
-interface Word {
+/** What one bot with real money says of itself: `wordOf` in `shared-capital.ts`. */
+export interface Word {
   isOn: boolean
   series: readonly string[]
   /** The number of its account at Kalshi. */

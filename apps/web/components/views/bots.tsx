@@ -47,11 +47,14 @@ export const BotsSkeleton = () => (
 export function BotsView({
   first,
   strategy,
+  gone = [],
   onChange = askForChange,
 }: {
   first: Bots
   /** The strategy that a new bot starts with, when the page was asked for one. */
   strategy?: string
+  /** The strategies that the owner deleted, by `bodyHash`. A new bot gets none of them. */
+  gone?: readonly string[]
   /** A stand-in for the server, in the gallery and in tests. */
   onChange?: ChangeList
 }) {
@@ -78,6 +81,7 @@ export function BotsView({
             others={{ bots: bots.map(({ bot }) => bot), taken }}
             problem={noNewBot}
             strategy={strategy}
+            gone={gone}
             onChange={change}
           />
         }

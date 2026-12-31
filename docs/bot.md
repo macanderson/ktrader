@@ -127,6 +127,8 @@ markets. They share the first thread of the process.
   a bot may use less than its part and never more.
 - **Each may trade in another account at Kalshi** ("A subaccount of its own"). Only bots in the
   same account share its money, and one that is alone there uses all of it (`sharersOf`).
+  A bot that is made trades in the account of the bot `real`, or in the one that was asked for
+  (`accountOfNew` in `apps/web/app/api/bots/changes.ts`).
 - The capital is the cash on the exchange of the bot's contracts. Bots whose contracts are on
   different exchanges of Kalshi each share the cash of their own.
 
@@ -290,9 +292,8 @@ bot stops in every case.
 
 ### Which strategy a bot trades
 
-The page **Strategies** lists the strategy versions that pass the bar ("The bar" in
-`docs/strategies.md`), each under the asset classes that it is proven on, the best one first.
-A version that does not pass is there only while a bot trades it or will. The owner's saved
+The page **Strategies** lists every strategy version that the owner did not delete ("The list and
+what the owner deletes" in `docs/strategies.md`), each under its asset classes, the best one first. The owner's saved
 rules, and any other rule that a bot has traded or was given, have a list of their own.
 A row opens to its results, and a button in it assigns the strategy to the real-money bot or to
 the paper bot. `docs/strategies.md` says how the results are worked out.
@@ -801,6 +802,12 @@ before migration `0011_market_payouts` is applied and after it. A merge to `main
 the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
 losses of the average size to cancel out. Every line is read, one for each strategy of a run on each market.
 
+**Over a period.** `bot_report` says what a bot's trades made between two days, over all its runs:
+the sums, each day, each strategy on each series, YES against NO, and the largest fall from a high
+(`packages/core/src/records/period.ts`, `apps/web/app/api/bot/period.ts`). A trade counts on the New
+York day of its last fill, and a market has one day also when it was bought on two, so the parts add
+up to the whole. Without days its sums are those of the record.
+
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
 same. Orders, record, curve, signals and noted prices are then about those contracts alone,
@@ -809,7 +816,7 @@ the profit and fees that the bot booked for all their contracts. What the chosen
 run is in `record.runs`. `record.all.parts` has a row for each strategy
 on each series (`packages/core/src/strategy/traded-parts.ts`). They add up to the whole: what no
 strategy or no list explains has a row too. The bot writes its profit curve down for all contracts
-together, so the curve of a choice is made of its results (`listTradeTallies` of that run and
+together, so the curve of a choice is made of its results (`listLegTallies` of that run and
 `records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
 lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
 

@@ -2,6 +2,7 @@ import type { Alert, Fill, Order, RunMode } from "@ktrader/core"
 import { legIdOf, orderPrefix } from "@ktrader/core/plan-legs"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { botOfRun, newRunId } from "@ktrader/core/bots/run-id"
+import { mergeTallies } from "@ktrader/core/records/bot-trades"
 import { ruleHash } from "@ktrader/core/rules/schema"
 import { is } from "drizzle-orm"
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core"
@@ -134,7 +135,6 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   listNewestRuns: (who) => personal.listNewestRuns(db, who),
   getRun: (who) => personal.getRun(db, who, "run-1"),
   listOrders: (who) => personal.listOrders(db, who, "run-1"),
-  listTradeTallies: (who) => personal.listTradeTallies(db, who, "paper"),
   listLegTallies: (who) => personal.listLegTallies(db, who, "paper"),
   listOrderTallies: (who) => personal.listOrderTallies(db, who, "paper"),
   listFills: (who) => personal.listFills(db, who, "run-1"),
@@ -463,18 +463,13 @@ describe("the bot's record", () => {
       ["b00001", own],
       ["paper", old],
     ] as const) {
-      const trades = await personal.listTradeTallies(db, first, "paper", {
-        botId,
-      })
       const legs = await personal.listLegTallies(db, first, "paper", { botId })
       const orders = await personal.listOrderTallies(db, first, "paper", {
         botId,
       })
-      expect([...trades, ...legs, ...orders].map(({ runId }) => runId)).toEqual(
-        [id, id, id]
-      )
+      expect([...legs, ...orders].map(({ runId }) => runId)).toEqual([id, id])
     }
-    expect(await personal.listTradeTallies(db, first, "paper")).toHaveLength(2)
+    expect(await personal.listLegTallies(db, first, "paper")).toHaveLength(2)
   })
 
   it("adds the fills of a market up and names its result once it is known", async () => {
@@ -494,8 +489,8 @@ describe("the bot's record", () => {
     await save("run-2", {
       fills: [fill({ ...one, id: "a", book: "bid", ts: NOW + 5 })],
     })
-    const none = { yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 }
-    expect(await personal.listTradeTallies(db, first, "paper")).toEqual([
+    const none = { leg: null, yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 }
+    expect(await personal.listLegTallies(db, first, "paper")).toEqual([
       {
         ...none,
         runId: "run-1",
@@ -517,6 +512,7 @@ describe("the bot's record", () => {
         fees: 30_000,
       },
       {
+        leg: null,
         runId: "run-1",
         ticker: "WON",
         ts: NOW + 2,
@@ -528,11 +524,8 @@ describe("the bot's record", () => {
         fees: 90_000,
       },
     ])
-    expect(
-      await personal.listTradeTallies(db, first, "paper", { limit: 1 })
-    ).toHaveLength(1)
-    expect(await personal.listTradeTallies(db, first, "demo")).toEqual([])
-    const only = await personal.listTradeTallies(db, first, "paper", {
+    expect(await personal.listLegTallies(db, first, "demo")).toEqual([])
+    const only = await personal.listLegTallies(db, first, "paper", {
       runId: "run-2",
     })
     expect(only.map(({ runId, ticker }) => [runId, ticker])).toEqual([
@@ -602,18 +595,19 @@ describe("the bot's record", () => {
         expected[key] = (expected[key] ?? 0) + qty
       }
     expect(found).toEqual(expected)
-    // Added up without the strategies, it is what the tallies of the markets say.
-    const whole = await personal.listTradeTallies(db, first, "paper")
-    for (const { runId, ticker, yesQty, yesValue, fees, ts } of whole) {
-      const parts = tallies.filter(
-        (part) => part.runId === runId && part.ticker === ticker
-      )
-      const sum = (pick: (part: (typeof parts)[number]) => number) =>
-        parts.reduce((total, part) => total + pick(part), 0)
-      expect(sum((part) => part.yesQty)).toBe(yesQty)
-      expect(sum((part) => part.yesValue)).toBe(yesValue)
-      expect(sum((part) => part.fees)).toBe(fees)
-      expect(Math.max(...parts.map((part) => part.ts))).toBe(ts)
+    // Added up without the strategies, a market has every fill of its run.
+    for (const [id, own] of Object.entries(fills)) {
+      const whole = mergeTallies(tallies.filter(({ runId }) => runId === id))
+      expect(whole).toHaveLength(new Set(own.map(({ ticker }) => ticker)).size)
+      for (const { ticker, yesQty, yesValue, fees, ts } of whole) {
+        const of = own.filter((bought) => bought.ticker === ticker)
+        expect({ yesQty, yesValue, fees, ts }).toEqual({
+          yesQty: of.length * one.qty,
+          yesValue: of.length * one.qty * one.price,
+          fees: of.length * one.fee,
+          ts: Math.max(...of.map((bought) => bought.ts)),
+        })
+      }
     }
     // A bot of the list has its name at the end of its runs. The others are of the old one.
     const named = "rmjq2x0abb0000z"

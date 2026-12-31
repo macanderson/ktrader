@@ -1,5 +1,5 @@
 /** The list of the owner's bots: how each one is, and what its newest run made. Only reads. */
-import { knowsList } from "@ktrader/core"
+import { knowsList, type Micros } from "@ktrader/core"
 import { isOldBot, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
 import { accountValue } from "@ktrader/core/money"
 import {
@@ -89,6 +89,25 @@ function lineOf(
   }
 }
 
+/**
+ * The capital of every account that the bots trade in, added up. The bots in one account
+ * all report the same capital, so of each account the newest report counts alone. A bot
+ * that names no account comes from before they could be picked: they were all in one.
+ */
+function capitalOf(statuses: readonly BotReading["status"][]): Micros | null {
+  const newest = new Map<number, { ts: number; all: Micros }>()
+  for (const status of statuses) {
+    if (!status?.capital) continue
+    const account = status.accounts?.used ?? 0
+    const { heartbeatTs: ts, capital } = status
+    if (ts > (newest.get(account)?.ts ?? -Infinity))
+      newest.set(account, { ts, all: capital.all })
+  }
+  return newest.size === 0
+    ? null
+    : [...newest.values()].reduce((sum, { all }) => sum + all, 0)
+}
+
 /** `tools` may be those of any bot: this is about all of them. */
 export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
   const { store, viewer } = tools
@@ -107,10 +126,6 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
       .map(async (bot) => ({ bot, reading: await readOne(tools, bot) }))
   )
   const old = bots.find(({ bot }) => bot.id === "paper")?.reading.status ?? null
-  const sharing = bots.flatMap(({ reading: { status } }) =>
-    status?.capital ? [status] : []
-  )
-  const newest = sharing.sort((a, b) => b.heartbeatTs - a.heartbeatTs)[0]
   const line = ({ bot, reading }: (typeof bots)[number]) =>
     lineOf(bot, reading, runs.get(bot.id) ?? null)
   return {
@@ -124,7 +139,7 @@ export async function readBots(tools: BotTools): Promise<Answer<BotsView>> {
       away: all
         .filter(({ archivedTs }) => archivedTs !== null)
         .map((bot) => ({ bot, run: runs.get(bot.id) ?? null })),
-      capital: newest?.capital?.all ?? null,
+      capital: capitalOf(bots.map(({ reading }) => reading.status)),
       taken: bots.flatMap(({ bot, reading: { control, status } }) =>
         bot.side === "paper"
           ? []
