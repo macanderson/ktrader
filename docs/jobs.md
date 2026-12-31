@@ -160,7 +160,8 @@ them and the recorder's check together against a Kalshi that refuses seven of ei
   before learning began come last of all: they are read only while nobody else waits.
 - **Every series gets its turn at learning.** The one that was read longest ago is next
   (`jobs/learn-turns.ts`), and the order of `PAST_SERIES` decides between equals. While a
-  series has days to catch up with, the ones that have none are read every three hours.
+  series has days to catch up with, the ones that have none are read every three hours. One
+  that cannot be read holds nobody up.
   The bot trades by the trust in our own odds, and the trust of a day comes from what closed by
   its midnight (UTC). So during the day this changes nothing for it. From midnight on every
   series is due, and asked for again every ten minutes until all that closed by then is in.

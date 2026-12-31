@@ -41,6 +41,16 @@ function clockAt(start: number): Clock & { pass(ms: number): void } {
   }
 }
 
+/** As if the last run had been cut off at Solana, which came last. So that one has days to catch up with. */
+async function leaveSolanaBehind(store: DocumentStore): Promise<void> {
+  const name = "jobs/learning.json"
+  const body = new TextDecoder().decode((await store.read(name))?.body)
+  const turns = JSON.parse(body) as Record<string, { ts: number }>
+  const ts = Math.max(...Object.values(turns).map((turn) => turn.ts))
+  const cutOff = { ts, isBehind: true }
+  await store.write(name, JSON.stringify({ ...turns, KXSOL15M: cutOff }))
+}
+
 describe("learn", () => {
   // The whole 45 days back, for every strategy and series: about a minute while CI is busy.
   it("catches up a day at a time, and then leaves Kalshi and the store alone", async () => {
@@ -576,14 +586,11 @@ describe("learn", () => {
     const store = blobLike()
     const clock = clockAt(NOW)
     const past = fakePast(SHORT)
-    const down: BarsLoader = (request) =>
-      request.series === "KXSOL15M"
-        ? Promise.reject(new Error("Kalshi answered 503."))
-        : past.load(request)
     const run = async () => {
       past.asked.length = 0
       const until = clock.now() + 10 * MINUTE
-      await learn({ store, load: down, viewer, clock, until })
+      await learn({ store, load: past.load, viewer, clock, until })
+      await leaveSolanaBehind(store)
       return past.asked.filter(({ series }) => series === "KXBTC15M").length
     }
     expect(await run()).toBeGreaterThan(0)
@@ -601,23 +608,45 @@ describe("learn", () => {
     expect(await run()).toBe(1)
   })
 
+  it("makes no series wait for one that cannot be read", async () => {
+    const store = blobLike()
+    const clock = clockAt(NOW)
+    const past = fakePast(SHORT)
+    let refused = 0
+    const down: BarsLoader = (request) => {
+      if (request.series !== "KXSOL15M") return past.load(request)
+      refused += 1
+      return Promise.reject(new Error("Kalshi answered 503."))
+    }
+    const run = async () => {
+      past.asked.length = 0
+      const until = clock.now() + 10 * MINUTE
+      await learn({ store, load: down, viewer, clock, until })
+      return past.asked.filter(({ series }) => series === "KXBTC15M").length
+    }
+    await run()
+    clock.pass(15 * MINUTE)
+    expect(await run()).toBe(1)
+    clock.pass(15 * MINUTE)
+    expect(await run()).toBe(1)
+    // And that one is asked for again in every run.
+    expect(refused).toBe(3)
+  })
+
   it("learns in place of the web app whenever it is told to, and leaves the turns to the minute job", async () => {
     const store = blobLike()
     const clock = clockAt(NOW)
     const past = fakePast(SHORT)
     // One series is behind, so the minute job lets the others wait for three hours.
-    const down: BarsLoader = (request) =>
-      request.series === "KXSOL15M"
-        ? Promise.reject(new Error("Kalshi answered 503."))
-        : past.load(request)
     const tools = () => ({
-      ...{ store, load: down, clock },
+      ...{ store, clock, load: past.load },
       until: clock.now() + 10 * MINUTE,
     })
     const turns = async () => (await store.read("jobs/learning.json"))?.etag
     const through = async () =>
       ((await readTrust(store, "KXBTC15M"))?.through ?? 0) - NOW
     await learn({ ...tools(), viewer })
+    await leaveSolanaBehind(store)
     clock.pass(15 * MINUTE)
     await learn({ ...tools(), viewer })
     expect(await through()).toBe(-20 * SECOND)
@@ -640,8 +669,6 @@ describe("learn", () => {
     let isIn = false
     let isAsked = false
     const load: BarsLoader = (request, _signal, onWaiting) => {
-      if (request.series === "KXSOL15M")
-        return Promise.reject(new Error("Kalshi answered 503."))
       if (request.series === "KXBTC15M") isAsked = true
       if (!isIn && request.to >= MIDNIGHT) onWaiting?.(MIDNIGHT)
       const missing = isIn ? [] : [MIDNIGHT]
@@ -651,6 +678,8 @@ describe("learn", () => {
       isAsked = false
       const until = clock.now() + 10 * MINUTE
       await learn({ store, load, viewer, clock, until })
+      // So the others do not get a turn after every window of theirs.
+      await leaveSolanaBehind(store)
       const through = (await readTrust(store, "KXBTC15M"))?.through ?? 0
       return [isAsked, (through - MIDNIGHT) / MINUTE]
     }

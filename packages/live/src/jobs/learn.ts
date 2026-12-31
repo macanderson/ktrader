@@ -323,6 +323,8 @@ export async function learn(
           if (error instanceof NotNow) continue
           if (isOver()) return reportOf("behind")
           failed.set(series, sentenceOf(error))
+          // One that fails for days would have all others wait for it. Without the store nothing goes on anyway.
+          await turns?.end(series, false).catch(() => undefined)
           continue
         }
         hasWorked = true

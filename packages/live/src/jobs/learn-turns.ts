@@ -33,7 +33,10 @@ const PAUSE_FOR_TODAY_MS = 10 * MINUTE
 interface Turn {
   /** When it began. */
   ts: number
-  /** Whether there was more to read after it. True from its beginning, because a run can be cut off. */
+  /**
+   * Whether there was more to read after it. True from its beginning, because a run can be
+   * cut off. False when the series could not be read: the others do not wait for that one.
+   */
   isBehind: boolean
 }
 
