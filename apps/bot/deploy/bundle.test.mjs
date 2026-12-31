@@ -35,13 +35,21 @@ it("is a file that Node can read", async () => {
 })
 
 it("finds the process that learns in place of the web app", async () => {
-  const entryPoints = ["src/self-learning-process.ts"]
-  await build({ ...ONE_FILE, entryPoints, outfile })
-  /** @type {typeof import("../src/self-learning-process")} */
-  const { selfLearningStarter } = await import(outfile)
-  const start = selfLearningStarter({ PATH: "/usr/bin:/bin", TMPDIR: folder })
+  // A program of its own, as the bot is one in the image.
+  const contents = `
+    import { selfLearningStarter } from "./src/self-learning-process"
+    const { ended } = selfLearningStarter(process.env)(JSON.parse(process.argv[2]))
+    console.log(JSON.stringify(await ended))
+  `
+  const stdin = { contents, resolveDir: ONE_FILE.absWorkingDir }
+  await build({ ...ONE_FILE, entryPoints: [], stdin, outfile })
   const now = Date.UTC(2026, 11, 29, 5)
   const nothing = { usual: [], nightly: [], nights: [] }
-  const { ended } = start({ now, until: now + 60_000, ...nothing })
-  expect(await ended).toMatchObject({ report: { state: "up_to_date" } })
+  const order = JSON.stringify({ now, until: now + 60_000, ...nothing })
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [outfile, order],
+    { env: { PATH: "/usr/bin:/bin", TMPDIR: folder } }
+  )
+  expect(JSON.parse(stdout)).toMatchObject({ report: { state: "up_to_date" } })
 })
