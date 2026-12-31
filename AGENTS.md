@@ -24,7 +24,7 @@ customers' bots.
 | `apps/stream`                   | Sends each signed-in customer the signals they pay for, as server-sent events                                                                                                    |
 | `apps/bot`                      | The trading process: any number of bots, those with real money each in a thread of its own. For customers: workers that each run many bots, one isolated trader per bot          |
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
-| `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. Only reads. Outside the pnpm workspace                                                                          |
+| `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged, and with `tape coins` of Kraken and Bitstamp. Only reads. Outside the pnpm workspace                            |
 | `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |
 | `apps/stella`                   | Stella's server on AWS: many coding sessions at once, each with its own checkout, branch and pull request. The door to the engine of the in-app agent                            |
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
@@ -217,6 +217,8 @@ cannot show it, do not merge.
   as it grows. Data is held back from a study only to keep a test fair, and the docs say which test and until when.
 - **Access.** `isAllowed` in `packages/core/src/platform/access.ts` is the only rule
   for what an account may use. Do not decide it anywhere else.
+- **Research.** Before you study, design or judge a strategy, read `notes/edge/DETECTIVE.md` in
+  `macanderson/ktrader-data` (the owner's decision of 31 December 2026).
 - **Determinism.** `packages/core` never reads the clock, a random source, the
   network or the DOM. Time and randomness are arguments. Lint enforces this. The
   models of contract types follow the same rule.
