@@ -84,6 +84,8 @@ resource "aws_cloudwatch_metric_alarm" "silent" {
       stat        = "Sum"
     }
   }
+  # Made before the machine it would mail the owner at once.
+  depends_on = [aws_cloudfront_distribution.stella]
 }
 
 output "url" {
