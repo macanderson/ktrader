@@ -78,6 +78,17 @@ it("says what an alarm of the watch means in the words of the sign: agents stop 
   const { description } = CAPABILITIES.watch_read
   for (const says of Object.values(RESULT_SIGN_SAYS))
     expect(description).toContain(says)
+  expect(description).toContain("those in signs can ring by chance more often")
+})
+
+it("calls the number of false alarms an aim wherever a model reads or saves it", () => {
+  const save = CAPABILITIES.settings_save
+  expect(CAPABILITIES.settings_read.description).toContain("the watch aims at")
+  expect(save.description).toContain("together aim at")
+  expect(save.description).toContain("can ring by chance more often")
+  expect(JSON.stringify(listAll())).not.toMatch(
+    /false alarms a year[^.]* may give|may ring by chance/
+  )
 })
 
 it("tells a model of no change that it has to be approved", () => {

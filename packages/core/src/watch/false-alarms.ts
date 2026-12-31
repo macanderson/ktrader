@@ -1,5 +1,7 @@
 /**
- * The owner's one number for all signs of the watch: how many false alarms a year.
+ * The owner's one number for all signs of the watch: how many false alarms a year they
+ * aim at. The gap signs can miss it (`gap-sign-lean.ts` in packages/live says why), so no
+ * text may call it what the watch gives.
  *
  * Alarm rates add up, whatever the signs have in common. So the number is divided among
  * the detectors, and the sum stays at the number: one half for the few gap signs, the
@@ -17,7 +19,7 @@ export const FALSE_ALARMS_KEY = "watchFalseAlarms"
 export const TELLS_DOUBT_KEY = "watchTellsDoubt"
 
 /**
- * What can be chosen, as the setting keeps it, and how many false alarms a year that is.
+ * What can be chosen, as the setting keeps it, and at how many false alarms a year that aims.
  * Words and no numbers: a text such as "4" comes back from the database as the number 4.
  */
 const A_YEAR = {
