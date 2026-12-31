@@ -19,7 +19,15 @@ const OF_THE_AGENT = {
 /** Settings that the code reads and whose values anyone may see. */
 const OPEN = [
   "AGENT_TURN_LIMIT_USD",
+  "AWS_REGION",
+  "DATABASE_POOL_SIZE",
   "JOURNAL_LIMIT_MB",
+  "KTRADER_ADDRESS",
+  "KTRADER_BALANCER",
+  "KTRADER_BRANCH",
+  "KTRADER_COMMIT",
+  "KTRADER_JOBS",
+  "KTRADER_MCP_HOST",
   "KTRADER_SAMPLE_RECORDS",
   "NODE_ENV",
   "OWNER_LOCK",

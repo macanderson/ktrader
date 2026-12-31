@@ -6,9 +6,9 @@ import { shareHub } from "@ktrader/live/shared"
 import type { SharedHub } from "@ktrader/live/shared"
 import { STREAM_HEADERS } from "@ktrader/live/sse"
 import { openStream } from "@ktrader/live/stream"
-import { getDeadline } from "@vercel/functions"
 import { connection } from "next/server"
 
+import { getDeadline, whileRead } from "../../../server/running"
 import { requireOwner } from "../../owner"
 
 import { lifetimeOf } from "./lifetime"
@@ -32,7 +32,7 @@ export async function GET(request: Request): Promise<Response> {
       deadline: getDeadline(),
       seconds: new URL(request.url).searchParams.get("seconds"),
     }),
-    signal: request.signal,
+    signal: whileRead(request),
   })
   return new Response(stream, { headers: STREAM_HEADERS })
 }

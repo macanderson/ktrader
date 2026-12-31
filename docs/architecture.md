@@ -800,12 +800,12 @@ An error on the server that a person only sees as "Try again in a moment" leaves
 one line of JSON in the log, so that a wrong password, a schema that does not fit
 and a store that is down can be told apart. The answer to the browser never says why.
 
-- **Where to read them.** In Vercel, open the project and choose Logs. Search for
+- **Where to read them.** On our own server: `journalctl -u ktrader-web`. In Vercel, open the project and choose Logs. Search for
   `request_error`. `vercel logs` shows the same lines in a terminal. Vercel keeps
   them for a limited time that depends on the plan. On your own machine they are in
   the terminal that runs the app.
 - **What a line holds.** `route` and `method`, `requestId` (Vercel's own
-  `x-vercel-id`, null elsewhere), `doing` (what the server was doing) and `causes`:
+  `x-vercel-id`, the load balancer's `x-amzn-trace-id` on our server, null elsewhere), `doing` (what the server was doing) and `causes`:
   the error and what caused it, outermost first, with a `code` where there is one.
   Postgres says `28P01` for a wrong password and `42P01` for a missing table.
 - **Refused changes.** When an account asks for a change that it does not include, such
@@ -829,25 +829,26 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 
 ## Environment variables
 
-| Variable                                              | Where    | Needed for                                         |
-| ----------------------------------------------------- | -------- | -------------------------------------------------- |
-| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders          |
-| `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange         |
-| `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first |
-| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | Real orders in a subaccount of its own             |
-| `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history        |
-| `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control       |
-| `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                |
-| `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store            |
-| `CRON_SECRET`                                         | web      | Scheduled jobs                                     |
-| `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                 |
-| `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine |
-| `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there  |
-| `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                 |
-| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings    |
-| `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                           |
-| `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent         |
-| `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost           |
+| Variable                                              | Where    | Needed for                                               |
+| ----------------------------------------------------- | -------- | -------------------------------------------------------- |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY`             | web, bot | Live prices. For the bot also real orders                |
+| `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange               |
+| `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first       |
+| `KALSHI_TRADE_SUBACCOUNT`                             | bot      | Real orders in a subaccount of its own                   |
+| `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history              |
+| `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control             |
+| `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                      |
+| `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store                  |
+| `CRON_SECRET`                                         | web      | Scheduled jobs                                           |
+| `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                       |
+| `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine       |
+| `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there        |
+| `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                       |
+| `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings          |
+| `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                                 |
+| `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent               |
+| `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                 |
+| `DATABASE_POOL_SIZE`, `KTRADER_*`                     | web      | Our own server in place of Vercel (`docs/web-on-aws.md`) |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open

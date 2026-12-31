@@ -41,15 +41,16 @@ const SAMPLE_PREFIX = "bot-"
 
 /**
  * The commit that production serves. It comes from main, so the bot's server
- * accepts it. A preview runs a branch, which that server refuses.
+ * accepts it. A preview runs a branch, which that server refuses. Our own server's
+ * image says its commit in `KTRADER_COMMIT` (`deploy/Dockerfile`).
  */
 export const deployedCommit = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): string | null => {
-  const commit = env.VERCEL_GIT_COMMIT_SHA ?? ""
-  return env.VERCEL_ENV === "production" && /^[0-9a-f]{40}$/.test(commit)
-    ? commit
-    : null
+  const isOnVercel = Boolean(env.VERCEL || env.VERCEL_ENV)
+  if (isOnVercel && env.VERCEL_ENV !== "production") return null
+  const commit = isOnVercel ? env.VERCEL_GIT_COMMIT_SHA : env.KTRADER_COMMIT
+  return commit && /^[0-9a-f]{40}$/.test(commit) ? commit : null
 }
 
 /**

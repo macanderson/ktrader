@@ -1,0 +1,52 @@
+# The web app as ktrader's backend on our own server: every /api route, the live stream,
+# MCP and the scheduled jobs. docs/web-on-aws.md has the settings and the steps.
+#
+# Build it from the root of the repository, because the app uses the packages next to it:
+#
+#   docker build -f apps/web/deploy/Dockerfile -t ktrader-web \
+#     --build-arg COMMIT="$(git rev-parse HEAD)" --build-arg BRANCH=main .
+#
+# Nothing secret goes into the image. Keys and settings come when the container starts.
+#
+# The base is pinned, so that one commit always starts from the same one. To renew it:
+#   docker buildx imagetools inspect node:22-bookworm-slim
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
+
+ENV CI=true NEXT_TELEMETRY_DISABLED=1
+RUN corepack enable
+WORKDIR /app
+# What is left out of the build is listed in Dockerfile.dockerignore next to this file.
+COPY . .
+
+FROM base AS build
+RUN pnpm install --frozen-lockfile --filter "web..."
+RUN pnpm --filter web build && rm -rf apps/web/.next/cache
+
+FROM base
+# Only what the app and the deploy step for the database need to run, without the tools for
+# building and testing. The download cache is removed in the same step, so it does not stay
+# in the image.
+RUN pnpm install --frozen-lockfile --prod --filter "web..." \
+  && rm -rf "$(pnpm store path)" /root/.cache
+COPY --from=build /app/apps/web/.next apps/web/.next
+
+# What Vercel says by itself. BRANCH is the word that lets this image change the tables:
+# packages/db/scripts/migrate-live.ts. Only CI on main gives it "main".
+ARG COMMIT=""
+ARG BRANCH=""
+LABEL commit=$COMMIT
+ENV KTRADER_COMMIT=$COMMIT KTRADER_BRANCH=$BRANCH
+
+ENV NODE_ENV=production PORT=3000
+# No scheduled job runs until the server's own settings say "on": server/job-switch.ts.
+ENV KTRADER_JOBS=off
+
+# Never as root. It writes nothing to the disk but Next's cache, which may be lost.
+USER node
+WORKDIR /app/apps/web
+
+# SIGTERM ends it cleanly: streams end, requests and the work after them are finished.
+STOPSIGNAL SIGTERM
+# The load balancer keeps a connection for 60 seconds. When this side closes it first, a request
+# can meet the closing and fail with 502.
+CMD ["node", "node_modules/next/dist/bin/next", "start", "--keepAliveTimeout", "65000"]

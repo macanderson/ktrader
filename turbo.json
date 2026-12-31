@@ -20,6 +20,8 @@
     "VALKEY_*",
     "VAULT_*",
     "KALSHI_*",
+    "KTRADER_*",
+    "DATABASE_POOL_SIZE",
     "DATABASE_URL",
     "BLOB_*",
     "DOCUMENTS_BUCKET",
