@@ -131,6 +131,17 @@ describe.each(["real", "paper"] as const)("damaged commands: %s", (side) => {
     }
   )
 
+  it("are left as they are by a stop when they say off already, for the app that can read them", async () => {
+    const newer = JSON.stringify({
+      enabled: false,
+      flattenOnStop: false,
+      somethingNew: true,
+    })
+    await store.write(file, newer)
+    await stopBot(store, owner, NOW)
+    expect(await written()).toBe(newer)
+  })
+
   it("are no less lost after a change that saves none of them", async () => {
     await clearBotOrder(store, owner, NOW, "run-1-A-1")
     expect(await read()).toMatchObject({ problem: null, lost: EVERYTHING })

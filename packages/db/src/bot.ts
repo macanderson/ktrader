@@ -564,8 +564,10 @@ export const armBot = (
  * @param sells Sets `flattenOnStop` in the same change. On paper only: anywhere
  * else, and when it is left out, the setting stays as it is. The bot stops either way.
  *
- * A damaged document is always replaced by one that says off. A running bot ignores
- * damage and trades on, so leaving it alone would answer a stop that never arrives.
+ * A damaged document is replaced by one that says off, unless its switch can be read and
+ * says off already: a running bot obeys that switch, and the web app that wrote the rest may
+ * come back and read it. A bot trades on through any other damage, so a stop that left it
+ * alone would never arrive.
  */
 export async function stopBot(
   store: DocumentStore,
@@ -581,11 +583,10 @@ export async function stopBot(
       : current.flattenOnStop
     const flattenOnStop =
       current.mode === "paper" && sells !== undefined ? sells : kept
-    return isDamaged ||
-      current.enabled ||
-      flattenOnStop !== current.flattenOnStop
-      ? { enabled: false, flattenOnStop }
-      : null
+    const before = isDamaged ? said : current
+    return before?.enabled === false && before.flattenOnStop === flattenOnStop
+      ? null
+      : { enabled: false, flattenOnStop }
   })
 }
 
