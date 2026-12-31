@@ -2155,7 +2155,7 @@ export class Trader {
    * in its row. For the run on duty it is noted how much of it is not its own.
    *
    * @param ts When the trade or the result was.
-   * @param booked What the bot's orders held there, as this has booked it: `ownOfBooked`.
+   * @param booked What the bot's orders hold there with this trade or result, what it made still in it: `ownOfBooked`. Left out for a fill after the result.
    */
   private credit(
     look: Look,

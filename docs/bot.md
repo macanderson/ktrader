@@ -473,8 +473,9 @@ edge by the share that arrived (`packages/core/src/edge-track.ts`):
   to the result. For a rule that bids first that is the price of the offer, as if nobody had
   met its bid. A signal that failed for another reason, such as an old price, does not count.
   When the stream has not shown the result of its market, the bot asks Kalshi for it, as for a
-  market that it traded. A signal whose market still has no result an hour after the close,
-  and that nothing lists any more, is dropped.
+  market that it traded. A signal for which the bot has no result an hour after the close,
+  and whose market nothing lists any more, is dropped, also when the bot's program was not
+  running during that hour.
 - **What is measured** is each strategy by itself, on paper and with real money apart, and
   only the bot's own orders. A market whose position the books took from the exchange is
   left out. Strategies that differ in their size alone share one measure.
@@ -984,8 +985,8 @@ later one gets the price of its sale and the earlier one the result, so the two 
 to what the account made. `state.json` keeps what each run has traded in `shares`
 until the result is in. The stops do not look at this: `pnlTotal`, the loss of the day
 and the fall from the best point count everything the account books. So what such a sale
-lost counts on the day of the sale, when it sells, and not only once the result has split
-it between the two runs.
+made or lost counts as soon as it fills, on that day, and not only once the result has
+split it between the two runs.
 
 **A change of limits during a run.** The run goes on with the new limits. The bot
 writes a `limits` line into the signal log and adds the change, with its time, to

@@ -275,6 +275,11 @@ export function withCash(account: Account, cash: number): Account {
  * earlier one bought gets the price of its sale, and the earlier one the result,
  * while the account books what the two made together at the sale.
  *
+ * Not exact where a run buys again after it netted contracts of another run:
+ * `together` pairs at the average cost of each run, not in the order of the trades.
+ * A day can then hold more or less than the trade made. At the result the days of the
+ * market add up again, unless the person came only after such a purchase.
+ *
  * @param byHand The markets on which the books have taken a person's trades. Such a trade can leave the contracts as they were and change their cost.
  * @param held What the bot's orders held there before it, and `booked` what they are with it, with what it made still in them.
  */
