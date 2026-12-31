@@ -24,6 +24,8 @@ import type {
   TrialRecord,
 } from "@ktrader/core"
 import { endingAt } from "@ktrader/core"
+import { isBotId } from "@ktrader/core/bots/list"
+import { NAMED_RUN_LENGTH } from "@ktrader/core/bots/run-id"
 import type { OrderTally, TradeTally } from "@ktrader/core/records/bot-trades"
 import { ruleHash as hashOf } from "@ktrader/core/rules/schema"
 import type { LegTally } from "@ktrader/core/strategy/run-legs"
@@ -35,9 +37,13 @@ import {
   desc,
   eq,
   getTableColumns,
+  gte,
   inArray,
-  type SQL,
+  like,
+  lt,
+  ne,
   sql,
+  type SQL,
 } from "drizzle-orm"
 
 import { planToStore } from "./bot"
@@ -421,11 +427,33 @@ export async function saveBotHistory(
 /** Where a row of a run belongs, which whoever asked for it knows already. */
 const PLACE = ["userId", "accountId", "botId", "runId"] as const
 
-/** @param request `modes` leaves out the runs that traded other money. */
+/** `botOfRun` as a condition: the runs of one bot of the list. */
+const isOfBot = (botId: string): SQL | undefined =>
+  isBotId(botId)
+    ? and(
+        gte(sql`length(${botRuns.id})`, NAMED_RUN_LENGTH),
+        like(botRuns.id, `%${botId}`)
+      )
+    : and(
+        lt(sql`length(${botRuns.id})`, NAMED_RUN_LENGTH),
+        botId === "paper"
+          ? eq(botRuns.mode, "paper")
+          : ne(botRuns.mode, "paper")
+      )
+
+/**
+ * @param request `modes` leaves out the runs that traded other money, and `botId` those of
+ * the other bots on the list. `botOfRun` says of a run whose it is.
+ */
 export async function listRuns(
   db: Db,
   { userId }: Viewer,
-  { cursor, limit, modes }: PageRequest & { modes?: readonly RunMode[] } = {}
+  {
+    cursor,
+    limit,
+    modes,
+    botId,
+  }: PageRequest & { modes?: readonly RunMode[]; botId?: string } = {}
 ): Promise<Page<BotRun>> {
   const size = pageSize(limit)
   const rows = await db
@@ -435,6 +463,7 @@ export async function listRuns(
       and(
         eq(botRuns.userId, userId),
         modes && inArray(botRuns.mode, [...modes]),
+        botId === undefined ? undefined : isOfBot(botId),
         olderThan(botRuns.startedTs, botRuns.id, cursor)
       )
     )

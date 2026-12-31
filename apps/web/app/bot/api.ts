@@ -359,6 +359,8 @@ export interface BotHistory {
         entries: SignalEntry[]
         /** What each signal among them cost, by the number of its line. */
         costs: SignalCost[]
+        /** The line to go on before, for older ones. Null at the start of the log. Left out where no page was asked for. */
+        older?: number | null
       }
     | { state: "unreachable" }
   orders: OrderHistory
