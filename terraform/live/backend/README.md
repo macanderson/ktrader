@@ -3,11 +3,11 @@
 The web app as a server of its own: every `/api` route, the live stream, MCP and the scheduled jobs.
 `docs/web-on-aws.md` says how the app runs there. This folder holds what is around it.
 
-| File          | Holds                                                                                    |
-| ------------- | ---------------------------------------------------------------------------------------- |
-| `door.tf`     | The load balancer, its certificate, and the DNS records of both addresses, in Vercel     |
-| `servers.tf`  | Two machines in two zones, their rights, the alarms                                      |
-| `boot.sh.tpl` | First boot: Docker, the settings, then `ktrader-web setup` and `ktrader-web update`      |
+| File          | Holds                                                                                |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `door.tf`     | The load balancer, its certificate, and the DNS records of both addresses, in Vercel |
+| `servers.tf`  | Two machines in two zones, their rights, the alarms                                  |
+| `boot.sh.tpl` | First boot: Docker, the settings, then `ktrader-web setup` and `ktrader-web update`  |
 
 `api.ktrader.app` is for the frontend. `mcp.ktrader.app` answers MCP and nothing else.
 
