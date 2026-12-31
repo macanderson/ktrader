@@ -516,7 +516,6 @@ jobs:
       - widgets
       - lake-server
       - lake-reference
-      - widgets
       - bot-image
       - engine-image
       - stream-image

@@ -153,6 +153,7 @@ describe("ktrader-web", () => {
           PATH: `${at("bin")}:${process.env.PATH}`,
           KTRADER_ETC: at("etc"),
           KTRADER_RUN: at("run"),
+          KTRADER_CODE: at("code"),
         },
       }
     )
@@ -353,6 +354,74 @@ describe("ktrader-web", () => {
         "ktrader-web:before",
         "restart",
       ])
+    })
+
+    describe("found by the server itself", () => {
+      const [NEWEST, MIDDLE, OLDEST] = ["a", "b", "c"].map((one) =>
+        one.repeat(40)
+      ) as [string, string, string]
+      /** `runs` is live, main has the three commits, and CI has made images of `published`. */
+      function world(runs: string, published: string[]): void {
+        fake("date", "echo 08")
+        fake(
+          "git",
+          `[[ $* == *rev-list* ]] && printf '%s\\n' ${NEWEST} ${MIDDLE} ${OLDEST}; exit 0`
+        )
+        fake(
+          "docker",
+          `case "$1 $2" in
+          "image inspect") [[ $* == *ktrader-web:latest ]] && echo ${runs} || echo "\${@: -1}" | sed 's/.*://' ;;
+          "manifest inspect") [[ " ${published.join(" ")} " == *" \${3##*:} "* ]] ;;
+          esac`
+        )
+        fake("curl", "")
+        const script = "code/apps/web/deploy/aws"
+        mkdirSync(at(script), { recursive: true })
+        writeFileSync(
+          at(`${script}/ktrader-web.sh`),
+          `echo "its script: $*" >>"${at("calls")}"
+`
+        )
+      }
+
+      it("is the newest one with an image, and its script and timers come with it", () => {
+        world(OLDEST, [MIDDLE, OLDEST])
+        expect(run("follow")).toEqual({
+          status: 0,
+          said: `ktrader-web: ${MIDDLE} runs.\n`,
+        })
+        expect(steps()).toEqual(["migrate", "ktrader-web:next", "restart"])
+        expect(calls()).toContain(`checkout --quiet --force --detach ${MIDDLE}`)
+        expect(calls()).toContain("its script: setup")
+      })
+
+      it("is never an older one than the one that runs", () => {
+        world(MIDDLE, [MIDDLE, OLDEST])
+        expect(run("follow")).toEqual({ status: 0, said: "" })
+        world("d".repeat(40), [NEWEST, MIDDLE, OLDEST])
+        expect(run("follow").status).toBe(1)
+        expect(steps()).toEqual([])
+      })
+
+      it("waits for this server's turn, so that the other one answers", () => {
+        world(OLDEST, [NEWEST])
+        fake("date", "echo 04")
+        expect(run("follow").status).toBe(0)
+        expect(steps()).toEqual([])
+        writeFileSync(at("etc/web.env"), "PORT=3123\nKTRADER_JOBS=off\n")
+        expect(run("follow").status).toBe(0)
+        expect(steps()).toContain("restart")
+      })
+
+      it("is not started again after it did not answer", () => {
+        world(OLDEST, [NEWEST])
+        fake("curl", "exit 7")
+        expect(run("follow").status).toBe(1)
+        expect(steps()).toHaveLength(5)
+        rmSync(at("calls"))
+        expect(run("follow").status).toBe(0)
+        expect(steps()).toEqual([])
+      })
     })
   })
 })

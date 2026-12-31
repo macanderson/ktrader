@@ -1,0 +1,12 @@
+# Every five minutes. `follow` in ktrader-web.sh lets the two servers take turns.
+
+[Unit]
+Description=ktrader web app, look for new versions every five minutes
+
+[Timer]
+# Not when a minute begins: the jobs start then.
+OnCalendar=*:00/5:20
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
