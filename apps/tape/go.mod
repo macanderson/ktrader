@@ -3,6 +3,7 @@ module github.com/macanderson/ktrader/apps/tape
 go 1.26
 
 require (
+	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0
 	github.com/aws/aws-sdk-go-v2 v1.51.4
 	github.com/aws/aws-sdk-go-v2/config v1.34.5
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.5
@@ -11,7 +12,6 @@ require (
 )
 
 require (
-	github.com/anthropics/anthropic-sdk-go/v2 v2.27.0 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.4 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.5 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.19 // indirect

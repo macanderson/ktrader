@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -147,5 +148,35 @@ func TestTheListIsWrittenInTheTapesFormAndReadBack(t *testing.T) {
 	}
 	if ids := AssetIDs(back); !equal(ids, []string{"111", "222"}) {
 		t.Fatalf("assets %v: each once, sorted", ids)
+	}
+}
+
+func TestSavedListsAreReadLikeTheLiveOnes(t *testing.T) {
+	dir := t.TempDir()
+	polyPath, kalshiPath := filepath.Join(dir, "poly.jsonl"), filepath.Join(dir, "kalshi.jsonl")
+	poly := `{"slug":"eth-updown-15m-1798752600","title":"Ethereum Up or Down","tags":[{"slug":"crypto"}],"markets":[{"conditionId":"0xe","slug":"eth-updown-15m-1798752600","question":"Ethereum Up or Down","outcomes":"[\"Up\", \"Down\"]","clobTokenIds":"[\"111\", \"222\"]","eventStartTime":"2026-12-31T21:30:00Z","endDate":"2026-12-31T21:45:00Z"}]}`
+	kalshi := `{"event_ticker":"KXA-26DEC311645","category":"Crypto","title":"ETH 15 min","markets":[{"ticker":"KXA-26DEC311645-45","title":"ETH price up in next 15 mins?","strike_type":"greater_or_equal","open_time":"2026-12-31T21:30:00Z","close_time":"2026-12-31T21:45:00Z","volume_fp":"10.00"}]}`
+	if err := os.WriteFile(polyPath, []byte(poly+"\n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kalshiPath, []byte(kalshi+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	polys, err := ReadPolyFile(polyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kalshis, err := ReadKalshiFile(kalshiPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sides(run(t, polys, kalshis).Rows), []string{"111 KXA-26DEC311645-45 yes", "222 KXA-26DEC311645-45 no"}; !equal(got, want) {
+		t.Fatalf("rows %v, want %v", got, want)
+	}
+	if err := os.WriteFile(polyPath, []byte("{broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadPolyFile(polyPath); err == nil || !strings.Contains(err.Error(), "line 1") {
+		t.Fatalf("a broken line has to be named: %v", err)
 	}
 }

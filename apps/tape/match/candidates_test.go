@@ -2,6 +2,7 @@ package match
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,5 +111,37 @@ func TestWithoutAJudgeCandidatesWait(t *testing.T) {
 	result := run(t, polys, kalshis)
 	if len(result.Rows) != 0 || len(result.Waiting) != 1 || result.Waiting[0].Key() != "0xi|KXQ-27JUL" {
 		t.Fatalf("rows %v, waiting %v: likeness alone makes no row", sides(result.Rows), result.Waiting)
+	}
+}
+
+// The rarest words are a shortcut and may lose nothing: every pair that is alike enough is found, also when
+// the words they share are the common ones.
+func TestLookingUpByTheRarestWordsLosesNoPair(t *testing.T) {
+	closes := "2027-07-01T00:00:00Z"
+	var kalshis []Kalshi
+	for i := range 40 {
+		title := fmt.Sprintf("Will Marlow open store number %d in Easton?", i)
+		kalshis = append(kalshis, Kalshi{Ticker: fmt.Sprintf("KXM-%02d", i), EventTitle: title, Title: title, Close: at(closes)})
+	}
+	// Six of its seven words are in all forty markets. Only "7" tells it apart, and "tomorrow" is nowhere.
+	poly := yesNoPoly("0xm", "marlow-7", "Will Marlow open store number 7 in Easton tomorrow?", closes)
+	pairs := Candidates([]Poly{poly}, kalshis)
+	if len(pairs) != perMarket || pairs[0].Kalshi.Ticker != "KXM-07" || pairs[0].Alike <= pairs[1].Alike {
+		t.Fatalf("%d candidates, the first is %s", len(pairs), pairs[0].Kalshi.Ticker)
+	}
+	slow := 0
+	for _, k := range kalshis {
+		both := 0
+		for w := range polyWords(poly) {
+			if kalshiWords(k)[w] {
+				both++
+			}
+		}
+		if both*100/(len(polyWords(poly))+len(kalshiWords(k))-both) >= alike {
+			slow++
+		}
+	}
+	if slow != 40 {
+		t.Fatalf("%d of 40 are alike enough when every pair is compared", slow)
 	}
 }

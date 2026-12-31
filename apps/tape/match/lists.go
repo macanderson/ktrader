@@ -1,12 +1,14 @@
 package match
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -244,4 +246,52 @@ func (s Source) ListKalshi(ctx context.Context) ([]Kalshi, error) {
 			return nil, err
 		}
 	}
+}
+
+// ReadPolyFile reads Polymarket's events from a file with one event of the API on each line: a list that was
+// saved, so that a run can be repeated on the same markets.
+func ReadPolyFile(path string) ([]Poly, error) {
+	var all []Poly
+	err := eachLine(path, func(line []byte) error {
+		var e polyEvent
+		if err := json.Unmarshal(line, &e); err != nil {
+			return err
+		}
+		all = append(all, polysOf(e)...)
+		return nil
+	})
+	return all, err
+}
+
+// ReadKalshiFile reads Kalshi's events, with their markets nested, from a file with one event on each line.
+func ReadKalshiFile(path string) ([]Kalshi, error) {
+	var all []Kalshi
+	err := eachLine(path, func(line []byte) error {
+		var e kalshiEvent
+		if err := json.Unmarshal(line, &e); err != nil {
+			return err
+		}
+		all = append(all, kalshisOf(e)...)
+		return nil
+	})
+	return all, err
+}
+
+func eachLine(path string, each func([]byte) error) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	lines := bufio.NewScanner(file)
+	lines.Buffer(make([]byte, 1<<20), 1<<28)
+	for n := 1; lines.Scan(); n++ {
+		if len(lines.Bytes()) == 0 {
+			continue
+		}
+		if err := each(lines.Bytes()); err != nil {
+			return fmt.Errorf("%s line %d: %w", path, n, err)
+		}
+	}
+	return lines.Err()
 }

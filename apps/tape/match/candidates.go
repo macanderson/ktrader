@@ -12,14 +12,10 @@ const (
 	// closeWithin is the spec's "same close date within 3 days".
 	closeWithin = 3 * 24 * time.Hour
 	// alike is the least share of words two markets must have in common, in hundredths.
-	// At 50 a pair like "Kraken IPO in 2027?" and "Will Kraken IPO before 2028?" is asked about.
+	// At 50 a pair like "Quillco IPO in 2027?" and "Will Quillco IPO before 2028?" is asked about.
 	alike = 50
 	// perMarket is how many Kalshi markets are proposed for one Polymarket market: the most alike.
 	perMarket = 3
-	// Common words say nothing. A word is not looked up when more than one in commonOneIn of Kalshi's markets
-	// use it, and more than commonAtLeast do: in a short list every word is common.
-	commonOneIn   = 20
-	commonAtLeast = 25
 )
 
 // Pair is one question for the judge.
@@ -62,6 +58,11 @@ func kalshiWords(k Kalshi) map[string]bool {
 }
 
 // Candidates proposes pairs, the most alike first for each Polymarket market, in the order of the input.
+//
+// Comparing every market with every other one takes hours with 150,000 on one side and 60,000 on the other.
+// So each Polymarket market is looked up by its rarest words only. Two sets that share `alike` percent of their
+// words must share one of the rarest len-ceil(len*alike/100)+1 words of either, in any fixed order of rarity
+// (the prefix filter of set similarity joins). Nothing is lost by it.
 func Candidates(polys []Poly, kalshis []Kalshi) []Pair {
 	sets := make([]map[string]bool, len(kalshis))
 	uses := map[string][]int{}
@@ -71,7 +72,6 @@ func Candidates(polys []Poly, kalshis []Kalshi) []Pair {
 			uses[w] = append(uses[w], i)
 		}
 	}
-	tooCommon := max(len(kalshis)/commonOneIn, commonAtLeast)
 
 	var pairs []Pair
 	for _, p := range polys {
@@ -79,30 +79,40 @@ func Candidates(polys []Poly, kalshis []Kalshi) []Pair {
 			continue
 		}
 		mine := polyWords(p)
-		shared := map[int]int{}
+		rarest := make([]string, 0, len(mine))
 		for w := range mine {
-			if at := uses[w]; len(at) <= tooCommon {
-				for _, i := range at {
-					shared[i]++
-				}
-			}
+			rarest = append(rarest, w)
 		}
+		sort.Slice(rarest, func(a, b int) bool {
+			if len(uses[rarest[a]]) != len(uses[rarest[b]]) {
+				return len(uses[rarest[a]]) < len(uses[rarest[b]])
+			}
+			return rarest[a] < rarest[b]
+		})
+		lookUp := len(rarest) - (len(rarest)*alike+99)/100 + 1
+		seen := map[int]bool{}
 		var found []Pair
-		for i := range shared {
-			k := kalshis[i]
-			gap := p.End.Sub(k.Close)
-			if gap < -closeWithin || gap > closeWithin {
-				continue
-			}
-			both := 0
-			for w := range mine {
-				if sets[i][w] {
-					both++
+		for _, w := range rarest[:min(lookUp, len(rarest))] {
+			for _, i := range uses[w] {
+				if seen[i] {
+					continue
 				}
-			}
-			either := len(mine) + len(sets[i]) - both
-			if score := both * 100 / either; score >= alike {
-				found = append(found, Pair{Poly: p, Kalshi: k, Alike: score})
+				seen[i] = true
+				k := kalshis[i]
+				gap := p.End.Sub(k.Close)
+				if gap < -closeWithin || gap > closeWithin {
+					continue
+				}
+				both := 0
+				for w := range mine {
+					if sets[i][w] {
+						both++
+					}
+				}
+				either := len(mine) + len(sets[i]) - both
+				if score := both * 100 / either; score >= alike {
+					found = append(found, Pair{Poly: p, Kalshi: k, Alike: score})
+				}
 			}
 		}
 		sort.Slice(found, func(a, b int) bool {
