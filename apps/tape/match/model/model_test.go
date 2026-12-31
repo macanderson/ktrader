@@ -94,3 +94,13 @@ func TestWithoutAKeyThereIsNoJudge(t *testing.T) {
 		t.Fatal("a judge without a key")
 	}
 }
+
+// The title of a short window holds the level it has to beat. Of a series that is kept shut, no word leaves.
+func TestNothingIsAskedAboutAMarketThatIsKeptShut(t *testing.T) {
+	var seen string
+	pair := madePair()
+	pair.Kalshi.Ticker = "KXBTC15M-27JUL010359-59"
+	if verdict, err := standIn(t, "end_turn", `{"kind":"same","yes_outcome":0,"differs":"","blocked":false}`, &seen).Judge(context.Background(), pair); err == nil || seen != "" {
+		t.Fatalf("verdict %+v, error %v, sent %q", verdict, err, seen)
+	}
+}

@@ -12,7 +12,12 @@ import { PATIENT_FAVORITE } from "../rules/learned-odds"
 import { createRandom } from "../testing/random"
 import { PRICE_ONE } from "../units"
 import { eDetectorLevel, runLengthFor } from "./e-detector"
-import { oddsEvidence, shortfallEvidence } from "./evidence"
+import {
+  BET_FRACTIONS,
+  BET_PARTS,
+  oddsEvidence,
+  shortfallEvidence,
+} from "./evidence"
 import {
   addRound,
   hasSign,
@@ -121,6 +126,72 @@ describe("what a round gives the sign on results", () => {
   it("leaves out what rounding took, in the evidence and in the cost", () => {
     const small = signal({}, { paid: 7_100, paidWithFee: 7_300, rounding: 50 })
     expect(read([small])).toEqual(read([signal()]))
+  })
+
+  it("never lies above the largest surplus that it names, whatever the fill and its rounding", () => {
+    // Up to that limit a bet keeps at least one less its stake. The promise of the run length
+    // rests on the limit being true (`shortfallEvidence`), so 1e-9 is room for doubles only.
+    const leastKept = BET_FRACTIONS.map((fraction) => 1 - fraction - 1e-9)
+    const outside: string[] = []
+    let atTheLimit = 0
+    for (const side of ["yes", "no"] as const)
+      for (const maker of [true, false])
+        for (const qty of [1, 37, 100, 1_234])
+          for (let price = 100; price < PRICE_ONE; price += 100) {
+            const book = side === "yes" ? "bid" : "ask"
+            const usual = feeOnFill(
+              book,
+              price,
+              qty,
+              STANDARD_FEES,
+              maker ? "maker" : "taker"
+            )
+            // Kalshi can round more away, and gives it back with a later fill.
+            for (const fee of [usual - 101, usual, usual + 101]) {
+              const { line } = signal({
+                side,
+                order: {
+                  clientId: "a",
+                  book,
+                  price,
+                  qty,
+                  expiresTs: null,
+                },
+              })
+              const fill: SignalLine = {
+                kind: "fill",
+                ts: 0,
+                signal: 1,
+                clientId: "a",
+                price,
+                qty,
+                fee,
+                maker,
+                fillTs: 0,
+              }
+              const [cost = null] = signalCosts([
+                { seq: 1, prev: "", hash: "", line },
+                { seq: 2, prev: "", hash: "", line: fill },
+              ])
+              const evidence =
+                readRound(
+                  "results",
+                  { orders: 1, odds: null },
+                  [{ line, cost }],
+                  ended(side)
+                )?.evidence ?? []
+              const [largest = Number.NaN] = evidence
+              if (Math.abs(largest - 0.5) < 1e-9) atTheLimit++
+              if (
+                evidence.length !== BET_PARTS ||
+                evidence.some((one, part) => one < (leastKept[part] ?? 1))
+              )
+                outside.push(`${side} ${price} x${qty} fee ${fee}: ${largest}`)
+            }
+          }
+    expect(outside).toEqual([])
+    // The limit is reached, so a smaller one would not do either.
+    expect(atTheLimit).toBeGreaterThan(0)
   })
 
   it("takes the first orders that bought something when there are more than places", () => {

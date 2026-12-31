@@ -16,8 +16,8 @@ import type {
 const ACCOUNT = "account-1"
 const PERSON: Caller = { kind: "person", accountId: ACCOUNT, userId: "user-1" }
 const AGENT: Caller = { kind: "agent", accountId: ACCOUNT, agentId: "agent-1" }
-const PAPER = { id: "bot-paper", realMoney: false }
-const REAL = { id: "bot-real", realMoney: true }
+const PAPER = { id: "bot-paper" }
+const REAL = { id: "bot-real" }
 
 const capability = (
   effect: CapabilityEffect,

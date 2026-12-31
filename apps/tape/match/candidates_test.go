@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -195,5 +196,152 @@ func TestLookingUpByTheRarestWordsLosesNoPair(t *testing.T) {
 	}
 	if slow != 40 {
 		t.Fatalf("%d of 40 are alike enough when every pair is compared", slow)
+	}
+}
+
+// alwaysDown is a judge whose provider is down.
+type alwaysDown struct{ asked int }
+
+func (j *alwaysDown) Judge(context.Context, Pair) (Verdict, error) {
+	j.asked++
+	return Verdict{}, errors.New("the stand-in is down")
+}
+
+// `match run` writes Result.Rows as the whole list, and the recorder of Polymarket subscribes to exactly that.
+// So a judge that is down, or a stop signal, ends the asking and nothing else: every stored answer keeps its rows.
+func TestAJudgeThatIsDownOrAStopSignalLosesNoStoredAnswer(t *testing.T) {
+	polys, kalshis := manyPairs(8)
+	answers, err := OpenAnswers(filepath.Join(t.TempDir(), "answers.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The answers of the last three markets stand behind everything that has to be asked first.
+	for i := 5; i < 8; i++ {
+		if err := answers.Put(Pair{Poly: polys[i], Kalshi: kalshis[i]}, Verdict{Kind: "same", YesOutcome: 0, By: "model:stand-in"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	whole, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers})
+	if err != nil || len(whole.Rows) != 6 {
+		t.Fatalf("without a judge: %d rows, error %v", len(whole.Rows), err)
+	}
+
+	down := &alwaysDown{}
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: down})
+	if err == nil || !strings.Contains(err.Error(), "5 times in a row") || down.asked != judgeGivesUpAfter {
+		t.Fatalf("error %v after %d questions", err, down.asked)
+	}
+	if !equal(sides(result.Rows), sides(whole.Rows)) {
+		t.Fatalf("a judge that is down: rows %v, want %v", sides(result.Rows), sides(whole.Rows))
+	}
+	if len(result.Waiting) != len(whole.Waiting) || result.Failed != judgeGivesUpAfter {
+		t.Fatalf("%d wait, want %d: what nobody answered is asked in the next run. %d failed", len(result.Waiting), len(whole.Waiting), result.Failed)
+	}
+
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	result, err = Run(stopped, Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: failIfAsked{t}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error %v, want the stop", err)
+	}
+	if !equal(sides(result.Rows), sides(whole.Rows)) || len(result.Waiting) != len(whole.Waiting) || result.Failed != 0 {
+		t.Fatalf("a stop signal: rows %v, want %v. %d wait, %d failed", sides(result.Rows), sides(whole.Rows), len(result.Waiting), result.Failed)
+	}
+}
+
+// "In a row": an answer between two failures starts the count anew, so a judge that fails on every second
+// pair is never given up on.
+func TestFailuresCountOnlyInARow(t *testing.T) {
+	polys, kalshis := manyPairs(12)
+	judge := &failingJudge{fails: func(n int) bool { return n%2 == 0 }}
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Judge: judge})
+	if err != nil {
+		t.Fatalf("%v after %d questions", err, judge.asked)
+	}
+	if result.Failed != judge.asked/2 || result.Failed <= judgeGivesUpAfter || result.Asked != judge.asked-result.Failed {
+		t.Fatalf("%d failed and %d answered of %d", result.Failed, result.Asked, judge.asked)
+	}
+}
+
+// A write that broke off leaves half a line at the end. It must not stop every later run: the half is taken
+// out, its pair is asked again, and the next answer starts on a line of its own.
+func TestHalfALineInTheStoredAnswersIsTakenOutAndAskedAgain(t *testing.T) {
+	polys, kalshis := manyPairs(2)
+	first, second := Pair{Poly: polys[0], Kalshi: kalshis[0]}, Pair{Poly: polys[1], Kalshi: kalshis[1]}
+	same := Verdict{Kind: "same", YesOutcome: 0, By: "model:stand-in"}
+	path := filepath.Join(t.TempDir(), "answers.jsonl")
+	answers, err := OpenAnswers(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := answers.Put(first, same); err != nil {
+		t.Fatal(err)
+	}
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(whole, []byte(`{"condition_id":"0x01","kalshi_ti`)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	again, err := OpenAnswers(path)
+	if err != nil {
+		t.Fatalf("half a line stops the run: %v", err)
+	}
+	if _, known := again.Get(first); !known {
+		t.Fatal("the whole line before the half one is lost")
+	}
+	if _, known := again.Get(second); known {
+		t.Fatal("half a line is no answer")
+	}
+	if err := again.Put(second, same); err != nil {
+		t.Fatal(err)
+	}
+	third, err := OpenAnswers(path)
+	if err != nil {
+		t.Fatalf("the answer after the half line cannot be read: %v", err)
+	}
+	if _, known := third.Get(second); !known {
+		t.Fatal("the answer after the half line is lost")
+	}
+
+	// A whole line that lost only its line end is an answer, and the next one must not be glued to it.
+	if err := os.WriteFile(path, whole[:len(whole)-1], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mended, err := OpenAnswers(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, known := mended.Get(first); !known {
+		t.Fatal("a whole line without its line end is an answer")
+	}
+	if err := mended.Put(second, same); err != nil {
+		t.Fatal(err)
+	}
+	last, err := OpenAnswers(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, known := last.Get(first); !known {
+		t.Fatal("the first answer is lost")
+	}
+	if _, known := last.Get(second); !known {
+		t.Fatal("the second answer is lost")
+	}
+}
+
+// The words of a market that is kept shut go to no judge and into no file of candidates, also when a rule did
+// not know the market as its own.
+func TestAMarketThatIsKeptShutIsNoQuestionForAJudge(t *testing.T) {
+	polys, kalshis := ipoPair()
+	if waiting := run(t, polys, kalshis).Waiting; len(waiting) != 1 {
+		t.Fatalf("%d candidates for the open market, want 1", len(waiting))
+	}
+	kalshis[0].Ticker = "KXBTC15M-27JUL010359-59"
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Judge: failIfAsked{t}})
+	if err != nil || len(result.Rows) != 0 || len(result.Waiting) != 0 || result.Asked != 0 {
+		t.Fatalf("%d rows, %d wait, %d asked, error %v", len(result.Rows), len(result.Waiting), result.Asked, err)
 	}
 }

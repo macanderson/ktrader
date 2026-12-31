@@ -657,8 +657,8 @@ the web app because the shepherd works through the capabilities, and those live 
   a wake cost, null when nobody knows, and what counted.
 - **The model, its effort and its key are those of the agent in the app** (`docs/agent.md`, "Which
   model answers").
-- **A reason to wake it** is a day, from noon UTC on, or an alarm of a gap sign, for a week after the
-  day that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
+- **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
+  day or the round that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
   the next try of another reason.
 - **Without `STELLA_URL` and `STELLA_TOKEN` no wake begins.** The run fails and says so, and the reasons stay: the
   first run that has the settings wakes the shepherd.
