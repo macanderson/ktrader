@@ -165,8 +165,12 @@ export const wordsOf = (page: Page): Promise<string> =>
  * Transitions are off while it looks. A new call fades a button from one colour to
  * another, and in the middle of that the checker would measure a colour that is
  * there for a few frames only. Without the fade it measures the colours that stay.
+ *
+ * It waits for the title first: after a move to another page, Next.js brings the new
+ * title up to half a second after the content. A page that never gets one fails here.
  */
 export async function accessibilityProblems(page: Page): Promise<string[]> {
+  await expect(page).toHaveTitle(/\S/)
   const still = await page.evaluateHandle(() => {
     const sheet = new CSSStyleSheet()
     sheet.replaceSync("*, ::before, ::after { transition: none !important }")
