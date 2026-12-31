@@ -42,9 +42,11 @@ async function traded(targetStyle: Rule["exit"]["targetStyle"]) {
   const paper = recordWith({ ...before, paperRecord }, TICKER, desk.now)
   desk.list(market({ status: "settled", result: "yes" }))
   await desk.run(5_000)
+  const { state } = trader
+  if (!state) throw new Error("The bot has no books.")
   const status = await desk.status()
   return {
-    books: trader.state,
+    tallies: Object.values(state.edge.tallies),
     counts: status?.counts?.run,
     paper: paper?.tallies,
     told,
@@ -55,8 +57,8 @@ describe("a sale that waits at the profit target", () => {
   it("counts to the measure of the edge, the turns and the paper record as a sale at once does", async () => {
     const waits = await traded("wait")
     const takes = await traded("take")
-    for (const { books, counts, paper } of [waits, takes]) {
-      const [tally] = Object.values(books?.edge.tallies ?? {})
+    for (const { tallies, counts, paper } of [waits, takes]) {
+      const [tally] = tallies
       expect(tally).toMatchObject({ orders: 1, contracts: 1 })
       expect(tally?.expected).toBeGreaterThan(0)
       expect(paper).toMatchObject([{ orders: 1, qty: CONTRACT }])

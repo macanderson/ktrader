@@ -28,8 +28,6 @@ const STOPPED = "Trading was stopped."
 
 export interface FlakyGateway extends OrderGateway {
   advance(now: number): void
-  /** How often each client id was sent to the exchange by this gateway. */
-  readonly sent: ReadonlyMap<string, number>
 }
 
 interface Tracked {
@@ -51,7 +49,6 @@ export function flakyGateway(
   let nextLists = 0
   const fillListeners = new Set<(fill: Fill) => void>()
   const orderListeners = new Set<(order: Order) => void>()
-  const sent = new Map<string, number>()
   /** Orders this gateway has to find out about. */
   const tracked = new Map<string, Tracked>()
   /** Fills that were passed on, and those that are in the totals given out at the start. */
@@ -110,7 +107,6 @@ export function flakyGateway(
 
   return {
     mode,
-    sent,
     get problem() {
       return halted
     },
@@ -171,7 +167,6 @@ export function flakyGateway(
       }
       if (refusal !== null)
         return Promise.resolve({ ...order, status: "rejected", error: refusal })
-      sent.set(request.clientId, (sent.get(request.clientId) ?? 0) + 1)
       tracked.set(request.clientId, {
         order,
         lastChance: lastChanceOf(request, clock),

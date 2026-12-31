@@ -43,7 +43,7 @@ const placed = (desk: Bench): string[] =>
     .filter((step) => step.startsWith("place "))
     .map((step) => step.slice(6))
 
-/** A bot as `main.ts` builds it, with the real way to open a place to trade. `asked` lists what it asked for, `opened` what it got. */
+/** A bot as `start.ts` builds it, with the real way to open a place to trade. `asked` lists what it asked for, `opened` what it got. */
 function realBot(desk: Bench) {
   const switches = { allowDemo: false }
   const asked: RunMode[] = []

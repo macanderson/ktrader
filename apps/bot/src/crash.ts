@@ -1,6 +1,6 @@
 /**
  * An error that nobody caught ends the process with one line in the log, like
- * any other. `main.ts` imports this file first, so that it is there before
+ * any other. `process.ts` imports this file first, so that it is there before
  * anything else can fail, also while the rest is still being loaded.
  */
 import { writeSync } from "node:fs"
