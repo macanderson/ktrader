@@ -705,9 +705,7 @@ describe("joining exchange prices", () => {
         "300000 quote kraken:BTC 60020",
         "480001 gap kraken:BTC restart from 480000",
       ])
-      expect(
-        (await carryOf(lines.map(read))).halted.get(KEY) ?? null
-      ).toBeNull()
+      expect((await carryOf(read(lines))).halted.get(KEY) ?? null).toBeNull()
     }
   })
 
