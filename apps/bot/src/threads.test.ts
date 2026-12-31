@@ -18,7 +18,7 @@ import type { CrewNews } from "./crew"
 import { EXIT, runBot } from "./start"
 import type { BotClients } from "./start"
 import { LIMITS, OWNER, ruleWith } from "./testing/bench"
-import { processWith, sharedStore, WAITS } from "./testing/bot-process"
+import { LOOK_MS, processWith, sharedStore, WAITS } from "./testing/bot-process"
 import { AGAIN_MS, placeOf, runThreads } from "./threads"
 import type { ThreadTask, Wire } from "./threads"
 
@@ -184,6 +184,63 @@ describe("the threads of the process", () => {
     expect(await all.books("paper", "paper")).toMatchObject({
       run: { id: before, endedTs: null },
     })
+  })
+
+  it("keeps a bot that was added while a slow read of the list was under way", async () => {
+    const made = sharedStore()
+    let isSlow = false
+    const store: DocumentStore = {
+      ...made,
+      async read(name) {
+        const answer = await made.read(name)
+        if (!isSlow || !name.endsWith("/bots.json")) return answer
+        isSlow = false
+        await new Promise<void>((done) => all.process.after(7_000, done))
+        return answer
+      },
+    }
+    const all = threaded(store)
+    await all.run(3_000)
+    isSlow = true
+    while (isSlow) await all.run(LOOK_MS)
+    await all.list((bots) => addBot(bots, bot("b00002", "paper")))
+    const from = all.process.lines.length
+    await all.run(20_000)
+    const events = all.process.lines
+      .slice(from)
+      .filter(({ message }) => message.startsWith("Bot b00002: "))
+      .map(({ event }) => event)
+    expect(events).toContain("lease_taken")
+    expect(events.filter((event) => event === "lease_taken")).toHaveLength(1)
+    expect(events).not.toContain("shift_ending")
+  })
+
+  it("says which bot a slow look was about", async () => {
+    const made = sharedStore()
+    let isSlow = false
+    const store: DocumentStore = {
+      ...made,
+      async compareAndSwap(name, ...about) {
+        const isBooks =
+          name === `${botFolder(ownerOf("b00002", "paper"))}state.json`
+        if (isSlow && isBooks) {
+          isSlow = false
+          await new Promise<void>((done) => all.process.after(6_000, done))
+        }
+        return made.compareAndSwap(name, ...about)
+      },
+    }
+    await changeBotList(store, OWNER, (bots) =>
+      addBot(bots, bot("b00002", "paper"))
+    )
+    const all = threaded(store)
+    await all.run(3_000)
+    isSlow = true
+    await all.run(60_000)
+    const slow = all.process.lines.filter(({ event }) => event === "look_slow")
+    expect(slow.map(({ message }) => message)).toEqual([
+      "Bot b00002: One look took 6 seconds.",
+    ])
   })
 
   it("starts a thread that died again, which goes on at once, and no other notices", async () => {
