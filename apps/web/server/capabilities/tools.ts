@@ -65,18 +65,24 @@ const history = createMinuteHistories(rest)
 
 export function openTools(viewer: Viewer): Tools {
   const now = (): number => Date.now()
+  // Whoever comes in through a capability is an agent, also with the owner's own rights.
+  const bot = async (side: BotSide): Promise<BotTools> => ({
+    ...(await botTools(side, viewer)),
+    caller: "agent",
+  })
   return {
     store: getDocuments(),
     openDb: getDb,
     now,
     newId: randomUUID,
     env: process.env,
-    bot: (side) => botTools(side, viewer),
-    listedBot: (id) => onList(id, (side) => botTools(side, viewer)),
+    bot,
+    listedBot: (id) => onList(id, bot),
     backtest: {
       store: getDocuments(),
       database: getDb,
       viewer,
+      caller: "agent",
       now,
       newId: randomUUID,
     },

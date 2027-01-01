@@ -346,8 +346,8 @@ results keep the decimals of the coin's row.
   once, after its owner has committed to it. When a new week begins the datasets
   are published again with the new date, without reading anything.
 - **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
-  rule. The job leaves them out while they are sealed. Once `jobs/seal.ts` opens
-  them, it catches up with those days by itself.
+  rule. This job asks as a job (`Caller`), for which Bitcoin's weeks are open: it saves
+  those days, and who reads them says who they are ("The sealed weeks" below).
 - **A dataset that cannot be read.** When Kalshi refuses a dataset's series, that
   dataset waits for the next run and the others go on. The report names it in
   `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:
@@ -850,7 +850,7 @@ that is added to the list is archived by itself.
   ("KXETHD: Kalshi answered 404."). Without this the refused series would have the
   oldest day in every run, and nothing else would be saved.
 - The sealed weeks are saved like any other day, because they would be gone
-  otherwise. `readArchiveDay` gives nobody a sealed day before it is opened.
+  otherwise. `readArchiveDay` gives an agent no sealed day.
 - **Tidying up.** Eight hours after a minute of the journal was written, `flushJournal`
   moves it to `journal-archive/`, one compressed file for each hour, and removes the
   document. It removes nothing that is not in the archive. What it could not read it moves
@@ -1162,18 +1162,18 @@ Neon still has, so while that is down only old days are missing.
   in Neon as the calls are (`LEAVES`), or end a page early, as `listPredictions` does for chosen
   series (`MOST_OPENED`): the page may be empty then and still have a next one.
 
-| Reader                                    | For           | Reads | Returns                                                                                |
-| ----------------------------------------- | ------------- | ----- | -------------------------------------------------------------------------------------- |
-| `loadNews(store)`                         | News          | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run                |
-| `loadRecentJournal(store, now, minutes?)` | Journal, Flow | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes                        |
-| `loadJournal(db, store, now, query?)`     | Journal       | both  | `JournalPage`: fits `JournalData`, plus `next`, `ts` and `oldDaysMissing`              |
-| `loadScores(db, store, now, query?)`      | Lab, Journal  | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
-| `loadFlowHistory(db, store, now, query?)` | Flow          | both  | `{ from, totals, days, whales }`, without the sealed weeks                             |
-| `loadWeights(store, now)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
-| `backtestHistory(store)`                  | Backtest      | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
-| `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                                         |
-| `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
-| `loadFreshness(store)`                    | jobs' health  | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
+| Reader                                            | For           | Reads | Returns                                                                                |
+| ------------------------------------------------- | ------------- | ----- | -------------------------------------------------------------------------------------- |
+| `loadNews(store)`                                 | News          | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run                |
+| `loadRecentJournal(store, now, caller, minutes?)` | Journal, Flow | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes                        |
+| `loadJournal(db, store, now, caller, query?)`     | Journal       | both  | `JournalPage`: fits `JournalData`, plus `next`, `ts` and `oldDaysMissing`              |
+| `loadScores(db, store, now, caller, query?)`      | Lab, Journal  | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
+| `loadFlowHistory(db, store, now, caller, query?)` | Flow          | both  | `{ from, totals, days, whales }`, without the sealed weeks                             |
+| `loadWeights(store, now, caller)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
+| `backtestHistory(store, caller)`                  | Backtest      | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
+| `loadArchive(store)`                              | no page yet   | Blob  | `ArchiveState`                                                                         |
+| `loadArchiveDay(store, series, day, now, caller)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
+| `loadFreshness(store)`                            | jobs' health  | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
 
 Readers that existed before and that the jobs keep fresh:
 
@@ -1181,7 +1181,7 @@ Readers that existed before and that the jobs keep fresh:
 | -------------------------------------------------------------------------------- | ------------- | ---------------------------------------- |
 | `readLearned(store)` in `@ktrader/live/trust`                                    | Now, Lab      | What the engine needs, by series         |
 | `readTrust(store, series)`                                                       | Lab           | `TrustState` with the last 100 nights    |
-| `readStrategies(store, viewer, series)`                                          | Strategies    | `StrategiesRecord`: each version's days  |
+| `readStrategies(store, viewer, series, caller)`                                  | Strategies    | `StrategiesRecord`: each version's days  |
 | `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                           | Backtest      | A dataset, a shard, whether it is locked |
 | `readUnderlyingValues(store, id, from, to)` in `@ktrader/live/underlying-values` | studies       | Values, others, closed time and gaps     |
 | `listPredictions`, `listTierDays`, `listWhaleOrders`, `sumTiers` (`@ktrader/db`) | Journal, Flow | Pages of rows, old days included         |
@@ -1199,10 +1199,28 @@ Notes for whoever wires a page:
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
   by dollars. `loadFlowHistory` covers 30 New York trading days, today included,
   so its totals and its days are about the same markets.
-- **The sealed weeks.** This is what the readers do with weeks that `jobs/seal.ts`
-  seals. When it seals none, everything shows in full.
-  `loadJournal`, `loadScores`, `loadRecentJournal`,
-  `loadFlowHistory` and `loadWeights` leave them out by `now`, on
+- **The sealed weeks.** Bitcoin's 15-minute markets that closed after 6 December 2026,
+  00:00 UTC, are kept for one test of the strategy. The owner's decision of 1 January 2027:
+  "Keep Bitcoin 15-minute data from 6 December sealed for all agents until the January test has
+  run and its result is recorded." (No ADR number: cloud session.) `jobs/seal.ts` is the one
+  place that says so, and every reader of history takes a `Caller`:
+  - `"agent"`: everything that comes through a capability (`apps/web/server/capabilities`): the
+    app's agent, the shepherd, coding sessions, MCP, the CLI and HTTP with a token. It gets
+    nothing of those weeks, and `sealed` in the answer says why. `backtest_run` ends before them
+    and names the days under `sealedDaysLeftOut`; `backtest_look` is refused and the rule keeps
+    its look; results, K scores and journal entries that rest on them are withheld.
+  - `"person"`: the pages of the signed-in owner, who opened those weeks there on 28 December 2026.
+  - `"job"`: what a job or a bot works with. It hands nothing out.
+  - A command that cannot tell who types it counts as an agent: `read` of the recorder and the
+    `variables` command.
+  - **Left open for agents:** the live market while it is open, what the bots themselves traded
+    and made, the coin's index, and Bitcoin's hourly contracts.
+  - **To lift it,** a pull request writes the result of the January test into
+    `packages/live/src/jobs/seal-lifted.ts`. No date does it.
+  - A new capability that reads history fails `packages/platform-tests/src/sealed-readers.test.ts`
+    until it goes through the seal.
+- **How the readers leave them out.** `loadJournal`, `loadScores`, `loadRecentJournal`,
+  `loadFlowHistory` and `loadWeights` go by `now` and the caller, on
   the server: contracts that closed after the dates in `jobs/seal.ts` are in no
   score, total, day, chart or list of orders, a prediction about one is listed
   without its result (`held: true`), and nights that learned from them are not handed
@@ -1215,9 +1233,9 @@ Notes for whoever wires a page:
 - **The sealed weeks in Neon.** The journal's rows of the sealed weeks are in
   Postgres like any others. `listPredictions`, `sumTiers`, `listTierDays` and
   `listWhaleOrders` take `leftOut`: by series, the moment after which its markets
-  are left out (`packages/db/src/left-out.ts`). `sealedSeries(now)` in
+  are left out (`packages/db/src/left-out.ts`). `sealedSeries(now, caller)` in
   `jobs/seal.ts` is what to pass: the rows then never leave Postgres. The readers above
-  do it by themselves, going by the `now` they are given.
+  do it by themselves, going by the `now` and the caller they are given.
 - **Backtest.** The trials of a rule are personal: `listTrials` and `countTried` in
   `@ktrader/db`.
 - **Bot.** `readBotStatus`, `readBotControl` and `listEquity` in `@ktrader/db`. No

@@ -27,6 +27,8 @@ import {
   qtyToContracts,
 } from "@ktrader/core/units"
 import { isLocked } from "@ktrader/db"
+import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
+import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import {
   boundsSentence,
@@ -74,6 +76,15 @@ import {
 
 const NEWEST_RUNS = 20
 
+/** The days of this data up to `last` that are kept from agents. Null when there are none. */
+function sealedDaysOf({ sealedDays = [] }: DatasetView, last?: string) {
+  const days = sealedDays.filter((day) => last === undefined || day <= last)
+  const [first] = days
+  return first === undefined
+    ? null
+    : { first, last: days.at(-1), days: days.length, why: SEALED_WORDS }
+}
+
 const plainDataset = (one: DatasetView) => ({
   id: one.info.id,
   title: one.info.title,
@@ -86,6 +97,7 @@ const plainDataset = (one: DatasetView) => ({
   beginsWithTheSeries: one.isComplete ?? false,
   lockedDays: one.days.filter(({ locked }) => locked).length,
   lockedWeeksOpen: at(one.opensTs),
+  sealedDays: sealedDaysOf(one),
   runsThatCount: one.tries,
   isRecordDamaged: one.damaged,
   newestRuns: one.runs.slice(0, NEWEST_RUNS).map((run) => ({
@@ -94,14 +106,16 @@ const plainDataset = (one: DatasetView) => ({
     rule: plainRule(run.rule),
     isLockedLook: run.locked,
     end:
-      run.end?.kind === "result"
-        ? {
-            verdict: run.end.verdict,
-            ...plainStats(run.end.stats),
-            account: run.end.account ? plainMoney(run.end.account) : null,
-          }
-        : (run.end?.problem ??
-          "It has not reported back. backtest_result says whether it is still at work, when it runs on the server."),
+      run.to > sealedAfterIn(one.info.id, "agent")
+        ? SEALED_WORDS
+        : run.end?.kind === "result"
+          ? {
+              verdict: run.end.verdict,
+              ...plainStats(run.end.stats),
+              account: run.end.account ? plainMoney(run.end.account) : null,
+            }
+          : (run.end?.problem ??
+            "It has not reported back. backtest_result says whether it is still at work, when it runs on the server."),
   })),
 })
 
@@ -144,6 +158,9 @@ export const reactionOf = ({
 /**
  * The days that a request means, as the page asks for them. A locked day is refused here,
  * before the run counts, and not left out without a word. What keeps it shut is the service.
+ *
+ * The sealed days of an agent are cut off the end instead, and the answer names them
+ * (`sealedDaysOf`): they are in none of its data. A request for nothing else is refused.
  */
 export function periodAsked(
   {
@@ -173,7 +190,12 @@ export function periodAsked(
     last
   const period = periodOf(dataset, first, last)
   if (!period) return no(400, "bad_days", "The last day is before the first.")
-  const { from, to } = period
+  const { from } = period
+  const to = Math.min(
+    period.to,
+    dataset.sealedDays ? sealedAfterIn(dataset.info.id, "agent") : Infinity
+  )
+  if (from >= to) return no(403, "sealed", SEALED_WORDS)
   // By the lock itself, so a day that has no data yet is refused like the days beside it.
   if (last > newest && isLocked(dataset.info, { to }))
     return no(
@@ -324,12 +346,14 @@ type Asked = Pick<InputOf<"backtest_run">, "account" | "checks" | "asJob">
 /**
  * Replays a run that the service said yes to, and reports how it ended.
  *
+ * @param leftOut What the answer says of days that were asked for and not read.
  * @param keepUnchecked Gets the answer without the checks before those start.
  */
 async function replay(
   ticket: RunTicket,
   { account, checks }: Asked,
   { tools: { backtest } }: Context,
+  leftOut: object | null,
   keepUnchecked: (answer: Answer<object>) => Promise<unknown>
 ): Promise<Answer<object>> {
   const { run, dataset } = ticket
@@ -368,7 +392,7 @@ async function replay(
       // the checks: they take as long again or longer, and being cut off then must not lose it.
       const isSaved = await report(reportOf(message.result))
       const answerWith = (known: Checks | null | undefined) =>
-        yes({ ...plainResult(ticket, message, known), isSaved })
+        yes({ ...plainResult(ticket, message, known), ...leftOut, isSaved })
       answers.push(answerWith)
       if (checks) await keepUnchecked(answerWith(null))
     },
@@ -386,7 +410,8 @@ async function replay(
 export async function runHere(
   request: Parameters<typeof startRun>[1],
   asked: Asked,
-  context: Context
+  context: Context,
+  leftOut: object | null = null
 ): Promise<Answer<object>> {
   const { viewer, tools } = context
   const { store } = tools.backtest
@@ -427,10 +452,16 @@ export async function runHere(
   const work = async (): Promise<Answer<object>> => {
     let unchecked: Answer<object> | null = null
     try {
-      const answer = await replay(started.value, asked, context, (one) => {
-        unchecked = one
-        return keep(one, { isChecking: true })
-      })
+      const answer = await replay(
+        started.value,
+        asked,
+        context,
+        leftOut,
+        (one) => {
+          unchecked = one
+          return keep(one, { isChecking: true })
+        }
+      )
       await keep(answer)
       return answer
     } catch (error) {
@@ -479,6 +510,7 @@ export const backtestReaders: Pick<
       )
     const period = periodAsked(input, dataset)
     if (!period.ok) return period
+    const sealedDaysLeftOut = sealedDaysOf(dataset, input.lastDay)
     return runHere(
       {
         datasetId: input.dataset,
@@ -488,10 +520,17 @@ export const backtestReaders: Pick<
         ...period.value,
       },
       input,
-      context
+      context,
+      sealedDaysLeftOut && { sealedDaysLeftOut }
     )
   },
 
   backtest_result: ({ run }, { viewer, tools }) =>
-    readAnswer(tools.backtest.store, viewer, run, tools.now()),
+    readAnswer(
+      tools.backtest.store,
+      viewer,
+      run,
+      tools.now(),
+      tools.backtest.caller
+    ),
 }

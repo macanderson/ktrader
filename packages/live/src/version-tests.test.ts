@@ -30,11 +30,12 @@ async function saved() {
 describe("the tests of versions", () => {
   it("are those of one rule on one series", async () => {
     const { store, days } = await saved()
-    const testOn = await readVersionTests(store, viewer, [
-      "KXETH15M",
-      "KXBTC15M",
-      "KXETH15M",
-    ])
+    const testOn = await readVersionTests(
+      store,
+      viewer,
+      ["KXETH15M", "KXBTC15M", "KXETH15M"],
+      "person"
+    )
     expect(testOn(bodyHash(ABOVE), "KXETH15M")).toEqual({
       ...{ from: NOW - 10 * DAY, through: NOW, days },
     })
@@ -44,7 +45,12 @@ describe("the tests of versions", () => {
 
   it("are none for a series that no test covers", async () => {
     const { store } = await saved()
-    const testOn = await readVersionTests(store, viewer, ["KXNOTHING"])
+    const testOn = await readVersionTests(
+      store,
+      viewer,
+      ["KXNOTHING"],
+      "person"
+    )
     expect(testOn(bodyHash(ABOVE), "KXNOTHING")).toBe(null)
   })
 
@@ -58,7 +64,7 @@ describe("the tests of versions", () => {
         { id: "b", rule: ODDS, markets },
       ],
     }
-    const testOn = await readVersionTests(store, viewer, ["KXETH15M"])
+    const testOn = await readVersionTests(store, viewer, ["KXETH15M"], "person")
     const parts = testedParts(plan, testOn)
     expect(
       parts.map(({ leg, series, test }) => [leg, series, test !== null])

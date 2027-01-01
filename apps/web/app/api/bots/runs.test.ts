@@ -50,9 +50,11 @@ beforeAll(async () => {
 afterAll(() => database.close())
 beforeEach(async () => {
   await startOver(database)
-  tools = await testTools(OWNER, () => Promise.resolve(database.db)).bot(
+  const made = await testTools(OWNER, () => Promise.resolve(database.db)).bot(
     "paper"
   )
+  // As the page reads it. The stand-in is an agent, for whom weeks are sealed.
+  tools = { ...made, caller: "person" }
 })
 
 /** Ten contracts bought at 98 cents, and what became of them. */
@@ -176,6 +178,13 @@ describe("the ledger of a run", () => {
     expect(month?.markets.found).toBe(2)
     expect(month?.projected?.low).toBeLessThan(month?.projected?.high ?? 0)
     expect(months.basis.trades).toBeGreaterThan(24 * 50)
+
+    // For an agent the same months rest on the days before the sealed weeks alone.
+    const { run: told } = await ledger(RUN, { ...tools, caller: "agent" })
+    const open = told?.months
+    if (!open || typeof open === "string") throw new Error("Nothing projected.")
+    expect(open.basis.trades).toBeLessThan(24 * 40)
+    expect(open.months[0]).toMatchObject({ trades: 2, made: -170_000 })
   })
 
   it("says that no test came before the run, and nothing of the kind when the tests did not answer", async () => {
