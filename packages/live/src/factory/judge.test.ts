@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { MarketBars } from "@ktrader/core/backtest"
-import { bookOf } from "@ktrader/core/factory/book"
+import { bookOf, readingProblem } from "@ktrader/core/factory/book"
 import type {
   FreezeLine,
   JudgeLine,
@@ -12,6 +12,7 @@ import type {
   StartedLine,
 } from "@ktrader/core/factory/book"
 import {
+  AGREEMENT,
   FIRST_READING_ADMITS,
   PROGRAM_BATCH,
   PROGRAM_JUDGE_FORM,
@@ -30,8 +31,10 @@ import type { Sealed } from "./numbers-seal"
 import { witness } from "./witness"
 
 const DAY = 86_400_000
+const HOUR = 3_600_000
 const FIRST = Date.UTC(2026, 0, 1)
 const DAYS = 46
+const ADMITTED = FIRST + 26 * DAY
 const BOOK = { form: PROGRAM_JUDGE_FORM, ...PROGRAM_BATCH }
 
 /** Every 30 minutes, so that the days are quickly read. In these days the leader wins far too often. */
@@ -159,23 +162,36 @@ let first: JudgeLine[]
 vi.setConfig({ testTimeout: 180_000 })
 beforeAll(async () => {
   const store = memoryStore()
-  const shards = []
-  for (let day = 0; day < DAYS; day++)
-    shards.push(
-      await saveShard(store, "good", markets.slice(day * 48, (day + 1) * 48))
-    )
-  await publishDataset(
-    store,
-    {
-      id: "good",
-      title: "Made up",
-      kind: "updown",
-      stepMs: 60_000,
-      lockedFrom: FIRST + 365 * DAY,
-      source: "Made up.",
-    },
-    shards
+  // In `turned` the leader loses from the admission on, as it does when its first days were saved wrong.
+  const turned = markets.map((one) => {
+    const trails = (one.bid[6] ?? 0) >= 5_000 ? "no" : "yes"
+    return one.openTs < ADMITTED ? one : ({ ...one, result: trails } as const)
+  })
+  // In `late` one contract opens on a day and settles on the next.
+  const late = markets.map((one, n) =>
+    n === 30 * 48 + 47
+      ? { ...one, stepMs: HOUR, closeTs: one.openTs + 15 * HOUR }
+      : one
   )
+  for (const [id, all] of Object.entries({ good: markets, turned, late })) {
+    const shards = []
+    for (let day = 0; day < DAYS; day++)
+      shards.push(
+        await saveShard(store, id, all.slice(day * 48, (day + 1) * 48))
+      )
+    await publishDataset(
+      store,
+      {
+        id,
+        title: "Made up",
+        kind: "updown",
+        stepMs: 60_000,
+        lockedFrom: FIRST + 365 * DAY,
+        source: "Made up.",
+      },
+      shards
+    )
+  }
   base = {
     history: backtestHistory(store, "agent"),
     datasets: { GOOD: "good", KXBTC15M: "good" },
@@ -280,6 +296,40 @@ describe("the first reading", () => {
     expect(await readNow(base, ["leader"], daysFrom(0, 22))).toEqual([
       expect.objectContaining({ kind: "refused" }),
     ])
+  })
+
+  it("waits until the contracts of the last day have settled, when they live for days", async () => {
+    const store = memoryStore()
+    const long = markets
+      .slice(0, 24 * 48)
+      .filter((_, n) => n % 48 === 0)
+      .map((one) => ({ ...one, stepMs: 6 * 3_600_000 }))
+      .map((one) => ({
+        ...one,
+        closeTs: one.openTs + one.bid.length * one.stepMs,
+      }))
+    const shards = []
+    for (const one of long) shards.push(await saveShard(store, "long", [one]))
+    const info = { id: "long", title: "Made up", kind: "updown" } as const
+    await publishDataset(
+      store,
+      {
+        ...{ ...info, stepMs: 6 * 3_600_000, source: "Made up." },
+        lockedFrom: FIRST + 365 * DAY,
+      },
+      shards
+    )
+    const setup = {
+      ...{ ...base, datasets: { GOOD: "long" } },
+      history: backtestHistory(store, "agent"),
+    }
+    const why = async (now: number): Promise<string> => {
+      const [line] = await readNow({ ...setup, now }, ["leader"], days)
+      return line?.kind === "refused" && !line.hasRead ? line.why : ""
+    }
+    // The contract of the last day, 23, settles on day 26 at 18:00, and its result is waited for.
+    expect(await why(FIRST + 26.7 * DAY)).toContain("may still be open")
+    expect(await why(FIRST + 27 * DAY)).toContain("too few results")
   })
 
   it("is broken before it began when nobody has recorded its variable", async () => {
@@ -434,11 +484,17 @@ describe("the first reading", () => {
     ])
   })
 
-  it("admits nobody at all as the judge is set, and a later judge lets none of them in", async () => {
-    expect(FIRST_READING_ADMITS).toBe(false)
+  it("admits to paper as the judge is set, and no further", () => {
+    expect(FIRST_READING_ADMITS).toBe(true)
+    expect(
+      bookOf([...base.lines, ...first], BOOK).candidates.get("leader")
+    ).toMatchObject({ state: "passed", place: 1, admittedTo: "paper" })
+  })
+
+  it("admits nobody while it is switched off, and a later judge lets none of them in", async () => {
     const line = started(base.now - 1, ["leader"], days)
     const read = await readFirst(
-      { ...base, lines: [...base.lines, line], admits: FIRST_READING_ADMITS },
+      { ...base, lines: [...base.lines, line], admits: false },
       line.at
     )
     const { candidates } = bookOf([...base.lines, line, ...read], BOOK)
@@ -447,6 +503,27 @@ describe("the first reading", () => {
       place: null,
       isForward: false,
     })
+  })
+
+  it("runs nobody after an alarm of the canary, and then no more at all", async () => {
+    const line = started(base.now - 1, ["leader"], days)
+    const lines = [...base.lines, line]
+    const { canaryBar } = PROGRAM_BATCH
+    Object.assign(PROGRAM_BATCH, { canaryBar: -Infinity })
+    const read = await readFirst({ ...base, lines }, line.at).finally(() =>
+      Object.assign(PROGRAM_BATCH, { canaryBar })
+    )
+    expect(read).toEqual([
+      expect.objectContaining({
+        kind: "refused",
+        id: "leader",
+        hasRead: false,
+      }),
+      expect.objectContaining({ kind: "reading", results: [] }),
+    ])
+    const all = [...lines, ...read]
+    expect(bookOf(all, BOOK).firstReading).toBe("off")
+    expect(readingProblem(all, "leader", days, BOOK)).toContain("is off")
   })
 
   it("admits nobody through an open door", () => {
@@ -488,22 +565,28 @@ describe("the witness", () => {
   })
 })
 
+/** The ledger after a first reading at ADMITTED that let `leader` in. */
+const admitted = (): JudgeLine[] => {
+  const reading: ReadingLine = {
+    ...readingIn(first),
+    at: ADMITTED,
+    check: {
+      at: ADMITTED,
+      statedRate: 0.001,
+      fakes: 20,
+      fakesPassed: [],
+      fakesBroken: [],
+      plantsFound: ["a"],
+      plantsMissed: [],
+      canary: "quiet",
+    },
+  }
+  return [...base.lines, first[0]!, reading]
+}
+
 describe("the forward judge", () => {
   it("counts the days after the admission alone, and asks for every one", async () => {
-    const reading: ReadingLine = {
-      ...readingIn(first),
-      at: FIRST + 26 * DAY,
-      check: {
-        at: FIRST + 26 * DAY,
-        statedRate: 0.001,
-        fakes: 20,
-        fakesPassed: [],
-        fakesBroken: [],
-        plantsFound: ["a"],
-        plantsMissed: [],
-      },
-    }
-    const lines = [...base.lines, first[0]!, reading]
+    const lines = admitted()
     const setup = {
       ...base,
       lines,
@@ -514,7 +597,7 @@ describe("the forward judge", () => {
     const numbers = openNumbers(line?.numbers as Sealed, privateKey)
     // Nobody but the admitted one is asked.
     expect(numbers).toHaveLength(1)
-    expect(numbers).toMatchObject([{ from: FIRST + 26 * DAY }])
+    expect(numbers).toMatchObject([{ from: ADMITTED }])
     expect(
       bookOf([...lines, line!], BOOK).candidates.get("leader")?.state
     ).toBe("proven")
@@ -526,6 +609,66 @@ describe("the forward judge", () => {
     expect(later).toMatchObject({ earned: [], stopped: [] })
     expect(later?.missing.map(({ id }) => id)).toEqual(["leader"])
     expect(later?.missing[0]?.why).toContain("no saved markets")
+  })
+})
+
+describe("the live days", () => {
+  const forwardOn = async (
+    dataset: string,
+    { lookAfter = 14, again = dataset, lines = admitted() } = {}
+  ) => {
+    const setup = {
+      ...{ ...base, lines, datasets: { GOOD: dataset } },
+      now: FIRST + 47 * DAY,
+    }
+    const { days: found } = AGREEMENT
+    Object.assign(AGREEMENT, { days: lookAfter })
+    try {
+      const line = await readForward(setup, FIRST + 44 * DAY)
+      const more = { datasets: { GOOD: again }, lines: [...lines, line!] }
+      const other = { ...setup, ...more, now: setup.now + 1 }
+      const said = await witness(other, line!.at)
+      const { candidates } = bookOf([...lines, line!, said], BOOK)
+      return { line, leader: candidates.get("leader") }
+    } finally {
+      Object.assign(AGREEMENT, { days: found })
+    }
+  }
+  const leads = [{ id: "leader", admittedAt: ADMITTED }]
+
+  it("say that the edge is there, and let nobody in to real money out of saved days", async () => {
+    const { line, leader } = await forwardOn("good")
+    expect(line).toMatchObject({ live: "saved", agreed: leads, doubted: [] })
+    expect(leader).toMatchObject({ admittedTo: "paper", isDisputed: false })
+  })
+
+  it("put it in doubt when the edge is not there", async () => {
+    const { line, leader } = await forwardOn("turned")
+    expect(line).toMatchObject({ agreed: [], doubted: leads })
+    expect(leader).toMatchObject({
+      ...{ state: "in doubt", admittedTo: null, isDisputed: false },
+    })
+  })
+
+  it("are disputed when the witness finds something else in them", async () => {
+    const { leader } = await forwardOn("good", { again: "turned" })
+    expect(leader?.isDisputed).toBe(true)
+  })
+
+  it("are not all there while a contract that opened on them is open", async () => {
+    // The 19 days end with the last one that is asked for.
+    const { line } = await forwardOn("good", { lookAfter: 19 })
+    expect(line?.agreed).toEqual(leads)
+    const late = await forwardOn("late", { lookAfter: 19 })
+    expect(late.line).toMatchObject({ agreed: [], doubted: [], missing: [] })
+  })
+
+  it("are more for a reading of more days", async () => {
+    const lines = admitted().map((line) =>
+      line.kind === "started" ? { ...line, days: daysFrom(-34, 56) } : line
+    )
+    const { line } = await forwardOn("good", { lines })
+    expect(line).toMatchObject({ agreed: [], doubted: [], missing: [] })
   })
 })
 

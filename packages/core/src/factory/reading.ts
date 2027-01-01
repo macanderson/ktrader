@@ -14,7 +14,7 @@
  *   worthless program that bet large until its own result cleared the bar passed 41 of 200 times before that.
  *
  * Decided by the lead session, 1 January 2027 (no ADR number: cloud session), after readings of a known result
- * were seen, and carried by a test on made-up days (`live/src/factory/numbers-study.ts`): fakes and plants are
+ * were seen, and carried by a test on made-up days (`numbers-study.ts` at commit 462d31c0): fakes and plants are
  * no tries. The bar guards against a lucky one among those that could be admitted, and a planted one never can be.
  */
 import type { BacktestStats, BacktestTrade } from "../backtest"
@@ -31,7 +31,7 @@ import { PRICE_ONE } from "../units"
 import type { Word } from "./planted-batch"
 import { ProgramError, runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
-import { mostInRound } from "./rounds"
+import { byRoundDay, mostInRound } from "./rounds"
 
 /** One item as the judge meets it: every one is a program by now, so none shows what it is. */
 export interface ReadItem extends Pick<
@@ -113,9 +113,10 @@ export function steadiness(
  * risks the same each day and holds to the result.
  */
 export function readingStats(
-  trades: readonly BacktestTrade[],
+  all: readonly BacktestTrade[],
   days: number
 ): BacktestStats {
+  const trades = byRoundDay(all)
   const stats = summarize(trades)
   const error = standardError(stats)
   if (error === null || stats.pnl <= 0) return stats
@@ -147,10 +148,20 @@ export function wordOf(
   days: number
 ): { word: Word; stats: BacktestStats; errors: number } {
   const stats = readingStats(trades, days)
-  const { errors, clears } = triesBar(stats, tries)
-  const isEnough = stats.trades >= MIN_TRADES && stats.days >= MIN_DAYS
-  return { word: isEnough && clears ? "passed" : "not passed", stats, errors }
+  return {
+    word: wordAt(stats, tries),
+    stats,
+    errors: triesBar(stats, tries).errors,
+  }
 }
+
+/** The word of these numbers at the bar of so many tries. */
+export const wordAt = (stats: BacktestStats, tries: number): Word =>
+  stats.trades >= MIN_TRADES &&
+  stats.days >= MIN_DAYS &&
+  triesBar(stats, tries).clears
+    ? "passed"
+    : "not passed"
 
 export function readItem(
   { start, from, most, ...days }: ReadItem,
@@ -178,8 +189,7 @@ export function readItem(
       hasEnded: true,
     }
   }
-  const counted = days.trades.filter(({ openTs }) => openTs >= from)
-  if (most !== undefined && mostInRound(counted, trades) > most) {
+  if (most !== undefined && mostInRound(trades) > most) {
     const error = "It bought more contracts in one round than it said."
     return { word: "broken", numbers: { error }, trades }
   }
