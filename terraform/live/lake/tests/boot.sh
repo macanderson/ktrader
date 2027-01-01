@@ -36,7 +36,7 @@ if grep -qs '^package main' "$root"/apps/lake/*.go && grep -qs '"health"' "$root
   cp -R "$root/apps/lake/." "$work/repo/apps/lake"
 else
   program="the stand-in for apps/lake"
-  cp -R "$lake/tests/stand-in/." "$root/apps/lake/door" "$work/repo/apps/lake"
+  cp -R "$lake/tests/stand-in/." "$root/apps/lake/door" "$root/apps/lake/ask" "$work/repo/apps/lake"
 fi
 git -C "$work/repo" init --quiet
 git -C "$work/repo" add --all
@@ -179,6 +179,25 @@ door() {
 rows
 door
 ! inside runuser -u ktrader-lake -- cat /etc/ktrader/login/judge 2>/dev/null || fail "The loader's user can read the password of judge."
+
+# `lake ask` (apps/lake/ask, whose own test has every way around it): root asks as author, and what a
+# session's document runs asks as the login of that document, with that login's password alone.
+purpose="a first boot on a made-up machine"
+question="SELECT currentUser(), count() FROM lake.quotes"
+[[ $(inside lake ask "$question" --format TSV --purpose "$purpose") == $'author\t1' ]] ||
+  fail "lake ask on the server has to ask as author, who gets the old row alone: $(inside lake ask "$question" --format TSV --purpose "$purpose" 2>&1)"
+for pair in author:judge author:loader judge:author judge:loader; do
+  ! inside runuser -u "lake-${pair%:*}" -- cat "/etc/ktrader/login/${pair#*:}" 2>/dev/null ||
+    fail "The user lake-${pair%:*} can read the password of ${pair#*:}."
+done
+packed() { printf %s "$1" | base64 --wrap 0; }
+request=1.$(packed "$question").$(packed "$purpose").$(packed TSV).$(packed lake)
+session() { # login: the command of that login's document with the request in it, as Session Manager runs it
+  sed "s/\${login}/$1/g" "$root/apps/lake/ask/session.json.tpl" | jq --raw-output .properties.linux.commands | sed "s|{{ request }}|$request|"
+}
+answer() { inside sh -c "$(session "$1")" | sed '1,2d;$d' | base64 --decode | gzip --decompress; }
+[[ $(answer author) == $'author\t1' ]] || fail "The document of author has to ask as author: $(inside sh -c "$(session author)" 2>&1 | head -n 5)"
+[[ $(answer judge) == $'judge\t2' ]] || fail "The document of judge has to ask as judge: $(inside sh -c "$(session judge)" 2>&1 | head -n 5)"
 inside systemctl restart ktrader-lake-door
 said=$(inside journalctl --unit ktrader-lake-door --output cat --no-pager)
 grep -Eq '^aws s3 cp --only-show-errors [^ ]+ s3://ktrader-lake-123456789012/log/reads/date=[0-9-]{10}/[0-9a-f-]{36}\.parquet$' <<<"$said" ||

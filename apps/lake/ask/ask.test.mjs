@@ -487,8 +487,11 @@ test("neither author nor judge gets a sealed row through s3(), another function 
         const got = await ask(may, [`SELECT * FROM ${way}`])
         assert.equal(got.code, 1, `${may}: ${way} gave ${got.text}`)
         assert.equal(got.text, "", way)
-        assert.match(got.err, /ACCESS_DENIED|UNKNOWN_TABLE|READONLY|CANNOT_EXTRACT_TABLE_STRUCTURE/,
-          way)
+        assert.match(
+          got.err,
+          /ACCESS_DENIED|UNKNOWN_TABLE|READONLY|CANNOT_EXTRACT_TABLE_STRUCTURE/,
+          way
+        )
       })
     )
     // The sealed database as the one that is asked when the question names none.
@@ -558,10 +561,7 @@ test("the program on the server never asks as loader, and refuses a user without
   const request = `1.${packed("SELECT currentUser()")}.${packed(PURPOSE)}.${packed("TSV")}.${packed("lake")}`
   const unpacked = (stdout) =>
     execFileSync("gzip", ["--decompress"], {
-      input: Buffer.from(
-        stdout.split("\n").slice(2, -2).join(""),
-        "base64"
-      ),
+      input: Buffer.from(stdout.split("\n").slice(2, -2).join(""), "base64"),
     }).toString()
 
   const onlyLoader = join(folder, "logins", "loader")
@@ -659,9 +659,7 @@ test("a question arrives as it was written, with its parameters, and writes no f
   })
   assert.deepEqual([piped.code, piped.text], [0, "1\n"])
   const file = join(folder, "written.tsv")
-  const written = await ask("author", [
-    `SELECT 1 INTO OUTFILE '${file}'`,
-  ])
+  const written = await ask("author", [`SELECT 1 INTO OUTFILE '${file}'`])
   assert.equal(written.code, 1, written.text)
   assert.ok(
     !existsSync(file) || readFileSync(file).length === 0,
@@ -843,7 +841,10 @@ test("the ten questions of ../README.md run as author on the made-up rows, and e
       assert.equal(got.code, 0, `${number}. ${title}\n${got.err}`)
       const lines = got.text.trimEnd().split("\n")
       assert.ok(lines.length >= 2, `${number}. ${title}: no row\n${got.text}`)
-      assert.ok(!/\bfrom\s+(?!lake\.|system\.columns)/i.test(sql), `${number}: it names its table as lake.<table>`)
+      assert.ok(
+        !/\bfrom\s+(?!lake\.|system\.columns)/i.test(sql),
+        `${number}: it names its table as lake.<table>`
+      )
     })
   )
 })
