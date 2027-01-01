@@ -744,7 +744,7 @@ export const CAPABILITIES = {
   experiments_list: capability({
     title: "List experiments",
     description:
-      'Every research experiment that was registered, the one registered last first: its id, title, subject, what set it apart from the others on its subject, the data it read, how it stands, its verdict and the first line of its result. Call it before you plan any study, with the subject or a word of the question, so that nothing is tested twice. experiment_read has one of them whole. It answers with a page and with "older" for the next one.',
+      'Every research experiment that was registered, the one registered last first: its id, title, subject, hypothesis, what set it apart from the others on its subject, the data it read, how it stands, its verdict, the first lines of its result and of how likely luck alone does as well, and when it was registered. "subjects" counts the experiments on each subject, whatever you ask for. Call it before you plan any study, with the subject or a word of the question, so that nothing is tested twice. experiment_read has one of them whole. It answers with a page and with "older" for the next one.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -766,7 +766,7 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe('"older" of the answer before, for the next page.'),
-      most: z.int().min(1).max(100).default(50),
+      most: z.int().min(1).max(100).default(30),
     }),
   }),
   experiment_read: capability({
@@ -1550,6 +1550,22 @@ export const CAPABILITIES = {
         "shepherd",
         "underlying-values",
       ]),
+    }),
+  }),
+  changes_list: capability({
+    title: "List what was changed",
+    description:
+      'One log of every tweak to the trading, newest first: strategy versions published, bots made, started, stopped, moved or given other strategies, money, limits and settings, whoever did it, a person on a page or an agent through a capability. Each entry says when, who or what did it, which bot it is about, whether it was made and what came of it. Registered experiments are in experiments_list, and approvals_list has the changes by agents alone. It answers with a page and with "older" for the next one.',
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      before: z
+        .string()
+        .max(2_000)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+      most: z.int().min(1).max(100).default(30),
     }),
   }),
   approvals_list: capability({

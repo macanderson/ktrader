@@ -9,16 +9,20 @@ import type {
   ExperimentLinks,
   ExperimentVariation,
 } from "@ktrader/core/experiments"
-import type { Db } from "@ktrader/db"
+import type { Db, SubjectCount, Viewer } from "@ktrader/db"
 import {
+  countExperiments,
+  type ExperimentQuery,
   listExperiments,
   NO_EXPERIMENT_REGISTRY,
   readExperiment,
 } from "@ktrader/db"
+import type { Caller } from "@ktrader/live/jobs/seal"
 
 import type { Answer } from "../http"
 import { type Context, no, type Readers, yes } from "./handler"
 import { at } from "./plain"
+import { isSealedExperiment, SEALED_RESULT } from "./sealed-experiments"
 
 /** What every experiment capability answers until migration 0015 is in the database. */
 export const NO_REGISTRY: Answer<never> = no(
@@ -36,7 +40,9 @@ const NO_DATABASE: Answer<never> = no(
 /** The database that holds the registry, or why there is none. */
 export async function registryDb({
   tools,
-}: Pick<Context, "tools">): Promise<Answer<Db>> {
+}: {
+  tools: Pick<Context["tools"], "openDb">
+}): Promise<Answer<Db>> {
   const db = await tools.openDb()
   return db ? yes(db) : NO_DATABASE
 }
@@ -78,46 +84,96 @@ export const linkWords = (links: ExperimentLinks): string =>
     .filter((link) => link !== undefined)
     .join(", ") || "None"
 
+/**
+ * What a reader gets of an experiment. An agent gets no result from the weeks that are shut
+ * for agents, and is told so in its place: how the experiment stands stays known, so nobody
+ * runs it twice.
+ */
+const shownTo = (caller: Caller, one: Experiment): Experiment =>
+  one.result !== null && isSealedExperiment(one.data, caller)
+    ? { ...one, result: SEALED_RESULT, luck: null, verdict: null }
+    : one
+
 /** An experiment as the list shows it: enough to tell whether it is worth reading. */
 const short = (one: Experiment) => ({
   id: one.id,
   title: one.title,
   subject: one.subject,
+  hypothesis: clipped(one.hypothesis),
   variation: one.variation,
   data: one.data,
   status: one.status,
   verdict: one.verdict,
   result: firstLine(one.result),
+  luck: firstLine(one.luck),
+  registered: at(one.createdTs),
 })
+export type ShortExperiment = ReturnType<typeof short>
 
 const whole = ({ createdTs, updatedTs, ...told }: Experiment) => ({
   ...told,
   registered: at(createdTs),
   changed: at(updatedTs),
 })
+export type WholeExperiment = ReturnType<typeof whole>
+
+/** What the registry is read with. The Research page brings the same (`app/research/load.ts`). */
+export interface RegistryContext {
+  viewer: Viewer
+  tools: Pick<Context["tools"], "openDb">
+  caller: Caller
+}
+
+export interface ExperimentsPage {
+  older: string | null
+  /** Of the whole registry, whatever the filters. */
+  subjects: SubjectCount[]
+  experiments: ShortExperiment[]
+}
+
+/** What `experiments_list` answers, and the Research page shows. */
+export async function experimentsPage(
+  query: ExperimentQuery,
+  context: RegistryContext
+): Promise<Answer<ExperimentsPage>> {
+  const db = await registryDb(context)
+  if (!db.ok) return db
+  const [page, subjects] = await Promise.all([
+    listExperiments(db.value, context.viewer, query),
+    countExperiments(db.value, context.viewer),
+  ])
+  if (page === NO_EXPERIMENT_REGISTRY || subjects === NO_EXPERIMENT_REGISTRY)
+    return NO_REGISTRY
+  // The experiments come last: a model is given the beginning of a long answer only (`forModel`).
+  return yes({
+    older: page.next,
+    subjects,
+    experiments: page.rows.map((one) => short(shownTo(context.caller, one))),
+  })
+}
+
+/** What `experiment_read` answers, and the page of one experiment shows. */
+export async function experimentWith(
+  id: string,
+  context: RegistryContext
+): Promise<Answer<WholeExperiment>> {
+  const db = await registryDb(context)
+  if (!db.ok) return db
+  const found = await readExperiment(db.value, context.viewer, id)
+  if (found === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+  return found ? yes(whole(shownTo(context.caller, found))) : noExperiment(id)
+}
 
 export const experimentReaders: Pick<
   Readers,
   "experiments_list" | "experiment_read"
 > = {
-  async experiments_list({ before, most, ...filters }, context) {
-    const db = await registryDb(context)
-    if (!db.ok) return db
-    const page = await listExperiments(db.value, context.viewer, {
-      ...filters,
-      cursor: before,
-      limit: most,
-    })
-    if (page === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
-    // The experiments come last: a model is given the beginning of a long answer only (`forModel`).
-    return yes({ older: page.next, experiments: page.rows.map(short) })
-  },
+  experiments_list: ({ before, most, ...filters }, { viewer, tools }) =>
+    experimentsPage(
+      { ...filters, cursor: before, limit: most },
+      { viewer, tools, caller: "agent" }
+    ),
 
-  async experiment_read({ id }, context) {
-    const db = await registryDb(context)
-    if (!db.ok) return db
-    const found = await readExperiment(db.value, context.viewer, id)
-    if (found === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
-    return found ? yes(whole(found)) : noExperiment(id)
-  },
+  experiment_read: ({ id }, { viewer, tools }) =>
+    experimentWith(id, { viewer, tools, caller: "agent" }),
 }
