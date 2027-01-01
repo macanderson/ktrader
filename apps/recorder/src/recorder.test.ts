@@ -942,6 +942,29 @@ describe("the nightly check", () => {
   })
 })
 
+describe("an index that Kalshi does not send", () => {
+  it("is a note in health for a coin that was added, so an update at the server is not taken back for it", async () => {
+    const test = await run({ indexIds: { BTC: "BRTI", NEAR: "NEARUSD_RTI" } })
+    await flowing(test)
+    test.clock.jump(6_000)
+    const at = test.clock.now()
+    test.exchange.index(64_001, at)
+    await until(
+      () => only(test.wal("INDEX"), "index").at(-1)?.ts === at,
+      "Bitcoin's reading"
+    )
+    // `comes_up` in deploy/aws/ktrader-recorder.sh reads `ok`.
+    expect(test.recorder.health()).toMatchObject({
+      ok: true,
+      problems: [],
+      notes: [
+        "The official index of NEAR is not arriving. The order books are recorded all the same.",
+      ],
+      index: { NEAR: null },
+    })
+  })
+})
+
 describe("exchanges this project may not use", () => {
   const coinbase: Exchange = {
     id: "coinbase",
