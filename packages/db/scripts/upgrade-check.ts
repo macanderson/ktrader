@@ -183,10 +183,14 @@ type SampleRows = Partial<
   Record<"ROWS" | "PLATFORM_ROWS" | "OTHER_ROWS", Record<string, rowsNow.Row>>
 >
 
-const listOf = (module: SampleRows): Record<string, rowsNow.Row> => ({
-  ...module.ROWS,
-  ...module.PLATFORM_ROWS,
-  ...module.OTHER_ROWS,
+const listOf = ({
+  ROWS,
+  PLATFORM_ROWS,
+  OTHER_ROWS,
+}: SampleRows): Record<string, rowsNow.Row> => ({
+  ...ROWS,
+  ...PLATFORM_ROWS,
+  ...OTHER_ROWS,
 })
 
 /**
