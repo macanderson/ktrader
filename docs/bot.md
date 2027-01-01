@@ -187,7 +187,9 @@ Every address about one bot takes `?bot=<id>`.
 - **The ledger** (`packages/core/src/records/run-ledger.ts`): one trade is one strategy on
   one side of one contract. It has what was bought, what was sold or that it was held to
   the close, the fees, the profit, and the edge at the trade: what a contract was worth by
-  the bot's odds minus what it cost with its fee. The edge comes from the signal log. A
+  the odds that its strategy goes by minus what it cost with its fee. The edge comes from the
+  signal log, which has both of our odds on every line: the blended ones lie near the price, so
+  they would show next to no edge for a strategy that buys by the model's own. A
   strategy that goes by the price alone has none. A sale of a later run of the bot shows
   in the trade of the run that bought, and the later run has no trade for it.
 - **Trades against the tests** (`againstTest` in
@@ -922,6 +924,23 @@ Decided on 31 December 2026 by the agent that built it, no ADR number: cloud ses
 list of open series and includes Bitcoin's hourly levels. Totals count a signal once. The bot keeps every turn, and the
 worth of the account on every signal.
 
+**A look at some days** (`bot_look`, `bot-look.ts`, `bot-pairs.ts` and `luck.ts` in `packages/core/src/records`,
+`apps/web/app/api/bot/look.ts`) holds what a bot traded against the prices it saw, its tests and luck.
+The days are in UTC, by the close of the contracts: a week unless asked otherwise. It only reads, and it
+is no gate and stops nothing. The signs of the watch ring (`docs/shepherd.md`), this tells the size.
+
+- _Growth_ is the capture ledger's (`growthOf`), for a day that the bot was on, and for a whole day at least.
+- _Luck_: the contracts are thrown again as if none was worth more than it cost, and luck is the share of
+  the throws that grow the account as much. Every doubt goes to luck, and it is never zero. Eleven
+  favorites at 99¢ that all won are luck nine times in ten. It is about one bot, so the best of several is as
+  good by luck more often.
+- _Averages_ are for one contract. What closes at the same moment is one observation. Each stands there for
+  all orders, for those from 70¢ up, and for each strategy.
+- _The price after a signal_ is told of open series only (`packages/live/src/capture/open-series.ts`). The
+  others are named.
+- _Real money against paper_ (`against`): the same strategy on the same side of the same contract, by the
+  price without the fee. The gate for real money is 0.3¢ (`REAL_OVER_PAPER`), and below 30 pairs nobody can tell.
+
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
 same. Orders, record, curve, signals and noted prices are then about those contracts alone,
@@ -1321,7 +1340,9 @@ whose order went out it gives, in price units of the side that was bought
 - `quoted`: the best offer at the decision.
 - `paid` and `paidWithFee`: the average price of what filled, without and with
   the fee.
-- `after`: the middle of the spread 1, 3 and 5 minutes later.
+- `after`: the middle of the spread 1, 3 and 5 minutes later. A side that is as good as won has no
+  offer any more, and one that is as good as lost no bid. From 90¢ up and from 10¢ down the empty
+  place counts as $1 or nothing, or the average would lack the favorites that went best.
 - `gain3m`: `after[180000] - paidWithFee`. This is gate 4 for one signal. Above
   zero, the contract was worth more three minutes later than it cost.
 
@@ -1332,8 +1353,8 @@ of 425 means 4.25 cents per contract.
 
 `gain3m` is null when nothing filled, or when there was no price to see three
 minutes later. The `quote` line then says why: the market had closed, the bot
-was not looking at that moment (a restart), the newest price was too old, or
-there was no bid or no ask.
+was not looking at that moment (a restart), or the newest price was too old. It is
+null as well when a side of the quote is missing at a price between 10¢ and 90¢.
 Count the nulls. Many of them mean that the answer rests on few signals.
 
 `paid - quoted` is what the order lost against the price it saw: slippage on an

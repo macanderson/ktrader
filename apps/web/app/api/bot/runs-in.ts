@@ -73,15 +73,17 @@ export async function readRunsIn(
     for (let at = begin; at <= end; at += PIECE) pieces.push(at)
     const lines = new Map<number, SignalEntry>()
     // A few at a time: a long span has many, and each can hold many files.
-    for (const some of chunks(pieces, PIECES_AT_ONCE)) {
+    for (let n = 0; n < pieces.length; n += PIECES_AT_ONCE) {
       const read = await Promise.all(
-        some.map((at) =>
-          readRunSignals(
-            ...([store, viewer] as const),
-            { id: run.id, startedTs: at, endedTs: Math.min(end, at + PIECE) },
-            status?.signals.seq ?? 0
+        pieces
+          .slice(n, n + PIECES_AT_ONCE)
+          .map((at) =>
+            readRunSignals(
+              ...([store, viewer] as const),
+              { id: run.id, startedTs: at, endedTs: Math.min(end, at + PIECE) },
+              status?.signals.seq ?? 0
+            )
           )
-        )
       )
       // Two pieces that lie side by side share the lines around their border.
       for (const entry of read.flat()) lines.set(entry.seq, entry)

@@ -9,13 +9,17 @@ const THROWS = 9_999
 const random = () => createRandom(7)
 
 /** Ten contracts of YES at `cents` without a fee, out of an account of $100. */
-const bought = (at: number, cents: number, more: Partial<Thrown> = {}) =>
-  ({
-    ...{ ticker: `M-${at}-00`, result: `M-${at}`, closeTs: at, side: "yes" },
-    ...{ qty: 10 * CONTRACT, cost: 10 * CONTRACT * cents * CENT },
-    ...{ chance: cents / 100, worth: 100_000_000 },
-    ...more,
-  }) as Thrown
+const bought = (
+  at: number,
+  cents: number,
+  more: Partial<Thrown> = {}
+): Thrown => ({
+  ...{ ticker: `M-${at}-00`, result: `M-${at}`, closeTs: at },
+  side: "yes",
+  ...{ qty: 10 * CONTRACT, cost: 10 * CONTRACT * cents * CENT },
+  ...{ chance: cents / 100, worth: 100_000_000 },
+  ...more,
+})
 const wins = (trades: readonly Thrown[]): number =>
   trades.reduce(
     (sum, { qty, cost, worth }) =>

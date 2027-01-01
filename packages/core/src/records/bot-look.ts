@@ -1,8 +1,7 @@
 /**
  * The look at what a bot traded in some days: whether its orders paid what it saw, what the
  * contracts were worth three minutes later, what they made, and how likely luck alone does
- * as well. And whether two bots that trade the same strategy paid the same (`pairsOf`):
- * that is how real money is held against paper.
+ * as well. `bot-pairs.ts` holds two bots side by side.
  *
  * It only tells. `docs/bot.md`, "A look at some days", says how to read it.
  *
@@ -15,9 +14,8 @@ import { signalCosts } from "../bot"
 import { eventOf, growthOf, worthByResult } from "../capture/growth"
 import type { Growth } from "../capture/growth"
 import { errorsFor95 } from "../learning/margins"
-import type { Side } from "../market"
 import type { Random } from "../math/random"
-import { COMPARE_TRADES, ledgerStats } from "../strategy/compare"
+import { ledgerStats } from "../strategy/compare"
 import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Qty } from "../units"
 import { luckOf } from "./luck"
@@ -26,8 +24,6 @@ import type { LedgerTrade } from "./run-ledger"
 const DAY = 86_400_000
 /** From this price on a side is a favorite: where `learned-odds@12` and its kin begin to buy. */
 export const FAVORITE_FROM = 70 * CENT
-/** What real orders may pay above those on paper, on average: the gate for real money. */
-export const REAL_OVER_PAPER = 0.3 * CENT
 const THROWS = 9_999
 
 /** A run of the bot, with what it did in the days of the look or longer. */
@@ -124,12 +120,13 @@ export interface LookSpan {
   toTs: number
 }
 
-const UNKNOWN = "unknown"
+/** In place of the hash of a strategy that the run does not name. */
+export const UNKNOWN = "unknown"
 const hashOf = ({ legs }: LookedRun, leg: string | null): string =>
   legs.find(({ id }) => id === leg)?.hash ?? UNKNOWN
 
 /** A trade whose signal is missing has no close. It then counts by its last fill. */
-const closeOf = ({ closeTs, bought }: LedgerTrade): number =>
+export const closeOf = ({ closeTs, bought }: LedgerTrade): number =>
   closeTs ?? bought.toTs
 
 /** An average by contracts. What closed at the same moment is one observation. */
@@ -215,7 +212,7 @@ const limitOf = ({ side, order: { price } }: Order["line"]): number =>
   side === "yes" ? price : PRICE_ONE - price
 
 /** Everything that the runs did on contracts of the span. */
-function readRuns(
+export function readRuns(
   runs: readonly LookedRun[],
   { fromTs, toTs }: LookSpan
 ): { signals: Signal[]; orders: Order[]; trades: Trade[] } {
@@ -372,100 +369,5 @@ export function lookAt(
             taken: sum.taken + one.taken,
             onOffer: sum.onOffer + one.onOffer,
           })),
-  }
-}
-
-export interface LookPairs {
-  /** What the first bot paid above the other, in price units and without the fee, over the trades that both made. Each pair counts the same. */
-  over: LookAverage | null
-  /** Whether that stays within `REAL_OVER_PAPER`. Null while the margin leaves it open, and with fewer pairs than `COMPARE_TRADES`. */
-  isWithin: boolean | null
-  /** Trades that only one of them made while both traded that strategy there. */
-  onlyFirst: number
-  onlyOther: number
-}
-
-/** Whether a bot traded this strategy on this series at that moment. */
-const wasOn = (
-  runs: readonly LookedRun[],
-  hash: string,
-  series: string,
-  ts: number
-): boolean =>
-  runs.some(
-    ({ fromTs, toTs, legs }) =>
-      fromTs <= ts &&
-      ts <= toTs &&
-      legs.some((leg) => leg.hash === hash && leg.trades(series))
-  )
-
-/**
- * The same trades of two bots side by side: one strategy on one side of one contract.
- *
- * @param seriesOf The series that a ticker belongs to.
- */
-export function pairsOf(
-  first: readonly LookedRun[],
-  other: readonly LookedRun[],
-  span: LookSpan,
-  seriesOf: (ticker: string) => string
-): LookPairs {
-  const nameOf = (hash: string, ticker: string, side: Side): string =>
-    `${hash} ${ticker} ${side}`
-  /** Each trade once. What two runs of a bot bought there is one trade here. */
-  const merged = (runs: readonly LookedRun[]) => {
-    const found = new Map<
-      string,
-      { trade: LedgerTrade; hash: string; value: number; qty: number }
-    >()
-    for (const { hash, trade } of readRuns(runs, span).trades) {
-      if (hash === UNKNOWN) continue
-      const name = nameOf(hash, trade.ticker, trade.side)
-      const known = found.get(name) ?? { trade, hash, value: 0, qty: 0 }
-      known.value += trade.bought.value
-      known.qty += trade.bought.qty
-      found.set(name, known)
-    }
-    return found
-  }
-  const [mine, theirs] = [merged(first), merged(other)]
-  const alone = (
-    own: typeof mine,
-    others: typeof mine,
-    runs: readonly LookedRun[]
-  ): number =>
-    [...own].filter(
-      ([name, { trade, hash }]) =>
-        !others.has(name) &&
-        wasOn(runs, hash, seriesOf(trade.ticker), trade.bought.fromTs)
-    ).length
-  const over = averageOf(
-    [...mine].flatMap(([name, { trade, value, qty }]) => {
-      const twin = theirs.get(name)
-      return twin
-        ? [
-            {
-              closeTs: closeOf(trade),
-              value: value / qty - twin.value / twin.qty,
-              qty: 1,
-            },
-          ]
-        : []
-    })
-  )
-  // Two pairs at the same prices have no margin at all, and show nothing.
-  const margin = over && over.count >= COMPARE_TRADES ? over.margin : null
-  return {
-    over,
-    isWithin:
-      over === null || margin === null
-        ? null
-        : over.average + margin <= REAL_OVER_PAPER
-          ? true
-          : over.average - margin > REAL_OVER_PAPER
-            ? false
-            : null,
-    onlyFirst: alone(mine, theirs, other),
-    onlyOther: alone(theirs, mine, first),
   }
 }

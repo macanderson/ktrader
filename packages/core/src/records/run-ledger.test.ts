@@ -9,6 +9,7 @@ import {
 } from "../bot"
 import type { Side } from "../market"
 import type { SetPlan } from "../plan-legs"
+import type { Entry } from "../rule"
 import { LEARNED_ODDS } from "../rules/learned-odds"
 import { onYesScale } from "../rules/side"
 import { CENT, CONTRACT } from "../units"
@@ -296,25 +297,26 @@ describe("the edge at the trade", () => {
     ) as [LedgerFill, LedgerFill, LedgerFill]
     const { entry } = LEARNED_ODDS
     if (entry.kind !== "edge") throw new Error("The rule goes by its odds.")
-    const plan = {
+    const entries: Entry[] = [
+      { ...entry, odds: "blended" },
+      { ...entry, odds: "model" },
+      { kind: "leader", pick: "leader" },
+    ]
+    const plan: SetPlan = {
       kind: "set",
-      legs: [
-        { ...entry, odds: "blended" } as const,
-        { ...entry, odds: "model" } as const,
-        { kind: "price" } as never,
-      ].map((entry, at) => ({
+      legs: entries.map((one, at) => ({
         id: ["a", "b", "c"][at] ?? "",
-        rule: { ...LEARNED_ODDS, entry },
+        rule: { ...LEARNED_ODDS, entry: one },
         markets: [],
       })),
-    } satisfies SetPlan
+    }
     const lines = [one, two, three].map((bought) => ({
       ...signal(bought, "yes", 0.9),
       blended: 0.62,
     })) as SignalLine[]
     const byLeg = Object.fromEntries(
       ledger([one, two, three], { plan, lines }).map((trade) => [
-        trade.leg,
+        String(trade.leg),
         trade.odds,
       ])
     )

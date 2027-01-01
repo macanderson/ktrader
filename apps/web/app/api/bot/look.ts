@@ -4,13 +4,14 @@
  * and keeps nothing, so a day can be looked at again while its runs are there.
  */
 import { createRandom } from "@ktrader/core/math/random"
-import { lookAt, pairsOf } from "@ktrader/core/records/bot-look"
+import { lookAt } from "@ktrader/core/records/bot-look"
 import type {
   BotLook,
   LookedRun,
-  LookPairs,
   LookSpan,
 } from "@ktrader/core/records/bot-look"
+import { pairsOf } from "@ktrader/core/records/bot-pairs"
+import type { LookPairs } from "@ktrader/core/records/bot-pairs"
 import { isDay } from "@ktrader/core/records/period"
 import { againstTest } from "@ktrader/core/strategy/against-test"
 import type { AgainstTest } from "@ktrader/core/strategy/against-test"
