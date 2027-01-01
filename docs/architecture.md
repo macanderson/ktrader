@@ -962,6 +962,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `DATABASE_OWNER_URL`                                  | web      | The login of the deploy step (`packages/db/scripts/README.md`)      |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                                 |
+| `CONTENT_POLICY`                                      | web      | `block` makes the content policy block (`docs/web-on-aws.md`)       |
 | `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store                             |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                                      |
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                                  |
