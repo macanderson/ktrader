@@ -169,6 +169,7 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   readExperiment: (who) =>
     personal.readExperiment(db, who, experimentWish().id),
   listExperiments: (who) => personal.listExperiments(db, who),
+  countExperiments: (who) => personal.countExperiments(db, who),
 }
 
 describe("every function", () => {
