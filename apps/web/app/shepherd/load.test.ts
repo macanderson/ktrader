@@ -82,6 +82,7 @@ it("has each wake with its report in parts and the changes of its own", async ()
       startedTs: NOW - HOUR,
       isOver: true,
       alarms: ["Ether fades"],
+      isResearch: false,
       report: [
         { name: "Money", text: "$1.20." },
         { name: "Changes", text: "none." },

@@ -365,7 +365,10 @@ describe("ktrader-web", () => {
         fake("date", "echo 08")
         fake(
           "git",
-          `[[ $* == *rev-list* ]] && printf '%s\\n' ${NEWEST} ${MIDDLE} ${OLDEST}; exit 0`
+          // As long as the real list: git dies of a reader that stops at the first match.
+          `[[ $* == *rev-list* ]] || exit 0
+          printf '%s\\n' ${NEWEST} ${MIDDLE} ${OLDEST}
+          exec seq -f '%040.0f' 1 5000`
         )
         fake(
           "docker",
@@ -409,6 +412,21 @@ describe("ktrader-web", () => {
         expect(run("follow").status).toBe(0)
         expect(steps()).toEqual([])
         writeFileSync(at("etc/web.env"), "PORT=3123\nKTRADER_JOBS=off\n")
+        expect(run("follow").status).toBe(0)
+        expect(steps()).toContain("restart")
+      })
+
+      it("waits while the shepherd is awake, and comes once it sleeps", () => {
+        world(OLDEST, [NEWEST])
+        fake(
+          "systemctl",
+          '[[ $* == *list-units*ktrader-web-run-shepherd-* ]] && echo "ktrader-web-run-shepherd-1.service loaded active running" || true'
+        )
+        const { status, said } = run("follow")
+        expect(status).toBe(0)
+        expect(said).toContain("The shepherd is awake")
+        expect(steps()).toEqual([])
+        fake("systemctl", "")
         expect(run("follow").status).toBe(0)
         expect(steps()).toContain("restart")
       })
