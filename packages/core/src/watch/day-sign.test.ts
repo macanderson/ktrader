@@ -15,6 +15,7 @@
 import { describe, expect, it } from "vitest"
 
 import { createRandom } from "../testing/random"
+import { madeUpSignDays } from "../testing/sign-days"
 import {
   addSignDay,
   daySignLine,
@@ -71,35 +72,6 @@ function feed(
 const after = (steps: readonly DaySignStep[]): DaySign =>
   steps.at(-1)?.sign ?? startDaySign()
 
-const KINDS = ["quiet", "middle", "wild"]
-
-/**
- * Made-up days: a level for each kind, chance around it, and now and then a day
- * without a reading. Days of one kind can change places while `shape` is 1.
- *
- * @param shape What each day's value is multiplied by. Its argument counts the days from 0.
- * @param stay The chance that a day simply keeps the kind of the day before, so that kinds come in runs. 0: every day draws its kind anew.
- */
-function madeUp(
-  seed: number,
-  days: number,
-  shape: (at: number) => number = () => 1,
-  stay = 0
-): SignDay[] {
-  const random = createRandom(seed)
-  let last = 0
-  return Array.from({ length: days }, (_, at) => {
-    const kind =
-      stay > 0 && at > 0 && random.uniform() < stay
-        ? last
-        : Math.floor(random.uniform() * 3)
-    last = kind
-    const value =
-      (0.4 + 0.15 * kind) * Math.exp(0.15 * random.normal()) * shape(at)
-    return day(at + 1, random.uniform() < 0.03 ? null : value, KINDS[kind])
-  })
-}
-
 /** In how many of `series` made-up series the sign rang at all. */
 function rang(
   rule: DaySignRule,
@@ -110,7 +82,10 @@ function rang(
 ): number {
   let count = 0
   for (let seed = 1; seed <= series; seed++) {
-    const steps = feed({ ...rule, seed }, madeUp(seed, days, shape, stay))
+    const steps = feed(
+      { ...rule, seed },
+      madeUpSignDays(seed, days, shape, stay)
+    )
     if (after(steps).alarms > 0) count++
   }
   return count
@@ -445,7 +420,10 @@ describe("on made-up days that can change places", () => {
     let sum = 0
     let lowTenth = 0
     for (let seed = 1; seed <= 20; seed++)
-      for (const { high } of feed({ ...WEEKS, seed }, madeUp(seed, 800))) {
+      for (const { high } of feed(
+        { ...WEEKS, seed },
+        madeUpSignDays(seed, 800)
+      )) {
         if (high === null) continue
         places++
         sum += high
@@ -484,7 +462,7 @@ describe("on made-up days that can change places", () => {
       let days = 0
       for (let seed = 1; seed <= 40; seed++) {
         const rule = { ...WEEKS, gapDays, fillDays: 56 + gapDays, seed }
-        const sign = after(feed(rule, madeUp(seed, 1000)))
+        const sign = after(feed(rule, madeUpSignDays(seed, 1000)))
         alarms += sign.alarms
         days += sign.counted + sign.refused
       }
@@ -502,11 +480,14 @@ describe("when the level falls", () => {
   const slide = (at: number): number =>
     Math.max(0.5, 1 - (0.5 * (at - 200)) / 250)
 
-  it("rings within three weeks after the level is halved, then starts again at zero", () => {
+  it("with a run length of one year rings within three weeks after the level is halved, then starts again at zero", () => {
     const rule = { ...WEEKS, runLength: YEAR }
     let soon = 0
     for (let seed = 1; seed <= 30; seed++) {
-      const steps = feed({ ...rule, seed }, madeUp(seed, 330, halvedFrom(300)))
+      const steps = feed(
+        { ...rule, seed },
+        madeUpSignDays(seed, 330, halvedFrom(300))
+      )
       const rung = steps.find(({ alarm }) => alarm)
       if (rung === undefined) continue
       const { sign, level } = rung
@@ -553,7 +534,7 @@ describe("when the kinds of day come in runs", () => {
     let counted = 0
     let tooFew = 0
     for (let seed = 1; seed <= 20; seed++) {
-      const days = madeUp(seed, 1000, () => 1, stay)
+      const days = madeUpSignDays(seed, 1000, () => 1, stay)
       for (const { outcome } of feed({ ...rule, seed }, days)) {
         if (outcome === "counted") counted++
         if (outcome === "too_few_same") tooFew++
@@ -665,7 +646,7 @@ describe("when days lean on the day before", () => {
   )
 
   it("rings at the run length times the factor, and tells its way to that line", () => {
-    const days = madeUp(5, 200, (at) => (at >= 150 ? 0.5 : 1))
+    const days = madeUpSignDays(5, 200, (at) => (at >= 150 ? 0.5 : 1))
     const plain = feed({ ...WEEKS, runLength: 800 }, days)
     const split = feed({ ...WEEKS, runLength: 50, leanFactor: 16 }, days)
     expect(daySignLine({ runLength: 50, leanFactor: 16 })).toBe(800)
@@ -677,7 +658,7 @@ describe("when days lean on the day before", () => {
 
 describe("a sign that was stored", () => {
   it("goes on the same after it was written as JSON and read again", () => {
-    const days = madeUp(5, 200, (at) => (at >= 150 ? 0.5 : 1))
+    const days = madeUpSignDays(5, 200, (at) => (at >= 150 ? 0.5 : 1))
     const whole = feed(WEEKS, days)
     const first = after(feed(WEEKS, days.slice(0, 120)))
     const stored = JSON.parse(JSON.stringify(first)) as DaySign

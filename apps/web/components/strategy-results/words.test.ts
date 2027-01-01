@@ -480,11 +480,12 @@ describe("the words of the K scores", () => {
 
   it("says what each score is read from", () => {
     expect(kScoreWords(scores)).toEqual({
-      profit: "In the middle of 2,000 replays, $100 became $1,740 in 90 days.",
+      profit:
+        "The score goes by the middle one of 2,000 replays: $100 became $1,740 in 90 days. The range says how far others ended from it.",
       safety:
         "91 of 100 replays ended above $100. 0 of 100 died. A typical one fell 47% from its high on the way.",
       short: {
-        profit: "$100 became $1,740 in 90 days",
+        profit: "By the middle one of the replays",
         safety: "91 of 100 replays made money",
       },
       warning: null,
