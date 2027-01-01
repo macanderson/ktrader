@@ -50,8 +50,7 @@ only what someone who works in this repository should know first.
 
 ## Waiting for the owner
 
-- A yes to the update of the bot's server: [#102](https://github.com/macanderson/ktrader/issues/102). Then a yes to the update of
-  the recorder's stack, which brings the bot's alarm: [data #83](https://github.com/macanderson/ktrader-data/issues/83).
+- A yes to the update of the recorder's stack, which brings the bot's alarm: [data #83](https://github.com/macanderson/ktrader-data/issues/83).
 - The start of the 90-day paper run: [data #22](https://github.com/macanderson/ktrader-data/issues/22).
 - A key for Kalshi's demo exchange: [data #72](https://github.com/macanderson/ktrader-data/issues/72).
 - Where a message goes when a scheduled job fails: [data #111](https://github.com/macanderson/ktrader-data/issues/111).
@@ -60,10 +59,10 @@ only what someone who works in this repository should know first.
 
 ## Not proven
 
-- The bot's template and script never ran against real AWS. CI builds its image
-  and checks that it refuses to start without its keys. The handover during an
-  update is tested with made-up time, not with two containers. Its memory limit
-  rests on a measure with stand-ins.
+- Updates handed the paper bot over cleanly on the real server. Not seen there
+  yet: an update that fails, one with an order open, and `sudo ktrader-bot check`
+  afterwards. These run against stand-ins in CI only. The bot's memory limit
+  rests on a measure with stand-ins: [data #57](https://github.com/macanderson/ktrader-data/issues/57).
 - The demo exchange is proven against the stand-in only. Nobody knows yet whether
   Kalshi's own behaves the same (answers, timing, order groups, rate limits), or
   whether it lists the Bitcoin markets this bot trades, with the same tickers and

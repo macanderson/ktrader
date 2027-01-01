@@ -1259,18 +1259,9 @@ does this every 2,000 lines and once a day while it trades.
 
 **Reading every line.** On the Bot page, press **Check every line** in the panel
 **Signal log**. With the lines of some years that takes minutes. On the server it
-takes no page. `sudo ktrader-bot status` says in which place the bot runs. For place
-`a`:
-
-```bash
-sudo docker run --rm --read-only --tmpfs /tmp --memory 512m \
-  --cap-drop ALL --security-opt no-new-privileges \
-  --volume /run/ktrader/bot-a.env:/run/ktrader/bot.env:ro ktrader-bot:a \
-  node --env-file=/run/ktrader/bot.env --import tsx src/check-log.ts
-```
-
-It reads both logs, the paper bot's and the one of the bot with real money, and says
-for each how many lines it read and with which hash the log ends. The bot trades on.
+takes no page: `sudo ktrader-bot check`, which also looks at who trades
+(`docs/bot-on-aws.md`, "New versions"). It reads the log of every bot and says for each
+how many lines it read and with which hash the log ends. The bots trade on.
 
 **One file for each past month.** The bot joins the small files of a month once the month
 is over (in UTC) into `signals/months/<month>-<first line>-<last line>.jsonl.gz`. The

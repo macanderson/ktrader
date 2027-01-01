@@ -14,6 +14,11 @@ IMAGES=ghcr.io/macanderson/ktrader-bot
 PARTS=(apps/bot packages/contracts packages/core packages/db packages/feeds
   packages/kalshi packages/live packages/vault pnpm-lock.yaml)
 PROBLEM=/run/ktrader/release-problem
+# What a second bot may take while it waits for the lease, in MB. It is the sum of
+# memory.test.mjs beside this file, for as many bots as the docs promise.
+ROOM=580
+# .github/checks/bot-releases.sh names a file of its own.
+MEMORY_INFO=${MEMORY_INFO:-/proc/meminfo}
 # What the owner was told already, and the messages that wait to be sent. systemd names
 # the folder for the heartbeat. It is on the disk, so that a restart repeats nothing.
 MESSAGES=${STATE_DIRECTORY:-/var/lib/ktrader-bot}
@@ -201,6 +206,9 @@ web_health() {
   printf 'Authorization: Bearer %s' "$2" | health_of --proto '=https' --header @- "$1"
 }
 
+# Whether a recorder records for good on this server. Then it is asked itself. Its trial is not.
+records_here() { grep -qs '^RECORDER_DATA_DIR=.*/live$' /etc/ktrader/mode.env; }
+
 # Every five minutes: how the scheduled jobs and the recorder are doing, how fast the bots
 # are, and how far the server's clock is behind Kalshi's. The last two come from the
 # answer of heartbeat.mjs. Without the address
@@ -219,8 +227,7 @@ ask_health() {
   if [[ -n $address && -n $secret ]]; then
     jobs=$(web_health "$address/api/jobs/health" "$secret") || return 1
   fi
-  # A recorder that records for good on this server is asked itself. Its trial is not.
-  if grep -qs '^RECORDER_DATA_DIR=.*/live$' /etc/ktrader/mode.env; then
+  if records_here; then
     recorder=$(health_of http://127.0.0.1:8787/health) || return 1
   elif [[ -n $address && $jobs != null ]]; then
     recorder=$(web_health "$address/api/recorder/health" "$secret") || return 1
@@ -358,12 +365,28 @@ settle() {
   return 2
 }
 
+# Whether a second bot fits beside everything that runs, in memory and swap. Without room
+# the kernel ends the process that learns, and then maybe the bot that trades. The sign of
+# life takes its memory for some seconds only, so this looks for a minute.
+has_room() {
+  local free
+  for _ in {1..7}; do
+    free=$(awk '/^(MemAvailable|SwapFree):/ { sum += $2 } END { print int(sum / 1024) }' "$MEMORY_INFO")
+    ((free < ROOM)) || return 0
+    sleep 10
+  done
+  say "a second bot needs $ROOM MB for a minute or two, and $free MB are free." >&2
+  return 1
+}
+
 # Starts the version in the place that is not in use and moves the trading there.
-# 1 when it did not come up: then the old one has never stopped trading. 2 and 3 as in "settle".
+# 1 when it did not come up, and 4 when there was no room to start it: then the old one has
+# never stopped trading. 2 and 3 as in "settle".
 change_over() {
   local old new since second
   old=$(place)
   new=$(other_place)
+  has_room || return 4
   since=$(date +%s)
   if ! systemctl start "ktrader-bot@$new" || ! comes_up "$new" "$since"; then
     systemctl stop "ktrader-bot@$new" || true
@@ -391,6 +414,7 @@ why_not() {
   case $1 in
   2) echo "The other version started, but it did not trade. The one from before was started again, and nothing was traded for some minutes." ;;
   3) echo "The other version has started. Nobody can tell yet whether it trades, because file storage does not answer." ;;
+  4) echo "The server has too little free memory to run two versions at once, so the other one was not started. The one that trades never stopped. Try it again. If it happens again, see \"How much memory it has\" in docs/bot-on-aws.md." ;;
   *) echo "The other version did not start, so the one that trades never stopped." ;;
   esac
 }
@@ -597,6 +621,70 @@ releases() {
   done
 }
 
+# What has to be true after an update, also after one that failed: one place runs, both
+# bots trade, every line of the signal log is as it was written, and the recorder of this
+# server is well. Each says so itself, and one that is wrong does not hide the next.
+check() {
+  local now other left answer is_free="" ended=0 code=0
+  # One check at a time: a second one waits, because each takes memory from the bot's server.
+  # The container's client holds this lock too, so a check that was cut off keeps it while it reads.
+  install -d -m 700 /run/ktrader
+  exec 8>/run/ktrader/check.lock
+  flock --nonblock 8 || {
+    say "another check is under way. This one starts after it."
+    flock 8
+  }
+  # A move would be seen half way. The look for new versions has the lock for some seconds
+  # of each minute, and a move has it for longer. It is free again before the long part,
+  # so that a click on the Bot page does not wait for it.
+  for _ in {1..10}; do
+    if take_turn now; then is_free=yes && break; fi
+    sleep 3
+  done
+  [[ -n $is_free ]] || fail "the version is changing right now. Try it again in some minutes."
+  now=$(place)
+  other=$(other_place)
+  left=$(state_of "$other")
+  if [[ $(state_of "$now") != active ]]; then
+    say "WRONG: the bot in place $now does not run." && code=1
+  elif [[ $left != inactive && $left != failed ]]; then
+    say "WRONG: a second bot runs in place $other." && code=1
+  else
+    say "one bot runs, in place $now, commit $(commit_in "$now")."
+  fi
+  if trades 0; then
+    say "the bot on paper and the one with real money hold their leases."
+  else
+    say "WRONG: not both bots were seen trading." && code=1
+  fi
+  exec 9>&-
+  # One whose client was killed can have left this behind. Nobody else uses it now.
+  docker rm -f ktrader-bot-check >/dev/null 2>&1 || true
+  # It reads every line and writes only checkpoints. In the version that trades.
+  docker run --rm --name ktrader-bot-check \
+    --read-only --tmpfs /tmp \
+    --cap-drop ALL --security-opt no-new-privileges \
+    --memory 512m --cpu-shares 128 --log-driver none \
+    --mount "type=bind,source=/run/ktrader/bot-$now.env,target=/run/ktrader/bot.env,readonly" \
+    "ktrader-bot:$now" \
+    node --env-file=/run/ktrader/bot.env --import tsx src/check-log.ts || ended=$?
+  # 1 is the answer of check-log.ts. Any other number comes from Docker, Node or the kernel.
+  case $ended in
+  0) ;;
+  1) say "WRONG: the signal log does not add up, or it could not be read." && code=1 ;;
+  *) say "WRONG: the signal log was not read to its end, so nobody can tell whether it adds up. Its container ended with $ended." && code=1 ;;
+  esac
+  if records_here; then
+    answer=$(health_of http://127.0.0.1:8787/health) || answer=null
+    if jq -e '.status == 200 and .body.ok == true' <<<"$answer" >/dev/null; then
+      say "the recorder is well."
+    else
+      say "WRONG: the recorder is not well: $(jq -c . <<<"$answer")" && code=1
+    fi
+  fi
+  return "$code"
+}
+
 case "${1:-help}" in
 install)
   take_turn
@@ -644,7 +732,8 @@ finish-update)
   new=$(other_place)
   systemctl stop "ktrader-bot@$new"
   # What CI has tested, when it has. This server is slow at building.
-  fetch_image "$(git -C "$CODE" rev-parse HEAD)" || build
+  fetch_image "$(git -C "$CODE" rev-parse HEAD)" || build ||
+    fail "this version could not be fetched or built. The one that trades never stopped."
   fill "$new"
   code=0
   change_over || code=$?
@@ -695,6 +784,10 @@ message)
     "Messages from the bot's server arrive. This one was asked for with \"ktrader-bot message\"." ||
     fail "AWS did not take the message."
   ;;
+check)
+  check || fail "not all is as it should be. The lines that begin with WRONG say what."
+  say "all is as it should be."
+  ;;
 status)
   now=$(place)
   say "commit $(commit_in "$now")"
@@ -705,6 +798,8 @@ status)
 *)
   cat <<HELP
 ktrader-bot status             which version runs, and its last lines
+ktrader-bot check              after an update: one bot trades, its whole signal log adds up,
+                               and the recorder of this server is well
 ktrader-bot stop               end it cleanly until "start" or until the server starts again.
                                After five minutes AWS sends the message that it is silent
 ktrader-bot start              start it again
