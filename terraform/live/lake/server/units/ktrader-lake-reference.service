@@ -1,0 +1,28 @@
+[Unit]
+# apps/lake/reference. Here because it needs an address that no other reader of Kalshi's REST API shares, and
+# this machine has one of its own. So nothing else on this machine may ask that API.
+Description=Records what Kalshi tells only over REST
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=ktrader-reference
+EnvironmentFile=/etc/ktrader/reference.conf
+StateDirectory=ktrader-reference
+StateDirectoryMode=0700
+ExecStart=/usr/local/libexec/ktrader-lake-reference
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+TimeoutStopSec=90
+# ClickHouse comes first on this machine.
+Nice=5
+MemoryMax=4G
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

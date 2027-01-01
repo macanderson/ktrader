@@ -201,16 +201,25 @@ export {
   type ExperimentRecorded,
   type ExperimentRegistered,
   type ExperimentWish,
+  countExperimentLines,
   countExperiments,
   findExperimentClash,
   listExperiments,
   NO_EXPERIMENT_REGISTRY,
   type NoExperimentRegistry,
+  noteExperimentRepeat,
   readExperiment,
   recordExperimentResult,
   registerExperiment,
   type SubjectCount,
 } from "./experiments"
+export {
+  importExperiments,
+  type ImportPlan,
+  type ImportProblem,
+  type OldRecord,
+  planImport,
+} from "./experiments-import"
 export {
   type AccountScope,
   type Operator,
