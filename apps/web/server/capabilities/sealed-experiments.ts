@@ -99,6 +99,9 @@ type Seal =
   | readonly string[]
   | null
 
+/** The parts of `decides` that are left out. */
+const DECIDES_KEPT: readonly (keyof DecidingNumber)[] = ["bar", "baseline"]
+
 /**
  * Every field of an experiment, so a new one does not compile until somebody decides. What
  * tells two tests apart stays shown, or agents would test the same thing twice.
@@ -136,7 +139,7 @@ export const EXPERIMENT_SEAL: Readonly<Record<keyof Experiment, Seal>> = {
   testPlan: SEALED_TEXT,
   luckPlan: SEALED_TEXT,
   worth: SEALED_TEXT,
-  decides: ["bar", "baseline"] satisfies (keyof DecidingNumber)[],
+  decides: DECIDES_KEPT,
   followsId: "shown",
   notBefore: "shown",
   waitsFor: SEALED_TEXT,
@@ -203,13 +206,11 @@ const withhold = <T extends object>(
 
 /** The names of what is withheld. A part of a field is named `decides.bar`. */
 const withheldIn = (seal: Readonly<Record<string, Seal>>): string[] =>
-  Object.entries(seal).flatMap(([field, said]) =>
-    said === "shown"
-      ? []
-      : typeof said === "object" && said !== null
-        ? said.map((part) => `${field}.${part}`)
-        : [field]
-  )
+  Object.entries(seal).flatMap(([field, said]) => {
+    if (said === "shown") return []
+    if (typeof said !== "object" || said === null) return [field]
+    return said.map((part) => `${field}.${part}`)
+  })
 
 /** What the seal goes by. Whatever shows a part of an experiment has to read these two with it. */
 type Sealable = Pick<Experiment, "data" | "imported">

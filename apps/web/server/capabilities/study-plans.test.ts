@@ -34,7 +34,10 @@ describe("the hypothesis of a plan", () => {
       "# The hypotheses #\nIt pays.\n### More\nA lot.\n# Test",
       "It pays.\n### More\nA lot.",
     ],
-    ["## Hypothesis\n```\n# no heading\n```\n## Test", "```\n# no heading\n```"],
+    [
+      "## Hypothesis\n```\n# no heading\n```\n## Test",
+      "```\n# no heading\n```",
+    ],
     ["## Hypothesis\n<!-- write it here -->\nIt pays.", "It pays."],
   ])("is what stands under its heading: %j", (plan, text) => {
     expect(hypothesisOf(plan)).toBe(text)
