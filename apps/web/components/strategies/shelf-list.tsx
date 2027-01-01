@@ -171,34 +171,27 @@ function LineTrend({ line }: { line: ShelfLine | undefined }) {
   )
 }
 
-/** So many contract types stand in a row. The others are on its page. */
-const MOST_NAMED = 4
-
-/** The contract types that it is tested on, each with its own scores where there are several. */
+/**
+ * Every contract type that it is tested on, each with its own scores where there are several.
+ * All are named: with the best ones alone, a coin that scores low everywhere stood nowhere.
+ */
 const Contracts = ({ lines }: { lines: readonly ShelfLine[] }) => (
   <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-ui text-soft">
-    {lines
-      .slice(0, MOST_NAMED)
-      .map(({ facts: { series, asset, kind }, scores }) => (
-        <span key={series} className="whitespace-nowrap">
-          {asset.name}
-          {lines.length === 1 ? (
-            <span className="text-muted-foreground"> {kind.name}</span>
-          ) : (
-            scores !== null && (
-              <>
-                {" "}
-                <KScoresInline scores={scores} />
-              </>
-            )
-          )}
-        </span>
-      ))}
-    {lines.length > MOST_NAMED && (
-      <span className="whitespace-nowrap text-muted-foreground">
-        {lines.length - MOST_NAMED} more
+    {lines.map(({ facts: { series, asset, kind }, scores }) => (
+      <span key={series} className="whitespace-nowrap">
+        {asset.name}
+        {lines.length === 1 ? (
+          <span className="text-muted-foreground"> {kind.name}</span>
+        ) : (
+          scores !== null && (
+            <>
+              {" "}
+              <KScoresInline scores={scores} />
+            </>
+          )
+        )}
       </span>
-    )}
+    ))}
   </span>
 )
 

@@ -5,6 +5,7 @@
  */
 import type { BacktestStats } from "@ktrader/core"
 import type { KScores, RunMoney, ScoreTone } from "@ktrader/core/account"
+import { MIN_DAYS } from "@ktrader/core/sim/stats"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -24,7 +25,12 @@ import {
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
-import type { NightlyTest, OnCoin, StrategyRow } from "@/app/strategies/load"
+import type {
+  NightlyLine,
+  NightlyTest,
+  OnCoin,
+  StrategyRow,
+} from "@/app/strategies/load"
 import { nameInSentence } from "@/app/strategies/markets"
 
 export const BOT_NAMES: Record<BotSide, string> = {
@@ -446,10 +452,30 @@ export const testAddress = (ref: StrategyRow["ref"]): string | null =>
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
 
-/** What a test without scores lacks. */
-export const lacks = (account: RunMoney | null): string => {
+/**
+ * What a test without scores lacks. Scores take days on which the account of the test bet
+ * (`MIN_DAYS_TO_DRAW` in `packages/core/src/sim/account.ts`). `stats` count one contract at a
+ * time: a strategy can trade on enough days there while its account sees no edge to bet on.
+ */
+export const lacks = (
+  account: RunMoney | null,
+  stats: Pick<BacktestStats, "days"> | null = null
+): string => {
   if (account === null) return "Not tested yet"
-  return account.kScores === null ? "Too few days to score" : "Not scored yet"
+  if (account.kScores !== null) return "Not scored yet"
+  if (stats === null) return "Too few days to score"
+  return stats.days < MIN_DAYS
+    ? `Traded on ${counted(stats.days, "day")}, a score takes ${MIN_DAYS}`
+    : `Its test account bet on fewer than ${MIN_DAYS} days`
+}
+
+/** Why a nightly test has no scores. */
+export function nightLacks(line: NightlyLine | null): string {
+  if (line === null) return "No scores yet"
+  if ("problem" in line) return line.problem
+  return line.account === null
+    ? "This data cannot size its bets"
+    : lacks(line.account, line.stats)
 }
 
 /**
@@ -457,21 +483,21 @@ export const lacks = (account: RunMoney | null): string => {
  *
  * @param account What the test made. Null when there is no test.
  * @param problem Why it cannot be tested, where that is known.
+ * @param stats What one contract at a time made in that test, where that is known.
  */
 export const unscoredWords = (
   account: RunMoney | null,
-  problem: string | null = null
+  problem: string | null = null,
+  stats: Pick<BacktestStats, "days"> | null = null
 ): string =>
   account === null && problem !== null
     ? `K scores: none. ${problem}`
-    : `K scores: ${lacks(account).toLowerCase()}.`
+    : `K scores: ${lacks(account, stats).toLowerCase()}.`
 
 /** The same for a strategy, by its newest test. */
 export function noScoresWords(row: Tests): string {
-  return unscoredWords(
-    newestTest(row)?.account ?? null,
-    nightProblem(row) ?? undefined
-  )
+  const test = newestTest(row)
+  return unscoredWords(test?.account ?? null, nightProblem(row), test?.stats)
 }
 
 /** How many days of prices scores are read from, and which. */
