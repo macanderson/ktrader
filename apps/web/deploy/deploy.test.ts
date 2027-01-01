@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { LEAVING_FILE } from "../lib/leaving"
 import { VERCEL_SIGNS } from "../lib/owner/lock"
 import { RECORDERS_JOBS } from "../server/job-switch"
 
@@ -294,6 +295,42 @@ describe("ktrader-web", () => {
       expect(calls()).toContain("ktrader-web call underlying-values")
       for (const wrong of ["minute; reboot", "-minute", "../news"])
         expect(run("job", wrong).status, wrong).toBe(1)
+    })
+  })
+
+  describe("before it stops", () => {
+    const unit = read("aws/ktrader-web.service")
+
+    it("leaves the load balancer first, for longer than that needs to see it", () => {
+      const stops = unit.match(/^ExecStop=.*$/gm)
+      expect(stops).toEqual([
+        "ExecStop=-/usr/local/bin/ktrader-web leave",
+        expect.stringContaining("docker stop"),
+      ])
+      const door = read("../../../terraform/live/backend/door.tf")
+      const number = (name: string): number =>
+        Number(new RegExp(`^ +${name} += (\\d+)$`, "m").exec(door)?.[1])
+      const seen = number("unhealthy_threshold") * number("interval")
+      expect(seen).toBeGreaterThan(0)
+      writeFileSync(at("etc/web.env"), "KTRADER_BALANCER=on\n")
+      fake("docker", "")
+      expect(run("leave")).toEqual({ status: 0, said: "" })
+      expect(calls()).toContain(
+        `docker exec ktrader-web touch ${LEAVING_FILE}\n`
+      )
+      const waited = Number(/^sleep (\d+)$/m.exec(calls())?.[1])
+      expect(waited).toBeGreaterThan(seen)
+      expect(waited).toBeLessThan(
+        Number(/^TimeoutStopSec=(\d+)$/m.exec(unit)?.[1])
+      )
+    })
+
+    it("does not wait without a load balancer, or when the app is down", () => {
+      fake("docker", "exit 1")
+      expect(run("leave").status).toBe(0)
+      writeFileSync(at("etc/web.env"), "KTRADER_BALANCER=on\n")
+      expect(run("leave").status).toBe(0)
+      expect(calls()).not.toContain("sleep")
     })
   })
 
