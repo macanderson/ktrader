@@ -57,6 +57,7 @@ import {
   readCursor,
   writeCursor,
 } from "./paging"
+import { unlessMissing } from "./refusals"
 import { outcomes, predictions, tierResults, whaleOrders } from "./schema"
 
 export interface JournalEntry {
@@ -85,6 +86,12 @@ export interface PredictionQuery extends PageRequest {
   leftOut?: LeftOut
 }
 
+const NO_SPOT = {
+  spotPrice: sql<number | null>`null`,
+  spotVenue: sql<string | null>`null`,
+  spotTs: sql<number | null>`null`,
+}
+
 /**
  * Predictions with their results, newest first, up to 5,000 a page.
  *
@@ -110,11 +117,17 @@ export async function listPredictions(
   const from = query.from ?? goesOnBefore
   const made = alias(predictions, "made")
   const columns = getTableColumns(made)
-  const read = (source: Source) =>
+  const SPOT = {
+    spotPrice: sql<number | null>`${made.spotPrice}`,
+    spotVenue: sql<string | null>`${made.spotVenue}`,
+    spotTs: sql<number | null>`${made.spotTs}`.mapWith(made.spotTs),
+  }
+  const readWith = (source: Source, spot: typeof NO_SPOT) =>
     db
       .select({
         prediction: {
           ...columns,
+          ...spot,
           features:
             query.features === false
               ? sql<number[]>`'{}'::float8[]`
@@ -140,6 +153,11 @@ export async function listPredictions(
       )
       .orderBy(...newestFirst(made.ts, made.ticker))
       .limit(size + 1)
+  // A database from before migration 0018 refuses a query that names the columns of the spot price.
+  const read = async (source: Source) => {
+    const rows = await unlessMissing(readWith(source, SPOT).execute(), "before")
+    return rows === "before" ? readWith(source, NO_SPOT) : rows
+  }
   const rows = query.trades
     ? await read(inPostgres("predictions"))
     : await newestOf(

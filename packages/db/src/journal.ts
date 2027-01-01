@@ -63,11 +63,13 @@ import {
   updateDocument,
 } from "./documents"
 import { copyPayouts } from "./payouts"
+import { unlessMissing } from "./refusals"
 import { chunks, incoming, ROWS_AT_ONCE } from "./rows"
 import {
   newsItems,
   outcomes,
   predictions,
+  predictionsWithoutSpot,
   tierResults,
   whaleOrders,
 } from "./schema"
@@ -849,15 +851,39 @@ async function copyDocument(
 const isAboutTheData = (error: unknown): boolean =>
   ["21", "22", "23", "54"].includes(sqlState(error)?.slice(0, 2) ?? "")
 
+const BEFORE_SPOT = predictionsWithoutSpot()
+
 /** All of it or nothing, whatever the rows are: `flushJournal` chooses them. */
 export async function insertMinute(
   db: Db,
   minute: Minute,
   recordedTs: number
 ): Promise<void> {
+  const done = await unlessMissing(
+    insertInto(predictions, db, minute, recordedTs),
+    "before_0018"
+  )
+  if (done !== "before_0018") return
+  // That table has no column for the spot price, and takes no row without odds of our own.
+  const taken = minute.predictions.filter(
+    ({ model, blended }) => model !== null && blended !== null
+  )
+  const rest = { ...minute, predictions: taken }
+  await insertInto(BEFORE_SPOT, db, rest, recordedTs)
+}
+
+async function insertInto(
+  table: typeof predictions | typeof BEFORE_SPOT,
+  db: Db,
+  minute: Minute,
+  recordedTs: number
+): Promise<void> {
   await db.transaction(async (tx) => {
     for (const rows of chunks(minute.predictions, ROWS_AT_ONCE))
-      await tx.insert(predictions).values(rows.map(toRow)).onConflictDoNothing()
+      await tx
+        .insert(table as typeof predictions)
+        .values(rows.map(toRow))
+        .onConflictDoNothing()
     for (const rows of chunks(minute.outcomes, ROWS_AT_ONCE))
       await tx
         .insert(outcomes)
