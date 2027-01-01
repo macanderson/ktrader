@@ -176,6 +176,13 @@ that trades goes on. Then look at `free -m`: a server that the bot shares needs 
 and no bot. The status of every bot then has `learnerOutOfMemoryTs`, the live log of the paper
 bots says "Its process ran out of memory", and the server sends a message, once a day at most.
 
+When the heap of the bot itself is full, Node ends the process, and systemd starts it again within
+seconds. Both services pass `--ulimit core=0` for that: without it the system's crash handler
+(`systemd-coredump`) works on a copy of the memory for up to five minutes, and the container can
+neither end nor start again before. `journalctl -u 'ktrader-bot@*' | grep 'heap out of memory'`
+shows whether it happened. Messages from Kalshi that come later and later before it are the sign of
+a heap that is nearly full.
+
 ## On the recorder's server
 
 The bot can run beside the recorder (`docs/recorder-on-aws.md`). The stack
