@@ -14,7 +14,7 @@ import {
 import { whyOf } from "@ktrader/capabilities/why"
 
 import type { Answer } from "../http"
-import { logError, logRefusal } from "../log"
+import { logCall, logError, logRefusal } from "../log"
 
 import { mayUse } from "./access"
 import { carry } from "./carry"
@@ -50,7 +50,28 @@ export interface Outcome {
   approval?: ApprovalCard
 }
 
+/** Does it, and leaves a line in the server's log about it: also about a read and a refusal. */
 export async function invoke(
+  name: string,
+  sent: unknown,
+  asker: Asker
+): Promise<Answer<Outcome>> {
+  let outcome = "failed"
+  try {
+    const answer = await answerTo(name, sent, asker)
+    outcome = answer.ok ? "done" : answer.refusal.reason
+    return answer
+  } finally {
+    logCall({
+      capability: isCapabilityName(name) ? name : null,
+      via: asker.via,
+      account: asker.viewer.userId,
+      outcome,
+    })
+  }
+}
+
+async function answerTo(
   name: string,
   sent: unknown,
   asker: Asker

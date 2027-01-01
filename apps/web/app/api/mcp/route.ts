@@ -1,5 +1,5 @@
-import { answerMcp } from "../../../server/capabilities/mcp"
-import { programsOften } from "../../../server/capabilities/often"
+import { answerMcp, logMcpStop } from "../../../server/capabilities/mcp"
+import { mcpOften } from "../../../server/capabilities/often"
 import { openTools } from "../../../server/capabilities/tools"
 import { route } from "../../../server/http"
 
@@ -11,11 +11,12 @@ export const POST = route(
   {
     feature: "signed_in",
     changes: true,
-    programs: true,
-    limit: { by: programsOften },
+    programs: "mcp",
+    limit: { by: mcpOften },
+    onStop: logMcpStop,
   },
-  ({ viewer, body }) =>
-    answerMcp(body, {
+  ({ request, viewer, body }) =>
+    answerMcp(body, request.headers, {
       viewer,
       tools: openTools(viewer),
       via: "mcp",

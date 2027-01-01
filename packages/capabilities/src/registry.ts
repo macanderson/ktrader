@@ -1007,7 +1007,7 @@ export const CAPABILITIES = {
   bot_ledger: capability({
     title: "Read the profit and loss of a run",
     description:
-      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it.",
+      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it. With class, asset or kind, the totals, trades, strategies, months, runs and what they are held against are about those contracts alone, and run.everyContract has the totals of all of the run beside them.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1026,6 +1026,7 @@ export const CAPABILITIES = {
         .describe(
           "How many trades, the newest first. The totals are about all."
         ),
+      ...contracts,
     }),
   }),
   strategy_runs: capability({
@@ -1217,7 +1218,7 @@ export const CAPABILITIES = {
   bot_capture: capability({
     title: "Read what a bot caught of a day, and why it missed the rest",
     description:
-      "The capture ledger of one day. First the growth of the bot's own trades: the sum over the results of the day of the log of 1 + what its orders on that result made as a part of what the account was worth before, as percent a day and times a week, beside the goal. Money paid in or taken out does not change it. Then every signal of every published strategy on the open series: taken, or missed with one cause (not_watched, no_model, filtered_out, too_slow, not_filled, no_cash), what each cause cost, and the largest. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that a published strategy could price. A day is one in UTC, by the close of the markets. Of Bitcoin it has the bot's own trades alone until a test has run, and names other series that wait for a test. Series and strategies that could not be worked out are named and are in no sum. parts and signals begin with what cost most.",
+      "The capture ledger of one day. First the growth of the bot's own trades: the sum over the results of the day of the log of 1 + what its orders on that result made as a part of what the account was worth before, beside the goal. Money paid in or taken out does not change it. Then every signal of every published strategy on the open series: taken, or missed with one cause (not_watched, no_model, filtered_out, too_slow, not_filled, no_cash), what each cause cost, and the largest. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that a published strategy could price. A day is one in UTC, by the close of the markets. Of sealed days of Bitcoin's 15-minute markets it has the bot's own trades alone, and says so under sealed. Of series of no coin it has the names. Series and strategies that could not be worked out are named and are in no sum. parts and signals begin with what cost most.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1464,7 +1465,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: the bankroll, how careful suggestions are, and how many false alarms a year the watch aims at.",
+      "The settings kept in the account: how many false alarms a year the watch aims at, and whether a sign in doubt sends a mail.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1472,14 +1473,12 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
+      "Changes how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
         ...why,
-        bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
-        risk: z.enum(["careful", "standard"]).optional(),
         falseAlarms: z
           .enum(FALSE_ALARM_CHOICES)
           .optional()
@@ -1489,17 +1488,15 @@ export const CAPABILITIES = {
         mailWhenInDoubt: z.boolean().optional(),
       })
       .refine(
-        ({ bankrollDollars, risk, falseAlarms, mailWhenInDoubt }) =>
-          [bankrollDollars, risk, falseAlarms, mailWhenInDoubt].some(
-            (one) => one !== undefined
-          ),
+        ({ falseAlarms, mailWhenInDoubt }) =>
+          falseAlarms !== undefined || mailWhenInDoubt !== undefined,
         "Give at least one setting."
       ),
   }),
   agent_settings_read: capability({
     title: "Read which model answers",
     description:
-      "Which provider, model and effort answer for the agent, which providers have a key, and Anthropic's models with the efforts that each takes. Never a key.",
+      "The keys that pay for the agent's models, in the order in which they are used, each with its provider, model and effort, and when the provider last refused it. The first one answers, and the next one steps in when a key is used up or a provider is down. Also Anthropic's models with the efforts that each takes. Never a key itself.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1507,16 +1504,20 @@ export const CAPABILITIES = {
   agent_settings_save: capability({
     title: "Change which model answers",
     description:
-      "Changes the provider, model or effort that answer for the agent, from the next message on. The provider needs a key already: the owner enters one in the settings, under Agent. Never ask for a key in a conversation.",
+      "Changes the model or the effort that go with one of the agent's keys, or the order in which the keys are used, from the next message on. The owner enters and removes keys in the settings, under Agent. Never ask for a key in a conversation.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
         ...why,
-        provider: z
-          .enum(["anthropic", "openrouter", "other"])
+        id: z
+          .string()
+          .min(1)
+          .max(100)
           .optional()
-          .describe("Left out: the one that answers now."),
+          .describe(
+            "The id of the key, from agent_settings_read. Left out: the one that is used first."
+          ),
         model: z
           .string()
           .regex(/^[!-~]{1,200}$/)
@@ -1529,10 +1530,17 @@ export const CAPABILITIES = {
           .nullable()
           .optional()
           .describe("Null for a model that takes none."),
+        order: z
+          .array(z.string().min(1).max(100))
+          .min(1)
+          .optional()
+          .describe(
+            "Ids of keys, the one to use first at the front. Those left out follow as they were."
+          ),
       })
       .refine(
-        ({ provider, model, effort }) =>
-          provider !== undefined || model !== undefined || effort !== undefined,
+        ({ model, effort, order }) =>
+          model !== undefined || effort !== undefined || order !== undefined,
         "Give at least one setting."
       ),
   }),
@@ -1615,7 +1623,7 @@ export const CAPABILITIES = {
   system_health: capability({
     title: "Check that everything runs",
     description:
-      "Whether the scheduled jobs and the recorder do their work, and which settings of this deployment are missing.",
+      "Whether the scheduled jobs and the recorder do their work, and which settings of this deployment are missing. Counts over the last day too: jobs.<job>.kalshi says how often a job asked Kalshi and how often it was refused, without live prices, the state and schedule of the exchange and the check of the key, and givenUp how many contracts ended without a result or without all of their trades.",
     needs: "signed_in",
     effect: "read",
     input: nothing,

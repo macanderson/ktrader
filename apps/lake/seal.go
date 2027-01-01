@@ -16,6 +16,9 @@
 //     a row that was received at or after `from` is shut as well, whatever its `ts_ms` says: a
 //     wrong time in a frame then opens nothing.
 //
+// A row that holds a whole message of Kalshi (`life`, `notes`) is shut by every series that the
+// message names, wherever in it: that of a combo names the markets it is made of.
+//
 // A line opens by a pull request that names the result of its test, never by a date. A new or
 // changed line moves what is loaded already: `sealVersion` is part of a file's version, and the
 // loader converts a file again whose version is another one. `lake load` reads the list again
@@ -154,34 +157,55 @@ func shut(lines []sealLine, series string, live bool) string {
 		series, toldOf(live), strings.Join(list, ", "))
 }
 
-// sealedRow is SQL over the columns of a table: 1 for a row that goes to `v1-sealed/`.
-//
-// A table with a market in its columns: by the series of that market and the moment.
-// `notes`: by the market that the line names, when it names one. A line that nobody could read
-// (`lake: unreadable`, `lake: unknown type`, `lake: inexact number`) and that names none is shut
-// when its stream carries markets and a line of the list touches its file: such a line can be
-// the half of a frame with a price. The recorder's own notes and Kalshi's answers to commands
-// hold no price and stay open: a reader of books needs every `gap` and `connected`.
-func sealedRow(lines []sealLine, t table, f rawFile) string {
-	live := f.source.live
-	if t.name == "notes" {
-		touched := false
-		for _, line := range lines {
-			touched = touched || line.touches(f)
-		}
-		market := "splitByChar('-', JSONExtractString(body, 'msg', 'market_ticker'))[1]"
-		unread := "0"
-		if touched && carriesMarkets(f.stream) {
-			unread = "event IN ('lake: unreadable', 'lake: unknown type', 'lake: inexact number')"
-		}
-		return fmt.Sprintf("if(%s != '', %s, %s)", market, shut(lines, market, live), unread)
-	}
-	if len(t.series) == 0 {
+// touched is SQL over the common columns: 1 for a row of a file that a line of the list touches.
+func touched(lines []sealLine) string {
+	if len(lines) == 0 {
 		return "0"
 	}
+	first := lines[0].from
+	for _, line := range lines {
+		if line.from.Before(first) {
+			first = line.from
+		}
+	}
+	return fmt.Sprintf(`toUInt64OrZero(extract(src_key, '/([0-9]+)(?:\\.cut)?\\.tsv')) + %d >= %d`, uint64(time.Hour), uint64(first.UnixNano()))
+}
+
+// sealedRow is SQL over the columns of a table: 1 for a row that goes to `v1-sealed/`. The loader
+// sorts by it, and `lake check` once more, over the rows of a whole day.
+//
+// A table with a market in its columns: by the series of that market and the moment. One whose
+// rows carry a whole message (`table.named`): by every series that the message names as well.
+//
+// `notes` carries whole messages too, and names no market by a column: every series that a
+// message of Kalshi names shuts it. A line that nobody could read (`lake: unreadable`,
+// `lake: unknown type`, `lake: inexact number`) and that names no market of its own is shut
+// also when its stream carries markets and a line of the list touches its file: such a line can
+// be the half of a frame with a price. The recorder's own notes hold no price and stay open,
+// whatever they name: a reader of books needs every `gap` and `connected`. So do Kalshi's answers
+// to commands that name no market.
+func sealedRow(lines []sealLine, t table, s *source) string {
 	var any []string
+	if t.name == "notes" {
+		any = append(any, fmt.Sprintf(`(JSONExtractString(body, 'msg', 'market_ticker') = '' AND %s AND stream NOT IN (%s)
+            AND event IN ('lake: unreadable', 'lake: unknown type', 'lake: inexact number'))`, touched(lines), texts(withoutMarkets)))
+	}
 	for _, series := range t.series {
-		any = append(any, shut(lines, series, live))
+		any = append(any, shut(lines, series, s.live))
+	}
+	if t.named != "" {
+		any = append(any, fmt.Sprintf("arrayExists(named -> %s, %s)", shut(lines, "named", s.live), t.named))
+	}
+	if len(any) == 0 {
+		return "0"
 	}
 	return strings.Join(any, " OR ")
+}
+
+func texts(all []string) string {
+	quoted := make([]string, len(all))
+	for i, one := range all {
+		quoted[i] = text(one)
+	}
+	return strings.Join(quoted, ", ")
 }

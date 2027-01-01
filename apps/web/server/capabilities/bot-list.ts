@@ -11,7 +11,7 @@ import {
 import { ownerOfBot, readBotList, readBotStatus } from "@ktrader/db"
 
 import type { BotTools } from "../../app/api/bot/service"
-import { Refused } from "../../app/api/bot/service"
+import { askedContracts, Refused } from "../../app/api/bot/service"
 import { changeBots, planOfNewBot } from "../../app/api/bots/changes"
 import { readBots } from "../../app/api/bots/list"
 import { readListChanges } from "../../app/api/bots/list-log"
@@ -106,11 +106,15 @@ export const botListReaders: Pick<
     return answer.ok ? yes(plainSummary(answer.value)) : answer
   },
 
-  async bot_ledger({ bot, run, most }, { tools }) {
+  async bot_ledger({ bot, run, most, ...asked }, { tools }) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
     const listed = await tools.listedBot(bot)
     if (!listed.ok) return listed
-    const answer = await readRunLedger(listed.value, run)
-    return answer.ok ? yes(plainLedger(answer.value, most)) : answer
+    const answer = await readRunLedger(listed.value, run, choice.value)
+    return answer.ok
+      ? yes(plainLedger(answer.value, most, choice.value))
+      : answer
   },
 
   async strategy_runs({ strategy }, { tools }) {

@@ -986,6 +986,7 @@ function* fillBooks(
       throw new Error(
         `The shift ${view.id} has no order book of ${ticker} at ${ts}, where it was said to know it.`
       )
+    const whole = replay.whole(ticker)
     const side = (levels: typeof book.bids): string[][] =>
       levels.map(({ price, qty }) => [
         formatPriceWire(price),
@@ -999,6 +1000,8 @@ function* fillBooks(
       seq: null,
       msg: {
         market_ticker: ticker,
+        // Changes up to this clock can still follow, and the book has them.
+        ...(whole && { clock: whole.clock }),
         yes_dollars_fp: side(book.bids),
         no_dollars_fp: side(book.asks),
       },

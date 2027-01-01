@@ -38,12 +38,16 @@ async function say(message: string, answers: Answer[], history: Said[] = []) {
     { viewer: OWNER, tools },
     {
       stella: connectStella(engine),
-      ask: askModel({
-        provider: AT_OPENROUTER,
-        key: "key",
-        fetch: router.fetch,
-      }),
-      provider: AT_OPENROUTER,
+      askers: [
+        {
+          provider: AT_OPENROUTER,
+          ask: askModel({
+            provider: AT_OPENROUTER,
+            key: "key",
+            fetch: router.fetch,
+          }),
+        },
+      ],
       limitUsd: 1,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
@@ -153,8 +157,12 @@ it("says why when the agent's server cannot be reached", async () => {
     { viewer: OWNER, tools },
     {
       stella: connectStella({ url: "http://127.0.0.1:1", token: "x" }),
-      ask: askModel({ provider: AT_OPENROUTER, key: "key" }),
-      provider: AT_OPENROUTER,
+      askers: [
+        {
+          provider: AT_OPENROUTER,
+          ask: askModel({ provider: AT_OPENROUTER, key: "key" }),
+        },
+      ],
       limitUsd: 1,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,

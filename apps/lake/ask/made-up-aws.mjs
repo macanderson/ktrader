@@ -9,6 +9,7 @@
 // - a session whose input has ended is over before it began, as the real plugin has it
 //
 // MADE_UP_CUT=1 loses the second half of the answer. MADE_UP_CALLS names a file that gets a line a call.
+// MADE_UP_BROKEN=<login> lets the session of that login fail, and not for want of a right.
 import { spawnSync } from "node:child_process"
 import { appendFileSync, readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -19,7 +20,10 @@ const here = dirname(fileURLToPath(import.meta.url))
 const [service, action, ...rest] = process.argv.slice(2)
 const option = (name) => rest[rest.indexOf(name) + 1]
 if (process.env.MADE_UP_CALLS)
-  appendFileSync(process.env.MADE_UP_CALLS, `${service} ${action}\n`)
+  appendFileSync(
+    process.env.MADE_UP_CALLS,
+    `${[service, action, ...(action === "start-session" ? [option("--document-name")] : [])].join(" ")}\n`
+  )
 
 if (service === "ec2" && action === "describe-instances") {
   console.log("i-0123456789abcdef0")
@@ -35,6 +39,12 @@ const login = name.replace(/^ktrader-lake-ask-/, "")
 if (!(process.env.MADE_UP_MAY ?? "").split(" ").includes(login)) {
   console.error(
     `\nAn error occurred (AccessDeniedException) when calling the StartSession operation: User: arn:aws:sts::123456789012:assumed-role/made-up/made-up is not authorized to perform: ssm:StartSession on resource: arn:aws:ssm:us-east-2:123456789012:document/${name} because no identity-based policy allows the ssm:StartSession action`
+  )
+  process.exit(254)
+}
+if (process.env.MADE_UP_BROKEN === login) {
+  console.error(
+    "\nAn error occurred (TargetNotConnected) when calling the StartSession operation: i-0123456789abcdef0 is not connected."
   )
   process.exit(254)
 }

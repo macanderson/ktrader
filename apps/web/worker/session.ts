@@ -4,6 +4,7 @@
  */
 import type { Desk, ParentOrder, Rule } from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
+import { SUGGESTED_BY } from "@ktrader/core/live/risk-profile"
 import { numbersOf, onNight } from "@ktrader/core/pricing/nightly"
 import { tailsOf } from "@ktrader/core/rules/ladder"
 import { readingNow } from "@ktrader/core/sim/turn-reading"
@@ -59,7 +60,7 @@ export function startSession(options: SessionOptions): Session {
     closes: [],
     learned: {},
     events: [],
-    settings,
+    settings: SUGGESTED_BY,
   })
   const intake: Intake = {
     push(event) {
@@ -124,10 +125,8 @@ export function startSession(options: SessionOptions): Session {
   tick()
   return {
     receive(message) {
-      if (message.type === "settings") {
-        settings = message.settings
-        engine.update({ settings })
-      } else if (message.type === "follow") followed = message.rule
+      if (message.type === "settings") settings = message.settings
+      else if (message.type === "follow") followed = message.rule
       else if (message.visible) hiddenSince = null
       else hiddenSince ??= Date.now()
       hasNews = true

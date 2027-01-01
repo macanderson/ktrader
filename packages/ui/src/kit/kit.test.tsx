@@ -144,8 +144,8 @@ describe("CallCard", () => {
       "Likely finish up 63% likely",
       "Buy YES at 58¢ or less",
       "Sell YES at 65¢ or more",
-      "Contracts 160",
-      "Costs $88.00 + fee",
+      "160 Costs $88.00 + fee",
+      "For $100, at half the Kelly stake.",
       "Expected +$10.03",
       "07:00",
     ])

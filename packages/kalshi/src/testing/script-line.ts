@@ -41,6 +41,11 @@ export class ScriptLine {
     this.events?.onMessage(JSON.stringify(message))
   }
 
+  /** A ping from Kalshi, which it sends on a quiet line. */
+  ping(): void {
+    this.events?.onPing()
+  }
+
   /** Kalshi answers a ping, the last one unless told otherwise. */
   pong(text = this.pings.at(-1) ?? ""): void {
     this.events?.onPong(text)

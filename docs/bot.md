@@ -587,6 +587,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `learnerOutOfMemoryTs`                                            | When memory ran out for the process that learns in place of the web app. Gone once one ends well or the web app learns again |
 | `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500                        |
 | `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot                                |
+| `lateMessages`                                                    | When Kalshi's messages last came late on any connection, and the thread's longest pause. Not from an older bot               |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                                                    |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                                                  |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                                            |
@@ -893,8 +894,8 @@ figure. What a market paid that was settled between yes and no is not in the jou
 which scores odds against the side that was right. The minute job notes it in
 `journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
 of the journal (`packages/db/src/payouts.ts`). The record reads both, so it is right
-before migration `0011_market_payouts` is applied and after it. A merge to `main` applies
-the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
+before migration `0011_market_payouts` is applied and after it. An update of the backend applies
+migrations, a merge alone does not: `packages/db/scripts/README.md`. The break-even win rate is the share of trades that has to win for wins and
 losses of the average size to cancel out. Every line is read, one for each strategy of a run on each market.
 
 **Over a period.** `bot_report` says what a bot's trades made between two days, over all its runs:
@@ -926,19 +927,19 @@ no limit and no gate.
 - _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
   when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
   on each series by itself, so the parts add up to more than the totals.
-- _Coverage_ is of the open series. A market counts as priced when it has our own odds and a published
+- _Coverage_ is of the saved series that are not sealed. A market counts as priced when it has our own odds and a published
   strategy could be replayed on it. A series or a strategy that lacks its data is named and is in no sum.
-- _Seals_: `open-series.ts` lists what is open, and everything else is shut. Bitcoin shows the bot's own
-  trades alone, hourly levels as well, because they are on the same price in the same minutes. Of any
-  other series only the name is told. A series is opened by a pull request that names the result of its
-  test, never by a date.
+- _Seals_: the ledger asks the app's seal (`packages/live/src/jobs/seal.ts`) for the one who asks, and has
+  no list of its own. Of a sealed day it shows the bot's own trades alone and reads nothing. Bitcoin's hourly
+  levels are open. Of a series of no coin that ktrader follows, such as the currencies under a running
+  test, only the name is told.
 - _Prices_ are those of the bars. `apps/recorder/src/offers.ts` gives the best offer in the recorded book at the moment an
   order arrives (`CaptureRequest.offerAt`). Nothing calls it yet: a recorded hour is sealed for 28
   days, and the web app may not import an app.
 
-Decided on 31 December 2026 by the agent that built it, no ADR number: cloud session. The seal goes by a
-list of open series and includes Bitcoin's hourly levels. Totals count a signal once. The bot keeps every turn, and the
-worth of the account on every signal.
+Decided on 31 December 2026 by the agent that built it, no ADR number: cloud session. Totals count a signal once. The bot keeps every turn, and the
+worth of the account on every signal. Decided on 1 January 2027 by the session that leads the program, no
+ADR number: cloud session: the seal on Bitcoin is on its 15-minute and 5-minute windows, and its hourly levels are open.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
@@ -951,6 +952,13 @@ strategy or no list explains has a row too. The bot writes its profit curve down
 together, so the curve of a choice is made of its results (`listLegTallies` of that run and
 `records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
 lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
+On the Bot page one bar chooses, and the choice stands in the address. It narrows the "Profit and
+loss" tab (`GET /api/bots/run` takes the same three, and `run.every` has the sums of the run's
+contracts all together) and the History tab. "Now" and the settings are never narrowed: nor is the
+alert of a buy, which reads `log.orderLines`, the lines about an order of every contract. The signs of
+the watch under "Profit and loss" are about every strategy too. The agent
+narrows a run the same way with `bot_ledger`. A run without a strategy for the chosen contracts has
+`against: "no_strategy"` and no months. "Strategies and contracts" in the trade record is the table of `record.all.parts`.
 
 **Checked against Kalshi.** A job of the web app compares every finished day with Kalshi
 ("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the
@@ -1254,18 +1262,9 @@ does this every 2,000 lines and once a day while it trades.
 
 **Reading every line.** On the Bot page, press **Check every line** in the panel
 **Signal log**. With the lines of some years that takes minutes. On the server it
-takes no page. `sudo ktrader-bot status` says in which place the bot runs. For place
-`a`:
-
-```bash
-sudo docker run --rm --read-only --tmpfs /tmp --memory 512m \
-  --cap-drop ALL --security-opt no-new-privileges \
-  --volume /run/ktrader/bot-a.env:/run/ktrader/bot.env:ro ktrader-bot:a \
-  node --env-file=/run/ktrader/bot.env --import tsx src/check-log.ts
-```
-
-It reads both logs, the paper bot's and the one of the bot with real money, and says
-for each how many lines it read and with which hash the log ends. The bot trades on.
+takes no page: `sudo ktrader-bot check`, which also looks at who trades
+(`docs/bot-on-aws.md`, "New versions"). It reads the log of every bot and says for each
+how many lines it read and with which hash the log ends. The bots trade on.
 
 **One file for each past month.** The bot joins the small files of a month once the month
 is over (in UTC) into `signals/months/<month>-<first line>-<last line>.jsonl.gz`. The
@@ -1881,8 +1880,15 @@ to agree on how far it is off, because one can have a wrong date (`AGREED` in
 followed (`isCredible` in `clock.ts`). Messages that wait at Kalshi before they leave make
 its clock look further back than it is, never further ahead. So a new connection that puts
 it further back is believed only when the computer's clock agrees, or after ten minutes,
-and until then the messages count as old (`waiting-messages.test.ts`). The first look
-waits up to 5 seconds for the first measurement. After that it makes no difference when
+and until then the messages count as old (`waiting-messages.test.ts`). The first connection
+of a process has no other to be compared with. When it is up to 5 seconds off the computer's
+clock, the bot follows it at once. When it is further off, the date of Kalshi's answers over
+REST, which come from another server, decides between the two (`ClockMeasure.witness` and
+`waitOf` in `clock.ts`). If that is nearer to the computer's clock, the bot goes on by the
+computer's clock, and messages that have waited at Kalshi from the start count as old. If it
+agrees with neither, or there is none, the bot follows the connection after 10 seconds. The
+first look waits up to 5 seconds for the first measurement, and until those 10 seconds are
+over for one that has no witness yet. After that it makes no difference when
 the computer's clock is set back or leaps ahead: the bot's time runs on by the time that
 passes, a sleep of the computer included. Kalshi refuses a signature that is more than 30
 seconds off, and its refusal says what time it is, so a connection comes about on a

@@ -177,6 +177,8 @@ export class MockExchange {
   private readonly refusals: { action: string; code: number | null }[] = []
   private readonly skips = new Map<string, boolean>()
   private readonly server = createServer((request, response) => {
+    // Node would write this computer's time. It is right whatever the socket claims with `transitMs`.
+    response.setHeader("date", new Date(this.now()).toUTCString())
     void this.serve(request, response)
   })
   /** Answers pings itself, so that it can stop. */

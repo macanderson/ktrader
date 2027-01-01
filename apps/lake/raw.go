@@ -75,7 +75,7 @@ func countLines(lines [][]byte) (count fileCount) {
 			Type  string `json:"type"`
 			Event string `json:"event"`
 		}
-		if json.Unmarshal(frame, &note) == nil && note.Type == "tape" && (note.Event == "gap" || note.Event == "disconnected") {
+		if json.Unmarshal(frame, &note) == nil && note.Type == "tape" && (note.Event == "gap" || note.Event == "disconnected" || note.Event == "stopped") {
 			count.Breaks++
 		}
 	}

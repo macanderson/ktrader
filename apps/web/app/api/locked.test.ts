@@ -46,6 +46,7 @@ import { GET as getBots, POST as postBots } from "./bots/route"
 import { GET as getRunOfBot } from "./bots/run/route"
 import { GET as getSummary } from "./bots/summary/route"
 import { POST as postCapability } from "./capabilities/[name]/route"
+import { GET as getOpenApi } from "./capabilities/openapi/route"
 import { GET as getCapabilities } from "./capabilities/route"
 import { GET as getCoins } from "./coins/route"
 import { GET as getJobs } from "./jobs/health/route"
@@ -221,6 +222,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     () => postTurn(post("/api/agent/turn", {}, SAME_SITE)),
   ],
   ["GET /api/capabilities", () => getCapabilities()],
+  ["GET /api/capabilities/openapi", () => getOpenApi()],
   ["GET /api/coins", () => getCoins(get("/api/coins"))],
   [
     "POST /api/capabilities/[name]",

@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest"
 import { isTurnAsked } from "./conversation"
 import {
   type AgentSettingsShown,
+  answering,
+  type CredentialShown,
   isAgentSettingsAsked,
   modelOptions,
   panelChoice,
@@ -28,30 +30,30 @@ const CLAUDES = [
   claude("claude-opus-7", 7),
   claude("claude-haiku-1", 1, { efforts: [], thinks: false }),
 ]
-const key = { state: "saved", savedTs: 1 } as const
-const shown = (over: Partial<AgentSettingsShown> = {}): AgentSettingsShown => ({
-  used: "anthropic",
-  providers: {
-    anthropic: {
-      api: "anthropic",
-      endpoint: "https://api.anthropic.com",
-      model: "newest:opus",
-      effort: "medium",
-      key,
-    },
-    openrouter: {
-      api: "openai",
-      endpoint: "https://openrouter.ai/api/v1",
-      model: "maker/one",
-      effort: "medium",
-      key,
-    },
-    other: { api: "openai", endpoint: "", model: "", effort: null, key },
-  },
+const ANTHROPIC: CredentialShown = {
+  id: "a",
+  name: "Anthropic",
+  provider: "anthropic",
+  api: "anthropic",
+  endpoint: "https://api.anthropic.com",
+  model: "newest:opus",
+  effort: "medium",
+  key: { state: "saved", savedTs: 1 },
+  refused: null,
+}
+const ROUTER: CredentialShown = {
+  ...ANTHROPIC,
+  id: "b",
+  provider: "openrouter",
+  api: "openai",
+  endpoint: "https://openrouter.ai/api/v1",
+  model: "maker/one",
+}
+const shown = (...credentials: CredentialShown[]): AgentSettingsShown => ({
+  credentials: credentials.length > 0 ? credentials : [ANTHROPIC, ROUTER],
   claudes: CLAUDES,
   isLive: true,
   lacks: [],
-  ...over,
 })
 
 describe("the lists below the message", () => {
@@ -86,9 +88,18 @@ describe("the lists below the message", () => {
   })
 
   it("are there for Anthropic alone", () => {
-    expect(panelChoice(shown({ used: "openrouter" }), {})).toBeNull()
-    expect(panelChoice(shown({ used: "other" }), {})).toBeNull()
+    expect(panelChoice(shown(ROUTER, ANTHROPIC), {})).toBeNull()
+    expect(panelChoice({ ...shown(), credentials: [] }, {})).toBeNull()
   })
+})
+
+it("names the first key that can be opened as the one that answers", () => {
+  const locked = {
+    ...ROUTER,
+    key: { state: "unreadable", savedTs: 1 },
+  } as const
+  expect(answering(shown(locked, ANTHROPIC))).toBe(ANTHROPIC)
+  expect(answering(shown(locked))).toBeNull()
 })
 
 it("offers the newest of a family and every version in the settings", () => {
@@ -107,26 +118,34 @@ it("offers the newest of a family and every version in the settings", () => {
 it("tells what the settings may send from anything else", () => {
   const save = {
     kind: "save",
-    id: "other",
+    id: null,
+    name: "",
+    provider: "other",
     api: "openai",
     endpoint: "",
     model: "",
     effort: null,
   }
   for (const good of [
-    { kind: "test" },
+    { kind: "test", id: "a" },
+    { kind: "remove", id: "a" },
+    { kind: "order", ids: ["b", "a"] },
     save,
-    { ...save, key: "k" },
-    { ...save, key: null },
+    { ...save, id: "a", key: "k" },
+    { ...save, key: "k", place: "first" },
   ])
     expect(isAgentSettingsAsked(good)).toBe(true)
   for (const bad of [
     null,
     {},
-    { ...save, id: "toString" },
+    { kind: "test" },
+    { kind: "order", ids: [1] },
+    { ...save, id: 5 },
+    { ...save, provider: "toString" },
     { ...save, api: "other" },
     { ...save, effort: "most" },
-    { ...save, key: 5 },
+    { ...save, key: null },
+    { ...save, place: "second" },
   ])
     expect(isAgentSettingsAsked(bad)).toBe(false)
 })
