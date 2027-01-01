@@ -16,6 +16,8 @@ import {
   seriesCountsFrom,
 } from "@ktrader/live/candidate-door"
 import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
+import { type Caller, SEALED_WORDS, sealedFor } from "@ktrader/live/jobs/seal"
+
 import { type Context, type Readers, yes } from "./handler"
 import { at, plainRule } from "./plain"
 
@@ -63,12 +65,14 @@ const laterTold = (door: CandidateSeries, now: number) =>
 /** What the list is read with. The Shepherd page brings no more (`app/shepherd/candidates.ts`). */
 export interface CandidatesContext {
   tools: Pick<Context["tools"], "store" | "now">
+  /** An agent gets no test that is judged on sealed markets (`@ktrader/live/jobs/seal`). */
+  caller: Caller
 }
 
 /** What `candidates_list` answers, and the Shepherd page shows. */
 export async function candidatesPage(
   { before, most }: InputOf<"candidates_list">,
-  { tools }: CandidatesContext
+  { tools, caller }: CandidatesContext
 ) {
   const [{ list, tests, ...judged }, door] = await Promise.all([
     readCandidatesStanding(tools.store),
@@ -80,6 +84,9 @@ export async function candidatesPage(
   // by hand is shown with its problem, and its pages still come to an end.
   const from = Math.max(0, upTo - most)
   const upOrDown = door("updown")
+  const sealed = sealedFor(caller)
+  const isSealed = (one: CandidateEntry | undefined): boolean =>
+    one?.series.some((series) => series in sealed) ?? false
   // The candidates come last: a model is given the beginning of a long answer only
   // (`forModel`), and what is cut off is then the oldest of the page, never whether
   // the list goes on, its problem or where the judge stands.
@@ -94,7 +101,7 @@ export async function candidatesPage(
       // test is shown. One whose test ended later holds its place no more.
       earnedPlaces:
         tests?.flatMap(({ state }, at) =>
-          state === "earned" ? [at + 1] : []
+          state === "earned" && !isSealed(entries[at]) ? [at + 1] : []
         ) ?? null,
     },
     // Empty for a kind of market on which no candidate is judged yet.
@@ -112,7 +119,8 @@ export async function candidatesPage(
       // Null while `judged.problem` says why no test is shown.
       .map((entry, at) => ({
         ...told(entry),
-        test: tests?.[from + at] ?? null,
+        test: isSealed(entry) ? null : (tests?.[from + at] ?? null),
+        ...(isSealed(entry) && { whyNoTest: SEALED_WORDS }),
       }))
       .reverse(),
   }
@@ -122,5 +130,5 @@ export type CandidatesPage = Awaited<ReturnType<typeof candidatesPage>>
 
 export const candidateReaders: Pick<Readers, "candidates_list"> = {
   candidates_list: async (input, context) =>
-    yes(await candidatesPage(input, context)),
+    yes(await candidatesPage(input, { tools: context.tools, caller: "agent" })),
 }

@@ -74,6 +74,7 @@ describe("deleting a run", () => {
   const bench = (): BotTools => ({
     sample: null,
     viewer: OWNER,
+    caller: "person",
     store: testTools().store,
     openDb: () => Promise.resolve(database.db),
     commit: "a".repeat(40),

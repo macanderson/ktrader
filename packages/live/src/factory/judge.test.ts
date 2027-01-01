@@ -177,7 +177,7 @@ beforeAll(async () => {
     shards
   )
   base = {
-    history: backtestHistory(store),
+    history: backtestHistory(store, "agent"),
     datasets: { GOOD: "good", KXBTC15M: "good" },
     lines: [
       freeze("leader"),

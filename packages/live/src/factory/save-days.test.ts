@@ -53,7 +53,7 @@ describe("days from a file", () => {
     const store = memoryStore()
     // The order of the file does not matter.
     expect(await saveDays(store, settings([...windows].reverse()))).toBe(100)
-    const history = backtestHistory(store)
+    const history = backtestHistory(store, "agent")
     const whole = (await history.dataset("made"))?.whole
     expect(whole?.shards).toHaveLength(2)
     const back = []
@@ -89,6 +89,6 @@ describe("days from a file", () => {
     await expect(
       saveDays(store, settings([{ ...first, bid: [1] }, ...rest]))
     ).rejects.toThrow("15 bars")
-    expect(await backtestHistory(store).dataset("made")).toBeNull()
+    expect(await backtestHistory(store, "agent").dataset("made")).toBeNull()
   })
 })

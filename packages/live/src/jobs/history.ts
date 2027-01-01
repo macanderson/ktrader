@@ -182,7 +182,7 @@ export const lockedFromAt = (now: number): number =>
  * job catches up with them like with any other day.
  */
 export const newestDay = ({ series }: DatasetPlan, now: number): number =>
-  Math.min(newestFullDay(now), sealedFrom(series, now))
+  Math.min(newestFullDay(now), sealedFrom(series, now, "job"))
 
 /**
  * Whether a dataset has days to come. One that has not begun does, wherever it begins. The

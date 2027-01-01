@@ -1,6 +1,7 @@
 # The in-app agent
 
-The owner asks in plain words, in a panel on every page. The agent reads everything the
+The owner asks in plain words, in a panel on every page. People know the agent as kAI. Stella is the
+server behind it. The agent reads everything the
 backend knows, draws charts, and does whatever the app can do, at once and without asking.
 One guard binds it: it cannot send money to anybody else.
 

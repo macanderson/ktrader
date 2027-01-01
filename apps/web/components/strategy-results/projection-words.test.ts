@@ -35,11 +35,21 @@ const sourceOf = (more: Partial<TestBasis>) =>
 describe("the words of a projection", () => {
   it("lead with the range from no edge to all of it, and say what is in the middle", () => {
     expect(projectionWords(scores)).toMatchObject({
-      range: "In 90 days $100 became between $52 and $840",
+      range:
+        "In 90 days $100 became between $52 and $840, at 375 trades a month, as in the last four weeks of the test",
       inside:
         "The low end is with no edge left, the high end with all the edge of the test, each from 2,000 replays, without the worst and the best 5 of 100. In the middle it was $71 with no edge, $130 with half of it and $190 with all of it.",
     })
-    expect(endsWords(scores)).toBe("$52 to $840")
+    expect(endsWords(scores)).toBe(
+      "$52 to $840 in 90 days, at 375 trades a month, as in the last four weeks of the test"
+    )
+  })
+
+  it("name the count of the whole test where the last weeks were no quieter", () => {
+    const busier = { ...scores, basis: { ...basis, lately: 31 } }
+    expect(projectionWords(busier).range).toContain(
+      ", at 600 trades a month, as in the whole test"
+    )
   })
 
   it("name the days, the trades, the margin, the pace and the order books behind it", () => {
@@ -70,7 +80,7 @@ describe("the words of a projection", () => {
   it("speak of no weaker edge for a test that lost money", () => {
     const lost = { ...scores, basis: { ...basis, net: -50 } }
     const { range, inside, source } = projectionWords(lost)
-    expect(range).toBe("In 90 days $100 became between $80 and $840")
+    expect(range).toMatch(/^In 90 days \$100 became between \$80 and \$840, at/)
     expect(inside).toBe(
       "That is the range of 2,000 replays, without the worst and the best 5 of 100. In the middle $100 became $190."
     )
@@ -84,6 +94,18 @@ describe("the words of a projection", () => {
       inside:
         "That is the range of 2,000 replays, without the worst and the best 5 of 100. In the middle $100 became $190.",
       source: null,
+      mark: "From an older test that does not say what it rests on",
     })
+  })
+})
+
+describe("the mark beside a range", () => {
+  it("says at a glance whether the rule was chosen on these weeks", () => {
+    const markOf = (isLocked: boolean) =>
+      projectionWords({ ...scores, basis: { ...basis, isLocked } }).mark
+    expect(markOf(false)).toBe("From weeks that the rule was chosen on")
+    expect(markOf(true)).toBe(
+      "From the locked weeks, tested once the rule was final"
+    )
   })
 })

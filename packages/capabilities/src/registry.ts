@@ -568,7 +568,7 @@ export const CAPABILITIES = {
   backtest_setup: capability({
     title: "Read what backtests can use",
     description:
-      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules. A test can cover all days from firstOpenDay to lastOpenDay. beginsWithTheSeries says whether there are older ones to come.",
+      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules. A test can cover all days from firstOpenDay to lastOpenDay. beginsWithTheSeries says whether there are older ones to come. sealedDays are kept unseen for a test that is still to run: no capability reads them.",
     needs: "backtest",
     effect: "read",
     input: nothing,
@@ -585,7 +585,7 @@ export const CAPABILITIES = {
       rule: ruleSchema.optional().describe("A new rule, whole."),
       firstDay: day("The first day to test on."),
       lastDay: day(
-        "The last day to test on. Left out: the newest open day. A locked day is refused."
+        "The last day to test on. Left out: the newest open day. A locked day is refused, and sealed days are left out and named in sealedDaysLeftOut."
       ),
       lastDays: z
         .int()
@@ -616,7 +616,7 @@ export const CAPABILITIES = {
   backtest_look: capability({
     title: "Use the one look at the locked weeks",
     description:
-      "Runs a committed rule on the locked weeks. A rule gets this once, ever. It can take minutes: use asJob then. When the connection breaks before the answer, newestRuns in backtest_setup has the id of the run for backtest_result.",
+      "Runs a committed rule on the locked weeks. A rule gets this once, ever. Refused while those weeks hold sealed days, and the rule then keeps its look. It can take minutes: use asJob then. When the connection breaks before the answer, newestRuns in backtest_setup has the id of the run for backtest_result.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -900,7 +900,7 @@ export const CAPABILITIES = {
   bot_ledger: capability({
     title: "Read the profit and loss of a run",
     description:
-      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it.",
+      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({

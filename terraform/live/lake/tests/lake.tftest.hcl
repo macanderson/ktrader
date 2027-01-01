@@ -134,6 +134,69 @@ run "the_role_reads_the_recordings_and_writes_the_lake_only" {
   }
 }
 
+# `lake ask`: apps/lake/ask/ask.test.mjs runs the document's command. Here: who may start it.
+run "a_role_asks_as_the_login_of_its_policy_and_gets_no_shell" {
+  command = plan
+  override_resource {
+    target          = aws_instance.lake
+    override_during = plan
+    values          = { arn = "arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0" }
+  }
+  assert {
+    condition = alltrue([
+      for login in ["author", "judge"] : (
+        aws_ssm_document.ask[login].name == "ktrader-lake-ask-${login}" &&
+        aws_ssm_document.ask[login].document_type == "Session" &&
+        jsondecode(aws_ssm_document.ask[login].content).properties.linux.commands == "runuser -u lake-${login} -- /usr/local/libexec/ktrader-lake-ask/answer.sh {{ request }}" &&
+        jsondecode(aws_ssm_document.ask[login].content).parameters.request.allowedPattern == "^1(\\.[A-Za-z0-9+/=]*){4,}$"
+      )
+    ])
+    error_message = "Each document runs the lake's own program as the user of its login, and lets a request through only when nothing in it means anything to a shell."
+  }
+  assert {
+    condition = alltrue([
+      for login in ["author", "judge"] : anytrue([
+        for s in data.aws_iam_policy_document.ask[login].statement : (
+          s.actions == toset(["ssm:StartSession"]) &&
+          s.resources == toset([
+            "arn:aws:ec2:us-east-2:123456789012:instance/i-0123456789abcdef0",
+            "arn:aws:ssm:us-east-2:123456789012:document/ktrader-lake-ask-${login}",
+          ]) &&
+          one(s.condition).variable == "ssm:SessionDocumentAccessCheck" && one(s.condition).values == tolist(["true"])
+        )
+      ])
+    ])
+    error_message = "A policy starts a session on the lake's machine with the document of its own login, and the document is checked: a session without one is a shell that can become root."
+  }
+  assert {
+    condition = alltrue(flatten([
+      for login in ["author", "judge"] : [
+        for s in data.aws_iam_policy_document.ask[login].statement : (
+          coalesce(s.effect, "Allow") == "Allow" &&
+          length(setsubtract(s.actions, ["ssm:StartSession", "ssmmessages:OpenDataChannel", "ssm:TerminateSession", "ssm:ResumeSession", "ec2:DescribeInstances"])) == 0 &&
+          (contains(s.actions, "ssm:StartSession") ? length([for r in s.resources : r if strcontains(r, "*")]) == 0 : true) &&
+          (contains(s.actions, "ec2:DescribeInstances") ? s.actions == toset(["ec2:DescribeInstances"]) : s.resources != toset(["*"]))
+        )
+      ]
+    ]))
+    error_message = "Whoever asks gets its own session and the machine's id, and nothing else: no command, no parameter, no bucket, and no session on another machine or with another document."
+  }
+  assert {
+    condition = (
+      toset(keys(aws_iam_policy.ask)) == toset(["author", "judge"]) &&
+      length(regexall("aws_iam_(role|user|group)_policy_attachment\\W+\"ask", file("${path.module}/ask.tf"))) == 0
+    )
+    error_message = "There is a policy for each login, and this root gives neither to anybody: who reads as judge is decided where that role is made."
+  }
+  assert {
+    condition = alltrue([
+      for text in ["useradd --system --user-group --no-create-home --home-dir / --shell /sbin/nologin \"lake-$login\"", "chown \"root:lake-$login\" \"/etc/ktrader/login/$login\"", "apps/lake/ask/{lake,answer.sh} /usr/local/libexec/ktrader-lake-ask/"] :
+      strcontains(file("${path.module}/server/install.sh"), text)
+    ])
+    error_message = "server/install.sh makes the users that the documents name, gives each its own password alone, and puts the program where the documents look for it. tests/boot.sh runs it."
+  }
+}
+
 run "the_owner_hears_of_all_four" {
   command = plan
   variables {

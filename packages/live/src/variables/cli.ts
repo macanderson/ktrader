@@ -6,6 +6,7 @@
  *     --from 2030-01-01 --until 2030-01-02 --tallies old.json --save-tallies new.json < rows > second
  *
  * Rows come in and go out as one JSON object a line (`JSONEachRow`). It reaches no store by itself.
+ * Rows of sealed markets are left out (`without-sealed.ts`), and `sealedRowsLeftOut` counts them.
  */
 import { once } from "node:events"
 import { readFileSync, writeFileSync } from "node:fs"
@@ -18,6 +19,7 @@ import type { VariableSettings } from "@ktrader/core/variables/settings"
 
 import type { LakeRow } from "./lake-events"
 import { describe, fillSecondTable } from "./second-table"
+import { withoutSealed } from "./without-sealed"
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -61,7 +63,11 @@ async function main(): Promise<void> {
   }
   if (command !== "fill") throw new Error("Say `describe` or `fill`.")
   const out = need("save-tallies")
-  const { tallies, ...told } = await fillSecondTable(rowsOf(process.stdin), {
+  let sealedRowsLeftOut = 0
+  const rows = withoutSealed(rowsOf(process.stdin), "agent", () => {
+    sealedRowsLeftOut++
+  })
+  const { tallies, ...told } = await fillSecondTable(rows, {
     registry,
     from: midnight(need("from")),
     until: midnight(need("until")),
@@ -77,7 +83,7 @@ async function main(): Promise<void> {
   writeFileSync(out, JSON.stringify(tallies))
   // Counts only: a log may hold no price.
   process.stderr.write(
-    `${JSON.stringify({ registry: registry.id, ...told })}\n`
+    `${JSON.stringify({ registry: registry.id, ...told, sealedRowsLeftOut })}\n`
   )
 }
 

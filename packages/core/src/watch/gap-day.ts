@@ -180,6 +180,12 @@ export const hasGapDayReading = (day: GapDay, leastGaps: number): boolean =>
   isLeastGaps(leastGaps) && readable(day, leastGaps) !== null
 
 /**
+ * A day without a reading can be an outage at Kalshi. After this many in a row the sign
+ * reads nothing and cannot ring: from then on the health check names it and the Bot page says so.
+ */
+export const WATCH_UNREAD_DAYS = 3
+
+/**
  * A day as a day sign takes it. Null when the day cannot be read: a rule that cannot
  * be used, fewer gaps than `leastGaps`, or no expected move to tell its kind by.
  */

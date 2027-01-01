@@ -54,22 +54,23 @@ export interface AgainstTest {
 }
 
 /** "KXBTCD-26DEC3017-T98000" is a strike of the hour "KXBTCD-26DEC3017". */
-const marketOf = (ticker: string, market: RuleMarket): string =>
+export const marketOf = (ticker: string, market: RuleMarket): string =>
   market === "ladder" ? ticker.slice(0, ticker.lastIndexOf("-")) : ticker
 
 const nextDay = (day: string): string =>
   new Date(Date.parse(`${day}T00:00:00Z`) + DAY).toISOString().slice(0, 10)
 
-/** The whole New York days of a test before the day that a run began on, those without a trade too. */
-function daysBefore(
+/** The whole New York days of a test before the day that a run began on, those without a trade too. `end` is the day after the last of them. */
+export function daysBefore(
   { from, through, days }: NonNullable<TestedPart["test"]>,
   startedTs: number
-): { days: DayTally[]; count: number } {
+): { days: DayTally[]; count: number; end: string } {
   const first = nextDay(newYorkDay(from))
   const end = [newYorkDay(startedTs), newYorkDay(through)].sort()[0] ?? first
   return {
     days: days.filter(({ day }) => day >= first && day < end),
     count: Math.max(0, Math.round((Date.parse(end) - Date.parse(first)) / DAY)),
+    end,
   }
 }
 
