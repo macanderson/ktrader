@@ -5,6 +5,8 @@ profile `ktrader`, or keys in the environment. Each folder of `live/` has a stat
 
 - `live/platform`: the recorders of every market. The rest of this page is about it.
 - `live/stella`: Stella's server. `terraform/run.sh stella plan`, and `apps/stella/README.md`.
+- `live/studies`: the machine that runs the studies of `ktrader-data`. `terraform/run.sh studies plan`, and
+  `live/studies/README.md`.
 - `live/data`: the database server and the buckets. `terraform/run.sh data plan`, and `live/data/README.md`.
 - `live/market`: past trades of the price sources, and the recorder of their order books.
   `terraform/run.sh market plan`, and "The coins" in `apps/tape/README.md`.
@@ -16,8 +18,8 @@ profile `ktrader`, or keys in the environment. Each folder of `live/` has a stat
 
 State lives in a bucket of the account, with S3's own lock. The workflows of this repository
 have no access to AWS: CI checks the format and the schema, and plans the files against a
-made-up AWS (`tests/` in each of these folders). One workflow of another repository has one right:
-`live/lake/README.md`, "Who may ask".
+made-up AWS (`tests/` in each of these folders). Two workflows of another repository have one right
+each: `live/lake/README.md`, "Who may ask", and `live/studies/waker.tf`.
 
 The files of `live/platform`:
 
