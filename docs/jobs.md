@@ -169,11 +169,13 @@ them and the recorder's check together against a Kalshi that refuses seven of ei
   coin was there, for whoever wants the nightly odds.
 - **Turns.** Whoever wants the lease stands in line in its document, and the one who came first is
   next (`jobs/lease.ts`). The history job and the archive hold it for two minutes at a time
-  (`TURN_MS`) and give it back between two parts when somebody waits. They, the nights, the books, the newest
-  prices of the underlyings and the recorder's nightly check wait up to five minutes for a turn. A job whose turn did not come
+  (`TURN_MS`) and give it back between two parts when somebody waits. They, the nights, the books and
+  the newest prices of the underlyings wait up to five minutes for a turn. The recorder's nightly check waits
+  as long as its run can, because it asks once an hour and one part takes another job more than six
+  minutes while Kalshi refuses most requests. A job whose turn did not come
   reports `busy`, or `behind` when it had one, and its next run within two hours counts as having
-  waited since then. So the check, which asks once an hour, gets its turn after a few hours at
-  the latest. A lease runs out by itself soon after its job's time is up. Each job has a name
+  waited since then. So the check, which
+  asks once an hour, gets its turn at the second try, also while Kalshi refuses seven of eight requests (`catch-up.test.ts`). A lease runs out by itself soon after its job's time is up. Each job has a name
   of its own in the line. Under the name of another one it would end that one's place.
 - **Learning comes a little earlier.** It asks once a minute, keeps its place until the next
   run, and stands before everybody who has waited for less than five minutes. So does the

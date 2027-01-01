@@ -4,6 +4,7 @@
  * recorder's check once an hour. Kalshi refuses seven of eight requests all the time, and
  * every series still catches up.
  */
+import { createRandom } from "@ktrader/core/math/random"
 import type { DocumentStore } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db/viewer"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -39,8 +40,15 @@ const NOW = BEHIND_SINCE + DAY + 4 * HOUR
 const viewer: Viewer = { userId: "owner", role: "owner" }
 const system = systemClock
 
-beforeEach(() => void vi.useFakeTimers({ now: BEHIND_SINCE + 4 * HOUR }))
+beforeEach(() => {
+  vi.useFakeTimers({ now: BEHIND_SINCE + 4 * HOUR })
+  // The client waits a random time before it asks again, and that decides who comes to the line
+  // first. With the same numbers every run of this test is the same, request by request.
+  const random = createRandom(1)
+  vi.spyOn(Math, "random").mockImplementation(() => random.uniform())
+})
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -166,9 +174,10 @@ it("catches up with every series although Kalshi refuses seven of eight requests
       (await readArchiveDay(store, series, "2026-11-17", Date.now(), "person"))
         ?.markets
     ).toHaveLength(48)
-  // The recorder's check asks once an hour. Whoever is before it in line comes once before it.
+  // The recorder's check asks once an hour. Whoever is before it in line comes once before it, and
+  // at the next hour it is the first and waits for longer than any piece of work takes.
   expect(jobs.checks.length).toBeGreaterThan(4)
-  expect(jobs.checks.join(" ")).not.toContain("false false false")
+  expect(jobs.checks.join(" ")).not.toContain("false false")
   // One of the three reads at a time. Each starts with what its own process has saved up.
   expect(mostWithin(kalshi.requests, MINUTE)).toBeLessThanOrEqual(
     3 * BULK_PACE.capacity + 60 * BULK_PACE.perSecond
