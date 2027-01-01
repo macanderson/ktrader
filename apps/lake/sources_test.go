@@ -773,6 +773,9 @@ func TestATradeOfTheTapeAndOfThePastIsOneTrade(t *testing.T) {
 	if one, all := w.ask("SELECT node FROM lake.trades WHERE trade_id = "+text(row[1])), w.number("SELECT count() FROM lake.trades"); one != "a" || all != before+1 {
 		t.Errorf("the trade comes from %q and the view has %d trades, wanted it once, from the tape, and %d", one, all, before+1)
 	}
+	if node := w.ask("SELECT DISTINCT node FROM lake.trades_heard WHERE src_key LIKE 'rest/%'"); node != "rest" {
+		t.Errorf("a trade over REST has the node %q, wanted rest", node)
+	}
 	// What a trade over REST always carries in `extra` is no alarm.
 	if n := w.number("SELECT sum(unknown_fields) FROM lake.loaded WHERE src_key LIKE 'rest/%'"); n != 0 {
 		t.Errorf("%d fields of trades over REST raise the alarm", n)
@@ -889,5 +892,23 @@ func TestARowOfTheMatchListComesBackWhole(t *testing.T) {
 	// The row that is none, and the field that nobody expected.
 	if n := w.number("SELECT unknown_fields FROM lake.loaded"); n != 2 {
 		t.Errorf("%d things raise the alarm, wanted 2", n)
+	}
+}
+
+// Two sources fill one table. When their SQL gives other columns no file is loaded: ClickHouse
+// would put the values of one into the columns of the other by their places.
+func TestTwoSourcesOfOneTableGiveTheSameColumns(t *testing.T) {
+	w := newWorld(t)
+	w.only = []string{"tape", "past"}
+	l := w.loader()
+	for _, s := range l.sources {
+		for i := range s.tables {
+			if s.tables[i].sql == "past_trades" {
+				s.tables[i].sql = "past_candles"
+			}
+		}
+	}
+	if err := l.start(context.Background()); err == nil || !strings.Contains(err.Error(), "sql/trades.sql and sql/past_candles.sql fill the table trades") {
+		t.Errorf("the start was to name both files: %v", err)
 	}
 }
