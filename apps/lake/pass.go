@@ -30,6 +30,8 @@ const (
 	backlogEvery = 24 * time.Hour
 	// From this age on an hour that is loaded whole from one node stays as it is.
 	settledAfter = 48 * time.Hour
+	// So long after five minutes have ended a recorder's file of them may still come.
+	onItsWay = 5 * time.Minute
 	// A day of the backlog with a file that failed is listed again this often.
 	retryEvery = 15 * time.Minute
 	// A stream and hour that failed this many rounds in a row is a problem for `lake health`.
@@ -208,7 +210,8 @@ func (l *loader) pass(ctx context.Context, sc scope) (worked bool, failures int,
 func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFile, state unitState) (worked bool, err error) {
 	newestFirst(files)
 	mine := unitState{done: state.done, held: map[string]bool{}, breaks: map[string]uint64{},
-		settled: l.now().Sub(time.Unix(0, int64(files[0].ns))) > settledAfter}
+		settled: l.now().Sub(time.Unix(0, int64(files[0].ns))) > settledAfter,
+		young:   uint64(l.now().Add(-onItsWay).UnixNano()) / slotLength}
 	for _, f := range files {
 		if state.held[f.key] {
 			mine.held[f.key] = true

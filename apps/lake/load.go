@@ -202,7 +202,7 @@ func (l *loader) unload(ctx context.Context, work string, f rawFile) error {
 }
 
 // fileCount is what a raw file holds: all lines, the empty ones, and the recorder's notes that
-// say it lost something (`gap`, `disconnected`).
+// say it lost something or went away (`gap`, `disconnected`, `stopped`).
 type fileCount struct {
 	Lines  uint64 `json:"lines"`
 	Blank  uint64 `json:"blank"`
@@ -212,7 +212,7 @@ type fileCount struct {
 const countSQL = `SELECT count() AS lines, countIf(line = '') AS blank,
     countIf(position(line, '"type":"tape"') > 0
         AND JSONExtractString(substring(line, position(line, '\t') + 1), 'type') = 'tape'
-        AND JSONExtractString(substring(line, position(line, '\t') + 1), 'event') IN ('gap', 'disconnected')) AS breaks
+        AND JSONExtractString(substring(line, position(line, '\t') + 1), 'event') IN ('gap', 'disconnected', 'stopped')) AS breaks
 FROM `
 
 // readRaw is the raw file as a table of ClickHouse with the column `line`.
