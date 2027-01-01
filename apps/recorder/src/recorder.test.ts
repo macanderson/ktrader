@@ -14,10 +14,11 @@ import type { Exchange } from "@ktrader/feeds/exchanges/exchange"
 import { fakeSockets } from "@ktrader/feeds/exchanges/fake-socket"
 import type { FakeSocket } from "@ktrader/feeds/exchanges/fake-socket"
 import type { Candle } from "@ktrader/kalshi/normalize"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseManifest } from "./archive"
 import type { Manifest } from "./archive"
+import { ContractRecorder } from "./contracts"
 import {
   DAY,
   fileName,
@@ -742,6 +743,28 @@ describe("when the disk is nearly full", () => {
 })
 
 describe("stopping and starting", () => {
+  it("writes what it settles about the books as it stops before the last line", async () => {
+    const test = await run()
+    await flowing(test)
+    const settle = vi
+      .spyOn(ContractRecorder.prototype, "stop")
+      .mockImplementation(function (this: ContractRecorder) {
+        // Any line will do.
+        this.unlist("lost connection", null)
+      })
+    try {
+      await test.recorder.stop("a test")
+      expect(
+        test
+          .wal(FAMILY)
+          .slice(-2)
+          .map(({ t }) => t)
+      ).toEqual(["gap", "stop"])
+    } finally {
+      settle.mockRestore()
+    }
+  })
+
   it("stops cleanly: a last line in every file, everything on disk, the lock given back", async () => {
     const test = await run()
     await flowing(test)
