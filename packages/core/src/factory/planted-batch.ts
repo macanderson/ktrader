@@ -10,10 +10,11 @@
  * missed and how often the judge says that it errs are all arguments.
  *
  * Decided by the agent that built it, 31 December 2026 (no ADR number: cloud session):
- * - Changed by the lead session on 1 January 2027: a batch is in doubt when more of its fakes pass than the
- *   stated rate and luck explain, no longer with the first one. Luck is `margin` times the root of the number that
- *   is expected, since it grows with that root: a fixed number would end an honest judge sooner or later. Left
- *   out, the margin is nothing. `PROGRAM_BATCH` in `settings.ts` holds the one that was tested.
+ * - Changed by the lead session on 1 January 2027: one fake that passes puts its batch in doubt, and all batches
+ *   together switch the first reading off, when more fakes passed than the stated rate and luck explain. Luck is
+ *   `margin` times the root of the number that is expected, since it grows with that root: a fixed number would end
+ *   an honest judge sooner or later. Left out, the margin is nothing. A canary that alarms switches it off at once.
+ *   `PROGRAM_BATCH` in `settings.ts` holds the numbers that were tested.
  * - A plant is missed twice when the same plant is missed in two checks with no find between them.
  */
 import type { MarketBars } from "../backtest"
@@ -126,6 +127,18 @@ function movers({ stepMs, kind }: MarketBars): { name: string; rule: Rule }[] {
       },
     },
   ])
+}
+
+/** Follows the index's last bar and sells one bar later, as often as it can: the canary of `canary.ts`. */
+export function followsIndex(market: MarketBars): Rule {
+  const first = movers(market)[0]
+  if (!first) throw new Error("There is no rule that follows the index.")
+  const { rule } = first
+  return {
+    ...rule,
+    exit: { ...rule.exit, after: market.stepMs / 1_000 },
+    maxEntries: 100,
+  }
 }
 
 function shuffled<T>(list: readonly T[], uniform: () => number): T[] {
@@ -256,6 +269,8 @@ export interface PlantCheck {
   plantsFound: string[]
   /** Not passed or broken: a lab that cannot run a plant does not find it. */
   plantsMissed: string[]
+  /** What the canary said of the lab. `blind` where it bought too little. Missing in checks without one. */
+  canary?: "quiet" | "alarm" | "blind"
 }
 
 /** Opens the key. Throws when a word is missing: whoever leaves one out would hide what it says. */
@@ -296,8 +311,6 @@ export interface Review {
   inDoubt: { after: number | null; before: number | null; why: string[] }[]
   /** Whether the first reading may still admit. Off is for good: another version of the judge starts without checks. */
   firstReading: "on" | "off"
-  /** Plants that were missed when they were last read. The next batch holds them again. */
-  putInAgain: string[]
 }
 
 const isBeyondLuck = (
@@ -307,9 +320,9 @@ const isBeyondLuck = (
 ): boolean => passed > expected + margin * Math.sqrt(Math.max(1, expected))
 
 /**
- * What all checks of one version of the judge say, the oldest first. A check is good when no more fakes passed
- * than luck explains, none broke and no plant was missed. `misses` is how many times in a row a plant is missed
- * before results are in doubt. Too many fakes in one check, or in all of them together, switch the first reading off.
+ * What all checks of one version of the judge say, the oldest first. A check is good when its canary kept quiet, no
+ * fake passed, none broke and no plant was missed. `misses` is how many times in a row a plant is missed before
+ * results are in doubt. A blind canary puts its batch in doubt: nobody has looked. Too many passed fakes in all checks together, or one alarm, switch the first reading off.
  */
 export function reviewChecks(
   checks: readonly PlantCheck[],
@@ -337,16 +350,14 @@ export function reviewChecks(
       missed.set(name, (missed.get(name) ?? 0) + 1)
     passed += check.fakesPassed.length
     expected += check.statedRate * check.fakes
-    const ofThis = check.statedRate * check.fakes
-    const isOver =
-      isBeyondLuck(check.fakesPassed.length, ofThis, margin) ||
-      isBeyondLuck(passed, expected, margin)
-    isOff ||= isOver
+    const isEarly = check.canary === "alarm"
+    const isBlind = check.canary === "blind"
+    isOff ||= isEarly || isBeyondLuck(passed, expected, margin)
 
     const why = [
-      ...(isOver
-        ? check.fakesPassed.map((name) => `The fake "${name}" passed.`)
-        : []),
+      ...(isEarly ? ["The canary found the lab early."] : []),
+      ...(isBlind ? ["The canary bought too little to see anything."] : []),
+      ...check.fakesPassed.map((name) => `The fake "${name}" passed.`),
       ...check.plantsMissed
         .filter((name) => (missed.get(name) ?? 0) >= misses)
         .map(
@@ -361,7 +372,8 @@ export function reviewChecks(
       open.why.push(...why)
     }
     // A plant that was missed before and is not in this check is still out.
-    if (!isOver && check.fakesBroken.length === 0 && missed.size === 0) {
+    const isClean = check.fakesPassed.length + check.fakesBroken.length === 0
+    if (!isEarly && !isBlind && isClean && missed.size === 0) {
       if (open !== null) open.before = check.at
       open = null
       good = check.at
@@ -370,6 +382,5 @@ export function reviewChecks(
   return {
     inDoubt,
     firstReading: isOff ? "off" : "on",
-    putInAgain: [...missed.keys()],
   }
 }
