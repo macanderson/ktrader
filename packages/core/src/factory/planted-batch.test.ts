@@ -90,7 +90,6 @@ describe("one batch", () => {
       expect(reviewChecks([check], settings)).toEqual({
         inDoubt: [],
         firstReading: "on",
-        putInAgain: [],
       })
     }
   })
@@ -175,29 +174,68 @@ describe("all checks of a judge", () => {
   })
   const missedA = { plantsFound: ["b"], plantsMissed: ["a"] }
 
-  it("put results in doubt from the last good check to the next one when a fake passes", () => {
+  it("put results in doubt from the last good check to the next one when a fake passes, and switch off when more pass than luck explains", () => {
+    // Two of twenty are what it says of itself.
+    const three = { fakesPassed: ["f", "g", "h"] }
+    const lucky = [check(1, { fakesPassed: ["f", "g"] }), check(2)]
+    expect(reviewChecks(lucky, settings)).toMatchObject({
+      inDoubt: [{ after: null, before: 2 }],
+      firstReading: "on",
+    })
+    const more = [check(1, three)]
+    expect(reviewChecks(more, settings).firstReading).toBe("off")
     const review = reviewChecks(
-      [check(1), check(2, { fakesPassed: ["f"] }), check(3)],
+      [
+        check(1),
+        check(2, { fakesPassed: ["f", "g", "h", "i", "j"] }),
+        check(3),
+      ],
       settings
     )
     expect(review).toEqual({
-      inDoubt: [{ after: 1, before: 3, why: ['The fake "f" passed.'] }],
-      firstReading: "on",
-      putInAgain: [],
+      inDoubt: [
+        {
+          after: 1,
+          before: 3,
+          why: ["f", "g", "h", "i", "j"].map(
+            (name) => `The fake "${name}" passed.`
+          ),
+        },
+      ],
+      firstReading: "off",
     })
   })
 
-  it("ask for a missed plant again, and doubt when it is missed again", () => {
+  it("switch the first reading off for good at the first alarm of the canary", () => {
+    const early = check(2, { canary: "alarm" })
+    expect(reviewChecks([check(1), early, check(3)], settings)).toEqual({
+      inDoubt: [
+        { after: 1, before: 3, why: ["The canary found the lab early."] },
+      ],
+      firstReading: "off",
+    })
+  })
+
+  it("do not take a batch for good that the canary could not look at", () => {
+    const passed = check(2, { fakesPassed: ["f"] })
+    const blind = check(3, { canary: "blind" })
+    expect(
+      reviewChecks([check(1), passed, blind], settings).inDoubt
+    ).toMatchObject([{ after: 1, before: null }])
+    expect(
+      reviewChecks([check(1), blind, check(4)], settings).inDoubt
+    ).toMatchObject([{ after: 1, before: 4 }])
+  })
+
+  it("doubt when a plant is missed again", () => {
     const once = [check(1), check(2, missedA)]
     expect(reviewChecks(once, settings)).toEqual({
       inDoubt: [],
       firstReading: "on",
-      putInAgain: ["a"],
     })
     expect(reviewChecks([...once, check(3)], settings)).toEqual({
       inDoubt: [],
       firstReading: "on",
-      putInAgain: [],
     })
     // The check at 2 was not good, so the doubt reaches back to 1.
     const twice = reviewChecks([...once, check(3, missedA)], settings)
@@ -209,7 +247,6 @@ describe("all checks of a judge", () => {
     expect(reviewChecks([...once, other], settings)).toEqual({
       inDoubt: [],
       firstReading: "on",
-      putInAgain: ["a", "b"],
     })
   })
 
@@ -232,12 +269,25 @@ describe("all checks of a judge", () => {
     ).toBe("off")
   })
 
+  it("allow for luck as it grows with the number of fakes", () => {
+    const four = { fakesPassed: ["f", "g", "h", "i"] }
+    const isOn = (margin: number, count: number): boolean =>
+      reviewChecks(
+        Array.from({ length: count }, (_, at) => check(at, four)),
+        { ...settings, margin }
+      ).firstReading === "on"
+    // Two expected and four passed is 1.4 roots away, and twice as often is twice as far after four checks.
+    expect(isOn(1.5, 1)).toBe(true)
+    expect(isOn(1.5, 4)).toBe(false)
+    expect(isOn(3, 4)).toBe(true)
+  })
+
   it("count a broken fake neither as read nor as good", () => {
     const review = reviewChecks(
       [
         check(1),
         check(2, { fakes: 19, fakesBroken: ["f"] }),
-        check(3, { fakesPassed: ["f"] }),
+        check(3, { fakesPassed: ["f", "g", "h", "i", "j"] }),
       ],
       settings
     )
