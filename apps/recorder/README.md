@@ -108,7 +108,7 @@ The kinds of lines (`t`):
 | `t`        | What it is                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------- |
 | `header`   | First line of a file                                                                          |
-| `snapshot` | A whole order book. `src` is `kalshi`, `checkpoint` (our own copy of the book) or `handover`  |
+| `snapshot` | A whole order book. `src` is `kalshi`, `checkpoint` (our own copy of the book), or `handover` |
 | `delta`    | One change to an order book, as Kalshi sent it                                                |
 | `trade`    | One trade, as Kalshi sent it                                                                  |
 | `market`   | News about a market or an event, as Kalshi sent it                                            |
