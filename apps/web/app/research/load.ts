@@ -49,7 +49,7 @@ export async function requestResearch(): Promise<ResearchContext | null> {
     viewer && {
       viewer,
       tools: { openDb: getDb },
-      reader: "person",
+      caller: "person",
       store: getDocuments(),
       now: Date.now(),
     }
@@ -102,11 +102,11 @@ export const readResearchExperiment = (
 
 export async function readResearchChanges(
   { before }: ChangesAsked,
-  { store, viewer, now, reader }: ResearchContext
+  { store, viewer, now, caller }: ResearchContext
 ): Promise<ChangesPage> {
   const { page, problems } = await readChangeLog(
     { before, most: MOST },
-    { store, viewer, now, reader }
+    { store, viewer, now, caller }
   )
   return { problems, changes: page.rows, older: page.next }
 }

@@ -5,6 +5,7 @@
  */
 import { ask, settle, take } from "@ktrader/capabilities/approval"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { type Caller, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { commandsName, recordCommand } from "../../app/api/bot/audit"
@@ -12,7 +13,7 @@ import { writeListLog } from "../../app/api/bots/list-log"
 import { PUBLISHED } from "../../app/strategies/published"
 import { OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { type LogReader, readChangeLog } from "./change-log"
+import { readChangeLog } from "./change-log"
 import { invoke } from "./invoke"
 import { changeApprovals, fileOld, readApprovals } from "./store"
 
@@ -72,11 +73,11 @@ const listed = (id: string, ts: number, outcome: string | null, by = "page") =>
 
 const logOf = (
   asked: { before?: string | null; most?: number } = {},
-  reader: LogReader = "person"
+  caller: Caller = "person"
 ) =>
   readChangeLog(
     { before: asked.before ?? null, most: asked.most ?? 10 },
-    { store: tools.store, viewer: OWNER, now: tools.now(), reader }
+    { store: tools.store, viewer: OWNER, now: tools.now(), caller }
   )
 const idsOf = async (...asked: Parameters<typeof logOf>): Promise<string[]> =>
   (await logOf(...asked)).page.rows.map(({ id }) => id)
@@ -252,15 +253,15 @@ describe("changes_list", () => {
     })
   })
 
-  it("hands an agent no number of a look at the locked weeks, and a person every word", async () => {
+  it("hands an agent no number of a look at sealed days, and a person every word", async () => {
     await agentMade("look", START, {
       capability: "backtest_look",
       outcome: "It made 12% on sealed days.",
-      input: {},
+      input: { dataset: "btc-15m" },
     })
-    const outcomeFor = async (reader: LogReader) =>
-      (await logOf({}, reader)).page.rows[0]?.outcome
-    expect(await outcomeFor("agent")).toBe("Read it with backtest_result.")
+    const outcomeFor = async (caller: Caller) =>
+      (await logOf({}, caller)).page.rows[0]?.outcome
+    expect(await outcomeFor("agent")).toBe(SEALED_WORDS)
     expect(await outcomeFor("person")).toBe("It made 12% on sealed days.")
   })
 })

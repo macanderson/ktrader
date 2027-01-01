@@ -499,7 +499,11 @@ describe("experiments_list", () => {
 })
 
 describe("what an agent gets of the sealed weeks", () => {
-  const WHOLE = { viewer: OWNER, reader: "person" } as const
+  const person = () => ({
+    viewer: OWNER,
+    tools,
+    caller: "person" as const,
+  })
   beforeEach(async () => {
     await done("experiment_register", {
       ...SAMPLE,
@@ -519,7 +523,7 @@ describe("what an agent gets of the sealed weeks", () => {
       status: "done",
       verdict: null,
       luck: null,
-      result: expect.stringContaining("stay unseen for agents") as unknown,
+      result: expect.stringContaining("kept unseen for agents") as unknown,
     }
     expect(await read("experiment_read", { id: SAMPLE.id })).toMatchObject(told)
     expect(await read("experiments_list", {})).toMatchObject({
@@ -529,11 +533,11 @@ describe("what an agent gets of the sealed weeks", () => {
 
   it("is all there for the owner on the page", async () => {
     const shown = { verdict: "passes", luck: "1 in 90." }
-    const one = await experimentWith(SAMPLE.id, { ...WHOLE, tools })
+    const one = await experimentWith(SAMPLE.id, person())
     expect(one).toMatchObject({
       value: { ...shown, result: "It earned 7 cents." },
     })
-    const list = await experimentsPage({}, { ...WHOLE, tools })
+    const list = await experimentsPage({}, person())
     expect(list).toMatchObject({ value: { experiments: [shown] } })
   })
 })

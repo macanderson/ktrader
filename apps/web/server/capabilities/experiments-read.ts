@@ -17,12 +17,12 @@ import {
   NO_EXPERIMENT_REGISTRY,
   readExperiment,
 } from "@ktrader/db"
+import type { Caller } from "@ktrader/live/jobs/seal"
 
 import type { Answer } from "../http"
 import { type Context, no, type Readers, yes } from "./handler"
 import { at } from "./plain"
-import type { LogReader } from "./change-log"
-import { isSealedForAgents, SEALED_RESULT } from "./sealed-experiments"
+import { isSealedExperiment, SEALED_RESULT } from "./sealed-experiments"
 
 /** What every experiment capability answers until migration 0015 is in the database. */
 export const NO_REGISTRY: Answer<never> = no(
@@ -40,7 +40,9 @@ const NO_DATABASE: Answer<never> = no(
 /** The database that holds the registry, or why there is none. */
 export async function registryDb({
   tools,
-}: Pick<RegistryContext, "tools">): Promise<Answer<Db>> {
+}: {
+  tools: Pick<Context["tools"], "openDb">
+}): Promise<Answer<Db>> {
   const db = await tools.openDb()
   return db ? yes(db) : NO_DATABASE
 }
@@ -87,8 +89,8 @@ export const linkWords = (links: ExperimentLinks): string =>
  * for agents, and is told so in its place: how the experiment stands stays known, so nobody
  * runs it twice.
  */
-const shownTo = (reader: LogReader, one: Experiment): Experiment =>
-  reader === "agent" && one.result !== null && isSealedForAgents(one.data)
+const shownTo = (caller: Caller, one: Experiment): Experiment =>
+  one.result !== null && isSealedExperiment(one.data, caller)
     ? { ...one, result: SEALED_RESULT, luck: null, verdict: null }
     : one
 
@@ -119,7 +121,7 @@ export type WholeExperiment = ReturnType<typeof whole>
 export interface RegistryContext {
   viewer: Viewer
   tools: Pick<Context["tools"], "openDb">
-  reader: LogReader
+  caller: Caller
 }
 
 export interface ExperimentsPage {
@@ -146,7 +148,7 @@ export async function experimentsPage(
   return yes({
     older: page.next,
     subjects,
-    experiments: page.rows.map((one) => short(shownTo(context.reader, one))),
+    experiments: page.rows.map((one) => short(shownTo(context.caller, one))),
   })
 }
 
@@ -159,7 +161,7 @@ export async function experimentWith(
   if (!db.ok) return db
   const found = await readExperiment(db.value, context.viewer, id)
   if (found === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
-  return found ? yes(whole(shownTo(context.reader, found))) : noExperiment(id)
+  return found ? yes(whole(shownTo(context.caller, found))) : noExperiment(id)
 }
 
 export const experimentReaders: Pick<
@@ -169,9 +171,9 @@ export const experimentReaders: Pick<
   experiments_list: ({ before, most, ...filters }, { viewer, tools }) =>
     experimentsPage(
       { ...filters, cursor: before, limit: most },
-      { viewer, tools, reader: "agent" }
+      { viewer, tools, caller: "agent" }
     ),
 
   experiment_read: ({ id }, { viewer, tools }) =>
-    experimentWith(id, { viewer, tools, reader: "agent" }),
+    experimentWith(id, { viewer, tools, caller: "agent" }),
 }

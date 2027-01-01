@@ -1,18 +1,14 @@
 /**
- * Which experiments have a result that no agent may read: those on Bitcoin's 15-minute
- * contracts from 6 December 2026 on. Those weeks are shut for every agent until the January
- * test has run and its result is recorded (the owner's decision of 1 January 2027, no ADR
- * number: cloud session). A person on a page reads everything.
- *
- * `packages/live/src/jobs/seal.ts` shuts the markets themselves. An experiment says only in
- * words which data it read, so this goes by those words, and by its last day.
+ * Which experiments have a result that the seal of `packages/live/src/jobs/seal.ts` keeps
+ * from the caller. The seal shuts markets. An experiment says only in words which data it
+ * read, so this goes by those words, and by its last day.
  */
 import type { ExperimentData } from "@ktrader/core/experiments"
+import { type Caller, SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
 
-const FIRST_SEALED_DAY = "2026-12-06"
+const DAY = 24 * 60 * 60_000
 
-export const SEALED_RESULT =
-  "Not shown to an agent: it rests on Bitcoin's 15-minute contracts from 6 December 2026 on, which stay unseen for agents until the January test has its result. The owner sees it on the Research page."
+export const SEALED_RESULT = `Not shown to an agent. ${SEALED_WORDS} The owner sees the result on the Research page.`
 
 /** Whether the source names Bitcoin's 15-minute contracts: by their series, or by the coin and the length. */
 const isOnBitcoinQuarters = (source: string): boolean =>
@@ -20,5 +16,14 @@ const isOnBitcoinQuarters = (source: string): boolean =>
   (/\b(BTC|bitcoin)\b/i.test(source) && /\b15[- ]?min/i.test(source))
 
 /** Data without a last day counts as sealed: nobody can tell from it that those weeks are not in it. */
-export const isSealedForAgents = ({ source, to }: ExperimentData): boolean =>
-  isOnBitcoinQuarters(source) && (to === null || to >= FIRST_SEALED_DAY)
+export function isSealedExperiment(
+  { source, to }: ExperimentData,
+  caller: Caller
+): boolean {
+  const sealed = sealedAfter("KXBTC15M", caller)
+  return (
+    sealed < Infinity &&
+    isOnBitcoinQuarters(source) &&
+    (to === null || Date.parse(to) + DAY > sealed)
+  )
+}

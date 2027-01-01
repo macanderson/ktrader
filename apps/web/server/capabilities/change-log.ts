@@ -33,6 +33,7 @@ import {
   toPage,
   type Viewer,
 } from "@ktrader/db"
+import type { Caller } from "@ktrader/live/jobs/seal"
 
 import { readCommands } from "../../app/api/bot/audit"
 import { type ListLogEntry, readListChanges } from "../../app/api/bots/list-log"
@@ -44,10 +45,8 @@ import { logError } from "../log"
 import { givenBy } from "./given-commands"
 import { type Readers, yes } from "./handler"
 import { at } from "./plain"
+import { withoutSealedLook } from "./records"
 import { newestChanges } from "./store"
-
-/** Who reads. Whoever comes in through a capability is an agent. */
-export type LogReader = "agent" | "person"
 
 export interface LoggedChange {
   /** Made of the record it is from and its id there, so no two are the same. */
@@ -80,17 +79,9 @@ const ELSEWHERE: ReadonlySet<string> = new Set<CapabilityName>([
   "experiment_record_result",
 ])
 
-/**
- * A look at the locked weeks leaves its numbers in its outcome, and those weeks can hold days
- * that are shut for agents (the owner's decision of 1 January 2027). `backtest_result` has
- * the answer of a run and decides who gets it.
- */
-const LOOK: CapabilityName = "backtest_look"
-const LOOK_WORDS = "Read it with backtest_result."
-
 const byAgent = (
   one: Approval,
-  { now, bots, reader }: { now: number; bots: Bots; reader: LogReader }
+  { now, bots }: { now: number; bots: Bots }
 ): LoggedChange => {
   const state = stateAt(one, now)
   const { bot } = one.input
@@ -106,10 +97,7 @@ const byAgent = (
     bot: typeof bot === "string" ? namedBot(bots, bot) : null,
     state:
       state === "done" ? "done" : state === "running" ? "unknown" : "not_done",
-    outcome:
-      reader === "agent" && one.capability === LOOK && one.outcome !== null
-        ? LOOK_WORDS
-        : one.outcome,
+    outcome: one.outcome,
   }
 }
 
@@ -190,8 +178,8 @@ export async function readChangeLog(
     store,
     viewer,
     now,
-    reader,
-  }: { store: DocumentStore; viewer: Viewer; now: number; reader: LogReader }
+    caller,
+  }: { store: DocumentStore; viewer: Viewer; now: number; caller: Caller }
 ): Promise<ChangeLog> {
   const cursor = readCursor(before)
   const problems = new Set<string>()
@@ -220,7 +208,10 @@ export async function readChangeLog(
     most: room,
     keep: ({ capability }) => !ELSEWHERE.has(capability),
   }).then(
-    (found) => found.map((one) => byAgent(one, { now, bots, reader })),
+    (found) =>
+      found.map((one) =>
+        byAgent(withoutSealedLook(one, caller), { now, bots })
+      ),
     orProblem("reading the changes by agents")
   )
   const commands = bots.map(async (bot) => {
@@ -267,7 +258,7 @@ export const changeReaders: Pick<Readers, "changes_list"> = {
   async changes_list({ before, most }, { viewer, tools }) {
     const { page, problems } = await readChangeLog(
       { before, most },
-      { store: tools.store, viewer, now: tools.now(), reader: "agent" }
+      { store: tools.store, viewer, now: tools.now(), caller: "agent" }
     )
     // The changes come last: a model is given the beginning of a long answer only (`forModel`).
     return yes({

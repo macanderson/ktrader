@@ -30,7 +30,7 @@ test("the experiments are listed, filtered and opened", async ({ page }) => {
   await expect(main.getByRole("article")).toHaveCount(2)
   await expect(page).toHaveURL(/state=done/)
   await main.getByLabel("Text").fill("65 cents")
-  await main.getByRole("button", { name: "Search" }).click()
+  await main.getByRole("button", { name: "Search", exact: true }).click()
   await expect(main.getByRole("article")).toHaveCount(1)
   await main.getByRole("button", { name: "Clear" }).click()
   await expect(main.getByRole("article")).toHaveCount(4)

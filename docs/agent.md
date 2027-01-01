@@ -166,9 +166,8 @@ under another name is still refused. The database holds each fingerprint once.
 `packages/db/src/experiments.ts` keeps the rows, and `experiments.ts` and `experiments-read.ts`
 beside `handlers.ts` do the work of the four.
 
-**Sealed weeks.** Bitcoin's 15-minute data from 6 December 2026 on is shut for agents until the January
-test has its result (the owner's decision of 1 January 2027, no ADR number: cloud session). An agent
-is told of an experiment on those days that it has a result, and not which (`sealed-experiments.ts`).
+**Sealed weeks.** An agent is told of an experiment on them that it has a result, and not which
+(`sealed-experiments.ts`, by the seal of `packages/live/src/jobs/seal.ts`).
 
 ## The Research page
 
