@@ -103,7 +103,7 @@ here.
 
 A setting that cannot be read never stops a job. The usual value is used and
 the job's answer and the health answer say what to fix. There is one exception:
-a setting that names Coinbase, Gemini, Crypto.com or Bullish. Then nothing is
+a setting that names Gemini, Crypto.com or Bullish. Then nothing is
 recorded until it is removed.
 
 **Without the second token** everything works with one copy. The record job,
