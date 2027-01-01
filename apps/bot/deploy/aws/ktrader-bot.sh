@@ -625,7 +625,15 @@ releases() {
 # bots trade, every line of the signal log is as it was written, and the recorder of this
 # server is well. Each says so itself, and one that is wrong does not hide the next.
 check() {
-  local now other left answer is_free="" code=0
+  local now other left answer is_free="" ended=0 code=0
+  # One check at a time: a second one waits, because each takes memory from the bot's server.
+  # The container's client holds this lock too, so a check that was cut off keeps it while it reads.
+  install -d -m 700 /run/ktrader
+  exec 8>/run/ktrader/check.lock
+  flock --nonblock 8 || {
+    say "another check is under way. This one starts after it."
+    flock 8
+  }
   # A move would be seen half way. The look for new versions has the lock for some seconds
   # of each minute, and a move has it for longer. It is free again before the long part,
   # so that a click on the Bot page does not wait for it.
@@ -650,6 +658,8 @@ check() {
     say "WRONG: not both bots were seen trading." && code=1
   fi
   exec 9>&-
+  # One whose client was killed can have left this behind. Nobody else uses it now.
+  docker rm -f ktrader-bot-check >/dev/null 2>&1 || true
   # It reads every line and writes only checkpoints. In the version that trades.
   docker run --rm --name ktrader-bot-check \
     --read-only --tmpfs /tmp \
@@ -657,9 +667,13 @@ check() {
     --memory 512m --cpu-shares 128 --log-driver none \
     --mount "type=bind,source=/run/ktrader/bot-$now.env,target=/run/ktrader/bot.env,readonly" \
     "ktrader-bot:$now" \
-    node --env-file=/run/ktrader/bot.env --import tsx src/check-log.ts || {
-    say "WRONG: the signal log does not add up, or it could not be read." && code=1
-  }
+    node --env-file=/run/ktrader/bot.env --import tsx src/check-log.ts || ended=$?
+  # 1 is the answer of check-log.ts. Any other number comes from Docker, Node or the kernel.
+  case $ended in
+  0) ;;
+  1) say "WRONG: the signal log does not add up, or it could not be read." && code=1 ;;
+  *) say "WRONG: the signal log was not read to its end, so nobody can tell whether it adds up. Its container ended with $ended." && code=1 ;;
+  esac
   if records_here; then
     answer=$(health_of http://127.0.0.1:8787/health) || answer=null
     if jq -e '.status == 200 and .body.ok == true' <<<"$answer" >/dev/null; then

@@ -477,7 +477,7 @@ It changes nothing about the bots. It says whether one place runs and no other, 
 on paper and the one with real money hold their leases, whether every line of every bot's signal
 log adds up, and whether the recorder is well when it records for good on this server. What is
 not as it should be stands in a line with `WRONG`, and the command then ends with 1. With a long
-log it takes some minutes. The recorder's part is about now: what it missed during the update is
+log it takes some minutes, and a second check waits for the first. The recorder's part is about now: what it missed during the update is
 in its own log, `journalctl -u ktrader-recorder`.
 
 An update touches the recorder in no way but one: both take their scripts from `/opt/ktrader`. Each

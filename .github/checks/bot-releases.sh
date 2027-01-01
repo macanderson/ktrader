@@ -26,6 +26,7 @@ case "$1 ${2:-}" in
   ;;
 "tag "*) cp "$(file "$2")" "$(file "$3")" ;;
 "rmi "*) rm "$(file "$2")" ;;
+"rm -f") rm -f "$STATE/container-$3" ;;
 "build "*)
   [[ ! -e $STATE/unbuildable ]] || exit 1
   git -C /opt/ktrader rev-parse HEAD >"$(file ktrader-bot:next)"
@@ -34,6 +35,15 @@ case "$1 ${2:-}" in
   all=$*
   # The whole signal log adds up, or it does not.
   if [[ $all == *src/check-log.ts ]]; then
+    [[ ! -e $STATE/killed ]] || exit 137
+    # Like Docker, it takes a name once only.
+    name=${all#*--name } && name=$STATE/container-${name%% *}
+    [[ ! -e $name ]] || { echo "docker: Error response from daemon: Conflict." >&2 && exit 125; }
+    touch "$name"
+    # A move has to find its lock free all the while.
+    flock --nonblock /run/ktrader/release.lock true || touch "$STATE/in-the-way"
+    while [[ -e $STATE/long-log ]]; do /usr/bin/sleep 0.1; done
+    rm "$name"
     [[ ! -e $STATE/broken-log ]]
     exit
   fi
@@ -85,7 +95,14 @@ echo '{"event":"lease_waiting","message":"Ether: Another process trades. Waiting
 [[ -e $STATE/one-sided ]] ||
   echo '{"event":"lease_waiting","message":"Real money: Another process trades. Waiting for its lease."}'
 STUB
-printf '#!/bin/bash\n' >"$folder/bin/sleep"
+# Time passes only here. After the seconds in "busy" the memory is as in "meminfo-later".
+cat >"$folder/bin/sleep" <<'STUB'
+#!/bin/bash
+[[ -e $STATE/busy ]] || exit 0
+left=$(($(<"$STATE/busy") - $1))
+echo "$left" >"$STATE/busy"
+((left > 0)) || { rm "$STATE/busy" && mv "$STATE/meminfo-later" "$MEMORY_INFO"; }
+STUB
 # What the recorder of this server says about itself.
 # shellcheck disable=SC2016
 printf '#!/bin/bash\ncat "$STATE/recorder"\nprintf "\\n200"\n' >"$folder/bin/curl"
@@ -475,7 +492,18 @@ fi
 is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-5"
 is "$(grep -c "too little free memory" "$STATE/told")" 1
 none "systemctl (start|enable|disable) ktrader-bot@|systemctl stop ktrader-bot@b"
+
+echo "Memory that is taken for less than a minute keeps no update away."
 memory 400000 200000
+mv "$MEMORY_INFO" "$STATE/meminfo-later"
+memory 400000 190000
+echo 50 >"$STATE/busy"
+/usr/local/bin/ktrader-bot update "$fourth"
+test ! -e "$STATE/busy"
+is "$(in_use)" a
+is "$(image a)" "$fourth"
+/usr/local/bin/ktrader-bot update "$third"
+is "$(in_use)" b
 
 echo "It stays, and says so, when nobody can tell."
 touch "$STATE/mute"
@@ -522,11 +550,43 @@ finds "a second bot runs in place b"
 touch "$STATE/broken-log"
 finds "the signal log does not add up"
 rm "$STATE/broken-log"
+touch "$STATE/killed"
+finds "the signal log was not read to its end.* ended with 137"
+rm "$STATE/killed"
 echo '{"ok":false,"problems":["No prices."]}' >"$STATE/recorder"
 finds "the recorder is not well.*No prices"
 rm /etc/ktrader/mode.env
 checks
 none "recorder" "$folder/said"
+
+echo "What a check that was cut off left behind does not make the log look wrong."
+touch "$STATE/container-ktrader-bot-check"
+checks
+
+echo "A second check waits for the first one, and both find all well."
+touch "$STATE/long-log"
+# Whatever fails below, the first one comes to its end.
+trap 'rm -f "$STATE/long-log"' EXIT
+/usr/local/bin/ktrader-bot check >"$folder/said-first" 2>&1 &
+reading=$!
+until [[ -e $STATE/container-ktrader-bot-check ]]; do
+  kill -0 "$reading"
+  /usr/bin/sleep 0.1
+done
+/usr/local/bin/ktrader-bot check >"$folder/said" 2>&1 &
+waiting=$!
+for _ in {1..100}; do
+  ! grep -q "another check is under way" "$folder/said" || break
+  /usr/bin/sleep 0.1
+done
+is "$(grep -c "another check is under way" "$folder/said")" 1
+rm "$STATE/long-log"
+wait "$reading"
+wait "$waiting"
+is "$(cat "$folder/said-first" "$folder/said" | grep -c "all is as it should be")" 2
+
+echo "A move never waits for the reading of the log."
+test ! -e "$STATE/in-the-way"
 
 echo "While an update is under way it says so, and looks at nothing."
 (
