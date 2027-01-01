@@ -83,7 +83,7 @@ How a change is made:
 - **Which agent it was is its own word.** Programs share their tokens, so the name proves nothing and decides
   nothing. A program sends it in `X-Ktrader-Agent`. Without that it is the first word of its `User-Agent`, such as
   `curl`, and without both the way in, such as `http`. The command line takes it from `KTRADER_AGENT`, or else from the
-  id of the cloud session. An MCP client can send the header when it lets you set one (`agent-name.ts`).
+  id of the cloud session. A name there makes the giver "an agent, with the command line" (`givenBy`). An MCP client can send the header when it lets you set one (`agent-name.ts`).
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
   new version can end the paper run for good, and the card says it with the sentence of the Bot page.
   `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.
@@ -159,7 +159,8 @@ the description of a paper, never with its text.
 ## The experiment registry
 
 The owner decided on 31 December 2026 that experiments are tracked in Postgres, in a table of the
-owner's account alone, so that nothing is tested twice. The session that built it could reserve no
+owner's account alone, so that the same test is not run twice. An idea stays open: new days, other
+inputs or another angle make a new experiment. The session that built it could reserve no
 ADR number, so this paragraph is the record. Research results are private: the table and its code
 are here, and its rows are only in the database.
 

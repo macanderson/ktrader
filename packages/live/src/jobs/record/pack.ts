@@ -190,17 +190,19 @@ export async function runPack(
         signal: stop.signal,
         // Learning, the datasets and the archive read Kalshi's past in bulk too: one at a time.
         // While they catch up somebody nearly always reads or waits, and this asks once an
-        // hour. So it stands in line, and keeps its place there until the next run.
+        // hour. So it stands in line, and keeps its place there until the next run. It waits as
+        // long as this run can: one piece of work of another job takes more than six minutes
+        // while Kalshi refuses most requests, and only then does that job let others in.
         turn: async () => {
-          const wait = abortAt(clock, deadline - NIGHTLY_NEEDS, stop.signal)
           const lease = await waitForLease({
             store,
             job: KALSHI_LEASE,
             name: "nightly-check",
             clock,
             until: deadline + LEASE_MARGIN,
-            signal: wait.signal,
-          }).finally(wait.cancel)
+            waitUntil: deadline - NIGHTLY_NEEDS,
+            signal: stop.signal,
+          })
           return lease ? () => lease.release() : null
         },
       })
