@@ -91,7 +91,7 @@ list_problem() {
 }
 problem=$(list_problem "$list")
 [[ -z $problem ]] ||
-  refuse "This machine has no list of the series that are kept shut, so nothing is answered: $list, $problem. The list is notes/platform/all-data/sealed.tsv of macanderson/ktrader-data, and terraform/live/lake/README.md says how it gets here."
+  refuse "This machine has no list of the series that are kept shut, so nothing is answered: $list, $problem. The list is notes/platform/all-data/sealed.tsv of macanderson/ktrader-data: terraform/live/lake/README.md, \"Who may ask\"."
 
 login=
 for name in author judge; do
