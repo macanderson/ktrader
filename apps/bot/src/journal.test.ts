@@ -11,7 +11,13 @@ import type { Order, OrderRequest } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { DocumentStore, JournalStore } from "@ktrader/db"
-import { checkSignalLog, journalFiles, journalStore } from "@ktrader/db"
+import {
+  botFolder,
+  checkSignalLog,
+  journalFiles,
+  journalStore,
+  readBotState,
+} from "@ktrader/db"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { ConfigError } from "./config"
@@ -333,6 +339,59 @@ describe.each(["demo", "real"] as const)(
       expect([a.trader.isHolding, c.trader.isHolding]).toEqual([false, false])
       expect(sent).toHaveLength(2)
       expect(desk.created()).toHaveLength(2)
+    })
+  }
+)
+
+describe.each(["demo", "real"] as const)(
+  "a process that runs while the shared store is away (%s)",
+  (side) => {
+    it("opens nothing once its lease is not confirmed any more, and goes on by itself with the same run", async () => {
+      const { desk, start, sent, cutOff } = await journalDesk(side)
+      desk.show(A, 45, 85)
+      const { trader, journal } = onItsOwn(start("a", "first"))
+      await desk.arm(TAKE, side === "real" ? { money: TWO } : {})
+      await desk.until(async () => {
+        expect((await desk.status())?.state).toBe("running")
+      })
+      const run = trader.state?.run?.id
+      cutOff.add("a")
+      desk.clock.jump(LEASE_MS)
+      expect(journal.mayOpen(desk.owner)).toBe(false)
+      expect(journal.mayClose(desk.owner)).toBe(false)
+      desk.show(A, 45, 47)
+      await desk.pass(400)
+      expect(sent).toEqual([])
+
+      cutOff.clear()
+      await desk.until(() => {
+        expect(desk.held(A)).toBe(2 * CONTRACT)
+      })
+      expect(trader.state?.run?.id).toBe(run)
+    })
+
+    it("knows what it holds when somebody removed its books, and writes them back", async () => {
+      const { desk, start } = await journalDesk(side)
+      desk.show(A, 45, 85)
+      const { trader } = onItsOwn(start("a", "first"))
+      await desk.arm(TAKE, side === "real" ? { money: TWO } : {})
+      desk.show(A, 45, 47)
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(2 * CONTRACT)
+      })
+      const run = trader.state?.run?.id
+      const books = `${botFolder(desk.owner)}state.json`
+      await desk.store.remove([books])
+      await desk.until(async () => {
+        expect(await desk.store.read(books)).not.toBe(null)
+      })
+      const { saved } = await readBotState(desk.store, desk.owner)
+      expect(saved?.run?.id).toBe(run)
+      expect(saved?.account.positions[A]?.qty).toBe(2 * CONTRACT)
+      await desk.pass(400)
+      expect(trader.isHolding).toBe(true)
+      expect(trader.state?.run?.id).toBe(run)
+      expect(desk.created()).toHaveLength(1)
     })
   }
 )

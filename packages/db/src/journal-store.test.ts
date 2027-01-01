@@ -490,6 +490,37 @@ describe("the lease", () => {
     expect(await readSignals(remote.store, owner)).toHaveLength(2)
   })
 
+  it("goes on when somebody removed the books: the copy brings them back", async () => {
+    const a = start("a")
+    await a.take()
+    await a.order(1)
+    await settle()
+    await remote.base.remove([STATE])
+    await a.order(2)
+    await settle()
+    expect(await stored()).toMatchObject({
+      orders: ["order-1", "order-2"],
+      lease: { holder: "a" },
+    })
+    expect(a.store.mayOpen(owner)).toBe(true)
+    expect(await start("b").take()).toBe(false)
+  })
+
+  it("is lost when another process has begun new books after somebody removed them", async () => {
+    const a = start("a")
+    await a.take()
+    await a.order(1)
+    await settle()
+    await remote.base.remove([STATE])
+    const b = start("b", { folder: join(folder, "another disk") })
+    expect(await b.take()).toBe(true)
+    a.decide(2)
+    await a.save()
+    await settle()
+    expect(a.store.mayOpen(owner)).toBe(false)
+    expect(await stored()).toMatchObject({ lease: { holder: "b" } })
+  })
+
   it("is given up only once the shared store has everything", async () => {
     const bot = start("a")
     await bot.take()

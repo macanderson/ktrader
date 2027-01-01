@@ -438,6 +438,23 @@ describe("flushJournal", () => {
     expect(await count("predictions")).toBe(30)
   })
 
+  it("fills a database that came back without its last hours, once its progress is removed", async () => {
+    for (let at = 0; at < 3; at++) {
+      const now = NOW + at * MINUTE
+      await recordMinute(store, now, { predictions: [prediction({ ts: now })] })
+    }
+    await flushJournal(store, NOW + 15 * MINUTE, open)
+    await test.postgres.exec(
+      "delete from ktrader.predictions where minute > (select min(minute) from ktrader.predictions)"
+    )
+    // It takes them for copied.
+    await flushJournal(store, NOW + 30 * MINUTE, open)
+    expect(await count("predictions")).toBe(1)
+    await store.remove(["journal-progress.json"])
+    await flushJournal(store, NOW + 31 * MINUTE, open)
+    expect(await count("predictions")).toBe(3)
+  })
+
   it("wakes the database at most 96 times on a full day", async () => {
     const openDb = vi.fn(open)
     const midnight = NOW - (NOW % (24 * HOUR))
