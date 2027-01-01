@@ -198,6 +198,13 @@ session() { # login: the command of that login's document with the request in it
 answer() { inside sh -c "$(session "$1")" | sed '1,2d;$d' | base64 --decode | gzip --decompress; }
 [[ $(answer author) == $'author\t1' ]] || fail "The document of author has to ask as author: $(inside sh -c "$(session author)" 2>&1 | head -n 5)"
 [[ $(answer judge) == $'judge\t2' ]] || fail "The document of judge has to ask as judge: $(inside sh -c "$(session judge)" 2>&1 | head -n 5)"
+# A purpose is the purpose, and no option of ClickHouse's client: as one it ran its command as the document's user.
+hostile="--pager=sh -c 'touch /tmp/lake-ask-ran; cat'"
+request=1.$(packed "SELECT getSetting('log_comment')").$(packed "$hostile").$(packed TSVRaw).$(packed lake)
+for login in author judge; do
+  [[ $(answer "$login") == "$hostile" ]] || fail "The document of $login has to hand a purpose on as it stands: $(inside sh -c "$(session "$login")" 2>&1 | head -n 5)"
+done
+! inside test -e /tmp/lake-ask-ran || fail "A purpose ran as a command on the machine, as $(inside stat --format %U /tmp/lake-ask-ran)."
 inside systemctl restart ktrader-lake-door
 said=$(inside journalctl --unit ktrader-lake-door --output cat --no-pager)
 grep -Eq '^aws s3 cp --only-show-errors [^ ]+ s3://ktrader-lake-123456789012/log/reads/date=[0-9-]{10}/[0-9a-f-]{36}\.parquet$' <<<"$said" ||

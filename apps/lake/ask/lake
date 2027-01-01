@@ -48,7 +48,8 @@ while (($#)); do
     sql=$(cat) given=yes
     shift
     ;;
-  --*) wrong "lake ask does not know $1. The head of $0 lists what it takes." ;;
+  # Two dashes and a space begin a comment of SQL, so a question: no option has a space there.
+  --[![:space:]]*) wrong "lake ask does not know ${1%%[=[:space:]]*}. The head of $0 lists what it takes. A question that begins with a comment has a space after its two dashes." ;;
   *)
     [[ $given == no ]] || wrong "One question at a time: put the whole SQL into one pair of quotes."
     sql=$1 given=yes

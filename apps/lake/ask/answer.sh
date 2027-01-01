@@ -68,12 +68,17 @@ cd "$work"
 
 # The question runs as the login and as nothing else. `ulimit -f 0`: the program that asks can write no
 # file on this machine, so `INTO OUTFILE` fails. Its two outputs are pipes, which the limit leaves alone.
+#
+# Every value that the asker wrote hangs on its option with `=`, in one word. ClickHouse's client takes a
+# word of its own that begins with a dash for an option, also where a value is due: a purpose
+# `--pager=<command>` after `--log_comment` ran that command as this user, who reaches more than the
+# login does. Never hand a value over as a word of its own.
 status=0
 {
   (
     ulimit -f 0
-    exec "${CLICKHOUSE:-clickhouse}" client --host 127.0.0.1 --port "${CLICKHOUSE_PORT:-9000}" \
-      --database "$database" --format "$format" --log_comment "$purpose" "${arguments[@]}" --query "$sql"
+    exec "${CLICKHOUSE:-clickhouse}" client --host=127.0.0.1 --port="${CLICKHOUSE_PORT:-9000}" \
+      --database="$database" --format="$format" --log_comment="$purpose" "${arguments[@]}" --query="$sql"
   ) 2>&1 >&3 3>&- | head --bytes 65536 >"$work/error"
 } 3>&1 | head --bytes "$((limit + 1))" >"$work/answer" || status=$?
 

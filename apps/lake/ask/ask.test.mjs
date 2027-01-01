@@ -360,18 +360,21 @@ async function rows(may, sql, ...args) {
  * The program on the server with a request as it stands, past `lake`: what a role sends that starts its
  * document by hand. `logins` is the folder of the passwords that the program's user can read.
  */
-const answer = (logins, request) =>
-  run(join(here, "answer.sh"), [request], {
+const answer = (logins, request, { input = "" } = {}) => {
+  const ran = run(join(here, "answer.sh"), [request], {
     env: {
       PATH: process.env.PATH,
       CLICKHOUSE: clickhouse,
       CLICKHOUSE_PORT: port,
       LAKE_LOGINS: logins,
     },
-  }).then(
+  })
+  ran.child.stdin.end(input)
+  return ran.then(
     ({ stdout }) => ({ code: 0, stdout }),
     ({ code, stdout }) => ({ code, stdout })
   )
+}
 const packed = (text) => Buffer.from(text).toString("base64")
 /** A request in the form that `lake` sends. `values` are `<name>=<value>` for `{<name>:<type>}`. */
 const requestOf = (
@@ -748,6 +751,14 @@ test("no purpose, question or value is taken as an option of ClickHouse's own pr
     const alone = await answer(logins, requestOf(word))
     assert.notEqual(alone.code, 2, `question ${word} alone`)
     assert.doesNotMatch(unpacked(alone.stdout), /the file was read/)
+  }
+  // A request without a question asks nothing, and takes none from the input, which a session has.
+  for (const nothing of ["", " ", "-- only a comment"]) {
+    const empty = await answer(logins, requestOf(nothing), {
+      input: "SELECT 'the input was read'",
+    })
+    assert.notEqual(empty.code, 2, `the question "${nothing}"`)
+    assert.doesNotMatch(unpacked(empty.stdout), /the input was read/)
   }
   // The same through the whole way, as both logins: `lake`, the session's document and the program.
   for (const may of ["author", "judge"]) {
