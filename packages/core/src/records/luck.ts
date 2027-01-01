@@ -1,0 +1,116 @@
+/**
+ * How likely luck alone grows an account as much as a bot's trades did: the contracts are
+ * thrown again and again as if none was worth more than it cost.
+ *
+ * Every doubt goes to luck, so the answer is rather too high than too low:
+ *  - The chance of a side is the dearer of what was paid and the middle price at the signal
+ *    (`Thrown.chance`). The fees are paid in every throw.
+ *  - Whatever closes at the same moment rides on one throw: coins rise and fall together.
+ *  - A trade that was sold early is thrown as if it had been held, which scatters more.
+ *
+ * It is about one bot. Of several that were looked at, the best one is as good by luck more often.
+ */
+import type { Random } from "../math/random"
+import { PRICE_ONE } from "../units"
+import type { Micros, Qty } from "../units"
+import type { Side } from "../market"
+
+/** One purchase as it is thrown. */
+export interface Thrown {
+  ticker: string
+  /** What settles on one number (`eventOf`): its trades are one result of the growth. */
+  result: string
+  closeTs: number
+  side: Side
+  qty: Qty
+  /** What it cost, with every fee. */
+  cost: Micros
+  /** The chance of its side that luck gets, 0 to 1. */
+  chance: number
+  /** What the account was worth before the first order on its result. */
+  worth: Micros
+}
+
+interface Market {
+  /** At which draw of its moment the market ends with the side that pays more here. */
+  chance: number
+  /** What the trades on it make then, and otherwise. */
+  good: Micros
+  bad: Micros
+}
+
+/** Every market of one result, and what the account was worth before it. */
+interface Result {
+  worth: Micros
+  markets: Market[]
+}
+
+const marketOf = (trades: readonly Thrown[]): Market => {
+  const made = (end: Side): Micros =>
+    trades.reduce(
+      (sum, { side, qty, cost }) =>
+        sum + (side === end ? qty * PRICE_ONE : 0) - cost,
+      0
+    )
+  const qty = trades.reduce((sum, one) => sum + one.qty, 0)
+  const yesChance =
+    trades.reduce(
+      (sum, one) =>
+        sum + one.qty * (one.side === "yes" ? one.chance : 1 - one.chance),
+      0
+    ) / qty
+  const [yes, no] = [made("yes"), made("no")]
+  return yes >= no
+    ? { chance: yesChance, good: yes, bad: no }
+    : { chance: 1 - yesChance, good: no, bad: yes }
+}
+
+function groupBy<T>(
+  list: readonly T[],
+  keyOf: (one: T) => string | number
+): T[][] {
+  const groups = new Map<string | number, T[]>()
+  for (const one of list) {
+    const key = keyOf(one)
+    const group = groups.get(key)
+    if (group) group.push(one)
+    else groups.set(key, [one])
+  }
+  return [...groups.values()]
+}
+
+/**
+ * @param log The growth of the bot on these trades, as `Growth.log`.
+ * @param throws More give a finer answer: it is never below 1 in `throws` + 1.
+ * @returns The chance from 0 to 1, never 0. Null without a trade.
+ */
+export function luckOf(
+  trades: readonly Thrown[],
+  log: number,
+  random: Pick<Random, "uniform">,
+  throws: number
+): number | null {
+  if (trades.length === 0) return null
+  const moments = groupBy(trades, ({ closeTs }) => closeTs).map((together) =>
+    groupBy(together, ({ result }) => result).map((own): Result => ({
+      worth: own[0]?.worth ?? 0,
+      markets: groupBy(own, ({ ticker }) => ticker).map(marketOf),
+    }))
+  )
+  let asGood = 0
+  for (let n = 0; n < throws; n++) {
+    let grown = 0
+    for (const results of moments) {
+      const drawn = random.uniform()
+      for (const { worth, markets } of results) {
+        let pnl = 0
+        for (const { chance, good, bad } of markets)
+          pnl += drawn < chance ? good : bad
+        grown += Math.log(Math.max(0, 1 + pnl / worth))
+      }
+    }
+    // The same throws as the bot's own add up to the same number only about.
+    if (grown >= log - 1e-9) asGood++
+  }
+  return (asGood + 1) / (throws + 1)
+}

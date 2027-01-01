@@ -3,25 +3,8 @@
  * signals of the bot with the replay of the saved day (`@ktrader/live/capture/day`). Only
  * reads, and keeps nothing.
  */
-import type { SignalEntry } from "@ktrader/core"
-import { legsOf } from "@ktrader/core/plan-legs"
-import { runLedger } from "@ktrader/core/records/run-ledger"
-import { bodyHash, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
-import {
-  botIdOf,
-  can,
-  listDeletedRuns,
-  listEveryRun,
-  listRunFills,
-  notedPayouts,
-  readBotStatus,
-  readRunSignals,
-  readTurns,
-  turnsKeptSince,
-  withoutRuns,
-} from "@ktrader/db"
-import type { BotRun } from "@ktrader/db"
-import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { can, readTurns, turnsKeptSince } from "@ktrader/db"
 import { newestCaptureDay, readCaptureDay } from "@ktrader/live/capture/day"
 import type { CaptureDay, CaptureRequest } from "@ktrader/live/capture/day"
 import { readHistoryState } from "@ktrader/live/jobs/history"
@@ -29,7 +12,9 @@ import { readHistoryState } from "@ktrader/live/jobs/history"
 import { logError } from "@/server/log"
 
 import { strategyName } from "../../bot/words"
-import { lastSigns, withDatabase } from "../bots/runs"
+import { withDatabase } from "../bots/runs"
+import { readRunsIn } from "./runs-in"
+import type { RunIn } from "./runs-in"
 import type { Answer, BotTools } from "./service"
 import { no, NOT_ALLOWED, yes } from "./service"
 
@@ -37,8 +22,6 @@ const HOUR = 3_600_000
 const DAY = 24 * HOUR
 /** An order goes out this long before its market closes at most. */
 const BEFORE = 2 * HOUR
-/** The log is read in pieces of a day, because one read has an end (`MOST_RUN_LINES`). */
-const PIECE = (DAY + BEFORE) / 4
 
 /** @param day A day in UTC, "2026-12-30". Null for the newest that is saved. */
 export async function readCapture(
@@ -70,71 +53,27 @@ export async function readCapture(
           "not_ready",
           "No day is saved yet. The data job adds one every night."
         )
-      const [fromTs, toTs] = [place * DAY - BEFORE, (place + 1) * DAY]
-      const [every, deleted, noted, status, since, turns] = await Promise.all([
-        listEveryRun(db, viewer, { botId: botIdOf(viewer) }),
-        listDeletedRuns(db, viewer),
-        notedPayouts(store),
-        readBotStatus(store, viewer),
+      const span = { fromTs: place * DAY - BEFORE, toTs: (place + 1) * DAY }
+      const [{ runs, results }, since, turns] = await Promise.all([
+        readRunsIn(tools, db, span),
         turnsKeptSince(store, viewer),
-        readTurns(store, viewer, { fromTs, toTs }),
+        readTurns(store, viewer, span),
       ])
-      const gone = deleted.map(({ runId }) => runId)
-      const begun = every.filter(
-        ({ id, startedTs }) => startedTs < toTs && !gone.includes(id)
-      )
-      const untilOf = await lastSigns(tools, begun, every)
-      const runs = begun.filter((run) => untilOf(run) >= fromTs)
-      const fills = await listRunFills(db, viewer, runs, noted)
-
-      const linesOf = async (run: BotRun): Promise<SignalEntry[]> => {
-        const pieces = await Promise.all(
-          Array.from({ length: 4 }, async (_, at) => {
-            const startedTs = Math.max(run.startedTs, fromTs + at * PIECE)
-            const endedTs = Math.min(untilOf(run), fromTs + (at + 1) * PIECE)
-            return startedTs > endedTs
-              ? []
-              : readRunSignals(
-                  ...([store, viewer] as const),
-                  { id: run.id, startedTs, endedTs },
-                  status?.signals.seq ?? 0
-                )
-          })
-        )
-        // Two pieces that lie side by side share the lines around their border.
-        const lines = new Map(pieces.flat().map((entry) => [entry.seq, entry]))
-        return withoutRuns(
-          [...lines.values()].sort((a, b) => a.seq - b.seq),
-          gone
-        )
-      }
-      const read = async (
-        run: BotRun
-      ): Promise<CaptureRequest["runs"][number]> => {
-        const signals = await linesOf(run)
-        const own = fills.of(run.id)
-        const legs = legsOf(run.plan, DEFAULT_SERIES).map(
-          ({ id, rule, markets }) => ({
-            id,
-            version: { hash: bodyHash(rule), rule },
-            trades: (series: string) =>
-              markets.some((market) => market.series === series),
-          })
-        )
+      const withTurns = ({
+        run,
+        fromTs,
+        toTs,
+        ...rest
+      }: RunIn): CaptureRequest["runs"][number] => {
         const kept = turns.filter(({ runId }) => runId === run.id)
         // One that trades and keeps no turn is of a version from before it did.
         const keeps =
-          since !== null && (kept.length > 0 || signals.length === 0)
+          since !== null && (kept.length > 0 || rest.signals.length === 0)
         return {
-          ...{ fromTs: run.startedTs, toTs: untilOf(run), legs, signals },
-          fills: own,
-          trades: runLedger({
-            ...{ runId: run.id, fills: own, plans: fills.plans, signals },
-            results: fills.results,
-          }),
+          ...{ ...rest, fromTs, toTs },
           turns: keeps ? { sinceTs: since, list: kept } : null,
           legName(leg) {
-            const { version } = legs.find(({ id }) => id === leg) ?? {}
+            const { version } = rest.legs.find(({ id }) => id === leg) ?? {}
             return version ? strategyName(version.hash) : "Unknown strategy"
           },
         }
@@ -142,8 +81,8 @@ export async function readCapture(
       return yes(
         await readCaptureDay({
           ...{ store, place, versions: STRATEGY_VERSIONS },
-          runs: await Promise.all(runs.map(read)),
-          results: fills.results,
+          runs: runs.map(withTurns),
+          results,
         })
       )
     } catch (error) {

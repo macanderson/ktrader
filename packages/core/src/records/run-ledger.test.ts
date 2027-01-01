@@ -290,6 +290,37 @@ describe("the edge at the trade", () => {
     expect(first?.closeTs).toBe(900_000)
   })
 
+  it("goes by the odds that the strategy bought by, and not by the others in the line", () => {
+    const [one, two, three] = ["a", "b", "c"].map((leg) =>
+      fill("yes", 1, 60, { leg })
+    ) as [LedgerFill, LedgerFill, LedgerFill]
+    const { entry } = LEARNED_ODDS
+    if (entry.kind !== "edge") throw new Error("The rule goes by its odds.")
+    const plan = {
+      kind: "set",
+      legs: [
+        { ...entry, odds: "blended" } as const,
+        { ...entry, odds: "model" } as const,
+        { kind: "price" } as never,
+      ].map((entry, at) => ({
+        id: ["a", "b", "c"][at] ?? "",
+        rule: { ...LEARNED_ODDS, entry },
+        markets: [],
+      })),
+    } satisfies SetPlan
+    const lines = [one, two, three].map((bought) => ({
+      ...signal(bought, "yes", 0.9),
+      blended: 0.62,
+    })) as SignalLine[]
+    const byLeg = Object.fromEntries(
+      ledger([one, two, three], { plan, lines }).map((trade) => [
+        trade.leg,
+        trade.odds,
+      ])
+    )
+    expect(byLeg).toEqual({ a: 0.62, b: 0.9, c: null })
+  })
+
   it("is the average by contracts when a trade has several orders", () => {
     const [one, two] = [fill("yes", 1, 60), fill("yes", 3, 50, { ts: 2_000 })]
     const [trade] = ledger([one, two], {

@@ -1413,7 +1413,7 @@ export interface SignalCost {
    * a market that charges such orders seems up to that fee cheaper. Null when nothing filled.
    */
   rounding: number | null
-  /** The middle of the spread for that side 1, 3 and 5 minutes after the decision. Null where it was not seen. */
+  /** The middle of the spread for that side (`middleOf`) 1, 3 and 5 minutes after the decision. Null where it was not seen. */
   after: Record<QuoteAfterMs, number | null>
   /**
    * Gate 4: the price 3 minutes later minus the price paid, fee included. Above
@@ -1421,6 +1421,22 @@ export interface SignalCost {
    * there was no price to see 3 minutes later.
    */
   gain3m: number | null
+}
+
+/** Within so much of 0 or $1 a price that nobody quotes any more stands at the end of its range. */
+const NEAR_THE_END = PRICE_ONE / 10
+
+/**
+ * The middle of a quote, in the price of YES. A side that is as good as won has no offer, and
+ * one that is as good as lost has no bid. Such a quote counts with $1 or nothing in the empty
+ * place: left out, the average of favorites would lack those that went best. Null where one
+ * side is missing at any other price, which is a thin book and says nothing.
+ */
+function middleOf({ bid, ask }: Pick<SeenQuote, "bid" | "ask">): number | null {
+  const low = bid ?? (ask !== null && ask <= NEAR_THE_END ? 0 : null)
+  const high =
+    ask ?? (bid !== null && bid >= PRICE_ONE - NEAR_THE_END ? PRICE_ONE : null)
+  return low === null || high === null ? null : (low + high) / 2
 }
 
 /** Reads from the log what every signal cost. Lines of other kinds, and signals that the limits refused, are left out. */
@@ -1465,9 +1481,9 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
     }
     if (line.kind === "quote" && line.quote) {
       const cost = costs.get(line.signal)
-      const { bid, ask } = line.quote
-      if (cost && bid !== null && ask !== null)
-        cost.after[line.afterMs] = forSide(cost.side, (bid + ask) / 2)
+      const middle = middleOf(line.quote)
+      if (cost && middle !== null)
+        cost.after[line.afterMs] = forSide(cost.side, middle)
     }
   }
   return [...costs.values()].map((cost) => {

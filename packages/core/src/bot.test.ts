@@ -723,6 +723,25 @@ describe("what a signal cost", () => {
     })
   })
 
+  it("counts a side that is as good as won or lost, where nobody quotes the other price any more", () => {
+    const costs = signalCosts([
+      entry(1, signal("yes", "a")),
+      entry(2, fill(1, 9_800, 100, 0)),
+      entry(3, quote(1, 60_000, 9_000, null)),
+      entry(4, quote(1, 180_000, 9_990, null)),
+      entry(5, quote(1, 300_000, null, 10)),
+      entry(6, signal("no", "b")),
+      entry(7, fill(6, 200, 100, 0)),
+      entry(8, quote(6, 60_000, 8_990, null)),
+      entry(9, quote(6, 180_000, null, 10)),
+      entry(10, quote(6, 300_000, null, null)),
+    ])
+    expect(costs).toMatchObject([
+      { after: { 60000: 9_500, 180000: 9_995, 300000: 5 }, gain3m: 195 },
+      { after: { 60000: null, 180000: 9_995, 300000: null }, gain3m: 195 },
+    ])
+  })
+
   it("has no gain for a signal that did not fill or had no price later, and leaves refused ones out", () => {
     const costs = signalCosts([
       entry(1, signal("yes", "a")),

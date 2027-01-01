@@ -66,7 +66,7 @@ const plainComparison = (profit: Comparison) =>
       }
     : profit
 
-const plainAgainst = (against: AgainstTest | null) =>
+export const plainAgainst = (against: AgainstTest | null) =>
   against && {
     trades: against.trades && {
       ...against.trades,
