@@ -59,6 +59,11 @@ describe("the recorder's settings", () => {
         ETH: "ETHUSD_RTI",
         SOL: "SOLUSD_RTI",
         XRP: "XRPUSD_RTI",
+        DOGE: "DOGEUSD_RTI",
+        HYPE: "HYPEUSD_RTI",
+        ZEC: "ZECUSD_RTI",
+        BNB: "BNBUSD_RTI",
+        NEAR: "NEARUSD_RTI",
       },
       flushMs: 200,
       minFreeBytes: 1024 * 1024 * 1024,
@@ -279,8 +284,8 @@ describe("settings that are wrong", () => {
       "RECORDER_FAMILIES is empty. Leave it out to record the usual families.",
     ],
     [
-      { RECORDER_INDEX_IDS: "BTC=BRTI,DOGE=DOGEUSD_RTI" },
-      'RECORDER_INDEX_IDS holds "DOGE=DOGEUSD_RTI". Write it like BTC=BRTI,ETH=ETHUSD_RTI with the coins BTC, ETH, SOL, XRP.',
+      { RECORDER_INDEX_IDS: "BTC=BRTI,TON=TONUSD_RTI" },
+      'RECORDER_INDEX_IDS holds "TON=TONUSD_RTI". Write it like BTC=BRTI,ETH=ETHUSD_RTI with the coins BTC, ETH, SOL, XRP, DOGE, HYPE, ZEC, BNB, NEAR.',
     ],
     [
       { RECORDER_NOTIFY_URL: "slack" },
