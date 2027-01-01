@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -133,13 +134,13 @@ func newLoader(set settings, instance string) *loader {
 	}
 }
 
-func command(ctx context.Context, args []string) error {
+func command(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return wrongUse
 	}
-	if args[0] == "health" {
+	if args[0] == "health" && len(args) == 1 {
 		// It also says which setting is missing, so it reads them itself.
-		return health(ctx, os.Stdout)
+		return health(ctx, out)
 	}
 	set, err := readSettings()
 	if err != nil {
@@ -157,7 +158,7 @@ func command(ctx context.Context, args []string) error {
 			return wrongUse
 		}
 		l.db.name = reads + strconv.Itoa(os.Getpid())
-		return l.check(ctx, day, os.Stdout)
+		return l.check(ctx, day, out)
 	}
 	return wrongUse
 }
@@ -174,7 +175,7 @@ func main() {
 	log.SetFlags(0)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	code, said := exit(ctx, command(ctx, os.Args[1:]))
+	code, said := exit(ctx, command(ctx, os.Args[1:], os.Stdout))
 	if said != "" {
 		fmt.Fprintln(os.Stderr, said)
 	}

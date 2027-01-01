@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestEveryLineIsOneRowOnce(t *testing.T) {
@@ -65,4 +66,99 @@ func TestEveryLineIsOneRowOnce(t *testing.T) {
 	if after := w.picture(); after != before {
 		t.Errorf("a second start changed the lake.\nbefore:\n%s\nafter:\n%s", before, after)
 	}
+}
+
+// Counts only: the rows that are kept shut are made up here, and still no test prints one.
+func TestRowsThatAreKeptShutGoToTheirOwnPlace(t *testing.T) {
+	w := newWorld(t)
+	w.corpus()
+	w.load()
+	from := madeUpSeal[0].from.UnixNano()
+	for _, table := range []string{"trades", "quotes", "book_changes", "book_full", "life"} {
+		shut := fmt.Sprintf("startsWith(ticker, 'KXSHUT') AND recv_ns >= %d", from)
+		if table == "life" {
+			// A message about an event or a series names no market.
+			shut = fmt.Sprintf("series = 'KXSHUT' AND recv_ns >= %d", from)
+		}
+		if n := w.number("SELECT count() FROM lake." + table + " WHERE " + shut); n != 0 {
+			t.Errorf("lake.%s holds %d rows of the market that is kept shut, from the moment on that shuts it", table, n)
+		}
+		if n := w.number("SELECT count() FROM lake_sealed." + table); n == 0 {
+			t.Errorf("lake_sealed.%s is empty, and the made-up files hold such rows", table)
+		}
+		if n := w.number("SELECT count() FROM lake_sealed." + table + " WHERE NOT (" + shut + ")"); n != 0 {
+			t.Errorf("lake_sealed.%s holds %d rows that nothing shuts", table, n)
+		}
+		for _, folder := range []string{"v1", "v1-sealed"} {
+			if len(w.s3.names(lakeBucket+"/"+folder+"/"+table+"/date=2030-01-01/hour=00/")) == 0 {
+				t.Errorf("no Parquet object under %s/%s/date=2030-01-01/hour=00/", folder, table)
+			}
+		}
+	}
+	// The same market before that moment is open.
+	if n := w.number(fmt.Sprintf("SELECT count() FROM lake.trades WHERE startsWith(ticker, 'KXSHUT') AND recv_ns < %d", from)); n == 0 {
+		t.Error("lake.trades holds no row of the market from before it was shut")
+	}
+	// A line that nobody could read has no market. In a stream that carries the shut market it is
+	// kept shut, in the index's stream it is open.
+	if n := w.number("SELECT count() FROM lake_sealed.notes WHERE event = 'lake: unreadable' AND position(src_key, '/stream=index') > 0"); n != 0 {
+		t.Errorf("%d unreadable lines of the index are kept shut, and the index carries no market", n)
+	}
+	if n := w.number("SELECT count() FROM lake.notes WHERE event = 'lake: unreadable' AND position(src_key, '/stream=books-00/') > 0"); n != 0 {
+		t.Errorf("%d unreadable lines of the books are open, and the books carry the market that is kept shut", n)
+	}
+	if n := w.number("SELECT count() FROM lake_sealed.notes WHERE event = 'lake: unreadable' AND position(src_key, '/stream=books-00/') > 0"); n == 0 {
+		t.Error("the made-up books hold a line that nobody can read, and it is not among the rows that are kept shut")
+	}
+}
+
+// A new line in the list of what is kept shut moves the rows that are loaded already, and
+// taking it away moves them back.
+func TestAChangedListOfWhatIsShutMovesWhatIsLoaded(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.load()
+	before := w.picture()
+	open := w.number("SELECT count() FROM lake.quotes")
+	if open == 0 || w.number("SELECT count() FROM lake_sealed.quotes") != 0 {
+		t.Fatal("the made-up quotes were all to be open")
+	}
+	w.seal = append([]sealLine{{"KXMADEUP", madeUpSeal[0].from.Add(-time.Hour), "made up"}}, madeUpSeal...)
+	if !w.load() {
+		t.Fatal("the loader found nothing to do after the list changed")
+	}
+	if n := w.number("SELECT count() FROM lake.quotes"); n != 0 {
+		t.Errorf("%d quotes are open after their market was shut", n)
+	}
+	if n := w.number("SELECT count() FROM lake_sealed.quotes"); n != open {
+		t.Errorf("%d quotes are kept shut, wanted all %d", n, open)
+	}
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check after the list changed: %v\n%s", err, said)
+	}
+	w.seal = madeUpSeal
+	w.load()
+	sameLake(t, "the list is as it was", w.picture(), before)
+}
+
+// The same key with other content: its old rows go and its new ones come, none twice.
+func TestAFileThatChangedIsLoadedAgain(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.load()
+	w.second()
+	if !w.load() {
+		t.Fatal("the loader found nothing to do after two files changed")
+	}
+	changed := w.picture()
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check after two files changed: %v\n%s", err, said)
+	}
+	// Node a's ticker has two breaks now, so node b's file took its place.
+	if got := w.ask("SELECT DISTINCT node FROM lake.quotes"); got != "b" {
+		t.Errorf("the quotes are of node %q, wanted b: a has breaks", got)
+	}
+	w.empty()
+	w.load()
+	sameLake(t, "loaded in two steps", changed, w.picture())
 }

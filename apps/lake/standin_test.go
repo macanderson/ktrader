@@ -80,6 +80,16 @@ func (s *madeUpS3) names(prefix string) []string {
 	return found
 }
 
+// requests says how often the store was asked, all kinds together.
+func (s *madeUpS3) requests() (n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, count := range s.asked {
+		n += count
+	}
+	return n
+}
+
 func (s *madeUpS3) serve(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(r.URL.Path, "/")
 	query := r.URL.Query()
