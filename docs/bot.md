@@ -188,6 +188,9 @@ Every address about one bot takes `?bot=<id>`.
 `strategy_runs` for every run that one strategy took part in. `GET /api/bots/summary` and
 `bots_summary` sum it up for a quick look, with what the open trades stand at right now
 (`packages/core/src/records/open-profit.ts`). The widgets of `apps/widget` show that.
+Paper there is the main paper bot alone (`MAIN_PAPER_BOT`, the owner's decision of 1 January 2027),
+and the Bots page folds the others away. The other paper bots try out strategies that often make
+the same trade, so a sum of them counts one bet many times. `bots_summary` still lists each one.
 
 - **The ledger** (`packages/core/src/records/run-ledger.ts`): one trade is one strategy on
   one side of one contract. It has what was bought, what was sold or that it was held to
