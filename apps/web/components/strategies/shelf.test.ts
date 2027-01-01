@@ -88,6 +88,33 @@ describe("the strategies by asset class", () => {
     ])
   })
 
+  it("ranks those without scores by what a contract made, where they traded on enough days", () => {
+    const unscored = (title: string, cents: number, days: number) =>
+      row(title, [
+        {
+          ...{ series: "KXXRP15M", market: "XRP" },
+          line: {
+            ts: 1,
+            stats: { trades: 300, days, net: cents * CENT, margin: CENT },
+            account: { days: 46, kScores: null },
+          } as unknown as NightlyTest["line"],
+        },
+      ])
+    const rows = [
+      unscored("rare", 27, 1),
+      unscored("worse", -3, 46),
+      unscored("better", -1, 32),
+      row("scored", [night("KXXRP15M", 1)]),
+      unscored("rare too", 30, 19),
+    ]
+    expect(seen(rows)[0]?.[1]).toEqual(
+      ["scored", "better", "worse", "rare", "rare too"].map((title) => [
+        title,
+        "XRP",
+      ])
+    )
+  })
+
   it("names every contract that a strategy is tested on, and says why one has no score", () => {
     const [shelf] = shelvesOf(
       [row("some", [night("KXBTC15M", 40), night("KXETH15M", null)])],

@@ -1,0 +1,227 @@
+// `lake check <UTC day>`: for each stream and hour of the day, the lines of the raw files that
+// are not empty against the rows of all tables. It ends with 1 when they differ.
+//
+// It counts anew and trusts no number that the loader wrote down:
+//
+//   - every loaded raw file is read again, and its lines are counted;
+//   - the rows of each file are counted in the Parquet of every table, open and shut;
+//   - and in the fast tables, for the tables whose fast part holds the day: each file has to
+//     have the same rows there as in Parquet;
+//   - every five minutes of a stream that a recorder has a file of have to be loaded from one
+//     node at least, and every file of a stream that is loaded from all nodes;
+//   - no table may hold rows of a file that `loaded` does not name.
+//
+// It prints counts and names of files, never a row: the day holds rows that are kept shut.
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type hourCount struct {
+	files, raw, parquet, fast uint64
+	wrong                     []string
+}
+
+func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error {
+	l.db.settings = loaderSettings
+	partition, folder := day.Format("20060102"), day.Format(time.DateOnly)
+	units := map[string]*hourCount{}
+	unitOf := func(f rawFile) *hourCount {
+		if units[f.unit()] == nil {
+			units[f.unit()] = &hourCount{}
+		}
+		return units[f.unit()]
+	}
+	var other []string
+	for _, s := range l.sources {
+		files, err := l.list(ctx, s, scope{day, -1})
+		if err != nil {
+			return err
+		}
+		listed := map[string]rawFile{}
+		for _, f := range files {
+			listed[f.key] = f
+		}
+		var loaded []struct {
+			Key   string `json:"src_key"`
+			Etag  string `json:"etag"`
+			Lines uint64 `json:"lines"`
+			Blank uint64 `json:"blank"`
+			Rows  uint64 `json:"rows"`
+		}
+		err = l.db.rows(ctx, "", fmt.Sprintf("SELECT src_key, etag, lines, blank, rows FROM lake.loaded_fast WHERE _partition_id = '%s' ORDER BY src_key", partition), &loaded)
+		if unknownTable(err) {
+			return fmt.Errorf("the lake has no tables yet: `lake load` or `lake rebuild` makes them")
+		} else if err != nil {
+			return err
+		}
+		held := map[string]bool{}
+		var again []rawFile
+		for _, row := range loaded {
+			f, isFile := s.parse(row.Key)
+			if !isFile {
+				continue
+			}
+			held[row.Key] = true
+			now, found := listed[row.Key]
+			switch {
+			case !found:
+				unitOf(f).wrong = append(unitOf(f).wrong, row.Key+" is loaded and is not in the bucket any more")
+			case now.etag != row.Etag:
+				unitOf(f).wrong = append(unitOf(f).wrong, row.Key+" has changed since it was loaded")
+			default:
+				again = append(again, now)
+			}
+		}
+		// Every five minutes that have a file, and every file where all nodes are loaded.
+		covered, wanted := map[string]bool{}, map[string]rawFile{}
+		for _, f := range files {
+			slot := fmt.Sprintf("%s %d", f.unit(), f.slot())
+			if s.everyNode(f.stream) {
+				slot = f.key
+			}
+			covered[slot] = covered[slot] || held[f.key]
+			if _, found := wanted[slot]; !found {
+				wanted[slot] = f
+			}
+		}
+		for slot, f := range wanted {
+			if !covered[slot] {
+				at := time.Unix(0, int64(f.slot()*slotLength)).UTC().Format("15:04")
+				unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("nothing is loaded of the five minutes from %s, and %s is there", at, f.key))
+			}
+		}
+		// The raw files again, several at a time.
+		counts := make([]fileCount, len(again))
+		failed := make([]error, len(again))
+		jobs := make(chan int)
+		var wait sync.WaitGroup
+		for range l.set.workers {
+			wait.Add(1)
+			go func() {
+				defer wait.Done()
+				for i := range jobs {
+					counts[i], failed[i] = l.countRaw(ctx, again[i])
+				}
+			}()
+		}
+		for i := range again {
+			jobs <- i
+		}
+		close(jobs)
+		wait.Wait()
+		raw := map[string]uint64{}
+		for i, f := range again {
+			if failed[i] != nil {
+				return fmt.Errorf("reading %s again: %w", f.key, failed[i])
+			}
+			raw[f.key] = counts[i].Lines - counts[i].Blank
+			unitOf(f).files++
+			unitOf(f).raw += raw[f.key]
+		}
+		parquet := map[string]uint64{}
+		for _, t := range s.tables {
+			for _, k := range kinds {
+				inParquet, err := l.rowsByFile(ctx, l.parquetOf(k, t.name, "src_key String", folder))
+				if err != nil {
+					return err
+				}
+				inFast := inParquet
+				if !day.Before(l.firstFast(t)) {
+					if inFast, err = l.rowsByFile(ctx, fmt.Sprintf("%s.%s WHERE _partition_id = '%s'", k.database, name(t.name+"_fast"), partition)); err != nil {
+						return err
+					}
+				}
+				keys := map[string]bool{}
+				for key := range inParquet {
+					keys[key] = true
+				}
+				for key := range inFast {
+					keys[key] = true
+				}
+				for key := range keys {
+					f, isFile := l.fileOf(key)
+					if !isFile {
+						other = append(other, fmt.Sprintf("%s.%s has %d rows of %q, which is no raw file", k.database, t.name, max(inParquet[key], inFast[key]), key))
+						continue
+					}
+					if f.source != s {
+						// Another source feeds the table too, and its turn comes.
+						continue
+					}
+					unit := unitOf(f)
+					unit.parquet += inParquet[key]
+					unit.fast += inFast[key]
+					parquet[key] += inParquet[key]
+					if inParquet[key] != inFast[key] {
+						unit.wrong = append(unit.wrong, fmt.Sprintf("%s.%s has %d rows of %s in Parquet and %d in the fast table", k.database, t.name, inParquet[key], key, inFast[key]))
+					}
+					if !held[key] {
+						unit.wrong = append(unit.wrong, fmt.Sprintf("%s.%s has %d rows of %s, which `loaded` does not name", k.database, t.name, max(inParquet[key], inFast[key]), key))
+					}
+				}
+			}
+		}
+		for _, f := range again {
+			if raw[f.key] != parquet[f.key] {
+				unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("%s has %d lines that are not empty and %d rows", f.key, raw[f.key], parquet[f.key]))
+			}
+		}
+	}
+	names := make([]string, 0, len(units))
+	for unit := range units {
+		names = append(names, unit)
+	}
+	sort.Strings(names)
+	var total hourCount
+	differing := 0
+	for _, unit := range names {
+		count := units[unit]
+		total.files += count.files
+		total.raw += count.raw
+		total.parquet += count.parquet
+		if len(count.wrong) == 0 {
+			continue
+		}
+		differing++
+		sort.Strings(count.wrong)
+		fmt.Fprintf(out, "%s: %d lines that are not empty, %d rows in Parquet, %d rows in the fast tables\n  %s\n",
+			unit, count.raw, count.parquet, count.fast, strings.Join(count.wrong, "\n  "))
+	}
+	for _, line := range other {
+		fmt.Fprintln(out, line)
+	}
+	if differing > 0 || len(other) > 0 {
+		fmt.Fprintf(out, "%s: %d of %d streams and hours differ\n", folder, differing, len(names))
+		return differs
+	}
+	if len(names) == 0 {
+		fmt.Fprintf(out, "%s: no raw file of that day is in the bucket\n", folder)
+		return differs
+	}
+	fmt.Fprintf(out, "%s: %d files of %d streams and hours, %d lines that are not empty, %d rows: nothing differs\n", folder, total.files, len(names), total.raw, total.parquet)
+	return nil
+}
+
+// rowsByFile counts the rows of each raw file in one part of a table.
+func (l *loader) rowsByFile(ctx context.Context, from string) (map[string]uint64, error) {
+	var found []struct {
+		Key  string `json:"src_key"`
+		Rows uint64 `json:"n"`
+	}
+	if err := l.db.rows(ctx, "", "SELECT src_key, count() AS n FROM "+from+" GROUP BY src_key", &found); err != nil {
+		return nil, err
+	}
+	rows := map[string]uint64{}
+	for _, one := range found {
+		rows[one.Key] = one.Rows
+	}
+	return rows, nil
+}

@@ -14,6 +14,7 @@ import {
   isFollowed,
   kScoreWords,
   moneyWords,
+  nightLacks,
   noScoresWords,
   scoresOf,
   resultLines,
@@ -617,5 +618,25 @@ describe("the nightly tests", () => {
     expect(noScoresWords(row({ nightly: [untested] }))).toBe(
       "K scores: not tested yet."
     )
+  })
+
+  it("say what a night without scores lacks: trades, bets, or a size for them", () => {
+    const account = {
+      ...{ start: 100 * DOLLAR, end: 100 * DOLLAR, days: 46 },
+      kScores: null,
+    }
+    const line = (days: number, more: object = {}) => ({
+      ...{ ts: DEC_5, tradesADay: null, stats: stats({ days }), account },
+      ...more,
+    })
+    expect(nightLacks(line(1))).toBe("Traded on 1 day, a score takes 20")
+    expect(nightLacks(line(20))).toBe(
+      "Its test account bet on fewer than 20 days"
+    )
+    expect(nightLacks(line(46, { account: null }))).toBe(
+      "This data cannot size its bets"
+    )
+    expect(nightLacks({ ts: DEC_5, problem: "No odds." })).toBe("No odds.")
+    expect(nightLacks(null)).toBe("No scores yet")
   })
 })
