@@ -250,13 +250,14 @@ const EXPECTED = {
 }
 
 // The fields of `life` that are in `body` alone: `in_body` in life.sql.
-const IN_BODY = `exchange_index determination_ts settled_ts is_deactivated price_level_structure
+const IN_BODY =
+  `exchange_index determination_ts settled_ts is_deactivated price_level_structure
   price_ranges title subtitle collateral_return_type strike_date strike_period strike_type
   floor_strike cap_strike custom_strike yes_sub_title no_sub_title milestone_id last_updated_ts_us
   milestone fee_type_override fee_multiplier_override finalized_ts is_pre_open pre_open
   indicative_opening_price price count instrument_type exchange_active trading_active`
-  .split(/\s+/)
-  .filter(Boolean)
+    .split(/\s+/)
+    .filter(Boolean)
 
 // Which table takes which type of which stream: the table of README.md. All else is `notes`.
 const LIFE = [
@@ -384,6 +385,8 @@ for (const [table, how] of Object.entries(BACK)) {
     for (const bad of wrong(value))
       add(stream, withField(frame, name, bad), { broken: table, name })
   }
+  for (const bad of [null, "none", [], {}])
+    add(stream, { ...frame, msg: bad }, { noMsg: table })
   for (const name of EXPECTED[table])
     for (const value of ["x", 5])
       add(stream, withField(frame, name, value), { expected: table, name })
@@ -430,6 +433,14 @@ for (const name of ["avg_60s_data", "last_60s_windowed_average_15min"])
     {},
     ...wrongValue.map((value) => ({ value })),
   ])
+// A number that no row could give back stays with its table where `body` has it.
+for (const [table, { stream, frame }] of Object.entries(FULL))
+  if (!(table in BACK))
+    add(
+      stream,
+      JSON.stringify(frame).replace('"msg":{', '"msg":{"made_up":1e-400,'),
+      { inexact: table }
+    )
 for (const name of IN_BODY)
   for (const value of ["x", 5, null, { deep: [1] }])
     add("life", withField(FULL.life.frame, name, value), { inBody: name })
@@ -469,7 +480,8 @@ for (const [stream, types] of Object.entries(ROUTES))
 
 // Numbers as a source could write them, by a fixed rule: digits of every length, a point
 // anywhere in them, and exponents on both sides of 64 bits and of a double's range.
-const ODD = `1e19 -1e19 1e20 1.0e20 123e18 1.5e20 999999999999999999999 1e21 1e22 -1e22
+const ODD =
+  `1e19 -1e19 1e20 1.0e20 123e18 1.5e20 999999999999999999999 1e21 1e22 -1e22
   1.8446744073709551e19 1.8446744073709552e19 -9.223372036854775808e18 -9223372036854775809
   9007199254740993.0 12345678901234567890.0 1e308 1e-308 4e-324 1e-400 0e0 0e400 -0e5 -0.0 -0
   1.10 1E+3 100e-2 0.1e1 18446744073709551615 18446744073709551616`.split(/\s+/)
@@ -513,7 +525,9 @@ try {
     mkdirSync(join(folder, key, ".."), { recursive: true })
     writeFileSync(
       join(folder, key),
-      list.map(({ text }, i) => `${1893456000000000001n + BigInt(i)}\t${text}\n`).join("")
+      list
+        .map(({ text }, i) => `${1893456000000000001n + BigInt(i)}\t${text}\n`)
+        .join("")
     )
   }
   converted = convert(folder)
@@ -587,9 +601,21 @@ for (const table of Object.keys(BACK))
         text
       )
       for (const column of columns)
-        assert.ok([null, "", "0"].includes(row[column]) || row[column].length === 0, text)
+        assert.ok(
+          [null, "", "0"].includes(row[column]) || row[column].length === 0,
+          text
+        )
     }
   })
+
+test("a msg that is no object with fields stays whole around the frame", () => {
+  for (const { row, table, text, noMsg } of cases) {
+    if (!noMsg) continue
+    assert.equal(table, noMsg, text)
+    assert.deepEqual(frameOf(table, row), JSON.parse(text), text)
+    assert.deepEqual(row.unknown, ["_frame.msg"], text)
+  }
+})
 
 test("the alarm is silent for a field that is expected, and only where it is expected", () => {
   for (const { row, text, ...made } of cases) {
@@ -617,6 +643,15 @@ test("life and the indexes: the alarm names the one field that its column cannot
         : { [name]: frame.msg[name] },
       text
     )
+  }
+})
+
+test("life and the indexes keep a frame with an inexact number: body has it", () => {
+  const made = cases.filter(({ inexact }) => inexact)
+  assert.equal(made.length, 3)
+  for (const { row, table, text, inexact } of made) {
+    assert.deepEqual([table, row.body], [inexact, text])
+    assert.deepEqual(row.unknown, ["made_up"])
   }
 })
 
@@ -655,7 +690,6 @@ test("a number comes back from extra as the same number, or its frame is whole i
   let kept = 0
   for (const { row, table, text } of numbers) {
     if (table === "notes") {
-      // 1e400 is no JSON for ClickHouse: that line is unreadable, and whole too.
       assert.equal(row.event, "lake: inexact number", text)
       assert.equal(row.body, text)
       continue
