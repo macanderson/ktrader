@@ -16,6 +16,10 @@ const rowOf = (within: Locator, name: string): Locator =>
     .getByRole("row")
     .filter({ has: within.page().getByRole("link", { name, exact: true }) })
 
+/** Unfolds the paper bots beside the main one. */
+const showOthers = (main: Locator) =>
+  main.getByRole("button", { name: /^Other paper bots/ }).click()
+
 /** Opens the settings of a bot in the row of the list with its name. */
 async function openBot(page: Page, main: Locator, name: string) {
   await rowOf(main, name).getByRole("link", { name, exact: true }).click()
@@ -41,6 +45,10 @@ test.describe("Bots", () => {
       /Running, Ethereum.*40%\$256\.00.*0\.60×.*9 of 15.*−\$0\.80/
     )
     const paper = panel(main, "Paper")
+    // Only the main paper bot shows what it made, until somebody asks for the others.
+    await expect(rowOf(paper, "Paper")).toHaveCount(1)
+    await expect(rowOf(paper, "Solana")).toHaveCount(0)
+    await showOthers(main)
     for (const name of ["Paper", "Above 98¢ once", "Solana"])
       await expect(rowOf(paper, name)).toHaveCount(1)
     await expectNoSidewaysScroll(page)
@@ -97,6 +105,7 @@ test.describe("Bots", () => {
     await looksRight(page, "bots-new-question")
     await question.getByRole("button", { name: "Make and start it" }).click()
     await expect(form).toHaveCount(0)
+    await showOthers(main)
     await expect(rowOf(panel(main, "Paper"), "Tryout")).toContainText(
       "Favorites above 98¢ 1"
     )
@@ -117,6 +126,7 @@ test.describe("Bots", () => {
     await page.getByRole("button", { name: "Stop and put away" }).click()
     await expect(about.getByRole("button", { name: "Put away" })).toHaveCount(0)
     const list = await openAt(page, "/bots")
+    await showOthers(list)
     await expect(rowOf(panel(list, "Paper"), "Keeper")).toHaveCount(0)
     await expect(
       list.getByRole("button", { name: "Put away (2)" })
@@ -145,6 +155,7 @@ test.describe("Bots", () => {
     await looksRight(page, "bots-each-version")
     await question.getByRole("button", { name: "Make and start" }).click()
     await expect(question).toHaveCount(0, { timeout: 60_000 })
+    await showOthers(main)
     await expect(rowOf(paper, "Favorites above 98¢ 2")).toHaveCount(1)
     await expect(paper).not.toContainText("no paper bot")
     await expect(paper.getByRole("button", { name: /^Make/ })).toHaveCount(0)

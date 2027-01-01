@@ -247,6 +247,9 @@ cannot show it, do not merge.
   to anybody else. Do not add an approval, a mandate, a limit or a list of allowed strategies for agents
   (the owner's decisions of 30 and 31 December 2026, `docs/agent.md`). To read or run the live app from a cloud session:
   `node apps/cli/bin/ktrader.mjs help`.
+- **Paper profit.** Where the app shows one number for paper, it is that of the main paper bot alone (`MAIN_PAPER_BOT`), set up like
+  the bot with real money. Every strategy also trades on paper in an account of its own, and its result is reported by itself and never
+  added to another's: many make the same trade (the owner's decisions of 1 January 2027).
 - **Run data.** Nobody changes what was recorded of a run, and no part of a run is deleted. A run
   on paper can be deleted whole (the owner's decision of 30 December 2026), and so can a run on an
   exchange once it has ended (the owner's decision of 31 December 2026, in place of "never" of the

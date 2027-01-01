@@ -103,7 +103,9 @@ export const botListReaders: Pick<
   },
 
   async bots_summary(_, { tools }) {
-    const answer = await readBotsSummary(await tools.bot("paper"), tools.rest)
+    const answer = await readBotsSummary(await tools.bot("paper"), tools.rest, {
+      everyPaperBot: true,
+    })
     return answer.ok ? yes(plainSummary(answer.value)) : answer
   },
 
