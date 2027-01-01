@@ -11,7 +11,7 @@
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
 // stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
-// tables.go the databases, tables and views. load.go a file's way into the lake, step by step,
+// tables.go the databases, tables and views. window.go which days lie on the fast disk. load.go a file's way into the lake, step by step,
 // and what a start finds of a loader that was killed. pass.go what one round lists and does.
 // rebuild.go, check.go, health.go the other three commands. clickhouse.go the one way to
 // ClickHouse. raw.go a file that a crash cut off.
@@ -30,6 +30,13 @@
 //   - Before it writes of a file the loader notes that it began, and a start takes away what
 //     a file left that began and did not end (load.go). No step has to be safe to repeat.
 //   - `trades` is loaded from every node, and each other stream from one node an hour (plan.go).
+//     The view `trades` gives one row a trade and `trades_heard` every node's row (tables.go).
+//   - A break of a node is every sign that it was away: the notes `gap`, `disconnected` and
+//     `stopped`, a file that a crash cut off, and five minutes without a file (plan.go).
+//   - The object of a raw file in the bucket is `<stream>.<node>.<raw file's name>.parquet`:
+//     several streams feed one table, and their files have the same names (load.go).
+//   - The loader notes from which day on each fast table holds its rows (window.go). A wider
+//     window is filled from the bucket before the views read from it.
 package main
 
 import (

@@ -16,6 +16,9 @@
 //     a row that was received at or after `from` is shut as well, whatever its `ts_ms` says: a
 //     wrong time in a frame then opens nothing.
 //
+// A row that holds a whole message of Kalshi (`life`) is shut by every series that the message
+// names, wherever in it: that of a combo names the markets it is made of.
+//
 // A line opens by a pull request that names the result of its test, never by a date. A new or
 // changed line moves what is loaded already: `sealVersion` is part of a file's version, and the
 // loader converts a file again whose version is another one. `lake load` reads the list again
@@ -156,7 +159,8 @@ func shut(lines []sealLine, series string, live bool) string {
 
 // sealedRow is SQL over the columns of a table: 1 for a row that goes to `v1-sealed/`.
 //
-// A table with a market in its columns: by the series of that market and the moment.
+// A table with a market in its columns: by the series of that market and the moment. One whose
+// rows carry a whole message (`table.named`): by every series that the message names as well.
 // `notes`: by the market that the line names, when it names one. A line that nobody could read
 // (`lake: unreadable`, `lake: unknown type`, `lake: inexact number`) and that names none is shut
 // when its stream carries markets and a line of the list touches its file: such a line can be
@@ -182,6 +186,9 @@ func sealedRow(lines []sealLine, t table, f rawFile) string {
 	var any []string
 	for _, series := range t.series {
 		any = append(any, shut(lines, series, live))
+	}
+	if t.named != "" {
+		any = append(any, fmt.Sprintf("arrayExists(named -> %s, %s)", shut(lines, "named", live), t.named))
 	}
 	return strings.Join(any, " OR ")
 }

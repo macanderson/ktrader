@@ -159,6 +159,67 @@ func TestKilledBeforeEveryStatementOfALoadOverWhatIsLoaded(t *testing.T) {
 	t.Logf("a loader died before each of the %d statements after its start, in %s", whole-starting, time.Since(started).Round(time.Second))
 }
 
+// The window of the fast tables is made wider, and the start that fills it from the bucket dies
+// before each of its statements. The views lose no row at that moment, and the next loader ends
+// with the lake of one that had the wider window from its first day.
+func TestKilledBeforeEveryStatementOfAStartThatFillsAWiderWindow(t *testing.T) {
+	made := worlds(t, servers, func(w *world) {
+		w.put("a", "books-00", 0, madeUp(w.t, "books-00", 0, 0))
+		w.put("a", "books-00", 10, madeUp(w.t, "books-00", 10, 0, "KXMADEUP", "KXSHUT"))
+		w.put("a", "ticker", 0, madeUp(w.t, "ticker", 0, 0))
+	})
+	rows := func(w *world) string {
+		return w.ask("SELECT (SELECT count() FROM lake.book_changes), (SELECT count() FROM lake_sealed.book_changes), (SELECT count() FROM lake.book_full), (SELECT count() FROM lake_sealed.book_full)")
+	}
+	made[0].load()
+	want, wantRows := made[0].picture(), rows(made[0])
+	if strings.Contains(want, "\nlake_sealed.book_changes_fast\t0\t") || strings.Contains(want, "\nlake.book_full_fast\t0\t") {
+		t.Fatalf("the made-up books were to give open rows and rows that are kept shut on the fast disk:\n%s", want)
+	}
+	// A lake that was loaded while the books lay in the bucket only, before a start with 14 days.
+	before := func(w *world) {
+		w.empty()
+		w.set.fastBookDays = 0
+		w.load()
+		w.set.fastBookDays = 14
+	}
+	before(made[0])
+	// A start makes every table and view before it looks at the window, and the first test in
+	// here has killed each of those statements. So this one begins where the start reads its note
+	// of the window, and goes on to the start's last statement.
+	start := made[0].loader()
+	sent, reads := 0, 0
+	start.db.before = func(statement string) error {
+		if sent++; reads == 0 && strings.Contains(statement, "FROM lake_load.fast_from") {
+			reads = sent
+		}
+		return nil
+	}
+	if err := start.start(context.Background()); err != nil {
+		t.Fatal(explain(err))
+	}
+	starting := sent
+	if reads == 0 || starting-reads < 10 {
+		t.Fatalf("a start with a wider window sent %d statements and read its note of the window at statement %d", starting, reads)
+	}
+	sameLake(t, "an undisturbed start with the wider window", made[0].picture(), want)
+	several(t, made, starting-reads+1, func(w *world, at int) {
+		at += reads - 1
+		before(w)
+		sent, died := w.killedAt(at)
+		if !died || sent != at-1 {
+			t.Errorf("the loader was to die before statement %d of %d: it sent %d and died: %v", at, starting, sent, died)
+			return
+		}
+		if got := rows(w); got != wantRows {
+			t.Errorf("killed before statement %d of %d: the views give %s rows of the books, wanted %s", at, starting, got, wantRows)
+		}
+		w.load()
+		sameLake(t, "killed before statement "+itoa(at)+" of "+itoa(starting), w.picture(), want)
+	})
+	t.Logf("a start that fills a wider window died before each of its last %d statements, of %d", starting-reads+1, starting)
+}
+
 // A statement can go on in ClickHouse when the loader that sent it is dead. The next start ends it.
 func TestAStartEndsWhatADeadLoaderLeftRunning(t *testing.T) {
 	w := newWorld(t)
@@ -190,3 +251,69 @@ func TestAStartEndsWhatADeadLoaderLeftRunning(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// A DELETE is done by ClickHouse later, as a mutation, and goes on when the loader that waited
+// for it is dead and its statement is ended. A start waits until none is left: else it finds the
+// row in `loaded` that the mutation is about to take away, takes the file for whole, and loads
+// it once more on top of its rows.
+func TestAStartWaitsForADeleteThatOutlivedItsLoader(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.second()
+	w.load()
+	want := w.picture()
+	w.empty()
+	w.first()
+	w.load()
+	w.second()
+	// ClickHouse puts a mutation off while it is busy. Here it is held back for as long as needed.
+	w.spoil("SYSTEM STOP MERGES lake.loaded_fast")
+	waiting := func() uint64 {
+		return w.number("SELECT count() FROM system.mutations WHERE database = 'lake' AND table = 'loaded_fast' AND NOT is_done")
+	}
+	ctx, die := context.WithCancel(context.Background())
+	dead := make(chan error, 1)
+	go func() {
+		_, err := everything(ctx, w.loader())
+		dead <- err
+	}()
+	for tries := 0; waiting() == 0; tries++ {
+		if tries > 3000 {
+			t.Fatal("the loader never waited for a DELETE on lake.loaded_fast")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	die()
+	if err := <-dead; err == nil {
+		t.Fatal("the loader that was to die in the middle of a DELETE came to its end")
+	}
+	// The next loader. The mutation is let go the first time it asks for what is still to be done,
+	// and at the latest just before a round reads `loaded`: that is the moment that made rows twice.
+	l := w.loader()
+	let := false
+	l.db.before = func(statement string) error {
+		if !let && (strings.Contains(statement, "FROM system.mutations") || strings.Contains(statement, "SELECT src_key, etag, version FROM lake.loaded_fast")) {
+			let = true
+			w.spoil("SYSTEM START MERGES lake.loaded_fast")
+			if !strings.Contains(statement, "FROM system.mutations") {
+				for tries := 0; waiting() != 0; tries++ {
+					if tries > 3000 {
+						t.Fatal("the mutation was never done")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+		}
+		return nil
+	}
+	if _, err := everything(context.Background(), l); err != nil {
+		t.Fatal(explain(err))
+	}
+	if !let {
+		t.Fatal("the second loader never read lake.loaded_fast")
+	}
+	sameLake(t, "a loader died while it waited for a DELETE", w.picture(), want)
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check: %v\n%s", err, said)
+	}
+}

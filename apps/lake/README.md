@@ -40,6 +40,11 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.trades" --purpose "issue 251: h
 - **Open** to `author` whole: `trades`, `perp_trades`, `under_trades`, `poly_trades`, candles,
   `index_1s`, `index_5hz`, `life`, `poly_life`, `poly_markets`, `ref_*`, `match`, `loaded`.
   **Held**, so only old days: every other table, the books and `quotes` among them.
+- **`trades` has one row a trade.** Both recorders hear every trade and both are loaded, so that a trade
+  which one of them missed is there. The view joins their rows by `ticker` and `trade_id` and gives the
+  one that was received first. A condition on `ticker` or `ts_ms` is applied before that join and is
+  fast. Any other one, `recv_ns` too, is applied after it, over every trade the lake has: give a span of
+  `ts_ms` as well. `trades_heard` has every recorder's row, with its `node`.
 - Prices are YES prices in dollars and sizes are contracts, both as exact decimals. A series is the
   part of a ticker before its first `-`.
 - A `ref_*` table has one row for each time an answer of Kalshi named the object: take the newest with
