@@ -1,12 +1,12 @@
 # The bot on AWS
 
-One small server that runs the bot (`docs/bot.md`) all day: the one with real money and
+One server that runs the bot (`docs/bot.md`) all day: the one with real money and
 the one on paper, side by side. The web app sees both, because it uses the same Blob
 store and the same database.
 
 | What                                       | Where                                   |
 | ------------------------------------------ | --------------------------------------- |
-| The server, `t4g.small`, 20 GB disk        | us-east-2 (Ohio), close to Kalshi       |
+| The server, `c8g.xlarge`, 20 GB disk       | us-east-2 (Ohio), close to Kalshi       |
 | Books, commands, status and the signal log | The web app's private Vercel Blob store |
 | Runs, orders, fills and the equity curve   | The web app's Neon database             |
 | The keys                                   | Parameter Store, encrypted              |
@@ -39,12 +39,12 @@ nothing more: see "On the recorder's server".
 
 Public prices for us-east-2. Check them on the day you start.
 
-| What                | A month                                                          |
-| ------------------- | ---------------------------------------------------------------- |
-| Server, `t4g.small` | About $12.26. AWS has a free trial of this size with an end date |
-| Public IPv4 address | About $3.65                                                      |
-| Disk, 20 GB `gp3`   | About $1.60                                                      |
-| The alarm           | At most about $0.83, less within AWS's free tier                 |
+| What                 | A month                                          |
+| -------------------- | ------------------------------------------------ |
+| Server, `c8g.xlarge` | About $116                                       |
+| Public IPv4 address  | About $3.65                                      |
+| Disk, 20 GB `gp3`    | About $1.60                                      |
+| The alarm            | At most about $0.83, less within AWS's free tier |
 
 The alarm is one custom metric ($0.30), one alarm ($0.10) and about 43,000
 requests ($0.01 for each 1,000). On the recorder's server it is the only cost. The
@@ -147,8 +147,8 @@ a few signals should be refused because the price is too old.
 
 ## How much memory it has
 
-The container may use 1 GB (`--memory` in `ktrader-bot@.service`). That is enough for twelve
-bots with real money:
+The container may use 2.5 GB (`--memory` in `ktrader-bot@.service`). That is more than twelve
+bots with real money need in the tests:
 
 | What                                                            | About  |
 | --------------------------------------------------------------- | ------ |
@@ -158,10 +158,13 @@ bots with real money:
 
 A paper bot more takes less than 1 MB of the first thread and about a tenth of a second of a processor a
 minute, measured with 28 of them on four series each.
-These were measured with stand-ins for Kalshi and the store, so look at `docker stats` when
-bots are added. A `t4g.small` has about 1.85 GB for programs. Its system and the sign of life
-take up to 560 MB of that, so more bots need a larger server first, and then a higher limit
-in the same file. `apps/bot/deploy/aws/memory.test.mjs` holds the sum. A new limit comes with the next
+These were measured with stand-ins for Kalshi and the store. On live prices the process needs
+several times as much memory and processor time, so look at `docker stats` when bots are added.
+Each thread has a price stream and an engine of its own, and what it costs follows the series that
+its bots trade. All paper bots share one thread, so more cores do not make that one faster. A
+`c8g.xlarge` has about 7.7 GB for programs. Two bots during an update, the recorder, the system and
+the sign of life fit into it. More needs a larger server first ("Another size of the server"), and
+then a higher limit in the same file. `apps/bot/deploy/aws/memory.test.mjs` holds the sum. A new limit comes with the next
 `ktrader-bot install` or `update`: a container that runs keeps the one that it was started with.
 
 During an update two bots run at once for a minute or two. When memory runs out, the
@@ -177,8 +180,7 @@ The keys are the same parameters under `/ktrader/bot/`.
 
 Once, before the bot is installed:
 
-- Add a swap file of 2 GB. During an update two bots run at once, up to 1 GB
-  each.
+- Add a swap file of 2 GB. During an update two bots run at once.
 - Set the server's metadata hop limit to 1, so that the bot's container cannot
   get the server's role: EC2, Instances, Actions, Instance settings, Modify
   instance metadata options. The template does not set it.
@@ -193,6 +195,28 @@ sudo bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh install
 
 This does not restart the recorder. Both use the folder `/opt/ktrader`, so only one of
 the two changes its version at a time, and the other one waits.
+
+### Another size of the server
+
+The size is `InstanceType` in the template of the stack that holds the server. A new size of the same
+processor family (arm64) keeps the server, its disk and its role: AWS stops it and starts it again.
+Nothing is recorded and no bot trades for some minutes. The owner picks the time. Best is a quiet
+minute of Kalshi's maintenance, on Thursdays from 3:00 to 5:00 AM in New York.
+
+1. Put the new size into the template and `memory.test.mjs`, and merge that.
+2. Make a change set as under "The alarm", with the addresses that are set
+   (`ParameterKey=AlarmEmail,UsePreviousValue=true`, and the same for `AlarmCopyEmail`), and read it.
+   `Server` may be listed with the replacement `False` or `Conditional`, for `InstanceType` alone. When it says
+   `True`, or names `ImageId` or `UserData`, stop: the disk with the running hour would be left behind.
+3. On the server: `sudo ktrader-bot stop`. The bots cancel what waits and hand over. Their runs
+   stay on, and their places stay enabled, so they come back with the server.
+4. Run the change set, and wait for `aws cloudformation wait stack-update-complete`. When AWS has no
+   machine of the new size, the stack goes back to the old one by itself.
+5. `sudo ktrader-bot status` and `sudo ktrader-recorder status`. Every run goes on as before.
+6. The container gets a new memory limit with the next version of the bot, by the button on the Bot page.
+
+Back to the old size: the same steps with the template from before. First lower the limit of the
+container when it has more than the old server.
 
 ### The alarm
 
@@ -345,7 +369,8 @@ messages: the Bot page shows how they are. Each message names the bot.
 | the scheduled jobs are well again, the recorder is well again | What the last message about it named is over                                                                                           | Nothing                                                                                             |
 | the books with real money, or on paper, differ from Kalshi's  | What ktrader booked for a day is not what Kalshi says. One message for each day. The bots trade on                                     | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the cash of a bot differs from Kalshi's                       | A bot with real money counts other cash than the account at Kalshi has for it, also while it holds nothing                             | The same place                                                                                      |
-| an edge may have faded                                        | A sign of the watch has rung for a bot or for a series. The message says what it saw. Some come by chance, maybe more than you chose   | Ask the agent in the app how the watch stands (`watch_read`). The bot trades on until you change it |
+| an edge may have faded                                        | A sign of the watch has rung for a bot or for a series. The message says what it saw. Some come by chance, maybe more than you chose   | Open the bot in the app: "Signs of a fading edge" shows each sign. It trades on until you change it |
+| a strategy's odds may lie too far from the price              | A sign of the watch has rung: the results lie part of the way from the strategy's odds to Kalshi's price. It can still earn            | The same place                                                                                      |
 | a sign of the watch is in doubt                               | The same sign, earlier and less sure. Only when you chose that in the settings                                                         | Nothing yet                                                                                         |
 | what the bots have learned is old or gone                     | Nothing was learned for a day and a half, or no finished market has taught anything for one day. The bots trade on. Needs no parameter | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the learning is up to date again                              | The learning has caught up                                                                                                             | Nothing                                                                                             |

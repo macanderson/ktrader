@@ -1,22 +1,32 @@
+import type * as React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it } from "vitest"
 
-import { LoadingSteps } from "@ktrader/ui/kit/brand"
+import {
+  BrandMark,
+  KaiMark,
+  KaiName,
+  LoadingSteps,
+} from "@ktrader/ui/kit/brand"
 import { InlineSelect } from "@ktrader/ui/kit/field"
-import { StellaIcon, StellaLockup } from "@ktrader/ui/kit/stella"
 
-it("names the lockup, and leaves the name of a button to its words", () => {
-  const lockup = renderToStaticMarkup(<StellaLockup />)
-  expect(lockup).toContain('role="img" aria-label="Stella"')
-  for (const mark of [<StellaIcon />, <LoadingSteps />])
+it("names kAI, and leaves the name of a button to its words", () => {
+  expect(renderToStaticMarkup(<KaiName />)).toContain(
+    'role="img" aria-label="kAI"'
+  )
+  for (const mark of [<KaiMark />, <LoadingSteps />])
     expect(renderToStaticMarkup(mark)).toContain('aria-hidden="true"')
 })
 
-it("keeps the star gold and everything else in the colour of the text", () => {
-  for (const mark of [<StellaIcon />, <StellaLockup />]) {
+it("draws kAI as the k of the logo with a mint bolt, in the colours of the theme", () => {
+  const paths = (mark: React.ReactElement): string[] =>
+    renderToStaticMarkup(mark).match(/ d="[^"]+"/g) ?? []
+  const [stem, , leg] = paths(<BrandMark />)
+  for (const mark of [<KaiMark />, <KaiName />]) {
+    expect(paths(mark)[0]).toBe(stem)
+    expect(paths(mark)[2]).toBe(leg)
     const markup = renderToStaticMarkup(mark)
-    expect(markup.match(/stroke-stella/g)).toHaveLength(1)
-    expect(markup).toContain("stroke-current")
+    expect(markup.match(/fill-up-mark/g)).toHaveLength(1)
     expect(markup).not.toMatch(/#[0-9a-f]{3,6}/i)
   }
 })

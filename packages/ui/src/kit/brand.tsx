@@ -27,6 +27,46 @@ export function BrandMark({ className }: { className?: string }) {
   )
 }
 
+/*
+ * kAI, the agent: the k with a bolt of lightning for its arm. The bolt and the letters are
+ * drawn here only. The k of the name is the mark itself, so never set "kAI" beside the mark.
+ */
+const BOLT = "M55 0L78 0L61.5 26L75 26L26 66L42 36.5L31 36.5Z"
+const AI =
+  "M88 88L117 0L139 0L168 88L148 88L142.4 70L113.6 70L108 88ZM118.3 55L137.7 55L128 24ZM178 0L197 0L197 88L178 88Z"
+
+/** The mark of the agent alone. What it opens is said in words beside it. */
+export function KaiMark({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 78 88"
+      aria-hidden="true"
+      className={cn("h-5 w-auto shrink-0", className)}
+    >
+      <path d={STEM} className="fill-foreground" />
+      <path d={BOLT} className="fill-up-mark" />
+      <path d={LEG} className="fill-foreground" />
+    </svg>
+  )
+}
+
+/** The name of the agent, kAI. Its k is the mark. */
+export function KaiName({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 197 88"
+      role="img"
+      aria-label="kAI"
+      className={cn("h-7 w-auto shrink-0", className)}
+    >
+      <path d={STEM} className="fill-foreground" />
+      <path d={BOLT} className="fill-up-mark" />
+      <path d={LEG} className="fill-foreground" />
+      <path d={AI} fillRule="evenodd" className="fill-foreground" />
+    </svg>
+  )
+}
+
 /** The whole name. The k is the mark. */
 export function Wordmark({ className }: { className?: string }) {
   return (

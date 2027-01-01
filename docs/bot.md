@@ -198,7 +198,23 @@ Every address about one bot takes `?bot=<id>`.
 - **Profit against the tests**: what one contract made beside what it made in the tests,
   with the same words as everywhere (`compareWithTest`).
 
-Both are worked out from the nightly tests (`readVersionTests` in
+- **Month by month against the projection** (`projectedMonths` in
+  `packages/core/src/strategy/projected-months.ts`, `months` of the run): what each New York month
+  of the run made, split into its three causes. `markets` has how many it found beside how many the
+  tests from before the run had projected, without a range, because the pace drifts and the tests
+  cannot say how far. `projected` is the range in dollars at the markets found and at the bot's own sizes,
+  from the low end with no edge left to the high end with all the edge, as `projectionWords` does. It is a
+  description: a stake that follows the account makes the losses after a good start weigh more, so
+  such a month ends low in dollars more often than its edge deserves, and a test of small orders leaves out what a
+  large one costs. `edge` is the same for one contract, every market weighing the same, and `verdict` goes by it
+  alone. Below the low end with all the edge it says so, above the high end with no edge too, each with the
+  rate at which luck alone does it (5 of 100 months), and between the two it cannot tell. A month that goes on has no
+  verdict. Months are looked at one after another, so a low one within a year is no surprise.
+  `made` and `trades` are of the same strategies as the range. One that never traded in its test has no projection,
+  so its trades stand apart in `rest`. A run with a strategy that has no test from before it has no months, nor has one
+  whose strategies never traded in their tests: `months` is then the reason (`NothingProjected`).
+
+All are worked out from the nightly tests (`readVersionTests` in
 `packages/live/src/version-tests.ts`), for each strategy of the run and for all of it.
 
 ## The documents
