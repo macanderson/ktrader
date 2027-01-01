@@ -269,6 +269,44 @@ describe("the book", () => {
     )
   })
 
+  it("gives no place out of a batch in doubt, and after a doubt a new place from the new reading on", () => {
+    const doubtful = { fakesPassed: ["f"] }
+    const lines: JudgeLine[] = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed" }, doubtful),
+    ]
+    expect(bookOf(lines, settings).firstReading).toBe("on")
+    expect(bookOf(lines, settings).candidates.get("a")).toMatchObject({
+      state: "in doubt",
+      place: null,
+    })
+    const again = [...lines, ...reading(2, daysFrom(20), { a: "passed" })]
+    expect(bookOf(again, settings).candidates.get("a")).toMatchObject({
+      ...{ state: "passed", place: 1, admittedAt: 2, isForward: true },
+    })
+    // Here the doubt came after the admission: the first place stays taken.
+    const missed = { plantsFound: [], plantsMissed: ["p"] }
+    const late: JudgeLine[] = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed" }, missed),
+      ...reading(2, daysFrom(20), { b: "not passed" }, missed),
+      ...reading(3, daysFrom(40), { a: "passed" }),
+    ]
+    expect(bookOf(late, settings).candidates.get("a")).toMatchObject({
+      ...{ place: 2, admittedAt: 3, isForward: true },
+    })
+  })
+
+  it("admits nobody whose orders wait", () => {
+    const lines = [
+      freeze("a", { orders: "wait" }),
+      ...reading(1, daysFrom(0), { a: "passed" }),
+    ]
+    expect(bookOf(lines, settings).candidates.get("a")).toMatchObject({
+      ...{ state: "passed", place: null },
+    })
+  })
+
   it("switches the first reading off for good, and admits nobody of that batch", () => {
     const lines: JudgeLine[] = [
       ...frozen,

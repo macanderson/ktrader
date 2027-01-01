@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { MarketBars } from "@ktrader/core/backtest"
-import { bookOf } from "@ktrader/core/factory/book"
+import { bookOf, readingProblem } from "@ktrader/core/factory/book"
 import type {
   FreezeLine,
   JudgeLine,
@@ -447,6 +447,27 @@ describe("the first reading", () => {
       place: null,
       isForward: false,
     })
+  })
+
+  it("runs nobody after an alarm of the canary, and then no more at all", async () => {
+    const line = started(base.now - 1, ["leader"], days)
+    const lines = [...base.lines, line]
+    const { canaryBar } = PROGRAM_BATCH
+    Object.assign(PROGRAM_BATCH, { canaryBar: -Infinity })
+    const read = await readFirst({ ...base, lines }, line.at).finally(() =>
+      Object.assign(PROGRAM_BATCH, { canaryBar })
+    )
+    expect(read).toEqual([
+      expect.objectContaining({
+        kind: "refused",
+        id: "leader",
+        hasRead: false,
+      }),
+      expect.objectContaining({ kind: "reading", results: [] }),
+    ])
+    const all = [...lines, ...read]
+    expect(bookOf(all, BOOK).firstReading).toBe("off")
+    expect(readingProblem(all, "leader", days, BOOK)).toContain("is off")
   })
 
   it("admits nobody through an open door", () => {

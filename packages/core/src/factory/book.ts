@@ -129,7 +129,7 @@ export interface Standing {
   state: "frozen" | Word | "in doubt" | "proven" | "stopped"
   /** The judge and its witness do not say the same. It blocks nothing. */
   isDisputed: boolean
-  /** Counts from 1, never given twice and never taken back: `candidateBar`. Null before its first reading admitted it. */
+  /** Counts from 1, never given twice: `candidateBar`. Admitted again after a doubt it gets the next one. Null before. */
   place: number | null
   /** When it was admitted. Only markets that open later count forward. */
   admittedAt: number | null
@@ -139,7 +139,6 @@ export interface Standing {
 
 export interface Book {
   firstReading: Review["firstReading"]
-  putInAgain: string[]
   candidates: Map<string, Standing>
 }
 
@@ -206,9 +205,9 @@ export function bookOf(
     if (line.kind === "reading" && !replays.has(line.of)) {
       const review = reviews.get(line.form)
       const isDoubted = !review || isInDoubt(review, line)
-      const isOn =
-        reviewOf(lines.slice(0, at + 1), line.form, settings).firstReading ===
-        "on"
+      // As the ledger stood then: a place that was given is never taken back.
+      const then = reviewOf(lines.slice(0, at + 1), line.form, settings)
+      const isOn = then.firstReading === "on" && !isInDoubt(then, line)
       for (const { id, word } of line.results) {
         const one = candidates.get(id)
         if (!one) continue
@@ -218,9 +217,13 @@ export function bookOf(
           word === "passed" &&
           isOn &&
           one.frozen.openUntil !== null &&
+          // An order that waits has no worthless copy, so no fake shows what this judge does with it. Decided
+          // 1 January 2027 (no ADR number: cloud session).
+          one.frozen.orders === "take" &&
           line.admits &&
           line.check.canary === "quiet"
-        if (isAdmitted && one.place === null) {
+        // Read again after a doubt it starts anew: the days that it passed on now may not count forward too.
+        if (isAdmitted && !one.isForward) {
           one.place = ++places
           one.admittedAt = line.at
         }
@@ -241,7 +244,6 @@ export function bookOf(
   const review = reviews.get(settings.form)
   return {
     firstReading: review?.firstReading ?? "on",
-    putInAgain: review?.putInAgain ?? [],
     candidates,
   }
 }
@@ -354,7 +356,7 @@ export function readingProblem(
   const one = candidates.get(id)
   if (!one) return "It was never frozen."
   if (firstReading === "off")
-    return "The first reading is off: more fakes passed than this judge may let through."
+    return "The first reading is off: the canary found the lab early, or more fakes passed than this judge may let through."
   const { form, openUntil, key } = one.frozen
   if (form !== settings.form)
     return "It was frozen for another judge. Freeze it again."

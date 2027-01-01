@@ -30,6 +30,18 @@ it("alarms in a lab that is one minute early, and keeps quiet in an honest one",
   expect(canaryOn(early, run)).toBeGreaterThan(5 * PROGRAM_BATCH.canaryBar)
 })
 
+it("alarms as loudly when the days do not follow each other", () => {
+  const apart = early.map((one, at) => {
+    const later = at < 2 * 96 ? 0 : 60 * 86_400_000
+    return {
+      ...one,
+      openTs: one.openTs + later,
+      closeTs: one.closeTs + later,
+    }
+  })
+  expect(canaryOn(apart, run)).toBeGreaterThan(5 * PROGRAM_BATCH.canaryBar)
+})
+
 it("says that it has seen nothing where it buys too little", () => {
   const still = markets.map((one) => ({
     ...one,

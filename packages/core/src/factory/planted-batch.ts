@@ -311,8 +311,6 @@ export interface Review {
   inDoubt: { after: number | null; before: number | null; why: string[] }[]
   /** Whether the first reading may still admit. Off is for good: another version of the judge starts without checks. */
   firstReading: "on" | "off"
-  /** Plants that were missed when they were last read. The next batch holds them again. */
-  putInAgain: string[]
 }
 
 const isBeyondLuck = (
@@ -324,7 +322,7 @@ const isBeyondLuck = (
 /**
  * What all checks of one version of the judge say, the oldest first. A check is good when its canary kept quiet, no
  * fake passed, none broke and no plant was missed. `misses` is how many times in a row a plant is missed before
- * results are in doubt. Too many passed fakes in all checks together, or one alarm, switch the first reading off.
+ * results are in doubt. A blind canary puts its batch in doubt: nobody has looked. Too many passed fakes in all checks together, or one alarm, switch the first reading off.
  */
 export function reviewChecks(
   checks: readonly PlantCheck[],
@@ -353,10 +351,12 @@ export function reviewChecks(
     passed += check.fakesPassed.length
     expected += check.statedRate * check.fakes
     const isEarly = check.canary === "alarm"
+    const isBlind = check.canary === "blind"
     isOff ||= isEarly || isBeyondLuck(passed, expected, margin)
 
     const why = [
       ...(isEarly ? ["The canary found the lab early."] : []),
+      ...(isBlind ? ["The canary bought too little to see anything."] : []),
       ...check.fakesPassed.map((name) => `The fake "${name}" passed.`),
       ...check.plantsMissed
         .filter((name) => (missed.get(name) ?? 0) >= misses)
@@ -373,7 +373,7 @@ export function reviewChecks(
     }
     // A plant that was missed before and is not in this check is still out.
     const isClean = check.fakesPassed.length + check.fakesBroken.length === 0
-    if (!isEarly && isClean && missed.size === 0) {
+    if (!isEarly && !isBlind && isClean && missed.size === 0) {
       if (open !== null) open.before = check.at
       open = null
       good = check.at
@@ -382,6 +382,5 @@ export function reviewChecks(
   return {
     inDoubt,
     firstReading: isOff ? "off" : "on",
-    putInAgain: [...missed.keys()],
   }
 }

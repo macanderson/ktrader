@@ -21,7 +21,7 @@ import { worthlessMarkets } from "./planted-days"
 import { runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
 import { momentsOf, readItem, statedRate, steadiness, wordAt } from "./reading"
-import type { ReadingNumbers } from "./reading"
+import type { ItemReading, ReadingNumbers } from "./reading"
 import { ruleProgram } from "./rule-program"
 
 export interface BatchCandidate {
@@ -29,7 +29,7 @@ export interface BatchCandidate {
   orders: "take" | "wait"
   /** `FreezeLine.mostContracts`. */
   most?: number
-  /** A new one each time: it is asked once for the candidate and once for each fake made of it. */
+  /** A new one each time: it is asked once for the candidate and once for each fake made of it, twice where that broke. */
   start: () => Program
 }
 
@@ -223,6 +223,8 @@ export function readBatch(input: ReadBatchInput): BatchReading {
   const numbers: BatchReading["numbers"] = {}
   const moments: BatchReading["moments"] = new Map()
   const ended = new Set<string>()
+  /** Candidates with a broken fake. */
+  const unchecked = new Set<string>()
   for (const item of items) {
     const own = "rule" in item ? undefined : byId.get(item.program)
     const start =
@@ -230,19 +232,29 @@ export function readBatch(input: ReadBatchInput): BatchReading {
         ? () => ruleProgram(item.rule, { delayMs, fees, bands })
         : own?.start
     if (!start) throw new Error("A candidate of the batch has no program.")
-    const read = readItem(
-      {
-        id: item.id,
-        start,
-        most: own?.most,
-        orders: "rule" in item ? "take" : item.orders,
-        trades: item.markets,
-        reads: item.reads,
-        values,
-        from,
-      },
-      { delayMs, resultWaitMs, fees, bands, tries, share, days }
-    )
+    const readOnce = (): ItemReading =>
+      readItem(
+        {
+          id: item.id,
+          start,
+          most: own?.most,
+          orders: "rule" in item ? "take" : item.orders,
+          trades: item.markets,
+          reads: item.reads,
+          values,
+          from,
+        },
+        { delayMs, resultWaitMs, fees, bands, tries, share, days }
+      )
+    const read = readOnce()
+    if (read.word === "broken" && own && !real.has(item.id)) {
+      // It breaks on worthless days, so its fakes say nothing of the judge. Once may have been the machine.
+      if (readOnce().word !== "broken")
+        throw new Error(
+          `${own.id} ended on the way in one of two runs, so nothing is said. Do the same start again.`
+        )
+      unchecked.add(own.id)
+    }
     words.set(item.id, read.word)
     numbers[item.id] = read.numbers
     const name = real.get(item.id)
@@ -261,7 +273,11 @@ export function readBatch(input: ReadBatchInput): BatchReading {
     canary,
   }
   const nameOf = new Map(
-    key.map(({ id, kind, name }) => [id, `${kind}: ${name}`])
+    // Many fakes have one name, and each keeps its numbers.
+    key.map(({ id, kind, name }, at) => [
+      id,
+      kind === "fake" ? `fake: ${name} ${at.toString()}` : `${kind}: ${name}`,
+    ])
   )
   return {
     tries,
@@ -269,7 +285,10 @@ export function readBatch(input: ReadBatchInput): BatchReading {
     moments,
     ended,
     words: new Map(
-      [...real].map(([id, name]) => [name, words.get(id) ?? "broken"])
+      [...real].map(([id, name]) => [
+        name,
+        unchecked.has(name) ? "broken" : (words.get(id) ?? "broken"),
+      ])
     ),
     numbers: Object.fromEntries(
       Object.entries(numbers).map(([id, one]) => [nameOf.get(id) ?? id, one])
