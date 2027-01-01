@@ -76,6 +76,7 @@ const ROUTES: Record<string, Entry> = {
   "bot/own-trades POST": ["own_price_save"],
   "bot/report GET": ["bot_report"],
   "bot/runs/delete POST": ["bot_run_delete"],
+  "bot/watch GET": ["watch_read"],
   "coins GET": ["markets_list", "signals_now", "bot_activity"],
   "bots GET": ["bots_list"],
   "bots POST": Object.values(LIST),

@@ -113,6 +113,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
       ]
     }

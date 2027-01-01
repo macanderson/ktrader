@@ -75,6 +75,7 @@ const toolsFor = (
   const tools = (side: BotSide): BotTools => ({
     sample: null,
     viewer: { userId, role: "owner", side },
+    caller: "person",
     store,
     openDb,
     commit: null,

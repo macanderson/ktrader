@@ -101,7 +101,7 @@ func TestATwinOnKalshiLetsNoBlockedTopicIn(t *testing.T) {
 	calmPoly := yesNoPoly("0xc", "sylvania-pact", calm, "2027-12-31T00:00:00Z")
 	calmKalshi := Kalshi{Ticker: "KXC-27", EventTitle: calm, Title: calm, Category: "World", Close: at("2027-12-31T00:00:00Z")}
 
-	result, err := Run(context.Background(), Input{Polys: []Poly{poly}, Kalshis: []Kalshi{kalshi}, Judge: failIfAsked{t}})
+	result, err := Run(context.Background(), Input{Polys: []Poly{poly}, Kalshis: []Kalshi{kalshi}, Sealed: madeUpSealed(t), Judge: failIfAsked{t}})
 	if err != nil {
 		t.Fatal(err)
 	}

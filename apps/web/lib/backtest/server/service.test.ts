@@ -90,6 +90,7 @@ async function desk(changes: Partial<BacktestTools> = {}): Promise<Desk> {
     store,
     database: () => Promise.resolve(db),
     viewer: owner,
+    caller: "person",
     now: () => clock.now,
     newId: () => `run-${++ids}`,
     clock,

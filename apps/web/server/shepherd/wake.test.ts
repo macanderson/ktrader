@@ -10,6 +10,7 @@ import {
   MOST_TRIES,
   NEVER_AWAKE,
   nextDayTs,
+  researchTurn,
   type ShepherdState,
   TRY_AGAIN_MS,
   type WatchAlarm,
@@ -32,9 +33,10 @@ function wake(
   state: ShepherdState,
   alarms: readonly WatchAlarm[],
   now: number,
-  problem: { text: string; again: boolean } | null = null
+  problem: { text: string; again: boolean } | null = null,
+  hours: number | null = null
 ): ShepherdState {
-  const due = dueWake(state, alarms, now)
+  const due = dueWake(state, alarms, now, hours)
   if (!due) throw new Error("nothing is due")
   return ended(begun(state, due, { wake: "w", now }), problem, now + MINUTE)
 }
@@ -145,5 +147,81 @@ describe("a wake that does not end well", () => {
     }
     expect(dueWake(state, [], NOON + 20 * HOUR)).toBeNull()
     expect(dueWake(state, [], NOON + DAY)?.tries).toBe(1)
+  })
+})
+
+describe("research", () => {
+  const asleep = wake(NEVER_AWAKE, [], NOON)
+  const after = (state: ShepherdState, now: number) =>
+    wake(state, [], now, null, 4)
+
+  it("wakes it once in each turn, around the clock", () => {
+    let state = asleep
+    const turns: string[] = []
+    for (let now = NOON; now < NOON + DAY; now += 15 * MINUTE) {
+      const due = dueWake(state, [], now, 4)
+      if (!due) continue
+      expect(due).toMatchObject({ why: { day: null, alarms: [] }, tries: 1 })
+      turns.push(due.why.research ?? "none")
+      state = after(state, now)
+    }
+    expect(turns).toEqual([
+      "2026-12-31T08:30",
+      "2026-12-31T12:30",
+      "2026-12-31T16:30",
+      "2026-12-31T20:30",
+      "2027-01-01T00:30",
+      "2027-01-01T04:30",
+      "2027-01-01T08:30",
+    ])
+  })
+
+  it("has the same turns on every day, and the time before the first belongs to the day before", () => {
+    expect(researchTurn(Date.UTC(2027, 0, 1, 0, 29), 4)).toBe(
+      "2026-12-31T20:30"
+    )
+    expect(researchTurn(Date.UTC(2027, 0, 1, 0, 30), 4)).toBe(
+      "2027-01-01T00:30"
+    )
+  })
+
+  it("does not happen when it is switched off", () => {
+    expect(dueWake(asleep, [], NOON + 5 * HOUR)).toBeNull()
+  })
+
+  it("lets the day and an alarm go first, and comes after them", () => {
+    expect(dueWake(NEVER_AWAKE, [], NOON, 4)?.why).toEqual({
+      day: "2026-12-31",
+      alarms: [],
+    })
+    const rung = [alarm("a")]
+    expect(dueWake(asleep, rung, NOON + HOUR, 4)?.why).toEqual({
+      day: null,
+      alarms: rung,
+    })
+    const calm = wake(asleep, rung, NOON + HOUR, null, 4)
+    expect(dueWake(calm, rung, NOON + HOUR, 4)?.why.research).toBe(
+      "2026-12-31T12:30"
+    )
+  })
+
+  it("does not take the place of a day that is tried again", () => {
+    const state = wake(NEVER_AWAKE, [], NOON, DOWN)
+    expect(dueWake(state, [], NOON + 45 * MINUTE, 4)).toBeNull()
+    expect(dueWake(state, [], NOON + TRY_AGAIN_MS, 4)).toEqual({
+      why: { day: "2026-12-31", alarms: [] },
+      tries: 2,
+    })
+  })
+
+  it("that did not end well is tried again, and the next turn starts anew", () => {
+    const now = NOON + HOUR
+    const state = wake(asleep, [], now, DOWN, 4)
+    expect(dueWake(state, [], now + TRY_AGAIN_MS - 1, 4)).toBeNull()
+    expect(dueWake(state, [], now + TRY_AGAIN_MS, 4)?.tries).toBe(2)
+    expect(dueWake(state, [], NOON + 5 * HOUR, 4)).toMatchObject({
+      why: { research: "2026-12-31T16:30" },
+      tries: 1,
+    })
   })
 })

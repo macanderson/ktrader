@@ -413,6 +413,10 @@ it("reads the ledger of a run: what was bought, and that it was held to the clos
   const read = await ask("bot_ledger", { bot: "paper" })
   expect(read.run).toMatchObject({
     ...{ run: id, profitDollars: 0.18, wins: 1, heldToTheClose: 1 },
+    // No strategy had a test before this run.
+    monthsAgainstTheProjection: {
+      nothingProjected: expect.stringContaining("had no test") as string,
+    },
     trades: [
       {
         ...{ ticker, contract: "yes", ended: "held to the close", sold: null },

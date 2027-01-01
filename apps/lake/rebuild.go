@@ -1,0 +1,117 @@
+// `lake rebuild`: the fast tables anew, from the Parquet in the bucket. For a disk that was
+// made anew, and for a fast table whose columns ../sql has changed.
+//
+// Each table is filled beside the one that is there and changes places with it at the end, so
+// a rebuild that is killed leaves every table as it was or whole. Run it to its end before the
+// loader starts: `loaded` comes first, and a loader that finds its rows takes the files for
+// loaded while the other tables are still empty. Never beside a loader that runs.
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+)
+
+// swap puts a table that was filled as `<name>_new` in the place of `<name>`.
+func (l *loader) swap(ctx context.Context, database, table string) error {
+	var there []struct {
+		N uint64 `json:"n"`
+	}
+	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT count() AS n FROM system.tables WHERE database = %s AND name = %s", text(database), text(table)), &there); err != nil {
+		return err
+	}
+	if there[0].N == 0 {
+		return l.db.run(ctx, fmt.Sprintf("RENAME TABLE %[1]s.%[2]s TO %[1]s.%[3]s", database, name(table+"_new"), name(table)))
+	}
+	if err := l.db.run(ctx, fmt.Sprintf("EXCHANGE TABLES %[1]s.%[2]s AND %[1]s.%[3]s", database, name(table+"_new"), name(table))); err != nil {
+		return err
+	}
+	return l.db.run(ctx, fmt.Sprintf("DROP TABLE %s.%s", database, name(table+"_new")))
+}
+
+func (l *loader) rebuild(ctx context.Context) error {
+	l.db.settings = loaderSettings
+	if err := l.endLeftovers(ctx); err != nil {
+		return err
+	}
+	if err := l.prepare(ctx); err != nil {
+		return err
+	}
+	if err := l.mine(ctx); err != nil {
+		return err
+	}
+	fresh := func(statement string) string {
+		return strings.Replace(statement, "CREATE TABLE IF NOT EXISTS", "CREATE OR REPLACE TABLE", 1)
+	}
+	// `loaded` first and whole: the other tables take only rows of files that it names.
+	steps := []string{
+		l.olderTable(open, "loaded", loadedColumns),
+		fresh(fastTable(open.database, "loaded_fast_new", loadedColumns, "src_key")),
+		"INSERT INTO lake.loaded_fast_new SELECT * FROM lake.loaded_older",
+	}
+	for _, statement := range steps {
+		if err := l.db.run(ctx, statement); err != nil {
+			return err
+		}
+	}
+	if err := l.swap(ctx, open.database, "loaded_fast"); err != nil {
+		return err
+	}
+	for _, s := range l.sources {
+		for _, t := range s.tables {
+			for _, k := range kinds {
+				if err := l.refill(ctx, k, t); err != nil {
+					return fmt.Errorf("%s.%s: %w", k.database, t.name, err)
+				}
+			}
+		}
+	}
+	if err := l.ensure(ctx); err != nil {
+		return err
+	}
+	log.Printf("Every fast table is made anew from the bucket. The door has to run before anybody but the loader can read: sudo systemctl restart ktrader-lake-door")
+	return nil
+}
+
+// refill makes one fast table anew from its Parquet, day by day, newest first.
+func (l *loader) refill(ctx context.Context, k kind, t table) error {
+	filling := k.database + "." + name(t.name+"_fast_new")
+	for _, statement := range []string{
+		l.olderTable(k, t.name, l.columns[t.name]),
+		strings.Replace(fastTable(k.database, t.name+"_fast_new", l.columns[t.name], t.order), "CREATE TABLE IF NOT EXISTS", "CREATE OR REPLACE TABLE", 1),
+	} {
+		if err := l.db.run(ctx, statement); err != nil {
+			return err
+		}
+	}
+	var days []struct {
+		Day string `json:"day"`
+	}
+	// The format `One` reads no file: this lists the keys and that is all.
+	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT DISTINCT %s AS day FROM s3(%s, 'One') WHERE day >= %s ORDER BY day DESC",
+		dayOfPath, text(l.set.url(l.set.lakeBucket, k.folder+"/"+t.name+"/**.parquet")), text(l.firstFast(t).Format(time.DateOnly))), &days); err != nil {
+		return err
+	}
+	for _, one := range days {
+		day, err := time.Parse(time.DateOnly, one.Day)
+		if err != nil {
+			return fmt.Errorf("a folder date=%s in the bucket", one.Day)
+		}
+		from := l.parquetOf(k, t.name, l.columns[t.name], one.Day)
+		loaded := fmt.Sprintf("(SELECT src_key FROM lake.loaded_fast WHERE _partition_id = '%s')", day.Format("20060102"))
+		if err := l.db.run(ctx, fmt.Sprintf("INSERT INTO %s SELECT * FROM %s WHERE src_key IN %s", filling, from, loaded)); err != nil {
+			return err
+		}
+		// Parquet of a file without a row in `loaded`: a loader died in the middle of it, and the
+		// disk with its notes is gone. The next start of the loader takes such a file out whole
+		// (`recover`) before it loads it again.
+		if err := l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.began SELECT DISTINCT src_key, 'began', now64(9) FROM %s WHERE src_key NOT IN %s", from, loaded)); err != nil {
+			return err
+		}
+		log.Printf("%s.%s: %s is on the fast disk again", k.database, t.name, one.Day)
+	}
+	return l.swap(ctx, k.database, t.name+"_fast")
+}
