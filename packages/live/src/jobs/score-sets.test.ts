@@ -113,7 +113,7 @@ const run = (
 const linesOf = async (
   store: DocumentStore
 ): Promise<Record<string, SetScore>> =>
-  (await readSetScores(store, OWNER))?.sets ?? {}
+  (await readSetScores(store, OWNER, "person"))?.sets ?? {}
 
 const mapValues = <Line>(
   lines: Readonly<Record<string, Line>> | undefined,
@@ -334,7 +334,7 @@ describe("the sets of the scores job", () => {
         watched(store, () => clock.pass(SECOND)),
         { ...work, clock }
       )
-      const saved = await readScores(store, OWNER, BTC.id)
+      const saved = await readScores(store, OWNER, BTC.id, "person")
       return Object.entries({
         ...saved?.strategies,
         ...(await linesOf(store)),

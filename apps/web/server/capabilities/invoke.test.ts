@@ -640,7 +640,7 @@ describe("a chart", () => {
       await draw({
         title: "Contract",
         minutes: 60,
-        panes: [{ series: [{ data: "contract_price", ticker: "KXBTC15M-X" }] }],
+        panes: [{ series: [{ data: "contract_price", ticker: "KXETH15M-X" }] }],
       })
     ).toMatch(/nothing to draw/)
   })

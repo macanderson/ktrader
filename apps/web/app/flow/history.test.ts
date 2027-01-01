@@ -74,7 +74,12 @@ afterAll(() => test.close())
 
 /** The tickers behind everything a reading shows. */
 async function shown(now: number) {
-  const { totals, days, whales } = await readFlowHistory(db, store, now)
+  const { totals, days, whales } = await readFlowHistory(
+    db,
+    store,
+    now,
+    "person"
+  )
   return {
     totals: totals.map(({ tier, markets }) => [tier, markets]),
     days: days
@@ -91,7 +96,12 @@ describe("the history of the Flow page and the sealed weeks", () => {
       Date.UTC(2026, 11, 26, 12),
       OPENED - 1,
     ]) {
-      const { totals, days, whales } = await readFlowHistory(db, store, now)
+      const { totals, days, whales } = await readFlowHistory(
+        db,
+        store,
+        now,
+        "person"
+      )
       const tickers = whales.map(({ ticker }) => ticker)
       for (const ticker of tickers) expect(OPEN).toContain(ticker)
       const counted = OPEN.filter(
@@ -114,7 +124,7 @@ describe("the history of the Flow page and the sealed weeks", () => {
   })
 
   it("leaves out an order that was placed before the sealed weeks in a market that closed in them", async () => {
-    const { whales } = await readFlowHistory(db, store, OPENED - 1)
+    const { whales } = await readFlowHistory(db, store, OPENED - 1, "person")
     const early = "KXBTC15M-26DEC051915-15"
     expect((MARKETS[early] ?? 0) - 2 * HOUR).toBeLessThan(WINDOWS)
     expect(whales.map(({ ticker }) => ticker)).not.toContain(early)
@@ -129,7 +139,7 @@ describe("the history of the Flow page and the sealed weeks", () => {
       days: 7,
       whales: ALL,
     })
-    const { days } = await readFlowHistory(db, store, OPENED)
+    const { days } = await readFlowHistory(db, store, OPENED, "person")
     expect([...new Set(days.map(({ day }) => day))]).toEqual([
       "2026-12-30",
       "2026-12-28",
@@ -144,13 +154,13 @@ describe("the history of the Flow page and the sealed weeks", () => {
       read: () => Promise.reject(new Error("No answer.")),
       list: () => Promise.reject(new Error("No answer.")),
     }
-    expect(await readFlowHistory(db, down, OPENED)).toEqual(
-      await readFlowHistory(db, store, OPENED)
+    expect(await readFlowHistory(db, down, OPENED, "person")).toEqual(
+      await readFlowHistory(db, store, OPENED, "person")
     )
   })
 
   it("crosses to the browser as plain data", async () => {
-    const history = await readFlowHistory(db, store, OPENED)
+    const history = await readFlowHistory(db, store, OPENED, "person")
     expect(history.ts).toBe(OPENED)
     expect(JSON.parse(JSON.stringify(history))).toEqual(history)
   })
@@ -191,7 +201,7 @@ describe("a database that is missing or does not answer", () => {
   })
 
   it("hands on what was read", async () => {
-    const history = await readFlowHistory(db, store, OPENED)
+    const history = await readFlowHistory(db, store, OPENED, "person")
     expect(await flowHistoryReading(() => Promise.resolve(history))).toEqual({
       state: "ready",
       history,
@@ -205,7 +215,7 @@ describe("a database that is missing or does not answer", () => {
     try {
       expect(
         await flowHistoryReading(() =>
-          readFlowHistory(broken.db, store, OPENED)
+          readFlowHistory(broken.db, store, OPENED, "person")
         )
       ).toEqual({ state: "unreachable" })
     } finally {

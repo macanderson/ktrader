@@ -35,7 +35,7 @@ it("has what the capability answers, ten rules at a time", async () => {
     )
     expect(written).toMatchObject({ ok: true })
   }
-  const first = await readCandidates(null, { tools })
+  const first = await readCandidates(null, { tools, caller: "person" })
   const answered = await invoke(
     "candidates_list",
     { most: 10 },
@@ -47,6 +47,7 @@ it("has what the capability answers, ten rules at a time", async () => {
   )
   const second = await readCandidates(rulesBeforeOf(String(first.older)), {
     tools,
+    caller: "person",
   })
   expect(second.candidates.map(({ claim }) => claim)).toEqual(["Claim 1"])
   expect(second.older).toBeNull()

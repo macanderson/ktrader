@@ -17,7 +17,7 @@ import {
   stopBot,
   writeBotStatus,
 } from "@ktrader/db"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { LIMIT_FIELDS } from "../../app/bot/limits"
 import { sizingSentence } from "../../app/bot/money"
@@ -35,6 +35,15 @@ import {
 
 import { type Asker, invoke } from "./invoke"
 import { limitNow } from "./plain"
+
+/** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */
+const seal = vi.hoisted(() => ({ result: "made up" as string | null }))
+vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
+  get JANUARY_TEST_RESULT() {
+    return seal.result
+  },
+}))
+beforeEach(() => void (seal.result = "made up"))
 
 const PAPER = { ...OWNER, side: "paper" } as const
 const REAL = { ...OWNER, side: "real" } as const
@@ -385,6 +394,9 @@ describe("several strategies", () => {
       { name: both, kScores: { ...scored(30, 70), testedOn } },
       { name: alone, kScores: { ...scored(20, 80), testedOn } },
     ])
+    // Every one of them holds Bitcoin's 15-minute contracts.
+    seal.result = null
+    expect(JSON.stringify(await scoresOf())).not.toContain("kProfitScore")
   })
 
   it("keeps what the bot has when it is sent back as bot_status shows it", async () => {
