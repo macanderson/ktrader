@@ -60,11 +60,18 @@ test("the keyboard opens and closes it, and comes back to the icon", async ({
   page,
 }) => {
   const button = icon(page, SHORT.about)
-  await button.focus()
-  await page.keyboard.press("Enter")
-  await expect(opened(page, SHORT.about)).toContainText(SHORT.says)
+  const panel = opened(page, SHORT.about)
+  // The icon is there before the page answers to a key. A key that came too early comes again.
+  await expect(async () => {
+    if ((await panel.count()) === 0) {
+      await button.focus()
+      await page.keyboard.press("Enter")
+    }
+    await expect(panel).toBeVisible({ timeout: 1_000 })
+  }).toPass({ timeout: 15_000 })
+  await expect(panel).toContainText(SHORT.says)
   await page.keyboard.press("Escape")
-  await expect(opened(page, SHORT.about)).toHaveCount(0)
+  await expect(panel).toHaveCount(0)
   await expect(button).toBeFocused()
 })
 
