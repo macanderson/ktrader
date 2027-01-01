@@ -2,11 +2,15 @@
  * One message of the owner. The model answers it, with tools that read everything and
  * change what they are told to at once.
  */
-import { type AskModel, ModelError } from "@ktrader/agent/answer"
-import type { Provider } from "@ktrader/agent/provider"
+import { ModelError } from "@ktrader/agent/answer"
 import { openPurse } from "@ktrader/agent/purse"
 import { type Stella, StellaError } from "@ktrader/agent/stella"
-import { runTurn, type Tool, type ToolAnswer } from "@ktrader/agent/turn"
+import {
+  type ModelAsker,
+  runTurn,
+  type Tool,
+  type ToolAnswer,
+} from "@ktrader/agent/turn"
 import type { Message } from "@ktrader/agent/wire"
 import type { Chart } from "@ktrader/capabilities/chart"
 import {
@@ -25,9 +29,8 @@ import { PROMPT } from "./prompt"
 
 export interface Parts {
   stella: Stella
-  /** Asks the model of `provider`. Made anew for each message. */
-  ask: AskModel
-  provider: Provider
+  /** Made anew for each message. */
+  askers: readonly [ModelAsker, ...ModelAsker[]]
   limitUsd: number
   send(event: TurnSent): void
   signal: AbortSignal
@@ -62,7 +65,7 @@ export const eventLine = (event: TurnSent): string =>
 export async function answerMessage(
   asked: TurnAsked,
   context: Context,
-  { stella, ask, provider, limitUsd, send, signal }: Parts
+  { stella, askers, limitUsd, send, signal }: Parts
 ): Promise<void> {
   const asker = {
     ...context,
@@ -96,8 +99,7 @@ export async function answerMessage(
   try {
     const end = await runTurn({
       stella,
-      ask,
-      provider,
+      askers,
       messages: [
         { role: "system", content: PROMPT },
         ...asked.history.map(messageOf),

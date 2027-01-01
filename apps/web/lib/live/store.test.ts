@@ -1,6 +1,7 @@
 import type { Alert, Desk, ParentOrder } from "@ktrader/core"
 import { market } from "@ktrader/core/flow/testing"
 import { createEngine } from "@ktrader/core/live/engine"
+import { SUGGESTED_BY } from "@ktrader/core/live/risk-profile"
 import { EVERY_MINUTE as rule } from "@ktrader/core/rules/learned-odds"
 import { emptyTurn } from "@ktrader/core/sim/turn-reading"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -90,7 +91,7 @@ const engine = createEngine({
   closes: [],
   learned: {},
   events: [],
-  settings: DEFAULT_SETTINGS,
+  settings: SUGGESTED_BY,
 })
 engine.push({ type: "markets", markets: [market()] })
 const deskAt = (seconds: number, over: Partial<Desk> = {}): Desk => ({
@@ -102,7 +103,7 @@ const nobody = () => undefined
 describe("the worker", () => {
   it("starts with the first reader and learns where it is and what was chosen", () => {
     const { store, settings, workers, worker } = setup("?a=1")
-    settings.change({ risk: 500 })
+    settings.change({ botAlerts: true })
     expect(workers).toHaveLength(0)
     store.subscribe(nobody)
     store.subscribe(nobody)
@@ -112,7 +113,7 @@ describe("the worker", () => {
         type: "start",
         origin: "https://ktrader.test",
         practice: false,
-        settings: { ...DEFAULT_SETTINGS, risk: 500 },
+        settings: { ...DEFAULT_SETTINGS, botAlerts: true },
         visible: true,
       },
     ])

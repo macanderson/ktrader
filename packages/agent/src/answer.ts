@@ -44,9 +44,16 @@ export interface AskModel {
 /** No model may be silent for longer than this, before its first word or later. */
 export const SILENCE_MS = 60_000
 
-/** The sort of a refusal, by the status that a provider answers with. */
-export const refusalKind = (status: number): ModelError["kind"] =>
-  status === 401 || status === 402
+/**
+ * How providers say that the money or the limit of a key is used up, where the status does not:
+ * Anthropic answers 400, OpenRouter 403 for the limit of one key, and OpenAI 429.
+ */
+const USED_UP =
+  /credit balance is too low|reached your specified (?:\w+ )?API usage limits|exceeded your current quota|insufficient[_ ](?:quota|credits|balance)|key limit exceeded/i
+
+/** The sort of a refusal, by the status that a provider answers with and what it says. */
+export const refusalKind = (status: number, said = ""): ModelError["kind"] =>
+  status === 401 || status === 402 || USED_UP.test(said)
     ? "key"
     : status === 408 || status === 429 || status >= 500
       ? "down"
