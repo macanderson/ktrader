@@ -3,7 +3,7 @@ import type { WatchStanding } from "@ktrader/live/gap-sign-standing"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it } from "vitest"
 
-import { WatchView } from "@/components/bot/watch"
+import { WatchDetails, WatchView } from "@/components/bot/watch"
 
 const words = (view: React.ReactElement): string =>
   renderToStaticMarkup(view)
@@ -58,4 +58,15 @@ it("says what is wrong, with the signs or in place of them", () => {
   )
   expect(alone).toContain("The signs could not be read")
   expect(alone).toContain("It did not answer.")
+})
+
+it("promises no time for a gap that halves, and says that a sign can miss it", () => {
+  const text = words(<WatchDetails />)
+  expect(text).toContain("shows within weeks or not at all.")
+  expect(text).toContain("The fewer false alarms you choose, the more")
+  expect(text).toContain("Bitcoin's sign needs the most evidence")
+  // A number of days or weeks holds for one coin at one choice only.
+  expect(text).not.toMatch(
+    /\b(\d+|two|three|four|five|six|seven|eight) (day|week)s?\b/i
+  )
 })
