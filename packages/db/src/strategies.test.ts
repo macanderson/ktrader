@@ -236,11 +236,9 @@ describe("the experiments about a version", () => {
   })
 
   it("are linked once for each role, and found from both ends", async () => {
-    for (const _ of [1, 2])
-      expect(await linkExperimentStrategy(db, owner, link)).toEqual({
-        linked: true,
-        link,
-      })
+    const linked = { linked: true, link }
+    expect(await linkExperimentStrategy(db, owner, link)).toEqual(linked)
+    expect(await linkExperimentStrategy(db, owner, link)).toEqual(linked)
     const against = { ...link, role: "argues_against" } as const
     await linkExperimentStrategy(db, owner, against)
     for (const of of [{ experimentId }, { strategyId: id }])

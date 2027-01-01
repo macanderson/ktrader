@@ -9,8 +9,9 @@
  * experiment it is. The tables arrive with migration 0016, which the app runs without.
  * Until then every function here answers `NO_STRATEGY_STORE` and does not throw.
  */
-import { contentHash } from "@ktrader/core/strategy/canonical"
+import type { RuleProblem } from "@ktrader/core/rules/schema"
 import { parseBody } from "@ktrader/core/strategy/body"
+import { contentHash } from "@ktrader/core/strategy/canonical"
 import {
   type ExperimentStrategy,
   type Strategy,
@@ -20,7 +21,6 @@ import {
   type VersionWish,
 } from "@ktrader/core/strategy/record"
 import { readBody } from "@ktrader/core/strategy/upgrade"
-import type { RuleProblem } from "@ktrader/core/rules/schema"
 import { and, asc, desc, eq, getTableColumns, type SQL, sql } from "drizzle-orm"
 
 import type { Db } from "./client"

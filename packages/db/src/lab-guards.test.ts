@@ -76,7 +76,7 @@ const standing = (status: string, verdict: string) =>
   `update ktrader.experiments set status = '${status}', verdict = '${verdict}', result = 'R' where id = 'sample-exit-65'`
 const judge = (n: number, passed: boolean | null, corrects: number | null) =>
   `insert into ktrader.experiment_readings (user_id, experiment_id, n, kind, ts, metric, unit, provenance, by, passed, corrects)
-   values ('owner', 'sample-exit-65', ${n}, 'judge', ${TS}, 'm', 'u', 'lab', 'tester', ${passed}, ${corrects})`
+   values ('owner', 'sample-exit-65', ${n}, 'judge', ${TS}, 'm', 'u', 'lab', 'tester', ${String(passed)}, ${String(corrects)})`
 const version = (set: string) => `update ktrader.strategy_versions set ${set}`
 
 describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
