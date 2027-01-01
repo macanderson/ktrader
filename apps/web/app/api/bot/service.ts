@@ -24,6 +24,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
+import type { Caller } from "@ktrader/live/jobs/seal"
 import type { WayIn } from "@ktrader/capabilities/approval"
 import {
   type BotControl,
@@ -209,6 +210,8 @@ export interface BotTools {
   sample: string | null
   /** Who asks, and which of their bots is meant. */
   viewer: BotOwner
+  /** An agent gets no result of a test that read sealed days (`@ktrader/live/jobs/seal`). What a bot itself did is shown to both. */
+  caller: Caller
   /** What a bot of the list is called. Left out for the two from before the list. */
   name?: string
   /** Whether it was put away: its past is still read, and it takes no command but a stop. Left out, it is in use. */

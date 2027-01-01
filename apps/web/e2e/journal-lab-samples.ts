@@ -384,9 +384,17 @@ export async function sampleSources(name: string): Promise<Sources> {
       sample: name,
       now,
       viewer: await getViewer(),
+      caller: "person",
       store: brokenStore,
       openDb: noAnswer,
     }
   const { viewer, db, store } = await records(name)
-  return { sample: name, now, viewer, store, openDb: () => Promise.resolve(db) }
+  return {
+    sample: name,
+    now,
+    viewer,
+    caller: "person",
+    store,
+    openDb: () => Promise.resolve(db),
+  }
 }

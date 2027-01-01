@@ -33,25 +33,25 @@ export type ReadScores = (quarter: number) => Promise<Scores | null>
 
 /** Straight from Postgres. Null when no database is connected. */
 export async function scoresFromDatabase(
-  { openDb, store }: Permanent,
+  { openDb, store, caller }: Permanent,
   quarter: number
 ): Promise<Scores | null> {
   const db = await openDb()
-  return db ? loadScores(db, store, quarter) : null
+  return db ? loadScores(db, store, quarter, caller) : null
 }
 
 export async function readLab(
   sources: Sources,
   fromDatabase: ReadScores = (quarter) => scoresFromDatabase(sources, quarter)
 ): Promise<LabRead> {
-  const { now, store } = sources
+  const { now, store, caller } = sources
   const problems: string[] = []
   const [scores, weights] = await Promise.all([
     fromDatabase(quarterOf(now)).catch(() => {
       problems.push(SCORES_PROBLEM)
       return null
     }),
-    loadWeights(store, now).catch(() => {
+    loadWeights(store, now, caller).catch(() => {
       problems.push(WEIGHTS_PROBLEM)
       return []
     }),
