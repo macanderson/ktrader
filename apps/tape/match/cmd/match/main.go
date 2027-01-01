@@ -2,6 +2,8 @@
 //
 //	match run   -dir <folder>    read the lists, match, write match.jsonl, a tape file, the sample
 //	match check -dir <folder>    count the second agent's answers to the sample
+//	match watch -dir <folder>    the service: keep match.jsonl fresh without an end (watch.go)
+//	match health -dir <folder>   is the service well? Exit 1 when it is not
 //
 // It prints counts and no market data. It needs no key: the model's key is only for the candidates.
 package main
@@ -25,13 +27,9 @@ import (
 
 const sealedHelp = "the file with the Kalshi series that are kept shut. MATCH_SEALED names it too. Nothing runs without one"
 
-// A twin has to be on the tape within a minute of its opening. The recorder reads the list every 5 seconds and then
-// asks for the market, so its row has to be there this soon after the opening, or before it.
-const openWithin = 30 * time.Second
-
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "Say what to do: match run -dir <folder>, or match check -dir <folder>.")
+		fmt.Fprintln(os.Stderr, "Say what to do: match run, check, watch or health, each with -dir <folder>.")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -42,8 +40,12 @@ func main() {
 		err = run(ctx, os.Args[2:])
 	case "check":
 		err = check(os.Args[2:])
+	case "watch":
+		err = watch(ctx, os.Args[2:])
+	case "health":
+		err = health(os.Args[2:])
 	default:
-		err = fmt.Errorf("%q is not known. Use run or check", os.Args[1])
+		err = fmt.Errorf("%q is not known. Use run, check, watch or health", os.Args[1])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -76,12 +78,7 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	list := filepath.Join(*dir, "match.jsonl")
-	before, err := match.ReadJSONL[match.Row](list)
-	if err != nil && !os.IsNotExist(err) {
-		// The recorder needs the new list more than the `no` rows. They are lost, so it is said.
-		fmt.Printf("the last match.jsonl cannot be read, so no pair of it can be taken back: %v\n", err)
-		before = nil
-	}
+	before := lastList(list)
 
 	began := time.Now()
 	var source match.Source
@@ -94,20 +91,13 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 
-	answers, err := match.OpenAnswers(filepath.Join(*dir, "answers.jsonl"))
+	answers, err := openAnswers(*dir)
 	if err != nil {
 		return err
 	}
 	input := match.Input{Polys: polys, Kalshis: kalshis, Sealed: sealed, Answers: answers, Before: before}
-	if key := os.Getenv("MATCH_MODEL_KEY"); key != "" {
-		judge, err := model.New(model.Settings{Key: key, Sealed: sealed, Endpoint: os.Getenv("MATCH_MODEL_ENDPOINT"), Model: os.Getenv("MATCH_MODEL"), Effort: os.Getenv("MATCH_MODEL_EFFORT")})
-		if err != nil {
-			return err
-		}
-		input.Judge = judge
-	}
-	if answers.Unread > 0 {
-		fmt.Printf("answers.jsonl: %d lines were no answer. Their pairs are asked again\n", answers.Unread)
+	if input.Judge, err = judgeOf(sealed); err != nil {
+		return err
 	}
 	started := time.Now()
 	// With an error the rows are still the whole list: every row of a rule and of every stored answer. Only the
@@ -129,11 +119,7 @@ func run(ctx context.Context, args []string) error {
 	if err := tape.Close(); err != nil {
 		return err
 	}
-	waiting := make([]match.Drawn, 0, len(result.Waiting))
-	for _, pair := range result.Waiting {
-		waiting = append(waiting, match.Describe([]match.Row{{ConditionID: pair.Poly.ConditionID, KalshiTicker: pair.Kalshi.Ticker, Family: "model"}}, []match.Poly{pair.Poly}, []match.Kalshi{pair.Kalshi}, sealed)...)
-	}
-	if err := match.WriteJSONL(filepath.Join(*dir, "waiting.jsonl"), waiting); err != nil {
+	if err := writeWaiting(*dir, result.Waiting, sealed); err != nil {
 		return err
 	}
 	if *sample > 0 {
@@ -168,8 +154,8 @@ func run(ctx context.Context, args []string) error {
 	fmt.Printf("pairs taken back, rows of kind no: %d\n", len(result.Refuted))
 	fmt.Printf("time from the first question to the written list: %d s\n", int64(written.Sub(began).Seconds()))
 	if len(before) > 0 {
-		fresh, late, longest := match.Late(before, result.Rows, written.UnixMilli(), openWithin.Milliseconds())
-		fmt.Printf("new tokens: %d, of them %d written more than %d s after both markets were open, the longest after %d s\n", fresh, late, int64(openWithin.Seconds()), longest/1000)
+		fresh, late, longest := match.Late(before, result.Rows, written.UnixMilli(), match.OpenWithin.Milliseconds())
+		fmt.Printf("new tokens: %d, of them %d written more than %d s after both markets were open, the longest after %d s\n", fresh, late, int64(match.OpenWithin.Seconds()), longest/1000)
 	}
 	fmt.Printf("candidates: %d asked now, %d wait for a judge (waiting.jsonl), of them %d that the judge could not answer\n", result.Asked, len(result.Waiting), result.Failed)
 	if result.Undecided > 0 {
@@ -194,6 +180,42 @@ func run(ctx context.Context, args []string) error {
 		fmt.Printf("volume with a twin, %s: %s. Combos and %d series are left out\n", span.name, share, share.LeftOut)
 	}
 	return runErr
+}
+
+// lastList is the list that stands in match.jsonl, or nil.
+func lastList(path string) []match.Row {
+	before, err := match.ReadJSONL[match.Row](path)
+	if err != nil && !os.IsNotExist(err) {
+		// The recorder needs the new list more than the `no` rows. They are lost, so it is said.
+		fmt.Printf("the last match.jsonl cannot be read, so no pair of it can be taken back: %v\n", err)
+		return nil
+	}
+	return before
+}
+
+func openAnswers(dir string) (*match.Answers, error) {
+	answers, err := match.OpenAnswers(filepath.Join(dir, "answers.jsonl"))
+	if err == nil && answers.Unread > 0 {
+		fmt.Printf("answers.jsonl: %d lines were no answer. Their pairs are asked again\n", answers.Unread)
+	}
+	return answers, err
+}
+
+// judgeOf is the model when MATCH_MODEL_KEY is set, and nil without it.
+func judgeOf(sealed *match.SealedList) (match.Judge, error) {
+	key := os.Getenv("MATCH_MODEL_KEY")
+	if key == "" {
+		return nil, nil
+	}
+	return model.New(model.Settings{Key: key, Sealed: sealed, Endpoint: os.Getenv("MATCH_MODEL_ENDPOINT"), Model: os.Getenv("MATCH_MODEL"), Effort: os.Getenv("MATCH_MODEL_EFFORT")})
+}
+
+func writeWaiting(dir string, pairs []match.Pair, sealed *match.SealedList) error {
+	waiting := make([]match.Drawn, 0, len(pairs))
+	for _, pair := range pairs {
+		waiting = append(waiting, match.Describe([]match.Row{{ConditionID: pair.Poly.ConditionID, KalshiTicker: pair.Kalshi.Ticker, Family: "model"}}, []match.Poly{pair.Poly}, []match.Kalshi{pair.Kalshi}, sealed)...)
+	}
+	return match.WriteJSONL(filepath.Join(dir, "waiting.jsonl"), waiting)
 }
 
 func listOr[T any](path string, read func(string) ([]T, error), list func() ([]T, error)) ([]T, error) {
