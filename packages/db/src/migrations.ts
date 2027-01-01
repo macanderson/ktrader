@@ -1522,7 +1522,7 @@ END $$;
   },
   {
     tag: "0016_lab_store",
-    when: 1798773598394,
+    when: 1798776873992,
     sql: `-- The Lab's store (src/schema-lab.ts): the plan, the readings and the steps of an experiment,
 -- and strategies with their versions. It only adds. The app runs without it: CAN_WAIT in
 -- src/client.ts. The fingerprint of an experiment is as it was, so no row gets another one.
@@ -1763,19 +1763,24 @@ CREATE TRIGGER "only_added_to" BEFORE UPDATE OR DELETE ON "ktrader"."experiment_
 CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."experiment_readings" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
 --> statement-breakpoint
 
--- Once a number is known, what was going to be tested is fixed: all but how the experiment
--- stands, its links and its title. And a verdict never says the opposite of the judge
--- reading that counts, which is the one that no other corrects.
+-- Once a number is known, what was going to be tested is fixed. How the experiment stands, its
+-- links and its title are not. A new column has to choose: lab-guards.test.ts asks.
+-- And a verdict never says the opposite of the judge reading that counts, which is the one
+-- that no other corrects.
 CREATE FUNCTION "ktrader"."guard_experiment"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
-	open_fields text[] := ARRAY['title', 'status', 'verdict', 'result', 'luck', 'links', 'updated_ts'];
+	fixed text[] := ARRAY[
+		'user_id', 'id', 'question', 'hypothesis', 'subject', 'variation', 'data', 'fingerprint', 'created_ts',
+		'mechanism', 'kill_if', 'seen_before', 'known_inputs', 'test_plan', 'luck_plan', 'worth', 'decides',
+		'follows_id', 'not_before', 'waits_for', 'origin'
+	];
 BEGIN
 	IF EXISTS (SELECT FROM ktrader.experiment_readings r WHERE r.user_id = OLD.user_id AND r.experiment_id = OLD.id) THEN
 		-- The readings stay in their account, where the next check would not see them.
 		IF NEW.account_id <> OLD.account_id THEN
 			RAISE EXCEPTION 'experiment % has a reading and stays in its account', OLD.id USING ERRCODE = 'insufficient_privilege';
 		END IF;
-		IF to_jsonb(NEW) - open_fields IS DISTINCT FROM to_jsonb(OLD) - open_fields THEN
+		IF EXISTS (SELECT FROM unnest(fixed) AS field WHERE to_jsonb(NEW) -> field IS DISTINCT FROM to_jsonb(OLD) -> field) THEN
 			RAISE EXCEPTION 'experiment % has a reading, so its plan cannot change', OLD.id USING ERRCODE = 'restrict_violation', CONSTRAINT = 'experiments_plan_is_fixed';
 		END IF;
 	END IF;

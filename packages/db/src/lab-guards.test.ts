@@ -107,7 +107,9 @@ describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
     expect(
       await addReading(test.db, owner, readingWish({ kind: "learn" }), NOW)
     ).toMatchObject({ added: true })
-    const fixed = {
+    const fixed: Record<string, string> = {
+      user_id: "'x'",
+      id: "'x'",
       ...Object.fromEntries(
         Object.keys(PLAN_VALUES).map((column) => [column, "null"])
       ),
@@ -125,13 +127,24 @@ describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
         rule: "experiments_plan_is_fixed",
       })
     // How it stands is no part of the plan.
-    for (const [column, value] of Object.entries({
+    const open: Record<string, string> = {
       title: "'x'",
       status: "'running'",
+      verdict: "'unclear'",
+      result: "'x'",
       luck: "'x'",
       links: `'{"issue": "x"}'`,
-    }))
+      updated_ts: "now()",
+    }
+    for (const [column, value] of Object.entries(open))
       expect(await run(plan(column, value)), column).toBeNull()
+    // A new column belongs in one of the two lists, and in `guard_experiment` when it is fixed.
+    const { rows } = await test.postgres.query<{ name: string }>(
+      "select attname as name from pg_attribute where attrelid = 'ktrader.experiments'::regclass and attnum > 0 and not attisdropped order by 1"
+    )
+    expect(rows.map(({ name }) => name)).toEqual(
+      ["account_id", ...Object.keys(fixed), ...Object.keys(open)].sort()
+    )
   })
 
   it("a second judge reading has to name the first, and each is corrected once", async () => {
