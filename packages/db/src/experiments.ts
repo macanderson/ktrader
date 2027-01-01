@@ -7,8 +7,8 @@
  * Each function takes the viewer and only ever touches that person's rows, as `personal.ts`
  * does. A row is added and changed and never removed: what was tested stays known.
  *
- * The table arrives with migration 0015, which the app runs without (`CAN_WAIT` in
- * `client.ts`). Until it is there every function here answers `NO_EXPERIMENT_REGISTRY`
+ * The table arrives with migration 0015 and has all its columns with 0016. The app runs
+ * without both (`CAN_WAIT` in `client.ts`). Until they are there every function here answers `NO_EXPERIMENT_REGISTRY`
  * and does not throw. The types make each caller say what happens then.
  */
 import {
@@ -18,6 +18,7 @@ import {
   type ExperimentIdentity,
   type ExperimentLinks,
   type ExperimentPart,
+  type ExperimentRepeat,
   type ExperimentStanding,
   type ExperimentStatus,
   type ExperimentVerdict,
@@ -30,7 +31,9 @@ import {
   eq,
   getTableColumns,
   ilike,
+  isNotNull,
   or,
+  sql,
   type SQL,
 } from "drizzle-orm"
 
@@ -48,16 +51,18 @@ import { omit } from "./rows"
 import { experiments } from "./schema"
 import type { Viewer } from "./viewer"
 
-/** What every function answers in a database from before migration 0015. */
+/** What every function answers in a database from before migration 0016. */
 export const NO_EXPERIMENT_REGISTRY = "no_experiment_registry"
 export type NoExperimentRegistry = typeof NO_EXPERIMENT_REGISTRY
 
-/** Postgres's code for "no such table". */
-const NO_SUCH_TABLE = "42P01"
+/** Postgres's codes for "no such table" and "no such column". */
+const NOT_THERE: readonly (string | null | undefined)[] = ["42P01", "42703"]
 
-const orNoRegistry = <T>(work: Promise<T>): Promise<T | NoExperimentRegistry> =>
+export const orNoRegistry = <T>(
+  work: Promise<T>
+): Promise<T | NoExperimentRegistry> =>
   work.catch((error: unknown) => {
-    if (sqlState(error) === NO_SUCH_TABLE) return NO_EXPERIMENT_REGISTRY
+    if (NOT_THERE.includes(sqlState(error))) return NO_EXPERIMENT_REGISTRY
     throw error
   })
 
@@ -66,6 +71,10 @@ const COLUMNS = omit(getTableColumns(experiments), "userId", "accountId")
 const mine = ({ userId }: Viewer, ...more: (SQL | undefined)[]) =>
   and(eq(experiments.userId, userId), ...more)
 
+/** The lines of the old record that are one variant each of the study `id`. */
+const isLineOf = (id: string): SQL =>
+  sql`${experiments.imported} ->> 'partOf' = ${id}`
+
 /** An experiment that somebody wants to register. */
 export interface ExperimentWish extends ExperimentIdentity {
   id: string
@@ -73,6 +82,8 @@ export interface ExperimentWish extends ExperimentIdentity {
   question: string
   hypothesis: string
   links: ExperimentLinks
+  /** The way in, such as `cli`. */
+  registeredBy: string
   /** The ids of the experiments on the same subject that whoever asks has read. One that does not exist counts for nothing. */
   seen: readonly string[]
 }
@@ -82,7 +93,8 @@ export interface ExperimentWish extends ExperimentIdentity {
  * - `tested_already`: one with the same fingerprint is there, so this was tested already.
  * - `id_taken`: another one has the id.
  * - `unseen`: experiments on the same subject that are not in `seen`. Whoever asks has to
- *   read them first. This is what makes an agent look before it repeats something.
+ *   read them first. This is what makes an agent look before it repeats something. The
+ *   lines of an old study (`partOf`) are not asked for: the study itself is, and sums them up.
  */
 export type ExperimentClash =
   | { kind: "tested_already"; experiment: Experiment }
@@ -109,7 +121,13 @@ async function clashOf(
   const onSubject = await db
     .select(COLUMNS)
     .from(experiments)
-    .where(mine(viewer, eq(experiments.subject, wish.subject)))
+    .where(
+      mine(
+        viewer,
+        eq(experiments.subject, wish.subject),
+        sql`${experiments.imported} ->> 'partOf' is null`
+      )
+    )
     .orderBy(asc(experiments.createdTs), asc(experiments.id))
   const unseen = onSubject.filter(({ id }) => !wish.seen.includes(id))
   return unseen.length > 0 ? { kind: "unseen", experiments: unseen } : null
@@ -146,6 +164,10 @@ export const registerExperiment = (
         verdict: null,
         result: null,
         luck: null,
+        percentADay: null,
+        followed: null,
+        imported: null,
+        repeats: null,
         createdTs: now,
         updatedTs: now,
       }
@@ -197,13 +219,47 @@ export const recordExperimentResult = (
       const after = experimentAfter(old, standing, now)
       if (!after.ok)
         return { recorded: false, problem: "not_whole", missing: after.missing }
-      const { status, verdict, result, luck, links, updatedTs } =
-        after.experiment
+      const { status, verdict, result, luck, percentADay } = after.experiment
+      const { followed, links, updatedTs } = after.experiment
       await tx
         .update(experiments)
-        .set({ status, verdict, result, luck, links, updatedTs })
+        .set({
+          ...{ status, verdict, result, luck, percentADay },
+          ...{ followed, links, updatedTs },
+        })
         .where(mine(viewer, eq(experiments.id, id)))
       return { recorded: true, experiment: after.experiment }
+    })
+  )
+
+/** As many as one experiment keeps of those who asked again. The first ones stay. */
+const MOST_REPEATS = 50
+
+/** Writes down that somebody asked to register the experiment `id` again. The same wish once more adds nothing. */
+export const noteExperimentRepeat = (
+  db: Db,
+  viewer: Viewer,
+  id: string,
+  repeat: ExperimentRepeat
+): Promise<void | NoExperimentRegistry> =>
+  orNoRegistry(
+    db.transaction(async (tx) => {
+      const [found] = await tx
+        .select({ repeats: experiments.repeats })
+        .from(experiments)
+        .where(mine(viewer, eq(experiments.id, id)))
+        .for("update")
+      const old = found?.repeats ?? []
+      if (
+        !found ||
+        old.length >= MOST_REPEATS ||
+        old.some((one) => one.id === repeat.id)
+      )
+        return
+      await tx
+        .update(experiments)
+        .set({ repeats: [...old, repeat] })
+        .where(mine(viewer, eq(experiments.id, id)))
     })
   )
 
@@ -227,6 +283,10 @@ export interface ExperimentQuery extends PageRequest {
   subject?: string
   status?: ExperimentStatus
   verdict?: ExperimentVerdict
+  /** Only those that somebody asked for again and was refused. */
+  isRepeated?: boolean
+  /** Only the lines of this study of the old record (`ExperimentImport.partOf`). */
+  partOf?: string
 }
 
 /** `text` as a pattern that stands for itself: `%`, `_` and `\` mean something to LIKE. */
@@ -237,7 +297,16 @@ const containing = (text: string): string =>
 export const listExperiments = (
   db: Db,
   viewer: Viewer,
-  { text, subject, status, verdict, cursor, limit }: ExperimentQuery = {}
+  {
+    text,
+    subject,
+    status,
+    verdict,
+    isRepeated = false,
+    partOf,
+    cursor,
+    limit,
+  }: ExperimentQuery = {}
 ): Promise<Page<Experiment> | NoExperimentRegistry> => {
   const size = pageSize(limit)
   const pattern = text === undefined ? undefined : containing(text)
@@ -260,6 +329,8 @@ export const listExperiments = (
           subject === undefined ? undefined : eq(experiments.subject, subject),
           status === undefined ? undefined : eq(experiments.status, status),
           verdict === undefined ? undefined : eq(experiments.verdict, verdict),
+          isRepeated ? isNotNull(experiments.repeats) : undefined,
+          partOf === undefined ? undefined : isLineOf(partOf),
           olderThan(experiments.createdTs, experiments.id, cursor)
         )
       )
@@ -270,6 +341,20 @@ export const listExperiments = (
       )
   )
 }
+
+/** How many lines of the old record belong to the study `id`. */
+export const countExperimentLines = (
+  db: Db,
+  viewer: Viewer,
+  id: string
+): Promise<number | NoExperimentRegistry> =>
+  orNoRegistry(
+    db
+      .select({ lines: count() })
+      .from(experiments)
+      .where(mine(viewer, isLineOf(id)))
+      .then(([found]) => found?.lines ?? 0)
+  )
 
 export interface SubjectCount {
   subject: string
