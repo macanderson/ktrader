@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +26,8 @@ import (
 const (
 	rawBucket  = "made-up-raw"
 	lakeBucket = "made-up-lake"
+	// Where every source but the tape has its files.
+	marketBucket = "made-up-market"
 	// The first line of every file in ../testdata was received then: 1 January 2030, 00:00 UTC.
 	testdataStart = uint64(1893456000000000000)
 )
@@ -48,16 +51,20 @@ type world struct {
 	clock time.Time
 	seal  []sealLine
 	count int
+	// The sources that `loader` works with. nil: all of them, as the program does. A start makes
+	// seven times as many tables then, so a test of one source names it.
+	only []string
 }
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	s3 := newMadeUpS3(t)
 	address := startClickHouse(t, s3.URL)
-	return &world{t: t, s3: s3, seal: madeUpSeal,
+	return &world{t: t, s3: s3, seal: madeUpSeal, only: []string{"tape"},
 		clock: time.Unix(0, int64(testdataStart)).UTC().Add(2*time.Hour + 10*time.Minute),
-		set: settings{clickhouseURL: address, user: "loader", password: "made-up", lakeBucket: lakeBucket, tapeBucket: rawBucket,
+		set: settings{clickhouseURL: address, user: "loader", password: "made-up", lakeBucket: lakeBucket, tapeBucket: rawBucket, marketBucket: marketBucket,
 			region: "made-up", s3: s3.URL, nodes: []string{"a", "b"}, since: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
+			pastSince: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
 			workers: 1, fastDays: 92, fastBookDays: 14}}
 }
 
@@ -67,6 +74,9 @@ func (w *world) loader() *loader {
 	l := newLoader(w.set, fmt.Sprintf("test-%d", w.count))
 	l.now = func() time.Time { return w.clock }
 	l.seal = w.seal
+	if w.only != nil {
+		l.sources = slices.DeleteFunc(l.sources, func(s *source) bool { return !slices.Contains(w.only, s.name) })
+	}
 	return l
 }
 
@@ -95,6 +105,8 @@ func everything(ctx context.Context, l *loader) (worked bool, err error) {
 	}
 	return worked, errors.New("the loader finds work again and again")
 }
+
+func TestDebugDump(t *testing.T) {}
 
 func (w *world) load() bool {
 	w.t.Helper()
@@ -220,12 +232,12 @@ func (w *world) number(statement string) uint64 {
 }
 
 // picture says everything that the lake holds, in a form that is the same for the same rows:
-// every table's rows in the fast part and in the bucket, `loaded` without its times, and the
+// every table's rows of the world's sources in the fast part and in the bucket, `loaded` without its times, and the
 // names of all Parquet objects. Two lakes with the same picture hold the same rows, once each.
 func (w *world) picture() string {
 	w.t.Helper()
 	var tables []string
-	for _, t := range tapeTables() {
+	for _, t := range w.loader().tables() {
 		for _, k := range kinds {
 			for _, part := range []string{"_fast", "_older", allRows(t)} {
 				tables = append(tables, fmt.Sprintf("SELECT '%[1]s.%[2]s' AS name, count() AS rows, sum(cityHash64(*)) AS hash, uniqExact(src_key, src_line) AS lines FROM %[1]s.`%[2]s`", k.database, t.name+part))
@@ -257,7 +269,7 @@ func allRows(t table) string {
 func (w *world) rowsOf(part string) map[string]uint64 {
 	w.t.Helper()
 	var tables []string
-	for _, t := range tapeTables() {
+	for _, t := range w.loader().tables() {
 		for _, k := range kinds {
 			end := part
 			if part == "" {
@@ -322,7 +334,7 @@ func (w *world) corpus() (lines map[string]uint64) {
 func (w *world) empty() {
 	w.t.Helper()
 	statements := []string{"DROP DATABASE IF EXISTS " + open.database + " SYNC", "DROP DATABASE IF EXISTS " + sealed.database + " SYNC", "DROP DATABASE IF EXISTS " + workDB(0) + " SYNC"}
-	for _, table := range []string{"began", "seen", "pass", "fast_from", "frames", "raw_lines"} {
+	for _, table := range []string{"began", "seen", "pass", "fast_from", "markets", "frames", "under_frames", "poly_items", "past_frames", "raw_lines"} {
 		statements = append(statements, "DROP TABLE IF EXISTS "+ownDB+"."+table+" SYNC")
 	}
 	for _, statement := range statements {

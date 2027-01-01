@@ -19,6 +19,9 @@
 // A row that holds a whole message of Kalshi (`life`, `notes`) is shut by every series that the
 // message names, wherever in it: that of a combo names the markets it is made of.
 //
+// A market of Polymarket names no series. It is shut exactly as the Kalshi markets are whose twins
+// the table `match` says it is, and shut as well while `match` knows no twin of it: twins.go.
+//
 // A line opens by a pull request that names the result of its test, never by a date. A new or
 // changed line moves what is loaded already: `sealVersion` is part of a file's version, and the
 // loader converts a file again whose version is another one. `lake load` reads the list again
@@ -115,8 +118,12 @@ func sameSeal(a, b []sealLine) bool {
 }
 
 // A file can hold lines of the hour before its own by a few milliseconds, and never of a later
-// hour than its folder's. So a line of the list counts for a file from one hour before.
+// hour than its folder's. So a line of the list counts for a file from one hour before. A file of a
+// source that fetches the past can hold a whole day and is named by its start: every line counts.
 func (l sealLine) touches(f rawFile) bool {
+	if !f.source.live {
+		return true
+	}
 	return f.ns+uint64(time.Hour) >= uint64(l.from.UnixNano())
 }
 
@@ -135,9 +142,13 @@ func sealVersion(lines []sealLine, f rawFile) string {
 	return hex.EncodeToString(sum[:4])
 }
 
-// toldOf is SQL over the common columns: the moment that a row tells of, in milliseconds.
+// fileNs is SQL over the common columns: the time in the file's name, when its first line came.
+const fileNs = `toUInt64OrZero(extract(src_key, '/([0-9]+)(?:\\.cut)?\\.tsv'))`
+
+// toldOf is SQL over the common columns: the moment that a row tells of, in milliseconds. A line
+// without a readable time of receipt counts as received when its file began.
 func toldOf(live bool) string {
-	const received = "toInt64(intDiv(recv_ns, 1000000))"
+	const received = "toInt64(intDiv(if(recv_ns = 0, " + fileNs + ", recv_ns), 1000000))"
 	if live {
 		return "greatest(ts_ms, " + received + ")"
 	}
@@ -158,9 +169,12 @@ func shut(lines []sealLine, series string, live bool) string {
 }
 
 // touched is SQL over the common columns: 1 for a row of a file that a line of the list touches.
-func touched(lines []sealLine) string {
+func touched(lines []sealLine, live bool) string {
 	if len(lines) == 0 {
 		return "0"
+	}
+	if !live {
+		return "1"
 	}
 	first := lines[0].from
 	for _, line := range lines {
@@ -168,33 +182,36 @@ func touched(lines []sealLine) string {
 			first = line.from
 		}
 	}
-	return fmt.Sprintf(`toUInt64OrZero(extract(src_key, '/([0-9]+)(?:\\.cut)?\\.tsv')) + %d >= %d`, uint64(time.Hour), uint64(first.UnixNano()))
+	return fmt.Sprintf("%s + %d >= %d", fileNs, uint64(time.Hour), uint64(first.UnixNano()))
 }
 
 // sealedRow is SQL over the columns of a table: 1 for a row that goes to `v1-sealed/`. The loader
-// sorts by it, and `lake check` once more, over the rows of a whole day.
+// sorts by it, and `lake check` once more, over the rows of a whole day. What a table's row says of
+// its market stands with the table in sources.go.
 //
-// A table with a market in its columns: by the series of that market and the moment. One whose
-// rows carry a whole message (`table.named`): by every series that the message names as well.
-//
-// `notes` carries whole messages too, and names no market by a column: every series that a
-// message of Kalshi names shuts it. A line that nobody could read (`lake: unreadable`,
-// `lake: unknown type`, `lake: inexact number`) and that names no market of its own is shut
-// also when its stream carries markets and a line of the list touches its file: such a line can
-// be the half of a frame with a price. The recorder's own notes hold no price and stay open,
-// whatever they name: a reader of books needs every `gap` and `connected`. So do Kalshi's answers
-// to commands that name no market.
+// A table with a market in its columns (`series`): by the series of that market and the moment. One
+// whose rows carry a whole message (`named`): by every series that the message names as well. A row
+// whose market nobody can tell (`untold`) is shut when a line of the list touches its file: it can
+// be the half of a frame with a price.
 func sealedRow(lines []sealLine, t table, s *source) string {
+	if len(lines) == 0 {
+		return "0"
+	}
 	var any []string
-	if t.name == "notes" {
-		any = append(any, fmt.Sprintf(`(JSONExtractString(body, 'msg', 'market_ticker') = '' AND %s AND stream NOT IN (%s)
-            AND event IN ('lake: unreadable', 'lake: unknown type', 'lake: inexact number'))`, touched(lines), texts(withoutMarkets)))
+	if t.always != "" {
+		any = append(any, "("+t.always+")")
+	}
+	if t.untold != "" {
+		any = append(any, fmt.Sprintf("((%s) AND %s)", t.untold, touched(lines, s.live)))
 	}
 	for _, series := range t.series {
 		any = append(any, shut(lines, series, s.live))
 	}
 	if t.named != "" {
 		any = append(any, fmt.Sprintf("arrayExists(named -> %s, %s)", shut(lines, "named", s.live), t.named))
+	}
+	if t.ids != "" {
+		any = append(any, twinShut(lines, t, s)...)
 	}
 	if len(any) == 0 {
 		return "0"

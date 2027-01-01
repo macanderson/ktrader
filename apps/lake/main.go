@@ -11,6 +11,7 @@
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
 // stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
+// twins.go the same for Polymarket's markets, by Kalshi's twins of them.
 // tables.go the databases, tables and views. window.go which days lie on the fast disk. load.go a file's way into the lake, step by step,
 // and what a start finds of a loader that was killed. pass.go what one round lists and does.
 // rebuild.go, check.go, health.go the other three commands. clickhouse.go the one way to
@@ -63,14 +64,16 @@ func (w wrongSetting) Error() string { return w.said }
 
 type settings struct {
 	clickhouseURL, user, password string
-	lakeBucket, tapeBucket        string
-	region                        string
+	// marketBucket: where `tape coins`, `tape poly` and the recorders over REST write (sources.go).
+	lakeBucket, tapeBucket, marketBucket string
+	region                               string
 	// Another S3 than Amazon's: `<address>/<bucket>/<key>`. The tests have one.
 	s3 string
 	// The recorders of the tape, as `TAPE_NODE` names them on their machines.
 	nodes []string
-	// The first UTC day of the tape.
-	since time.Time
+	// The first UTC day of the recorders, and the first one that the walk through Kalshi's past
+	// can have a file of: apps/lake/past.
+	since, pastSince time.Time
 	// Files that are converted at the same time.
 	workers int
 	// How many UTC days the fast tables hold, today included. Older rows are read from Parquet
@@ -106,10 +109,22 @@ func number(name string, fallback, least int) (int, error) {
 	return n, nil
 }
 
+func utcDay(name, fallback string) (time.Time, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		value = fallback
+	}
+	day, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return day, wrongSetting{fmt.Sprintf("%s is %q and has to be a UTC day like %s", name, value, fallback)}
+	}
+	return day, nil
+}
+
 func readSettings() (settings, error) {
 	set := settings{
 		clickhouseURL: os.Getenv("CLICKHOUSE_URL"), user: os.Getenv("CLICKHOUSE_USER"), password: os.Getenv("CLICKHOUSE_PASSWORD"),
-		lakeBucket: os.Getenv("LAKE_BUCKET"), tapeBucket: os.Getenv("TAPE_BUCKET"), region: os.Getenv("REGION"), s3: os.Getenv("LAKE_S3"),
+		lakeBucket: os.Getenv("LAKE_BUCKET"), tapeBucket: os.Getenv("TAPE_BUCKET"), marketBucket: os.Getenv("MARKET_BUCKET"), region: os.Getenv("REGION"), s3: os.Getenv("LAKE_S3"),
 	}
 	if set.clickhouseURL == "" {
 		set.clickhouseURL = "http://127.0.0.1:8123"
@@ -121,7 +136,7 @@ func readSettings() (settings, error) {
 	var missing []string
 	for name, value := range map[string]string{
 		"CLICKHOUSE_USER": set.user, "CLICKHOUSE_PASSWORD": set.password,
-		"LAKE_BUCKET": set.lakeBucket, "TAPE_BUCKET": set.tapeBucket, "REGION": set.region,
+		"LAKE_BUCKET": set.lakeBucket, "TAPE_BUCKET": set.tapeBucket, "MARKET_BUCKET": set.marketBucket, "REGION": set.region,
 	} {
 		if value == "" {
 			missing = append(missing, name)
@@ -140,14 +155,14 @@ func readSettings() (settings, error) {
 		}
 		set.nodes = append(set.nodes, node)
 	}
-	since := os.Getenv("LAKE_SINCE")
-	if since == "" {
-		// The tape's first day.
-		since = "2026-12-30"
-	}
 	var err error
-	if set.since, err = time.Parse(time.DateOnly, since); err != nil {
-		return set, wrongSetting{fmt.Sprintf("LAKE_SINCE is %q and has to be a UTC day like 2026-12-30", since)}
+	// The tape's first day.
+	if set.since, err = utcDay("LAKE_SINCE", "2026-12-30"); err != nil {
+		return set, err
+	}
+	// Kalshi opened in July 2021.
+	if set.pastSince, err = utcDay("LAKE_PAST_SINCE", "2021-06-30"); err != nil {
+		return set, err
 	}
 	if set.workers, err = number("LAKE_WORKERS", 4, 1); err != nil {
 		return set, err
