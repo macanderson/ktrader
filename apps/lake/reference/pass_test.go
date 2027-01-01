@@ -545,3 +545,47 @@ func TestARequestThatKalshiNeverAnswersIsNamedByHealth(t *testing.T) {
 		t.Fatalf("no request is under way any more and /health says %v", got)
 	}
 }
+
+// The half hour of `/health` counts from the first failure, whatever came after it. Tries
+// come after 1, 2, 4, 8 and 16 minutes, so the last one before the alarm is a minute old.
+func TestHealthCountsFromTheFirstFailureOfAWholeList(t *testing.T) {
+	fake, _ := exchange(t)
+	fake.before = func(_ int, req *http.Request) (int, http.Header) {
+		if req.URL.Path == "/series" {
+			return http.StatusBadRequest, nil
+		}
+		return 0, nil
+	}
+	c := newClock()
+	r := start(t, fake, t.TempDir(), c)
+	h := &report{r: r, bucket: &store{}, behind: 30 * time.Minute, started: c.now()}
+	began := c.now()
+	for len(h.problems(c.now())) == 0 && c.now().Sub(began) < 2*time.Hour {
+		if r.due(wholeLists[0]) {
+			_ = r.whole(t.Context(), wholeLists[0])
+		}
+		c.pass(time.Minute)
+		h.caughtUp.Store(c.now().UnixNano())
+	}
+	if after := c.now().Sub(began); after < 30*time.Minute || after > 32*time.Minute {
+		t.Fatalf("/health turned bad %s after the first failure, want 30 minutes", after)
+	}
+}
+
+func TestTheNoteOfWhatStoodBesideAListComesBeforeTheNoteOfThePage(t *testing.T) {
+	fake := newFakeKalshi(t)
+	fake.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"series":[{"ticker":"KXMADEUP"}],"field_of_tomorrow":1}`)
+	})
+	dir := t.TempDir()
+	if err := start(t, fake, dir, newClock()).whole(t.Context(), wholeLists[0]); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range readFiles(t, dir) {
+		got = append(got, w.Type+" "+w.Event)
+	}
+	if want := []string{"series ", "tape unlisted", "tape page"}; !slices.Equal(got, want) {
+		t.Fatalf("lines %q, want %q: the note `page` ends an answer", got, want)
+	}
+}

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -101,5 +104,132 @@ func TestAFolderThatIsNotThereYetHoldsNoFiles(t *testing.T) {
 	}
 	if _, err := recoverSegments(filepath.Join(file, "below")); err == nil {
 		t.Fatal("a folder below a file was read as empty")
+	}
+}
+
+// fullDisk takes `room` bytes, then nothing, as a disk without space does.
+type fullDisk struct {
+	file *os.File
+	room int
+}
+
+func (d *fullDisk) Write(data []byte) (int, error) {
+	n, err := d.file.Write(data[:min(len(data), d.room)])
+	if d.room -= n; err == nil && n < len(data) {
+		err = syscall.ENOSPC
+	}
+	return n, err
+}
+
+// fill makes the disk full for the open file of a stream alone.
+func fill(out *files, stream string, room int) {
+	s := out.open[stream]
+	s.buf.Reset(&fullDisk{s.file, room})
+}
+
+// One write that fails must not cost the next ones, nor hide the lines before it: the process
+// goes on for weeks, and only a start would look for a file that nobody writes any more.
+func TestAWriteThatFailsCostsNeitherTheLinesBeforeNorTheNextWrite(t *testing.T) {
+	dir := t.TempDir()
+	var closed []string
+	out := &files{dir: dir, closed: func(path string) { closed = append(closed, path) }}
+	at := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	write := func(after time.Duration, text string) error {
+		return out.write("markets", at.Add(after).UnixNano(), [][]byte{[]byte(text)})
+	}
+	if err := write(0, `{"n":1}`); err != nil {
+		t.Fatal(err)
+	}
+	fill(out, "markets", 5)
+	if err := write(time.Second, `{"n":2}`); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("the disk was full and write says %v", err)
+	}
+	cut := filepath.Join(dir, "date=2026-12-31", "hour=12", "stream=markets", fmt.Sprint(at.UnixNano())) + cutEnd
+	if !slices.Equal(closed, []string{cut}) {
+		t.Fatalf("handed on after the failure: %v, want the file with the line before it, %s", closed, cut)
+	}
+	// The disk has room again, in the same five minutes.
+	if err := write(2*time.Second, `{"n":2}`); err != nil {
+		t.Fatalf("the disk has room again and the next write fails: %v", err)
+	}
+	if err := out.rotate(0, true); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range readFiles(t, dir) {
+		got = append(got, w.whole)
+	}
+	if slices.Sort(got); !slices.Equal(got, []string{`{"n":1}`, `{"n":2}`}) {
+		t.Fatalf("lines on the disk: %q", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*", "*", "*", "*"+openEnd)); len(left) != 0 || len(closed) != 2 {
+		t.Fatalf("still open: %v. Handed on: %v", left, closed)
+	}
+}
+
+// The end of a file can fail too, when its five minutes are over.
+func TestAFileWhoseEndTheDiskDoesNotTakeIsHandedOn(t *testing.T) {
+	dir := t.TempDir()
+	var closed []string
+	out := &files{dir: dir, closed: func(path string) {
+		closed = append(closed, filepath.Base(filepath.Dir(path))+" "+path[strings.Index(path, "."):])
+	}}
+	at := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	for _, stream := range []string{"events", "markets"} {
+		if err := out.write(stream, at.UnixNano(), [][]byte{[]byte(`{"n":1}`)}); err != nil {
+			t.Fatal(err)
+		}
+		fill(out, stream, 0)
+	}
+	// The first write of the next five minutes ends the old file, and is none the worse for it.
+	if err := out.write("events", at.Add(segmentLength).UnixNano(), [][]byte{[]byte(`{"n":2}`)}); err != nil {
+		t.Fatalf("the end of the old file failed the write into the new one: %v", err)
+	}
+	if err := out.rotate(0, true); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"stream=events .cut.tsv.zst", "stream=events .tsv.zst", "stream=markets .cut.tsv.zst"}; !slices.Equal(closed, want) {
+		t.Fatalf("handed on: %v, want %v", closed, want)
+	}
+	if got := len(readFiles(t, dir)); got != 3 {
+		t.Fatalf("%d lines on the disk, want 3", got)
+	}
+}
+
+// A file with lines that cannot get its name is kept in mind, and `/health` names it.
+func TestAFileThatCannotBeRenamedIsTriedAgainAndHealthSaysSo(t *testing.T) {
+	fake, _ := exchange(t)
+	dir, c := t.TempDir(), newClock()
+	r := start(t, fake, dir, c)
+	h := &report{r: r, bucket: &store{}, behind: 30 * time.Minute, started: c.now()}
+	var closed []string
+	r.out.closed = func(path string) { closed = append(closed, path) }
+	at := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC).UnixNano()
+	if err := r.out.write("markets", at, [][]byte{[]byte(`{"n":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+	// A folder with something in it stands where each name should go.
+	path := strings.TrimSuffix(r.out.open["markets"].path, openEnd)
+	for _, end := range []string{doneEnd, cutEnd} {
+		if err := os.MkdirAll(filepath.Join(path+end, "in-the-way"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.out.rotate(0, true); err == nil {
+		t.Fatal("the file has no name for the bucket and rotate says nothing")
+	}
+	if got := h.problems(c.now()); len(got) != 1 || !strings.Contains(got[0], "1 files with lines") || len(closed) != 0 {
+		t.Fatalf("/health says %v, handed on %v", got, closed)
+	}
+	for _, end := range []string{doneEnd, cutEnd} {
+		if err := os.RemoveAll(path + end); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.out.rotate(0, false); err != nil || !slices.Equal(closed, []string{path + cutEnd}) {
+		t.Fatalf("the name is free again: error %v, handed on %v", err, closed)
+	}
+	if got := h.problems(c.now()); len(got) != 0 {
+		t.Fatalf("all is well and /health says %v", got)
 	}
 }
