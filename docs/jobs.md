@@ -1249,7 +1249,7 @@ Notes for whoever wires a page:
 | `KTRADER_JOBS`                            | Which jobs this server runs. All when not set                                                      |
 | `BLOB_STORE_ID`                           | Everything the jobs keep                                                                           |
 | `DOCUMENTS_BUCKET`, `AWS_REGION`          | The same in an S3 bucket, in place of the Blob store                                               |
-| `DATABASE_URL`                            | The permanent journal                                                                              |
+| `DATABASE_URL`                            | The permanent journal, with the login `ktrader_runtime` (`packages/db/scripts/README.md`)          |
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set                                                    |
 | `JOURNAL_KEEP_DAYS`                       | How many days of the journal stay in Neon, at least 31. Not set: all of them. See "The repair job" |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled                                             |

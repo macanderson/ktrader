@@ -72,6 +72,9 @@ start without a store that it shares with the web app or without a Kalshi key.
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
 | `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
 
+`DATABASE_URL` holds the login of the app, `ktrader_runtime`, and not that of the owner of the
+tables: the bot cannot make or change a table (`packages/db/scripts/README.md`).
+
 What a bot trades, how much and within which limits is not set here. The owner sets
 all of it on the Bot page and the Strategies page, and nothing in the code or the
 environment overrules that.
@@ -1288,9 +1291,23 @@ check names the file and the line from which on it cannot be read.
 A version of the web app or the bot from before these files calls the joined lines
 missing. So the web app is updated before the bot here too.
 
-**When the log was changed under the bot.** The bot adds lines only to the
-chain it knows. A log that no longer ends where the bot left it ends the run
-(`too_many_errors`), with the number of the line in the note.
+**When the log was changed under the bot.** The bot adds lines only to the chain it knows, and
+looks at the file that a line goes into. When that file no longer ends where the bot left it (it
+holds another line, lacks one, or has one that cannot be read), nothing more is added to the log
+and nothing in it is lost (`apps/bot/src/signal-chain.ts`):
+
+1. The run ends (`too_many_errors`), with the number of the line in the note.
+2. The files of `signals/` go, as they are, into a folder beside it, `signals-<time>/`, with the
+   time in epoch milliseconds. A file goes only once a copy with its bytes is there, a copy is
+   never written over, and the work stops at the next file when the process no longer holds the
+   lease. After years there are many files, and moving them takes minutes. The bot does it beside
+   its looks: it goes on reading its commands, renewing its lease and writing its status, which
+   says `Before that it puts the old signal log aside, which can take some minutes.`
+3. A new log begins at line 1 with the lines that waited. The first of them names the end of the
+   old log, as the bot had written it, in `previous`. A line about a signal of the old log has
+   `signal: 0` and the old number in `oldSignal`, and that signal is not followed any further. The
+   live log says `signal_log_restarted` and names the folder.
+4. The next run starts by itself ("After an error").
 
 **What the chain does not prove.** Somebody who can write to the store can
 replace the whole log and `state.json` with a new chain that fits. To rule
@@ -1913,14 +1930,8 @@ it (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90
 Whether a start is new is told by its own date in the books (`usedArmedTs` of the run, see
 `isNewStart` in `saved.ts`), not by whether it is later than the end of the last run.
 
-**A signal log with a line of somebody else.** Nothing may be added to such a log, so the
-run ends and the old files go into a folder of their own, `signals-<time>/`. After years
-there are many files, and moving them takes minutes. The bot does it beside its looks: it
-goes on reading its commands, renewing its lease and writing its status, and the status says
-`Before that it puts the old signal log aside, which can take some minutes.` Each file goes
-only once a copy with its bytes is there, a copy is never written over, and the work stops
-at the next file when the process no longer holds the lease. Then the new log begins and the
-next run starts by itself.
+**A signal log that no longer ends where the bot left it** ends the run too. The bot puts it
+aside and begins a new one: "The signal log".
 
 **A result from months ago.** A bot that was off for a long time can hold a position
 whose market Kalshi has moved into its archive. The event then still answers, without its

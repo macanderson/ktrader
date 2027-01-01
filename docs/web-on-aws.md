@@ -56,6 +56,10 @@ key) into `/etc/ktrader/ca/`, and name it in the address:
 DATABASE_URL=postgres://<user>:<password>@<host name>:5432/ktrader?sslmode=verify-full&sslrootcert=/etc/ktrader/ca/ca.pem
 ```
 
+In `DATABASE_URL` the user is `ktrader_runtime`, the login of the app, which cannot make or
+change a table. The migrations of an update need the owner of the tables: `DATABASE_OWNER_URL`,
+the same address with `ktrader_migrator` (`packages/db/scripts/README.md`).
+
 The certificate has to name the host as the address does. Another name, or another authority, is
 refused before the password is sent: `packages/db/src/tls.test.ts`.
 
