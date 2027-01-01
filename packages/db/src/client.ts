@@ -237,6 +237,9 @@ const hashOf = ({ sql: text }: Migration): string =>
  * 0017 makes the Lab's store: plans, readings and steps of experiments, and strategies with
  * their versions. Until it is there, experiments are registered, imported, read and judged as
  * before without a plan, and what needs the new tables says so and throws nothing.
+ * 0018 adds the coin's price on an exchange to a prediction, and takes one without odds of our
+ * own. Until it is there, predictions are copied and read without that price (`journal.ts`,
+ * `journal-queries.ts`), and those without odds are only in the archive.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -251,6 +254,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0015_experiments",
   "0016_experiment_origin",
   "0017_lab_store",
+  "0018_prediction_spot",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

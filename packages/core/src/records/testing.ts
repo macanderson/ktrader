@@ -28,6 +28,7 @@ export function prediction(
     capStrike: null,
     index: 50_010,
     indexSource: "estimate",
+    spot: null,
     bid: Math.round(odds * 10_000) - 50,
     ask: Math.round(odds * 10_000) + 50,
     model: 0.5,

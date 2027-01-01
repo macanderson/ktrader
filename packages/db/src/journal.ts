@@ -26,6 +26,7 @@ import type {
   ParentOrder,
   Prediction,
   SavedPick,
+  SavedSpot,
   Side,
   SizeTier,
   TierResult,
@@ -38,6 +39,7 @@ import type { DocumentStore } from "./blob"
 import {
   byKind,
   type Check,
+  isAmount,
   isBoolean,
   isCount,
   isId,
@@ -61,11 +63,13 @@ import {
   updateDocument,
 } from "./documents"
 import { copyPayouts } from "./payouts"
+import { unlessMissing } from "./refusals"
 import { chunks, incoming, ROWS_AT_ONCE } from "./rows"
 import {
   newsItems,
   outcomes,
   predictions,
+  predictionsWithoutSpot,
   tierResults,
   whaleOrders,
 } from "./schema"
@@ -106,6 +110,12 @@ const isPick = shape<SavedPick>({
   }),
 })
 
+const isSpot = shape<SavedSpot>({
+  price: isAmount,
+  venue: isId,
+  ts: isMoment,
+})
+
 const hasPredictionFields = shape<Prediction>({
   id: isId,
   ticker: isId,
@@ -118,11 +128,12 @@ const hasPredictionFields = shape<Prediction>({
   capStrike: orNull(isNumber),
   index: orNull(isNumber),
   indexSource: oneOf({ official: true, estimate: true }),
+  spot: orNull(isSpot),
   bid: orNull(isPrice),
   ask: orNull(isPrice),
-  model: isOdds,
+  model: orNull(isOdds),
   market: orNull(isOdds),
-  blended: isOdds,
+  blended: orNull(isOdds),
   verdict: byKind<Verdict>({
     trade: {
       side: isSide,
@@ -234,11 +245,11 @@ const isMinute: Check<Minute> = shape<Minute>({
 })
 
 /**
- * Says of every prediction from before picks were saved that it has none.
- * Without that, the minutes that wait while a new version starts would count as
- * damaged, and never reach Postgres.
+ * Says of every prediction from before picks or spot prices were saved that it has
+ * none. Without that, the minutes that wait while a new version starts would count
+ * as damaged, and never reach Postgres.
  */
-function withPicks(saved: unknown): unknown {
+function withLaterFields(saved: unknown): unknown {
   if (
     typeof saved !== "object" ||
     saved === null ||
@@ -247,15 +258,15 @@ function withPicks(saved: unknown): unknown {
   )
     return saved
   const predictions = saved.predictions.map((row: unknown) =>
-    typeof row === "object" && row !== null && !("pick" in row)
-      ? { ...row, pick: null }
+    typeof row === "object" && row !== null
+      ? { pick: null, spot: null, ...row }
       : row
   )
   return { ...saved, predictions }
 }
 
 function parseMinute(saved: unknown): Minute | null {
-  const minute = withPicks(saved)
+  const minute = withLaterFields(saved)
   return isMinute(minute) ? minute : null
 }
 
@@ -840,15 +851,39 @@ async function copyDocument(
 const isAboutTheData = (error: unknown): boolean =>
   ["21", "22", "23", "54"].includes(sqlState(error)?.slice(0, 2) ?? "")
 
+const BEFORE_SPOT = predictionsWithoutSpot()
+
 /** All of it or nothing, whatever the rows are: `flushJournal` chooses them. */
 export async function insertMinute(
   db: Db,
   minute: Minute,
   recordedTs: number
 ): Promise<void> {
+  const done = await unlessMissing(
+    insertInto(predictions, db, minute, recordedTs),
+    "before_0018"
+  )
+  if (done !== "before_0018") return
+  // That table has no column for the spot price, and takes no row without odds of our own.
+  const taken = minute.predictions.filter(
+    ({ model, blended }) => model !== null && blended !== null
+  )
+  const rest = { ...minute, predictions: taken }
+  await insertInto(BEFORE_SPOT, db, rest, recordedTs)
+}
+
+async function insertInto(
+  table: typeof predictions | typeof BEFORE_SPOT,
+  db: Db,
+  minute: Minute,
+  recordedTs: number
+): Promise<void> {
   await db.transaction(async (tx) => {
     for (const rows of chunks(minute.predictions, ROWS_AT_ONCE))
-      await tx.insert(predictions).values(rows.map(toRow)).onConflictDoNothing()
+      await tx
+        .insert(table as typeof predictions)
+        .values(rows.map(toRow))
+        .onConflictDoNothing()
     for (const rows of chunks(minute.outcomes, ROWS_AT_ONCE))
       await tx
         .insert(outcomes)
@@ -879,12 +914,16 @@ function toRow({
   index,
   verdict,
   pick,
+  spot,
   ...row
 }: Prediction): typeof predictions.$inferInsert {
   return {
     ...row,
     minute: Math.floor(row.ts / MINUTE_MS),
     indexValue: index,
+    spotPrice: spot?.price,
+    spotVenue: spot?.venue,
+    spotTs: spot?.ts,
     pickFinish: pick?.finish,
     pickSide: pick?.side,
     pickBuyUpTo: pick?.buyUpTo,

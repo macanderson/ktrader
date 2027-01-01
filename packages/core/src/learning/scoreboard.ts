@@ -15,11 +15,13 @@ const SOURCES: readonly { source: OddsSource; label: string }[] = [
 const WIDEST_MARGIN = logLoss(LEAST_ODDS, 1)
 
 /**
- * One line per source of odds. Only predictions made while Kalshi had a real
- * price count, so every source is compared on the same questions.
+ * One line per source of odds. Only predictions with odds of our own, made while Kalshi
+ * had a real price, count, so every source is compared on the same questions.
  */
 export function scoreboard(resolved: readonly Resolved[]): ScoreLine[] {
-  const comparable = resolved.filter((row) => row.weight > 0)
+  const comparable = resolved.filter(
+    ({ weight, prediction }) => weight > 0 && prediction.model !== null
+  )
   return SOURCES.flatMap(({ source, label }) => {
     const rows = comparable.flatMap(({ prediction, outcome, won, weight }) => {
       const odds = oddsOf(prediction, source)

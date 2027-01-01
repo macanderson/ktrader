@@ -38,8 +38,10 @@ export type SavedQuote = Pick<Prediction, "ts" | "bid" | "ask">
 /** A pick with its result, and the prices that were saved for its contract. */
 export interface SettledPick extends Pick<
   Prediction,
-  "ticker" | "ts" | "closeTs" | "model" | "blended"
+  "ticker" | "ts" | "closeTs"
 > {
+  model: number
+  blended: number
   pick: SavedPick
   result: Side
   settledTs: number

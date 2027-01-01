@@ -44,6 +44,7 @@ export const prediction = (changes: Partial<Prediction> = {}): Prediction => {
     capStrike: null,
     index: 50_012.34,
     indexSource: "estimate",
+    spot: { price: 50_011.5, venue: "kraken", ts: ts - 250 },
     bid: 5_600,
     ask: 5_700,
     model: 0.1 + 0.2,
