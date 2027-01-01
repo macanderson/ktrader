@@ -33,8 +33,10 @@ CREATE SETTINGS PROFILE IF NOT EXISTS door;
 -- s3_allow_server_credentials_in_user_queries: the loader makes \`<table>_older\` (ENGINE = S3) with the
 -- machine's own role, and ClickHouse 26.12 lets a login read such a table only with this setting on. It opens
 -- no other way to S3: the logins have no right to \`s3()\`. apps/lake/pass_test.go has the test.
+-- cancel_http_readonly_queries_on_client_close: \`lake ask\` comes over HTTP, and a question whose asker is
+-- gone would otherwise run to its end. apps/lake/ask/ask.test.mjs has the test.
 ALTER SETTINGS PROFILE door SETTINGS readonly = 1, log_queries = 1 CONST, log_comment = '' CHANGEABLE_IN_READONLY,
-    s3_allow_server_credentials_in_user_queries = 1 CONST;
+    s3_allow_server_credentials_in_user_queries = 1 CONST, cancel_http_readonly_queries_on_client_close = 1 CONST;
 CREATE USER IF NOT EXISTS author IDENTIFIED WITH sha256_hash BY '$(hash "$AUTHOR_PASSWORD")' HOST LOCAL SETTINGS PROFILE door;
 CREATE USER IF NOT EXISTS judge IDENTIFIED WITH sha256_hash BY '$(hash "$JUDGE_PASSWORD")' HOST LOCAL SETTINGS PROFILE door;
 CREATE USER IF NOT EXISTS loader IDENTIFIED WITH sha256_hash BY '$(hash "$LOADER_PASSWORD")' HOST LOCAL;

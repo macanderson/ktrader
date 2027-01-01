@@ -4,9 +4,8 @@ With both tapes on one clock the study can ask how quickly Kalshi's prices follo
 what a trader reacting after 0.2, 1, 5 or 15 seconds would have earned.
 
 Why Kraken: it is one of the exchanges behind the settlement index, its feed is one the app can
-use live, and its developer guide offers this history for backtesting.  Coinbase trades more, but
-its market data terms do not allow building or testing trading algorithms with it, so nothing in
-this project may use Coinbase prices.
+use live, and its developer guide offers this history for backtesting.  Coinbase trades more:
+``coinbase.py windows`` loads its trades for the same windows.
 
 Source: ``GET https://api.kraken.com/0/public/Trades?pair=XBTUSD&since=<ns>``, oldest first, up to
 1000 trades a page, one request a second.

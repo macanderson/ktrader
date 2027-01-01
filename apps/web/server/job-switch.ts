@@ -34,7 +34,9 @@ export function whyNotHere(
   const setting = env.KTRADER_JOBS
   if (setting === undefined) return null
   if (setting.trim() !== "on")
-    return "The scheduled jobs are switched off on this server. Set KTRADER_JOBS to on once no other server runs them, then start this one again."
+    return env.KTRADER_ADDRESS?.trim()
+      ? "Another server runs the scheduled jobs. KTRADER_ADDRESS on this one names it."
+      : "The scheduled jobs are switched off on this server. Set KTRADER_JOBS to on once no other server runs them, then start this one again."
   return RECORDERS_JOBS.some((name) => name === job)
     ? "Only the recorder does this job, in its own process on AWS."
     : null

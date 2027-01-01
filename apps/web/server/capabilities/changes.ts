@@ -4,13 +4,12 @@
  * every fact that the change rests on belongs into the details, and nothing that moves by
  * itself. `run` goes through the same services as the pages.
  */
-import { CENT, DOLLAR } from "@ktrader/core/units"
+import { CENT } from "@ktrader/core/units"
 import {
   FALSE_ALARMS_KEY,
   TELLS_DOUBT_KEY,
 } from "@ktrader/core/watch/false-alarms"
 import { parseMarket } from "@ktrader/kalshi/tickers"
-import { dollars } from "@ktrader/ui/lib/format"
 import { saveOwnPrice } from "../../app/api/bot/service"
 import { saveAccount } from "../../app/api/settings/service"
 import {
@@ -19,14 +18,28 @@ import {
   strategiesMeant,
 } from "../../app/strategies/deleted"
 import { isStrategyRef, type StrategyRef } from "../../app/strategies/names"
-import { EFFORT_NAMES, PROVIDER_NAMES } from "../../lib/agent/provider"
+import { EFFORT_NAMES } from "../../lib/agent/provider"
 import { commit, readSetup } from "../../lib/backtest/server/service"
-import { agentWith, saveProvider } from "../agent/provider"
+import {
+  orderCredentials,
+  readCredentials,
+  saveCredential,
+  savingWith,
+} from "../agent/credentials"
 import { reactionOf, ruleMeant, runHere } from "./backtests"
 import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
 import type { botListChanges } from "./bot-list"
 import { detail, plan, ruleDetails } from "./change-words"
+
+/** Whether a change to the agent's settings is more than another order of its keys. */
+const changesModel = ({
+  model,
+  effort,
+}: {
+  model?: string | undefined
+  effort?: string | null | undefined
+}): boolean => model !== undefined || effort !== undefined
 
 /** The registry has checked their form already. */
 const refsOf = (names: readonly string[]): StrategyRef[] =>
@@ -206,37 +219,10 @@ export const changes: Omit<
   },
 
   settings_save: {
-    prepare: ({
-      bankrollDollars,
-      kellySharePercent,
-      maxTradeDollars,
-      falseAlarms,
-      mailWhenInDoubt,
-    }) =>
+    prepare: ({ falseAlarms, mailWhenInDoubt }) =>
       Promise.resolve(
         plan(
-          "Change your settings. Suggested sizes and the watch follow them.",
-          ...(bankrollDollars === undefined
-            ? []
-            : [
-                detail(
-                  "Bankroll",
-                  dollars(Math.round(bankrollDollars * DOLLAR))
-                ),
-              ]),
-          ...(kellySharePercent === undefined
-            ? []
-            : [detail("Share of the Kelly stake", `${kellySharePercent}%`)]),
-          ...(maxTradeDollars === undefined
-            ? []
-            : [
-                detail(
-                  "Largest trade",
-                  maxTradeDollars === null
-                    ? "No cap"
-                    : dollars(Math.round(maxTradeDollars * DOLLAR))
-                ),
-              ]),
+          "Change your settings. The watch follows them.",
           ...(falseAlarms === undefined
             ? []
             : [detail("False alarms", falseAlarms.replaceAll("_", " "))]),
@@ -250,30 +236,11 @@ export const changes: Omit<
               ])
         )
       ),
-    async run(
-      {
-        bankrollDollars,
-        kellySharePercent,
-        maxTradeDollars,
-        falseAlarms,
-        mailWhenInDoubt,
-      },
-      { tools, viewer }
-    ) {
+    async run({ falseAlarms, mailWhenInDoubt }, { tools, viewer }) {
       const answer = await saveAccount(
         { ...tools, viewer },
         {
           values: {
-            ...(bankrollDollars !== undefined && {
-              bankroll: Math.round(bankrollDollars * DOLLAR),
-            }),
-            // A percentage is kept in hundredths, and no cap as 0.
-            ...(kellySharePercent !== undefined && {
-              risk: Math.round(kellySharePercent * 100),
-            }),
-            ...(maxTradeDollars !== undefined && {
-              maxTrade: Math.round((maxTradeDollars ?? 0) * DOLLAR),
-            }),
             ...(falseAlarms !== undefined && {
               [FALSE_ALARMS_KEY]: falseAlarms,
             }),
@@ -288,24 +255,49 @@ export const changes: Omit<
   },
 
   agent_settings_save: {
-    async prepare(input, { tools, viewer }) {
-      const asked = await agentWith(input, { ...tools, viewer })
+    async prepare({ order, ...input }, { tools, viewer }) {
+      const at = { ...tools, viewer }
+      const asked = await savingWith(input, at)
       if (!asked.ok) return asked
-      const { id, model, effort } = asked.value
+      const { name, model, effort } = asked.value
+      const nameOf = new Map(
+        (await readCredentials(at)).map((one) => [one.id, one.name])
+      )
       return plan(
         "Change which model answers for the agent, from the next message on.",
-        detail("Provider", PROVIDER_NAMES[id]),
-        detail("Model", model),
-        detail("Effort", effort === null ? "Not sent" : EFFORT_NAMES[effort])
+        ...(changesModel(input)
+          ? [
+              detail("Key", name),
+              detail("Model", model),
+              detail(
+                "Effort",
+                effort === null ? "Not sent" : EFFORT_NAMES[effort]
+              ),
+            ]
+          : []),
+        ...(order === undefined
+          ? []
+          : [
+              detail(
+                "Used first",
+                order.map((id) => nameOf.get(id) ?? id).join(", then ")
+              ),
+            ])
       )
     },
-    async run(input, { tools, viewer }) {
-      const asked = await agentWith(input, { ...tools, viewer })
-      if (!asked.ok) return asked
-      const saved = await saveProvider({ ...tools, viewer }, asked.value)
-      return saved.ok
-        ? yes(`${asked.value.model} answers from the next message on.`)
-        : saved
+    async run({ order, ...input }, { tools, viewer }) {
+      const at = { ...tools, viewer }
+      if (order !== undefined) {
+        const ordered = await orderCredentials(at, order)
+        if (!ordered.ok) return ordered
+      }
+      if (changesModel(input)) {
+        const asked = await savingWith(input, at)
+        if (!asked.ok) return asked
+        const saved = await saveCredential(at, asked.value)
+        if (!saved.ok) return saved
+      }
+      return yes("It counts from the next message on.")
     },
   },
 

@@ -72,6 +72,8 @@ interface Computer {
   aheadMs: number
   /** Whether a connection to Kalshi compares the two clocks as soon as it opens. */
   isCompared: boolean
+  /** Whether the answers over REST say the time as well. */
+  isWitnessed: boolean
 }
 
 /** The shared store. The bot refuses one that forgets, so this one stands in for the real one. */
@@ -113,7 +115,12 @@ export function processWith(
   } = {}
 ) {
   const step = new StepClock(START)
-  const computer: Computer = { aheadMs: 0, isCompared: true, ...made }
+  const computer: Computer = {
+    aheadMs: 0,
+    isCompared: true,
+    isWitnessed: true,
+    ...made,
+  }
   const signals = new EventEmitter()
   const lines: Line[] = []
   const hubs: OpenHubOptions[] = []
@@ -135,8 +142,12 @@ export function processWith(
 
   /** What a hub dates by its own clock. */
   const hubNow = (): number => hubs[0]?.clock?.now() ?? step.now()
-  const compare = ({ measure }: OpenHubOptions): void =>
-    measure?.set(step.now() - measure.base())
+  const compare = ({ measure }: OpenHubOptions): void => {
+    if (!measure) return
+    const ms = step.now() - measure.base()
+    if (computer.isWitnessed) measure.witness?.(ms - 1_000, ms + 1_000)
+    measure.set(ms)
+  }
 
   /** The latest time that a hub told a price with. */
   let toldTs = -Infinity

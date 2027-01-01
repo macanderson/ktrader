@@ -208,9 +208,10 @@ once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented
 traded on its official index alone. It is news and nothing else: the bot goes by the
 readings that arrive, and when Kalshi does not say, nothing changes.
 
-**Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
-are left out of the app and the research: their terms rule out using their prices
-for an index, a fair value, a derived work or a trading algorithm without consent.
+**Which exchanges.** The app uses Kraken and Bitstamp. Research may use Coinbase too
+(`research/fetch/coinbase.py`). Gemini, Crypto.com and Bullish are left out of both:
+their terms rule out using their prices for an index, a fair value, a derived work or a
+trading algorithm without consent.
 
 **The recorder.** Kalshi does not publish past order books, so the recorder writes them down as they
 happen, with the trades and the index of the same second. It only reads. It runs in one of two ways and
@@ -860,23 +861,23 @@ the sections of a page and its fields. Everything else follows from that list:
 the sidebar, the addresses (`/settings/<slug>`), the titles, the forms, the
 types, the defaults, what is read from storage and what the server accepts.
 
-| File                             | What it does                                                                           |
-| -------------------------------- | -------------------------------------------------------------------------------------- |
-| `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                                   |
-| `lib/settings/fields.ts`         | The kinds of field and what each accepts: money, percent, choice, switch, info, custom |
-| `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                                 |
-| `lib/settings/access.ts`         | What somebody's plan includes. Asked on the server                                     |
-| `lib/settings/who.ts`            | Whose settings this browser keeps, and when they are cleared                           |
-| `lib/settings/account.ts`        | Keeps the browser and the account in step                                              |
-| `components/settings/fields.tsx` | One renderer for each kind of field                                                    |
-| `app/api/settings/`              | Reads and saves what belongs to the account                                            |
+| File                             | What it does                                                           |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                   |
+| `lib/settings/fields.ts`         | The kinds of field and what each accepts: choice, switch, info, custom |
+| `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                 |
+| `lib/settings/access.ts`         | What somebody's plan includes. Asked on the server                     |
+| `lib/settings/who.ts`            | Whose settings this browser keeps, and when they are cleared           |
+| `lib/settings/account.ts`        | Keeps the browser and the account in step                              |
+| `components/settings/fields.tsx` | One renderer for each kind of field                                    |
+| `app/api/settings/`              | Reads and saves what belongs to the account                            |
 
-The page Agent is the exception: one `custom` field with a form and a Save button of its
-own (`components/settings/agent-provider.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
+The page Agent is the exception: one `custom` field with a list of keys and a form of its
+own (`components/settings/agent-keys.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
 
 **Where a choice is kept.** Every field has a `scope`. `device` stays in this
-browser: sound, notifications. `account` follows the person: the bankroll and
-the size. Both are in the browser's storage, under the id of the
+browser: sound, notifications. `account` follows the person: how the watch counts
+false alarms. Both are in the browser's storage, under the id of the
 account (`ktrader.account.<id>.settings`), because the
 page and the worker go by that copy. A change there counts at once and without
 a network. Account settings are then saved through `POST /api/settings` in the
@@ -908,8 +909,8 @@ locked state only shows in the gallery (`/kit`). There are no plans yet.
 3. A new page is one more entry in a domain. A new kind of field needs an
    interface and a check in `fields.ts` and a renderer in
    `components/settings/fields.tsx`. The compiler names what is missing.
-4. A number shown beside it is computed in `packages/core`, like
-   `mostOnOneTrade` in `live/risk-profile.ts`.
+4. A number shown beside it is computed in `packages/core`, never in the
+   component.
 
 The limits of the bot are not settings of this kind. They stay on the Bot page.
 
@@ -958,6 +959,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first                  |
 | `KALSHI_TRADE_SUBACCOUNT`                             | web, bot | The account of real orders until one is picked                      |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history                         |
+| `DATABASE_OWNER_URL`                                  | web      | The login of the deploy step (`packages/db/scripts/README.md`)      |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                                 |
 | `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store                             |

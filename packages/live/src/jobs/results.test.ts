@@ -427,7 +427,11 @@ describe("collectResults", () => {
     )
     // It has its result, so nobody would notice otherwise.
     expect(report).toMatchObject({ gaveUp: 0, tapesGivenUp: 1 })
-    expect((await readResultsState(store)).events).toEqual([])
+    const { events, givenUp } = await readResultsState(store)
+    expect(events).toEqual([])
+    expect(givenUp).toEqual([
+      { hourTs: Date.UTC(2026, 11, 28, 20), results: 0, tapes: 1 },
+    ])
     expect(await partsIn(store)).toEqual([])
   })
 

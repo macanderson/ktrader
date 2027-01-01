@@ -127,7 +127,7 @@ const freePort = () =>
 
 async function boss(sql) {
   const response = await fetch(
-    `${url}?log_comment=${encodeURIComponent(PURPOSE)}`,
+    `${url}/?log_comment=${encodeURIComponent(PURPOSE)}`,
     {
       method: "POST",
       body: sql,
@@ -190,6 +190,12 @@ async function makeTable(name) {
        if(ts_ms > 0, ts_ms - ${FOUR_YEARS_MS}, ts_ms) AS ts_ms) FROM ${frames}
      ${cases}`
   )
+  // Both nodes hear every trade.
+  if (name === "trades")
+    await boss(
+      `INSERT INTO stage.trades SELECT * REPLACE ('a' AS node, recv_ns + 1 AS recv_ns,
+         replaceOne(src_key, 'node=b', 'node=a') AS src_key) FROM stage.trades WHERE node = 'b'`
+    )
   const sealed = WITH_TICKER.includes(name) ? SEALED_SQL : "0"
   for (const [database, kind, where] of [
     ["lake", "v1", `NOT ${sealed}`],
@@ -208,8 +214,16 @@ async function makeTable(name) {
     await boss(
       `CREATE TABLE ${to}_older AS ${to}_fast ENGINE = S3(${parquet(kind, name)})`
     )
+    const both = `SELECT * FROM ${to}_fast UNION ALL SELECT * FROM ${to}_older`
+    if (name !== "trades") {
+      await boss(`CREATE VIEW ${to} SQL SECURITY INVOKER AS ${both}`)
+      continue
+    }
+    // As ../tables.go makes them: every node's row, and one row a trade.
+    await boss(`CREATE VIEW ${to}_heard SQL SECURITY INVOKER AS ${both}`)
     await boss(
-      `CREATE VIEW ${to} SQL SECURITY INVOKER AS SELECT * FROM ${to}_fast UNION ALL SELECT * FROM ${to}_older`
+      `CREATE VIEW ${to} SQL SECURITY INVOKER AS SELECT * FROM (${both}) ORDER BY ticker, recv_ns, node
+       LIMIT 1 BY ticker, trade_id, ts_ms, if(trade_id = '', (src_key, src_line), ('', toUInt32(0)))`
     )
   }
 }
@@ -228,7 +242,7 @@ before(async () => {
   convert()
   s3 = await madeUpS3(join(folder, "s3"))
   const [http, tcp] = [await freePort(), await freePort()]
-  url = `http://127.0.0.1:${http}/`
+  url = `http://127.0.0.1:${http}`
   port = String(tcp)
   // As in ../door/door.test.mjs: what the package's own config.xml has and matters here.
   writeFileSync(
@@ -266,7 +280,7 @@ before(async () => {
   for (;;) {
     if (failed) throw new Error(`No ClickHouse server: ${failed.message}`)
     if (
-      await fetch(`${url}ping`).then(
+      await fetch(`${url}/ping`).then(
         (r) => r.ok,
         () => false
       )
@@ -344,8 +358,7 @@ async function ask(may, args, { env = {}, purpose = PURPOSE, input } = {}) {
       env: {
         PATH: `${bin}:${process.env.PATH}`,
         HOME: folder,
-        CLICKHOUSE: clickhouse,
-        CLICKHOUSE_PORT: port,
+        CLICKHOUSE_URL: url,
         MADE_UP_MAY: may,
         ...env,
       },
@@ -387,8 +400,7 @@ const answer = (logins, request, { input = "", sealed = machineList } = {}) => {
   const ran = run(join(here, "answer.sh"), [request], {
     env: {
       PATH: process.env.PATH,
-      CLICKHOUSE: clickhouse,
-      CLICKHOUSE_PORT: port,
+      CLICKHOUSE_URL: url,
       LAKE_LOGINS: logins,
       ...(sealed === null ? {} : { LAKE_SEALED: sealed }),
     },
@@ -578,7 +590,8 @@ test("the made-up lake holds sealed rows where the list sends them, and whoever 
 
 test("neither author nor judge gets a sealed row through any table or view", async () => {
   const all = await relations()
-  assert.equal(all.length, WITH_TICKER.length * 6, all.join(" "))
+  // Two parts and a view on each side, and the second view of `trades`.
+  assert.equal(all.length, WITH_TICKER.length * 6 + 2, all.join(" "))
   for (const may of ["author", "judge"])
     await Promise.all(
       all.map(async (relation) => {
@@ -659,6 +672,17 @@ test("the role on AWS decides the login, and no word of the command does", async
   assert.deepEqual(await rows("judge", who), [["judge"]])
   // Whoever may be both is `author`, like everybody who says nothing more.
   assert.deepEqual(await rows("author judge", who), [["author"]])
+  // Also when the session as `author` fails: `judge` is asked only when AWS refuses the first document.
+  const calls = join(folder, "calls-of-both")
+  const broken = await ask("author judge", [who], {
+    env: { MADE_UP_BROKEN: "author", MADE_UP_CALLS: calls },
+  })
+  assert.deepEqual([broken.code, broken.text], [2, ""])
+  assert.match(broken.err, /TargetNotConnected/)
+  assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [
+    "ec2 describe-instances",
+    "ssm start-session ktrader-lake-ask-author",
+  ])
   const none = await ask("", [who])
   assert.equal(none.code, 2)
   assert.equal(none.text, "")
@@ -780,19 +804,25 @@ test("a question arrives as it was written, with its parameters, and writes and 
     input: "SELECT count() > 0 FROM trades",
   })
   assert.deepEqual([piped.code, piped.text], [0, "1\n"])
+  // The answer comes back to whoever asked, and no file is made: not even an empty one.
   const file = join(folder, "written.tsv")
-  const written = await ask("author", [`SELECT 1 INTO OUTFILE '${file}'`])
-  assert.equal(written.code, 1, written.text)
-  assert.match(
-    written.err,
-    /cannot write a file on the server|Cannot open file/
-  )
-  assert.ok(
-    !existsSync(file) || readFileSync(file).length === 0,
-    "INTO OUTFILE wrote a file on the server"
-  )
-  // Nor does it read one. The client writes the answer in its format, and some formats take their form
-  // from a file of the machine: the server refuses the setting that names it, because the login is read-only.
+  const kept = join(folder, "kept.tsv")
+  writeFileSync(kept, "as it was\n")
+  for (const may of ["author", "judge"])
+    for (const clause of [
+      `INTO OUTFILE '${file}'`,
+      `INTO OUTFILE '${file}' TRUNCATE`,
+      `INTO OUTFILE '${kept}' APPEND`,
+      `INTO OUTFILE '${kept}' TRUNCATE`,
+      `INTO OUTFILE '${file}' AND STDOUT`,
+    ]) {
+      const written = await ask(may, [`SELECT 1 ${clause}`, "--format", "TSV"])
+      assert.deepEqual([written.code, written.text], [0, "1\n"], clause)
+      assert.ok(!existsSync(file), `${clause} made a file on the server`)
+      assert.equal(readFileSync(kept, "utf8"), "as it was\n", clause)
+    }
+  // Nor does it read one. Some formats take their form from a file of the machine: the server refuses the
+  // setting that names it, because the login is read-only. And a question is one statement.
   const form = join(folder, "form.txt")
   writeFileSync(form, "the file was read ${data}\n")
   for (const [sql, format] of [
@@ -803,15 +833,142 @@ test("a question arrives as it was written, with its parameters, and writes and 
   ]) {
     const read = await ask("author", [sql, "--format", format])
     assert.deepEqual([read.code, read.text], [1, ""], sql)
-    assert.match(read.err, /READONLY/, sql)
+    assert.match(
+      read.err,
+      sql.startsWith("SET") ? /Multi-statements are not allowed/ : /READONLY/,
+      sql
+    )
     assert.doesNotMatch(read.err, /the file was read/, sql)
   }
 })
 
-test("no purpose, question or value is taken as an option of ClickHouse's own program", async () => {
-  // ClickHouse's client reads a word that begins with a dash as an option of its own, also where the
-  // value of another option is due. `--pager` runs a command as the user of the machine, `-h<host>` sends
-  // the login's password to another machine, `--queries-file` reads a file of that user.
+test("a value arrives as it was written, whatever signs it holds", async () => {
+  for (const value of [
+    "",
+    " ",
+    "a\\tb",
+    "C:\\new",
+    "\\",
+    "\\\\",
+    "ends with a backslash\\",
+    "\\N",
+    "a\tb",
+    "a\nb",
+    "a\r\n",
+    "x\n",
+    "x\n\n",
+    "\n",
+    "'\"`$(id)%41&param_v=x;type=text/plain",
+    "@/etc/hostname",
+    "</etc/hostname",
+    "é ✓",
+    "x".repeat(30_000),
+  ]) {
+    const got = await ask("author", [
+      "SELECT {v:String} AS v",
+      `--param_v=${value}`,
+      "--format",
+      "JSONEachRow",
+    ])
+    assert.equal(got.code, 0, `${JSON.stringify(value)}: ${got.err}`)
+    assert.deepEqual(JSON.parse(got.text), { v: value })
+  }
+  // A list, a tuple and a map are written as SQL writes them, and another type stays as it was.
+  for (const [type, value, arrived] of [
+    ["Array(String)", "['a\\\\b', 'c\td\ne', '']", ["a\\b", "c\td\ne", ""]],
+    [" Tuple(String, UInt8)", "('a\\\\b', 7)", ["a\\b", 7]],
+    ["Map(String, String)", "{'k': 'a\\\\b'}", { k: "a\\b" }],
+    ["Nullable(String)", "a\\b", "a\\b"],
+    ["LowCardinality(String)", "['a\\b']", "['a\\b']"],
+  ]) {
+    const got = await ask("author", [
+      `SELECT {v:${type}} AS v`,
+      `--param_v=${value}`,
+      "--format=JSONEachRow",
+    ])
+    assert.equal(got.code, 0, `${type}: ${got.err}`)
+    assert.deepEqual(JSON.parse(got.text), { v: arrived }, type)
+  }
+})
+
+test("a question that begins with a command of ClickHouse's client is refused by the server", async () => {
+  // The client is a program for a person at the machine and has commands of its own: its page "ClickHouse
+  // Client" lists them. Here none of them is one: the server alone reads the question, and knows only SQL.
+  const mark = join(folder, "command-ran")
+  const file = join(folder, "on-the-machine.sql")
+  writeFileSync(file, "SELECT 'the file was read'")
+  const commands = [
+    ...[
+      "\\i",
+      " \\i",
+      ";\\i",
+      "\n ; ;\t\\i",
+      "\\I",
+      "\\ir",
+      "\\include",
+    ].flatMap((command) =>
+      [
+        file,
+        `'${file}'`,
+        join(folder, "logins", "author", "author"),
+        join(folder, "logins", "judge", "judge"),
+      ].map((path) => `${command} ${path}`)
+    ),
+    `SELECT 1; \\i ${file}`,
+    `\\! touch ${mark}`,
+    `!touch ${mark}`,
+    `\\o ${mark}`,
+    `\\copy ${mark}`,
+    `\\e ${mark}`,
+    "\\l",
+    "\\d",
+    "\\d trades",
+    "\\c lake_sealed",
+    "\\?",
+    "? what is here",
+    "? login",
+    "/help trades",
+    "/man trades",
+    "/dialect kusto",
+    "/clear",
+    "help trades",
+    "man trades",
+    "exit",
+    "quit;",
+    "logout",
+    "q",
+    ":q",
+    ".",
+    `source ${file}`,
+    `@${file}`,
+  ]
+  for (const may of ["author", "judge"])
+    await Promise.all(
+      commands.map(async (command) => {
+        const got = await ask(may, [command, "--format", "TSV"])
+        assert.deepEqual([got.code, got.text], [1, ""], `${may}: ${command}`)
+        assert.match(got.err, /SYNTAX_ERROR/, `${may}: ${command}`)
+        assert.doesNotMatch(got.err, /the file was read/, command)
+        for (const password of Object.values(PASSWORDS))
+          assert.ok(!got.err.includes(password), `${may}: ${command}`)
+      })
+    )
+  assert.ok(!existsSync(mark), "a command ran on the server")
+  // Nor does a statement bring rows of a file of the machine.
+  for (const may of ["author", "judge"]) {
+    const sent = await answer(
+      join(folder, "logins", may),
+      requestOf(`INSERT INTO lake.trades FROM INFILE '${file}' FORMAT TSV`)
+    )
+    assert.equal(sent.code, 1)
+    assert.doesNotMatch(unpacked(sent.stdout), /the file was read/)
+  }
+})
+
+test("no purpose, question or value is taken as an option of a program on the server", async () => {
+  // A program reads a word that begins with a dash as an option of its own, also where the value of another
+  // option is due. ClickHouse's client has some that run a command or read a file as the user of the
+  // machine, and curl, which carries the question, has too.
   const mark = join(folder, "option-ran")
   const file = join(folder, "option.sql")
   writeFileSync(file, "SELECT 'the file was read'")
@@ -824,6 +981,10 @@ test("no purpose, question or value is taken as an option of ClickHouse's own pr
     `--queries-file=${file}`,
     "--config-file=/dev/null",
     "--format=Null",
+    `--output ${mark}`,
+    `-o${mark}`,
+    `--config ${file}`,
+    `x" \n output = "${mark}`,
     "--",
     "-",
   ]
@@ -1019,6 +1180,18 @@ test("a question that fails says why, and an answer that is too large or cut is 
     "SELECT throwIf(number = 200000, 'late') FROM numbers(300000)",
   ])
   assert.deepEqual([late.code, late.text], [1, ""])
+  assert.match(late.err, /late[^]*FUNCTION_THROW_IF/)
+  // The same long after ClickHouse said that all is well: its message comes, and no row of the answer.
+  const later = await ask("author", [
+    "SELECT throwIf(number = 20000000, 'much later') FROM numbers(30000000)",
+  ])
+  assert.deepEqual([later.code, later.text], [1, ""])
+  assert.match(later.err, /^Code: 395\. [^\n]*much later[^\n]*\n$/)
+  const nobody = await ask("author", ["SELECT 1"], {
+    env: { CLICKHOUSE_URL: `http://127.0.0.1:${await freePort()}` },
+  })
+  assert.deepEqual([nobody.code, nobody.text], [1, ""])
+  assert.match(nobody.err, /ClickHouse gave no whole answer[^]*connect/)
   const large = await ask("author", ["SELECT number FROM numbers(100000)"], {
     env: { LAKE_ASK_MAX_BYTES: "1000" },
   })
@@ -1040,6 +1213,34 @@ test("a question that fails says why, and an answer that is too large or cut is 
   ])
   assert.equal(binary.code, 0, binary.err)
   assert.ok(binary.out.length > 2_000_000, `${binary.out.length} bytes`)
+})
+
+test("a question ends with its asker", async () => {
+  const sql =
+    "SELECT max(number) FROM numbers(1000000000000000) WHERE number % 7 = 8"
+  const running = () =>
+    boss(
+      `SELECT count() FROM system.processes WHERE user = 'judge' AND startsWith(query, '${sql}')`
+    )
+  const until = async (count) => {
+    for (let tries = 0; (await running()) !== count; tries++) {
+      assert.ok(tries < 600, `never ${count} of the question on the server`)
+      await sleep(50)
+    }
+  }
+  const asker = spawn(join(here, "answer.sh"), [requestOf(sql)], {
+    env: {
+      PATH: process.env.PATH,
+      CLICKHOUSE_URL: url,
+      LAKE_LOGINS: join(folder, "logins", "judge"),
+      LAKE_SEALED: machineList,
+    },
+    detached: true,
+    stdio: "ignore",
+  })
+  await until("1")
+  process.kill(-asker.pid, "SIGKILL")
+  await until("0")
 })
 
 test("on the server itself the same command asks as author, without AWS", async () => {
@@ -1095,7 +1296,7 @@ test("the ten questions of ../README.md run as author on the made-up rows, and e
       const lines = got.text.trimEnd().split("\n")
       assert.ok(lines.length >= 2, `${number}. ${title}: no row\n${got.text}`)
       assert.ok(
-        !/\bfrom\s+(?!lake\.|system\.columns)/i.test(sql),
+        !/\bfrom\s+(?!lake\.|system\.columns|\(\s*select\s)/i.test(sql),
         `${number}: it names its table as lake.<table>`
       )
     })

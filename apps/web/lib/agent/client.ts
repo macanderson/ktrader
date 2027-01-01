@@ -49,16 +49,30 @@ export const wordsOf = (error: unknown): string =>
 const answerOf = async <T>(answer: Promise<Response>): Promise<T> =>
   (await (await answer).json()) as T
 
+/** The pages and the servers are updated one after the other, so for some minutes a server can be older. */
+async function settingsOf(
+  answer: Promise<Response>
+): Promise<AgentSettingsShown> {
+  const shown = await answerOf<Partial<AgentSettingsShown>>(answer)
+  if (!Array.isArray(shown.credentials))
+    throw new AgentProblem(
+      "ktrader's server is being updated. Try again in a few minutes."
+    )
+  return shown as AgentSettingsShown
+}
+
 export const readAgentSettings = (): Promise<AgentSettingsShown> =>
-  answerOf(ask(SETTINGS, { cache: "no-store" }))
+  settingsOf(ask(SETTINGS, { cache: "no-store" }))
 
-export const saveAgentSettings = (
-  asked: Extract<AgentSettingsAsked, { kind: "save" }>
-): Promise<AgentSettingsShown> => answerOf(ask(SETTINGS, post(asked)))
+export const changeAgentSettings = (
+  asked: Exclude<AgentSettingsAsked, { kind: "test" }>
+): Promise<AgentSettingsShown> => settingsOf(ask(SETTINGS, post(asked)))
 
-/** Asks the saved model for one word, and says what came of it. */
-export const testAgentSettings = (): Promise<TestShown> =>
-  answerOf(ask(SETTINGS, post({ kind: "test" } satisfies AgentSettingsAsked)))
+/** Asks the model of one key for one word, and says what came of it. */
+export const testAgentKey = (id: string): Promise<TestShown> =>
+  answerOf(
+    ask(SETTINGS, post({ kind: "test", id } satisfies AgentSettingsAsked))
+  )
 
 /** Sends a message and hands on what comes back, as it comes. */
 export async function sendMessage(

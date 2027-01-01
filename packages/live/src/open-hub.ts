@@ -99,7 +99,7 @@ export interface OpenHubOptions
   hosts?: KalshiHosts
   /** The allowance of requests: `hubBudget`. One of its own unless given. */
   budget?: TokenBudget
-  /** For a `clock` that goes by Kalshi's time: how the connection corrects it. See `ConnectionOptions.measure`. */
+  /** For a `clock` that goes by Kalshi's time: how the connection corrects it, and the reads over REST bear witness. See `ClockMeasure`. */
   measure?: ClockMeasure
   /** Hears every change that Kalshi's live feed brings, for the variables. See `SocketOptions.onMarketEvent`. */
   onMarketEvent?: SocketOptions["onMarketEvent"]
@@ -127,6 +127,7 @@ export function openHub(options: OpenHubOptions): Hub {
     hosts,
     fetch,
     now,
+    measure,
     budget: budget ?? hubBudget(now),
     // Whatever fails is asked again soon anyway.
     tries: 2,

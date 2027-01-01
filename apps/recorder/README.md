@@ -80,7 +80,7 @@ Every line has two times: `ts`, the time the sender stamped, and `seenTs`, the
 time the line arrived here. Lines from Kalshi also have `sentTs`, the time
 Kalshi sent the message, and `seq`, its number on the channel.
 
-Prices from Coinbase, Gemini, Crypto.com and Bullish are never recorded. Their
+Prices from Gemini, Crypto.com and Bullish are never recorded. Their
 terms do not allow what this project does with prices. The code refuses them in
 five places: when the settings are read, when a feed is set up, when a line is
 written, when a file is read and before the nightly line is sent. Tests cover

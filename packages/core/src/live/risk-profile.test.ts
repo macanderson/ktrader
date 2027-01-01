@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { DOLLAR } from "../units"
-import { KELLY_ONE, mostOnOneTrade, sizesOf } from "./risk-profile"
+import { KELLY_ONE, sizesOf, SUGGESTED_BY } from "./risk-profile"
 
 const bankroll = 1_000 * DOLLAR
 
@@ -35,35 +35,10 @@ describe("sizesOf", () => {
   })
 })
 
-describe("mostOnOneTrade", () => {
-  it("is the share of the bankroll that a sure thing would get", () => {
-    expect(mostOnOneTrade({ bankroll, risk: 5_000 })).toBe(500 * DOLLAR)
-    expect(mostOnOneTrade({ bankroll, risk: KELLY_ONE })).toBe(bankroll)
-    expect(mostOnOneTrade({ bankroll, risk: "standard" })).toBe(100 * DOLLAR)
-  })
-
-  it("is the whole bankroll for a share above the whole Kelly stake", () => {
-    expect(mostOnOneTrade({ bankroll, risk: 25_000 })).toBe(bankroll)
-    expect(mostOnOneTrade({ bankroll, risk: 10_001 })).toBe(bankroll)
-    expect(
-      mostOnOneTrade({ bankroll, risk: 25_000, maxTrade: 20 * DOLLAR })
-    ).toBe(20 * DOLLAR)
-  })
-
-  it("is the largest trade where that is less", () => {
-    const of = (maxTrade: number) =>
-      mostOnOneTrade({ bankroll, risk: 5_000, maxTrade })
-    expect(of(20 * DOLLAR)).toBe(20 * DOLLAR)
-    expect(of(900 * DOLLAR)).toBe(500 * DOLLAR)
-    expect(of(0)).toBe(500 * DOLLAR)
-  })
-
-  it("is a whole number, and nothing when there is no money", () => {
-    for (const money of [1, 333_330_000, 12_345_670_000])
-      for (const risk of [1, 3_333, "careful"] as const)
-        expect(
-          Number.isSafeInteger(mostOnOneTrade({ bankroll: money, risk }))
-        ).toBe(true)
-    expect(mostOnOneTrade({ bankroll: 0, risk: KELLY_ONE })).toBe(0)
+it("suggests sizes for $100 at half of the Kelly stake", () => {
+  expect(sizesOf(SUGGESTED_BY)).toEqual({
+    bankroll: 100 * DOLLAR,
+    kellyShare: 0.5,
+    maxTrade: null,
   })
 })

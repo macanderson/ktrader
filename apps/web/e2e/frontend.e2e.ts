@@ -95,7 +95,7 @@ const SHOWN: [sample: string | null, paths: string[]][] = [
       "/backtest",
       "/flow?practice",
       "/settings/profile",
-      "/settings/position-size",
+      "/settings/agent",
     ],
   ],
 ]
