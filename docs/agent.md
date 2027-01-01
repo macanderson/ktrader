@@ -175,7 +175,7 @@ under another name is still refused. The database holds each fingerprint once.
   gets another one that names it in `corrects`. The judge reading that no other corrects is the one that counts.
   No capability adds or shows one yet.
 - **`contradicts_judge`:** `experiment_record_result` refuses to call an experiment done with the opposite of
-  what its judge reading says. Send the verdict that the reading supports, or `unclear`.
+  what its judge reading says. The caller gets the reason `not_done` with that sentence. Send the verdict that the reading supports, or `unclear`.
 - **Before migration 0017** there is no plan and no reading, and the registry works as before
   (`docs/adr/0014-lab-records-in-postgres.md`).
 

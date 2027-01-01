@@ -688,7 +688,11 @@ describe("an agent that asks about the sealed weeks in another way", () => {
         "experiment_record_result",
         record({ status: "done", verdict: "passes", result })
       )
-    ).toMatchObject({ status: 409, reason: "contradicts_judge" })
+    ).toMatchObject({
+      // `invoke` gives this reason to whatever `run` refuses, with its sentence.
+      ...{ status: 409, reason: "not_done" },
+      error: expect.stringContaining("says the opposite") as unknown,
+    })
   })
 })
 
