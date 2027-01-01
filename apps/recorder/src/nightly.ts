@@ -25,6 +25,7 @@ import {
   INDEX_STREAM,
   isLadder,
   maintenanceBetween,
+  needsIndex,
   recordedFrom,
   rests,
   SPOT_STREAM,
@@ -212,7 +213,12 @@ export async function runNightly(
   for (const stream of streams) {
     const mine = hours.filter((entry) => entry.stream === stream)
     findings.push(...hourFindings(stream, day, mine))
-    const { finding, note } = gapFindings(stream, mine, from, to)
+    const { finding, note } = gapFindings(
+      stream,
+      stream === INDEX_STREAM ? mine.map(withoutAddedCoins) : mine,
+      from,
+      to
+    )
     if (finding) findings.push(finding)
     if (note) expected.push(note)
   }
@@ -251,7 +257,9 @@ export async function runNightly(
       )
     })
 
-  findings.push(...indexFindings(hours, coins))
+  const index = indexFindings(hours, coins)
+  findings.push(...index.findings)
+  if (index.note) expected.push(index.note)
   findings.push(...spotFindings(hours, options.spot))
   findings.push(...copyFindings(hours, options.hasSecondCopy))
 
@@ -687,39 +695,73 @@ async function checkFamily(
   }
 }
 
+/**
+ * An hour of the index without the gaps of the coins outside `COINS`. Gaps that
+ * overlap count as one, so an index that Kalshi never sends, which is one gap all
+ * day, would hide every gap of the others. `indexFindings` says what those coins lack.
+ */
+const withoutAddedCoins = (entry: FileEntry): FileEntry =>
+  entry.stats
+    ? {
+        ...entry,
+        stats: {
+          ...entry.stats,
+          gaps: entry.stats.gaps.filter(
+            ({ scope }) => scope === undefined || needsIndex(scope)
+          ),
+        },
+      }
+    : entry
+
+/**
+ * How much of each coin's index is there. One of a coin outside `COINS` that never
+ * came is expected. One that came for a part of the day was lost for the rest.
+ */
 function indexFindings(
   hours: readonly FileEntry[],
   coins: readonly string[]
-): Finding[] {
+): { findings: Finding[]; note: Said | null } {
   const mine = hours.filter((entry) => entry.stream === INDEX_STREAM)
-  if (mine.length === 0) return []
+  if (mine.length === 0) return { findings: [], note: null }
   const seconds = (coin: string): number =>
     mine.reduce((sum, entry) => sum + (entry.stats?.indexSeconds[coin] ?? 0), 0)
   const whole = DAY / SECOND
   const none = coins.filter((coin) => seconds(coin) === 0)
+  const missing = none.filter(needsIndex)
+  const unsent = none.filter((coin) => !needsIndex(coin))
   const some = coins.filter(
     (coin) => seconds(coin) > 0 && seconds(coin) < whole - INDEX_SLACK
   )
   const findings: Finding[] = []
-  if (none.length > 0)
+  if (missing.length > 0)
     findings.push({
       stream: INDEX_STREAM,
       kind: "index",
-      text: `no official index for ${listOf(none, 4)}`,
+      text: `no official index for ${listOf(missing, 4)}`,
+      details: missing,
     })
-  if (some.length > 0)
+  if (some.length > 0) {
+    const all = some.map(
+      (coin) =>
+        `${coin} has ${Math.floor((seconds(coin) / whole) * 1000) / 10}%`
+    )
     findings.push({
       stream: INDEX_STREAM,
       kind: "index",
-      text: `${listOf(
-        some.map(
-          (coin) =>
-            `${coin} has ${Math.floor((seconds(coin) / whole) * 1000) / 10}%`
-        ),
-        4
-      )} of the day's seconds`,
+      text: `${listOf(all, 4)} of the day's seconds`,
+      details: all,
     })
-  return findings
+  }
+  return {
+    findings,
+    note:
+      unsent.length === 0
+        ? null
+        : {
+            stream: INDEX_STREAM,
+            text: `no official index for ${listOf(unsent, unsent.length)}`,
+          },
+  }
 }
 
 function spotFindings(
