@@ -220,3 +220,109 @@ func TestTheBucketsPaceIsRememberedForAnswersThatOnlyNameTheirCost(t *testing.T)
 		t.Fatalf("waited %v, want two waits", c.slept)
 	}
 }
+
+// gap asks twice, with the headers that `say` gives to each answer, and returns the wait
+// between them. Each answer takes `takes` to come.
+func gap(t *testing.T, path string, takes time.Duration, say http.Header) time.Duration {
+	t.Helper()
+	fake := newFakeKalshi(t)
+	c := newClock()
+	fake.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		c.pass(takes)
+		for name, values := range say {
+			w.Header()[http.CanonicalHeaderKey(name)] = values
+		}
+		w.Write([]byte(`{}`))
+	})
+	r := start(t, fake, t.TempDir(), c)
+	r.kalshi.pace.every = 50 * time.Millisecond
+	for range 2 {
+		if _, err := r.kalshi.get(t.Context(), path, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var total time.Duration
+	for _, wait := range c.slept {
+		total += wait
+	}
+	return total
+}
+
+func near(got, want time.Duration) bool { return got <= want && got > want-20*time.Millisecond }
+
+// What real Kalshi sent without a key on 31 December 2026 and 1 January 2027: a 200 of
+// `/markets` names nothing, one of `/events` its cost alone, one of `/events/multivariate`
+// its cost and the size of the bucket. None says how fast the bucket fills.
+func TestTheCostIsWaitedForWhenTheAnswerDoesNotNameIt(t *testing.T) {
+	for _, c := range []struct {
+		path string
+		say  http.Header
+		want time.Duration
+	}{
+		{"/markets", nil, 500 * time.Millisecond},
+		{"/events", http.Header{"X-RateLimit-Cost": {"100"}}, 500 * time.Millisecond},
+		{"/events/multivariate", http.Header{"X-RateLimit-Cost": {"10"}, "X-RateLimit-Limit": {"600"}}, 50 * time.Millisecond},
+	} {
+		if got := gap(t, c.path, 0, c.say); !near(got, c.want) {
+			t.Errorf("%s: the second request waited %s, want %s", c.path, got, c.want)
+		}
+	}
+}
+
+// The one answer of real Kalshi that names all four is a 429. What it says holds for the
+// answers after it that say nothing: here 200 tokens at 100 a second.
+func TestA429TeachesTheCostAndThePaceOfTheBucket(t *testing.T) {
+	fake, _ := exchange(t)
+	full := http.Header{}
+	full.Set("X-RateLimit-Cost", "200")
+	full.Set("X-RateLimit-Limit", "600")
+	full.Set("X-RateLimit-Remaining", "100")
+	full.Set("X-RateLimit-Reset", "5")
+	answers(fake, full)
+	c := newClock()
+	r := start(t, fake, t.TempDir(), c)
+	for range 3 {
+		if _, err := r.kalshi.get(t.Context(), "/series", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A second of `waitAfter`, a second more until half the bucket is back (200 tokens), then
+	// two seconds, the cost of each request.
+	if len(c.slept) != 4 || c.slept[0] != time.Second || !near(c.slept[1], time.Second) || !near(c.slept[2], 2*time.Second) {
+		t.Fatalf("waited %v, want 1s, 1s, 2s", c.slept)
+	}
+}
+
+func TestTheWaitForTheCostCountsFromTheRequestAndNotFromItsAnswer(t *testing.T) {
+	if got := gap(t, "/markets", 400*time.Millisecond, nil); !near(got, 100*time.Millisecond) {
+		t.Fatalf("the answer took 400 ms and the next request waited %s more, want 100 ms: the bucket fills meanwhile", got)
+	}
+}
+
+// A header that makes no sense must not stop the recording.
+func TestNoCostHoldsTheNextRequestForMoreThanAMinute(t *testing.T) {
+	for _, cost := range []string{"1000000", "1e300"} {
+		if got := gap(t, "/markets", 0, http.Header{"X-RateLimit-Cost": {cost}}); !near(got, time.Minute) {
+			t.Errorf("a cost of %s held the next request for %s, want a minute", cost, got)
+		}
+	}
+}
+
+func TestHealthIsToldOfTheRequestThatWaitsLongest(t *testing.T) {
+	c := newClock()
+	r := &rest{now: c.now}
+	lands := map[string]func(){}
+	for _, path := range []string{"/first", "/second", "/third"} {
+		lands[path] = r.fly(path)
+		c.pass(time.Minute)
+	}
+	for _, path := range []string{"/first", "/second", "/third"} {
+		if got, since := r.longest(); got != path || since.IsZero() {
+			t.Fatalf("the longest wait is %q since %s, want %s", got, since, path)
+		}
+		lands[path]()
+	}
+	if got, since := r.longest(); got != "" || !since.IsZero() {
+		t.Fatalf("nothing is under way and the longest wait is %q", got)
+	}
+}
