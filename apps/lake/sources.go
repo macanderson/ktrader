@@ -105,6 +105,8 @@ type source struct {
 	first string
 	// The first UTC day that has files.
 	since time.Time
+	// What fits the names of the streams of a source that is not live, for S3: `backlogDays` in pass.go.
+	streams string
 	// Recorded while it happens: a row's time of receipt is then a moment that it tells of, and
 	// seal.go shuts by it too. Not so for a source that fetches the past.
 	live bool
@@ -367,6 +369,7 @@ func sources(set settings) []*source {
 			holds:    func(stream string) bool { return strings.HasPrefix(stream, isPast) },
 			holdsSQL: "startsWith(%s, '" + isPast + "')",
 			frames:   []string{"frames", "past_frames"}, tables: pastTables(), feeds: pastFeeds, since: set.pastSince, conversion: 1,
+			streams: isPast + "*",
 		},
 	}
 }

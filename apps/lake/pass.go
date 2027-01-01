@@ -7,7 +7,8 @@
 //	every round        the hour that is being written and the one before
 //	every 15 minutes   today and yesterday whole: a file can come late, and an hour's node is
 //	                   picked anew while its files are young (`settledAfter`)
-//	the backlog        one earlier day a round, back to the source's first day, and each of
+//	the backlog        one earlier day a round, back to the recorders' first day and then the days
+//	                   that a source of the past has files of (`pastDays`), and each of
 //	                   them again a day later. A day with a file that failed comes again
 //	                   after 15 minutes, and the days before it are not kept waiting
 //	once a start       every file of the stream that says what Polymarket's other streams mean
@@ -31,6 +32,8 @@ const (
 	warmEvery = 15 * time.Minute
 	// A day of the backlog is listed again this often.
 	backlogEvery = 24 * time.Hour
+	// The days that a source of the past has files of are asked for this often.
+	pastEvery = time.Hour
 	// From this age on an hour that is loaded whole from one node stays as it is.
 	settledAfter = 48 * time.Hour
 	// So long after five minutes have ended a recorder's file of them may still come.
@@ -425,6 +428,7 @@ func (l *loader) start(ctx context.Context) error {
 	}
 	l.failing, l.failed, l.checked = map[string]int{}, map[string]string{}, map[string]time.Time{}
 	l.newest, l.ready, l.moved = map[string]newest{}, map[string]bool{}, map[string]bool{}
+	l.past, l.pastAt = map[string][]time.Time{}, map[string]time.Time{}
 	l.db.settings = loaderSettings
 	if err := l.endLeftovers(ctx); err != nil {
 		return err
@@ -472,8 +476,12 @@ func (l *loader) round(ctx context.Context) (worked bool, err error) {
 			scopes = append(scopes, scope{at.Truncate(24 * time.Hour), at.Hour()})
 		}
 	}
+	days, err := l.backlogDays(ctx)
+	if err != nil {
+		return false, err
+	}
 	backlog := time.Time{}
-	for day := l.today().AddDate(0, 0, -2); !day.Before(l.first()); day = day.AddDate(0, 0, -1) {
+	for _, day := range days {
 		if now.Sub(l.checked[day.Format(time.DateOnly)]) >= backlogEvery {
 			backlog = day
 			scopes = append(scopes, scope{day, -1})
@@ -518,15 +526,60 @@ func (l *loader) readSealAgain() error {
 	return nil
 }
 
-// first is the earliest day that any source has files of.
-func (l *loader) first() time.Time {
-	first := l.today()
+// backlogDays gives the days before yesterday that can have files, the newest first. What is recorded
+// while it happens has files of every day since its first. What fetches the past can have some of
+// any day in years, so only the days that it has are looked at: a walk over thousands of empty days
+// asks ClickHouse so fast that its own log falls behind, and the door waits for that log.
+func (l *loader) backlogDays(ctx context.Context) ([]time.Time, error) {
+	yesterday := l.today().AddDate(0, 0, -1)
+	there := map[time.Time]bool{}
 	for _, s := range l.sources {
-		if s.since.Before(first) {
-			first = s.since
+		if s.live {
+			for day := s.since; day.Before(yesterday); day = day.AddDate(0, 0, 1) {
+				there[day] = true
+			}
+			continue
+		}
+		if l.now().Sub(l.pastAt[s.name]) >= pastEvery {
+			days, err := l.pastDays(ctx, s)
+			var no *refused
+			if err != nil && (killed(ctx, err) || !errors.As(err, &no)) {
+				return nil, err
+			}
+			l.ended("the days of the source "+s.name, err)
+			if err == nil {
+				l.past[s.name], l.pastAt[s.name] = days, l.now()
+			}
+		}
+		for _, day := range l.past[s.name] {
+			if day.Before(yesterday) && !day.Before(s.since) {
+				there[day] = true
+			}
 		}
 	}
-	return first
+	days := make([]time.Time, 0, len(there))
+	for day := range there {
+		days = append(days, day)
+	}
+	sort.Slice(days, func(i, j int) bool { return days[i].After(days[j]) })
+	return days, nil
+}
+
+// pastDays lists the days of which a source has files.
+func (l *loader) pastDays(ctx context.Context, s *source) (days []time.Time, err error) {
+	var found []struct {
+		Day string `json:"day"`
+	}
+	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT DISTINCT extract(_path, '/date=([0-9-]{10})/') AS day FROM s3(%s, 'One') ORDER BY day",
+		text(l.set.url(s.bucket, s.prefix+"date=*/hour=*/stream="+s.streams+"/**"))), &found); err != nil {
+		return nil, fmt.Errorf("the list of the days of %s: %w", s.name, err)
+	}
+	for _, one := range found {
+		if day, err := time.Parse(time.DateOnly, one.Day); err == nil {
+			days = append(days, day)
+		}
+	}
+	return days, nil
 }
 
 // report writes the row that `lake health` reads: how far the loader is, and what keeps failing.

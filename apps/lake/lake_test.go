@@ -88,7 +88,11 @@ func everything(ctx context.Context, l *loader) (worked bool, err error) {
 	}
 	for range 10 {
 		again := false
-		for day := l.today(); !day.Before(l.first()); day = day.AddDate(0, 0, -1) {
+		first := l.set.since
+		if l.set.pastSince.Before(first) {
+			first = l.set.pastSince
+		}
+		for day := l.today(); !day.Before(first); day = day.AddDate(0, 0, -1) {
 			did, failures, err := l.pass(ctx, scope{day, -1})
 			if err != nil {
 				return worked, err

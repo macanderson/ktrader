@@ -951,3 +951,49 @@ func TestATwinThatComesAfterARebuildStillMovesRows(t *testing.T) {
 	w.sorted(f, "open poly_quotes", "open poly_quotes")
 	w.well()
 }
+
+// The past goes back for years, and most of its days have no file: the loader goes only to those that
+// have. Thousands of empty rounds without a pause kept ClickHouse's log, and so the door, waiting.
+func TestOnlyDaysWithFilesOfThePastAreLookedAt(t *testing.T) {
+	w := newWorld(t)
+	w.only = []string{"tape", "past"}
+	w.set.pastSince = w.set.since.AddDate(-8, 0, 0)
+	w.clock = w.set.since.AddDate(0, 0, 3).Add(time.Hour)
+	day := time.Date(2025, 3, 4, 0, 0, 0, 0, time.UTC)
+	put := func(day time.Time, id string) rawFile {
+		trade := strings.Replace(pastTrade("KXMADEUP-25MAR04-T1", id, 0, 0), "2030-01-01T", day.Format("2006-01-02T"), 1)
+		return w.putMarket(fmt.Sprintf("rest/v1/date=%s/hour=00/stream=past-trades/%d.tsv.zst", day.Format(time.DateOnly), day.UnixNano()), []string{trade})
+	}
+	old := put(day, "1")
+	l := w.loader()
+	if err := l.start(context.Background()); err != nil {
+		t.Fatal(explain(err))
+	}
+	rounds := func() {
+		t.Helper()
+		for range 10 {
+			worked, err := l.round(context.Background())
+			if err != nil {
+				t.Fatal(explain(err))
+			}
+			if !worked {
+				return
+			}
+		}
+		t.Fatal("the loader goes through days without a file")
+	}
+	// Too old for the fast disk: in the bucket.
+	stored := func(f rawFile) {
+		t.Helper()
+		if n := w.number("SELECT count() FROM lake.trades_older WHERE src_key = " + text(f.key)); n != 1 {
+			t.Errorf("%s has %d rows in the lake, wanted 1", f.key, n)
+		}
+	}
+	rounds()
+	stored(old)
+	// A day that gets its first file while the loader runs.
+	later := put(day.AddDate(0, 0, -30), "2")
+	w.clock = w.clock.Add(pastEvery)
+	rounds()
+	stored(later)
+}

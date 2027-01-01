@@ -63,6 +63,9 @@ type loader struct {
 	ready  map[string]bool
 	// The same: rows of that stream came or went, and the days that hang on them are not found yet.
 	moved map[string]bool
+	// By the name of a source of the past: the days that it has files of, and when that was asked.
+	past   map[string][]time.Time
+	pastAt map[string]time.Time
 }
 
 // version names all that decides a file's rows beside its lines: the SQL, the list of what is kept
