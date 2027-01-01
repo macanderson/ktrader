@@ -74,7 +74,11 @@
     "@ktrader/db#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/vercel.json",
+        "$TURBO_ROOT$/terraform/live/data/buckets.tf"
+      ]
     },
     "web#test": {
       "dependsOn": ["transit"],

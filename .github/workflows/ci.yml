@@ -357,11 +357,23 @@ jobs:
             tf "$root" validate
             tf "$root" test
           done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh apps/lake/ask/answer.sh apps/lake/ask/lake .github/checks/tape-*.sh
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/data/tests/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh apps/lake/ask/answer.sh apps/lake/ask/lake .github/checks/tape-*.sh .github/checks/database-commit.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
       - name: The recorder of the coins that the machine builds knows its settings
         run: bash .github/checks/tape-coins-commit.sh
+
+  database-restore:
+    name: The database comes back from its backups
+    # The server in AWS has the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: A new server installs what is tried here
+        run: bash .github/checks/database-commit.sh
+      # Lost rows, a lost table, a lost machine and a lost disk, with the real Postgres and pgBackRest, no AWS.
+      - run: bash terraform/live/data/tests/restore.sh
 
   lake-server:
     name: The lake's server boots from an empty disk
@@ -591,6 +603,7 @@ jobs:
       - check
       - browser-tests
       - aws-templates
+      - database-restore
       - secrets
       - recorder-image
       - tape
