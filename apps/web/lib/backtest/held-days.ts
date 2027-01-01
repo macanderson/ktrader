@@ -31,7 +31,14 @@ async function through(
   by: CompressionStream | DecompressionStream
 ): Promise<Uint8Array> {
   const stream = new Blob([new Uint8Array(bytes)]).stream().pipeThrough(by)
-  return new Uint8Array(await new Response(stream).arrayBuffer())
+  const reader = stream.getReader()
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    parts.push(value)
+  }
+  return new Uint8Array(await new Blob(parts).arrayBuffer())
 }
 
 function unpack(packed: Uint8Array): MarketBars[] {
