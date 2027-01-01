@@ -127,19 +127,65 @@ jobs:
           uv run -q --no-project --python 3.13 --with httpx==0.29.0 --with pandas==3.1.2 --with pyarrow==27.0.0 \
             --with scipy==1.18.1 --with numpy==2.6.0 --with pytest==9.2.0 pytest research
 
+  migrations:
+    # Every other test of the database runs on PGlite, which has one session. This one runs on
+    # a real Postgres of the version of production: packages/db/scripts/upgrade-check.ts. The
+    # job always runs, because the check below needs its result, but does nothing when a
+    # change leaves the database alone.
+    name: Migrations on a real Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        # To renew the hash: docker buildx imagetools inspect postgres:18
+        image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+        env:
+          POSTGRES_PASSWORD: made-up
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready --host 127.0.0.1 --username postgres"
+          --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD^1 is main without this change: the base of a pull request's merge, or
+          # the commit before on main.
+          fetch-depth: 2
+      - name: Does this change the database?
+        id: db
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD -- packages/db .github/workflows/ci.yml)
+          echo "changed=${changed:+yes}" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.db.outputs.changed == 'yes'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.db.outputs.changed == 'yes'
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@ktrader/db..."
+        if: steps.db.outputs.changed == 'yes'
+      - name: The database of the commit before takes the new migrations
+        if: steps.db.outputs.changed == 'yes'
+        run: >-
+          pnpm --filter @ktrader/db exec tsx scripts/upgrade-check.ts
+          HEAD^1 postgres://postgres:made-up@127.0.0.1:5432/postgres
+
   check:
-    # One name for the parts, the build and the research tests, so that main can require it however many parts there are.
+    # One name for the parts, the build, the research tests and the migrations, so that main can require it however many parts there are.
     name: Lint, type-check, test, build
-    needs: [part, build, research]
+    needs: [part, build, research, migrations]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$PARTS $BUILD $RESEARCH" = "success success success"
+      - run: test "$PARTS $BUILD $RESEARCH $MIGRATIONS" = "success success success success"
         env:
           PARTS: ${{ needs.part.result }}
           BUILD: ${{ needs.build.result }}
           RESEARCH: ${{ needs.research.result }}
+          MIGRATIONS: ${{ needs.migrations.result }}
 
   browser:
     # The production build in a real browser. Each part builds and starts its own
