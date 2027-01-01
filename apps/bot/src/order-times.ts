@@ -1,6 +1,6 @@
 /**
  * How long an order takes from the index and the price to the exchange's answer. Seven
- * moments, by this computer's clock:
+ * moments, by the bot's clock:
  *
  * - `indexTs`: the second that the index reading in the odds describes.
  * - `indexHeardTs`: that reading came in. What passes before it is not the bot's.
@@ -9,6 +9,9 @@
  * - `savedTs`: the books with the order in them were safe.
  * - `sentTs`: the order was handed to the place to trade.
  * - `answeredTs`: the exchange had said something of the order, in its answer or on its stream.
+ *
+ * Two more say how fast the bot reacts (`packages/core/src/records/reaction.ts`): `lookTs`, when
+ * the look began that decided the order, and `exchangeTs`, when the exchange says it took the order in.
  *
  * An order that the gateway turned down itself has none of them (`OrderGateway.reachOf`): it
  * would count as answered at once. Every other order has them in the live log (`order_times`). The trader puts those of a signal's
@@ -45,21 +48,29 @@ export interface OrderMoments extends FiveTimes {
   /** Null when the rule had no odds, or while nobody can tell how old the reading is. */
   indexTs: number | null
   indexHeardTs: number | null
+  /** Left out when nobody told it, as for a sale. */
+  lookTs?: number
+  /** By the exchange's own clock. Left out until it has said so, and on paper. */
+  exchangeTs?: number
 }
 
 /** What the trader needs of `OrderTimes`. */
 export interface OrderClock {
-  /** Notes which index reading an order rests on: `MarketView.indexTs` of the coin's market. */
+  /**
+   * Notes which index reading an order rests on: `MarketView.indexTs` of the coin's market.
+   * `lookTs` is when the look began that decided it. Left out for a sale, which does not wait for the log.
+   */
   decided(
     clientId: string,
     coin: string | null,
-    indexTs: number | null | undefined
+    indexTs: number | null | undefined,
+    lookTs?: number
   ): void
   /** What is known of an order by now. Null for one that never left, or that left before a restart. */
   momentsOf(clientId: string): OrderMoments | null
 }
 
-type IndexMoments = Pick<OrderMoments, "indexTs" | "indexHeardTs">
+type IndexMoments = Pick<OrderMoments, "indexTs" | "indexHeardTs" | "lookTs">
 
 const NO_INDEX: IndexMoments = { indexTs: null, indexHeardTs: null }
 
@@ -67,6 +78,8 @@ const NO_INDEX: IndexMoments = { indexTs: null, indexHeardTs: null }
 const READINGS_KEPT_MS = 60_000
 /** Orders whose times are remembered: a bid can wait for minutes before it is over. */
 const ORDERS_KEPT = 1_000
+/** A time of the exchange further off than this is none. */
+const MOST_APART_MS = 3_600_000
 /** Orders whose saved books are held until the answer. A paper order whose run ends never gets one. */
 const NOTES_KEPT = 50
 
@@ -107,6 +120,8 @@ export class OrderTimes implements OrderClock {
   private readonly rests = new Map<string, IndexMoments>()
   /** By order, once it has left. */
   private readonly moments = new Map<string, OrderMoments>()
+  /** By order that has left: asks its gateway when the exchange took it in. The stream can tell of the order before that is known. */
+  private readonly taken = new Map<string, () => number | null>()
   /** By order, until its answer is here: looks up the save of its decision, and notes when the exchange spoke. */
   private readonly notes = new Map<
     string,
@@ -145,17 +160,27 @@ export class OrderTimes implements OrderClock {
   decided(
     clientId: string,
     coin: string | null,
-    indexTs: number | null | undefined
+    indexTs: number | null | undefined,
+    lookTs?: number
   ): void {
-    if (indexTs == null) return
+    if (indexTs == null && lookTs === undefined) return
     const indexHeardTs =
-      coin === null ? null : this.readings.get(readingKey(coin, indexTs))
-    this.rests.set(clientId, { indexTs, indexHeardTs: indexHeardTs ?? null })
+      coin === null || indexTs == null
+        ? null
+        : this.readings.get(readingKey(coin, indexTs))
+    this.rests.set(clientId, {
+      indexTs: indexTs ?? null,
+      indexHeardTs: indexHeardTs ?? null,
+      ...(lookTs !== undefined && { lookTs }),
+    })
     keepNewest(this.rests)
   }
 
   momentsOf(clientId: string): OrderMoments | null {
-    return this.moments.get(clientId) ?? null
+    const moments = this.moments.get(clientId)
+    if (!moments) return null
+    const exchangeTs = this.taken.get(clientId)?.() ?? null
+    return exchangeTs === null ? moments : { ...moments, exchangeTs }
   }
 
   /** The same store. It notes when the books are saved. */
@@ -184,12 +209,20 @@ export class OrderTimes implements OrderClock {
 
   /** Times every order that goes through this gateway from now on. For before anybody else listens to it. */
   follow(
-    gateway: Pick<OrderGateway, "place" | "onOrder" | "onFill" | "reachOf">
+    gateway: Pick<
+      OrderGateway,
+      "place" | "onOrder" | "onFill" | "reachOf" | "exchangeTsOf"
+    >
   ): void {
     const place = gateway.place.bind(gateway)
     const reachOf = (clientId: string): OrderReach =>
       gateway.reachOf?.(clientId) ?? "answered"
-    gateway.place = (request) => this.time(request, place, reachOf)
+    gateway.place = (request) => {
+      const { clientId } = request
+      this.taken.set(clientId, () => gateway.exchangeTsOf?.(clientId) ?? null)
+      keepNewest(this.taken)
+      return this.time(request, place, reachOf)
+    }
     gateway.onOrder(({ clientId, status }) => {
       if (status === "pending" || status === "unknown") return
       const reach = reachOf(clientId)
@@ -205,6 +238,7 @@ export class OrderTimes implements OrderClock {
   private forget(clientId: string): void {
     this.notes.delete(clientId)
     this.moments.delete(clientId)
+    this.taken.delete(clientId)
   }
 
   /** The stream can say what became of an order before its answer is here. */
@@ -256,7 +290,8 @@ export class OrderTimes implements OrderClock {
     const answer = place(request)
     const tell = (answeredTs: number | null): void => {
       this.notes.delete(clientId)
-      this.tell(clientId, note(answeredTs))
+      const moments = note(answeredTs)
+      this.tell(clientId, this.momentsOf(clientId) ?? moments)
     }
     answer.then(
       ({ status }) => {
@@ -277,11 +312,18 @@ export function lineTimes(
   moments: OrderMoments | null
 ): OrderLineTimes | undefined {
   if (moments === null) return undefined
-  const { indexTs, indexHeardTs, sentTs, answeredTs } = moments
+  const { indexTs, indexHeardTs, lookTs, sentTs, exchangeTs, answeredTs } =
+    moments
   return {
     ...(indexTs !== null && { indexTs: Math.round(indexTs) }),
     ...(indexHeardTs !== null && { indexHeardTs: Math.round(indexHeardTs) }),
+    ...(lookTs !== undefined && { lookTs: Math.round(lookTs) }),
     sentTs: Math.round(sentTs),
+    // It comes from outside. A wrong one may never keep the line out of the log.
+    ...(exchangeTs !== undefined &&
+      Math.abs(exchangeTs - sentTs) < MOST_APART_MS && {
+        exchangeTs: Math.round(exchangeTs),
+      }),
     ...(answeredTs !== null && { answeredTs: Math.round(answeredTs) }),
   }
 }

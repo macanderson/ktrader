@@ -4213,7 +4213,8 @@ export class Trader {
         this.options.orderClock?.decided(
           request.clientId,
           coinOf(spec),
-          view.indexTs
+          view.indexTs,
+          request.reduceOnly ? undefined : now
         )
         look.sends.push(request)
       }

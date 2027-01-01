@@ -62,6 +62,7 @@ import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
 import { Crew } from "./crew"
 import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
+import { FrameTimes } from "./frame-times"
 import {
   createNewsReader,
   hoursNews,
@@ -185,6 +186,8 @@ export interface ThreadPlace {
 interface RunningBot {
   trader: Trader
   wake: () => void
+  /** `LookLoop.wouldLook`. */
+  wouldLook: (begins: () => void) => void
   isAbout: (event: LiveEvent) => boolean
   /** Resolves when it has handed over. */
   ended: Promise<void>
@@ -476,11 +479,29 @@ export async function runBot(
       steady: () => clock.measure.base(),
       log,
     })
+    const frameTimes = new FrameTimes({
+      clock,
+      steady: () => clock.measure.base(),
+      clockGapMs: () => clock.gapMs(),
+      bots: () =>
+        [...bots].flatMap(([id, { trader, wouldLook }]) =>
+          trader.state?.run?.endedTs === null
+            ? [{ wouldLook, keep: (one) => turnLogs.get(id)?.addFrame(one) }]
+            : []
+        ),
+    })
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
           ...key,
-          watchExchanges,
+          watchExchanges: (asked) =>
+            watchExchanges({
+              ...asked,
+              onQuote(quote) {
+                frameTimes.hear()
+                asked.onQuote(quote)
+              },
+            }),
           of,
           budget,
           clock,
@@ -810,6 +831,9 @@ export async function runBot(
         wake: () => {
           loop.wake()
         },
+        wouldLook: (begins) => {
+          loop.wouldLook(begins)
+        },
         isAbout: (event) => followed.isAbout(event, needed),
         ended: ready
           .then(() => loop.run())
@@ -896,6 +920,7 @@ export async function runBot(
     selfLearning?.stop()
     stopRefreshing()
     stopBeating()
+    frameTimes.stop()
     stopAsking()
     leave()
     desk.stop()
