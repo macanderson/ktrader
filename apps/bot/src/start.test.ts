@@ -779,7 +779,11 @@ describe("the clock of the bot's computer", () => {
     await start(bot)
     await bot.run(1_000)
     const before = await status(bot)
-    expect(before?.lateMessages).toEqual({ longestPauseMs: 0, spell: null })
+    expect(before?.lateMessages).toEqual({
+      longestPauseMs: 0,
+      spell: null,
+      thread: "paper-1",
+    })
     bot.tellDelay(35_000)
     await bot.run(5_000)
     expect(await status(bot)).toEqual(before)

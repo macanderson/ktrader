@@ -68,6 +68,7 @@
  * @property {Pick<StandIn, "key" | "job">[]} standsIn What the owner was told that the bot's server learns in place of the web app. Empty once the web app learns all of it again.
  * @property {number} noMemoryTs The end of the learning for want of memory that the owner was told of last.
  * @property {Record<string, SideMemory>} bots By the ids of the bots (`@ktrader/core/bots/list`).
+ * @property {Record<string, number>} threads `lateTs` as in `SideMemory`, of the threads in `Facts.threads`.
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
  * @property {string | null} ready The version that the owner was told of.
@@ -90,9 +91,14 @@
  * @property {number | null} startedTs When the owner last pressed Start. Null when nobody can tell.
  * @property {string} [name] What the messages call the bot. Left out for the two in `NAMES`.
  *
+ * @typedef {object} ThreadFacts A thread of paper bots that no watched bot is in.
+ * @property {BotStatus} status The newest one of its bots. They say the same of the thread.
+ * @property {string[]} bots The names of its bots.
+ *
  * @typedef {object} Facts
  * @property {number} now
  * @property {Record<string, SideFacts>} bots By their ids.
+ * @property {Record<string, ThreadFacts> | null} [threads] By their names. Null when nobody can tell.
  * @property {ServerFacts | null} server
  * @property {BotRelease | null} release
  * @property {Health | null} [health]
@@ -145,6 +151,7 @@ const NOTHING = {
   standsIn: [],
   noMemoryTs: 0,
   bots: {},
+  threads: {},
   server: null,
   restartedTs: 0,
   ready: null,
@@ -206,6 +213,70 @@ const nextAfter = (reason) =>
 const REPEATS =
   "The bot goes on by itself each time, and the reason comes back. The next message comes once a run has gone on for an hour, or when the bot does not get back at all."
 
+/** @param {string} id @param {string} name @param {string} about @param {string} title @param {string[]} lines @returns {Message} */
+const messageOf = (id, name, about, title, lines) => ({
+  id: `${id}-${about}`.replaceAll(/[^\w.-]/g, "-"),
+  subject: `ktrader: ${name.replace("The", "the")} ${title}`,
+  text: lines.filter(Boolean).join("\n\n"),
+})
+
+/**
+ * Late messages of Kalshi come in spells. One message stands for all of them until an hour went well.
+ *
+ * @param {string} id
+ * @param {string} name
+ * @param {BotStatus} status
+ * @param {number} toldTs `lateTs` of the memory.
+ * @param {number} now
+ * @param {readonly string[]} [inThread] The names of the bots, when this is about a thread and not about one bot.
+ * @returns {{ lateTs: number, messages: Message[] }}
+ */
+function newsOfLate(id, name, status, toldTs, now, inThread) {
+  const { spell } = status.lateMessages ?? { spell: null }
+  const lastTs = Math.max(toldTs, spell?.lastTs ?? 0)
+  // A bot that is silent, or too old to say it, does not say that all is well.
+  const isWell =
+    status.lateMessages !== undefined && status.heartbeatTs - lastTs >= HOUR
+  if (toldTs > 0)
+    return isWell
+      ? {
+          lateTs: 0,
+          messages: [
+            messageOf(
+              id,
+              name,
+              `hears-in-time-${now}`,
+              "hears Kalshi in time again",
+              [
+                "No message of Kalshi has come late for an hour. You do not have to do anything.",
+              ]
+            ),
+          ],
+        }
+      : { lateTs: lastTs, messages: [] }
+  if (!spell || isWell || spell.lateMs <= MESSAGES_LATE_MS)
+    return { lateTs: 0, messages: [] }
+  const [misses, whose] = inThread
+    ? [
+        `Its bots buy nothing on prices that are too old, so they may miss trades. They are ${listed(inThread)}.`,
+        "The thread",
+      ]
+    : [
+        "It buys nothing on prices that are too old, so it may miss trades.",
+        "The bot's thread",
+      ]
+  return {
+    lateTs: lastTs,
+    messages: [
+      messageOf(id, name, `hears-late-${spell.sinceTs}`, "hears Kalshi late", [
+        `Since ${moment(spell.sinceTs)} Kalshi's messages have reached ${name.replace("The", "the")} late for ${Math.round(spell.lateMs / 1_000)} seconds in all, by up to ${(spell.worstMs / 1_000).toFixed(1)} seconds. ${misses}`,
+        `${whose} had work for ${spell.busy}% of the time since then and a processor for ${spell.processor}%. "What to do when an alarm goes off" in docs/operations.md says what that means.`,
+        "Another message comes when none has been late for an hour.",
+      ]),
+    ],
+  }
+}
+
 /**
  * @param {string} id
  * @param {SideFacts} facts
@@ -219,11 +290,7 @@ function newsOfBot(id, { status, before, startedTs, ...facts }, memory, now) {
   const messages = []
   /** @type {(about: string, title: string, lines: string[]) => void} */
   const say = (about, title, lines) => {
-    messages.push({
-      id: `${id}-${about}`.replaceAll(/[^\w.-]/g, "-"),
-      subject: `ktrader: ${name.replace("The", "the")} ${title}`,
-      text: lines.filter(Boolean).join("\n\n"),
-    })
+    messages.push(messageOf(id, name, about, title, lines))
   }
   const { runId, stopReason, state, note, problem, armedUntil } = status
   const isOn = runId !== null && stopReason === null
@@ -391,33 +458,10 @@ function newsOfBot(id, { status, before, startedTs, ...facts }, memory, now) {
       `${status.cashStuck ?? "This version of the bot moves no money."} It buys nothing until the money is there. You can move it yourself: ${MOVE_CASH}. After that the bot goes on by itself.`,
     ])
 
-  // Late ones come in spells. One message stands for all of them until an hour went well.
-  // What the bot `paper` says here holds for each bot on paper of its thread (`PAPER_BOTS_A_THREAD`).
-  const { spell } = status.lateMessages ?? { spell: null }
-  const lateTs = spell?.lastTs ?? 0
-  // A bot that is silent, or too old to say it, does not say that all is well.
-  const isWell =
-    status.lateMessages !== undefined &&
-    status.heartbeatTs - Math.max(memory.lateTs, lateTs) >= HOUR
-  next.lateTs = memory.lateTs && Math.max(memory.lateTs, lateTs)
-  if (memory.lateTs > 0 && isWell) {
-    next.lateTs = 0
-    say(`hears-in-time-${now}`, "hears Kalshi in time again", [
-      "No message of Kalshi has come late for an hour. You do not have to do anything.",
-    ])
-  } else if (
-    memory.lateTs === 0 &&
-    spell &&
-    !isWell &&
-    spell.lateMs > MESSAGES_LATE_MS
-  ) {
-    next.lateTs = lateTs
-    say(`hears-late-${spell.sinceTs}`, "hears Kalshi late", [
-      `Since ${moment(spell.sinceTs)} Kalshi's messages have reached ${name.replace("The", "the")} late for ${Math.round(spell.lateMs / 1_000)} seconds in all, by up to ${(spell.worstMs / 1_000).toFixed(1)} seconds. It buys nothing on prices that are too old, so it may miss trades.`,
-      `The bot's thread had work for ${spell.busy}% of the time since then and a processor for ${spell.processor}%. "What to do when an alarm goes off" in docs/operations.md says what that means.`,
-      "Another message comes when none has been late for an hour.",
-    ])
-  }
+  // What the bot `paper` says here holds for each bot of its thread. `Facts.threads` has the others.
+  const late = newsOfLate(id, name, status, memory.lateTs, now)
+  next.lateTs = late.lateTs
+  messages.push(...late.messages)
   return { memory: next, messages }
 }
 
@@ -734,7 +778,7 @@ function newsOfWebApp({ body }, heard) {
  */
 export function newsFor(
   memory,
-  { now, bots, server, release, health, learning }
+  { now, bots, threads = null, server, release, health, learning }
 ) {
   /** @type {Memory} */
   const next = { ...memory, bots: { ...memory.bots } }
@@ -764,6 +808,16 @@ export function newsFor(
       })
     if (isRestart) next.restartedTs = now
     next.server = server
+  }
+
+  // Only the threads that are there now: one that is gone never hears in time again.
+  if (threads) next.threads = {}
+  for (const [id, { status, bots: names }] of Object.entries(threads ?? {})) {
+    const name = `The thread ${id} of paper bots`
+    const toldTs = memory.threads[id] ?? 0
+    const news = newsOfLate(id, name, status, toldTs, now, names)
+    next.threads[id] = news.lateTs
+    messages.push(...news.messages)
   }
 
   for (const [id, facts] of Object.entries(bots)) {

@@ -602,7 +602,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `learnerOutOfMemoryTs`                                            | When memory ran out for the process that learns in place of the web app. Gone once one ends well or the web app learns again |
 | `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500                        |
 | `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot                                |
-| `lateMessages`                                                    | When Kalshi's messages last came late on any connection, and the thread's longest pause. Not from an older bot               |
+| `lateMessages`                                                    | When Kalshi's messages last came late on any connection, the thread's longest pause and name. Not from an older bot          |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                                                    |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                                                  |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                                            |
