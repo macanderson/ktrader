@@ -502,6 +502,16 @@ takes them only from the worker of the last result. When they cannot be worked o
 page says so and the result stands. The sentences are in
 `apps/web/lib/backtest/checks.ts`.
 
+A run over years never has all of its markets in memory. The page, `backtest_run` and every
+other caller of `runTicket` hold the days packed and compressed (`lib/backtest/held-days.ts`)
+and unpack one after another for `startBacktest`, then once more for `startChecks`. Those two
+are the engine: `runBacktest` and `runChecks` give them all markets as one day. What a run has
+to know of every market before the first one trades, such as its first open and its longest
+bar, is taken from each day as it arrives (`factsOf`). A day of hourly levels takes about 2 MB
+as markets and a tenth of that compressed. `sim/day-by-day.test.ts` holds the two ways together
+to the last unit, and `held-days.test.ts` shows that a day is let go once it is traded. Code in
+the engine that keeps a market, or a view of its columns, undoes this: copy the numbers.
+
 `runBacktest` takes no period and reports no progress, on purpose:
 
 - **No period.** The server decides which days a run may load, and the run gets the
