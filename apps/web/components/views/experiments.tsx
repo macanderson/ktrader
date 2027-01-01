@@ -18,6 +18,7 @@ import Link from "next/link"
 import {
   experimentPath,
   type ExperimentsAsked,
+  type ExperimentsHome,
   experimentsPath,
 } from "@/app/research/address"
 import { ExperimentsFilter } from "@/app/research/filter"
@@ -73,10 +74,12 @@ export function ExperimentsView({
   page,
   asked,
   isPractice = false,
+  home,
 }: {
   page: ExperimentsPage
   asked: ExperimentsAsked
   isPractice?: boolean
+  home?: ExperimentsHome
 }) {
   const { experiments, subjects, older } = page
   const all = subjects.reduce((sum, one) => sum + one.experiments, 0)
@@ -97,7 +100,7 @@ export function ExperimentsView({
       action={
         isOlder && (
           <MoreLink
-            href={experimentsPath({ ...asked, before: null }, isPractice)}
+            href={experimentsPath({ ...asked, before: null }, isPractice, home)}
           >
             Newest
           </MoreLink>
@@ -108,7 +111,7 @@ export function ExperimentsView({
         <p className="mb-4 text-ui text-muted-foreground">
           Lines of the old record that belong to{" "}
           <Link
-            href={experimentPath(asked.partOf, isPractice)}
+            href={experimentPath(asked.partOf, isPractice, home)}
             className="rounded-md break-all underline underline-offset-4 touch-target hover:text-foreground"
           >
             {asked.partOf}
@@ -122,12 +125,17 @@ export function ExperimentsView({
         asked={asked}
         subjects={subjects}
         isPractice={isPractice}
+        home={home}
       />
       {experiments.length > 0 ? (
         <ul className="divide-y rounded-xl border bg-card">
           {experiments.map((one) => (
             <li key={one.id}>
-              <ExperimentRow experiment={one} isPractice={isPractice} />
+              <ExperimentRow
+                experiment={one}
+                isPractice={isPractice}
+                home={home}
+              />
             </li>
           ))}
         </ul>
@@ -153,7 +161,11 @@ export function ExperimentsView({
       {older !== null && (
         <nav aria-label="More experiments" className="mt-4 flex justify-end">
           <MoreLink
-            href={experimentsPath({ ...asked, before: older }, isPractice)}
+            href={experimentsPath(
+              { ...asked, before: older },
+              isPractice,
+              home
+            )}
           >
             Older experiments
           </MoreLink>
@@ -166,9 +178,11 @@ export function ExperimentsView({
 function ExperimentRow({
   experiment: one,
   isPractice,
+  home,
 }: {
   experiment: ShortExperiment
   isPractice: boolean
+  home?: ExperimentsHome
 }) {
   return (
     <article className="relative grid gap-2 px-4 py-4 hover:bg-muted/50 md:px-5">
@@ -176,7 +190,7 @@ function ExperimentRow({
         <h3 className="min-w-0 font-semibold break-words">
           {/* The whole row leads to the experiment, and the title is what the link is called. */}
           <Link
-            href={experimentPath(one.id, isPractice)}
+            href={experimentPath(one.id, isPractice, home)}
             className="rounded-md after:absolute after:inset-0"
           >
             {one.title}
