@@ -235,6 +235,7 @@ up most:
 | [Agent](docs/agent.md)               | The in-app agent, MCP, the command line and its rules |
 | [Scheduled jobs](docs/jobs.md)       | The scheduled jobs and when they run                  |
 | [Running it](docs/operations.md)     | What watches what, and what to do when it fails       |
+| [After a loss](docs/restore.md)      | How the database and the documents come back          |
 | [Recorder](apps/recorder/README.md)  | What is recorded, and how to run it                   |
 | [Decisions](docs/adr/README.md)      | What was decided, why, and what was turned down       |
 | [Brand](docs/brand/README.md)        | Logo, colors, voice and templates                     |
