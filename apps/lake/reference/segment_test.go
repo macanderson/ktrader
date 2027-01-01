@@ -140,6 +140,7 @@ func TestAWriteThatFailsCostsNeitherTheLinesBeforeNorTheNextWrite(t *testing.T) 
 	if err := write(0, `{"n":1}`); err != nil {
 		t.Fatal(err)
 	}
+	before := out.open["markets"].synced
 	fill(out, "markets", 5)
 	if err := write(time.Second, `{"n":2}`); !errors.Is(err, syscall.ENOSPC) {
 		t.Fatalf("the disk was full and write says %v", err)
@@ -147,6 +148,10 @@ func TestAWriteThatFailsCostsNeitherTheLinesBeforeNorTheNextWrite(t *testing.T) 
 	cut := filepath.Join(dir, "date=2026-12-31", "hour=12", "stream=markets", fmt.Sprint(at.UnixNano())) + cutEnd
 	if !slices.Equal(closed, []string{cut}) {
 		t.Fatalf("handed on after the failure: %v, want the file with the line before it, %s", closed, cut)
+	}
+	// The half answer behind the last sync is gone, or its lines could come twice.
+	if info, err := os.Stat(cut); err != nil || info.Size() != before {
+		t.Fatalf("the cut file is %v, want the %d bytes of its last sync: %v", info, before, err)
 	}
 	// The disk has room again, in the same five minutes.
 	if err := write(2*time.Second, `{"n":2}`); err != nil {
