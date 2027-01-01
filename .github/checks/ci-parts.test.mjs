@@ -27,7 +27,12 @@ const planned = (args) => {
       execFileSync(
         "pnpm",
         ["exec", "turbo", "run", ...args.split(" "), "--dry=json"],
-        { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+        {
+          ...{ cwd: ROOT, encoding: "utf8" },
+          stdio: ["ignore", "pipe", "ignore"],
+          // The plan names every file that goes into a task, and has outgrown Node's 1 MiB.
+          maxBuffer: 64 * 1024 * 1024,
+        }
       )
     )
     // Turbo also lists a workspace that has no script for the task.
