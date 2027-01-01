@@ -45,7 +45,9 @@ export function readShiftSettings(env: Env): ShiftSettings {
   }
   const families = names("RECORDER_FAMILIES", FIRST_FAMILIES)
 
-  let indexIds: Record<string, string> = { ...INDEX_IDS }
+  let indexIds: Record<string, string> = Object.fromEntries(
+    COINS.map((coin) => [coin, INDEX_IDS[coin]])
+  )
   const ids = env.RECORDER_INDEX_IDS?.trim() ?? ""
   if (ids !== "") {
     const pairs = ids.split(",").map((pair) => pair.trim().split("="))
