@@ -1356,13 +1356,25 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
+      "Changes the bankroll that suggestions are sized for, the share of the Kelly stake they take, the largest trade they suggest, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
         bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
-        risk: z.enum(["careful", "standard"]).optional(),
+        kellySharePercent: z
+          .number()
+          .min(0.01)
+          .max(Number.MAX_SAFE_INTEGER / 100)
+          .optional()
+          .describe("Percent of the Kelly stake. 100 is the whole stake."),
+        maxTradeDollars: z
+          .number()
+          .min(0.01)
+          .max(MOST.dollars)
+          .nullable()
+          .optional()
+          .describe("A larger suggestion is cut to this. Null for no cap."),
         falseAlarms: z
           .enum(FALSE_ALARM_CHOICES)
           .optional()
@@ -1372,10 +1384,7 @@ export const CAPABILITIES = {
         mailWhenInDoubt: z.boolean().optional(),
       })
       .refine(
-        ({ bankrollDollars, risk, falseAlarms, mailWhenInDoubt }) =>
-          [bankrollDollars, risk, falseAlarms, mailWhenInDoubt].some(
-            (one) => one !== undefined
-          ),
+        (given) => Object.values(given).some((one) => one !== undefined),
         "Give at least one setting."
       ),
   }),

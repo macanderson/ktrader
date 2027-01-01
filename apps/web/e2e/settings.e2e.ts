@@ -137,6 +137,47 @@ test("alerts are switched on for this browser and stay on", async ({
   await expect(sound).toBeChecked()
 })
 
+// The browser's speaker and its notifications are stood in for: what a person hears and sees is theirs to check.
+test("an alert can be tried: a sound plays and a notification is shown", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const tried = { tones: 0, shown: [] as string[] }
+    class StandIn {
+      static permission = "granted"
+      static requestPermission = () => Promise.resolve("granted")
+      constructor(title: string) {
+        tried.shown.push(title)
+      }
+    }
+    const start = OscillatorNode.prototype.start
+    OscillatorNode.prototype.start = function (when) {
+      tried.tones += 1
+      start.call(this, when)
+    }
+    Object.assign(window, { Notification: StandIn, tried })
+  })
+  await openPage(page, "/settings/alerts")
+  const tried = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { tried: { tones: number; shown: string[] } })
+          .tried
+    )
+  const show = page.getByRole("button", { name: "Show a notification" })
+  await expect(show).toBeDisabled()
+
+  await page.getByRole("button", { name: "Play a sound" }).click()
+  await expect.poll(async () => (await tried()).tones).toBe(2)
+
+  await page.getByRole("switch", { name: "Browser notifications" }).click()
+  await show.click()
+  await expect(
+    page.getByText("Sent. If you do not see it", { exact: false })
+  ).toBeVisible()
+  expect((await tried()).shown).toContain("Notifications are on")
+})
+
 test("on a page with settings of both kinds each group says where its own are kept", async ({
   page,
 }) => {
