@@ -606,6 +606,21 @@ export const CAPABILITIES = {
         .describe("Paper or real money alone. Left out: both."),
     }),
   }),
+  strategy_catalog: capability({
+    title: "List the catalog's strategies",
+    description:
+      "What the Strategies tab of the Lab shows: the strategies of the code catalog, with every version, its rule in words and whether the owner deleted it, and no result. strategies_list ranks them by results, and strategy_read has those of one version.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      id: z
+        .string()
+        .regex(/^[a-z0-9-]{1,60}$/)
+        .nullable()
+        .default(null)
+        .describe("One strategy, as learned-odds. Null for all."),
+    }),
+  }),
   strategy_read: capability({
     title: "Read a strategy",
     description:

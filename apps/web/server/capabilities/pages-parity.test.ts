@@ -107,6 +107,11 @@ const PAGES: Record<
   backtest: { names: ["backtest_setup"], reader: "readSetup" },
   journal: { names: ["journal_read"], reader: "readJournal" },
   lab: { names: ["lab_read"], reader: "readLab" },
+  labStrategies: {
+    names: ["strategy_catalog"],
+    reader: "readLabStrategies",
+  },
+  labStrategy: { names: ["strategy_catalog"], reader: "readLabStrategy" },
   news: { names: ["news_read"], reader: "readNews" },
   flow: {
     names: ["flow_history"],
