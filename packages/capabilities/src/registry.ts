@@ -171,6 +171,16 @@ const MOST = {
   contractsOfATrade: 2_147_483_647,
   seconds: Number.MAX_SAFE_INTEGER / 1_000,
 } as const
+
+/**
+ * What the settings page refuses as well. Without it a finer number would be rounded when saved,
+ * and the log of changes would name another one than was kept.
+ */
+const inHundredths = (number: z.ZodNumber) =>
+  number.refine(
+    (value) => Number(value.toFixed(2)) === value,
+    "Enter at most 2 digits after the point."
+  )
 const amount = (what: string) =>
   z
     .number()
@@ -1361,17 +1371,18 @@ export const CAPABILITIES = {
     effect: "setting",
     input: z
       .strictObject({
-        bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
-        kellySharePercent: z
-          .number()
-          .min(0.01)
-          .max(Number.MAX_SAFE_INTEGER / 100)
+        bankrollDollars: inHundredths(
+          z.number().positive().max(MOST.dollars)
+        ).optional(),
+        kellySharePercent: inHundredths(
+          z
+            .number()
+            .min(0.01)
+            .max(Number.MAX_SAFE_INTEGER / 100)
+        )
           .optional()
           .describe("Percent of the Kelly stake. 100 is the whole stake."),
-        maxTradeDollars: z
-          .number()
-          .min(0.01)
-          .max(MOST.dollars)
+        maxTradeDollars: inHundredths(z.number().min(0.01).max(MOST.dollars))
           .nullable()
           .optional()
           .describe("A larger suggestion is cut to this. Null for no cap."),

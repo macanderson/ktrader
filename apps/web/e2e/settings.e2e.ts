@@ -170,12 +170,14 @@ test("an alert can be tried: a sound plays and a notification is shown", async (
   await page.getByRole("button", { name: "Play a sound" }).click()
   await expect.poll(async () => (await tried()).tones).toBe(2)
 
+  // Turning the switch on shows a notification of its own, so only one more counts for the button.
   await page.getByRole("switch", { name: "Browser notifications" }).click()
+  await expect.poll(async () => (await tried()).shown.length).toBe(1)
   await show.click()
+  await expect.poll(async () => (await tried()).shown.length).toBe(2)
   await expect(
     page.getByText("Sent. If you do not see it", { exact: false })
   ).toBeVisible()
-  expect((await tried()).shown).toContain("Notifications are on")
 })
 
 test("on a page with settings of both kinds each group says where its own are kept", async ({

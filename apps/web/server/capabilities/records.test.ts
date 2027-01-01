@@ -98,9 +98,26 @@ it("saves the size and the largest trade as the settings page does", async () =>
   expect((await ask("settings_read", {})).saved).toEqual({
     ...{ bankrollDollars: 500, kellySharePercent: 250, maxTradeDollars: null },
   })
-  expect(
-    await invoke("settings_save", { maxTradeDollars: 1.005 }, asker)
-  ).toMatchObject({ ok: false, refusal: { error: /whole cents/ } })
+})
+
+it("refuses what the settings page refuses: more than 2 digits after the point", async () => {
+  for (const given of [
+    { bankrollDollars: 100.000_000_4 },
+    { kellySharePercent: 12.345 },
+    { kellySharePercent: 0.014 },
+    { maxTradeDollars: 1.005 },
+    { maxTradeDollars: 25.000_000_1 },
+  ])
+    expect(await invoke("settings_save", given, asker)).toEqual({
+      ...{ ok: false, status: 400 },
+      refusal: {
+        reason: "bad_input",
+        error: expect.stringContaining(
+          "Enter at most 2 digits after the point."
+        ) as string,
+      },
+    })
+  expect((await ask("settings_read", {})).saved).toEqual({})
 })
 
 it("pages through the journal without leaving a prediction out", async () => {
