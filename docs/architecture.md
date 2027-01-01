@@ -43,13 +43,11 @@ flowchart LR
 The rows of `apps/engine`, `apps/stream`, `packages/contracts`, `packages/billing`,
 `packages/vault` and `packages/platform-tests` are in `docs/platform.md`.
 `packages/eslint-config` and `packages/typescript-config` hold the settings of the tools.
-`apps/tape`, `apps/lake` and `apps/widget` are outside the pnpm workspace. Lint goes by
-`packages/eslint-config/boundaries.js`, which also lists the imports that still break these rules,
-and its test compares it with every row of both tables.
+`apps/tape`, `apps/lake` and `apps/widget` are outside the pnpm workspace.
 
-Lint and the tests of `packages/eslint-config` enforce this table from
-`packages/eslint-config/boundaries.js`. The web app may import the recorder only in the files that
-`EXCEPTIONS` there names.
+Lint enforces these tables from `packages/eslint-config/boundaries.js`, and a test there compares
+it with every row of both. `EXCEPTIONS` in it lists the imports that still break them: the web app
+may import the recorder only in the files named there.
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
