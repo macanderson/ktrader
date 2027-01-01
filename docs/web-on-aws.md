@@ -109,6 +109,9 @@ itself: its commit stands in `/etc/ktrader/web.refused`, and the next commit is 
 `systemctl disable --now ktrader-web-follow.timer`, on both servers. A later `ktrader-web update` leaves it off,
 `ktrader-web.sh setup` by hand switches it on again.
 
+Each image takes 1.5 GB of the disk, and an update takes the earlier ones away before it fetches the next (`tidy`). The
+log saying "no space left on device" means that something else fills it: `docker system df` and `du -xh --max-depth=2 /var`.
+
 Vercel builds the pages as soon as the merge is there, so they are some minutes ahead of the backend.
 
 ## Move the jobs
