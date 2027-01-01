@@ -438,7 +438,7 @@ jobs:
           go vet ./...
           go test -race ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/past
-  
+
   lake:
     name: The lake turns every recorded line into a row and back
     runs-on: ubuntu-latest
