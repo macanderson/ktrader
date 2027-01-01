@@ -5,7 +5,10 @@ import type {
 } from "@ktrader/core/strategy/against-test"
 import { COMPARE_DAYS, COMPARE_TRADES } from "@ktrader/core/strategy/compare"
 
-import type { RunTotals } from "./api"
+import type { RunAgainst, RunTotals } from "./api"
+
+export const NO_STRATEGY =
+  "No strategy of this run is set to trade these contracts, so there is nothing to compare with."
 
 export const PACE_WORDS: Record<TradeRatio["verdict"], string> = {
   too_early: "Too early to tell",
@@ -39,9 +42,10 @@ export const overOrUnder = (
 
 /** Why one of the numbers is not there, or how long until it says more. Null when there is nothing to add. */
 export function againstNote(
-  against: AgainstTest | null,
+  against: RunAgainst,
   { stats: { settled } }: Pick<RunTotals, "stats">
 ): string | null {
+  if (against === "no_strategy") return NO_STRATEGY
   if (against === null)
     return "The tests could not be read right now, so there is nothing to compare with."
   if (against.testedEdge === null)

@@ -2,6 +2,7 @@
 
 import type { Order } from "@ktrader/core"
 import { contractsText, isSaleOrder } from "@ktrader/core/orders"
+import type { ContractChoice } from "@ktrader/kalshi/contract-choice"
 import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
@@ -66,6 +67,7 @@ const CHART_ROOM = "lg:min-h-64"
 /** Everything that is over: results, orders and what was written down. */
 export function HistoryTab({
   data: { reading, history, check },
+  choice,
   failed,
   now,
   busy,
@@ -74,6 +76,8 @@ export function HistoryTab({
   report,
 }: {
   data: BotData
+  /** The contracts that the history is about. */
+  choice: ContractChoice
   failed: string | null
   now: number
   busy: BotBusy
@@ -89,6 +93,7 @@ export function HistoryTab({
         record={history?.record ?? null}
         own={history?.own ?? null}
         failed={failed}
+        choice={choice}
       />
       <BooksPanel books={history?.books} side={reading.side} failed={failed} />
       <EndedPaperRuns status={reading.status} />

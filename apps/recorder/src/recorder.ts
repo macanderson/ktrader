@@ -376,12 +376,13 @@ export class Recorder {
     const { made } = this
     try {
       if (made.feeds) {
-        const stamp = { ts: null, seenTs: this.now() }
-        for (const stream of this.streams)
-          this.write(stream, { t: "stop", ...stamp, reason })
+        // First the feeds: what they still settle about a book belongs before the line that says it is over.
         this.kalshi.stop()
         this.index.stop()
         this.spot.stop()
+        const stamp = { ts: null, seenTs: this.now() }
+        for (const stream of this.streams)
+          this.write(stream, { t: "stop", ...stamp, reason })
       }
       if (made.journal) await this.journal.close()
       if (made.archive) await this.archive.stop()

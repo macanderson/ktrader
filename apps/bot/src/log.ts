@@ -52,6 +52,8 @@ export type LogEvent =
   | "rule_turn"
   | "look_failed"
   | "look_slow"
+  | "thread_paused"
+  | "messages_late"
   | "signal_log_checked"
   | "signal_log_failed"
   | "signal_log_restarted"

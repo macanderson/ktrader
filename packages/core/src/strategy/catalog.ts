@@ -17,6 +17,7 @@ import {
   ABOVE_98_STOP_65,
 } from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
+import { onceForEach } from "../rules/hash"
 import { IDEAS } from "../rules/ideas"
 import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import {
@@ -66,8 +67,9 @@ export const CONTRACT_TYPES: Record<RuleMarket, string> = {
  * The name of what a rule does, whatever its size. Two rules with the same name are
  * the same strategy version, so runs and tests of any size count for it.
  */
-export const bodyHash = (rule: Rule): string =>
+export const bodyHash = onceForEach((rule: Rule): string =>
   contentHash(toBody(rule, CONTRACT_TYPES[rule.market]))
+)
 
 /**
  * The name of a set of strategies in one account: each strategy (`bodyHash`), what it

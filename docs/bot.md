@@ -101,7 +101,9 @@ of `@ktrader/db`). Without that document there are the two bots from before the 
 the ids `real` and `paper`. They stay on it. Every other bot has an id like `b0a9z1`.
 
 **Paper bots.** Each has an account of its own, and any of them may trade the same
-markets. They share the first thread of the process.
+markets. Ten of them share a thread (`PAPER_BOTS_A_THREAD` in `apps/bot/src/crew.ts`). The first
+thread of the process runs the first ten and reads the list of bots for all threads. A paper bot
+keeps its thread until the process ends.
 
 **Every strategy version has a paper bot of its own**, so that its trades on prices of the day can
 be held against its tests (the owner's decision of 30 December 2026). `versionBots` in
@@ -585,6 +587,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `learnerOutOfMemoryTs`                                            | When memory ran out for the process that learns in place of the web app. Gone once one ends well or the web app learns again |
 | `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500                        |
 | `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot                                |
+| `lateMessages`                                                    | When Kalshi's messages last came late on any connection, and the thread's longest pause. Not from an older bot               |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                                                    |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                                                  |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                                            |
@@ -949,6 +952,13 @@ strategy or no list explains has a row too. The bot writes its profit curve down
 together, so the curve of a choice is made of its results (`listLegTallies` of that run and
 `records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
 lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
+On the Bot page one bar chooses, and the choice stands in the address. It narrows the "Profit and
+loss" tab (`GET /api/bots/run` takes the same three, and `run.every` has the sums of the run's
+contracts all together) and the History tab. "Now" and the settings are never narrowed: nor is the
+alert of a buy, which reads `log.orderLines`, the lines about an order of every contract. The signs of
+the watch under "Profit and loss" are about every strategy too. The agent
+narrows a run the same way with `bot_ledger`. A run without a strategy for the chosen contracts has
+`against: "no_strategy"` and no months. "Strategies and contracts" in the trade record is the table of `record.all.parts`.
 
 **Checked against Kalshi.** A job of the web app compares every finished day with Kalshi
 ("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the
@@ -1252,18 +1262,9 @@ does this every 2,000 lines and once a day while it trades.
 
 **Reading every line.** On the Bot page, press **Check every line** in the panel
 **Signal log**. With the lines of some years that takes minutes. On the server it
-takes no page. `sudo ktrader-bot status` says in which place the bot runs. For place
-`a`:
-
-```bash
-sudo docker run --rm --read-only --tmpfs /tmp --memory 512m \
-  --cap-drop ALL --security-opt no-new-privileges \
-  --volume /run/ktrader/bot-a.env:/run/ktrader/bot.env:ro ktrader-bot:a \
-  node --env-file=/run/ktrader/bot.env --import tsx src/check-log.ts
-```
-
-It reads both logs, the paper bot's and the one of the bot with real money, and says
-for each how many lines it read and with which hash the log ends. The bot trades on.
+takes no page: `sudo ktrader-bot check`, which also looks at who trades
+(`docs/bot-on-aws.md`, "New versions"). It reads the log of every bot and says for each
+how many lines it read and with which hash the log ends. The bots trade on.
 
 **One file for each past month.** The bot joins the small files of a month once the month
 is over (in UTC) into `signals/months/<month>-<first line>-<last line>.jsonl.gz`. The

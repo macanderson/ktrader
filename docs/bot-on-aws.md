@@ -148,29 +148,33 @@ a few signals should be refused because the price is too old.
 ## How much memory it has
 
 The container may use 2.5 GB (`--memory` in `ktrader-bot@.service`). That is more than twelve
-bots with real money need in the tests:
+bots with real money and fifty paper bots need in the tests:
 
 | What                                                            | About  |
 | --------------------------------------------------------------- | ------ |
-| The first thread, with all paper bots                           | 100 MB |
+| Each thread of ten paper bots                                   | 100 MB |
 | Each bot with real money, in a thread of its own                | 40 MB  |
 | The process that learns in place of the web app, while it works | 330 MB |
 
-A paper bot more takes less than 1 MB of the first thread and about a tenth of a second of a processor a
+A paper bot more takes less than 1 MB of its thread and about a tenth of a second of a processor a
 minute, measured with 28 of them on four series each.
 These were measured with stand-ins for Kalshi and the store. On live prices the process needs
 several times as much memory and processor time, so look at `docker stats` when bots are added.
 Each thread has a price stream and an engine of its own, and what it costs follows the series that
-its bots trade. All paper bots share one thread, so more cores do not make that one faster. A
+its bots trade. On a `c8g.xlarge` and live prices, a thread with five series and 15 paper bots took
+about 80% of a core, so ten paper bots share a thread. A
 `c8g.xlarge` has about 7.7 GB for programs. Two bots during an update, the recorder, the system and
 the sign of life fit into it. More needs a larger server first ("Another size of the server"), and
 then a higher limit in the same file. `apps/bot/deploy/aws/memory.test.mjs` holds the sum. A new limit comes with the next
 `ktrader-bot install` or `update`: a container that runs keeps the one that it was started with.
 
-During an update two bots run at once for a minute or two. When memory runs out, the
-process that learns is the first to go, and no bot. The status of every bot then has
-`learnerOutOfMemoryTs`, the live log of the paper bots says "Its process ran out of
-memory", and the server sends a message, once a day at most.
+During an update two bots run at once for a minute or two. The second one starts only while 980
+MB of memory and swap are free (`ROOM` in `ktrader-bot.sh`), which is what twelve bots with real
+money and fifty paper bots take. With less, the update ends after a minute, says so, and the bot
+that trades goes on. Then look at `free -m`: a server that the bot shares needs the swap file of
+"On the recorder's server". When memory runs out, the process that learns is the first to go,
+and no bot. The status of every bot then has `learnerOutOfMemoryTs`, the live log of the paper
+bots says "Its process ran out of memory", and the server sends a message, once a day at most.
 
 ## On the recorder's server
 
@@ -358,6 +362,8 @@ messages: the Bot page shows how they are. Each message names the bot.
 | may trade for less than a day                                 | The permission to trade ends soon. One that lasts until you stop the bot has no end, and no such message                               | Start the bot again on the Bot page to let it go on                                                 |
 | may no longer trade                                           | The permission has ended                                                                                                               | Start the bot again on the Bot page                                                                 |
 | has no money where it trades                                  | All of the account's cash is on another of Kalshi's exchanges, and the bot does not move it. The message has the reason                | Move it on the page that the message names, or put the reason right. The bot goes on by itself      |
+| hears Kalshi late                                             | Kalshi's messages came too late for more than a minute in all, so the bot may miss trades. The paper bot speaks for its thread only    | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| hears Kalshi in time again                                    | None came late for an hour                                                                                                             | Nothing                                                                                             |
 | the bots were started again                                   | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour    | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
 | the bot's server has started again                            | The whole server has started again, and the bots with it                                                                               | Nothing                                                                                             |
 | a new version of the bot is ready                             | See "New versions". The message lists what changed                                                                                     | Press "Move both bots" on the Bot page when you want it                                             |
@@ -486,7 +492,23 @@ when the new one has read the books and waits for the lease is the old one told
 to stop. It cancels what waits and gives the lease back, and the new one takes
 it within some seconds. The run goes on. When the new one does not come up, the
 old one goes on. When it comes up and does not trade, the old one is started again.
-The command says so in both cases.
+When there is no room for a second bot, none is started. The command says so in each case.
+
+Afterwards, also when it did not work, look at all of it with one command on the server:
+
+```bash
+sudo ktrader-bot check
+```
+
+It changes nothing about the bots. It says whether one place runs and no other, whether the bot
+on paper and the one with real money hold their leases, whether every line of every bot's signal
+log adds up, and whether the recorder is well when it records for good on this server. What is
+not as it should be stands in a line with `WRONG`, and the command then ends with 1. With a long
+log it takes some minutes, and a second check waits for the first. The recorder's part is about now: what it missed during the update is
+in its own log, `journalctl -u ktrader-recorder`.
+
+An update touches the recorder in no way but one: both take their scripts from `/opt/ktrader`. Each
+of the two checks out its own version there before it builds or installs, one after the other.
 
 Do not change `Commit` or `ImageId` in the stack for this. The first restarts
 the server without updating it, the second replaces it.

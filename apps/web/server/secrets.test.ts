@@ -14,6 +14,7 @@ const OF_PROGRAMS = {
   ANTHROPIC_API_KEY: "sk-ant-made-up-0123456789",
   OPENROUTER_API_KEY: "sk-made-up-0123456789",
   STELLA_TOKEN: "a-made-up-token-for-the-engine",
+  KTRADER_MCP_TOKEN: "a-made-up-token-for-mcp-0123456789012",
   KTRADER_WIDGET_TOKEN: "a-made-up-token-for-widgets-0123456789",
 }
 
