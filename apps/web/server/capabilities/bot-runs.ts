@@ -131,7 +131,13 @@ async function startOverOn(
 > {
   const bot = await tools.bot("paper")
   if (strategies !== undefined) {
-    const made = await planOfWanted(strategies, control.plan, status, bot)
+    const made = await planOfWanted(
+      strategies,
+      control.plan,
+      "paper",
+      status,
+      bot
+    )
     if (!made.ok) return made
     const { legs, plan: on } = made.value
     return yes({ on, command: { kind: "start_over", legs } })
@@ -294,6 +300,7 @@ export const botRuns: Pick<
       const made = await planOfWanted(
         strategies,
         control.plan,
+        read.value.side,
         status,
         await context.tools.bot("paper")
       )
@@ -316,6 +323,7 @@ export const botRuns: Pick<
       const made = await planOfWanted(
         strategies,
         control.plan,
+        read.value.side,
         status,
         await context.tools.bot("paper")
       )
