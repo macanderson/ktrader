@@ -754,6 +754,7 @@ const toolsOn = (
 ): BotTools => ({
   sample,
   viewer,
+  caller: "person",
   store,
   openDb: () => Promise.resolve(db),
   commit: SAMPLE_COMMIT,

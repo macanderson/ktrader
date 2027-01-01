@@ -209,10 +209,10 @@ async function readTests(
   const key = (strategy: string, series: string) => `${strategy} ${series}`
   const profits = new Map<string, number>()
   const [testOn] = await Promise.all([
-    readVersionTests(store, viewer, wanted),
+    readVersionTests(store, viewer, wanted, "job"),
     ...DATASETS.filter(({ series }) => wanted.has(series)).map(
       async ({ id, series }) => {
-        const scores = await readScores(store, viewer, id)
+        const scores = await readScores(store, viewer, id, "job")
         for (const [hash, line] of Object.entries(scores?.strategies ?? {})) {
           const profit =
             "problem" in line ? null : line.account?.kScores?.profit

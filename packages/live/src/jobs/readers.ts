@@ -16,7 +16,10 @@
  * `loadJournal`, `loadFlowHistory` and `loadWeights` give out
  * no score, total, order or history that rests on a sealed market, and no
  * result of one. `loadArchiveDay` gives out no sealed day. Each goes by the
- * `now` it is given, and asks `seal.ts` what is sealed then.
+ * `now` and the `caller` it is given, and asks `seal.ts` what is sealed then for them.
+ *
+ * A person sees a prediction about a sealed contract without its result. An agent does not
+ * get it at all: Kalshi's price in the last minutes tells the result.
  */
 import type {
   CalibrationBin,
@@ -75,7 +78,13 @@ import type { ArchiveDay, ArchiveState } from "./archive"
 import { readHistoryState } from "./history"
 import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
-import { isSealedMarket, sealedFrom, sealedSeries } from "./seal"
+import {
+  type Caller,
+  isSealedMarket,
+  sealedFor,
+  sealedFrom,
+  sealedSeries,
+} from "./seal"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -123,12 +132,13 @@ export const withPayouts = (
 
 /** Takes the result off a prediction about a sealed contract. */
 const withoutSealed =
-  (now: number) =>
+  (now: number, caller: Caller) =>
   ({ prediction, outcome }: JournalEntry): JournalLine => {
     const held = isSealedMarket(
       prediction.seriesTicker,
       prediction.closeTs,
-      now
+      now,
+      caller
     )
     return { prediction, outcome: held ? null : outcome, held }
   }
@@ -155,16 +165,27 @@ export interface RecentJournal {
 export async function loadRecentJournal(
   store: DocumentStore,
   now: number,
+  caller: Caller,
   minutes = 60
 ): Promise<RecentJournal> {
   const found = await readMinutes(store, now - (minutes - 1) * MINUTE, now)
   const results = new Map(found.outcomes.map((one) => [one.ticker, one]))
+  // A market that is still open is no history: its odds are what a bot trades by.
+  const isShut = ({
+    seriesTicker,
+    closeTs,
+  }: {
+    seriesTicker: string
+    closeTs: number
+  }) =>
+    closeTs <= now && closeTs > (sealedFor(caller)[seriesTicker] ?? Infinity)
   const entries = found.predictions
+    .filter((prediction) => !isShut(prediction))
     .map((prediction) => ({
       prediction,
       outcome: results.get(prediction.ticker) ?? null,
     }))
-    .map(withoutSealed(now))
+    .map(withoutSealed(now, caller))
     .sort(
       (a, b) =>
         b.prediction.ts - a.prediction.ts ||
@@ -173,13 +194,14 @@ export async function loadRecentJournal(
   return {
     entries,
     tierResults: found.tierResults.filter(
-      ({ ticker, closeTs }) => !isSealedMarket(seriesOf(ticker), closeTs, now)
+      ({ ticker, closeTs }) =>
+        !isSealedMarket(seriesOf(ticker), closeTs, now, caller)
     ),
     whaleOrders: found.whaleOrders
       // An order counts by the moment its market closes, not by when it was placed.
       .filter(
         ({ ticker, ts, msToClose }) =>
-          !isSealedMarket(seriesOf(ticker), ts + msToClose, now)
+          !isSealedMarket(seriesOf(ticker), ts + msToClose, now, caller)
       )
       .sort((a, b) => b.ts - a.ts),
     ts: entries[0]?.prediction.ts ?? null,
@@ -220,6 +242,7 @@ export async function loadScores(
   db: Db,
   store: DocumentStore,
   now: number,
+  caller: Caller,
   {
     days = 30,
     kind,
@@ -239,7 +262,7 @@ export async function loadScores(
       settled: true,
       features: false,
       secondsLeft,
-      leftOut: sealedSeries(now),
+      leftOut: sealedSeries(now, caller),
     })
     settled.push(...rows)
     cursor = next
@@ -291,6 +314,7 @@ export async function loadPicks(
   db: Db,
   store: DocumentStore,
   now: number,
+  caller: Caller,
   {
     days = 30,
     choice = EVERY_CONTRACT,
@@ -302,7 +326,7 @@ export async function loadPicks(
       kind: "updown",
       series: seriesIn(choice),
       secondsLeft: SCORED_SECONDS_LEFT,
-      leftOut: sealedSeries(now),
+      leftOut: sealedSeries(now, caller),
     })
   )
 }
@@ -343,27 +367,29 @@ export async function loadJournal(
   db: Db,
   store: DocumentStore,
   now: number,
+  caller: Caller,
   { entries, ...query }: JournalQuery = {}
 ): Promise<JournalPage> {
   const { days = 30, kind, choice = EVERY_CONTRACT } = query
   const series = seriesIn(choice)
   const [scores, picks, listed, tiers, newest] = await Promise.all([
-    loadScores(db, store, now, query),
-    loadPicks(db, store, now, { days, choice }),
+    loadScores(db, store, now, caller, query),
+    loadPicks(db, store, now, caller, { days, choice }),
     listPredictions(db, store, {
       ...{ limit: 200, features: false, kind, series },
       ...entries,
+      leftOut: sealedFor(caller),
     }).catch((error: unknown) => {
       if (error instanceof OldDaysError) return null
       throw error
     }),
     sumTiers(db, store, {
       ...{ from: now - days * DAY, kind, series },
-      leftOut: sealedSeries(now),
+      leftOut: sealedSeries(now, caller),
     }),
     listPredictions(db, store, { limit: 1, features: false }),
   ])
-  const lines = (listed?.rows ?? []).map(withoutSealed(now))
+  const lines = (listed?.rows ?? []).map(withoutSealed(now, caller))
   const open = lines.flatMap(({ prediction, outcome, held }) =>
     outcome || held ? [] : [prediction.ticker]
   )
@@ -405,13 +431,14 @@ export async function loadFlowHistory(
   db: Db,
   store: DocumentStore,
   now: number,
+  caller: Caller,
   {
     days = 30,
     orders = 50,
     kind,
   }: { days?: number; orders?: number; kind?: MarketKind } = {}
 ): Promise<FlowHistory> {
-  const leftOut = sealedSeries(now)
+  const leftOut = sealedSeries(now, caller)
   // From the middle of the day, so that a clock change cannot land it on the wrong side of midnight.
   const from = newYorkDayStart(
     newYorkDayStart(now) + DAY / 2 - (days - 1) * DAY
@@ -443,8 +470,9 @@ export const loadArchiveDay = (
   store: DocumentStore,
   series: string,
   day: string,
-  now: number
-): Promise<ArchiveDay | null> => readArchiveDay(store, series, day, now)
+  now: number,
+  caller: Caller
+): Promise<ArchiveDay | null> => readArchiveDay(store, series, day, now, caller)
 
 /** How fresh everything is. Every moment is in epoch ms, and null when the job has not written yet. */
 export interface Freshness {
@@ -564,7 +592,8 @@ export interface Weights {
  */
 export async function loadWeights(
   store: DocumentStore,
-  now: number
+  now: number,
+  caller: Caller
 ): Promise<Weights[]> {
   const found = await Promise.all(
     PAST_SERIES.map(async (series) => ({
@@ -574,7 +603,9 @@ export async function loadWeights(
   )
   return found.flatMap(({ series, state }) => {
     if (!state) return []
-    const nights = state.nights.filter(({ ts }) => ts < sealedFrom(series, now))
+    const nights = state.nights.filter(
+      ({ ts }) => ts < sealedFrom(series, now, caller)
+    )
     return [{ series, nights, held: state.nights.length - nights.length }]
   })
 }

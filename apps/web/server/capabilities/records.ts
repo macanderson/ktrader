@@ -1,7 +1,9 @@
 /** The readers of what is written down: the journal, the lab, the watch, the bots and the app itself. */
-import { cardOf } from "@ktrader/capabilities/approval"
+import { type Approval, cardOf } from "@ktrader/capabilities/approval"
 import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
+import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
+import { SEALED_WORDS, sealedNote } from "@ktrader/live/jobs/seal"
 import { dollars } from "@ktrader/ui/lib/format"
 
 import {
@@ -69,6 +71,7 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   sample: null,
   now: tools.now(),
   viewer,
+  caller: "agent" as const,
   store: tools.store,
   openDb: tools.openDb,
 })
@@ -103,6 +106,14 @@ const plainBooks = (
     )
     .slice(0, MOST_LINES),
 })
+
+/** A look at the locked weeks leaves its result in the log of changes. One that read sealed days is told without it. */
+const withoutSealedLook = (one: Approval): Approval =>
+  one.capability === "backtest_look" &&
+  one.outcome !== null &&
+  one.askedTs > sealedAfterIn(String(one.input.dataset), "agent")
+    ? { ...one, outcome: SEALED_WORDS }
+    : one
 
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
 const found = async (check: () => Promise<Response>): Promise<unknown> => {
@@ -144,6 +155,7 @@ export const recordReaders: Pick<
       readFrom: from,
       problems,
       sealedUntil: held && at(held.until),
+      ...sealedNote(),
       score: data?.score ?? null,
       calibration: data?.bins ?? [],
       picks: data?.picks ?? null,
@@ -181,6 +193,7 @@ export const recordReaders: Pick<
         }
       }),
       sealedUntil: held && at(held.until),
+      ...sealedNote(),
       problems,
     })
   },
@@ -499,7 +512,7 @@ export const recordReaders: Pick<
       older: page.older,
       approvals: [...page.approvals]
         .reverse()
-        .map((one) => cardOf(one, now))
+        .map((one) => cardOf(withoutSealedLook(one), now))
         .map(({ askedTs, ...card }) => ({ ...card, asked: at(askedTs) })),
     })
   },
