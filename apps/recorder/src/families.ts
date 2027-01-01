@@ -44,9 +44,8 @@ const MORE_RESTING = [
 /**
  * What the recorder on its server records when `RECORDER_FAMILIES` is not set:
  * short markets that a bot may trade one day, because past order books cannot be
- * had later. One file per family and hour. The past index of a coin can be had
- * from Kalshi, so only the coins below have theirs recorded. The prices behind the
- * resting families are not recorded.
+ * had later. One file per family and hour. The index of every coin among them is
+ * recorded too (`INDEX_IDS`). The prices behind the resting families are not.
  *
  * A merge that adds a name here switches it on at the server by itself ("New
  * versions" in docs/recorder-on-aws.md). It costs storage every month and takes
@@ -83,9 +82,31 @@ export const MORE_FAMILIES = ["KXETHD", "KXSOLD", ...MORE_RESTING] as const
 export const rests = (family: string): boolean =>
   [...RESTING, ...MORE_RESTING].some((one) => one === family)
 
-/** The coins whose official index and exchange prices are recorded. */
+/** The coins whose official index and exchange prices are recorded, on the server and in a shift on Vercel. */
 export const COINS = ["BTC", "ETH", "SOL", "XRP"] as const
 export type Coin = (typeof COINS)[number]
+
+/**
+ * The coins whose official index the server records: every coin with a family above.
+ * A shift on Vercel keeps to `COINS`. The first four stay in front, because
+ * `IndexFeed` lets go of the names at the end first when Kalshi does not take them all.
+ */
+export const INDEX_COINS = [
+  ...COINS,
+  "DOGE",
+  "HYPE",
+  "ZEC",
+  "BNB",
+  "NEAR",
+] as const
+export type IndexCoin = (typeof INDEX_COINS)[number]
+
+/**
+ * Whether a missing official index of this coin is a fault. Kalshi may not send that
+ * of a coin outside `COINS`: health and the nightly line then say so as expected.
+ */
+export const needsIndex = (coin: string): boolean =>
+  COINS.some((one) => one === coin)
 
 /** The official index of every coin, one reading a second. */
 export const INDEX_STREAM = "INDEX"
@@ -93,15 +114,20 @@ export const INDEX_STREAM = "INDEX"
 export const SPOT_STREAM = "SPOT"
 
 /**
- * What Kalshi calls the official index of each coin on its socket. Only BRTI was
- * ever seen. The other three are the names CF Benchmarks gives its real-time
- * indexes: check them on the first run.
+ * What Kalshi calls the official index of each coin on its socket:
+ * https://docs.kalshi.com/websockets/cfbenchmarks-value. It says too that an index in
+ * its table may not be sent. Those of `COINS` were seen to arrive.
  */
-export const INDEX_IDS: Readonly<Record<Coin, string>> = {
+export const INDEX_IDS: Readonly<Record<IndexCoin, string>> = {
   BTC: "BRTI",
   ETH: "ETHUSD_RTI",
   SOL: "SOLUSD_RTI",
   XRP: "XRPUSD_RTI",
+  DOGE: "DOGEUSD_RTI",
+  HYPE: "HYPEUSD_RTI",
+  ZEC: "ZECUSD_RTI",
+  BNB: "BNBUSD_RTI",
+  NEAR: "NEARUSD_RTI",
 }
 
 /** The pair of each coin against the dollar, in Kraken's and in Bitstamp's words. */
