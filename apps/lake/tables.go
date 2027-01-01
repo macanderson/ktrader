@@ -4,6 +4,7 @@
 //	lake.<table>_fast     MergeTree, the newest days, one partition for each UTC day of files
 //	lake.<table>_older    ENGINE = S3, every Parquet file of the table in the bucket
 //	lake.<table>          a view: the fast days from the first, every earlier day from the second
+//	lake.trades_heard     a view of every node's row of a trade. `lake.trades` gives one row a trade
 //	lake_sealed.*         the same three for the rows that are kept shut (seal.go)
 //	lake_load.*           the loader's own: what it began, what it counted, how far it is
 //
@@ -109,12 +110,28 @@ func (l *loader) olderTable(k kind, table, columns string) string {
 		k.database, name(table+"_older"), columns, text(l.set.url(l.set.lakeBucket, k.folder+"/"+table+"/**.parquet")))
 }
 
-// view joins the two parts at one day: files from `first` on are read from the fast table, files
-// of earlier days from the bucket.
-func view(k kind, table string, first time.Time) string {
-	return fmt.Sprintf(`CREATE OR REPLACE VIEW %[1]s.%[2]s SQL SECURITY INVOKER AS SELECT * FROM %[1]s.%[3]s WHERE _partition_id >= '%[5]s' UNION ALL SELECT * FROM %[1]s.%[4]s WHERE %[7]s < '%[6]s'`,
-		k.database, name(table), name(table+"_fast"), name(table+"_older"), first.Format("20060102"), first.Format(time.DateOnly), dayOfPath)
+// viewsOf makes the views of one table. Its two parts are joined at one day: files from `first`
+// on are read from the fast table, files of earlier days from the bucket.
+//
+// A table with `same` holds a row for each node that heard a thing. `<name>` gives one row of
+// each, the one that was received first, and `<name>_heard` gives every row. ClickHouse applies
+// a condition on the columns of `same` before it joins the nodes' rows, and any other condition
+// after it, over every row: so such a table is asked by those columns.
+func viewsOf(k kind, t table, first time.Time) []string {
+	both := fmt.Sprintf(`SELECT * FROM %[1]s.%[2]s WHERE _partition_id >= '%[4]s' UNION ALL SELECT * FROM %[1]s.%[3]s WHERE %[6]s < '%[5]s'`,
+		k.database, name(t.name+"_fast"), name(t.name+"_older"), first.Format("20060102"), first.Format(time.DateOnly), dayOfPath)
+	if t.same == "" {
+		return []string{fmt.Sprintf("CREATE OR REPLACE VIEW %s.%s SQL SECURITY INVOKER AS %s", k.database, name(t.name), both)}
+	}
+	return []string{
+		fmt.Sprintf("CREATE OR REPLACE VIEW %s.%s SQL SECURITY INVOKER AS %s", k.database, name(t.name+heard), both),
+		fmt.Sprintf("CREATE OR REPLACE VIEW %s.%s SQL SECURITY INVOKER AS SELECT * FROM (%s) ORDER BY %s, node LIMIT 1 BY %s",
+			k.database, name(t.name), both, t.order, t.same),
+	}
 }
+
+// The end of the name of the view with every node's row.
+const heard = "_heard"
 
 // ownTables are the loader's notes for itself. Losing them loses nothing: see load.go.
 var ownTables = []string{
@@ -287,6 +304,9 @@ func (l *loader) mine(ctx context.Context) error {
 	for _, s := range l.sources {
 		for _, t := range s.tables {
 			wanted[t.name], wanted[t.name+"_fast"], wanted[t.name+"_older"] = "View", "MergeTree", "S3"
+			if t.same != "" {
+				wanted[t.name+heard] = "View"
+			}
 		}
 	}
 	for _, one := range there {
@@ -310,7 +330,8 @@ func (l *loader) views(ctx context.Context) error {
 	for _, s := range l.sources {
 		for _, t := range s.tables {
 			for _, k := range kinds {
-				statements = append(statements, l.olderTable(k, t.name, l.columns[t.name]), view(k, t.name, l.firstFast(t)))
+				statements = append(statements, l.olderTable(k, t.name, l.columns[t.name]))
+				statements = append(statements, viewsOf(k, t, l.firstFast(t))...)
 			}
 		}
 	}

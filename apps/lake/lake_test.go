@@ -227,8 +227,11 @@ func (w *world) picture() string {
 	var tables []string
 	for _, t := range tapeTables() {
 		for _, k := range kinds {
-			for _, part := range []string{"_fast", "_older", ""} {
+			for _, part := range []string{"_fast", "_older", allRows(t)} {
 				tables = append(tables, fmt.Sprintf("SELECT '%[1]s.%[2]s' AS name, count() AS rows, sum(cityHash64(*)) AS hash, uniqExact(src_key, src_line) AS lines FROM %[1]s.`%[2]s`", k.database, t.name+part))
+			}
+			if t.same != "" {
+				tables = append(tables, fmt.Sprintf("SELECT '%[1]s.%[2]s, one row of each' AS name, count() AS rows, sum(cityHash64(*)) AS hash, uniqExact(src_key, src_line) AS lines FROM %[1]s.`%[2]s`", k.database, t.name))
 			}
 		}
 	}
@@ -241,14 +244,26 @@ func (w *world) picture() string {
 	return strings.Join(out, "\n")
 }
 
+// allRows is the end of the name of the view that has every row of a table.
+func allRows(t table) string {
+	if t.same != "" {
+		return heard
+	}
+	return ""
+}
+
 // rowsOf gives how many rows the tables hold of each raw file, all tables and both kinds
-// together, in one part of them: "_fast", "_older", or "" for the views.
+// together, in one part of them: "_fast", "_older", or "" for the views with every row.
 func (w *world) rowsOf(part string) map[string]uint64 {
 	w.t.Helper()
 	var tables []string
 	for _, t := range tapeTables() {
 		for _, k := range kinds {
-			tables = append(tables, fmt.Sprintf("SELECT toString(src_key) AS src_key FROM %s.%s", k.database, name(t.name+part)))
+			end := part
+			if part == "" {
+				end = allRows(t)
+			}
+			tables = append(tables, fmt.Sprintf("SELECT toString(src_key) AS src_key FROM %s.%s", k.database, name(t.name+end)))
 		}
 	}
 	rows := map[string]uint64{}
