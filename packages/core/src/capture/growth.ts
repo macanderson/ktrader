@@ -91,7 +91,8 @@ function stakesOf({ trades, signals, legName }: GrownRun): Stake[] {
   return [...stakes.values()]
 }
 
-function grown(stakes: readonly Stake[]): Growth {
+/** All strategies together, by result. */
+function byResult(stakes: readonly Stake[]): Map<string, Stake> {
   const results = new Map<string, Stake>()
   for (const stake of stakes) {
     const known = results.get(stake.result)
@@ -105,6 +106,22 @@ function grown(stakes: readonly Stake[]): Growth {
       }
     }
   }
+  return results
+}
+
+/** What the account was worth before the first order on each result, by `eventOf`. Null where the log does not say. */
+export const worthByResult = (
+  runs: readonly GrownRun[]
+): Map<string, Micros | null> =>
+  new Map(
+    Array.from(byResult(runs.flatMap(stakesOf)), ([result, { worth }]) => [
+      result,
+      worth,
+    ])
+  )
+
+function grown(stakes: readonly Stake[]): Growth {
+  const results = byResult(stakes)
   let [sum, counted, unknown, made] = [0, 0, 0, 0]
   for (const { pnl, worth } of results.values()) {
     made += pnl
