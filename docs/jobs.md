@@ -343,6 +343,9 @@ results keep the decimals of the coin's row.
 - **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
   rule. This job asks as a job (`Caller`), for which Bitcoin's weeks are open: it saves
   those days, and who reads them says who they are ("The sealed weeks" below).
+  A person on the Backtest page is held back from them by the lock above alone. It moves on
+  every Monday and knows no fixed date, so a sealed week can open there before the test that
+  it was set aside for. For an agent it stays shut, whatever the lock says.
 - **A dataset that cannot be read.** When Kalshi refuses a dataset's series, that
   dataset waits for the next run and the others go on. The report names it in
   `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:
