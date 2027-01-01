@@ -12,7 +12,7 @@ Settings, Rules, Rulesets, New branch ruleset. Target: the default branch. Turn 
 
 | Check                           | What it proves                                                                                                 |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `Lint, type-check, test, build` | Lint with the import rules, types, unit tests, those of `research/`, build, and the rules in `.github/checks/` |
+| `Lint, type-check, test, build` | Lint with the import rules, types, unit tests, those of `research/`, build, the rules in `.github/checks/`, and the migrations on a real Postgres |
 | `Browser tests`                 | All parts of the browser tests passed, on the production build                                                 |
 | `The AWS templates`             | Both servers' templates are valid. Each server reads only the keys of what runs on it                          |
 | `New dependencies`              | A pull request adds no package with a known serious hole                                                       |

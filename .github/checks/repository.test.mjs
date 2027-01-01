@@ -58,14 +58,7 @@ describe("market data", () => {
 })
 
 describe("the images of the servers", () => {
-  // Not pinned yet. Nothing runs them so far. Take a line out when its file has the hash.
-  const notYet = [
-    "apps/engine/deploy/Dockerfile",
-    "apps/stream/deploy/Dockerfile",
-  ]
-  const files = tracked.filter(
-    (path) => /(^|\/)Dockerfile$/.test(path) && !notYet.includes(path)
-  )
+  const files = tracked.filter((path) => /(^|\/)Dockerfile$/.test(path))
 
   it("are found", () => assert.ok(files.length >= 2))
 
@@ -80,9 +73,29 @@ describe("the images of the servers", () => {
       for (const [, base] of stages)
         assert.ok(
           names.includes(base) || /@sha256:[0-9a-f]{64}$/.test(base),
-          `${base} can change from one day to the next. Add its hash, "@sha256:" and 64 characters.`
+          `${base} can change from one day to the next. Add its hash, "@sha256:" and 64 characters: docker buildx imagetools inspect ${base}`
         )
     })
+})
+
+describe("the migrations on a real Postgres", () => {
+  const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")
+
+  it("run on the version of production, in an image that is pinned by its hash", () => {
+    const [, version] =
+      /^version=(\d+)$/m.exec(
+        readFileSync(
+          join(ROOT, "terraform/live/data/server/install.sh"),
+          "utf8"
+        )
+      ) ?? []
+    assert.ok(version, "terraform/live/data/server/install.sh names no version")
+    assert.match(
+      ci,
+      new RegExp(`image: postgres:${version}@sha256:[0-9a-f]{64}\\n`),
+      `The job "migrations" of ci.yml has to use postgres:${version}, as production does, with its hash.`
+    )
+  })
 })
 
 describe("the bot's server", () => {
