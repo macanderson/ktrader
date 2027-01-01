@@ -160,14 +160,23 @@ describe("a bot of the list with real money", () => {
   })
 })
 
-describe("messages of Kalshi that come late to the thread of all paper bots", () => {
+describe("messages of Kalshi that come late to a thread of paper bots", () => {
+  const spell = {
+    sinceTs: NOW - 1_020 * SECOND,
+    lastTs: NOW,
+    lateMs: 1_020 * SECOND,
+    worstMs: 35_000,
+    busy: 99,
+    processor: 48,
+  }
+  const made = (id) => ({
+    ...{ id, name: id, side: "paper", series: null, share: null },
+    ...{ version: null, createdTs: 1 },
+  })
+
   it("always reach the owner through the bot `paper`, which nobody can put away", async () => {
     const store = theStore()
     const viewer = await getViewer()
-    const made = (id) => ({
-      ...{ id, name: id, side: "paper", series: null, share: null },
-      ...{ version: null, createdTs: 1 },
-    })
     await changeBotList(store, viewer, (bots) =>
       addBot(addBot(bots, made("b00001")), made("b00002"))
     )
@@ -177,14 +186,6 @@ describe("messages of Kalshi that come late to the thread of all paper bots", ()
     await expect(putPaperAway).rejects.toThrow("stays on the list")
     const bots = await watchedBots(store)
     expect(bots.map(({ id }) => id)).toEqual(["real", "paper"])
-    const spell = {
-      sinceTs: NOW - 1_020 * SECOND,
-      lastTs: NOW,
-      lateMs: 1_020 * SECOND,
-      worstMs: 35_000,
-      busy: 99,
-      processor: 48,
-    }
     const lateMessages = { longestPauseMs: 9_000, spell }
     const { messages } = await news(
       store,
@@ -196,6 +197,127 @@ describe("messages of Kalshi that come late to the thread of all paper bots", ()
     expect(messages).toMatchObject([
       { subject: "ktrader: the paper bot hears Kalshi late" },
     ])
+  })
+
+  /** `b00001` shares the thread of the bot `paper`. The next two are in the second thread, the last one is in the third. */
+  const THREADS = {
+    b00001: "paper-1",
+    b00002: "paper-2",
+    b00003: "paper-2",
+    b00004: "paper-3",
+  }
+  /** One look while each thread hears what `spells` says. */
+  async function look(store, spells, memory = "", ts = NOW, changes = {}) {
+    const viewer = await getViewer()
+    const said = (thread) =>
+      status(ts, {
+        lateMessages: {
+          longestPauseMs: 9_000,
+          spell: spells[thread] ?? null,
+          ...(thread && { thread }),
+        },
+      })
+    for (const [id, thread] of Object.entries({ ...THREADS, ...changes }))
+      await writeBotStatus(
+        store,
+        { ...viewer, side: "paper", botId: id },
+        said(thread)
+      )
+    const answer = await news(
+      store,
+      { real: status(ts), paper: said("paper-1") },
+      JSON.stringify({ memory, server: null }),
+      ts,
+      await watchedBots(store)
+    )
+    return {
+      subjects: answer.messages.map(({ subject }) => subject),
+      texts: answer.messages.map(({ text }) => text),
+      memory: JSON.stringify(answer.memory),
+    }
+  }
+  async function withThreads() {
+    const store = theStore()
+    await changeBotList(store, await getViewer(), (bots) =>
+      Object.keys(THREADS).reduce((all, id) => addBot(all, made(id)), bots)
+    )
+    return store
+  }
+
+  it("reach the owner once from a thread that no watched bot is in, and once when it hears in time", async () => {
+    const store = await withThreads()
+    const late = await look(store, { "paper-2": spell })
+    expect(late.subjects).toEqual([
+      "ktrader: the thread paper-2 of paper bots hears Kalshi late",
+    ])
+    expect(late.texts[0]).toContain("They are b00002 and b00003.")
+    const again = await look(store, { "paper-2": spell }, late.memory)
+    expect(again.subjects).toEqual([])
+    const hour = NOW + 3_600 * SECOND
+    const fine = await look(store, { "paper-2": spell }, again.memory, hour)
+    expect(fine.subjects).toEqual([
+      "ktrader: the thread paper-2 of paper bots hears Kalshi in time again",
+    ])
+    expect(
+      (await look(store, { "paper-2": spell }, fine.memory, hour)).subjects
+    ).toEqual([])
+  })
+
+  it("are told once for the thread of the bot `paper`, and for each other one", async () => {
+    const store = await withThreads()
+    const spells = { "paper-1": spell, "paper-2": spell, "paper-3": spell }
+    expect((await look(store, spells)).subjects.sort()).toEqual([
+      "ktrader: the paper bot hears Kalshi late",
+      "ktrader: the thread paper-2 of paper bots hears Kalshi late",
+      "ktrader: the thread paper-3 of paper bots hears Kalshi late",
+    ])
+  })
+
+  it("go by the newest word of a thread, and forget a thread that is gone", async () => {
+    const store = await withThreads()
+    const { memory } = await look(store, { "paper-2": spell })
+    // The bot of the third thread left its word in an earlier process.
+    const viewer = await getViewer()
+    const owner = { ...viewer, side: "paper", botId: "b00004" }
+    const old = { longestPauseMs: 1, spell: null, thread: "paper-2" }
+    await writeBotStatus(
+      store,
+      owner,
+      status(NOW - 9_000 * SECOND, { lateMessages: old })
+    )
+    const statuses = { real: status(NOW), paper: status(NOW) }
+    const input = JSON.stringify({ memory: "", server: null })
+    const { messages } = await news(store, statuses, input, NOW)
+    expect(messages).toHaveLength(1)
+    const gone = { b00002: "paper-1", b00003: "paper-1" }
+    const after = await look(store, {}, memory, NOW + 1, gone)
+    expect(after.subjects).toEqual([])
+    expect(JSON.parse(after.memory).threads).toEqual({ "paper-3": 0 })
+  })
+
+  it("are no news from bots that do not name their thread, and nothing is forgotten when a status cannot be read", async () => {
+    const store = await withThreads()
+    const { memory } = await look(store, { "paper-2": spell })
+    const unnamed = Object.fromEntries(
+      Object.keys(THREADS).map((id) => [id, undefined])
+    )
+    const older = await look(store, { undefined: spell }, "", NOW, unnamed)
+    expect(older.subjects).toEqual([])
+    const broken = {
+      ...store,
+      read: (name) =>
+        name.includes("b00003")
+          ? Promise.reject(new Error("It is away."))
+          : store.read(name),
+    }
+    const answer = await news(
+      broken,
+      { real: status(NOW), paper: status(NOW) },
+      JSON.stringify({ memory, server: null }),
+      NOW
+    )
+    expect(answer.messages).toEqual([])
+    expect(answer.memory.threads["paper-2"]).toBe(NOW)
   })
 })
 

@@ -978,6 +978,8 @@ export interface LateMessagesReport {
   longestPauseMs: number
   /** The newest one since the process started. */
   spell: LateSpell | null
+  /** The name of the thread (`Crew.threadOf` in `apps/bot/src/crew.ts`). Left out by an older bot. */
+  thread?: string
 }
 
 /**
