@@ -406,12 +406,12 @@ jobs:
         run: |
           tf() { docker run --rm -v "$PWD:/repo:ro" -v "$PWD/terraform:/repo/terraform" -w "/repo/terraform/$1" hashicorp/terraform:1.17.2 "${@:2}"; }
           tf . fmt -check -recursive -diff
-          for root in live/platform live/stella live/data live/market live/backend live/frontend live/lake; do
+          for root in live/platform live/stella live/data live/market live/backend live/frontend live/lake live/studies; do
             tf "$root" init -backend=false -input=false -lockfile=readonly
             tf "$root" validate
             tf "$root" test
           done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/data/tests/*.sh terraform/live/lake/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh apps/lake/ask/*.sh apps/lake/ask/lake .github/checks/tape-*.sh .github/checks/database-commit.sh
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/data/tests/*.sh terraform/live/lake/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh terraform/live/studies/machine/*.sh apps/lake/door/*.sh apps/lake/ask/*.sh apps/lake/ask/lake .github/checks/tape-*.sh .github/checks/database-commit.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
       - name: The recorder of the coins that the machine builds knows its settings
