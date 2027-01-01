@@ -104,10 +104,12 @@ function VersionRow({
   return (
     <section className="grid gap-1.5 px-4 py-4 md:px-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className="min-w-0 font-semibold break-words tabular-nums">
-          {n}. {name}
-        </h3>
-        {isDeleted && <Deleted />}
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+          <h3 className="min-w-0 font-semibold break-words tabular-nums">
+            {n}. {name}
+          </h3>
+          {isDeleted && <Deleted />}
+        </div>
         <Link
           href={strategyPath(`version:${id}`)}
           aria-label={`Tests and runs of version ${n}`}
