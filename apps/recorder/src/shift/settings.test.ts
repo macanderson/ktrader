@@ -82,7 +82,7 @@ describe("what a shift records", () => {
   })
 
   it.each([
-    ["RECORDER_FAMILIES", "COINBASE", "coinbase"],
+    ["RECORDER_FAMILIES", "GEMINI", "gemini"],
     ["RECORDER_NOTIFY_URL", "https://api.gemini.com/hook", "gemini"],
     ["RECORDER_INDEX_IDS", "BTC=crypto.com", "crypto.com"],
     ["RECORDER_SPOT_URL", "wss://api.exchange.bullish.com", "bullish"],
@@ -97,7 +97,7 @@ describe("what a shift records", () => {
 
   it("looks at the recorder's settings only", () => {
     expect(
-      readShiftSettings({ HOME_PAGE: "https://coinbase.com" }).forbidden
+      readShiftSettings({ HOME_PAGE: "https://gemini.com" }).forbidden
     ).toBeNull()
   })
 })
