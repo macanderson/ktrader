@@ -175,19 +175,44 @@ describe("all checks of a judge", () => {
   })
   const missedA = { plantsFound: ["b"], plantsMissed: ["a"] }
 
-  it("put results in doubt from the last good check to the next one when more fakes pass than luck explains", () => {
+  it("put results in doubt from the last good check to the next one when a fake passes, and switch off when more pass than luck explains", () => {
     // Two of twenty are what it says of itself.
     const three = { fakesPassed: ["f", "g", "h"] }
-    const lucky = [check(1), check(2, { fakesPassed: ["f", "g"] })]
-    expect(reviewChecks(lucky, settings).inDoubt).toEqual([])
-    const review = reviewChecks([check(1), check(2, three), check(3)], settings)
+    const lucky = [check(1, { fakesPassed: ["f", "g"] }), check(2)]
+    expect(reviewChecks(lucky, settings)).toMatchObject({
+      inDoubt: [{ after: null, before: 2 }],
+      firstReading: "on",
+    })
+    const more = [check(1, three)]
+    expect(reviewChecks(more, settings).firstReading).toBe("off")
+    const review = reviewChecks(
+      [
+        check(1),
+        check(2, { fakesPassed: ["f", "g", "h", "i", "j"] }),
+        check(3),
+      ],
+      settings
+    )
     expect(review).toEqual({
       inDoubt: [
         {
           after: 1,
           before: 3,
-          why: ["f", "g", "h"].map((name) => `The fake "${name}" passed.`),
+          why: ["f", "g", "h", "i", "j"].map(
+            (name) => `The fake "${name}" passed.`
+          ),
         },
+      ],
+      firstReading: "off",
+      putInAgain: [],
+    })
+  })
+
+  it("switch the first reading off for good at the first alarm of the canary", () => {
+    const early = check(2, { canary: "alarm" })
+    expect(reviewChecks([check(1), early, check(3)], settings)).toEqual({
+      inDoubt: [
+        { after: 1, before: 3, why: ["The canary found the lab early."] },
       ],
       firstReading: "off",
       putInAgain: [],

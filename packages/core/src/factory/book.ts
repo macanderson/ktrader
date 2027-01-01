@@ -218,7 +218,8 @@ export function bookOf(
           word === "passed" &&
           isOn &&
           one.frozen.openUntil !== null &&
-          line.admits
+          line.admits &&
+          line.check.canary === "quiet"
         if (isAdmitted && one.place === null) {
           one.place = ++places
           one.admittedAt = line.at

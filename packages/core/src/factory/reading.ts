@@ -14,7 +14,7 @@
  *   worthless program that bet large until its own result cleared the bar passed 41 of 200 times before that.
  *
  * Decided by the lead session, 1 January 2027 (no ADR number: cloud session), after readings of a known result
- * were seen, and carried by a test on made-up days (`live/src/factory/numbers-study.ts`): fakes and plants are
+ * were seen, and carried by a test on made-up days (`numbers-study.ts` at commit 462d31c0): fakes and plants are
  * no tries. The bar guards against a lucky one among those that could be admitted, and a planted one never can be.
  */
 import type { BacktestStats, BacktestTrade } from "../backtest"
@@ -147,10 +147,20 @@ export function wordOf(
   days: number
 ): { word: Word; stats: BacktestStats; errors: number } {
   const stats = readingStats(trades, days)
-  const { errors, clears } = triesBar(stats, tries)
-  const isEnough = stats.trades >= MIN_TRADES && stats.days >= MIN_DAYS
-  return { word: isEnough && clears ? "passed" : "not passed", stats, errors }
+  return {
+    word: wordAt(stats, tries),
+    stats,
+    errors: triesBar(stats, tries).errors,
+  }
 }
+
+/** The word of these numbers at the bar of so many tries. */
+export const wordAt = (stats: BacktestStats, tries: number): Word =>
+  stats.trades >= MIN_TRADES &&
+  stats.days >= MIN_DAYS &&
+  triesBar(stats, tries).clears
+    ? "passed"
+    : "not passed"
 
 export function readItem(
   { start, from, most, ...days }: ReadItem,

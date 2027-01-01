@@ -501,6 +501,7 @@ describe("the forward judge", () => {
         fakesBroken: [],
         plantsFound: ["a"],
         plantsMissed: [],
+        canary: "quiet",
       },
     }
     const lines = [...base.lines, first[0]!, reading]

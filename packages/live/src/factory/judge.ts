@@ -193,9 +193,14 @@ export async function readStarted(
     for (const { id } of taken) refuse(id, error.message, false)
     return refused
   }
+  // The lab told of a minute too early, so no candidate has run. The line switches the first reading off.
+  if (read.check.canary === "alarm")
+    for (const { id } of taken)
+      refuse(id, "The canary found the lab early, so nobody is read.", false)
+  const runs = read.check.canary === "alarm" ? [] : taken
   const others = seenOn(lines, days)
   const results: ReadingLine["results"][number][] = []
-  for (const one of taken) {
+  for (const one of runs) {
     const { id, pace } = one
     const moments = read.moments.get(id) ?? new Set()
     const word = read.words.get(id) ?? "broken"

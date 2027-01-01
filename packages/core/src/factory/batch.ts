@@ -14,12 +14,13 @@ import type { Reaction, Rule } from "../rule"
 import { MIN_DAYS, neededT, summarize } from "../sim/stats"
 import { errorsForTries, standardError } from "../tries"
 import { PRICE_ONE } from "../units"
+import { canaryOn } from "./canary"
 import { checkBatch, makeBatch } from "./planted-batch"
 import type { Plant, PlantCheck, Word } from "./planted-batch"
 import { worthlessMarkets } from "./planted-days"
 import { runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
-import { momentsOf, readItem, statedRate, steadiness } from "./reading"
+import { momentsOf, readItem, statedRate, steadiness, wordAt } from "./reading"
 import type { ReadingNumbers } from "./reading"
 import { ruleProgram } from "./rule-program"
 
@@ -48,6 +49,8 @@ export interface ReadBatchInput extends Pick<
   plants: number
   /** How many times the smallest edge that the bar should find `PLANT_FOUND` of the time. */
   plantSize: number
+  /** From this strength on the canary alarms. */
+  canaryBar: number
   /** The Kelly share that growth is counted at. */
   share: number
   seed: number
@@ -56,6 +59,7 @@ export interface ReadBatchInput extends Pick<
 
 export interface BatchReading {
   tries: number
+  /** Of nobody when the canary alarms: then no candidate has run. */
   words: Map<string, Word>
   check: PlantCheck
   /** For the ledger, sealed. */
@@ -179,6 +183,20 @@ export function readBatch(input: ReadBatchInput): BatchReading {
   const random = createRandom(input.seed)
   const nextSeed = (): number => Math.floor(random.uniform() * 2 ** 32)
   const tries = earlier + candidates.length
+  const strength = canaryOn(worthlessMarkets(trades, bands, nextSeed()), {
+    ...{ reaction, resultWaitMs, fees, bands, from, days },
+  })
+  const canary =
+    strength === null ? "blind" : strength > input.canaryBar ? "alarm" : "quiet"
+  if (canary === "alarm")
+    return {
+      ...{ tries, words: new Map(), numbers: {}, moments: new Map() },
+      ended: new Set(),
+      check: {
+        ...{ at, statedRate: 0, fakes: 0, fakesPassed: [], fakesBroken: [] },
+        ...{ plantsFound: [], plantsMissed: [], canary },
+      },
+    }
   const { items, key } = makeBatch({
     candidates: candidates.map(({ id, orders }) => ({
       ...{ id, program: id },
@@ -232,10 +250,16 @@ export function readBatch(input: ReadBatchInput): BatchReading {
     moments.set(name, momentsOf(read.trades))
     if (read.hasEnded) ended.add(name)
   }
-  const check = checkBatch(key, words, {
-    at,
-    statedRate: statedRate(tries, days),
-  })
+  // One lucky fake is a doubt, so the fakes are held to the bar of every item in the batch. The key is open by now.
+  const counted = tries + items.length - candidates.length
+  for (const { id, kind } of key) {
+    const stats = numbers[id]?.stats
+    if (kind === "fake" && stats) words.set(id, wordAt(stats, counted))
+  }
+  const check: PlantCheck = {
+    ...checkBatch(key, words, { at, statedRate: statedRate(counted, days) }),
+    canary,
+  }
   const nameOf = new Map(
     key.map(({ id, kind, name }) => [id, `${kind}: ${name}`])
   )

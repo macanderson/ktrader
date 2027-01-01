@@ -85,6 +85,7 @@ const reading = (
       fakesBroken: [],
       plantsFound: ["p"],
       plantsMissed: [],
+      canary: "quiet",
       ...check,
     },
     admits: true,
@@ -225,6 +226,16 @@ describe("the book", () => {
     })
     expect(readingProblem(lines, "a", daysFrom(20), later)).toBeNull()
     expect(readingProblem(lines, "a", daysFrom(0), later)).toContain("has read")
+  })
+
+  it("admits nobody of a batch whose canary saw nothing", () => {
+    for (const canary of ["blind", "alarm", undefined] as const) {
+      const lines = [
+        ...frozen,
+        ...reading(1, daysFrom(0), { a: "passed" }, { canary }),
+      ]
+      expect(bookOf(lines, settings).candidates.get("a")?.place).toBeNull()
+    }
   })
 
   it("takes the order of its lines for the order of time, whatever a check says", () => {

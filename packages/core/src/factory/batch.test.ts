@@ -69,6 +69,7 @@ const run: Omit<ReadBatchInput, "candidates"> = {
   fakes: 6,
   plants: 2,
   plantSize: 1.5,
+  canaryBar: 3.82,
   share: 0.8,
   seed: 1,
   at: 1,
