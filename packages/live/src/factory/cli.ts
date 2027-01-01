@@ -124,7 +124,7 @@ async function work(mode: string, path: string): Promise<void> {
     return
   }
   const setup: JudgeSetup = {
-    history: backtestHistory(store),
+    history: backtestHistory(store, "agent"),
     datasets: job.datasets,
     lines: existsSync(at(job.ledger))
       ? linesOf(readFileSync(at(job.ledger), "utf8"))
