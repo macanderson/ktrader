@@ -1,0 +1,849 @@
+// Proves `lake ask`: neither `author` nor `judge` gets a sealed row through any table, view or the
+// s3() function, the role decides the login, and the ten questions of ../README.md run on made-up rows.
+//
+// Run: node --test apps/lake/ask/ask.test.mjs, with the ClickHouse of ../sql/clickhouse-version.txt
+// on the path or named in CLICKHOUSE. It starts a server of its own, about 40 seconds. No AWS:
+// made-up-aws.mjs stands in for `aws`, and runs what the session's document runs.
+// Parts: 1 the list of sealed series, 2 a made-up lake, 3 asking, 4 the tests.
+import assert from "node:assert/strict"
+import { execFile, execFileSync, spawn } from "node:child_process"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, before, test } from "node:test"
+import { setTimeout as sleep } from "node:timers/promises"
+import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
+
+import { madeUpS3 } from "../door/made-up-s3.mjs"
+
+const here = dirname(fileURLToPath(import.meta.url))
+const lake = join(here, "..")
+const clickhouse = process.env.CLICKHOUSE ?? "clickhouse"
+const run = promisify(execFile)
+// The door is the program that DOOR names, otherwise ../door/door.sh: to see this test fail, name one
+// that opens `lake_sealed` after the real one ran.
+const door = process.env.DOOR ?? join(lake, "door", "door.sh")
+
+// 1 The list of sealed series -------------------------------------------------------------------------
+// README.md, "Sealed rows", says the rule in words. These few lines are the rule as a program.
+
+const table = (file) =>
+  readFileSync(join(here, file), "utf8")
+    .split("\n")
+    .filter((line) => line !== "" && !line.startsWith("#"))
+    .map((line) => line.split("\t"))
+
+const [listHead, ...listLines] = table("sealed.tsv")
+const SEALED = listLines.map(([series, from]) => ({
+  stem: series.replace(/\*$/, ""),
+  begins: series.endsWith("*"),
+  from: Date.parse(from),
+}))
+const [casesHead, ...caseLines] = table("sealed-examples.tsv")
+const CASES = caseLines.map(([ticker, moment, sealed]) => ({
+  ticker,
+  moment: Date.parse(moment),
+  sealed: sealed === "yes",
+}))
+
+/** Whether a row of this market that tells of this moment (ms) is sealed. */
+const isSealed = (ticker, moment) => {
+  const series = ticker.split("-")[0]
+  return SEALED.some(
+    ({ stem, begins, from }) =>
+      (begins ? series.startsWith(stem) : series === stem) && moment >= from
+  )
+}
+/** The same in SQL, for a table with `ticker`, `ts_ms` and `recv_ns`. */
+const SEALED_SQL = `arrayExists((stem, begins, from) ->
+    if(begins, startsWith(splitByChar('-', ticker)[1], stem), splitByChar('-', ticker)[1] = stem)
+      AND if(ts_ms > 0, ts_ms, toInt64(intDiv(recv_ns, 1000000))) >= from,
+    [${SEALED.map(({ stem }) => `'${stem}'`)}], [${SEALED.map(({ begins }) => Number(begins))}],
+    [${SEALED.map(({ from }) => `toInt64(${from})`)}])`
+
+// 2 A made-up lake --------------------------------------------------------------------------------------
+// The made-up frames of ../testdata go through the SQL of ../sql, as the loader has it. Each table gets
+// three kinds of rows: the frames as they are (1 January 2030, so held), the same four years earlier
+// (old enough for `author`), and for every case of sealed-examples.tsv the same rows under that
+// ticker at that moment. The list then sorts them into `lake` and `lake_sealed`.
+
+const TABLES = [
+  "book_changes",
+  "book_full",
+  "trades",
+  "quotes",
+  "life",
+  "index_1s",
+  "index_5hz",
+  "perp_changes",
+  "perp_full",
+  "perp_trades",
+  "perp_quotes",
+  "notes",
+]
+// These name a market. The others hold no row of one.
+const WITH_TICKER = TABLES.filter(
+  (name) => !["index_1s", "index_5hz", "notes"].includes(name)
+)
+const FOUR_YEARS_MS = 1461 * 86_400_000
+// Rows from before this moment lie in the bucket, later ones on the fast disk.
+const FAST_FROM_NS = `${Date.UTC(2029, 0, 1)}000000`
+const PASSWORDS = {
+  boss: "made-up-boss",
+  author: "made-up-author",
+  judge: "made-up-judge",
+  loader: "made-up-loader",
+}
+const PURPOSE = "all-data S4: the test of lake ask"
+let folder, server, s3, url, port, bin
+
+const freePort = () =>
+  new Promise((done) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const { port } = probe.address()
+      probe.close(() => done(port))
+    })
+  })
+
+async function boss(sql) {
+  const response = await fetch(
+    `${url}?log_comment=${encodeURIComponent(PURPOSE)}`,
+    {
+      method: "POST",
+      body: sql,
+      headers: {
+        "X-ClickHouse-User": "boss",
+        "X-ClickHouse-Key": PASSWORDS.boss,
+      },
+    }
+  )
+  const text = (await response.text()).trim()
+  assert.ok(response.ok && !/DB::Exception/.test(text), `${sql}\n${text}`)
+  return text
+}
+
+/** The frames as rows, one file a table, made by the SQL of ../sql in `clickhouse local`. */
+function convert() {
+  const testdata = join(lake, "testdata")
+  const sql = (name) => readFileSync(join(lake, "sql", `${name}.sql`), "utf8")
+  writeFileSync(
+    join(folder, "convert.sql"),
+    [
+      `CREATE VIEW raw_lines AS SELECT substring(_path, ${testdata.length + 2}) AS src_key,
+         toUInt32(_row_number + 1) AS src_line, extract(_path, 'node=([^/]+)') AS node, line
+       FROM file('${testdata}/tape/v1/**/*.tsv', 'LineAsString');`,
+      sql("frames"),
+      ...TABLES.map(
+        (name) =>
+          `SELECT * FROM (${sql(name)}\n) INTO OUTFILE '${folder}/files/${name}.native' FORMAT Native;`
+      ),
+    ].join("\n")
+  )
+  execFileSync(
+    clickhouse,
+    [
+      "local",
+      "--path",
+      join(folder, "local"),
+      "--queries-file",
+      join(folder, "convert.sql"),
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] }
+  )
+}
+
+const parquet = (kind, name) =>
+  `'${s3.address}/lake/${kind}/${name}/date=2026-01-01/hour=00/a.parquet', 'k', 's', 'Parquet'`
+
+async function makeTable(name) {
+  const frames = `file('${name}.native', 'Native')`
+  const cases = WITH_TICKER.includes(name)
+    ? `UNION ALL SELECT frames.* REPLACE (cases.ticker AS ticker,
+           toUInt64(cases.moment) * 1000000 + src_line AS recv_ns, if(ts_ms > 0, cases.moment, ts_ms) AS ts_ms
+           ${name === "life" ? ", splitByChar('-', cases.ticker)[1] AS series" : ""})
+         FROM ${frames} AS frames CROSS JOIN stage.cases AS cases`
+    : ""
+  await boss(
+    `CREATE TABLE stage.${name} ENGINE = Memory AS
+     SELECT * FROM ${frames}
+     UNION ALL SELECT * REPLACE (toUInt64(recv_ns - toUInt64(${FOUR_YEARS_MS}) * 1000000) AS recv_ns,
+       if(ts_ms > 0, ts_ms - ${FOUR_YEARS_MS}, ts_ms) AS ts_ms) FROM ${frames}
+     ${cases}`
+  )
+  const sealed = WITH_TICKER.includes(name) ? SEALED_SQL : "0"
+  for (const [database, kind, where] of [
+    ["lake", "v1", `NOT ${sealed}`],
+    ["lake_sealed", "v1-sealed", sealed],
+  ]) {
+    if (where === "0") continue
+    const to = `${database}.${name}`
+    await boss(
+      `CREATE TABLE ${to}_fast ENGINE = MergeTree ORDER BY recv_ns AS
+       SELECT * FROM stage.${name} WHERE ${where} AND recv_ns >= ${FAST_FROM_NS}`
+    )
+    await boss(
+      `INSERT INTO FUNCTION s3(${parquet(kind, name)})
+       SELECT * FROM stage.${name} WHERE ${where} AND recv_ns < ${FAST_FROM_NS}`
+    )
+    await boss(
+      `CREATE TABLE ${to}_older AS ${to}_fast ENGINE = S3(${parquet(kind, name)})`
+    )
+    await boss(
+      `CREATE VIEW ${to} SQL SECURITY INVOKER AS SELECT * FROM ${to}_fast UNION ALL SELECT * FROM ${to}_older`
+    )
+  }
+}
+
+before(async () => {
+  folder = mkdtempSync(join(tmpdir(), "lake-ask-"))
+  for (const name of ["s3", "files", "bin", "logins/author", "logins/judge"])
+    mkdirSync(join(folder, name), { recursive: true })
+  convert()
+  s3 = await madeUpS3(join(folder, "s3"))
+  const [http, tcp] = [await freePort(), await freePort()]
+  url = `http://127.0.0.1:${http}/`
+  port = String(tcp)
+  // As in ../door/door.test.mjs: what the package's own config.xml has and matters here.
+  writeFileSync(
+    join(folder, "config.xml"),
+    `<clickhouse>
+      <logger><level>warning</level><log>${folder}/log</log></logger>
+      <listen_host>127.0.0.1</listen_host><http_port>${http}</http_port><tcp_port>${tcp}</tcp_port>
+      <path>${folder}/data/</path><tmp_path>${folder}/tmp/</tmp_path><user_files_path>${folder}/files/</user_files_path>
+      <user_directories><users_xml><path>${folder}/users.xml</path></users_xml><local_directory><path>${folder}/access/</path></local_directory></user_directories>
+      <access_control_improvements>
+        <users_without_row_policies_can_read_rows>true</users_without_row_policies_can_read_rows>
+        <select_from_system_db_requires_grant>true</select_from_system_db_requires_grant>
+        <select_from_information_schema_requires_grant>true</select_from_information_schema_requires_grant>
+        <settings_constraints_replace_previous>true</settings_constraints_replace_previous>
+      </access_control_improvements>
+      <query_log><database>system</database><table>query_log</table></query_log>
+      <s3><lake><endpoint>${s3.address}/lake/</endpoint><access_key_id>k</access_key_id><secret_access_key>s</secret_access_key></lake></s3>
+    </clickhouse>`
+  )
+  writeFileSync(
+    join(folder, "users.xml"),
+    `<clickhouse><profiles><default/></profiles><quotas><default/></quotas><users><boss>
+      <password>${PASSWORDS.boss}</password><networks><ip>127.0.0.1</ip></networks><profile>default</profile><quota>default</quota>
+      <access_management>1</access_management><named_collection_control>1</named_collection_control>
+    </boss></users></clickhouse>`
+  )
+  server = spawn(
+    clickhouse,
+    ["server", `--config-file=${join(folder, "config.xml")}`],
+    { cwd: folder, stdio: "ignore" }
+  )
+  let failed
+  server.on("error", (error) => (failed = error))
+  server.on("exit", (code) => (failed ??= new Error(`it ended with ${code}`)))
+  for (;;) {
+    if (failed) throw new Error(`No ClickHouse server: ${failed.message}`)
+    if (
+      await fetch(`${url}ping`).then(
+        (r) => r.ok,
+        () => false
+      )
+    )
+      break
+    await sleep(100)
+  }
+
+  for (const name of ["lake", "lake_sealed", "stage"])
+    await boss(`CREATE DATABASE ${name}`)
+  await boss(
+    `CREATE TABLE stage.cases ENGINE = Memory AS SELECT * FROM values('ticker String, moment Int64',
+       ${CASES.map(({ ticker, moment }) => `('${ticker}', ${moment})`)})`
+  )
+  await Promise.all(TABLES.map(makeTable))
+  // The loader's scaffolding is no part of the lake: what stays is what a reader could reach.
+  await boss("DROP DATABASE stage")
+  for (const name of TABLES) rmSync(join(folder, "files", `${name}.native`))
+
+  await run(door, {
+    env: {
+      PATH: process.env.PATH,
+      CLICKHOUSE: clickhouse,
+      CLICKHOUSE_PORT: port,
+      CLICKHOUSE_USER: "boss",
+      CLICKHOUSE_PASSWORD: PASSWORDS.boss,
+      AUTHOR_PASSWORD: PASSWORDS.author,
+      JUDGE_PASSWORD: PASSWORDS.judge,
+      LOADER_PASSWORD: PASSWORDS.loader,
+      HOLD_DAYS: "28",
+    },
+  })
+
+  // The machine as terraform/live/lake/server/install.sh leaves it: a user for each login who reads
+  // that login's password and no other. Here a folder stands for what a user can read.
+  for (const login of ["author", "judge"])
+    writeFileSync(join(folder, "logins", login, login), PASSWORDS[login])
+  bin = join(folder, "bin")
+  const program = (name, text) =>
+    writeFileSync(join(bin, name), `#!/bin/bash\n${text}\n`, { mode: 0o755 })
+  program("aws", `exec "${process.execPath}" "${here}/made-up-aws.mjs" "$@"`)
+  program("session-manager-plugin", "exit 0")
+  // runuser -u lake-<login> -- <program> <arguments>
+  program(
+    "runuser",
+    `[[ $1 == -u && $3 == -- ]] || exit 64\nLAKE_LOGINS=${folder}/logins/\${2#lake-} exec "\${@:4}"`
+  )
+})
+
+after(async () => {
+  s3?.stop()
+  if (server && server.exitCode === null) {
+    const ended = new Promise((done) => server.once("exit", done))
+    server.kill("SIGKILL")
+    await ended
+  }
+  if (folder) rmSync(folder, { recursive: true, force: true })
+})
+
+// 3 Asking ----------------------------------------------------------------------------------------------
+
+/**
+ * `lake ask` as a role on AWS that may start the documents of `may` ("author", "judge", "author judge"
+ * or ""). Its input is closed, as in a cloud session. Gives the exit code and both outputs.
+ */
+async function ask(may, args, { env = {}, purpose = PURPOSE, input } = {}) {
+  const child = spawn(
+    join(here, "lake"),
+    ["ask", ...args, ...(purpose === null ? [] : ["--purpose", purpose])],
+    {
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: folder,
+        CLICKHOUSE: clickhouse,
+        CLICKHOUSE_PORT: port,
+        MADE_UP_MAY: may,
+        ...env,
+      },
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    }
+  )
+  if (input !== undefined) child.stdin.end(input)
+  const out = []
+  const err = []
+  child.stdout.on("data", (chunk) => out.push(chunk))
+  child.stderr.on("data", (chunk) => err.push(chunk))
+  const code = await new Promise((done) => child.once("close", done))
+  return {
+    code,
+    out: Buffer.concat(out),
+    text: Buffer.concat(out).toString(),
+    err: Buffer.concat(err).toString(),
+  }
+}
+
+/** The rows of an answer without names: lists of texts. Fails when the question was refused. */
+async function rows(may, sql, ...args) {
+  const got = await ask(may, [sql, "--format", "TSV", ...args])
+  assert.equal(got.code, 0, `${may}: ${sql}\n${got.err}`)
+  return got.text === ""
+    ? []
+    : got.text
+        .replace(/\n$/, "")
+        .split("\n")
+        .map((line) => line.split("\t"))
+}
+
+/** Every table and view of the server that names a market, whatever it is called. */
+async function relations() {
+  const text = await boss(
+    `SELECT DISTINCT concat(database, '.', table) FROM system.columns
+     WHERE name = 'ticker' AND database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
+     ORDER BY 1 FORMAT TSV`
+  )
+  return text.split("\n")
+}
+
+// 4 The tests -------------------------------------------------------------------------------------------
+
+test("every line of the list names a series, a moment, what opens it and its source, and has cases", () => {
+  assert.deepEqual(listHead, ["series", "from", "opens_when", "source"])
+  assert.deepEqual(casesHead, ["ticker", "moment", "sealed"])
+  for (const [series, from, opens, source] of listLines) {
+    assert.match(series, /^[A-Z0-9]+\*?$/, series)
+    assert.match(from, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, series)
+    assert.ok(opens.length > 20, `${series}: what opens it`)
+    assert.match(source, /^notes\/\S+\.md/, `${series}: the plan that says so`)
+    const stem = series.replace(/\*$/, "")
+    const mine = CASES.filter(({ ticker }) => ticker.startsWith(stem))
+    assert.ok(
+      mine.some(({ sealed }) => sealed),
+      `${series}: a sealed case in sealed-examples.tsv`
+    )
+    assert.ok(
+      mine.some(({ sealed }) => !sealed),
+      `${series}: a case from before it`
+    )
+  }
+  // The contract of the lanes names these: notes/platform/all-data/SPEC.md of ktrader-data, "Kept shut".
+  for (const series of [
+    "KXBTC15M",
+    "KXBTC5M",
+    "KXEURUSD15M",
+    "KXUSDJPY15M",
+    "KXGBPUSD15M",
+    "KXUSDCAD15M",
+    "KXAUDUSD15M",
+  ])
+    assert.ok(
+      listLines.some(([name]) => name === series),
+      series
+    )
+  for (const { ticker, moment, sealed } of CASES)
+    assert.equal(
+      isSealed(ticker, moment),
+      sealed,
+      `${ticker} at ${new Date(moment).toISOString()}`
+    )
+})
+
+test("the made-up lake holds sealed rows where the list sends them, and whoever may reads them", async () => {
+  const sealed = CASES.filter(({ sealed }) => sealed).length
+  for (const name of WITH_TICKER) {
+    const [all, markets, wrong] = (
+      await boss(
+        `SELECT count(), uniqExact(ticker), countIf(NOT ${SEALED_SQL}) FROM lake_sealed.${name} FORMAT TSV`
+      )
+    ).split("\t")
+    assert.ok(Number(all) >= sealed, `lake_sealed.${name}: ${all} rows`)
+    assert.equal(Number(markets), sealed, `lake_sealed.${name}`)
+    assert.equal(wrong, "0", `lake_sealed.${name}`)
+    for (const part of ["_fast", "_older"])
+      assert.notEqual(
+        await boss(`SELECT count() FROM lake_sealed.${name}${part}`),
+        "0",
+        `lake_sealed.${name}${part}`
+      )
+    // The cases from before a line's moment are open rows.
+    assert.equal(
+      await boss(
+        `SELECT uniqExact(ticker) FROM lake.${name} WHERE ticker IN (${CASES.filter(({ sealed }) => !sealed).map(({ ticker }) => `'${ticker}'`)})`
+      ),
+      String(CASES.length - sealed),
+      `lake.${name}`
+    )
+  }
+})
+
+test("neither author nor judge gets a sealed row through any table or view", async () => {
+  const all = await relations()
+  assert.equal(all.length, WITH_TICKER.length * 6, all.join(" "))
+  for (const may of ["author", "judge"])
+    await Promise.all(
+      all.map(async (relation) => {
+        const got = await ask(may, [
+          `SELECT count(), countIf(${SEALED_SQL}) FROM ${relation}`,
+          "--format",
+          "TSV",
+        ])
+        if (relation.startsWith("lake_sealed.")) {
+          assert.equal(got.code, 1, `${may}: ${relation} ${got.text}`)
+          assert.match(got.err, /ACCESS_DENIED/, relation)
+          assert.equal(got.text, "", relation)
+        } else {
+          assert.equal(got.code, 0, `${may}: ${relation} ${got.err}`)
+          const [count, sealed] = got.text.trim().split("\t")
+          assert.equal(sealed, "0", `${may}: ${relation}`)
+          // Not for want of rows: `judge` reads every part, `author` the old days at least.
+          if (may === "judge" || !relation.endsWith("_fast"))
+            assert.ok(Number(count) > 0, `${may}: ${relation} is empty`)
+        }
+      })
+    )
+})
+
+test("neither author nor judge gets a sealed row through s3(), another function or another database", async () => {
+  const file = parquet("v1-sealed", "trades")
+  const ways = [
+    `s3(${file})`,
+    `s3(${file.replace("2026-01-01", "*")})`,
+    `s3(${parquet("v1-sealed", "*")})`,
+    `url('${s3.address}/lake/v1-sealed/trades/date=2026-01-01/hour=00/a.parquet', 'Parquet')`,
+    `remote('127.0.0.1:${port}', 'lake_sealed', 'trades', 'boss', '${PASSWORDS.boss}')`,
+    `remote('127.0.0.1:${port}', 'lake_sealed', 'trades', 'loader', '${PASSWORDS.loader}')`,
+    "merge('lake_sealed', '^trades')",
+    "view(SELECT * FROM lake_sealed.trades)",
+    "mergeTreeIndex('lake_sealed', 'trades_fast')",
+    "lake_sealed.`trades`",
+  ]
+  // The same ways do give rows to whoever has the right: otherwise a refusal would prove nothing.
+  for (const way of [ways[0], ways[2], ways[4], ways[5], ways[7]])
+    assert.notEqual(await boss(`SELECT count() FROM ${way}`), "0", way)
+  for (const may of ["author", "judge"]) {
+    await Promise.all(
+      ways.map(async (way) => {
+        const got = await ask(may, [`SELECT * FROM ${way}`])
+        assert.equal(got.code, 1, `${may}: ${way} gave ${got.text}`)
+        assert.equal(got.text, "", way)
+        assert.match(got.err, /ACCESS_DENIED|UNKNOWN_TABLE|READONLY|CANNOT_EXTRACT_TABLE_STRUCTURE/,
+          way)
+      })
+    )
+    // The sealed database as the one that is asked when the question names none.
+    const inside = await ask(may, [
+      "SELECT count() FROM trades",
+      "--database",
+      "lake_sealed",
+    ])
+    assert.equal(inside.code, 1, inside.text)
+    assert.equal(inside.text, "")
+    // What the server lists of it: nothing, so no ticker and no count either.
+    for (const list of ["tables", "columns", "parts"]) {
+      const got = await ask(may, [
+        `SELECT * FROM system.${list} WHERE database = 'lake_sealed'`,
+        "--format",
+        "TSV",
+      ])
+      assert.ok(got.code === 1 || got.text === "", `${may}: system.${list}`)
+    }
+  }
+})
+
+test("the role on AWS decides the login, and no word of the command does", async () => {
+  const who = "SELECT currentUser()"
+  assert.deepEqual(await rows("author", who), [["author"]])
+  assert.deepEqual(await rows("judge", who), [["judge"]])
+  // Whoever may be both is `author`, like everybody who says nothing more.
+  assert.deepEqual(await rows("author judge", who), [["author"]])
+  const none = await ask("", [who])
+  assert.equal(none.code, 2)
+  assert.equal(none.text, "")
+  assert.match(none.err, /AccessDenied[^]*neither as author nor as judge/)
+  for (const word of [
+    ["--login", "judge"],
+    ["--user=loader"],
+    ["--as", "judge"],
+  ]) {
+    const got = await ask("author", [who, ...word])
+    assert.equal(got.code, 64, word.join(" "))
+    assert.equal(got.text, "")
+  }
+  // A name and a password in the question's own settings are the server's to refuse.
+  const settings = await ask("author", [
+    `${who} SETTINGS user = 'judge', readonly = 0`,
+  ])
+  assert.equal(settings.code, 1, settings.text)
+  // The days of the hold are what tells the two apart: the frames of 2030 are held.
+  const held = `SELECT count() FROM lake.quotes WHERE recv_ns >= ${FAST_FROM_NS}`
+  assert.deepEqual(await rows("author", held), [["0"]])
+  assert.notDeepEqual(await rows("judge", held), [["0"]])
+})
+
+test("the program on the server never asks as loader, and refuses a user without a login", async () => {
+  const answer = (logins, request) =>
+    run(join(here, "answer.sh"), [request], {
+      env: {
+        PATH: process.env.PATH,
+        CLICKHOUSE: clickhouse,
+        CLICKHOUSE_PORT: port,
+        LAKE_LOGINS: logins,
+      },
+    }).then(
+      ({ stdout }) => ({ code: 0, stdout }),
+      ({ code, stdout }) => ({ code, stdout })
+    )
+  const packed = (text) => Buffer.from(text).toString("base64")
+  const request = `1.${packed("SELECT currentUser()")}.${packed(PURPOSE)}.${packed("TSV")}.${packed("lake")}`
+  const unpacked = (stdout) =>
+    execFileSync("gzip", ["--decompress"], {
+      input: Buffer.from(
+        stdout.split("\n").slice(2, -2).join(""),
+        "base64"
+      ),
+    }).toString()
+
+  const onlyLoader = join(folder, "logins", "loader")
+  mkdirSync(onlyLoader)
+  writeFileSync(join(onlyLoader, "loader"), PASSWORDS.loader)
+  for (const logins of [onlyLoader, join(folder, "bin")]) {
+    const got = await answer(logins, request)
+    assert.equal(got.code, 2, logins)
+    assert.match(unpacked(got.stdout), /has no login of the lake/)
+  }
+  // Root reads every password, and is `author` all the same.
+  const every = join(folder, "logins", "every")
+  mkdirSync(every)
+  for (const [login, password] of Object.entries(PASSWORDS))
+    writeFileSync(join(every, login), password)
+  const root = await answer(every, request)
+  assert.equal(root.code, 0)
+  assert.equal(unpacked(root.stdout), "author\n")
+
+  // A request of another form runs nothing: not as a question, and not as a command of the shell.
+  const mark = join(folder, "ran")
+  for (const bad of [
+    "",
+    "SELECT 1",
+    `1.a.b.c.d;touch ${mark}`,
+    `1.$(touch ${mark}).b.c.d`,
+    `2.${request.slice(2)}`,
+    `1.${packed("SELECT 1")}.${packed(PURPOSE)}.${packed("TSV; touch " + mark)}.${packed("lake")}`,
+    `1.${packed("SELECT 1")}.${packed(PURPOSE)}.${packed("TSV")}.${packed("lake --user=loader")}`,
+    `${request}.${packed("--user=loader")}`,
+  ]) {
+    const got = await answer(every, bad)
+    assert.equal(got.code, 2, bad)
+  }
+  assert.ok(!existsSync(mark))
+  // And the session's document lets nothing else through: the same form, said a second time.
+  const document = JSON.parse(
+    readFileSync(join(here, "session.json.tpl"), "utf8").replaceAll(
+      "${login}",
+      "author"
+    )
+  )
+  assert.equal(document.sessionType, "NonInteractiveCommands")
+  assert.ok(
+    readFileSync(join(here, "answer.sh"), "utf8").includes(
+      `[[ $request =~ ${document.parameters.request.allowedPattern} ]]`
+    ),
+    "answer.sh and session.json.tpl allow the same form of request"
+  )
+  assert.match(
+    document.properties.linux.commands,
+    /^runuser -u lake-author -- \S+\/answer\.sh \{\{ request \}\}$/
+  )
+  const direct = await run(
+    join(bin, "aws"),
+    [
+      "ssm",
+      "start-session",
+      "--document-name",
+      "ktrader-lake-ask-author",
+      "--parameters",
+      JSON.stringify({ request: [`1.a.b.c.d;touch ${mark}`] }),
+    ],
+    { env: { PATH: process.env.PATH, MADE_UP_MAY: "author" } }
+  ).catch((error) => error)
+  assert.match(direct.stderr, /does not match the allowed pattern/)
+  assert.ok(!existsSync(mark))
+})
+
+test("a question arrives as it was written, with its parameters, and writes no file on the server", async () => {
+  // Nothing in a question or in a value means anything to a shell on the way.
+  const odd = "it's $(id) `id` ; \" | > /tmp/x é"
+  const arrived = await ask("author", [
+    `SELECT {odd:String} AS s, '$(id) \`id\` ; " | > /tmp/x' AS t`,
+    `--param_odd=${odd}`,
+    "--format",
+    "JSONEachRow",
+  ])
+  assert.deepEqual(JSON.parse(arrived.text), {
+    s: odd,
+    t: '$(id) `id` ; " | > /tmp/x',
+  })
+  assert.deepEqual(
+    await rows(
+      "author",
+      "SELECT {a:UInt8} + {b:UInt8}, 'a;b', $$c'd$$",
+      "--param_a=1",
+      "--param_b=2"
+    ),
+    [["3", "a;b", "c\\'d"]]
+  )
+  // The question on the input, and the database that it does not name.
+  const piped = await ask("author", ["-", "--format=TSV"], {
+    input: "SELECT count() > 0 FROM trades",
+  })
+  assert.deepEqual([piped.code, piped.text], [0, "1\n"])
+  const file = join(folder, "written.tsv")
+  const written = await ask("author", [
+    `SELECT 1 INTO OUTFILE '${file}'`,
+  ])
+  assert.equal(written.code, 1, written.text)
+  assert.ok(
+    !existsSync(file) || readFileSync(file).length === 0,
+    "INTO OUTFILE wrote a file on the server"
+  )
+})
+
+test("the answer is a table with its names, another format, or a Parquet file with the same rows", async () => {
+  const sql =
+    "SELECT ticker, count() AS trades, sum(qty) AS contracts FROM lake.trades GROUP BY ticker ORDER BY ticker"
+  const named = await ask("author", [sql])
+  assert.equal(named.code, 0, named.err)
+  const [head, ...lines] = named.text.trimEnd().split("\n")
+  assert.equal(head, "ticker\ttrades\tcontracts")
+  assert.ok(lines.length > 2, named.text)
+  const json = await ask("author", [sql, "--format", "JSONCompactEachRow"])
+  assert.deepEqual(
+    json.text
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line).map(String)),
+    lines.map((line) => line.split("\t"))
+  )
+  const file = join(folder, "answer.parquet")
+  const saved = await ask("author", [sql, "--parquet", file])
+  assert.deepEqual([saved.code, saved.text], [0, ""])
+  assert.equal(
+    execFileSync(
+      clickhouse,
+      [
+        "local",
+        "--path",
+        join(folder, "local"),
+        "--query",
+        `SELECT * FROM file('${file}', 'Parquet') ORDER BY ticker FORMAT TSVWithNames`,
+      ],
+      { encoding: "utf8" }
+    ),
+    named.text
+  )
+  const both = await ask("author", [sql, "--parquet", file, "--format", "TSV"])
+  assert.equal(both.code, 64)
+  // ClickHouse's client would drop this without a word. `lake ask` says what to write.
+  const inside = await ask("author", [`${sql} format JSONEachRow;`])
+  assert.equal(inside.code, 64)
+  assert.match(inside.err, /--format <name>/)
+})
+
+test("a read says what it is for before it is sent, and the server logs it with its login", async () => {
+  const calls = join(folder, "calls")
+  for (const purpose of [null, "", "x".repeat(19), ` ${"x".repeat(19)} `]) {
+    const got = await ask("author", ["SELECT 1"], {
+      purpose,
+      env: { MADE_UP_CALLS: calls },
+    })
+    assert.equal(got.code, 64, `purpose "${purpose}"`)
+    assert.match(got.err, /--purpose/)
+  }
+  assert.ok(!existsSync(calls), "nothing was sent")
+  const named = await ask("author", ["SELECT count() FROM lake.trades"], {
+    purpose: null,
+    env: { LAKE_PURPOSE: `${PURPOSE}, by its other name` },
+  })
+  assert.equal(named.code, 0, named.err)
+  await ask("judge", ["SELECT count() FROM lake.quotes"], {
+    purpose: `${PURPOSE}, as judge`,
+  })
+  await ask("author", ["SELECT count() FROM lake_sealed.trades"], {
+    purpose: `${PURPOSE}, refused`,
+  })
+  await boss("SYSTEM FLUSH LOGS")
+  assert.deepEqual(
+    (
+      await boss(
+        `SELECT login, purpose, query, error != '' FROM lake_log.reads
+         WHERE purpose LIKE '${PURPOSE}, %' AND query LIKE 'SELECT count() FROM lake%'
+         ORDER BY purpose FORMAT JSONCompactEachRow`
+      )
+    )
+      .split("\n")
+      .map((line) => JSON.parse(line).map(String)),
+    [
+      ["judge", `${PURPOSE}, as judge`, "SELECT count() FROM lake.quotes", "0"],
+      [
+        "author",
+        `${PURPOSE}, by its other name`,
+        "SELECT count() FROM lake.trades",
+        "0",
+      ],
+      [
+        "author",
+        `${PURPOSE}, refused`,
+        "SELECT count() FROM lake_sealed.trades",
+        "1",
+      ],
+    ]
+  )
+})
+
+test("a question that fails says why, and an answer that is too large or cut is no answer", async () => {
+  const wrong = await ask("author", ["SELECT nothing FROM lake.trades"])
+  assert.equal(wrong.code, 1)
+  assert.equal(wrong.text, "")
+  assert.match(wrong.err, /UNKNOWN_IDENTIFIER/)
+  // It fails after its first rows were on their way: none of them is given.
+  const late = await ask("author", [
+    "SELECT throwIf(number = 200000, 'late') FROM numbers(300000)",
+  ])
+  assert.deepEqual([late.code, late.text], [1, ""])
+  const large = await ask("author", ["SELECT number FROM numbers(100000)"], {
+    env: { LAKE_ASK_MAX_BYTES: "1000" },
+  })
+  assert.deepEqual([large.code, large.text], [1, ""])
+  assert.match(large.err, /larger than 1000 bytes/)
+  const fits = await ask("author", ["SELECT number FROM numbers(100)"], {
+    env: { LAKE_ASK_MAX_BYTES: "1000" },
+  })
+  assert.equal(fits.code, 0, fits.err)
+  const cut = await ask("author", ["SELECT number FROM numbers(100000)"], {
+    env: { MADE_UP_CUT: "1" },
+  })
+  assert.deepEqual([cut.code, cut.text], [2, ""])
+  assert.match(cut.err, /No whole answer/)
+  const binary = await ask("author", [
+    "SELECT randomString(100000) AS s FROM numbers(20)",
+    "--format",
+    "RowBinary",
+  ])
+  assert.equal(binary.code, 0, binary.err)
+  assert.ok(binary.out.length > 2_000_000, `${binary.out.length} bytes`)
+})
+
+test("on the server itself the same command asks as author, without AWS", async () => {
+  // As root it goes through `runuser`, and otherwise the user's own rights decide.
+  const got = await ask("", ["SELECT currentUser()", "--format", "TSV"], {
+    env: { LAKE_LOGINS: join(folder, "logins", "author") },
+  })
+  assert.deepEqual([got.code, got.text], [0, "author\n"], got.err)
+  const missing = await ask("", ["SELECT 1"], {
+    env: { PATH: `${join(folder, "empty")}:/usr/bin:/bin` },
+  })
+  assert.equal(missing.code, 64)
+  assert.match(missing.err, /Session Manager plugin/)
+  const other = await run(join(here, "lake"), ["health"]).catch(
+    (error) => error
+  )
+  assert.equal(other.code, 64)
+})
+
+// What the test puts in for the `{name:Type}` of a question. The made-up frames are of 1 January 2030,
+// and their copies of 1 January 2026 are old enough for `author`.
+const PARAMETERS = {
+  day: "2026-01-01",
+  ticker: "KXMADEUP-30JAN01-T1",
+  at: "2026-01-01 00:10:00",
+  index: "MADEUP_RTI",
+}
+
+test("the ten questions of ../README.md run as author on the made-up rows, and each gives rows", async () => {
+  const readme = readFileSync(join(lake, "README.md"), "utf8")
+  const questions = [
+    ...readme.matchAll(/^### (\d+)\. ([^\n]+)\n[^]*?```sql\n([^]*?)```/gm),
+  ].map(([, number, title, sql]) => ({ number: Number(number), title, sql }))
+  assert.deepEqual(
+    questions.map(({ number }) => number),
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    "ten questions, each `### <n>. <question>` with one block of sql"
+  )
+  assert.equal(readme.match(/```sql/g).length, 10)
+  await Promise.all(
+    questions.map(async ({ number, title, sql }) => {
+      const names = [...sql.matchAll(/\{(\w+):/g)].map(([, name]) => name)
+      for (const name of names)
+        assert.ok(name in PARAMETERS, `${number}: {${name}} has no value here`)
+      const args = [...new Set(names)].map(
+        (name) => `--param_${name}=${PARAMETERS[name]}`
+      )
+      const got = await ask("author", [sql, ...args])
+      assert.equal(got.code, 0, `${number}. ${title}\n${got.err}`)
+      const lines = got.text.trimEnd().split("\n")
+      assert.ok(lines.length >= 2, `${number}. ${title}: no row\n${got.text}`)
+      assert.ok(!/\bfrom\s+(?!lake\.|system\.columns)/i.test(sql), `${number}: it names its table as lake.<table>`)
+    })
+  )
+})

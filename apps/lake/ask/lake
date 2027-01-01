@@ -1,0 +1,142 @@
+#!/bin/bash
+# lake ask "<sql>": one question to the lake's ClickHouse, from a cloud session or on the lake's server.
+# ../README.md has ten questions to start from. README.md beside this file says how the answer travels.
+#
+#   lake ask "<sql>" --purpose "<an issue, plan or run and why, 20 characters or more>"
+#       [--format <a format of ClickHouse>]   TSVWithNames when nothing is said. Not FORMAT in the question
+#       [--parquet <file>]                    the answer as a Parquet file
+#       [--database <name>]                   lake when nothing is said
+#       [--param_<name>=<value>] ...          for {<name>:<type>} in the question
+#   lake ask - ...                            the question comes on the input
+#
+#   LAKE_PURPOSE            in place of --purpose
+#   LAKE_MACHINE            the server's id, when it is not to be looked up by its name `ktrader-lake`
+#   AWS_REGION              us-east-2 when nothing is said
+#
+# Nobody says which login asks: the role on AWS decides (`author`, or `judge` for the runner of first
+# readings), and on the server the user of the machine. It ends with 0 and the answer on the output,
+# with 1 and ClickHouse's message when the question was refused or failed, with 2 when no answer came,
+# and with 64 when the command was wrong.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+wrong() {
+  echo "$*" >&2
+  exit 64
+}
+
+[[ ${1:-} == ask ]] ||
+  wrong "This is lake ask \"<sql>\" --purpose \"<what for>\": the head of $0 has the rest. The loader's commands run on the server: sudo lake health."
+shift
+sql='' given=no purpose=${LAKE_PURPOSE:-} format='' parquet='' database=lake parameters=()
+while (($#)); do
+  case $1 in
+  --purpose | --format | --parquet | --database)
+    (($# > 1)) || wrong "$1 needs a value."
+    declare "${1#--}=$2"
+    shift 2
+    ;;
+  --purpose=* | --format=* | --parquet=* | --database=*)
+    name=${1%%=*}
+    declare "${name#--}=${1#*=}"
+    shift
+    ;;
+  --param_*=*)
+    parameters+=("${1#--param_}")
+    shift
+    ;;
+  -)
+    sql=$(cat) given=yes
+    shift
+    ;;
+  --*) wrong "lake ask does not know $1. The head of $0 lists what it takes." ;;
+  *)
+    [[ $given == no ]] || wrong "One question at a time: put the whole SQL into one pair of quotes."
+    sql=$1 given=yes
+    shift
+    ;;
+  esac
+done
+[[ $sql =~ [^[:space:]] ]] || wrong "No question: lake ask \"<sql>\" --purpose \"<what for>\"."
+# The server refuses a read without a purpose too (apps/lake/door). This says so before anything is sent.
+trimmed=${purpose#"${purpose%%[![:space:]]*}"}
+trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+((${#trimmed} >= 20)) ||
+  wrong "Say what this read is for: --purpose \"<an issue, plan or run and why>\", 20 characters or more, or LAKE_PURPOSE. Every read is logged with it."
+[[ -z $parquet || -z $format ]] || wrong "--parquet is a format already: leave --format out."
+# ClickHouse's own client lets the format that it was started with win, and it is always started with one here.
+shopt -s nocasematch
+[[ ! $sql =~ [[:space:]]FORMAT[[:space:]]+[A-Za-z0-9]+[[:space:]\;]*$ ]] ||
+  wrong "A FORMAT at the end of the question does nothing here: leave it out and say --format <name>."
+shopt -u nocasematch
+[[ -z $parquet ]] || format=Parquet
+format=${format:-TSVWithNames}
+
+encode() { printf %s "$1" | base64 --wrap 0; }
+request=1.$(encode "$sql").$(encode "$purpose").$(encode "$format").$(encode "$database")
+for pair in "${parameters[@]}"; do request+=.$(encode "$pair"); done
+# Session Manager takes 64 KiB a value at most.
+((${#request} <= 60000)) || wrong "The question is too long to send: ${#request} characters packed, and 60,000 go through."
+
+work=$(mktemp -d)
+holder=
+tidy() {
+  [[ -z $holder ]] || kill "$holder" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap tidy EXIT
+
+if [[ -d ${LAKE_LOGINS:-/etc/ktrader/login} ]]; then
+  # On the lake's server. Root asks as `author`, like everybody who does not say more.
+  if ((EUID == 0)); then
+    runuser -u lake-author -- "$here/answer.sh" "$request" >"$work/session" || true
+  else
+    "$here/answer.sh" "$request" >"$work/session" || true
+  fi
+else
+  command -v aws >/dev/null && command -v session-manager-plugin >/dev/null ||
+    wrong "lake ask needs the AWS CLI and its Session Manager plugin on the path: $here/README.md, \"What a cloud session needs\"."
+  region=${AWS_REGION:-us-east-2}
+  machine=${LAKE_MACHINE:-$(aws ec2 describe-instances --region "$region" --output text \
+    --filters Name=tag:Name,Values=ktrader-lake Name=instance-state-name,Values=running \
+    --query 'Reservations[].Instances[].InstanceId')} || exit 2
+  [[ $machine =~ ^i-[0-9a-f]+$ ]] || {
+    echo "No one running machine named ktrader-lake in $region (found: '$machine'). Name it in LAKE_MACHINE, or see terraform/live/lake/README.md." >&2
+    exit 2
+  }
+  # The plugin ends a session when its input ends, so it gets one that stays open and says nothing.
+  exec {hold}< <(exec sleep 2147483647)
+  holder=$!
+  # One document for each login, and the role may start one of them: terraform/live/lake/ask.tf.
+  for login in author judge; do
+    if aws ssm start-session --region "$region" --target "$machine" --document-name "ktrader-lake-ask-$login" \
+      --parameters "{\"request\":[\"$request\"]}" <&"$hold" >"$work/session" 2>"$work/problem"; then
+      break
+    fi
+    grep --quiet AccessDenied "$work/problem" || break
+  done
+fi
+
+# A session adds lines of its own around the answer, and may end each line as a terminal does.
+tr -d '\r' <"$work/session" 2>/dev/null | sed -n '/^-----BEGIN LAKE ANSWER-----$/,/^-----END LAKE ANSWER-----$/p' >"$work/framed"
+status=$(sed -n '2s/^status \([0-9]\{1,3\}\)$/\1/p' "$work/framed")
+if [[ -z $status || $(tail -n 1 "$work/framed") != "-----END LAKE ANSWER-----" ]] ||
+  ! sed '1,2d;$d' "$work/framed" | base64 --decode 2>/dev/null | gzip --decompress >"$work/answer" 2>/dev/null; then
+  {
+    echo "No whole answer came from the lake. What came instead:"
+    cat "$work/problem" "$work/session" 2>/dev/null | head -n 40 || true
+    ! grep --quiet --no-messages AccessDenied "$work/problem" ||
+      echo "This role may ask neither as author nor as judge: terraform/live/lake/README.md, \"Who may ask\"."
+  } >&2
+  exit 2
+fi
+if ((status != 0)); then
+  cat "$work/answer" >&2
+  exit 1
+fi
+if [[ -n $parquet ]]; then
+  # Beside the file first, so that a file that is there is whole.
+  cp "$work/answer" "$parquet.part"
+  mv "$parquet.part" "$parquet"
+else
+  cat "$work/answer"
+fi

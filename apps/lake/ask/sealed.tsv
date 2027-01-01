@@ -1,0 +1,20 @@
+# Kept shut: the Kalshi series whose rows go to `v1-sealed/` and to the database `lake_sealed`, so that a
+# test that has not run yet stays fair. README.md beside this file says how a row is told to be sealed,
+# and sealed-examples.tsv has a case for each line. Neither `author` nor `judge` reads a sealed row.
+#
+# One line for each series, with tabs between: the series (with `*` at its end: every series that
+# begins so), the first moment that is shut (UTC), what opens the line, and the document that says so.
+# The documents lie in macanderson/ktrader-data.
+#
+# A line is taken out by the pull request that names the result of its test, never by a date. A new
+# line also moves what is loaded already.
+series	from	opens_when	source
+KXBTC15M	2026-12-06T00:00:00Z	the January test has run: its result is on main of ktrader-data	notes/specs/SEALED-WEEKS-PLAN.md, "What is tested"
+KXBTC5M	2026-12-06T00:00:00Z	the January test has run: its result is on main of ktrader-data	notes/specs/13-btc-5-minute.md, "After the January test"
+KXCRYPTOLEAD15M	2026-12-06T00:00:00Z	the January test has run: its result is on main of ktrader-data	notes/specs/SEALED-WEEKS-PLAN.md, "Rows from these weeks lay in the repository on 30 December": Bitcoin is one of its legs
+KXBTC*	2026-12-06T00:00:00Z	the January test has run: its result is on main of ktrader-data	notes/specs/SEALED-WEEKS-PLAN.md, the same part: contracts on Bitcoin's price. It names them in words and not by series, so every series that begins so is shut
+KXEURUSD15M	2026-12-31T21:00:00Z	notes/universe/fx-evening has read its last look	notes/universe/fx-evening/PLAN.md, "The test"
+KXUSDJPY15M	2026-12-31T21:00:00Z	notes/universe/fx-evening has read its last look	notes/universe/fx-evening/PLAN.md, "The test"
+KXGBPUSD15M	2026-12-31T21:00:00Z	notes/universe/fx-evening has read its last look	notes/universe/fx-evening/PLAN.md, "The test"
+KXUSDCAD15M	2026-12-31T21:00:00Z	notes/universe/fx-evening has read its last look	notes/universe/fx-evening/PLAN.md, "The test"
+KXAUDUSD15M	2026-12-31T21:00:00Z	notes/universe/fx-evening has read its last look	notes/universe/fx-evening/PLAN.md, "The test"
