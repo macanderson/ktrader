@@ -92,7 +92,7 @@ Both would write the same hours, and the first file written would stand.
 | `RECORDER_SECOND_BLOB_TOKEN`      | no     | one copy only    | The read-write token of a second private Blob store. The second copy                                       |
 | `RECORDER_SHIFT_MINUTES`          | no     | `11`             | How long a shift records, from 5 to 12. See "Limits"                                                       |
 | `RECORDER_FAMILIES`               | no     | the six families | Contract families to record, with commas between them                                                      |
-| `RECORDER_INDEX_IDS`              | no     | see the README   | Kalshi's name for each coin's index, such as `BTC=BRTI,ETH=ETHUSD_RTI`                                     |
+| `RECORDER_INDEX_IDS`              | no     | the first four   | Kalshi's name for each coin's index, such as `BTC=BRTI,ETH=ETHUSD_RTI`                                     |
 | `RECORDER_VERIFY_SECONDS`         | no     | `300`            | How often a shift compares every book with a fresh one from Kalshi. `0` for only once, just before it ends |
 | `RECORDER_NOTIFY_URL`             | no     | none             | A webhook that gets the nightly line as JSON                                                               |
 | `RECORDER_NOTIFY_TOPIC`           | no     | none             | Set it for ntfy: the topic to publish to. Without it the body is Slack's                                   |
