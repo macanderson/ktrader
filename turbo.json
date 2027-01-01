@@ -35,6 +35,7 @@
     "E2E_*",
     "RECORDER_*",
     "SOURCE_CONTACT",
+    "JOURNAL_LIMIT_MB",
     "VERCEL",
     "VERCEL_*",
     "E2E_PORT"

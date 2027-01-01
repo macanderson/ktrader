@@ -875,8 +875,8 @@ figure. What a market paid that was settled between yes and no is not in the jou
 which scores odds against the side that was right. The minute job notes it in
 `journal-payouts.json`, and it goes into the table `market_payouts` with the next copy
 of the journal (`packages/db/src/payouts.ts`). The record reads both, so it is right
-before migration `0011_market_payouts` is applied and after it. A merge to `main` applies
-the migration; `packages/db/scripts/README.md` has the commands to do it by hand. The break-even win rate is the share of trades that has to win for wins and
+before migration `0011_market_payouts` is applied and after it. An update of the backend applies
+migrations, a merge alone does not: `packages/db/scripts/README.md`. The break-even win rate is the share of trades that has to win for wins and
 losses of the average size to cancel out. Every line is read, one for each strategy of a run on each market.
 
 **Over a period.** `bot_report` says what a bot's trades made between two days, over all its runs:

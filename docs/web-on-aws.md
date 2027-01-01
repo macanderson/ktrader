@@ -68,8 +68,9 @@ role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath
 2. `sudo apps/web/deploy/aws/ktrader-web.sh setup`. The timers tick from now on, and every job
    answers that it does not run here.
 3. `sudo ktrader-web update <commit>`. It fetches `ghcr.io/macanderson/ktrader-web:<commit>`,
-   applies the migrations, starts it, and takes it back when it does not answer. The script, the
-   unit and the timers come out of the same image, so a job that is new, gone or moved in
+   applies the migrations, starts it, and takes it back when it does not answer. It refuses a database
+   that has none of ktrader's migrations. Only for a new, empty one, add `--new-database` behind the commit, once.
+   The script, the unit and the timers come out of the same image, so a job that is new, gone or moved in
    `jobs.json` needs no other step. What `web.env` says stays as it is. It has to end with
    `<commit> runs, with its script, unit and timers.`
 
