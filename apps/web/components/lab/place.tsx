@@ -3,7 +3,7 @@
 import { usePathname, useSearchParams } from "next/navigation"
 import { Suspense } from "react"
 
-import { isPractice } from "@/app/research/address"
+import { isPractice } from "@/lib/lab/experiments/address"
 import { LabHeader } from "@/components/lab/header"
 import { type LabTab, labTabAt } from "@/lib/lab/address"
 

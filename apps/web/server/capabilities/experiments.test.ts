@@ -14,7 +14,7 @@ import {
   experimentFingerprint,
   NO_EXPERIMENT_PLAN,
 } from "@ktrader/core/experiments"
-import { addReading, readExperiment } from "@ktrader/db"
+import { addReading, readExperiment, setSteps } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { MIGRATIONS } from "@ktrader/db/migrations"
 import {
@@ -742,6 +742,20 @@ describe("an agent that asks about the sealed weeks in another way", () => {
     expect(stored).toMatchObject({ status: "planned" })
   })
 
+  it("is told that there is a reading and a step, and not what they say", async () => {
+    await setSteps(test.db, OWNER, SAMPLE.id, [{ text: "Judge at 7 cents" }])
+    await judge(true)
+    const one = await read("experiment_read", { id: SAMPLE.id })
+    expect(one).toMatchObject({
+      readings: [
+        { n: 1, kind: "judge", value: null, luckShare: null, passed: null },
+      ],
+      ...{ judgedBy: 1, withheldReadings: [1] },
+      steps: [{ n: 1, done: null }],
+    })
+    expect(JSON.stringify(one)).not.toContain("7 cents")
+  })
+
   it("is told of the judge when the data is not sealed", async () => {
     await startOver(test)
     await done("experiment_register", SAMPLE)
@@ -789,6 +803,7 @@ describe("the experiment that a change follows from", () => {
 })
 
 const EVERY: [string, object][] = [
+  ["lab_overview", {}],
   ["experiments_list", {}],
   ["experiment_read", { id: SAMPLE.id }],
   ["experiment_register", SAMPLE],

@@ -62,7 +62,7 @@ it("has a capability for every setting", () => {
 /** What tells the same, and the function that both read it with. Or a sentence that says why there is none. */
 const PAGES: Record<
   ReadingName,
-  /** `loader`: the file below `apps/web/app` that calls the function for the page. Left out, it is `readings.ts` itself. */
+  /** `loader`: the file below `apps/web` that calls the function for the page. Left out, it is `readings.ts` itself. */
   { names: CapabilityName[]; reader: string; loader?: string } | string
 > = {
   account: "It is the name and the picture of whoever is signed in.",
@@ -82,27 +82,32 @@ const PAGES: Record<
   wakes: {
     names: ["shepherd_read"],
     reader: "newestWakes",
-    loader: "shepherd/load.ts",
+    loader: "app/shepherd/load.ts",
   },
   candidates: {
     names: ["candidates_list"],
     reader: "candidatesPage",
-    loader: "shepherd/candidates.ts",
+    loader: "app/shepherd/candidates.ts",
+  },
+  labResults: {
+    names: ["lab_overview"],
+    reader: "overviewOf",
+    loader: "lib/lab/experiments/load.ts",
   },
   experiments: {
     names: ["experiments_list"],
     reader: "experimentsPage",
-    loader: "research/load.ts",
+    loader: "lib/lab/experiments/load.ts",
   },
   experiment: {
     names: ["experiment_read"],
     reader: "experimentWith",
-    loader: "research/load.ts",
+    loader: "lib/lab/experiments/load.ts",
   },
   changes: {
     names: ["changes_list"],
     reader: "readChangeLog",
-    loader: "research/load.ts",
+    loader: "lib/lab/experiments/load.ts",
   },
   backtest: { names: ["backtest_setup"], reader: "readSetup" },
   journal: { names: ["journal_read"], reader: "readJournal" },
@@ -116,7 +121,7 @@ const PAGES: Record<
   flow: {
     names: ["flow_history"],
     reader: "readFlowHistory",
-    loader: "flow/kept.ts",
+    loader: "app/flow/kept.ts",
   },
 }
 
@@ -129,9 +134,7 @@ it("has a capability for everything that a page reads, from the same function", 
     if (typeof entry === "string") expect(entry, page).toMatch(/\.$/)
     else {
       const calls = new RegExp(`\\b${entry.reader}\\(`)
-      const file = entry.loader
-        ? `app/${entry.loader}`
-        : "server/pages/readings.ts"
+      const file = entry.loader ?? "server/pages/readings.ts"
       const why = `The page reading "${page}" and ${entry.names.join()} have to read with one function, ${entry.reader}, or they can tell different things. Look at apps/web/${file} and apps/web/server/capabilities.`
       expect(calls.test(readFileSync(path.join(WEB, file), "utf8")), why).toBe(
         true

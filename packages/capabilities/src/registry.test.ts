@@ -87,7 +87,7 @@ it("says in plain words that a reason is missing", () => {
     return read.success ? "" : inputProblems(read.error)
   }
   expect(problems({ expected: "Nothing." })).toBe(
-    "reason: Say why you make this change. The owner reads it on the Research page."
+    "reason: Say why you make this change. The owner reads it in the Lab."
   )
   expect(problems({ reason: "It loses.", expected: "  " })).toMatch(
     /^expected: Say what you expect of this change/

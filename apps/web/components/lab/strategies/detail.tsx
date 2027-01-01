@@ -6,7 +6,7 @@ import { notFound } from "next/navigation"
 import { connection } from "next/server"
 
 import { SampleNote } from "@/app/journal/sample-note"
-import { isPractice, type Params } from "@/app/research/address"
+import { isPractice, type Params } from "@/lib/lab/experiments/address"
 import { strategyPath } from "@/app/strategies/version-path"
 import { Problems } from "@/components/held-back"
 import { NoAnswer } from "@/components/no-answer"

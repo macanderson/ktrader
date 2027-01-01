@@ -1,20 +1,35 @@
-/** The addresses of the Lab. Those of its experiments come from `app/research/address.ts`, with "/lab" as their home. */
+/** The addresses of the Lab. Those of its experiments and changes come from `experiments/address.ts`. */
 import type { Route } from "next"
 
-import { experimentsPath } from "@/app/research/address"
+import {
+  changesPath,
+  experimentsPath,
+  type Params,
+} from "./experiments/address"
 
-export type LabTab = "experiments" | "strategies" | "odds"
+export type LabTab =
+  "results" | "experiments" | "changes" | "strategies" | "odds"
 
-/** The page of one experiment or one strategy is under the tab of its list. */
+const TABS: readonly LabTab[] = [
+  "results",
+  "experiments",
+  "changes",
+  "strategies",
+  "odds",
+]
+
+/** The page of one experiment or one strategy is under the tab of its list, and `/lab` itself is the results. */
 export const labTabAt = (pathname: string): LabTab =>
-  pathname === "/lab/odds"
-    ? "odds"
-    : pathname === "/lab/strategies" || pathname.startsWith("/lab/strategies/")
-      ? "strategies"
-      : "experiments"
+  TABS.find((tab) => tab === pathname.split("/")[2]) ?? "results"
 
 const withPractice = (path: string, practice: boolean): Route =>
   (practice ? `${path}?practice=` : path) as Route
+
+/** Every result that held up and is not used yet, in the order of its evidence. */
+export const unusedPath = (practice = false): Route =>
+  `/lab?show=unused${practice ? "&practice=" : ""}` as Route
+
+export const isUnusedAsked = ({ show }: Params): boolean => show === "unused"
 
 export const labStrategyPath = (id: string, practice = false): Route =>
   withPractice(`/lab/strategies/${id}`, practice)
@@ -22,8 +37,12 @@ export const labStrategyPath = (id: string, practice = false): Route =>
 /** The odds have no stand-in data for `?practice`, so their address never has it. */
 export const labTabPath = (tab: LabTab, practice = false): Route => {
   switch (tab) {
+    case "results":
+      return withPractice("/lab", practice)
     case "experiments":
-      return experimentsPath({}, practice, "/lab")
+      return experimentsPath({}, practice)
+    case "changes":
+      return changesPath(null, practice)
     case "strategies":
       return withPractice("/lab/strategies", practice)
     case "odds":

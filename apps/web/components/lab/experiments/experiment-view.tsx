@@ -3,34 +3,27 @@ import { ChevronLeftIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
-import {
-  experimentPath,
-  type ExperimentsHome,
-  experimentsPath,
-} from "@/app/research/address"
+import { experimentPath, experimentsPath } from "@/lib/lab/experiments/address"
 import {
   daysWords,
   followedWords,
   growthWords,
   placeWords,
   variationParts,
-} from "@/app/research/words"
-import { ExperimentState } from "@/components/views/experiments"
-import { dayAndTime } from "@/lib/records"
+} from "@/lib/lab/experiments/words"
+import { ExperimentState } from "@/components/lab/experiments/list-view"
+import { timeOf } from "@/lib/lab/results/words"
 import type { WholeExperiment } from "@/server/capabilities/experiments-read"
 
-const timeOf = (iso: string | null): string =>
-  iso === null ? "Not known" : dayAndTime(Date.parse(iso))
+import { PlanPart, ReadingsPart, StepsPart } from "./record"
 
 /** One experiment with everything that is written down about it. */
 export function ExperimentView({
   experiment: one,
   isPractice = false,
-  home,
 }: {
   experiment: WholeExperiment
   isPractice?: boolean
-  home?: ExperimentsHome
 }) {
   const variation = variationParts(one.variation)
   const { issue, pullRequests = [], notes, runs = [] } = one.links
@@ -44,7 +37,7 @@ export function ExperimentView({
     <article className="grid gap-8">
       <header className="grid gap-3">
         <Link
-          href={experimentsPath({}, isPractice, home)}
+          href={experimentsPath({}, isPractice)}
           className="inline-flex min-h-6 w-fit items-center gap-0.5 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground"
         >
           <ChevronLeftIcon aria-hidden="true" className="size-4" />
@@ -58,7 +51,7 @@ export function ExperimentView({
             <ExperimentState status={one.status} verdict={one.verdict} />
           </span>
           <Link
-            href={experimentsPath({ subject: one.subject }, isPractice, home)}
+            href={experimentsPath({ subject: one.subject }, isPractice)}
             className="rounded-md underline underline-offset-4 touch-target hover:text-foreground"
           >
             {one.subject}
@@ -89,7 +82,7 @@ export function ExperimentView({
               <p className="mt-1">
                 Part of{" "}
                 <Link
-                  href={experimentPath(one.imported.partOf, isPractice, home)}
+                  href={experimentPath(one.imported.partOf, isPractice)}
                   className="rounded-md break-all underline underline-offset-4 touch-target hover:text-foreground"
                 >
                   {one.imported.partOf}
@@ -107,6 +100,7 @@ export function ExperimentView({
         >
           {one.hypothesis}
         </Part>
+        <PlanPart experiment={one} isPractice={isPractice} />
         <Part title="Result">{one.result ?? "No result yet."}</Part>
         <Part
           title="Growth"
@@ -127,6 +121,8 @@ export function ExperimentView({
         >
           {one.luck ?? "Not written down."}
         </Part>
+        <ReadingsPart experiment={one} />
+        <StepsPart experiment={one} />
         <section>
           <h3 className="font-semibold">Data</h3>
           <p className="mt-1 break-words tabular-nums">
@@ -155,7 +151,7 @@ export function ExperimentView({
           <section>
             <h3 className="font-semibold">In the old record</h3>
             <Link
-              href={experimentsPath({ partOf: one.id }, isPractice, home)}
+              href={experimentsPath({ partOf: one.id }, isPractice)}
               className="mt-1 inline-flex min-h-6 items-center rounded-md text-ui underline underline-offset-4 touch-target"
             >
               {one.lines === 1
