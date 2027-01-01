@@ -168,5 +168,7 @@ and talk to. `CONTENT_POLICY` says what a browser does with the rest, and counts
 - A report goes to `/api/session/csp`, which the frontend passes on, and becomes a line in the log of the server
   that got it: `journalctl -u ktrader-web | grep "content policy:"`, on both servers. Only somebody who is signed in can report.
 - To go back, remove the setting and deploy again.
-- The browser tests run with `block`, and a page that needs something that is not listed fails its test.
+- The browser tests run with `block`, and every one fails when the browser stopped something (`watched` in
+  `apps/web/e2e/support.ts`), signed in or not, at the backend and at the frontend. They see only what they open. Most
+  pages run on made-up prices there; `apps/web/e2e/content-policy.e2e.ts` opens the exchanges' sockets.
 - Code made out of text (`eval`) is not listed. A new worker that uses zod imports `apps/web/lib/no-eval.ts` first.
