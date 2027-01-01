@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest"
 import { startProcess } from "./process"
 
 // judge.test.ts starts programs too, in the temp folder that every test file shares. `tmpdir()` reads TMPDIR at each call.
-process.env.TMPDIR = mkdtempSync(join(tmpdir(), "process-test-"))
+vi.stubEnv("TMPDIR", mkdtempSync(join(tmpdir(), "process-test-")))
 
 const news: News = { ts: 0, opened: [], bars: [], values: [], results: [] }
 const look: Look = {
