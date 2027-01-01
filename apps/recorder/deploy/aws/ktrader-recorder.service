@@ -14,6 +14,8 @@ Type=simple
 # Fetches the keys from Parameter Store into memory (/run).
 ExecStartPre=/usr/local/bin/ktrader-recorder secrets
 ExecStartPre=-/usr/bin/docker rm -f ktrader-recorder
+# A crash leaves no copy of the memory: the system's handler worked on one for five minutes, and the
+# container cannot end or start again before that (docs/bot-on-aws.md, "How much memory it has").
 # Node reads the keys itself. Given to Docker as settings, they would be written
 # into Docker's own files on the disk.
 # The host's network, so that health answers on this machine's 127.0.0.1 and the
@@ -21,7 +23,7 @@ ExecStartPre=-/usr/bin/docker rm -f ktrader-recorder
 ExecStart=/usr/bin/docker run --rm --name ktrader-recorder \
   --network host --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges \
-  --memory 1g --ulimit nofile=65536 --log-driver none \
+  --memory 1g --ulimit nofile=65536 --ulimit core=0 --log-driver none \
   --env NODE_ENV=production \
   --env-file /etc/ktrader/mode.env \
   --volume /run/ktrader/recorder.env:/run/ktrader/recorder.env:ro \
