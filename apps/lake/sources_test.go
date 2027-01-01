@@ -263,7 +263,7 @@ func TestWhatIsKeptShutOfTheRecordersOverREST(t *testing.T) {
 		pastTrade("KXMADEUP-30JAN01-T1", "3", 10, 0),
 		// Trades without a time, without a ticker, and with a ticker in no column: a shut market's.
 		at(24*60, 0, `{"type":"trade","from":"/x","sent_ms":0,"msg":{"trade_id":"4","ticker":"KXSHUT-30JAN01-T1"}}`),
-		at(24*60, 0, `{"type":"trade","from":"/x","sent_ms":0,"msg":{"trade_id":"5","price":"0.9"}}`),
+		at(24*60, 0, `{"type":"trade","from":"/x","sent_ms":0,"msg":{"trade_id":"5","price":"0.9","created_time":"2030-01-01T00:10:00.000000Z"}}`),
 		at(24*60, 0, `{"type":"trade","from":"/x","sent_ms":0,"msg":{"trade_id":"6","ticker":["KXSHUT-30JAN01-T1"]}}`),
 		at(24*60, 0, `{"type":"trade_of_tomorrow","msg":{"market":"KXSHUT-30JAN01-T1","price":"0.9"}}`),
 		at(24*60, 0, `{"type":"trade_of_tomorrow","msg":{"market":"nobody can tell","price":"0.9"}}`),
@@ -484,6 +484,24 @@ func TestNoMarketOfPolymarketIsLoadedBeforeTheWholeMatchList(t *testing.T) {
 	w.s3.put(marketBucket+"/"+old.key, body)
 	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 0 {
 		t.Fatalf("the match list can be read again: %d failures, %v", failures, err)
+	}
+	w.sorted(f, "shut poly_quotes")
+
+	// The same for a file that comes while the loader runs.
+	ns += uint64(5 * time.Minute)
+	broken := w.putMarket(fmt.Sprintf("poly/v1/date=2030-01-05/hour=00/stream=%s/%d.tsv.zst", matchStream, ns), []string{fmt.Sprintf("%d\t%s", ns, pair(ofNobody.up, ofNobody, "KXMADEUP-30JAN01-T1", "same"))})
+	body, _ = w.s3.get(marketBucket + "/" + broken.key)
+	w.s3.put(marketBucket+"/"+broken.key, []byte("this is no zstd stream"))
+	f = today("poly-00", fmt.Sprintf("%d\t%s", ns, quote))
+	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 1 {
+		t.Fatalf("the newest file of the match list cannot be read: %d failures, %v", failures, err)
+	}
+	if got := w.sides(f); len(got) != 0 {
+		t.Errorf("rows of Polymarket are in the lake before the newest word of the match list: %v", got)
+	}
+	w.s3.put(marketBucket+"/"+broken.key, body)
+	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 0 {
+		t.Fatalf("the newest file can be read again: %d failures, %v", failures, err)
 	}
 	w.sorted(f, "shut poly_quotes")
 }

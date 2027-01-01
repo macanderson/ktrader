@@ -116,7 +116,7 @@ func TestTheListShutsByNameByBeginningAndByMoment(t *testing.T) {
 	const series = "splitByChar('-', ticker)[1]"
 	verdicts := func(how, columns string, live bool) []string {
 		t.Helper()
-		said := w.ask(fmt.Sprintf("SELECT toUInt8(%s) FROM (SELECT n, ticker, %s FROM values('n UInt32, ticker String, told_ms Int64, told_ns UInt64', %s)) ORDER BY n",
+		said := w.ask(fmt.Sprintf("SELECT toUInt8(%s) FROM (SELECT n, ticker, '' AS src_key, %s FROM values('n UInt32, ticker String, told_ms Int64, told_ns UInt64', %s)) ORDER BY n",
 			shut(lines, series, live), columns, strings.Join(rows, ", ")))
 		got := strings.Split(said, "\n")
 		if len(got) != len(madeUpCases) {
@@ -130,7 +130,8 @@ func TestTheListShutsByNameByBeginningAndByMoment(t *testing.T) {
 		"fetched long after the moment":      "told_ms AS ts_ms, toUInt64(4102444800000000000) AS recv_ns",
 		"received then, with a wrong moment": "toInt64(1) AS ts_ms, told_ns AS recv_ns",
 	} {
-		live := how == "received then, with a wrong moment"
+		// Without a moment a source that fetches the past has rows that nobody can tell: sources_test.go.
+		live := how == "received then, with a wrong moment" || how == "the source sent no moment"
 		for i, got := range verdicts(how, columns, live) {
 			if want := map[bool]string{true: "1", false: "0"}[madeUpCases[i].shut]; got != want {
 				t.Errorf("%s: %s at %s is shut: %s, wanted %s", how, madeUpCases[i].ticker, madeUpCases[i].moment, got, want)
