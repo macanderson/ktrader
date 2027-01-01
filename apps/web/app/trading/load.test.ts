@@ -67,6 +67,7 @@ const toolsFor = (
   const tools = (side: BotSide): BotTools => ({
     sample: null,
     viewer: { userId, role: "owner", side },
+    caller: "person",
     store,
     openDb: () => Promise.resolve(hasDatabase ? test.db : null),
     commit: null,

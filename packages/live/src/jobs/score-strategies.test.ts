@@ -81,7 +81,7 @@ const linesOf = async (
   store: DocumentStore,
   id = "btc-15m"
 ): Promise<Record<string, StrategyScore>> =>
-  (await readScores(store, OWNER, id))?.strategies ?? {}
+  (await readScores(store, OWNER, id, "person"))?.strategies ?? {}
 
 /** The days with tickers of Bitcoin's series, which the looks at its books go by. */
 const named = (days: MarketBars[][]): MarketBars[][] =>

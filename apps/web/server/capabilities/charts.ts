@@ -26,6 +26,7 @@ import {
 } from "@ktrader/core/charts/series"
 import { BITCOIN, coinOf } from "@ktrader/kalshi/coins"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
+import { isSealedTicker, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import { type BotTools, readHistory } from "../../app/api/bot/service"
 import type { Answer } from "../http"
@@ -194,6 +195,7 @@ export async function buildChart(
     const { entries } = await loadRecentJournal(
       tools.store,
       now,
+      "agent",
       Math.min(asked.minutes, ODDS_BACK)
     )
     return entries.map(({ prediction }) => prediction).reverse()
@@ -232,6 +234,8 @@ export async function buildChart(
       .filter(({ ts }) => ts >= from)
 
   async function draw(one: SeriesAsked): Promise<Drawn[]> {
+    if ("ticker" in one && isSealedTicker(one.ticker, now, "agent"))
+      throw new Missing(SEALED_WORDS)
     switch (one.data) {
       case "coin_price": {
         const bars = await coinBars(one.coin)

@@ -19,9 +19,10 @@ function testOfScore(score: SetScore): SetupTest {
 export async function readSetupTests({
   store,
   viewer,
-}: Pick<BotTools, "store" | "viewer">): Promise<SetupTests | null> {
+  caller,
+}: Pick<BotTools, "store" | "viewer" | "caller">): Promise<SetupTests | null> {
   try {
-    const record = await readSetScores(store, viewer)
+    const record = await readSetScores(store, viewer, caller)
     return Object.fromEntries(
       Object.entries(record?.sets ?? {}).map(([key, score]) => [
         key,

@@ -55,6 +55,7 @@ const send = (side: BotSide, body: unknown) =>
     {
       sample: null,
       viewer: { ...viewer, side },
+      caller: "person",
       store,
       openDb: () => Promise.resolve(null),
       commit: null,

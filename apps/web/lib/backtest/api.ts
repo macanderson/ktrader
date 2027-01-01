@@ -103,6 +103,8 @@ export interface DatasetView {
   ignored?: IgnoredInput[]
   /** The days in between that have no data at all, oldest first. */
   emptyDays: EmptyDayView[]
+  /** The days that are kept from whoever asks (`@ktrader/live/jobs/seal`), oldest first. Missing when there are none, as for a person. */
+  sealedDays?: string[]
   /** When the oldest locked week opens. Null when nothing is locked. */
   opensTs: number | null
   /** The end of the last UTC day the history job has looked at. Null when it never ran. */
@@ -221,6 +223,7 @@ export type RefusalReason =
   | "already_looked"
   | "nothing_locked"
   | "locked"
+  | "sealed"
   | "no_run"
   | "data_changed"
 

@@ -40,6 +40,11 @@ import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 import { plainResult } from "./backtests"
 import { invoke } from "./invoke"
 
+// The made-up results here lie in the sealed weeks. What an agent gets while those are shut: `sealed.test.ts`.
+vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
+  JANUARY_TEST_RESULT: "made up",
+}))
+
 const DAY = 24 * 3_600_000
 const TODAY = Math.floor(NOW / DAY) * DAY
 const day = (daysAgo: number): string =>
