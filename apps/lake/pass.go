@@ -1,0 +1,376 @@
+// `lake load`: what one round lists, and what it does with the files it finds.
+//
+// A round lists folders of raw files, newest first, and for each stream and hour asks plan.go
+// which files to count, to load and to take out. Listing is the one thing that costs money for
+// nothing, so a round lists little:
+//
+//	every round        the hour that is being written and the one before
+//	every 15 minutes   today and yesterday whole: a file can come late, and an hour's node is
+//	                   picked anew while its files are young (`settledAfter`)
+//	the backlog        one earlier day a round, back to the source's first day, and each of
+//	                   them again a day later
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	idle = 15 * time.Second
+	// Both whole days are listed again this often.
+	warmEvery = 15 * time.Minute
+	// A day of the backlog is listed again this often.
+	backlogEvery = 24 * time.Hour
+	// From this age on an hour that is loaded whole from one node stays as it is.
+	settledAfter = 48 * time.Hour
+	// A stream and hour that failed this many rounds in a row is a problem for `lake health`.
+	patience = 3
+)
+
+// scope is a folder to list: a UTC day, or one hour of it.
+type scope struct {
+	day time.Time
+	// -1: the whole day.
+	hour int
+}
+
+// list gives the raw files of a source in a scope, all nodes together.
+func (l *loader) list(ctx context.Context, s *source, sc scope) ([]rawFile, error) {
+	nodes := s.nodes
+	if len(nodes) == 0 {
+		nodes = []string{""}
+	}
+	var files []rawFile
+	for _, node := range nodes {
+		folder := s.prefix
+		if node != "" {
+			folder += "node=" + node + "/"
+		}
+		folder += "date=" + sc.day.Format(time.DateOnly) + "/"
+		if sc.hour >= 0 {
+			folder += fmt.Sprintf("hour=%02d/", sc.hour)
+		}
+		var found []struct {
+			Path string `json:"path"`
+			Etag string `json:"etag"`
+			Size int64  `json:"size"`
+		}
+		// The format `One` reads no file: ClickHouse lists the keys and that is all.
+		if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT _path AS path, _etag AS etag, _size AS size FROM s3(%s, 'One')",
+			text(l.set.url(s.bucket, folder+"**"))), &found); err != nil {
+			return nil, fmt.Errorf("the list of %s: %w", folder, err)
+		}
+		for _, one := range found {
+			// `_path` begins with the bucket.
+			f, ok := s.parse(strings.TrimPrefix(one.Path, s.bucket+"/"))
+			if !ok {
+				continue
+			}
+			f.etag, f.size = strings.Trim(one.Etag, `"`), one.Size
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
+// stateOf reads what the lake knows of the files of one day: which are loaded, and whose notes
+// are counted.
+func (l *loader) stateOf(ctx context.Context, day time.Time, files []rawFile) (unitState, error) {
+	state := unitState{done: map[string]bool{}, held: map[string]bool{}, breaks: map[string]uint64{}}
+	byKey := map[string]rawFile{}
+	for _, f := range files {
+		byKey[f.key] = f
+	}
+	partition := text(day.Format("20060102"))
+	var loaded []struct {
+		Key     string `json:"src_key"`
+		Etag    string `json:"etag"`
+		Version string `json:"version"`
+	}
+	if err := l.db.rows(ctx, "", "SELECT src_key, etag, version FROM lake.loaded_fast WHERE _partition_id = "+partition, &loaded); err != nil {
+		return state, err
+	}
+	for _, row := range loaded {
+		state.held[row.Key] = true
+		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag && l.version(f) == row.Version {
+			state.done[row.Key] = true
+		}
+	}
+	var seen []struct {
+		Key    string `json:"src_key"`
+		Etag   string `json:"etag"`
+		Breaks uint64 `json:"breaks"`
+	}
+	if err := l.db.rows(ctx, "", "SELECT src_key, etag, breaks FROM lake_load.seen WHERE _partition_id = "+partition, &seen); err != nil {
+		return state, err
+	}
+	for _, row := range seen {
+		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag {
+			state.breaks[row.Key] = row.Breaks
+		}
+	}
+	return state, nil
+}
+
+// pass lists one scope and does what plan.go asks for. `worked`: it changed something.
+// `failures`: so many streams and hours could not be done, and the log says why.
+func (l *loader) pass(ctx context.Context, sc scope) (worked bool, failures int, err error) {
+	if err := l.recover(ctx); err != nil {
+		return false, 0, err
+	}
+	for _, s := range l.sources {
+		files, err := l.list(ctx, s, sc)
+		if err != nil {
+			return worked, failures, err
+		}
+		if len(files) == 0 {
+			continue
+		}
+		state, err := l.stateOf(ctx, sc.day, files)
+		if err != nil {
+			return worked, failures, err
+		}
+		units := map[string][]rawFile{}
+		for _, f := range files {
+			units[f.unit()] = append(units[f.unit()], f)
+			l.newestRaw = max(l.newestRaw, f.ns)
+			if state.done[f.key] {
+				l.newestKnown = max(l.newestKnown, f.ns)
+			}
+		}
+		names := make([]string, 0, len(units))
+		for unit := range units {
+			names = append(names, unit)
+		}
+		// The newest hour first. Within an hour the order of the streams does not matter.
+		sort.Sort(sort.Reverse(sort.StringSlice(names)))
+		jobs := make(chan string)
+		var wait sync.WaitGroup
+		var dead error
+		for worker := range l.set.workers {
+			wait.Add(1)
+			go func() {
+				defer wait.Done()
+				for unit := range jobs {
+					l.mu.Lock()
+					stop := dead != nil
+					l.mu.Unlock()
+					if stop {
+						continue
+					}
+					did, err := l.unit(ctx, worker, s, units[unit], state)
+					l.mu.Lock()
+					worked = worked || did
+					switch {
+					case err == nil:
+						delete(l.failing, unit)
+						delete(l.failed, unit)
+					case killed(ctx, err):
+						dead = err
+					default:
+						failures++
+						l.failing[unit]++
+						l.failed[unit] = err.Error()
+						log.Printf("%s: %v", unit, err)
+					}
+					l.mu.Unlock()
+				}
+			}()
+		}
+		for _, unit := range names {
+			jobs <- unit
+		}
+		close(jobs)
+		wait.Wait()
+		if dead != nil {
+			return worked, failures, dead
+		}
+	}
+	return worked, failures, nil
+}
+
+// unit handles the files of one stream and hour. `state` is read only: it belongs to all workers.
+// A key that is loaded and that the list did not name is left alone: raw files are never
+// deleted, so a missing one is a list that went wrong.
+func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFile, state unitState) (worked bool, err error) {
+	newestFirst(files)
+	mine := unitState{done: state.done, held: map[string]bool{}, breaks: map[string]uint64{},
+		settled: l.now().Sub(time.Unix(0, int64(files[0].ns))) > settledAfter}
+	for _, f := range files {
+		if state.held[f.key] {
+			mine.held[f.key] = true
+		}
+		if n, counted := state.breaks[f.key]; counted {
+			mine.breaks[f.key] = n
+		}
+	}
+	everyNode := s.everyNode(files[0].stream)
+	plan := planUnit(files, everyNode, mine)
+	if len(plan.count) > 0 {
+		for _, f := range plan.count {
+			n, err := l.see(ctx, f)
+			if err != nil {
+				return false, fmt.Errorf("counting %s: %w", f.key, err)
+			}
+			mine.breaks[f.key] = n
+		}
+		plan = planUnit(files, everyNode, mine)
+	}
+	for _, key := range plan.unload {
+		f, ok := l.fileOf(key)
+		if !ok {
+			continue
+		}
+		log.Printf("%s is loaded and another node's file is wanted now: it is taken out", key)
+		if err := l.unload(ctx, workDB(worker), f); err != nil {
+			return false, err
+		}
+	}
+	for _, f := range plan.load {
+		if err := l.loadFile(ctx, worker, f, state.held[f.key]); err != nil {
+			return false, err
+		}
+		l.mu.Lock()
+		l.newestKnown = max(l.newestKnown, f.ns)
+		l.mu.Unlock()
+	}
+	return len(plan.count)+len(plan.unload)+len(plan.load) > 0, nil
+}
+
+// start makes the loader ready: nothing of an earlier one runs or lies about any more.
+func (l *loader) start(ctx context.Context) error {
+	l.failing, l.failed, l.checked = map[string]int{}, map[string]string{}, map[string]time.Time{}
+	l.db.settings = loaderSettings
+	if err := l.endLeftovers(ctx); err != nil {
+		return err
+	}
+	if err := l.ensure(ctx); err != nil {
+		return err
+	}
+	if err := l.recover(ctx); err != nil {
+		return err
+	}
+	// Every file that began has ended now, so the notes about them can go.
+	return l.db.run(ctx, "TRUNCATE TABLE lake_load.began")
+}
+
+// What goes with every statement of the loader.
+var loaderSettings = map[string]string{
+	// A file is converted again under its old name.
+	"s3_truncate_on_insert": "1",
+	// ClickHouse 26.12 lets a statement use the machine's own role for S3 only when it says so.
+	// The loader is the machine's own program: terraform/live/lake/README.md.
+	"s3_allow_server_credentials_in_user_queries": "1",
+	// Types on one line, so that the columns of a table can be compared as text.
+	"print_pretty_type_names": "0",
+	"log_comment":             "the loader, apps/lake",
+}
+
+// round is one turn of `lake load`: the newest hours, now and then both days, one day of the backlog.
+func (l *loader) round(ctx context.Context) (worked bool, err error) {
+	if err := l.slide(ctx); err != nil {
+		return false, err
+	}
+	now := l.now().UTC()
+	var scopes []scope
+	if now.Sub(l.warm) >= warmEvery {
+		scopes = append(scopes, scope{l.today(), -1}, scope{l.today().AddDate(0, 0, -1), -1})
+		l.warm = now
+	} else {
+		for _, at := range []time.Time{now, now.Add(-time.Hour)} {
+			scopes = append(scopes, scope{at.Truncate(24 * time.Hour), at.Hour()})
+		}
+	}
+	backlog := time.Time{}
+	for day := l.today().AddDate(0, 0, -2); !day.Before(l.first()); day = day.AddDate(0, 0, -1) {
+		if now.Sub(l.checked[day.Format(time.DateOnly)]) >= backlogEvery {
+			backlog = day
+			scopes = append(scopes, scope{day, -1})
+			break
+		}
+	}
+	for _, sc := range scopes {
+		did, failures, err := l.pass(ctx, sc)
+		worked = worked || did
+		if err != nil {
+			return worked, err
+		}
+		if sc.day.Equal(backlog) && !did && failures == 0 {
+			// Nothing was left to do there, so the next round takes the day before. A day with
+			// work or with a failure is listed again first.
+			l.checked[backlog.Format(time.DateOnly)] = now
+			worked = true
+		}
+	}
+	return worked, l.report(ctx)
+}
+
+// first is the earliest day that any source has files of.
+func (l *loader) first() time.Time {
+	first := l.today()
+	for _, s := range l.sources {
+		if s.since.Before(first) {
+			first = s.since
+		}
+	}
+	return first
+}
+
+// report writes the row that `lake health` reads: how far the loader is, and what keeps failing.
+func (l *loader) report(ctx context.Context) error {
+	var problems []string
+	for unit, rounds := range l.failing {
+		if rounds >= patience {
+			problems = append(problems, fmt.Sprintf("%s failed %d rounds in a row: %s", unit, rounds, l.failed[unit]))
+		}
+	}
+	sort.Strings(problems)
+	if len(problems) > 5 {
+		problems = append(problems[:5], fmt.Sprintf("and %d more: journalctl -u ktrader-lake", len(problems)-5))
+	}
+	quoted := make([]string, len(problems))
+	for i, problem := range problems {
+		quoted[i] = text(problem)
+	}
+	// Fields that nobody expected, in the files of today and yesterday. Converting a file again
+	// with SQL that knows the field takes it out of the sum.
+	return l.db.run(ctx, fmt.Sprintf(`INSERT INTO lake_load.pass SELECT %d, %d, %d,
+    (SELECT sum(unknown_fields) FROM lake.loaded_fast WHERE _partition_id >= '%s'), [%s]::Array(String)`,
+		l.now().UnixMilli(), l.newestRaw, l.newestKnown, l.today().AddDate(0, 0, -1).Format("20060102"), strings.Join(quoted, ", ")))
+}
+
+// run is `lake load`: it goes on until it is told to stop. ClickHouse may not be up yet, or go
+// away for a while: it starts anew then, as after a kill.
+func (l *loader) run(ctx context.Context) error {
+	for {
+		err := l.start(ctx)
+		for err == nil {
+			var worked bool
+			if worked, err = l.round(ctx); err == nil && !worked {
+				err = sleep(ctx, idle)
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		log.Printf("lake load starts anew in %s: %v", idle, err)
+		if err := sleep(ctx, idle); err != nil {
+			return err
+		}
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
