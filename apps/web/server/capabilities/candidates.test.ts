@@ -43,6 +43,7 @@ import {
   startCandidateTests,
 } from "@ktrader/live/candidate-tests"
 import { ALWAYS, judge, tookDays } from "@ktrader/live/jobs/testing/candidates"
+import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 import { seriesOfMarket } from "@ktrader/live/strategies"
 import {
   momentOf,
@@ -51,13 +52,22 @@ import {
   windowsOf,
 } from "@ktrader/live/testing/candidate-days"
 import { saveDays } from "@ktrader/live/testing/gap-days"
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
 
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { type Asker, forModel, invoke } from "./invoke"
 import { plainRule } from "./plain"
 import { readApprovals } from "./store"
+
+/** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */
+const seal = vi.hoisted(() => ({ result: "made up" as string | null }))
+vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
+  get JANUARY_TEST_RESULT() {
+    return seal.result
+  },
+}))
+beforeEach(() => void (seal.result = "made up"))
 
 const MINUTE = 60_000
 /** Bitcoin's 15-minute series comes first. It counts for a candidate from 18 January 2027 on (`seriesCountsFrom`). */
@@ -204,6 +214,12 @@ it("says of a series that counts only from a later day when that is, and nothing
     "Wrote the candidate down at place 1. Markets that open from 2027-01-18, 00:00 UTC on count for it."
   )
   expect((await list()).candidates[0]?.test).toEqual(notMet(1, FIRST))
+  // The date opens nothing: while the weeks are sealed an agent is told of no test on them.
+  seal.result = null
+  tools.clock.now = FIRST
+  const shut = (await list()).candidates[0]
+  expect(shut).toMatchObject({ test: null, whyNoTest: SEALED_WORDS })
+  seal.result = "made up"
 
   tools.clock.now = FIRST
   expect((await list()).countsLater).toEqual([])

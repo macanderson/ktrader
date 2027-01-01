@@ -12,7 +12,8 @@
  *   first day is handed out. Whether its page ever reports back does not matter.
  *
  * The open days are those of the dataset and the ones from before it began
- * (`jobs/kept-days.ts` in packages/live). A look at the locked weeks, and the name that a
+ * (`jobs/kept-days.ts` in packages/live). What is sealed for an agent is a third thing, and
+ * `backtestHistory` leaves it out. A look at the locked weeks, and the name that a
  * rule's one look goes by, know the dataset alone: older days that come in must not give a
  * rule a second look.
  *
@@ -53,8 +54,12 @@ import {
 import { lockedFromAt } from "@ktrader/live/jobs/history"
 import { readOffers } from "@ktrader/live/book-offers"
 import { isRunMoney, isStats, isVerdict } from "@ktrader/live/result-checks"
-import { backtestHistory } from "@ktrader/live/jobs/backtest-history"
+import {
+  backtestHistory,
+  type SealedDays,
+} from "@ktrader/live/jobs/backtest-history"
 import { type WholeDataset } from "@ktrader/live/jobs/kept-days"
+import { type Caller, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import type {
   BacktestSetup,
@@ -102,6 +107,8 @@ export interface BacktestTools {
   /** The database, or null when none is connected. Rejects when it cannot be reached. */
   database: () => Promise<Db | null>
   viewer: Viewer
+  /** An agent gets no sealed day (`@ktrader/live/jobs/seal`), neither in a list nor in a run. */
+  caller: Caller
   /** The server's clock. It stamps the record. It never decides what is locked. */
   now: () => number
   /** A new id for a run. */
@@ -234,7 +241,13 @@ async function hasLooked(
 }
 
 function datasetView(
-  { manifest, whole, isComplete, through }: WholeDataset,
+  {
+    manifest,
+    whole,
+    isComplete,
+    through,
+    sealedDays = [],
+  }: WholeDataset & { sealedDays?: SealedDays },
   record: RunRecord | "damaged"
 ): DatasetView {
   const days = whole.shards.map(dayOf(whole))
@@ -248,6 +261,9 @@ function datasetView(
     isComplete,
     ignored,
     emptyDays: emptyDaysOf(whole),
+    ...(sealedDays.length > 0 && {
+      sealedDays: sealedDays.map((to) => dayName(to - 1)),
+    }),
     opensTs: days.some(({ locked }) => locked)
       ? opensAt(manifest.info.lockedFrom)
       : null,
@@ -295,7 +311,7 @@ export async function readSetup(tools: BacktestTools): Promise<BacktestSetup> {
   if (store.kind === "memory") setup.missing.push("file_storage")
   else
     try {
-      const readings = await backtestHistory(store).datasets()
+      const readings = await backtestHistory(store, tools.caller).datasets()
       const views = await Promise.all(
         readings.map(async (reading) =>
           datasetView(
@@ -404,9 +420,18 @@ export async function startRun(
   const request = isLockedStart(body) ? body : isOpenStart(body) ? body : null
   if (!request) return BAD_START
   if (store.kind === "memory") return NO_FILE_STORAGE
-  const history = await backtestHistory(store).dataset(request.datasetId)
+  const history = await backtestHistory(store, tools.caller).dataset(
+    request.datasetId
+  )
   if (!history) return NO_DATASET
-  const { own, whole } = history
+  const { own, whole, sealedDays } = history
+  // Before the look is counted, so that the rule still has it once the seal is lifted.
+  if (request.locked && sealedDays.length > 0)
+    return no(
+      403,
+      "sealed",
+      `The look at the locked weeks waits, and this rule keeps it. ${SEALED_WORDS}`
+    )
   const manifest = request.locked ? own : whole
   const { info } = manifest
   const days = manifest.shards.map(dayOf(manifest))
@@ -564,7 +589,7 @@ export async function readDay(
   if (!can(viewer, "backtest")) return NOT_ALLOWED
   if (store.kind === "memory") return NO_FILE_STORAGE
   if (!isId(datasetId) || !isId(name)) return DATA_CHANGED
-  const history = backtestHistory(store)
+  const history = backtestHistory(store, tools.caller)
   const manifest = (await history.dataset(datasetId))?.whole
   if (!manifest) return NO_DATASET
   const shard = manifest.shards.find((one) => one.name === name)
@@ -680,7 +705,7 @@ export async function finishRun(
       // The record in file storage has the result. The table is a second copy.
     }
   }
-  const reading = (await backtestHistory(store).datasets()).find(
+  const reading = (await backtestHistory(store, tools.caller).datasets()).find(
     ({ manifest }) => manifest.info.id === datasetId
   )
   if (!reading) return NO_DATASET

@@ -57,6 +57,7 @@ async function beside(side: "paper" | "real") {
   const tools: BotTools = {
     sample: null,
     viewer: side === "real" ? REAL : PAPER,
+    caller: "person",
     store,
     openDb: () => Promise.resolve(null),
     commit: "a".repeat(40),

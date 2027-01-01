@@ -2,8 +2,9 @@
  * Fills the table `second` of the lake: rows of recorded days in, one row out for each second in
  * which a number changed. It runs the code of `@ktrader/core/variables` and adds nothing to it.
  *
- * A table made from sealed rows is sealed. This program does not know which rows are: whoever
- * reads them for it (the lake's `loader`) keeps the two apart.
+ * A table made from sealed rows is sealed. This function does not know which rows are: whoever
+ * reads them for it (the lake's `loader`) keeps the two apart, and `cli.ts` leaves out the
+ * markets that are sealed for agents.
  */
 import { createSeconds } from "@ktrader/core/variables/seconds"
 import type { SecondRow, Seconds } from "@ktrader/core/variables/seconds"
