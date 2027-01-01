@@ -142,7 +142,9 @@ for (const [tab, name] of [
         await expect(sums.first()).toContainText(option)
         await expect(main.getByRole("status")).toHaveCount(0)
         parts.push(await sumsIn(sums.first()))
-        const own = await strategies.count()
+        const listed = await strategies.count()
+        // A run has no table for a single strategy: its sums are those above (`OneRun`).
+        const own = tab === "run" && listed === 0 ? 1 : listed
         expect(own).toBeGreaterThan(0)
         expect(own).toBeLessThan(all)
         rows += own
