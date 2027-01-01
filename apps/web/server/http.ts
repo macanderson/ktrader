@@ -19,6 +19,7 @@ import { connection } from "next/server"
 import {
   askingAccount,
   requireOwner,
+  requireOwnerOrJob,
   requireOwnerOrProgram,
   requireOwnerOrWidget,
   viewerWith,
@@ -109,6 +110,8 @@ export interface Checks<B> {
   programs?: ProgramDoor
   /** Whether the widgets may ask too, with a token that opens nothing else. Only for a route that reads. */
   widgets?: boolean
+  /** Whether a monitor may ask too, with the secret of the scheduled jobs. Only for a route that reads. */
+  monitors?: boolean
   /** The most that this route takes. `MOST_BYTES` unless it needs more. */
   mostBytes?: number
   /** The shape of the body. Without it the route gets whatever was sent. */
@@ -244,7 +247,9 @@ export function route<B = unknown>(
       ? requireOwnerOrProgram(checks.programs)
       : checks.widgets && !checks.changes
         ? requireOwnerOrWidget()
-        : requireOwner())
+        : checks.monitors && !checks.changes
+          ? requireOwnerOrJob()
+          : requireOwner())
     if (stranger) return stranger
     if (checks.changes && senderOf(request.headers) === "other_site")
       return refuse(403, OTHER_SITE)

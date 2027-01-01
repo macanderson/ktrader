@@ -4,14 +4,26 @@ import type { Viewer } from "@ktrader/db/viewer"
 import type * as ViewerModule from "@ktrader/db/viewer"
 import type { Hub } from "@ktrader/live/hub"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
+import { STREAM_HEADERS } from "@ktrader/live/sse"
 import { readStream } from "@ktrader/live/testing/read-stream"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { makeSession, SESSION_COOKIE } from "../../../lib/owner/session"
+import { MADE_UP_KEY } from "../../../lib/owner/testing"
+
 import { GET } from "./route"
 
-const { openHub, getViewer } = vi.hoisted(() => ({
+const { openHub, getViewer, cookies } = vi.hoisted(() => ({
   openHub: vi.fn<typeof OpenHubModule.openHub>(),
   getViewer: vi.fn<typeof ViewerModule.getViewer>(),
+  cookies:
+    vi.fn<
+      () => Promise<{ get(name: string): { value: string } | undefined }>
+    >(),
+}))
+vi.mock("next/headers", () => ({
+  cookies,
+  headers: () => Promise.resolve(new Headers()),
 }))
 vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
 vi.mock("@ktrader/live/open-hub", async (original) => ({
@@ -67,6 +79,36 @@ describe("GET /api/stream", () => {
     ])
     await vi.advanceTimersByTimeAsync(1_000)
     expect(events.map(({ type }) => type)).toEqual(["hello", "bye"])
+  })
+
+  it("lets a browser with the owner's session in again under the same address, and nobody without", async () => {
+    vi.stubEnv("OWNER_ACCESS_KEY", MADE_UP_KEY)
+    cookies.mockResolvedValue({ get: () => undefined })
+    expect((await open("?seconds=1")).status).toBe(401)
+    expect(openHub).not.toHaveBeenCalled()
+    // What a page that was open before an update sends when it connects again.
+    const value = await makeSession(MADE_UP_KEY, Date.now() + 60_000)
+    cookies.mockResolvedValue({
+      get: (name) => (name === SESSION_COOKIE ? { value } : undefined),
+    })
+    const response = await open("?seconds=1")
+    expect(response.status).toBe(200)
+    for (const [name, sent] of Object.entries(STREAM_HEADERS))
+      expect(response.headers.get(name), name).toBe(sent)
+  })
+
+  it("ends when its reader has gone", async () => {
+    const reader = new AbortController()
+    const response = await GET(
+      new Request("https://ktrader.test/api/stream", { signal: reader.signal })
+    )
+    if (!response.body) throw new Error("There is no stream.")
+    const stream = readStream(response.body)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(stream.state).toBe("open")
+    reader.abort()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(stream.state).not.toBe("open")
   })
 
   it("opens one hub for everyone, with the key for market data", async () => {

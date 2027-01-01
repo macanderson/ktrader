@@ -716,7 +716,9 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
    `/sign-in?next=<path>`, and `next` can only ever be a page of this site.
    An address under `/api` gets `401` with a JSON reason.
 2. `apps/web/app/owner.ts` is asked again close to the data. Every route
-   handler that serves the owner starts with `requireOwner()`, and every reader
+   handler that serves the owner is made with `route` from
+   `apps/web/server/http.ts`, which checks the session, the sender, the feature
+   and the size first, and every reader
    behind a page (`botTools`, `backtestTools`, the Journal's sources, the News
    page, the kept Flow history, the setup notice, the account menu, the
    settings pages) starts with

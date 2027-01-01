@@ -334,6 +334,29 @@ describe("with the lock on", () => {
   })
 })
 
+describe("the tokens of the owner's programs, with the lock on", () => {
+  const TOKEN = "a-made-up-token-for-programs-0123456789"
+  /** The doors made for them: `docs/agent.md`. */
+  const FOR_PROGRAMS = /\/api\/(?:capabilities|mcp)/
+
+  it.each(ROUTES.filter(([name]) => !FOR_PROGRAMS.test(name)))(
+    "do not open %s",
+    async (_, ask) => {
+      for (const setting of ["AGENT_ACCESS_TOKEN", "KTRADER_MCP_TOKEN"]) {
+        vi.stubEnv(setting, TOKEN)
+        carry(null, `Bearer ${TOKEN}`)
+        await expectTurnedAway(await ask())
+      }
+    }
+  )
+
+  it("open the list of capabilities, as before", async () => {
+    vi.stubEnv("AGENT_ACCESS_TOKEN", TOKEN)
+    carry(null, `Bearer ${TOKEN}`)
+    expect((await getCapabilities()).status).toBe(200)
+  })
+})
+
 describe("the token of the widgets, with the lock on", () => {
   const TOKEN = "a-made-up-token-for-widgets-0123456789"
   const SUMMARY = "GET /api/bots/summary"
@@ -450,6 +473,13 @@ describe("the jobs' health, with the lock on", () => {
     carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
     // 503 is its answer while no file storage is connected, as here.
     expect((await getJobs()).status).toBe(503)
+  })
+
+  it("answers the owner", async () => {
+    carry(await ownersSession())
+    const response = await getJobs()
+    // The health itself, not the sentence of a store that broke.
+    expect(await response.json()).toMatchObject({ ok: false, jobs: {} })
   })
 
   it("refuses a wrong secret", async () => {

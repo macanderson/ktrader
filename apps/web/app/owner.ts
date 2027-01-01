@@ -9,9 +9,8 @@
  *
  * Being signed in is not enough: a page or a route also names the feature that
  * the account has to include. A route does so through `route` in
- * `server/http.ts`, a page through `requireViewerPage`. The checks without a
- * feature are for the routes and readers that have not moved yet, which
- * `api/owner-check.test.ts` lists.
+ * `server/http.ts`, a page through `requireViewerPage`. `requireOwnerPage` alone is
+ * for the readers that `api/owner-check.test.ts` lists with the place that asks for the feature.
  */
 import { can, getViewer } from "@ktrader/db"
 import type { Feature, Viewer } from "@ktrader/db"
@@ -68,10 +67,8 @@ const refuse = (refusal: OwnerRefusal): Response =>
   Response.json(refusal, { status: 401, headers: HEADERS })
 
 /**
- * For a route handler: null when the owner is asking, and otherwise the
- * answer to send in place of the data.
- *
- *   return (await requireOwner()) ?? answer(...)
+ * For `route` in `server/http.ts`, as the three below: null when the owner is asking, and
+ * otherwise the answer to send in place of the data.
  */
 export async function requireOwner(): Promise<Response | null> {
   const refusal = await ownerRefusal()
