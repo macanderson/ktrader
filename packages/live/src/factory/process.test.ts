@@ -4,12 +4,17 @@ import { join } from "node:path"
 
 import { ProgramError } from "@ktrader/core/factory/program"
 import type { Look, News } from "@ktrader/core/factory/program"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { startProcess } from "./process"
 
 // judge.test.ts starts programs too, in the temp folder that every test file shares. `tmpdir()` reads TMPDIR at each call.
-vi.stubEnv("TMPDIR", mkdtempSync(join(tmpdir(), "process-test-")))
+beforeEach(() => {
+  vi.stubEnv("TMPDIR", mkdtempSync(join(tmpdir(), "process-test-")))
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 const news: News = { ts: 0, opened: [], bars: [], values: [], results: [] }
 const look: Look = {
