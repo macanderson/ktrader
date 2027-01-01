@@ -5,16 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
 
 // The lists of both venues, read from their public APIs without a key. Only names, rules, times and volume
-// are decoded: a price has no field here.
+// are decoded: a price has no field here. ask.go has how a page is asked for.
 
 const (
 	// PolyURL is Polymarket's list of events. https://docs.polymarket.com: `GET /events/keyset`.
@@ -24,95 +23,38 @@ const (
 
 	polyPage   = 100
 	kalshiPage = 200
-	// kalshiPause is the time between two pages. The address has one budget for everybody behind it.
-	kalshiPause = time.Second
-	// longestWait caps the wait after "too many requests", which doubles from one second.
-	longestWait = 30 * time.Second
-	triesAPage  = 8
+	// newsPage is Kalshi's largest page of `GET /markets`. It costs as much as a small one.
+	newsPage = 1000
+	// eventsAtOnce is how many events one question names: the address stays below 4 kB.
+	eventsAtOnce = 50
 )
 
-// Source is where the lists come from. The zero value reads the real venues.
-type Source struct {
-	Client    *http.Client
-	PolyURL   string
-	KalshiURL string
-	// Pause waits. Nil waits on the clock. A test passes one that does not.
-	Pause func(ctx context.Context, d time.Duration) error
-}
-
-func (s Source) pause(ctx context.Context, d time.Duration) error {
-	if s.Pause != nil {
-		return s.Pause(ctx, d)
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
-}
-
-// get reads one page as JSON. After "too many requests" it waits and asks again, each time twice as long:
-// the limit is kept, not worked around.
-func (s Source) get(ctx context.Context, address string, into any) error {
-	client := s.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	wait := time.Second
-	for try := 1; ; try++ {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-		if err != nil {
-			return err
-		}
-		// No Accept-Encoding here: Go then asks for gzip by itself and unpacks it. Polymarket answers 406 without gzip.
-		response, err := client.Do(request)
-		if err != nil {
-			return err
-		}
-		body, err := io.ReadAll(response.Body)
-		response.Body.Close()
-		if err != nil {
-			return err
-		}
-		if response.StatusCode == http.StatusTooManyRequests && try < triesAPage {
-			if err := s.pause(ctx, wait); err != nil {
-				return err
-			}
-			wait = min(wait*2, longestWait)
-			continue
-		}
-		if response.StatusCode != http.StatusOK {
-			return fmt.Errorf("%s answered %d", strings.SplitN(address, "?", 2)[0], response.StatusCode)
-		}
-		return json.Unmarshal(body, into)
-	}
+type polyTag struct {
+	Slug string `json:"slug"`
 }
 
 type polyEvent struct {
-	Slug  string `json:"slug"`
-	Title string `json:"title"`
-	Tags  []struct {
-		Slug string `json:"slug"`
-	} `json:"tags"`
-	Markets []struct {
-		ConditionID    string `json:"conditionId"`
-		Slug           string `json:"slug"`
-		Question       string `json:"question"`
-		Description    string `json:"description"`
-		GroupItemTitle string `json:"groupItemTitle"`
-		// Outcomes and ClobTokenIDs are JSON lists inside a string.
-		Outcomes     string      `json:"outcomes"`
-		ClobTokenIDs string      `json:"clobTokenIds"`
-		Opened       string      `json:"startDate"`
-		Start        string      `json:"eventStartTime"`
-		End          string      `json:"endDate"`
-		SportsType   string      `json:"sportsMarketType"`
-		Line         json.Number `json:"line"`
-		Closed       bool        `json:"closed"`
-	} `json:"markets"`
+	Slug    string       `json:"slug"`
+	Title   string       `json:"title"`
+	Tags    []polyTag    `json:"tags"`
+	Markets []polyMarket `json:"markets"`
+}
+
+type polyMarket struct {
+	ConditionID    string `json:"conditionId"`
+	Slug           string `json:"slug"`
+	Question       string `json:"question"`
+	Description    string `json:"description"`
+	GroupItemTitle string `json:"groupItemTitle"`
+	// Outcomes and ClobTokenIDs are JSON lists inside a string.
+	Outcomes     string      `json:"outcomes"`
+	ClobTokenIDs string      `json:"clobTokenIds"`
+	Opened       string      `json:"startDate"`
+	Start        string      `json:"eventStartTime"`
+	End          string      `json:"endDate"`
+	SportsType   string      `json:"sportsMarketType"`
+	Line         json.Number `json:"line"`
+	Closed       bool        `json:"closed"`
 }
 
 // polysOf turns an event into its open markets. One without tokens cannot be recorded and is left out.
@@ -144,32 +86,79 @@ func polysOf(e polyEvent) []Poly {
 
 // ListPoly reads every open market of Polymarket.
 func (s Source) ListPoly(ctx context.Context) ([]Poly, error) {
+	var all []Poly
+	err := s.polyPages(ctx, "/events/keyset", url.Values{}, func(page polyAnswer) int {
+		for _, e := range page.Events {
+			all = append(all, polysOf(e)...)
+		}
+		return len(page.Events)
+	})
+	return once(all, func(p Poly) string { return p.ConditionID }), err
+}
+
+// NewPoly reads the open markets of Polymarket that take orders since a moment after `since`. A market's own list
+// names its event and, with `include_tag`, the event's tags. It is asked for by market and not by event because a new
+// market also comes to an old event.
+func (s Source) NewPoly(ctx context.Context, since time.Time) ([]Poly, error) {
+	var all []Poly
+	query := url.Values{"include_tag": {"true"}, "start_date_min": {since.UTC().Format(time.RFC3339)}}
+	err := s.polyPages(ctx, "/markets/keyset", query, func(page polyAnswer) int {
+		for _, m := range page.Markets {
+			// Without its tags the never list cannot do all its work (BlockedPoly). The next whole list has them.
+			if len(m.Events) == 0 || len(m.Tags) == 0 {
+				continue
+			}
+			all = append(all, polysOf(polyEvent{Slug: m.Events[0].Slug, Title: m.Events[0].Title, Tags: m.Tags, Markets: []polyMarket{m.polyMarket}})...)
+		}
+		return len(page.Markets)
+	})
+	return once(all, func(p Poly) string { return p.ConditionID }), err
+}
+
+type polyAnswer struct {
+	Events  []polyEvent `json:"events"`
+	Markets []struct {
+		polyMarket
+		Tags   []polyTag   `json:"tags"`
+		Events []polyEvent `json:"events"`
+	} `json:"markets"`
+	Next string `json:"next_cursor"`
+}
+
+// polyPages gives every page of a list to `each`, which says how many entries it had.
+func (s Source) polyPages(ctx context.Context, path string, query url.Values, each func(polyAnswer) int) error {
 	base := s.PolyURL
 	if base == "" {
 		base = PolyURL
 	}
-	var all []Poly
-	cursor := ""
+	query.Set("closed", "false")
+	query.Set("limit", fmt.Sprint(polyPage))
 	for {
-		query := url.Values{"closed": {"false"}, "limit": {fmt.Sprint(polyPage)}}
-		if cursor != "" {
-			query.Set("after_cursor", cursor)
+		var page polyAnswer
+		if err := s.get(ctx, nil, base+path+"?"+query.Encode(), &page); err != nil {
+			return fmt.Errorf("Polymarket's list: %w", err)
 		}
-		var page struct {
-			Events []polyEvent `json:"events"`
-			Next   string      `json:"next_cursor"`
+		if each(page) == 0 || page.Next == "" {
+			return nil
 		}
-		if err := s.get(ctx, base+"/events/keyset?"+query.Encode(), &page); err != nil {
-			return nil, fmt.Errorf("Polymarket's list: %w", err)
-		}
-		for _, e := range page.Events {
-			all = append(all, polysOf(e)...)
-		}
-		if page.Next == "" || len(page.Events) == 0 {
-			return all, nil
-		}
-		cursor = page.Next
+		query.Set("after_cursor", page.Next)
 	}
+}
+
+// once keeps the last of several entries with one key, at the place of the first. A list that changes while its pages
+// are read names a market twice, and two would look like two twins of one token, which is none (byRules).
+func once[T any](all []T, key func(T) string) []T {
+	at := make(map[string]int, len(all))
+	kept := all[:0]
+	for _, one := range all {
+		if i, twice := at[key(one)]; twice {
+			kept[i] = one
+			continue
+		}
+		at[key(one)] = len(kept)
+		kept = append(kept, one)
+	}
+	return kept
 }
 
 type kalshiEvent struct {
@@ -225,37 +214,95 @@ func kalshisOf(e kalshiEvent) []Kalshi {
 	return out
 }
 
-// ListKalshi reads every market of Kalshi that can still trade and is not a combo: Kalshi's list of events has
-// no combos, and kalshisOf leaves out the markets of an open event that are over.
+// ListKalshi reads every market of Kalshi that can still trade and is no combo: Kalshi's list of events has no
+// combos, and kalshisOf leaves out the markets of an open event that are over.
+//
+// Events that are not open yet come too. Kalshi makes a 15-minute window 12 hours and more before it opens, so its row
+// stands in the list long before the recorder needs it. They are read first: an event that opens in between is then
+// in both, and the other way round it would be in neither.
 func (s Source) ListKalshi(ctx context.Context) ([]Kalshi, error) {
+	if s.Pace == nil {
+		s.Pace = &Pace{}
+	}
+	var all []Kalshi
+	for _, status := range []string{"unopened", "open"} {
+		some, err := s.kalshiEvents(ctx, url.Values{"status": {status}})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, some...)
+	}
+	return once(all, func(k Kalshi) string { return k.Ticker }), nil
+}
+
+// NewKalshi reads the markets that Kalshi made since `since` and that `known` does not know, without combos. The list
+// of new markets names no category and no league, so their events are asked for by name.
+func (s Source) NewKalshi(ctx context.Context, since time.Time, known func(ticker string) bool) ([]Kalshi, error) {
+	if s.Pace == nil {
+		s.Pace = &Pace{}
+	}
+	var events []string
+	named := map[string]bool{}
+	err := s.kalshiPages(ctx, "/markets", url.Values{"min_created_ts": {fmt.Sprint(since.Unix())}, "mve_filter": {"exclude"}, "limit": {fmt.Sprint(newsPage)}}, func(page kalshiAnswer) int {
+		for _, m := range page.Markets {
+			if !known(m.Ticker) && !kalshiOver[m.Status] && !named[m.EventTicker] {
+				named[m.EventTicker] = true
+				events = append(events, m.EventTicker)
+			}
+		}
+		return len(page.Markets)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var all []Kalshi
+	for some := range slices.Chunk(events, eventsAtOnce) {
+		found, err := s.kalshiEvents(ctx, url.Values{"tickers": {strings.Join(some, ",")}})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, found...)
+	}
+	return once(all, func(k Kalshi) string { return k.Ticker }), nil
+}
+
+type kalshiAnswer struct {
+	Events  []kalshiEvent `json:"events"`
+	Markets []struct {
+		Ticker      string `json:"ticker"`
+		EventTicker string `json:"event_ticker"`
+		Status      string `json:"status"`
+	} `json:"markets"`
+	Cursor string `json:"cursor"`
+}
+
+func (s Source) kalshiEvents(ctx context.Context, query url.Values) (all []Kalshi, err error) {
+	query.Set("with_nested_markets", "true")
+	query.Set("limit", fmt.Sprint(kalshiPage))
+	err = s.kalshiPages(ctx, "/events", query, func(page kalshiAnswer) int {
+		for _, e := range page.Events {
+			all = append(all, kalshisOf(e)...)
+		}
+		return len(page.Events)
+	})
+	return all, err
+}
+
+// kalshiPages gives every page of a list to `each`, which says how many entries it had.
+func (s Source) kalshiPages(ctx context.Context, path string, query url.Values, each func(kalshiAnswer) int) error {
 	base := s.KalshiURL
 	if base == "" {
 		base = KalshiURL
 	}
-	var all []Kalshi
-	cursor := ""
 	for {
-		query := url.Values{"status": {"open"}, "with_nested_markets": {"true"}, "limit": {fmt.Sprint(kalshiPage)}}
-		if cursor != "" {
-			query.Set("cursor", cursor)
+		var page kalshiAnswer
+		if err := s.get(ctx, s.Pace, base+path+"?"+query.Encode(), &page); err != nil {
+			return fmt.Errorf("Kalshi's list: %w", err)
 		}
-		var page struct {
-			Events []kalshiEvent `json:"events"`
-			Cursor string        `json:"cursor"`
+		if each(page) == 0 || page.Cursor == "" {
+			return nil
 		}
-		if err := s.get(ctx, base+"/events?"+query.Encode(), &page); err != nil {
-			return nil, fmt.Errorf("Kalshi's list: %w", err)
-		}
-		for _, e := range page.Events {
-			all = append(all, kalshisOf(e)...)
-		}
-		if page.Cursor == "" || len(page.Events) == 0 {
-			return all, nil
-		}
-		cursor = page.Cursor
-		if err := s.pause(ctx, kalshiPause); err != nil {
-			return nil, err
-		}
+		query.Set("cursor", page.Cursor)
 	}
 }
 
