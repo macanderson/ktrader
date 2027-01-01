@@ -232,6 +232,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * 0014 lets a run on an exchange that has ended be deleted. Until it is there the database refuses it.
  * 0015 makes the experiment registry. Until it is there, the experiment capabilities say that
  * the registry is not there yet (`experiments.ts`).
+ * 0016 adds to an experiment who registered it, its growth, what followed, and where an old one
+ * stood. Until it is there they say the same.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -244,6 +246,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0013_packed_days",
   "0014_delete_ended_exchange_runs",
   "0015_experiments",
+  "0016_experiment_origin",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

@@ -327,7 +327,11 @@ const newNotes = (): Notes => ({
 
 /** A part while the account runs. */
 interface Player {
-  part: AccountPart
+  part: Omit<AccountPart, "markets">
+  /** The series of its first market. Null before it has one. */
+  series: string | null
+  /** How many of its markets have begun. */
+  begun: number
   /** What its own trades say so far of the edge that its rule expects. The bot keeps the same tally of each strategy. */
   tally: EdgeTally
   /** What `readEdge` said the last time, and of what. */
@@ -339,8 +343,10 @@ interface Player {
   trades: number
 }
 
-const newPlayer = (part: AccountPart): Player => ({
+const newPlayer = (part: Player["part"]): Player => ({
   part,
+  series: null,
+  begun: 0,
   tally: NO_TALLY,
   read: { tally: NO_TALLY, hour: 0, share: growsFrom(part) },
   lowest: 1,
@@ -397,6 +403,9 @@ function sink(table: Seat[], seat: Seat): void {
   table[at] = seat
 }
 
+/** More markets than a part ever has: a place is the part's number times this, and then its market's. */
+const PLACES = 1e9
+
 const takenBy = ({ qty }: Taker): Qty => qty
 
 /** Whether an entry of the rule takes what a book offers. One that waits does not, and the bot holds it to no book (`reachOf` in `../rules/within-book.ts`). */
@@ -419,7 +428,11 @@ export function runAccount({
   ...run
 }: AccountInput): AccountResult {
   const alone: AccountPart = { rule, markets, fees, start, share: 1 }
-  const { parts, ...result } = runSetAccount({ ...run, parts: [alone] })
+  return aloneIn(runSetAccount({ ...run, parts: [alone] }))
+}
+
+/** The result of an account with one part, without the list of parts. */
+export function aloneIn({ parts, ...result }: SetAccountResult): AccountResult {
   const edge = parts[0]?.edge
   return { ...result, ...(edge && { edge }) }
 }
@@ -428,11 +441,41 @@ export function runAccount({
 export const runSetAccount = (input: SetAccountInput): SetAccountResult =>
   playSetAccount(input).result
 
-/** `runSetAccount`, with its days to trade them again. */
-export function playSetAccount(input: SetAccountInput): {
+/** What a played account comes to, with its days to trade them again. */
+interface Played {
   result: SetAccountResult
   days: DayBook
-} {
+}
+
+/** `runSetAccount`, with its days to trade them again. */
+export function playSetAccount({ basis, ...input }: SetAccountInput): Played {
+  const account = startSetAccount(input)
+  account.add(input.parts.map(({ markets }) => markets))
+  return account.end(basis)
+}
+
+/** An account whose markets come one day after another, so that nobody has to hold all of them. */
+export interface RunningAccount {
+  /**
+   * Trades on to the first open of what is still to come.
+   *
+   * @param markets More markets of each part, in the order of the parts.
+   * @param opensFrom No market that is added later opens before this. Infinity for the last ones.
+   */
+  add: (markets: readonly (readonly TestMarket[])[], opensFrom?: number) => void
+  /** Trades what is left, and sums up. Once only. */
+  end: (basis?: SetAccountInput["basis"]) => Played
+}
+
+/**
+ * `playSetAccount` for markets that come day by day. However they are cut into days, the
+ * result is the same (`day-by-day.test.ts`), as long as `opensFrom` is true.
+ */
+export function startSetAccount(
+  input: Omit<SetAccountInput, "parts" | "basis"> & {
+    parts: readonly Omit<AccountPart, "markets">[]
+  }
+): RunningAccount {
   const { from, to } = input
   const { offers = {}, ...given } = input.settings
   const { start, usualOffer = USUAL_OFFER } = given
@@ -492,22 +535,6 @@ export function playSetAccount(input: SetAccountInput): {
     }
     return (looks[side] = { ts, offer, takers, behind })
   }
-  const trading = input.parts.filter(({ markets }) => markets.length > 0)
-  /** The series whose books the orders take from. */
-  const taken = new Set(
-    trading
-      .filter(({ rule }) => takesFromBook(rule))
-      .flatMap(({ markets: [first] }) =>
-        first ? [seriesOf(first.ticker)] : []
-      )
-  )
-  /** How many looks at the books of each of them. */
-  const looks = [...taken].map((series) => offers[series]?.length ?? 0)
-  /** Whether no order of the run can buy more than a look showed. */
-  const isHeldToBooks =
-    trading.every(({ rule }) => takesFromBook(rule)) &&
-    looks.every((count) => count > 0)
-
   /** The account, with every market counted as of its last step. */
   let cash = start
   let worth = start
@@ -947,7 +974,8 @@ export function playSetAccount(input: SetAccountInput): {
       return (
         accountOn.get(nameOf(bars)) ?? {
           bars,
-          day: { bars, hour },
+          // Not the bars themselves: the book of days stays until the end, and they would stay with it.
+          day: { bars: { result: bars.result, closeTs: bars.closeTs }, hour },
           isOver: false,
           position: flat,
           counted: flat,
@@ -1005,98 +1033,138 @@ export function playSetAccount(input: SetAccountInput): {
     if (follows) measure(seat, made)
   }
 
-  const waiting = players
-    .flatMap((player) =>
-      player.part.markets.toSorted(byOpen).map((market) => ({ player, market }))
-    )
-    .map((one, place) => ({ ...one, place }))
-    .sort((a, b) => a.market.openTs - b.market.openTs || a.place - b.place)
-  let opened = 0
-  for (;;) {
-    const [first, next] = [table[0], waiting[opened]]
-    // A market sits down before anything happens at or after its open.
-    if (next && (!first || next.market.openTs <= first.ts)) {
-      enter(next.player, next.market, next.place)
-      opened++
-      continue
+  /** Markets that have not begun, the first to open first. Of one moment in the order of the set, then by `byOpen`. */
+  let waiting: { player: Player; market: TestMarket; at: number }[] = []
+
+  /** Trades all that happens before `until`. */
+  const tradeOn = (until: number): void => {
+    let opened = 0
+    for (;;) {
+      const [first, next] = [table[0], waiting[opened]]
+      // A market sits down before anything happens at or after its open.
+      if (
+        next &&
+        next.market.openTs < until &&
+        (!first || next.market.openTs <= first.ts)
+      ) {
+        const { player, market, at } = next
+        enter(player, market, at * PLACES + player.begun++)
+        opened++
+        continue
+      }
+      if (!first || first.ts >= until) break
+      first.steps.step()
+      book(first, first.ts)
+      const ts = first.steps.nextTs()
+      if (ts !== null) {
+        first.ts = ts
+        sink(table, first)
+        continue
+      }
+      leave(first)
+      const last = table.pop()
+      if (last && last !== first) sink(table, last)
     }
-    if (!first) break
-    first.steps.step()
-    book(first, first.ts)
-    const ts = first.steps.nextTs()
-    if (ts !== null) {
-      first.ts = ts
-      sink(table, first)
-      continue
-    }
-    leave(first)
-    const last = table.pop()
-    if (last && last !== first) sink(table, last)
+    waiting = waiting.slice(opened)
   }
 
-  const path = pathOf(start, moves, from, to)
-  const tradesOn = new Map<string, number>()
-  for (const { entryTs } of trades) {
-    const day = newYorkDay(entryTs)
-    tradesOn.set(day, (tradesOn.get(day) ?? 0) + 1)
+  const add: RunningAccount["add"] = (markets, opensFrom = Infinity) => {
+    for (const [at, player] of players.entries()) {
+      const more = markets[at] ?? []
+      const [first] = more
+      if (first) player.series ??= seriesOf(first.ticker)
+      for (const market of more) waiting.push({ player, market, at })
+    }
+    waiting.sort(
+      (a, b) =>
+        a.market.openTs - b.market.openTs ||
+        a.at - b.at ||
+        byOpen(a.market, b.market)
+    )
+    tradeOn(opensFrom)
   }
-  const days = path.days.length
-  const outcomes =
-    tradesOn.size < MIN_DAYS_TO_DRAW ? null : byDay.outcomes(start)
-  const result: SetAccountResult = {
-    settings,
-    end: path.end,
-    lowest: path.lowest,
-    highest: path.highest,
-    worstFall: path.worstFall,
-    worstFallShare: path.worstFallShare,
-    days,
-    tradingDays: tradesOn.size,
-    trades: trades.length,
-    orders,
-    capped,
-    trimmed,
-    skipped,
-    unstaked,
-    ...(looks.some((count) => count > 0) && { cutToBook: atBook }),
-    ...(usualOffer === null ? {} : { beyondOffer: beyond }),
-    missed,
-    fees: trades.reduce((sum, trade) => sum + trade.fees, 0),
-    monthlyGrowth: days < 2 ? null : monthlyGrowth(start, path.end, days),
-    byMonth: monthsOf(path.days, tradesOn),
-    curve: path.curve,
-    range: outcomes && rangeOf(start, outcomes, createRandom(input.seed)),
-    kScores:
-      outcomes &&
-      kScoresOf(start, outcomes, input.seed, {
-        weaker: {
-          half: byDay.outcomes(start, "half"),
-          none: byDay.outcomes(start, "none"),
-        },
-        ...(input.basis && {
-          basis: {
-            ...input.basis,
-            looks: isHeldToBooks
-              ? looks.reduce((sum, count) => sum + count, 0)
-              : null,
+
+  const end: RunningAccount["end"] = (basis) => {
+    tradeOn(Infinity)
+    const trading = players.filter(({ series }) => series !== null)
+    /** The series whose books the orders take from. */
+    const taken = new Set(
+      trading
+        .filter(({ part }) => takesFromBook(part.rule))
+        .flatMap(({ series }) => series ?? [])
+    )
+    /** How many looks at the books of each of them. */
+    const looks = [...taken].map((series) => offers[series]?.length ?? 0)
+    /** Whether no order of the run can buy more than a look showed. */
+    const isHeldToBooks =
+      trading.every(({ part }) => takesFromBook(part.rule)) &&
+      looks.every((count) => count > 0)
+
+    const path = pathOf(start, moves, from, to)
+    const tradesOn = new Map<string, number>()
+    for (const { entryTs } of trades) {
+      const day = newYorkDay(entryTs)
+      tradesOn.set(day, (tradesOn.get(day) ?? 0) + 1)
+    }
+    const days = path.days.length
+    const outcomes =
+      tradesOn.size < MIN_DAYS_TO_DRAW ? null : byDay.outcomes(start)
+    const result: SetAccountResult = {
+      settings,
+      end: path.end,
+      lowest: path.lowest,
+      highest: path.highest,
+      worstFall: path.worstFall,
+      worstFallShare: path.worstFallShare,
+      days,
+      tradingDays: tradesOn.size,
+      trades: trades.length,
+      orders,
+      capped,
+      trimmed,
+      skipped,
+      unstaked,
+      ...(looks.some((count) => count > 0) && { cutToBook: atBook }),
+      ...(usualOffer === null ? {} : { beyondOffer: beyond }),
+      missed,
+      fees: trades.reduce((sum, trade) => sum + trade.fees, 0),
+      monthlyGrowth: days < 2 ? null : monthlyGrowth(start, path.end, days),
+      byMonth: monthsOf(path.days, tradesOn),
+      curve: path.curve,
+      range: outcomes && rangeOf(start, outcomes, createRandom(input.seed)),
+      kScores:
+        outcomes &&
+        kScoresOf(start, outcomes, input.seed, {
+          weaker: {
+            half: byDay.outcomes(start, "half"),
+            none: byDay.outcomes(start, "none"),
           },
+          ...(basis && {
+            basis: {
+              ...basis,
+              looks: isHeldToBooks
+                ? looks.reduce((sum, count) => sum + count, 0)
+                : null,
+            },
+          }),
         }),
+      parts: players.map((player): AccountPartResult => {
+        const { part, tally, lowest, made, fees, trades } = player
+        const from = growsFrom(part)
+        const reading = readEdge(tally, to - (to % HOUR), edge, from)
+        const last = stakeShares(part, follows ? reading.share : from)
+        return {
+          made,
+          fees,
+          trades,
+          lastShare: last.edge * last.share,
+          ...(follows && { edge: { lowest, reading } }),
+        }
       }),
-    parts: players.map((player): AccountPartResult => {
-      const { part, tally, lowest, made, fees, trades } = player
-      const from = growsFrom(part)
-      const reading = readEdge(tally, to - (to % HOUR), edge, from)
-      const last = stakeShares(part, follows ? reading.share : from)
-      return {
-        made,
-        fees,
-        trades,
-        lastShare: last.edge * last.share,
-        ...(follows && { edge: { lowest, reading } }),
-      }
-    }),
+    }
+    return { result, days: byDay }
   }
-  return { result, days: byDay }
+  return { add, end }
 }
 
 /** Growth in thirty days, had every day grown alike. An account that is empty lost all of it. */

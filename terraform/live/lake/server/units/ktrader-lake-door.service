@@ -8,6 +8,7 @@ StartLimitIntervalSec=0
 Type=oneshot
 ExecStart=/usr/local/bin/ktrader-lake-door
 TimeoutStartSec=600
+StateDirectory=ktrader-lake-door
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

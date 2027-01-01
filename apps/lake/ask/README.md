@@ -5,14 +5,15 @@ its own machine only, and that machine has no open port, so the question goes th
 `../README.md` has the command, what to know before the first question, and ten questions to start from.
 This page is for whoever changes it, and for when it fails.
 
-| File                       | Holds                                                                            |
-| -------------------------- | -------------------------------------------------------------------------------- |
-| `lake`                     | The command. Packs the question, starts the session, unpacks the answer          |
-| `answer.sh`                | Runs on the server: picks the login, asks ClickHouse, packs the answer           |
-| `session.json.tpl`         | The document of Session Manager that runs `answer.sh`. One for each login        |
-| `made-up-sealed.tsv`       | A made-up list of sealed series, in the form of the real one, which is not here  |
-| `made-up-sealed-cases.tsv` | Made-up tickers and moments, each with whether that list seals it                |
-| `ask.test.mjs`             | The proof, on a ClickHouse of its own. `made-up-aws.mjs` stands in for AWS in it |
+| File                       | Holds                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `lake`                     | The command. Packs the question, starts the session, unpacks the answer             |
+| `answer.sh`                | Runs on the server: picks the login, asks ClickHouse, packs the answer              |
+| `session.json.tpl`         | The document of Session Manager that runs `answer.sh`. One for each login           |
+| `sealed-list.sh`           | Is a file such a list? For `answer.sh` and for the scripts of `terraform/live/lake` |
+| `made-up-sealed.tsv`       | A made-up list of sealed series, in the form of the real one, which is not here     |
+| `made-up-sealed-cases.tsv` | Made-up tickers and moments, each with whether that list seals it                   |
+| `ask.test.mjs`             | The proof, on a ClickHouse of its own. `made-up-aws.mjs` stands in for AWS in it    |
 
 ## Who asks as which login
 
@@ -75,7 +76,7 @@ names it. Two statements in one question are refused by ClickHouse (`Multi-state
 ## What a cloud session needs
 
 - The AWS CLI and its Session Manager plugin (`aws` and `session-manager-plugin` on the path).
-- A role with one of the two policies, and `AWS_REGION` when the lake is not in `us-east-2`.
+- The role `ktrader-lake-author` (`aws sts assume-role`, `terraform/live/lake/README.md`, "Who may ask"), and `AWS_REGION` when the lake is not in `us-east-2`.
 - The plugin ends a session as soon as its input ends, and a cloud session's input is closed. `lake` gives
   it an input that stays open. `lake ask - <file` reads the question from its own input before that.
 
@@ -87,7 +88,8 @@ request of it or a log (decision of 1 January 2027 in the contract of the lanes,
 session). Every program that sorts or hands out rows gets the list as a file at run time and refuses to run
 without one: no list is never "nothing is sealed".
 
-- **On the lake's server** the list is `/etc/ktrader/sealed.tsv`, or what `LAKE_SEALED` names. `answer.sh`
+- **On the lake's server** the list is `/etc/ktrader/sealed.tsv`, or what `LAKE_SEALED` names. How it gets there:
+  `terraform/live/lake/README.md`, "The list of sealed series". `answer.sh`
   answers nobody when that file is missing, names no series or has a wrong line. It sorts no row by the
   list: the loader did, and the door holds the sealed database shut. But a machine without the list was
   told of nothing to keep shut. A wrong line is named by its number and never by its text.

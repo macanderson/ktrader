@@ -38,7 +38,7 @@ locals {
 }
 
 variable "commit" {
-  description = "The commit of main on GitHub whose apps/lake and terraform/live/lake/server the machine installs on its first boot. Write it into commit.auto.tfvars beside main.tf: commit = \"<40 letters>\"."
+  description = "The commit of main on GitHub whose apps/lake and terraform/live/lake/server the machine installs on its first boot. before.sh takes the checkout's own."
   type        = string
   validation {
     condition     = can(regex("^[0-9a-f]{40}$", var.commit))
@@ -47,11 +47,20 @@ variable "commit" {
 }
 
 variable "hold_days" {
-  description = "How many whole days the held tables stay shut for the login `author`: apps/lake/door/README.md. No default, so that nobody takes a number for decided that is not. Write it into commit.auto.tfvars beside main.tf."
+  description = "How many whole days the held tables stay shut for the login `author`: apps/lake/door/README.md. No default, so that nobody takes a number for decided that is not: hold.auto.tfvars has it and says whose it is."
   type        = number
   validation {
     condition     = var.hold_days >= 0 && var.hold_days <= 99999 && floor(var.hold_days) == var.hold_days
     error_message = "hold_days must be a whole number of days."
+  }
+}
+
+variable "sealed" {
+  description = "The path of the list of the series that are kept shut, a file of macanderson/ktrader-data. before.sh fetches it. No line of it may stand in this repository, a plan or a log."
+  type        = string
+  validation {
+    condition     = fileexists(var.sealed)
+    error_message = "There is no such file. Without the list nothing is loaded and nobody is answered: no list is never \"nothing is sealed\"."
   }
 }
 
@@ -141,6 +150,18 @@ resource "aws_s3_bucket_lifecycle_configuration" "lake" {
       expired_object_delete_marker = true
     }
   }
+}
+
+# The way of the list to the machine (server/seal.sh): through the lake's own private bucket, which the
+# machine reads anyway, so its role goes on without a right to any parameter. By name and hash: the plan and
+# the state hold no line of it. Nobody who may not read sealed rows can read this bucket either.
+resource "aws_s3_object" "sealed" {
+  bucket       = aws_s3_bucket.lake.id
+  key          = "server/sealed.tsv"
+  source       = var.sealed
+  source_hash  = filemd5(var.sealed)
+  content_type = "text/tab-separated-values"
+  depends_on   = [aws_s3_bucket_public_access_block.lake, aws_s3_bucket_versioning.lake]
 }
 
 output "bucket" {
