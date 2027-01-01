@@ -5,6 +5,14 @@ import { experimentsPath } from "@/app/research/address"
 
 export type LabTab = "experiments" | "strategies" | "odds"
 
+/** The page of one experiment or one strategy is under the tab of its list. */
+export const labTabAt = (pathname: string): LabTab =>
+  pathname === "/lab/odds"
+    ? "odds"
+    : pathname === "/lab/strategies" || pathname.startsWith("/lab/strategies/")
+      ? "strategies"
+      : "experiments"
+
 const withPractice = (path: string, practice: boolean): Route =>
   (practice ? `${path}?practice=` : path) as Route
 

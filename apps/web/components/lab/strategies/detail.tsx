@@ -1,19 +1,21 @@
+import { Badge } from "@ktrader/ui/components/badge"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { ChevronLeftIcon } from "lucide-react"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { connection } from "next/server"
 
+import { SampleNote } from "@/app/journal/sample-note"
 import { isPractice, type Params } from "@/app/research/address"
 import { strategyPath } from "@/app/strategies/version-path"
-import { LabHeader } from "@/components/lab/header"
+import { Problems } from "@/components/held-back"
 import { NoAnswer } from "@/components/no-answer"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import { labTabPath } from "@/lib/lab/address"
 import type { LabStrategy, LabVersion } from "@/lib/lab/strategies/load"
 import { pageReading } from "@/server/pages/ask"
 
-import { versionsWord } from "./list"
+import { isGone, versionsWords } from "./list"
 import { StrategiesLocked } from "./locked"
 
 /** One strategy of the catalog with all of its versions. */
@@ -28,41 +30,35 @@ export async function LabStrategyDetail({
   const { id } = await params
   const practice = isPractice(await searchParams)
   const read = await pageReading("labStrategy", id)
+  if (!read.ok) return <NoAnswer />
+  if (!read.value) return <StrategiesLocked />
+  const { sample, found, problems } = read.value
+  if (!found) notFound()
   return (
-    <>
-      <LabHeader tab="strategies" isPractice={practice} />
-      {!read.ok ? (
-        <NoAnswer />
-      ) : !read.value ? (
-        <StrategiesLocked />
-      ) : (
-        <StrategyDetail
-          strategy={read.value.found ?? notFound()}
-          isPractice={practice}
-        />
-      )}
-    </>
+    <div className="grid gap-6">
+      <SampleNote sample={sample} />
+      <Problems problems={problems} />
+      <StrategyDetail strategy={found} isPractice={practice} />
+    </div>
   )
 }
 
 export const LabStrategySkeleton = () => (
-  <>
-    <LabHeader tab="strategies" />
-    <div role="status" aria-label="Loading the strategy">
-      <RowsSkeleton rows={6} />
-    </div>
-  </>
+  <div role="status" aria-label="Loading the strategy">
+    <RowsSkeleton rows={6} />
+  </div>
 )
 
 function StrategyDetail({
-  strategy: { name, note, markets, versions },
+  strategy,
   isPractice,
 }: {
   strategy: LabStrategy
   isPractice: boolean
 }) {
+  const { name, note, markets, versions } = strategy
   return (
-    <article className="grid gap-8">
+    <article className="grid min-w-0 gap-8">
       <header className="grid gap-3">
         <Link
           href={labTabPath("strategies", isPractice)}
@@ -72,13 +68,14 @@ function StrategyDetail({
           All strategies
         </Link>
         <h2 className="max-w-[50ch] text-2xl headline break-words">{name}</h2>
+        {isGone(strategy) && <Deleted />}
         <p className="text-ui text-muted-foreground">{markets.join(", ")}</p>
         <p className="max-w-[75ch] text-soft">{note}</p>
       </header>
       <Panel
         title="Versions"
         explain="Newest first. A version never changes, so its tests and its runs always belong to one rule."
-        fact={versionsWord(versions.length)}
+        fact={versionsWords(versions)}
       >
         <ul className="divide-y rounded-xl border bg-card">
           {versions.map((one) => (
@@ -92,8 +89,15 @@ function StrategyDetail({
   )
 }
 
+/** No list to pick from offers it any more. Its own page puts it back. */
+const Deleted = () => (
+  <Badge variant="outline" className="w-fit">
+    Deleted
+  </Badge>
+)
+
 function VersionRow({
-  version: { id, n, name, note, rule },
+  version: { id, n, name, note, rule, isDeleted },
 }: {
   version: LabVersion
 }) {
@@ -103,6 +107,7 @@ function VersionRow({
         <h3 className="min-w-0 font-semibold break-words tabular-nums">
           {n}. {name}
         </h3>
+        {isDeleted && <Deleted />}
         <Link
           href={strategyPath(`version:${id}`)}
           aria-label={`Tests and runs of version ${n}`}

@@ -1,10 +1,10 @@
+import { STRATEGIES } from "@ktrader/core/strategy/catalog"
 import type { Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { makeSession, SESSION_COOKIE, SESSION_MS } from "@/lib/owner/session"
-import { readLabStrategies } from "@/lib/lab/strategies/load"
 import { MADE_UP_KEY } from "@/lib/owner/testing"
 import { pack, unpack } from "@/server/pages/plain"
 import { READINGS } from "@/server/pages/readings"
@@ -121,13 +121,22 @@ it("answers the Research pages, also without a database and for a place that is 
 it("answers the strategies of the Lab, also for one that the catalog does not have", async () => {
   const told = async (name: string, asked: unknown): Promise<unknown> =>
     unpack(await (await ask(name, pack(asked))).text())
-  expect(await told("labStrategies", null)).toEqual({
-    told: readLabStrategies(),
+  expect(await told("labStrategies", null)).toMatchObject({
+    told: {
+      strategies: STRATEGIES.map(({ id }) => ({ id })),
+      problems: [],
+    },
   })
   expect(await told("labStrategy", "learned-odds")).toMatchObject({
     told: { found: { id: "learned-odds" } },
   })
-  expect(await told("labStrategy", "nobody")).toEqual({ told: { found: null } })
+  expect(await told("labStrategy", "nobody")).toMatchObject({
+    told: { found: null },
+  })
+  // An account without bots gets none of it.
+  getViewer.mockResolvedValue({ userId: "someone", role: "member" })
+  expect(await told("labStrategies", null)).toEqual({ told: null })
+  expect(await told("labStrategy", "learned-odds")).toEqual({ told: null })
 })
 
 it("refuses a name that is no reading", async () => {

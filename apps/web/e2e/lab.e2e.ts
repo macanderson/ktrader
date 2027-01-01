@@ -131,21 +131,26 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
   await open(page, "/lab")
   await expectNoSidewaysScroll(page)
   await tab(page, "Experiments").focus()
-  for (const [name, path] of [
-    ["Strategies", "/lab/strategies"],
-    ["Odds", "/lab/odds"],
-  ] as const) {
-    await page.keyboard.press("Tab")
+  /** Enter opens the tab that has the focus, and the focus stays on it. */
+  const enter = async (name: string, path: string): Promise<void> => {
     await expect(tab(page, name)).toBeFocused()
     await expect(tab(page, name)).toBeInViewport({ ratio: 0.99 })
     await page.keyboard.press("Enter")
     await expect(page).toHaveURL(new RegExp(`${path}$`))
     await settled(page)
     await expect(tab(page, name)).toHaveAttribute("aria-current", "page")
+    await expect(tab(page, name)).toBeFocused()
     await expectNoSidewaysScroll(page)
-    await looksRight(page, `lab-375-${name.toLowerCase()}`)
-    await tab(page, name).focus()
   }
+  await page.keyboard.press("Tab")
+  await enter("Strategies", "/lab/strategies")
+  await looksRight(page, "lab-375-strategies")
+  await page.keyboard.press("Tab")
+  await enter("Odds", "/lab/odds")
+  await looksRight(page, "lab-375-odds")
+  await page.keyboard.press("Shift+Tab")
+  await page.keyboard.press("Shift+Tab")
+  await enter("Experiments", "/lab")
   for (const path of [
     "/lab?practice",
     "/lab/experiments/sample-early-exit?practice",

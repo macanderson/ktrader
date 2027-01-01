@@ -14,7 +14,8 @@ const TABS: readonly { tab: LabTab; label: string; explain: string }[] = [
   {
     tab: "strategies",
     label: "Strategies",
-    explain: "Every strategy that ktrader can trade, with all of its versions.",
+    explain:
+      "Every strategy that comes with ktrader, with all of its versions.",
   },
   {
     tab: "odds",
@@ -23,7 +24,7 @@ const TABS: readonly { tab: LabTab; label: string; explain: string }[] = [
   },
 ]
 
-/** The name of the page and its three tabs. The page of one experiment or strategy is under the tab of its list. */
+/** The name of the Lab and its three tabs. `app/(app)/lab/layout.tsx` has it for every page. */
 export function LabHeader({
   tab,
   isPractice = false,

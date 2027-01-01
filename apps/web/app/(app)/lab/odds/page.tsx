@@ -5,7 +5,6 @@ import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { SampleNote } from "@/app/journal/sample-note"
-import { LabHeader } from "@/components/lab/header"
 import { NoAnswer } from "@/components/no-answer"
 import { SetupStatus } from "@/components/setup"
 import { LabSkeleton, LabView } from "@/components/views/lab"
@@ -16,12 +15,9 @@ export const metadata: Metadata = { title: "Lab odds" }
 /** How ktrader makes up its mind. `/lab` has the experiments and `/lab/strategies` the strategies. */
 export default function LabOddsPage() {
   return (
-    <>
-      <LabHeader tab="odds" />
-      <Suspense fallback={<LabSkeleton />}>
-        <LabBody />
-      </Suspense>
-    </>
+    <Suspense fallback={<LabSkeleton />}>
+      <LabBody />
+    </Suspense>
   )
 }
 

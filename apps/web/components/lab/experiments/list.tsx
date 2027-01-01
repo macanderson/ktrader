@@ -8,7 +8,6 @@ import {
 } from "@/app/research/address"
 import { practiceExperiments } from "@/app/research/practice"
 import { Problems } from "@/components/held-back"
-import { LabHeader } from "@/components/lab/header"
 import { NoAnswer } from "@/components/no-answer"
 import { ExperimentsView } from "@/components/views/experiments"
 import { ResearchLocked, ResearchSkeleton } from "@/components/views/research"
@@ -25,35 +24,24 @@ export async function LabExperiments({
   const asked = experimentsAsked(params)
   const practice = isPractice(params)
   const read = await pageReading("experiments", asked)
-  return (
-    <>
-      <LabHeader tab="experiments" isPractice={practice} />
-      {!read.ok ? (
-        <NoAnswer />
-      ) : !read.value ? (
-        <ResearchLocked />
-      ) : practice ? (
-        <>
-          <SampleNote sample="practice" />
-          <ExperimentsView
-            page={practiceExperiments(asked)}
-            asked={asked}
-            isPractice
-            home="/lab"
-          />
-        </>
-      ) : read.value.ok ? (
-        <ExperimentsView page={read.value.value} asked={asked} home="/lab" />
-      ) : (
-        <Problems problems={[read.value.problem]} />
-      )}
-    </>
-  )
+  if (!read.ok) return <NoAnswer />
+  if (!read.value) return <ResearchLocked />
+  if (practice)
+    return (
+      <>
+        <SampleNote sample="practice" />
+        <ExperimentsView
+          page={practiceExperiments(asked)}
+          asked={asked}
+          isPractice
+          home="/lab"
+        />
+      </>
+    )
+  if (!read.value.ok) return <Problems problems={[read.value.problem]} />
+  return <ExperimentsView page={read.value.value} asked={asked} home="/lab" />
 }
 
 export const LabExperimentsSkeleton = () => (
-  <>
-    <LabHeader tab="experiments" />
-    <ResearchSkeleton what="the experiments" />
-  </>
+  <ResearchSkeleton what="the experiments" />
 )

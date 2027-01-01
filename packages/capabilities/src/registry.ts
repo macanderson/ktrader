@@ -467,9 +467,9 @@ export const CAPABILITIES = {
     }),
   }),
   lab_read: capability({
-    title: "Read the lab",
+    title: "Read the odds of the Lab",
     description:
-      "The score of every source of odds and how much weight past results give to ktrader's own.",
+      "What the Odds tab of the Lab shows: the score of every source of odds and how much weight past results give to ktrader's own.",
     needs: "journal",
     effect: "read",
     input: nothing,
