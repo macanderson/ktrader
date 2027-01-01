@@ -97,22 +97,28 @@ test("the icon of a heading stays beside its last word when the heading wraps", 
   const main = await open(page, "/lab?show=unused&practice")
   const heading = main.getByRole("heading", { level: 2 })
   await expect(heading).toHaveText(["Held up and not used yet"])
-  // A heading that wraps has one box for each line.
-  const ends = await heading.evaluate((element) => {
+  const button = main.getByRole("button", {
+    name: "About Held up and not used yet",
+  })
+  // Both at one moment: what loads above them still moves the page.
+  const at = await heading.evaluate((element, icon) => {
     const words = document.createRange()
     words.selectNodeContents(element)
+    // A heading that wraps has one box for each line.
     const lines = [...words.getClientRects()]
     const last = lines.at(-1)
-    return { lines: lines.length, right: last?.right, bottom: last?.bottom }
-  })
-  expect(ends.lines).toBeGreaterThan(1)
-  const icon = await main
-    .getByRole("button", { name: "About Held up and not used yet" })
-    .boundingBox()
-  const gap = (icon?.x ?? 0) - (ends.right ?? 0)
-  expect(gap).toBeGreaterThanOrEqual(0)
-  expect(gap).toBeLessThan(8)
-  expect(icon?.y).toBeLessThan(ends.bottom ?? 0)
+    const beside = icon?.getBoundingClientRect()
+    if (!last || !beside) throw new Error("The heading or its icon is gone.")
+    return {
+      lines: lines.length,
+      gap: beside.left - last.right,
+      isOnLastLine: beside.top < last.bottom && beside.bottom > last.top,
+    }
+  }, await button.elementHandle())
+  expect(at.lines).toBeGreaterThan(1)
+  expect(at.gap).toBeGreaterThanOrEqual(0)
+  expect(at.gap).toBeLessThan(8)
+  expect(at.isOnLastLine).toBe(true)
   await expectNoSidewaysScroll(page)
   await main.getByRole("link", { name: "Every group" }).click()
   await expect(page).toHaveURL(/\/lab\?practice=$/)
