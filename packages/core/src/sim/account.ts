@@ -428,7 +428,11 @@ export function runAccount({
   ...run
 }: AccountInput): AccountResult {
   const alone: AccountPart = { rule, markets, fees, start, share: 1 }
-  const { parts, ...result } = runSetAccount({ ...run, parts: [alone] })
+  return aloneIn(runSetAccount({ ...run, parts: [alone] }))
+}
+
+/** The result of an account with one part, without the list of parts. */
+export function aloneIn({ parts, ...result }: SetAccountResult): AccountResult {
   const edge = parts[0]?.edge
   return { ...result, ...(edge && { edge }) }
 }
