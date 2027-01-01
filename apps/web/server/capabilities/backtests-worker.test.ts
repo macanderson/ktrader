@@ -1,9 +1,12 @@
 /**
  * One rule on one dataset, tested twice: by the Backtest page with its worker, and by
  * `backtest_run` on the server. Both start from what a person or a program types, so an
- * input that only one of them knows or reads in its own way fails here.
+ * input that only one of them knows or reads in its own way fails here. Every trade is
+ * compared, and that neither way gets at a locked day.
  */
+import type { BacktestResult } from "@ktrader/core"
 import { ruleWith } from "@ktrader/core/sim/testing"
+import { DATASETS, lockedFromAt } from "@ktrader/live/jobs/history"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { FIRST_ACCOUNT } from "../../lib/backtest/account"
@@ -39,6 +42,22 @@ import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { plainResult } from "./backtests"
 import { invoke } from "./invoke"
+
+/** What the engine made of each run in this file, whoever asked, the newest last. */
+const results = vi.hoisted((): BacktestResult[] => [])
+/** As it is, and it notes the whole result: `backtest_run` answers with sums, not with trades. */
+vi.mock("../../lib/backtest/run", async (original) => {
+  const real = await original<typeof import("../../lib/backtest/run")>()
+  const runTicket: typeof real.runTicket = (ticket, account, tools) =>
+    real.runTicket(ticket, account, {
+      ...tools,
+      post: (message) => {
+        if (message.type === "done") results.push(message.result)
+        return tools.post(message)
+      },
+    })
+  return { ...real, runTicket }
+})
 
 const DAY = 24 * 3_600_000
 const TODAY = Math.floor(NOW / DAY) * DAY
@@ -228,7 +247,11 @@ async function onTheServer(sent: Record<string, unknown>) {
     { viewer: OWNER, tools, via: "cli", conversation: null }
   )
   if (!answer.ok) throw new Error(answer.refusal.error)
-  return { answer: answer.value, run: await recorded(tools) }
+  return {
+    answer: answer.value,
+    run: await recorded(tools),
+    result: results.at(-1),
+  }
 }
 
 it.each(CASES)(
@@ -252,6 +275,10 @@ it.each(CASES)(
     // And in the engine's own units: what was asked, and what the record keeps of the result.
     expect(run?.end).toMatchObject({ kind: "result" })
     expect(server.run).toEqual(run)
+    // Every trade, in the same order: when it was bought and sold, at what price, and what it made.
+    expect(outcome.result.trades).toHaveLength(outcome.result.all.trades)
+    expect(server.result?.trades).toEqual(outcome.result.trades)
+    expect(server.result).toEqual(outcome.result)
     expect(outcome.result.account?.trades).toBeGreaterThan(50)
     if (sent.firstDay === day(40 + EARLIER))
       expect(outcome.ticket.days).toHaveLength(EARLIER + 30)
@@ -265,3 +292,77 @@ it.each(CASES.slice(1))(
     expect(moved.run?.end).not.toEqual(usual.run?.end)
   }
 )
+
+/**
+ * Bitcoin's 15-minute windows from 6 December 2026 on, which one test of the strategy is
+ * about. The lock of the history job keeps them shut, for both ways by the same code.
+ */
+it("refuses Bitcoin's windows from 6 December 2026 on both ways, and reads none of them", async () => {
+  const id = DATASETS.find(({ series }) => series === "KXBTC15M")?.id ?? ""
+  const tools = testTools()
+  const { backtest, store } = tools
+  const first = Date.UTC(2026, 10, 20)
+  const lockedFrom = lockedFromAt(NOW)
+  const published = await publishSample(
+    store,
+    sampleDays({ firstDay: first, days: (TODAY - first) / DAY, perDay: 24 }),
+    lockedFrom,
+    id
+  )
+  const shut = published.shards.filter(({ to }) => to > lockedFrom)
+  const read = vi.spyOn(store, "read")
+  const asked = { firstDay: "2026-12-06", lastDay: "2026-12-06" }
+
+  // A program.
+  for (const input of [asked, { lastDay: "2026-12-06" }])
+    expect(
+      await invoke(
+        "backtest_run",
+        { dataset: id, rule: RULE, ...input },
+        { viewer: OWNER, tools, via: "cli", conversation: null }
+      )
+    ).toMatchObject({ ok: false, status: 403, refusal: { reason: "locked" } })
+  // A person: the page sends no request for it.
+  const setup = await readSetup(backtest)
+  const [dataset] = setup.datasets
+  const form = dataset && settingsFor(dataset, setup.rules)
+  if (!dataset || !form) throw new Error("There is nothing to test on.")
+  expect(
+    openRequest({ ...form, draft: RULE, ...asked }, dataset)
+  ).toMatchObject({ ok: false })
+  // And a page that asks the service all the same, with a worker that was handed the day.
+  const open = openRequest({ ...form, draft: RULE }, dataset)
+  if (!open.ok) throw new Error(open.problem.text)
+  const from = Date.UTC(2026, 11, 6)
+  expect(
+    await startRun(backtest, { ...open.request, from, to: from + DAY })
+  ).toMatchObject({ ok: false, refusal: { reason: "no_days" } })
+  const started = await startRun(backtest, open.request)
+  if (!started.ok) throw new Error(started.refusal.error)
+  expect(started.value.days.every(({ locked }) => !locked)).toBe(true)
+  const worker = await openWorker(tools)
+  const ended = new Promise<FromWorker>((resolve) => {
+    worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+      if (data.type === "done" || data.type === "failed") resolve(data)
+    }
+  })
+  worker.postMessage({
+    origin: ORIGIN,
+    ticket: {
+      ...started.value,
+      days: dataset.days.filter(({ to }) => to === from + DAY),
+    },
+    account: open.account,
+  })
+  expect(await ended).toMatchObject({
+    type: "failed",
+    problem: expect.stringMatching(/locked/) as string,
+  })
+
+  expect(shut.length).toBeGreaterThan(20)
+  expect(
+    read.mock.calls.filter(([name]) =>
+      shut.some((one) => name.includes(one.name))
+    )
+  ).toEqual([])
+})
