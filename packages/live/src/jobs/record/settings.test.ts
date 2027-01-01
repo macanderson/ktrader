@@ -3,7 +3,7 @@ import type { BudgetOptions } from "@ktrader/kalshi/budget"
 import { describe, expect, it } from "vitest"
 
 import { parseKey } from "../../open-hub"
-import { BULK_PACE, QUICK_PACE } from "../kalshi"
+import { BULK_MOST, BULK_PACE, KALSHI_ADDRESS, QUICK_PACE } from "../kalshi"
 import { keyProblemOf, recorderSecrets, SHIFT_PACE } from "./settings"
 
 describe("the key of a shift", () => {
@@ -58,9 +58,6 @@ describe("what a recorder job never says", () => {
   })
 })
 
-/** What Kalshi takes from one address at once, and what it gives back a second. */
-const KALSHI = { capacity: 600, perSecond: 200 }
-
 describe("the pace of the shifts' list reads", () => {
   it("never asks more than Kalshi allows, also when every job starts with a full allowance", async () => {
     let ts = 0
@@ -81,14 +78,15 @@ describe("the pace of the shifts' list reads", () => {
         sent.push({ ts: mine, cost })
       }
     }
-    await spend(BULK_PACE, 50)
+    // Bulk reading at the fastest that it can learn.
+    await spend({ ...BULK_PACE, perSecond: BULK_MOST }, 50)
     await spend(QUICK_PACE, 100)
     await spend(SHIFT_PACE, 100)
 
-    let left = KALSHI.capacity
+    let left = KALSHI_ADDRESS.capacity
     for (const request of sent.sort((a, b) => a.ts - b.ts)) {
-      const earned = ((request.ts - ts) / 1_000) * KALSHI.perSecond
-      left = Math.min(KALSHI.capacity, left + earned) - request.cost
+      const earned = ((request.ts - ts) / 1_000) * KALSHI_ADDRESS.perSecond
+      left = Math.min(KALSHI_ADDRESS.capacity, left + earned) - request.cost
       ts = request.ts
       expect(left, `at ${ts} ms`).toBeGreaterThanOrEqual(0)
     }
@@ -100,11 +98,11 @@ describe("the pace of the shifts' list reads", () => {
     expect(SHIFT_PACE.capacity / SHIFT_PACE.perSecond).toBeLessThan(5 * 60)
   })
 
-  it("stays below 40 tokens a second together with the jobs' own", () => {
+  it("fits into what Kalshi gives back, with bulk reading at its fastest and a shift that starts", () => {
     expect(SHIFT_PACE.perSecond).toBeLessThan(QUICK_PACE.perSecond)
     expect(SHIFT_PACE.perSecond).toBeLessThan(BULK_PACE.perSecond)
     expect(
-      SHIFT_PACE.perSecond + QUICK_PACE.perSecond + BULK_PACE.perSecond
-    ).toBeLessThan(40)
+      SHIFT_PACE.burst.perSecond + QUICK_PACE.perSecond + BULK_MOST
+    ).toBeLessThanOrEqual(KALSHI_ADDRESS.perSecond)
   })
 })
