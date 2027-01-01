@@ -8,6 +8,8 @@ set -euo pipefail
 ETC=${KTRADER_ETC:-/etc/ktrader}
 RUN=${KTRADER_RUN:-/run/ktrader}
 CODE=${KTRADER_CODE:-/opt/ktrader}
+PROGRAMS=${KTRADER_PROGRAMS:-/usr/local/bin}
+UNITS=${KTRADER_UNITS:-/etc/systemd/system}
 
 SETTINGS=$ETC/web.env
 SECRETS=$RUN/web.secrets
@@ -147,10 +149,40 @@ healthy() {
   return 1
 }
 
-# Changes to the image that CI made of a commit. The tables come first, as on Vercel: a
-# version whose migrations fail does not go live. One that does not answer is taken back.
+# Copies this script and the units out of an image: ktrader-web:<tag> into <folder>.
+unpack() {
+  local container code=0
+  container=$(docker create "ktrader-web:$1") || return 1
+  docker cp "$container:/app/apps/web/deploy/aws/." "$2" >/dev/null || code=1
+  docker rm "$container" >/dev/null || true
+  [[ $code == 0 && -f $2/ktrader-web.sh ]]
+}
+
+# Copies this script and the units as they are on the server into <folder>. Not from the image that
+# runs: the server can have newer ones, and an old script in their place could update no files.
+keep() {
+  cp "$PROGRAMS/ktrader-web" "$1/ktrader-web.sh" &&
+    cp "$UNITS"/ktrader-web.service "$UNITS"/ktrader-web-job@* "$UNITS"/ktrader-web-follow.* "$1/"
+}
+
+# Puts the script and the units of a folder in place, by the script in it. Every `setup` starts the
+# timer of `follow`. Whoever stays on a version has switched it off, so here it stays off.
+place() {
+  local code=0 stays=off
+  if systemctl is-enabled --quiet ktrader-web-follow.timer; then stays=on; fi
+  bash "$1/ktrader-web.sh" setup || code=1
+  if [[ $stays == off ]]; then systemctl disable --now ktrader-web-follow.timer || code=1; fi
+  return "$code"
+}
+
+# The files of an image first: the app starts by the unit among them.
+start() { place "$1" && systemctl restart ktrader-web && healthy; }
+
+# Changes to the image that CI made of a commit, and to the script, the unit and the timers in
+# it. The tables come first, as on Vercel: a version whose migrations fail does not go live.
+# One that does not answer is taken back.
 update() {
-  local commit=${1:-} image
+  local commit=${1:-} image files
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "name the whole commit, 40 characters."
   image=$IMAGES:$commit
   exec 9>"$RUN/web-update.lock"
@@ -159,20 +191,33 @@ update() {
   [[ $(docker image inspect --format '{{index .Config.Labels "commit"}}' "$image") == "$commit" ]] ||
     fail "the image was made from another commit. Nothing was changed."
   docker tag "$image" ktrader-web:next
+  files=$(mktemp -d)
+  # shellcheck disable=SC2064
+  trap "rm -rf '$files'" EXIT
+  mkdir "$files/next" "$files/before"
+  unpack next "$files/next" ||
+    fail "the script and the timers of $commit could not be read. Nothing was changed."
+  if [[ -e $PROGRAMS/ktrader-web ]]; then
+    keep "$files/before" ||
+      fail "the script and the timers of this server could not be copied. Nothing was changed."
+  fi
   migrate next || fail "the migrations of $commit were not applied. Nothing was changed."
   docker tag ktrader-web:latest ktrader-web:before 2>/dev/null || true
   docker tag ktrader-web:next ktrader-web:latest
-  systemctl restart ktrader-web
-  if healthy; then
+  if start "$files/next"; then
     docker image prune -f >/dev/null
     rm -f "$REFUSED"
-    say "$commit runs."
+    # docs/web-on-aws.md tells an older script, which changes the image alone, by this sentence.
+    say "$commit runs, with its script, unit and timers."
     return
   fi
   docker image inspect ktrader-web:before >/dev/null 2>&1 ||
     fail "$commit does not answer, and there is no version before it. See: journalctl -u ktrader-web"
   echo "$commit" >"$REFUSED"
   docker tag ktrader-web:before ktrader-web:latest
+  if ! place "$files/before"; then
+    say "The script and the timers from before the update could not be put back." >&2
+  fi
   systemctl restart ktrader-web
   fail "$commit does not answer, so the version before it runs again. See: journalctl -u ktrader-web"
 }
@@ -195,34 +240,51 @@ follow() {
     # CI needs some minutes for each commit, and one that failed never gets an image.
     docker manifest inspect "$IMAGES:$commit" >/dev/null 2>&1 || continue
     update "$commit"
-    # The timers and this script belong to the version.
+    # `update` has put the timers and the script of the version in place. A `setup` by hand from
+    # this folder puts the same ones there.
     git -C "$CODE" checkout --quiet --force --detach "$commit"
-    exec bash "$CODE/apps/web/deploy/aws/ktrader-web.sh" setup
+    return
   done
 }
 
-# Puts the script and the units in place. The timers may tick at once: until KTRADER_JOBS is
-# "on", every job answers that it does not run here.
+# Puts the script and the units next to it in place, and takes away the timers of jobs that are
+# gone. The timers may tick at once: until KTRADER_JOBS is "on", every job answers that it does
+# not run here. `update` calls it with the files of the new image.
 setup() {
-  local here timer
+  local here timer name changed=()
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   [[ -f $SETTINGS ]] || fail "write $SETTINGS first. docs/web-on-aws.md has the list."
   install -d -m 755 "$ETC/ca"
   install -d -m 700 "$RUN"
-  install -m 755 "$here/ktrader-web.sh" /usr/local/bin/ktrader-web
-  install -m 644 "$here"/ktrader-web.service "$here"/ktrader-web-job@* "$here"/ktrader-web-follow.* /etc/systemd/system/
+  for timer in "$UNITS"/ktrader-web-job@*.timer; do
+    name=$(basename "$timer")
+    if [[ ! -e $timer ]]; then
+      continue # There is none yet.
+    elif [[ ! -e $here/$name ]]; then
+      systemctl disable --now "$name"
+      rm "$timer"
+    elif ! cmp --silent "$timer" "$here/$name"; then
+      changed+=("$name")
+    fi
+  done
+  install -m 755 "$here/ktrader-web.sh" "$PROGRAMS/ktrader-web"
+  install -m 644 "$here"/ktrader-web.service "$here"/ktrader-web-job@* "$here"/ktrader-web-follow.* "$UNITS/"
   systemctl daemon-reload
   systemctl enable ktrader-web
   systemctl enable --now ktrader-web-follow.timer
   for timer in "$here"/ktrader-web-job@*.timer; do
     systemctl enable --now "$(basename "$timer")"
   done
+  # One that runs keeps its old times until it starts again. The others are left alone, so that
+  # none of them misses its minute.
+  for name in "${changed[@]}"; do systemctl restart "$name"; done
 }
 
 help() {
   cat <<'HELP'
 ktrader-web setup            Put the script, the units and the timers in place
-ktrader-web update <commit>  Migrate, change to that version, and go back when it does not answer
+ktrader-web update <commit>  Migrate, change to that version with its script, unit and timers, and
+                             go back when it does not answer
 ktrader-web follow           Move to the newest commit of main that passed all checks. A timer does it
 ktrader-web migrate          Apply the migrations of the version that runs
 ktrader-web call <job>       Run a scheduled job now and wait for it
