@@ -28,6 +28,13 @@ type table struct {
 	// SQL over the table's columns: the series a row belongs to, '' for none. Empty: the table
 	// names no market, so no row of it is sealed. seal.go reads it.
 	series []string
+	// SQL over the table's columns: an array of every series that the row's text names, for a
+	// table whose rows carry a whole message that can name other markets than its own.
+	named string
+	// Only for a table whose stream is loaded from every node (`everyNode`): SQL that is the
+	// same for every node's row of one thing. The view `<name>` then gives one row of each, the
+	// one that was received first, and `<name>_heard` every node's row: tables.go, `viewsOf`.
+	same string
 }
 
 type source struct {
@@ -72,21 +79,15 @@ func (s *source) feeds(stream string) []string {
 }
 
 // everyNode says whether the files of every node are loaded, and not those of one node for each
-// hour. The contract: "Trades of both are joined by `trade_id`". So `trades` holds each trade
-// once for each node that heard it, and `node` says which.
+// hour. The contract: "Trades of both are joined by `trade_id`". So the rows of `trades` are
+// there once for each node that heard the trade, and its view joins them: `table.same`.
 func (s *source) everyNode(stream string) bool {
 	return stream == "trades"
 }
 
-// carriesMarkets says whether a stream can hold a line of a market that is kept shut. The index
-// and the perpetual futures cannot. A stream that nobody knows can.
-func carriesMarkets(stream string) bool {
-	switch stream {
-	case "index", "index-5hz", "perps", "perps-books":
-		return false
-	}
-	return true
-}
+// withoutMarkets are the streams that can hold no line of a market that is kept shut: the index
+// and the perpetual futures. A stream that nobody knows can.
+var withoutMarkets = []string{"index", "index-5hz", "perps", "perps-books"}
 
 func (s *source) table(name string) table {
 	for _, one := range s.tables {
@@ -99,22 +100,35 @@ func (s *source) table(name string) table {
 
 var byTicker = []string{"splitByChar('-', ticker)[1]"}
 
+// For `named`: every series that the whole message of a row names.
+const inBody = `arrayDistinct(extractAll(body, '\\bKX[A-Z0-9]+'))`
+
 func tapeTables() []table {
 	return []table{
 		{name: "book_changes", order: "ticker, recv_ns", book: true, series: byTicker},
 		{name: "book_full", order: "ticker, recv_ns", book: true, series: byTicker},
-		{name: "trades", order: "ticker, recv_ns", series: byTicker},
+		// `ts_ms` is Kalshi's own time of the trade and the same on every node: with it among the
+		// columns a question by the time of a trade is answered before the rows are joined. A
+		// trade without an id cannot be joined, and every node's row of it stays.
+		{name: "trades", order: "ticker, recv_ns", series: byTicker,
+			same: "ticker, trade_id, ts_ms, if(trade_id = '', (toString(src_key), src_line), ('', toUInt32(0)))"},
 		{name: "quotes", order: "ticker, recv_ns", series: byTicker},
+		// `body` is the whole message. That of a combo names the markets it is made of, and what
+		// it says of one is what that market came to.
 		{name: "life", order: "ticker, recv_ns", series: []string{
-			"ifNull(series, '')", "splitByChar('-', ticker)[1]", "splitByChar('-', ifNull(event_ticker, ''))[1]"}},
+			"ifNull(series, '')", "splitByChar('-', ticker)[1]", "splitByChar('-', ifNull(event_ticker, ''))[1]"},
+			named: inBody},
 		{name: "index_1s", order: "index_id, recv_ns"},
 		{name: "index_5hz", order: "index_id, recv_ns"},
 		{name: "perp_changes", order: "ticker, recv_ns", book: true, series: byTicker},
 		{name: "perp_full", order: "ticker, recv_ns", book: true, series: byTicker},
 		{name: "perp_trades", order: "ticker, recv_ns", series: byTicker},
 		{name: "perp_quotes", order: "ticker, recv_ns", series: byTicker},
-		// seal.go has the rule of `notes`: it is the one table whose rows name no market by a column.
-		{name: "notes", order: "stream, recv_ns"},
+		// `body` is the whole line, the recorder's own or a message of Kalshi. seal.go, `sealedRow`,
+		// has the rest of the rule.
+		{name: "notes", order: "stream, recv_ns",
+			series: []string{"splitByChar('-', JSONExtractString(body, 'msg', 'market_ticker'))[1]"},
+			named:  "if(JSONExtractString(body, 'type') = 'tape', [], " + inBody + ")"},
 	}
 }
 

@@ -69,7 +69,25 @@ role that may read `/ktrader/web` and what is below it (`ssm:GetParametersByPath
 2. `sudo apps/web/deploy/aws/ktrader-web.sh setup`. The timers tick from now on, and every job
    answers that it does not run here.
 3. `sudo ktrader-web update <commit>`. It fetches `ghcr.io/macanderson/ktrader-web:<commit>`,
-   applies the migrations, starts it, and takes it back when it does not answer.
+   applies the migrations, starts it, and takes it back when it does not answer. It refuses a database
+   that has none of ktrader's migrations. Only for a new, empty one, add `--new-database` behind the commit, once.
+   The script, the unit and the timers come out of the same image, so a job that is new, gone or moved in
+   `jobs.json` needs no other step. What `web.env` says stays as it is. It has to end with
+   `<commit> runs, with its script, unit and timers.`
+
+**When it ends with `<commit> runs.` and no more**, the script on the server is an older one. That one
+changes the image alone. One that knows `ktrader-web follow` (`ktrader-web help` lists it) takes the script
+along with the next version that it finds by itself. One that does not never does, so no new or moved timer
+and no later version arrives. Going back to a commit that has such a script brings it back too. Put the files
+of the commit that runs in place by hand, once on each server:
+
+```bash
+cd /opt/ktrader
+sudo git fetch --depth 1 https://github.com/macanderson/ktrader.git <commit>
+sudo git checkout --force FETCH_HEAD
+sudo apps/web/deploy/aws/ktrader-web.sh setup
+sudo systemctl restart ktrader-web
+```
 
 The health check of the load balancer is `GET /sign-in`, which needs no session, no database and no
 store. Its idle timeout is 900 seconds (`terraform/live/backend`), because a capability or an MCP tool
@@ -80,11 +98,12 @@ that the load balancer is always the first.
 
 A merge goes live by itself. Every five minutes `ktrader-web follow` looks for the newest commit of `main`
 for which CI has made an image, so one that has passed every check, and moves to it like `update`: migrations
-first, and back when it does not answer. It then takes the script and the timers of that commit too. The two
+first, then its image with its script, its unit and its timers, and back when it does not answer. The two
 servers take turns, so one of them always answers. A version that did not answer is not started again by
 itself: its commit stands in `/etc/ktrader/web.refused`, and the next commit is tried as usual.
 `journalctl -u ktrader-web-follow` says what it did. To stay on a version:
-`systemctl disable --now ktrader-web-follow.timer`, on both servers.
+`systemctl disable --now ktrader-web-follow.timer`, on both servers. A later `ktrader-web update` leaves it off,
+`ktrader-web.sh setup` by hand switches it on again.
 
 Vercel builds the pages as soon as the merge is there, so they are some minutes ahead of the backend.
 
@@ -97,14 +116,19 @@ there. Wait until the last run has ended, at most 800 seconds. Then set `KTRADER
 pause. To go back, do the same the other way round, and delete the setting on Vercel, because
 `on` leaves out `record` and `pack`.
 
+With two servers behind the load balancer only one gets `on`. The other keeps `off` and names it in
+`KTRADER_ADDRESS`, or it would refuse the jobs that somebody starts by hand and call `record` and
+`pack` late. A server with `on` takes no notice of `KTRADER_ADDRESS`.
+
 `GET /api/jobs/health` says whether all of them run. It no longer waits for `record` and `pack` then: `docs/recorder-on-aws.md`.
 
 ## When it stops
 
-SIGTERM ends it cleanly. Next.js takes no new request. Streams end at once, and the page connects
+First `ktrader-web leave` makes the load balancer's check fail for 45 seconds while the app still
+answers, so new requests go to the other server (`apps/web/lib/leaving.ts`). Then SIGTERM ends it cleanly. Next.js takes no new request. Streams end at once, and the page connects
 again. A job stops at its next step and still saves its run. What goes on after an answer
 (`waitUntil` in `apps/web/server/running.ts`) is finished. An update means some seconds without an
-answer, because one container takes the place of the other.
+answer from this server, because one container takes the place of the other. The other server answers then.
 
 ## A frontend on Vercel in front of it
 

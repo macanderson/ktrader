@@ -39,13 +39,14 @@ export function liveHealth(
   now: number,
   of: UpDownSeries = BITCOIN_15M
 ): FeedHealth {
-  const { isLive, lastTs, delayMs, clockGapMs, problem } = feed
+  const { isLive, lastTs, delayMs, delayTs, clockGapMs, problem } = feed
   return {
     id: "kalshi",
     label: "Kalshi",
     state: isLive ? "live" : "connecting",
     lastTs,
     delayMs,
+    ...(typeof delayTs === "number" && { delayTs }),
     ...(clockGapMs !== null && { clockGapMs }),
     note: pauseWords(now, of) ?? (isLive ? null : problem),
   }

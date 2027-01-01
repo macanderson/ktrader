@@ -7,6 +7,8 @@ import {
   bulkRest,
   KALSHI_ADDRESS,
   learnedPace,
+  countAnswers,
+  noAnswers,
   QUICK_PACE,
   quickRest,
 } from "./kalshi"
@@ -103,6 +105,33 @@ describe("the jobs' two ways to Kalshi", () => {
     expect(await rate()).toBeLessThanOrEqual(BULK_PACE.perSecond + 1)
   })
 
+  it("tells the requests of two jobs apart that share a client at the same time", async () => {
+    // Every other request is refused once.
+    let asked = 0
+    const answer = empty()
+    vi.stubGlobal("fetch", () =>
+      ++asked % 2 === 1
+        ? Promise.resolve(new Response("{}", { status: 429 }))
+        : answer()
+    )
+    const bulk = bulkRest()
+    const lists = async (count: number): Promise<void> => {
+      for (let i = 0; i < count; i++)
+        await bulk.markets({ seriesTicker: "KXBTCD" })
+    }
+    const [archive, history] = [noAnswers(), noAnswers()]
+    const both = Promise.all([
+      countAnswers(archive, () => lists(3)),
+      countAnswers(history, () => lists(1)),
+    ])
+    await vi.runAllTimersAsync()
+    await both
+    expect(archive.bulk.asked - archive.bulk.refused).toBe(3)
+    expect(history.bulk.asked - history.bulk.refused).toBe(1)
+    expect(archive.bulk.asked + history.bulk.asked).toBe(asked)
+    expect(archive.quick).toEqual({ asked: 0, refused: 0 })
+  })
+
   it("keeps asking in bulk while strangers use up what Kalshi gives the address, but not longer than a run, and not when Kalshi is down", async () => {
     for (const [status, asked] of [
       [429, BULK_PATIENCE + 4],
@@ -189,5 +218,26 @@ describe("the pace that Kalshi's answers set", () => {
     expect(fresh.bulkPaceNow()).toBe(before / 2)
     await vi.runAllTimersAsync()
     await quick
+  })
+
+  it("gives way at every refusal of the address, and at none of the account's own allowance", async () => {
+    vi.resetModules()
+    const fresh = await import("./kalshi")
+    let status = 200
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(new Response("{}", { status }))
+    )
+    const ask = (kind: Parameters<typeof fresh.countedFetch>[0]) =>
+      fresh.countedFetch(kind)("https://kalshi.test")
+    for (let i = 0; i < 70; i++) await ask("bulk")
+    expect(fresh.bulkPaceNow()).toBe(BULK_MOST)
+    status = 429
+    await ask("account")
+    expect(fresh.bulkPaceNow()).toBe(BULK_MOST)
+    for (const kind of ["shift", "capabilities"] as const) {
+      const before = fresh.bulkPaceNow()
+      await ask(kind)
+      expect(fresh.bulkPaceNow(), kind).toBe(Math.max(20, before / 2))
+    }
   })
 })

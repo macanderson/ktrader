@@ -32,6 +32,7 @@
  * @property {number | null} ending The end of the permission that the owner was told of beforehand.
  * @property {number | null} inUse The end of the permission that the bot traded under at the last look.
  * @property {boolean} isStranded Whether the owner was told that all the cash is where the bot cannot use it.
+ * @property {number} lateTs When Kalshi's messages were last late, once the owner was told that they are. 0 when nothing is owed.
  *
  * @typedef {object} ServerFacts
  * @property {string} boot Another one after every start of the server.
@@ -114,6 +115,8 @@ const LEFT_MS = { minute: LEARNING_OLD_MS, nights: NIGHT_LEFT_MS }
  * than the last contract. The other way round it is half a day at least.
  */
 const LEFT_TOO_MS = DAY / 2
+/** Messages of Kalshi that are late for longer than this in one spell are news. */
+const MESSAGES_LATE_MS = 60_000
 /** The bot tries to put an end right again and again. After this long it needs a look. */
 const COMEBACK_LATE_MS = 10 * 60_000
 
@@ -160,6 +163,7 @@ const NEW_SIDE = {
   ending: null,
   inUse: null,
   isStranded: false,
+  lateTs: 0,
 }
 
 /** What was remembered, or nothing when it cannot be read. @param {string} text @returns {Memory} */
@@ -386,6 +390,34 @@ function newsOfBot(id, { status, before, startedTs, ...facts }, memory, now) {
       `The contracts of ${name.replace("The", "the")} are in a part of your Kalshi account that has no money in it. $${(elsewhere / DOLLAR).toFixed(2)} lies in another part, where the bot cannot use it.`,
       `${status.cashStuck ?? "This version of the bot moves no money."} It buys nothing until the money is there. You can move it yourself: ${MOVE_CASH}. After that the bot goes on by itself.`,
     ])
+
+  // Late ones come in spells. One message stands for all of them until an hour went well.
+  // What the bot `paper` says here holds for each bot on paper of its thread (`PAPER_BOTS_A_THREAD`).
+  const { spell } = status.lateMessages ?? { spell: null }
+  const lateTs = spell?.lastTs ?? 0
+  // A bot that is silent, or too old to say it, does not say that all is well.
+  const isWell =
+    status.lateMessages !== undefined &&
+    status.heartbeatTs - Math.max(memory.lateTs, lateTs) >= HOUR
+  next.lateTs = memory.lateTs && Math.max(memory.lateTs, lateTs)
+  if (memory.lateTs > 0 && isWell) {
+    next.lateTs = 0
+    say(`hears-in-time-${now}`, "hears Kalshi in time again", [
+      "No message of Kalshi has come late for an hour. You do not have to do anything.",
+    ])
+  } else if (
+    memory.lateTs === 0 &&
+    spell &&
+    !isWell &&
+    spell.lateMs > MESSAGES_LATE_MS
+  ) {
+    next.lateTs = lateTs
+    say(`hears-late-${spell.sinceTs}`, "hears Kalshi late", [
+      `Since ${moment(spell.sinceTs)} Kalshi's messages have reached ${name.replace("The", "the")} late for ${Math.round(spell.lateMs / 1_000)} seconds in all, by up to ${(spell.worstMs / 1_000).toFixed(1)} seconds. It buys nothing on prices that are too old, so it may miss trades.`,
+      `The bot's thread had work for ${spell.busy}% of the time since then and a processor for ${spell.processor}%. "What to do when an alarm goes off" in docs/operations.md says what that means.`,
+      "Another message comes when none has been late for an hour.",
+    ])
+  }
   return { memory: next, messages }
 }
 
