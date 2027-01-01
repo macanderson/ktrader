@@ -19,6 +19,7 @@ import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+import coinbase  # noqa: E402
 import httpx  # noqa: E402
 import kalshi_15m  # noqa: E402
 import kalshi_api  # noqa: E402
@@ -493,3 +494,50 @@ def test_the_trade_sample_draws_no_sealed_window() -> None:
     closes = pd.to_datetime(["2026-12-06T00:00Z", "2026-12-06T00:15Z"])
     markets = pd.DataFrame({"ticker": ["OPEN", "SEALED"], "close_time": closes, "result": "yes", "volume": 1.0})
     assert list(trade_sample.draw_order(markets)["ticker"]) == ["OPEN"]
+
+
+class TradeList(coinbase.Coinbase):
+    """Coinbase with 40,000 trades, one every half second, and a stop of an hour after the 20,000th."""
+
+    start = pd.Timestamp("2026-11-01T00:00:00Z")
+
+    def __init__(self) -> None:
+        super().__init__(1e9)
+        self.ids = np.arange(5_000_000, 5_040_000)
+        self.times = self.start + pd.to_timedelta(np.arange(40_000) * 0.5 + np.where(np.arange(40_000) >= 20_000, 3600, 0), unit="s")
+
+    def get(self, path: str, params: dict) -> list:
+        end = min(max(params.get("after", 5_040_000) - 5_000_000, 0), 40_000)
+        rows = range(end - 1, max(end - params["limit"], 0) - 1, -1)
+        side = lambda i: "sell" if i % 4 == 0 else "buy"  # noqa: E731
+        return [{"trade_id": int(self.ids[i]), "time": self.times[i].isoformat(), "price": str(100 + i), "size": "2", "side": side(i)} for i in rows]
+
+
+def test_coinbase_gives_every_trade_of_a_time_and_the_price_before_it() -> None:
+    cb = TradeList()
+    start, end = TradeList.start + pd.Timedelta(seconds=3000), TradeList.start + pd.Timedelta(seconds=14_000)
+    got, before = cb.trades(start, end)  # reaches over the hour without a trade
+    assert got["id"].tolist() == list(range(5_006_000, 5_020_801))
+    assert before == 100 + 5999
+
+
+def test_coinbase_gives_nothing_for_a_time_without_a_trade() -> None:
+    stop = TradeList.start + pd.Timedelta(seconds=10_000)
+    got, before = TradeList().trades(stop + pd.Timedelta(minutes=10), stop + pd.Timedelta(minutes=27))
+    assert got.empty
+    assert before == 100 + 19_999
+
+
+def test_coinbase_names_the_maker_so_its_sell_is_a_takers_buy() -> None:
+    got, _ = TradeList().trades(TradeList.start + pd.Timedelta(seconds=2), TradeList.start + pd.Timedelta(seconds=3.5))
+    assert got["taker_buy"].tolist() == [True, False, False, False]
+
+
+def test_coinbase_seconds_cover_the_day_and_start_with_the_price_before_it() -> None:
+    day = pd.Timestamp("2026-11-02T00:00:00Z")
+    f = pd.DataFrame({"id": [1, 2], "time": [day + pd.Timedelta(seconds=5.1), day + pd.Timedelta(seconds=5.9)], "price": [10.0, 20.0], "size": [1.0, 3.0], "taker_buy": [True, False]})
+    bars = coinbase.seconds(day, f, 9.0)
+    assert len(bars) == 86_400
+    assert bars["price_ffill"].iloc[[0, 4, 5, 86_399]].tolist() == [9.0, 9.0, 20.0, 20.0]
+    assert bars.loc[5, ["price_last", "vwap", "volume", "buy_volume", "sell_volume", "trade_count"]].tolist() == [20.0, 17.5, 4.0, 1.0, 3.0, 2]
+    assert bars["price_last"].isna().sum() == 86_399

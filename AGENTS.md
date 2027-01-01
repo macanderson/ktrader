@@ -187,8 +187,9 @@ cannot show it, do not merge.
   operator opens each gate with its evidence. The server checks the gate. Never
   open one in a migration, a default, a script or a test against real storage.
 - **Price sources.** Use Kraken, Bitstamp and the official index that Kalshi relays,
-  within their source rights.
-  Never use market data from Coinbase, Gemini, Crypto.com or Bullish: their terms
+  within their source rights. Coinbase is free to use as well (ADR 0013).
+  `research/fetch/coinbase.py` loads its history. The app and the recorder have no feed of it yet.
+  Never use market data from Gemini, Crypto.com or Bullish: their terms
   rule out indexes, fair values, derived works or trading algorithms built on it.
   Deribit's public options data may be used for research only (the owner's decision
   of 28 December 2026). It is never an input to a trading rule or a page.
