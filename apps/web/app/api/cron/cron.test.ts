@@ -3,7 +3,15 @@ import { memoryStore } from "@ktrader/db"
 import { bulkRest } from "@ktrader/live/jobs/kalshi"
 import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
 import { readRuns } from "@ktrader/live/jobs/runs"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 import { cronJob, readKey } from "./cron"
 
@@ -275,6 +283,9 @@ describe("what a run leaves behind", () => {
   })
 
   it("counts what the job asked Kalshi, in the log and for the day", async () => {
+    // How much later than a second the client asks again. With this much, the second request goes out after 5,001 ms.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.2161)
+    onTestFinished(() => random.mockRestore())
     const empty = { markets: [], cursor: "" }
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -288,8 +299,9 @@ describe("what a run leaves behind", () => {
       }),
       `Bearer ${SECRET}`
     )
-    // The client waits a second and a little more before it asks again.
-    await vi.advanceTimersByTimeAsync(5_000)
+    // A refusal empties the bulk allowance, and the next list waits until it holds 100 tokens again:
+    // five seconds (`BULK_PACE`), and a millisecond more when the waits are rounded up.
+    await vi.advanceTimersByTimeAsync(10_000)
     expect((await pending).status).toBe(200)
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(lineOf(log)).toMatchObject({
