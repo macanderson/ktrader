@@ -1,15 +1,15 @@
 // Kalshi over REST, without a key: every list here is public. Reads only.
 //
 // Kalshi counts requests without a key against the address of the machine, in a bucket of
-// tokens that it names in each answer (docs.kalshi.com/getting_started/rate_limits). So the
-// bot's own budget is not touched, and this file keeps to the bucket in four ways: a fixed
-// wait between two requests, a wait until the bucket has the cost of the last request back,
-// a longer wait when an answer says the bucket is nearly empty, and a wait that doubles
-// after a 429.
+// tokens (docs.kalshi.com/getting_started/rate_limits). So the bot's own budget is not
+// touched, and this file keeps to the bucket in four ways: a fixed wait between two requests,
+// a wait until the bucket has the cost of the last request back, a longer wait when an answer
+// says the bucket is nearly empty, and a wait that doubles after a 429.
 //
-// The documentation names no numbers for requests without a key. Seen on 31 December 2026:
-// a bucket of 600 tokens that fills at about 200 a second, and a page of a list costs 100
-// of them (`GET /events/multivariate`: 10). The answers' own headers count, not these.
+// Most answers of 200 do not speak of the bucket: Kalshi documents that what a shared cache
+// may keep, "most market data", carries no `X-RateLimit-*` header. Only a 429 of the bucket
+// has all four. So what an answer leaves out is taken from the last one that named it, and
+// before any did, from `usualCost` and `usualRefill`.
 package main
 
 import (
@@ -29,6 +29,14 @@ const restURL = "https://external-api-read.kalshi.com/trade-api/v2"
 
 // Below this part of the bucket the next request waits until half of it is back.
 const lowWater = 0.25
+
+// What holds until an answer names it. The documentation has no numbers for requests without
+// a key. Seen on 31 December 2026 and 1 January 2027: a bucket of 600 tokens that fills at 200
+// a second, and a page of a list costs 100 of them (`GET /events/multivariate`: 10).
+const (
+	usualCost   = 100.0
+	usualRefill = 200.0
+)
 
 // pacer gives out turns, `every` apart, and later when it was told to hold.
 type pacer struct {
@@ -94,6 +102,8 @@ type rest struct {
 	refill atomic.Uint64
 
 	mu sync.Mutex
+	// What a request to each path cost when an answer last named it.
+	costs map[string]float64
 	// Since when each request that is under way has had no answer of 200.
 	asking map[*flight]struct{}
 }
@@ -159,7 +169,7 @@ func (r *rest) get(ctx context.Context, path string, query url.Values) (answer, 
 			res.Body.Close()
 			status = res.StatusCode
 			if err == nil {
-				r.heed(res.Header, turn)
+				r.heed(path, res.Header, turn)
 				switch {
 				case status == http.StatusOK:
 					return answer{body: body, at: r.now().UnixNano(), sent: sentAt(res.Header)}, nil
@@ -189,10 +199,26 @@ func (r *rest) get(ctx context.Context, path string, query url.Values) (answer, 
 	}
 }
 
-// heed reads what the request cost and how full the bucket is. Kalshi counts most reads in
-// batches, so only some answers name `Remaining` and `Reset`: the pace of the bucket is
-// remembered from those.
-func (r *rest) heed(h http.Header, turn time.Time) {
+// costOf gives what the request to path cost: as its answer named it, as an earlier answer
+// did, or `usualCost`.
+func (r *rest) costOf(path, named string) float64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cost, err := strconv.ParseFloat(named, 64); err == nil && cost > 0 {
+		if r.costs == nil {
+			r.costs = map[string]float64{}
+		}
+		r.costs[path] = cost
+	}
+	if cost := r.costs[path]; cost > 0 {
+		return cost
+	}
+	return usualCost
+}
+
+// heed reads what the request cost and how full the bucket is, as far as the answer says so
+// (top of this file).
+func (r *rest) heed(path string, h http.Header, turn time.Time) {
 	limit, err1 := strconv.ParseFloat(h.Get("X-RateLimit-Limit"), 64)
 	left, err2 := strconv.ParseFloat(h.Get("X-RateLimit-Remaining"), 64)
 	full := seconds(h.Get("X-RateLimit-Reset"))
@@ -202,9 +228,16 @@ func (r *rest) heed(h http.Header, turn time.Time) {
 	}
 	// The next request has its turn when the bucket has the cost of this one back. Never
 	// more than a minute: a header that makes no sense must not stop the recording.
-	cost, err := strconv.ParseFloat(h.Get("X-RateLimit-Cost"), 64)
-	if refill := math.Float64frombits(r.refill.Load()); err == nil && cost > 0 && refill > 0 {
-		r.pace.hold(turn.Add(min(time.Duration(cost/refill*float64(time.Second)), time.Minute)))
+	// An answer that says how full the bucket is and no cost needs no guess at the cost.
+	named := h.Get("X-RateLimit-Cost")
+	cost := r.costOf(path, named)
+	refill := math.Float64frombits(r.refill.Load())
+	if refill == 0 {
+		refill = usualRefill
+	}
+	if named != "" || !known {
+		// Compared as seconds: a cost past any sense would overflow a Duration.
+		r.pace.hold(turn.Add(time.Duration(min(cost/refill, 60) * float64(time.Second))))
 	}
 	if !known || left >= limit*lowWater {
 		return

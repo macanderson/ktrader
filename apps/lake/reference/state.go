@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 const stateFile = "state.json"
@@ -27,6 +28,14 @@ type progress struct {
 	Failures int   `json:"failures,omitempty"`
 	Failing  int64 `json:"failing,omitempty"`
 	Retry    int64 `json:"retry,omitempty"`
+}
+
+// fail counts a try that failed at `now`, and says when the next one may come (`wholeWait`).
+func (p *progress) fail(now int64) {
+	if p.Failures++; p.Failing == 0 {
+		p.Failing = now
+	}
+	p.Retry = now + int64(wholeWait(p.Failures)/time.Second)
 }
 
 type state struct {

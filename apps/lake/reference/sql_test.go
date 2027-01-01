@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -337,4 +338,97 @@ func TestVersionsAreCountedByKeyAndBody(t *testing.T) {
 	if len(rows) != 1 || fmt.Sprint(rows[0]["given"]) != "5" || fmt.Sprint(rows[0]["versions"]) != "2" || rows[0]["newest"] != "finalized" {
 		t.Fatalf("five lines of two versions: %v", rows)
 	}
+}
+
+// What stood beside a list may be markets with their results, sealed ones too. `notes` is a
+// table that authors read, so no such line comes there. Nothing is lost either: each line is
+// one row of one table.
+func TestWhatMayHoldAMarketNeverReachesTheOpenNotes(t *testing.T) {
+	clickhouse(t)
+	fake := newFakeKalshi(t)
+	fake.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		beside := `"of_tomorrow":[{"ticker":"KXMADEUPSEALED-26DEC31-T1","result":"yes","last_price_dollars":"0.9900"}]`
+		switch req.URL.Path {
+		case "/live_data/batch":
+			fmt.Fprintf(w, `{"live_datas":[{"milestone_id":"made-up-stone"}],%s}`, beside)
+		case "/historical/markets":
+			w.WriteHeader(http.StatusBadRequest)
+		default:
+			field := strings.TrimPrefix(strings.TrimSuffix(req.URL.Path, "/multivariate"), "/")
+			fmt.Fprintf(w, `{"%s":[{"ticker":"KXMADEUP-1"}],"cursor":"",%s}`, field, beside)
+		}
+	})
+	dir, c := t.TempDir(), newClock()
+	r := start(t, fake, dir, c)
+	games := &live{r: r, fast: 10 * time.Second, slow: 5 * time.Minute, games: map[string]*game{}}
+	games.see("milestone", []byte(stone(t, "made-up-stone", c.now().Add(-time.Hour), c.now().Add(time.Hour)).raw))
+	if err := r.wholeRound(t.Context()); err == nil {
+		t.Fatal("the archive refused and the round says nothing")
+	}
+	if err := games.round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if missing, err := r.cover(t.Context(), []string{"KXNOBODYKNOWS-1"}); err == nil && len(missing) != 1 {
+		t.Fatalf("cover: %v", missing)
+	}
+	if err := r.out.rotate(0, true); err != nil {
+		t.Fatal(err)
+	}
+	// What later versions of this program and a crash may leave.
+	half := `{"type":"market","from":"/markets","sent_ms":0,"msg":{"ticker":"KXMADEUPSEALED-26DEC31-T1","result":"ye`
+	rawFile(t, dir, "markets",
+		`{"type":"kind_of_tomorrow","msg":{"ticker":"KXMADEUPSEALED-26DEC31-T1","result":"yes"}}`,
+		`{"type":"tape","event":"event_of_tomorrow","fields":{"ticker":"KXMADEUPSEALED-26DEC31-T1"}}`,
+		half)
+	lines := len(readLines(t, dir))
+
+	open := query(t, dir, readSQL(t, "notes"))
+	events := map[string]bool{}
+	for _, row := range open {
+		events[row["event"].(string)] = true
+		if text := fmt.Sprint(row); strings.Contains(text, "KXMADEUPSEALED") || strings.Contains(text, "of_tomorrow") {
+			t.Errorf("an open note holds what stood beside a list, or what nobody knows: %s", text)
+		}
+	}
+	if want := map[string]bool{"page": true, "refused": true, "failed": true, "unknown": true}; !reflect.DeepEqual(events, want) {
+		t.Errorf("open notes of the events %v, want %v", events, want)
+	}
+	sealed := map[string]int{}
+	streams := map[string]bool{}
+	for _, row := range query(t, dir, readSQL(t, "notes_sealed")) {
+		event := row["event"].(string)
+		sealed[event]++
+		if event == "unlisted" {
+			streams[row["stream"].(string)] = true
+			if body := row["body"].(string); !strings.Contains(body, `"last_price_dollars":"0.9900"`) || !json.Valid([]byte(body)) {
+				t.Errorf("the sealed note is not as the recorder wrote it: %s", body)
+			}
+		}
+		if event == "lake: unreadable" && !strings.HasSuffix(row["body"].(string), "\t"+half) {
+			t.Errorf("the half line came as %s", row["body"])
+		}
+	}
+	if len(streams) != 5 || sealed["unlisted"] < 7 || sealed["lake: unknown type"] != 1 || sealed["lake: unreadable"] != 1 || sealed["event_of_tomorrow"] != 1 {
+		t.Errorf("sealed notes %v of the streams %v", sealed, streams)
+	}
+	rows := len(open)
+	for _, n := range sealed {
+		rows += n
+	}
+	for _, c := range tables {
+		rows += len(query(t, dir, readSQL(t, c.table)))
+	}
+	if rows != lines {
+		t.Errorf("%d lines gave %d rows: each line must be one row of one table", lines, rows)
+	}
+}
+
+// readLines gives the non-empty lines of every file below dir, readable as JSON or not.
+func readLines(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	for _, row := range query(t, dir, "SELECT line FROM raw_lines WHERE line != ''") {
+		out = append(out, row["line"].(string))
+	}
+	return out
 }
