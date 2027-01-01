@@ -1,11 +1,11 @@
 /**
  * The canary of a batch: a rule that follows the index's last bar and sells one bar later, on a worthless copy of
  * the days. It earns only where a program is told of a bar before it has ended, so it alarms at once in a lab that
- * is early, where the fakes need luck (`PLAN-3.md` of the private repository, issue 253).
+ * is early, where the fakes need luck (issue 253 of the private repository).
  *
  * What it does not see:
  * - An index that was early in the days as they were saved. Its copy is tossed from those days and washes the leak
- *   out, as the fakes do. The live days show that one: `agreement.ts`.
+ *   out, as the fakes do. Only live days show that one, when they were recorded as they happened: `agreement.ts`.
  * - A leak that is only in what a program hears of beside its own markets: `reads` and `values`.
  */
 import type { BacktestTrade, MarketBars } from "../backtest"

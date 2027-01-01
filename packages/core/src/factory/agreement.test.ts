@@ -6,7 +6,7 @@ import { fairMarkets } from "../sim/testing"
 import { agreementOf } from "./agreement"
 import { followsIndex } from "./planted-batch"
 import { runProgram } from "./program"
-import { wordOf } from "./reading"
+import { readingStats, wordOf } from "./reading"
 import { ruleProgram } from "./rule-program"
 import { AGREEMENT } from "./settings"
 
@@ -60,4 +60,30 @@ it("agrees where the live days show the edge by themselves", () => {
   // Who read twice the days may have shown a smaller edge.
   expect(at(good, 2 * READ)).toBeNull()
   expect(at(good, 2 * READ, until + AGREEMENT.days * DAY)).not.toBeNull()
+})
+
+it("counts whole days from the admission on, no more than it asks for, against the bar", () => {
+  const [one] = live
+  const start = until - AGREEMENT.days * DAY
+  const trades = Array.from({ length: AGREEMENT.days * 4 }, (_, n) => ({
+    ...one!,
+    entryTs: start + (n * DAY) / 4,
+    pnl: n % 5 < 2 ? -500_000 : 500_000,
+  }))
+  const { t } = readingStats(trades, AGREEMENT.days)
+  const at = (all: readonly BacktestTrade[], bar: number, read = READ) =>
+    agreementOf(
+      all,
+      { read, admittedAt, until: until + DAY },
+      { days: AGREEMENT.days, bar }
+    )
+  expect(at(trades, t)).toBe("agrees")
+  expect(at(trades, t + 0.01)).toBe("in doubt")
+  // A reading of fewer days than the number was found with does not make the look come sooner.
+  expect(at(trades, t, READ / 2)).toBe("agrees")
+  const lost = Array.from({ length: 50 }, () => ({ ...one!, pnl: -500_000 }))
+  const around = [start - 1, until].flatMap((entryTs) =>
+    lost.map((trade) => ({ ...trade, entryTs }))
+  )
+  expect(at([...trades, ...around], t)).toBe("agrees")
 })

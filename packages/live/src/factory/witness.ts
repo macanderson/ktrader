@@ -30,16 +30,15 @@ export async function witness(
     kind: "witness",
     of,
     words: [],
-    earned: [],
-    agreed: [],
-    doubted: [],
+    ...{ earned: [], stopped: [], agreed: [], doubted: [], missing: [] },
   }
   if (line?.kind === "forward") {
     const before = { ...open, lines: lines.slice(0, lines.indexOf(line)) }
     const again = await forwardTo(before, line.day)
     if (!again) return said
-    const { earned, agreed, doubted } = again
-    return { ...said, earned, agreed, doubted }
+    const { earned, stopped, agreed, doubted } = again
+    const missing = again.missing.map(({ id }) => id)
+    return { ...said, earned, stopped, agreed, doubted, missing }
   }
   const started = lines.find(
     (one) =>

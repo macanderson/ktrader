@@ -17,10 +17,9 @@
 import type { BacktestTrade } from "../backtest"
 import { CONTRACT } from "../units"
 
-const DAY = 86_400_000
+const HOUR = 3_600_000
 
 interface Round {
-  from: number
   end: number
   trades: BacktestTrade[]
 }
@@ -33,7 +32,7 @@ function allRounds(trades: readonly BacktestTrade[]): Round[] {
     if (last && entryTs < last.end) {
       last.end = Math.max(last.end, exitTs)
       last.trades.push(trade)
-    } else rounds.push({ from: entryTs, end: exitTs, trades: [trade] })
+    } else rounds.push({ end: exitTs, trades: [trade] })
   }
   return rounds
 }
@@ -59,11 +58,20 @@ export const mostInRound = (trades: readonly BacktestTrade[]): number =>
   )
 
 /**
- * The trades as the days of a reading count them. A day is one observation, and a round that lasts longer than a
- * day is no more than one: all of it counts on the day that it ended. Otherwise one settlement that was bought on
- * three days would count three times.
+ * The trades as the days of a reading count them. A day is one observation. What is held for longer than an hour
+ * counts on the day that its round ended, and a round of such bets is one observation however many days it lasts.
+ * Otherwise one settlement that was bought on three days would count three times. Shorter bets count on the day that
+ * they were bought.
  */
-export const byRoundDay = (trades: readonly BacktestTrade[]): BacktestTrade[] =>
-  allRounds(trades).flatMap(({ from, end, trades: own }) =>
-    end - from > DAY ? own.map((one) => ({ ...one, entryTs: end })) : own
+export function byRoundDay(trades: readonly BacktestTrade[]): BacktestTrade[] {
+  const isLong = ({ entryTs, exitTs }: BacktestTrade): boolean =>
+    exitTs - entryTs > HOUR
+  const moved = allRounds(trades.filter(isLong)).flatMap(
+    ({ end, trades: own }) => own.map((one) => ({ ...one, entryTs: end }))
   )
+  return moved.length === 0
+    ? [...trades]
+    : [...trades.filter((one) => !isLong(one)), ...moved].sort(
+        (a, b) => a.exitTs - b.exitTs
+      )
+}

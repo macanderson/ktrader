@@ -2,6 +2,9 @@
  * How many live days it takes to see that a first reading was wrong, and how good they have to be (`agreement.ts`), on
  * made-up days. The plan and its results are in the private repository, issue 253.
  *
+ * Live days owe nothing to the days that were read, so they are the same for who passed and who did not: all are
+ * counted, and not only the few that pass.
+ *
  *   npx tsx src/factory/forward-study.ts run <seed> <count> >> run.jsonl
  *   cat pick.jsonl | npx tsx src/factory/forward-study.ts pick
  *   cat confirm.jsonl | npx tsx src/factory/forward-study.ts confirm <days> <bar>
@@ -10,10 +13,9 @@ import { readFileSync } from "node:fs"
 
 import type { BacktestTrade, MarketBars } from "@ktrader/core/backtest"
 import { plantsFor } from "@ktrader/core/factory/batch"
-import { followsIndex } from "@ktrader/core/factory/planted-batch"
 import { daysWithEdge } from "@ktrader/core/factory/planted-days"
 import { runProgram } from "@ktrader/core/factory/program"
-import { readingStats, wordOf } from "@ktrader/core/factory/reading"
+import { readingStats } from "@ktrader/core/factory/reading"
 import { ruleProgram } from "@ktrader/core/factory/rule-program"
 import { createRandom } from "@ktrader/core/math/random"
 import { BOT_REACTION } from "@ktrader/core/rule"
@@ -26,24 +28,19 @@ import { fairMarkets } from "@ktrader/core/sim/testing"
 const MINUTE = 60_000
 const DAY = 86_400_000
 const READ = 28
-const LOOKS = [14, 21, 28, 35, 42, 49, 56]
+const LOOKS = [28, 35, 42, 49, 56, 63, 70]
 const RULES = 3
+const STEP = 20
 /** 0.01 cents. */
 const NOTHING = 1
 
-type Kind = "true at 1" | "true at 24" | "worthless" | "early lab"
-interface Passed {
+const KINDS = ["true at 1", "true at 24", "worthless", "stops ahead"] as const
+type Kind = (typeof KINDS)[number]
+interface Seen {
   kind: Kind
-  /** By look. Null where too little was bought by then. */
-  /** The live days alone, over their own error. */
-  alone: (number | null)[]
+  /** By look: how many errors the live days lie above nothing. Null where too little was bought by then. */
+  errors: (number | null)[]
 }
-
-const early = (markets: readonly MarketBars[]): MarketBars[] =>
-  markets.map((market) => ({
-    ...market,
-    index: market.index.map((value, bar) => market.index[bar + 1] ?? value),
-  }))
 
 const tradesOf = (rule: Rule, trades: readonly MarketBars[]): BacktestTrade[] =>
   runProgram(ruleProgram(rule, BOT_REACTION), {
@@ -51,93 +48,75 @@ const tradesOf = (rule: Rule, trades: readonly MarketBars[]): BacktestTrade[] =>
     resultWaitMs: MINUTE,
   }).trades
 
-/** Null unless it passes on the days that are read. */
-function lookAt(
+/** What is there at each look. `isStopping`: it knows the bar, and bets no more from its best moment on. */
+function looksAt(
   kind: Kind,
-  tries: number,
-  first: number,
-  read: readonly BacktestTrade[],
-  live: readonly BacktestTrade[]
-): Passed | null {
-  if (wordOf(read, tries, READ).word !== "passed") return null
-  const looks = LOOKS.map((days) => {
-    const until = first + (READ + days) * DAY
-    const own = live.filter(({ entryTs }) => entryTs < until)
-    return own.length < MIN_TRADES ? null : readingStats(own, days)
+  from: number,
+  live: readonly BacktestTrade[],
+  isStopping = false
+): Seen {
+  const inOrder = [...live].sort((a, b) => a.exitTs - b.exitTs)
+  const errors = LOOKS.map((days) => {
+    const own = inOrder.filter(({ entryTs }) => entryTs < from + days * DAY)
+    if (own.length < MIN_TRADES) return null
+    if (!isStopping) return readingStats(own, days).t
+    const at = (end: number): number => readingStats(own.slice(0, end), days).t
+    // First every STEP trades, then every one around the best of those.
+    const ends = Array.from(
+      { length: Math.floor((own.length - MIN_TRADES) / STEP) + 1 },
+      (_, n) => MIN_TRADES + n * STEP
+    )
+    const near = ends.reduce((one, two) => (at(two) > at(one) ? two : one))
+    const fine = Array.from({ length: 2 * STEP + 1 }, (_, n) => near - STEP + n)
+    return Math.max(
+      ...fine
+        .filter((end) => end >= MIN_TRADES && end <= own.length)
+        .map((end) => at(end))
+    )
   })
-  // `readingStats` leaves the error as it is for a loss, and a loss never agrees.
-  return { kind, alone: looks.map((one) => one && one.t) }
+  return { kind, errors }
 }
 
-function* passedOf(seed: number): Generator<Passed> {
+function* seenIn(seed: number): Generator<Seen> {
   const random = createRandom(seed)
   const next = (): number => Math.floor(random.uniform() * 2 ** 32)
   const count = (READ + Math.max(...LOOKS)) * 96
   const markets = fairMarkets({
     ...{ seed: next(), count, bars: 15, stepMs: MINUTE },
   })
-  const first = markets[0]?.openTs ?? 0
-  const cut = first + READ * DAY
-  const isRead = ({ openTs }: MarketBars): boolean => openTs < cut
-  const halves = (all: readonly BacktestTrade[]) =>
-    [
-      all.filter(({ entryTs }) => entryTs < cut),
-      all.filter(({ entryTs }) => entryTs >= cut),
-    ] as const
+  const cut = (markets[0]?.openTs ?? 0) + READ * DAY
   const known = {
     ...{ reaction: BOT_REACTION, resultWaitMs: MINUTE, from: 0, days: READ },
-    ...{ trades: markets.filter(isRead), fakes: 20, plants: RULES },
-    ...{ plantSize: 1, canaryBar: Infinity },
+    ...{ trades: markets.filter(({ openTs }) => openTs < cut), fakes: 20 },
+    ...{ plants: RULES, plantSize: 1, canaryBar: Infinity },
   }
   const input = {
-    ...{ markets, reaction: BOT_REACTION, locked: false, tried: 1 },
+    ...{ reaction: BOT_REACTION, locked: false, tried: 1 },
+    markets: markets.filter(({ openTs }) => openTs >= cut),
     dataset: { id: "made-up", version: "1", lockedFrom: Infinity },
   }
-  // Few worthless ones pass, so they get every seed, and the others every tenth.
-  const isWhole = seed % 10 === 0
-  for (const tries of isWhole ? ([1, 24] as const) : ([1] as const))
+  for (const tries of [1, 24] as const)
     for (const { rule, edge } of plantsFor(known, tries, next)) {
-      if (isWhole) {
-        const made = daysWithEdge({ ...input, rule }, edge, next())
-        const kind = tries === 1 ? "true at 1" : "true at 24"
-        const one = lookAt(kind, tries, first, ...halves(tradesOf(rule, made)))
-        if (one) yield one
-      }
+      const made = daysWithEdge({ ...input, rule }, edge, next())
+      const kind = tries === 1 ? "true at 1" : "true at 24"
+      yield looksAt(kind, cut, tradesOf(rule, made))
       if (tries !== 1) continue
       const none = daysWithEdge({ ...input, rule }, NOTHING, next())
-      const two = lookAt(
-        ...(["worthless", 1, first] as const),
-        ...halves(tradesOf(rule, none))
-      )
-      if (two) yield two
+      const trades = tradesOf(rule, none)
+      yield looksAt("worthless", cut, trades)
+      yield looksAt("stops ahead", cut, trades, true)
     }
-  const [start] = markets
-  if (!start || !isWhole) return
-  const follows = followsIndex(start)
-  const lab = lookAt(
-    ...(["early lab", 1, first] as const),
-    tradesOf(follows, early(markets.filter(isRead))),
-    tradesOf(
-      follows,
-      markets.filter((one) => !isRead(one))
-    )
-  )
-  if (lab) yield lab
 }
 
-const KINDS = ["true at 1", "true at 24", "worthless", "early lab"] as const
 const say = (text: string): void => void process.stdout.write(`${text}\n`)
 
-/** The part of each kind whose live days alone reach `bar` at this look. Who bought too little has not shown it. */
-function agreeing(all: readonly Passed[], look: number, bar: number) {
-  return KINDS.map((kind) => {
+/** The part of each kind that reaches `bar` at this look. Who bought too little has not shown it. */
+const agreeing = (all: readonly Seen[], look: number, bar: number): number[] =>
+  KINDS.map((kind) => {
     const own = all.filter((one) => one.kind === kind)
-    return (
-      own.filter(({ alone }) => (alone[look] ?? -Infinity) >= bar).length /
-      own.length
-    )
+    const good = own.filter(({ errors }) => (errors[look] ?? -Infinity) >= bar)
+    return good.length / own.length
   })
-}
 const shares = (parts: readonly number[]): string =>
   KINDS.map((kind, n) => `${kind} ${(100 * (parts[n] ?? 0)).toFixed(1)}%`).join(
     ", "
@@ -147,17 +126,17 @@ const [, , mode, ...args] = process.argv
 if (mode === "run") {
   const [from = 0, count = 0] = args.map(Number)
   for (let seed = from; seed < from + count; seed++) {
-    for (const one of passedOf(seed)) say(JSON.stringify(one))
+    for (const one of seenIn(seed)) say(JSON.stringify(one))
   }
 } else if (mode === "pick" || mode === "confirm") {
   const all = readFileSync(0, "utf8")
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as Passed)
+    .map((line) => JSON.parse(line) as Seen)
   say(
     KINDS.map(
       (kind) =>
-        `${kind}: ${all.filter((one) => one.kind === kind).length.toString()} passed`
+        `${kind}: ${all.filter((one) => one.kind === kind).length.toString()}`
     ).join(", ")
   )
   if (mode === "confirm") {
@@ -167,12 +146,13 @@ if (mode === "run") {
     for (const [look, days] of LOOKS.entries()) {
       const bars = Array.from({ length: 50 }, (_, n) => n / 10)
       const fits = bars.filter((bar) => {
-        const [one = 0, two = 0, none = 1, early = 1] = agreeing(all, look, bar)
-        return one >= 0.96 && two >= 0.96 && none <= 0.04 && early <= 0.04
+        const [one = 0, two = 0, ...none] = agreeing(all, look, bar)
+        return Math.min(one, two) >= 0.96 && Math.max(...none) <= 0.04
       })
-      const low = bars.find((bar) => (agreeing(all, look, bar)[2] ?? 1) <= 0.04)
+      const low =
+        bars.find((bar) => (agreeing(all, look, bar)[3] ?? 1) <= 0.04) ?? 9
       say(
-        `${days.toString()} days: bars that fit ${fits.join(" ") || "none"}. Lowest for the worthless ${(low ?? 9).toString()}: ${shares(agreeing(all, look, low ?? 9))}`
+        `${days.toString()} days: bars that fit ${fits.join(" ") || "none"}. Lowest for who stops ahead ${low.toString()}: ${shares(agreeing(all, look, low))}`
       )
     }
 } else throw new Error("Say `run`, `pick` or `confirm`.")

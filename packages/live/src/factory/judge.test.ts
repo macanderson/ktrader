@@ -31,6 +31,7 @@ import type { Sealed } from "./numbers-seal"
 import { witness } from "./witness"
 
 const DAY = 86_400_000
+const HOUR = 3_600_000
 const FIRST = Date.UTC(2026, 0, 1)
 const DAYS = 46
 const ADMITTED = FIRST + 26 * DAY
@@ -166,7 +167,13 @@ beforeAll(async () => {
     const trails = (one.bid[6] ?? 0) >= 5_000 ? "no" : "yes"
     return one.openTs < ADMITTED ? one : ({ ...one, result: trails } as const)
   })
-  for (const [id, all] of Object.entries({ good: markets, turned })) {
+  // In `late` one contract opens on a day and settles on the next.
+  const late = markets.map((one, n) =>
+    n === 30 * 48 + 47
+      ? { ...one, stepMs: HOUR, closeTs: one.openTs + 15 * HOUR }
+      : one
+  )
+  for (const [id, all] of Object.entries({ good: markets, turned, late })) {
     const shards = []
     for (let day = 0; day < DAYS; day++)
       shards.push(
@@ -320,9 +327,9 @@ describe("the first reading", () => {
       const [line] = await readNow({ ...setup, now }, ["leader"], days)
       return line?.kind === "refused" && !line.hasRead ? line.why : ""
     }
-    // The last day ends on day 24, and its contract lives for 3.75 days.
-    expect(await why(FIRST + 27 * DAY)).toContain("may still be open")
-    expect(await why(FIRST + 28 * DAY)).toContain("too few results")
+    // The contract of the last day, 23, settles on day 26 at 18:00, and its result is waited for.
+    expect(await why(FIRST + 26.7 * DAY)).toContain("may still be open")
+    expect(await why(FIRST + 27 * DAY)).toContain("too few results")
   })
 
   it("is broken before it began when nobody has recorded its variable", async () => {
@@ -600,41 +607,62 @@ describe("the forward judge", () => {
 })
 
 describe("the live days", () => {
-  const forwardOn = async (dataset: string) => {
-    const lines = admitted()
+  const forwardOn = async (
+    dataset: string,
+    { lookAfter = 14, again = dataset, lines = admitted() } = {}
+  ) => {
     const setup = {
       ...{ ...base, lines, datasets: { GOOD: dataset } },
       now: FIRST + 47 * DAY,
     }
-    const { days } = AGREEMENT
-    Object.assign(AGREEMENT, { days: 14 })
+    const { days: found } = AGREEMENT
+    Object.assign(AGREEMENT, { days: lookAfter })
     try {
       const line = await readForward(setup, FIRST + 44 * DAY)
-      const said = await witness(
-        { ...setup, lines: [...lines, line!], now: setup.now + 1 },
-        line!.at
-      )
+      const more = { datasets: { GOOD: again }, lines: [...lines, line!] }
+      const other = { ...setup, ...more, now: setup.now + 1 }
+      const said = await witness(other, line!.at)
       const { candidates } = bookOf([...lines, line!, said], BOOK)
       return { line, leader: candidates.get("leader") }
     } finally {
-      Object.assign(AGREEMENT, { days })
+      Object.assign(AGREEMENT, { days: found })
     }
   }
+  const leads = [{ id: "leader", admittedAt: ADMITTED }]
 
-  it("let a candidate in to real money when they agree with its first reading", async () => {
+  it("say that the edge is there, and let nobody in to real money out of saved days", async () => {
     const { line, leader } = await forwardOn("good")
-    expect(line).toMatchObject({ agreed: ["leader"], doubted: [] })
-    expect(leader).toMatchObject({
-      ...{ admittedTo: "real money", isDisputed: false },
-    })
+    expect(line).toMatchObject({ live: "saved", agreed: leads, doubted: [] })
+    expect(leader).toMatchObject({ admittedTo: "paper", isDisputed: false })
   })
 
-  it("put it in doubt when they do not", async () => {
+  it("put it in doubt when the edge is not there", async () => {
     const { line, leader } = await forwardOn("turned")
-    expect(line).toMatchObject({ agreed: [], doubted: ["leader"] })
+    expect(line).toMatchObject({ agreed: [], doubted: leads })
     expect(leader).toMatchObject({
       ...{ state: "in doubt", admittedTo: null, isDisputed: false },
     })
+  })
+
+  it("are disputed when the witness finds something else in them", async () => {
+    const { leader } = await forwardOn("good", { again: "turned" })
+    expect(leader?.isDisputed).toBe(true)
+  })
+
+  it("are not all there while a contract that opened on them is open", async () => {
+    // The 19 days end with the last one that is asked for.
+    const { line } = await forwardOn("good", { lookAfter: 19 })
+    expect(line?.agreed).toEqual(leads)
+    const late = await forwardOn("late", { lookAfter: 19 })
+    expect(late.line).toMatchObject({ agreed: [], doubted: [], missing: [] })
+  })
+
+  it("are more for a reading of more days", async () => {
+    const lines = admitted().map((line) =>
+      line.kind === "started" ? { ...line, days: daysFrom(-34, 56) } : line
+    )
+    const { line } = await forwardOn("good", { lines })
+    expect(line).toMatchObject({ agreed: [], doubted: [], missing: [] })
   })
 })
 

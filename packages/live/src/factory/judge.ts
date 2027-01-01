@@ -15,6 +15,7 @@ import type {
   ForwardLine,
   FreezeLine,
   JudgeLine,
+  LiveAnswer,
   ReadingLine,
   RefusedLine,
   StartedLine,
@@ -172,7 +173,7 @@ export async function readStarted(
   const found = await daysFor(setup, first, days)
   if (Math.max(...days) + DAY + lagOf(found) + RESULT_WAIT_MS > now) {
     const why =
-      "Its contracts live longer than a day, and one that opened on the last of these days may still be open. Read days that ended earlier."
+      "One of its contracts that opened on the last of these days may still be open. Read days that ended earlier."
     for (const { id } of taken) refuse(id, why, false)
     return refused
   }
@@ -265,16 +266,14 @@ export async function readForward(
 }
 
 /**
- * How long after a day the last contract that opened on it can still be open, when contracts live longer than a day.
+ * How long after a day the last contract that opened on it can still be open. Zero for series that end with the day.
  * Saved days hold what has settled, so until then something is missing that nobody sees.
  */
-const lagOf = ({ trades: markets }: Days): number => {
-  const life = markets.reduce(
-    (most, { openTs, closeTs }) => Math.max(most, closeTs - openTs),
-    0
-  )
-  return life > DAY ? life : 0
-}
+const lagOf = ({ trades: markets }: Days): number =>
+  markets.reduce((most, { openTs, closeTs }) => {
+    const dayEnd = (Math.floor(openTs / DAY) + 1) * DAY
+    return Math.max(most, closeTs - dayEnd)
+  }, 0)
 
 const openedSince = (
   { trades: markets }: Days,
@@ -305,8 +304,8 @@ export async function forwardTo(
     throw new Error("A day is a whole UTC day that has ended.")
   const stopped: string[] = []
   const missing: { id: string; why: string }[] = []
-  const agreed: string[] = []
-  const doubted: string[] = []
+  const agreed: LiveAnswer[] = []
+  const doubted: LiveAnswer[] = []
   const candidates: ForwardCandidate[] = []
   let isChecked = false
   for (const one of bookOf(lines, BOOK).candidates.values()) {
@@ -347,7 +346,9 @@ export async function forwardTo(
       const read = daysReadBy(lines, admittedAt)
       const answer = agreementOf(own, { read, admittedAt, until }, AGREEMENT)
       if (answer !== null)
-        (answer === "agrees" ? agreed : doubted).push(frozen.id)
+        (answer === "agrees" ? agreed : doubted).push({
+          ...{ id: frozen.id, admittedAt },
+        })
     } catch (error) {
       if (!(error instanceof ProgramError)) throw error
       stopped.push(frozen.id)
@@ -369,6 +370,8 @@ export async function forwardTo(
       one.earned && !one.stopped ? [one.entry] : []
     ),
     stopped: [...stopped, ...ended.map(({ entry }) => entry)],
+    // Both readings come out of the same store.
+    live: "saved",
     agreed,
     doubted,
     missing,

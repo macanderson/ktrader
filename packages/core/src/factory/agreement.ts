@@ -1,8 +1,11 @@
 /**
  * Whether the live days of a candidate show by themselves what its first reading showed. A lab that was early when
- * the days were saved shows a worthless program as a good one, and nothing that reads saved days sees it. No lab
- * stands between a program and a day that has not happened yet. So a first reading admits to paper, and the word for
- * real money also needs this. Decided by the lead session, 1 January 2027 (no ADR number: cloud session).
+ * the days were saved shows a worthless program as a good one, and nothing that reads saved days sees it. So a first
+ * reading admits to paper, and the word for real money also needs this. Decided by the lead session, 1 January 2027
+ * (no ADR number: cloud session).
+ *
+ * It sees such a lab only when somebody else wrote the live days down, as they happened. Days that are saved the same
+ * way as the first ones are early too, and agree: `ForwardLine.live`. A candidate that passed by luck it sees in both.
  *
  * The first reading is left out of the sum on purpose. How far the live days lie below it shows an early lab, and
  * not a worthless candidate that was lucky: its luck stays in the difference however long one waits (54 of 100 were

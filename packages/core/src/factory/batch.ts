@@ -22,7 +22,6 @@ import { runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
 import { momentsOf, readItem, statedRate, steadiness, wordAt } from "./reading"
 import type { ItemReading, ReadingNumbers } from "./reading"
-import { byRoundDay } from "./rounds"
 import { ruleProgram } from "./rule-program"
 
 export interface BatchCandidate {
@@ -80,24 +79,27 @@ export class ThinDays extends Error {
 const PLANT_FOUND = 0.8
 /** The dearest price that a plant pays, so that there is room above it for an edge. */
 const DEAREST = 70
-const HOUR = 3_600_000
-const DAY = 24 * HOUR
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
 
 /**
- * How long before its close a contract can be bought and still be a bet of its own: its whole life, or for one that
- * lives longer than a day the time since the settlement before it (`rounds.ts`), and an hour at most, which is all that a
- * rule on a level can ask for. Settlements within ten minutes are taken for one.
+ * How long before its close a plant may buy a contract, so that the purchase is a bet of its own (`rounds.ts`): since
+ * the settlement before it, when contracts that settle at different moments are open at once. An hour at most, which
+ * is all that a rule can ask for. Settlements within ten minutes are taken for one.
  */
 function reachOf(markets: readonly MarketBars[]): number {
-  const life = Math.max(...markets.map((one) => one.closeTs - one.openTs))
-  if (life <= DAY) return life
+  const lives = markets.map((one) => one.closeTs - one.openTs)
   const ends = [...new Set(markets.map(({ closeTs }) => closeTs))]
   ends.sort((a, b) => a - b)
   const gaps = ends.flatMap((end, at) => {
     const gap = end - (ends[at - 1] ?? -Infinity)
-    return gap > 600_000 ? [gap] : []
+    return gap > 10 * MINUTE ? [gap] : []
   })
-  return Math.min(HOUR, ...gaps)
+  return Math.min(
+    HOUR,
+    lives.reduce((a, b) => Math.max(a, b), 0),
+    ...gaps
+  )
 }
 
 /** Takes the side that is ahead, in one part of the time `reach` before the close. Plant number `at` of `count`. */
@@ -178,7 +180,7 @@ export function plantsFor(
       ...{ trades: copy, delayMs, fees, bands, resultWaitMs },
       orders: "take",
     })
-    const own = byRoundDay(trades.filter(({ ticker }) => counted.has(ticker)))
+    const own = trades.filter(({ ticker }) => counted.has(ticker))
     const error = standardError(summarize(own))
     // As `readingStats` will measure it.
     const wider = Math.sqrt(steadiness(own, days))

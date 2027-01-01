@@ -122,6 +122,7 @@ describe("the book", () => {
       day: 0,
       earned: ["c"],
       stopped: [],
+      live: "saved",
       agreed: [],
       doubted: [],
       missing: [],
@@ -309,22 +310,39 @@ describe("the book", () => {
       at: number,
       changes: Partial<Extract<JudgeLine, { kind: "forward" }>>
     ): JudgeLine => ({
-      ...{ ...head, kind: "forward", at, day: 0, numbers: null },
+      ...{ ...head, kind: "forward", at, day: 0, live: "recorded" },
+      numbers: null,
       ...{ earned: [], stopped: [], agreed: [], doubted: [], missing: [] },
       ...changes,
     })
+    const both = (admittedAt: number) =>
+      ["a", "b"].map((id) => ({ id, admittedAt }))
     const letIn = (all: readonly JudgeLine[]) =>
       ["a", "b", "c"].map(
         (id) => bookOf(all, settings).candidates.get(id)?.admittedTo
       )
     expect(letIn(lines)).toEqual(["paper", "paper", "paper"])
-    const agreed = [...lines, forward(3, { agreed: ["b"] })]
+    const agreed = [
+      ...lines,
+      forward(3, { agreed: [{ id: "b", admittedAt: 1 }] }),
+    ]
     expect(letIn(agreed)).toEqual(["paper", "real money", "paper"])
-    expect(letIn([...agreed, forward(4, { stopped: ["b"] })])).toEqual([
-      ...["paper", null, "paper"],
-    ])
+    const stopped = [...agreed, forward(4, { stopped: ["b"] })]
+    expect(letIn(stopped)).toEqual(["paper", null, "paper"])
+    // Stopped for good, whatever it is read on and whatever its live days say.
+    const after = [...stopped, ...reading(5, daysFrom(40), { b: "passed" })]
+    const late = { agreed: [{ id: "b", admittedAt: 5 }] }
+    expect(letIn([...after, forward(6, late)])[1]).toBeNull()
+    // Days that were saved as the first ones were are as early as those.
+    const saved = forward(3, { live: "saved", agreed: both(1) })
+    expect(letIn([...lines, saved])).toEqual(["paper", "paper", "paper"])
+    // An answer on another admission says nothing about this one.
+    expect(letIn([...lines, forward(3, late)])[1]).toBe("paper")
     // Everybody that the same reading admitted read the same days. Nobody may read those again.
-    const doubted = [...agreed, forward(4, { doubted: ["a"] })]
+    const doubted = [
+      ...agreed,
+      forward(4, { doubted: [{ id: "a", admittedAt: 1 }] }),
+    ]
     expect(letIn(doubted)).toEqual([null, null, "paper"])
     expect(bookOf(doubted, settings).candidates.get("b")).toMatchObject({
       state: "in doubt",
@@ -338,6 +356,12 @@ describe("the book", () => {
     expect(bookOf(again, settings).candidates.get("b")).toMatchObject({
       ...{ place: 4, admittedAt: 5, admittedTo: "paper" },
     })
+    // A later reading of one of them, or a replay, does not lift the doubt from the others.
+    expect(letIn(again)).toEqual([null, "paper", "paper"])
+    const [started, answer] = reading(5, daysFrom(0), { a: "passed" })
+    const replay = [{ ...started, isReplay: true }, answer]
+    const then = forward(6, { doubted: [{ id: "a", admittedAt: 1 }] })
+    expect(letIn([...agreed, ...replay, then])).toEqual([null, null, "paper"])
   })
 
   it("admits nobody whose orders wait", () => {
@@ -420,9 +444,7 @@ describe("the book", () => {
         { id: "a", word: "passed" },
         { id: "b", word: "not passed" },
       ],
-      earned: [],
-      agreed: [],
-      doubted: [],
+      ...{ earned: [], stopped: [], agreed: [], doubted: [], missing: [] },
     }
     const { candidates } = bookOf([...lines, witness], settings)
     expect(candidates.get("a")?.isDisputed).toBe(false)
@@ -430,6 +452,39 @@ describe("the book", () => {
       isDisputed: true,
       isForward: true,
     })
+  })
+
+  it("compares all that the witness says of the live days, where both had them", () => {
+    const nothing = { earned: [], stopped: [], agreed: [], doubted: [] }
+    const a = [{ id: "a", admittedAt: 1 }]
+    const isDisputed = (
+      judge: Partial<Extract<JudgeLine, { kind: "forward" }>>,
+      other: Partial<Extract<JudgeLine, { kind: "witness" }>>
+    ) =>
+      bookOf(
+        [
+          ...[...frozen, ...reading(1, daysFrom(0), { a: "passed" })],
+          {
+            ...{ ...head, kind: "forward", at: 3, day: 0, live: "saved" },
+            ...{ ...nothing, missing: [], numbers: null, ...judge },
+          },
+          {
+            ...{ ...head, kind: "witness", at: 4, of: 3, words: [] },
+            ...{ ...nothing, missing: [], ...other },
+          },
+        ],
+        settings
+      ).candidates.get("a")?.isDisputed
+    for (const said of [
+      ...[{ earned: ["a"] }, { stopped: ["a"] }, { agreed: a }, { doubted: a }],
+    ]) {
+      expect(isDisputed(said, said)).toBe(false)
+      expect(isDisputed(said, {})).toBe(true)
+      expect(isDisputed({}, said)).toBe(true)
+      expect(isDisputed(said, { missing: ["a"] })).toBe(false)
+      const missing = [{ id: "a", why: "" }]
+      expect(isDisputed({ missing }, said)).toBe(false)
+    }
   })
 })
 
@@ -712,6 +767,20 @@ describe("the forward judge", () => {
     }))
     expect(roundsOf(held, END).size).toBe(1)
     expect(readingStats(held, 30).days).toBe(1)
+  })
+
+  it("ends a round when nothing is held, in whatever order the trades come", () => {
+    const [won] = tradesOf(1, 1, 1, 1)
+    const held = (from: number, to: number) => ({
+      ...{ ...won!, entryTs: FIRST + from, exitTs: FIRST + to },
+    })
+    // The second is bought at the moment that the first settles.
+    const trades = [held(20, 30), held(10, 20), held(0, 10), held(5, 8)]
+    expect([...roundsOf(trades, FIRST + 30).keys()]).toEqual([
+      ...[FIRST + 10, FIRST + 20, FIRST + 30],
+    ])
+    expect(roundsOf(trades, FIRST + 29).size).toBe(2)
+    expect(mostInRound(trades)).toBe(2)
   })
 
   it("counts one settlement that was bought on three days as one day", () => {
