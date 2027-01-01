@@ -1,4 +1,4 @@
-// The files of `sql/`, run by a real ClickHouse on made-up lines. It needs the `clickhouse`
+// The files `past_*.sql` of ../sql and the questions of `sql/`, run by a real ClickHouse on made-up lines. It needs the `clickhouse`
 // program: in PATH, or named by CLICKHOUSE, as the tests of apps/lake/reference do. CI installs it.
 package past
 
@@ -64,14 +64,18 @@ func ask(t *testing.T, statements ...string) []row {
 
 func sqlOf(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("sql", name+".sql"))
+	// The tables lie beside those of the tape, where the loader takes them from. A question is this folder's.
+	data, err := os.ReadFile(filepath.Join("..", "sql", name+".sql"))
+	if os.IsNotExist(err) {
+		data, err = os.ReadFile(filepath.Join("sql", name+".sql"))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(data)
 }
 
-// frames are the statements that every other file of `sql/` needs first: `raw_lines` over one
+// frames are the statements that every other file `past_*.sql` needs first: `raw_lines` over one
 // file of lines, with the key that it would have in the bucket, and the view `past_frames`.
 func frames(t *testing.T, path, stream string) (string, []string) {
 	t.Helper()
@@ -614,7 +618,7 @@ func TestACandleWithBothNamesOfAFieldKeepsBoth(t *testing.T) {
 
 // The list of a day's markets comes from `ref_markets`, which apps/lake/reference fills from
 // Kalshi's lists of markets: every market that was open on that day and ever traded. It reads
-// the columns of ../reference/sql/ref_markets.sql, so that file makes the table of this test.
+// the columns of ../sql/ref_markets.sql, so that file makes the table of this test.
 func TestTheListOfADaysMarketsNamesEveryMarketThatWasOpenAndEverTraded(t *testing.T) {
 	market := func(recv int, ticker, open, close, volume string) string {
 		return fmt.Sprintf(`%d	{"type":"market","from":"/markets","sent_ms":0,"msg":{"ticker":%q,"open_time":%s,"close_time":%s,"volume_fp":%s}}`, recv, ticker, open, close, volume)
@@ -639,12 +643,8 @@ func TestTheListOfADaysMarketsNamesEveryMarketThatWasOpenAndEverTraded(t *testin
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	reference, err := os.ReadFile(filepath.Join("..", "reference", "sql", "ref_markets.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	_, first := frames(t, path, "markets")
-	rows := ask(t, first[0], "CREATE TABLE ref_markets ENGINE = Memory AS SELECT * FROM ("+string(reference)+")",
+	rows := ask(t, first[0], "CREATE TABLE ref_markets ENGINE = Memory AS SELECT * FROM ("+sqlOf(t, "ref_markets")+")",
 		"SET param_day = '2026-11-03'", sqlOf(t, "day_markets"))
 	var got []string
 	for _, r := range rows {

@@ -5,7 +5,7 @@ newest months on the fast disk of one ClickHouse server. This page is for whoeve
 
 | Folder       | Holds                                                                             |
 | ------------ | --------------------------------------------------------------------------------- |
-| `sql/`       | Raw lines of the tape into rows: one `SELECT` a table, and what each column holds |
+| `sql/`       | Raw lines into rows, of every recorder: one `SELECT` a table, what a column holds |
 | `reference/` | Kalshi's series, events and markets over REST, and their tables `ref_*`           |
 | `past/`      | Kalshi's trades and candles from before the tape                                  |
 | `door/`      | The three logins, and which rows each may read                                    |
@@ -13,7 +13,9 @@ newest months on the fast disk of one ClickHouse server. This page is for whoeve
 | `testdata/`  | Made-up frames of every kind. No real data lies in this repository                |
 
 The server, its bucket and its alarms: `terraform/live/lake/README.md`. One command switches it on and checks it:
-"Switch it on" there.
+"Switch it on" there. The loader is the Go program of this folder: `main.go` maps its files, and `sources.go` says
+where raw files lie, which tables they fill by which SQL, and what of each table is kept shut. A new source is one
+more entry there and its SQL in `sql/`.
 
 ## Ask
 
@@ -54,6 +56,8 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
     lake has: never ask `trades` without one on `ticker` or `ts_ms`.
   - `trades_heard` has every recorder's row, with its `node`: for the newest row, and for whole days or
     weeks of all markets. Count each trade once with `GROUP BY ticker, trade_id, ts_ms`, as question 3.
+  - Trades from before the tape came over REST (`node = 'rest'`): their `recv_ns` is when they were fetched,
+    and says nothing of when they happened.
   - A trade without a `trade_id` cannot be joined: both views have every node's row of it, and the questions
     below leave it out.
 
@@ -66,6 +70,9 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
   | One hour of all markets          | 1.4 s, 0.3 GB    |                        |
   | 4 and 5, one market of 300 × 150 | 0.1 s, 12 MB     |                        |
 
+- **Polymarket: what is not there is not missing.** A market of Polymarket is kept shut as the Kalshi market
+  is whose twin it is (`match`), and also while `match` names no twin of it, because nobody can tell then. So
+  `poly_*` shows fewer markets than were recorded, and a market appears when its twin is known (`twins.go`).
 - Prices are YES prices in dollars and sizes are contracts, both as exact decimals. A series is the
   part of a ticker before its first `-`.
 - A `ref_*` table has one row for each time an answer of Kalshi named the object: take the newest with
@@ -92,6 +99,7 @@ SELECT
     fromUnixTimestamp64Nano(max(recv_ns), 'UTC') AS newest,
     dateDiff('minute', newest, now('UTC')) AS minutes_old
 FROM lake.trades_heard
+WHERE node != 'rest'
 ```
 
 ### 3. What traded most on a day?

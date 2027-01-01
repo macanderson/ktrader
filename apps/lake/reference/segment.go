@@ -250,8 +250,8 @@ func recoverSegments(dir string) ([]string, error) {
 }
 
 // note is a line of our own: what happened to the recording itself. It may name markets and
-// never hold what Kalshi says of them: `sql/notes.sql` puts the events that it knows into the
-// open table `notes`. What holds more goes where sealed rows go (`besideLine`).
+// never hold what Kalshi says of them: `ref_open_note` (../sql/ref_frames.sql) names the events that
+// go into the open table `notes`. What holds more goes where sealed rows go (`besideLine`).
 func note(event string, fields map[string]any) []byte {
 	row := map[string]any{"type": "tape", "event": event}
 	maps.Copy(row, fields)

@@ -1,14 +1,15 @@
--- notes, the sealed part, of files below `rest/v1/`: goes below `v1-sealed/notes/` and into the
--- `notes` of the sealed database, never into an open table.
+-- ref_notes: the rows that the reference recorder's streams add to the table `notes`: every line that is no object
+-- of a `ref_*` table. So each non-empty line is one row of `ref_*` or of this, and of one only.
 --
--- A row is a line that is no object of a `ref_*` table and no event that `notes.sql` knows:
+-- A row is open only when `ref_open_note(event)` says so (ref_frames.sql). Every other one goes to the sealed
+-- `notes`, whatever the list of shut series says (apps/lake/sources.go):
 --   `unlisted`: what Kalshi sent beside a list. Nobody knows what it holds. It may be markets
 --     with their results, and no column says which, so it counts as sealed whatever it is;
 --   `lake: unknown type`: a kind of line that no table takes;
 --   `lake: unreadable`: no JSON object with a type. `body` is then the whole line, the time
 --     included. The last line of a `.cut.tsv.zst` can be one, and it can be half a market.
--- So each non-empty line is one row of `ref_*`, `notes.sql` or this, and of one only.
 --
+-- `notes.sql` is for the tape's files. Run over these, it would put every market into `notes`.
 -- Reads `raw_lines`, as the other files here do.
 WITH
     substring(line, position(line, '\t') + 1) AS frame,
@@ -27,5 +28,3 @@ SELECT
     if(type = '', line, frame) AS body
 FROM raw_lines
 WHERE line != '' AND type NOT IN ('series', 'event', 'market', 'milestone', 'live_data')
-    AND NOT (type = 'tape' AND named IN ('page', 'failed', 'refused', 'unknown'))
-ORDER BY recv_ns, src_key, src_line

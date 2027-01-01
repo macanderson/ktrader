@@ -365,6 +365,10 @@ all() {
 }
 all
 cat "$work/said"
+# A file of another source, of a day before the tape's, says nothing of how far the loader has come back.
+ask "INSERT INTO lake.loaded_fast (src_key) VALUES ('poly/v1/date=2026-01-01/hour=00/stream=poly-match/1.tsv.zst')"
+[[ $(code verify backlog 2026-01-01)$(code verify backlog 2026-01-01) == 33 ]] || fail "A file of Polymarket's list passed for a backlog that is done."
+ask "ALTER TABLE lake.loaded_fast DROP PARTITION ID '20260101'"
 [[ $(code verify list 0) == 1 ]] || fail "Another list than the one that was applied passed."
 [[ $(code verify speed 2026-01-01) == 1 ]] || fail "A day without a trade passed as a fast one."
 [[ $(code verify log "$purpose, the log")  == 1 ]] || fail "A purpose that nobody gave is not in the log."

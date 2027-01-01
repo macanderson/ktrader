@@ -1,6 +1,6 @@
 -- Rows of `trades` (the fixed contract of the all-data spec) from the stream `past-trades`:
 -- one row for each trade that Kalshi's REST API gave. Run past_frames.sql first.
--- The columns and their types are those of apps/lake/sql/trades.sql, so both fill one table.
+-- The columns and their types are those of trades.sql, so both fill one table.
 --
 -- A column holds a field only when it gives the field back exactly: a price is text with four
 -- decimals, a count text with two. Otherwise the column is NULL and the field is whole in
@@ -8,7 +8,7 @@
 -- cuts it to milliseconds. The path that gave the trade is `extra._frame.from`.
 -- REST has no `sid` and no `seq`. `sent_ms` is the `Date` header of Kalshi's answer.
 -- The tape records the same trades from 30 December 2026 on, and a trade on the edge of an hour
--- can stand in the files of two hours (../trades.go): count by `trade_id`.
+-- can stand in the files of two hours (../past/trades.go): count by `trade_id`.
 -- A number that is not text in a field without a column passes ClickHouse's JSON functions as
 -- a 64-bit float: 2.50 is 2.5 in `extra`. The raw file keeps every letter.
 -- This SELECT does not know which rows are sealed: whoever runs it sorts them, as for every

@@ -3,7 +3,7 @@
 // A line is `{"type":<kind>,"from":<path>,"sent_ms":<Kalshi's Date header>,"msg":<object>}`.
 // `msg` is one object of Kalshi's answer, byte for byte: nothing is parsed, renamed or left
 // out, so a field that Kalshi adds tomorrow is kept. `type` is "series", "event", "market",
-// "milestone" or "live_data", and names the table `ref_*` that `sql/` makes of it.
+// "milestone" or "live_data", and names the table `ref_*` that `../sql` makes of it.
 // What an answer holds beside its list and its cursor is kept too, in a note (`besideLine`).
 //
 // Sources, all of them documented at docs.kalshi.com/api-reference: `market/get-series-list`,
@@ -131,7 +131,7 @@ func readPage(body []byte, field string) (page, error) {
 // when there is nothing to keep.
 //
 // Nobody knows what such a field holds. It may be markets, sealed ones too, so this line goes
-// to no open table: `sql/notes_sealed.sql` takes it, and `/health` and the log give names of
+// to no open table: `ref_open_note` (../sql/ref_frames.sql) does not name it, and `/health` and the log give names of
 // fields alone.
 func besideLine(l list, query string, beside map[string]json.RawMessage) []byte {
 	if len(beside) == 0 {

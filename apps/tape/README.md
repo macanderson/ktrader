@@ -184,6 +184,9 @@ and the recorder reads Polymarket's documented public API without a key.
 Kalshi's close, so a row that leaves the list ends nothing (`heldAsset` in `poly_match.go`). A market leaves after its
 result, a day after its last `to_ts`, or when a row names it with the kind `no`.
 
+**Whose twin a market is** goes on the tape too, in the stream `poly-match` (`poly_match.go`): the lake shuts a
+market of Polymarket by what it says (`apps/lake/twins.go`), so a list without a row leaves that market shut there.
+
 **How soon one begins.** Within 30 seconds after its row is in the list, while Polymarket takes connections
 (`TestAMarketIsOnTheTapeWithinHalfAMinuteOfItsRow`). How long after a market's opening its row is there is up to how
 often the matcher runs: for a market on the tape within a minute of its opening, its row has to be in the list within

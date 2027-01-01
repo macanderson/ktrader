@@ -104,7 +104,8 @@ CREATE OR REPLACE FUNCTION lake_extra AS (top, top_taken, fields, taken) ->
 -- 3 The alarm. Names in `extra` that no one expects there: `x` for a field of `msg`, `_frame.x`
 -- for one around it. Expected are the fields that Kalshi documents and the table has no column for.
 -- Anything else is new, or has a form its column cannot hold, and somebody has to look.
--- `life`, `index_1s` and `index_5hz` expect nothing: what they have no column for is in `body`.
+-- `life`, `index_1s` and `index_5hz` expect nothing: what they have no column for is in `body`. Nor does a file
+-- without a line here, `under_*`, `poly_*` and `ref_*`: each field that their sources document has a column or is in `body`.
 
 CREATE OR REPLACE FUNCTION lake_extra_names AS (extra) ->
     arrayConcat(
@@ -124,7 +125,11 @@ CREATE OR REPLACE FUNCTION lake_unknown AS (table_name, extra) ->
         'perp_quotes', ['time', '_frame.sid', '_frame.seq'],
         'life', [],
         'index_1s', [],
-        'index_5hz', []
+        'index_5hz', [],
+        -- By the file's name where two files fill one table. A trade's time in full, and the path that gave the row.
+        'past_trades', ['created_time', '_frame.from'],
+        'past_candles', ['_frame.from'],
+        'match', ['kalshi_side', 'family', 'outcome']
     )[table_name], k), lake_extra_names(extra));
 
 -- 4 Numbers that `extra` could not give back. `extra` is built from JSONExtractKeysAndValuesRaw,

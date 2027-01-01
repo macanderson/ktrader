@@ -7,13 +7,17 @@
 //	every round        the hour that is being written and the one before
 //	every 15 minutes   today and yesterday whole: a file can come late, and an hour's node is
 //	                   picked anew while its files are young (`settledAfter`)
-//	the backlog        one earlier day a round, back to the source's first day, and each of
+//	the backlog        one earlier day a round, back to the recorders' first day and then the days
+//	                   that a source of the past has files of (`pastDays`), and each of
 //	                   them again a day later. A day with a file that failed comes again
 //	                   after 15 minutes, and the days before it are not kept waiting
+//	once a start       every file of the stream that says what Polymarket's other streams mean
+//	                   (`source.first`): twins.go
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -28,6 +32,8 @@ const (
 	warmEvery = 15 * time.Minute
 	// A day of the backlog is listed again this often.
 	backlogEvery = 24 * time.Hour
+	// The days that a source of the past has files of are asked for this often.
+	pastEvery = time.Hour
 	// From this age on an hour that is loaded whole from one node stays as it is.
 	settledAfter = 48 * time.Hour
 	// So long after five minutes have ended a recorder's file of them may still come.
@@ -61,53 +67,73 @@ func (l *loader) list(ctx context.Context, s *source, sc scope) ([]rawFile, erro
 		if sc.hour >= 0 {
 			folder += fmt.Sprintf("hour=%02d/", sc.hour)
 		}
-		var found []struct {
-			Path string `json:"path"`
-			Etag string `json:"etag"`
-			Size int64  `json:"size"`
+		found, err := l.listFolder(ctx, s, folder, "**")
+		if err != nil {
+			return nil, err
 		}
-		// The format `One` reads no file: ClickHouse lists the keys and that is all.
-		if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT _path AS path, _etag AS etag, _size AS size FROM s3(%s, 'One')",
-			text(l.set.url(s.bucket, folder+"**"))), &found); err != nil {
-			return nil, fmt.Errorf("the list of %s: %w", folder, err)
-		}
-		for _, one := range found {
-			// `_path` is the key, with the bucket before it.
-			at := strings.Index(one.Path, folder)
-			if at < 0 {
-				return nil, fmt.Errorf("the list of %s names %q, which does not lie there", folder, one.Path)
-			}
-			f, ok := s.parse(one.Path[at:])
-			if !ok {
-				continue
-			}
-			f.etag, f.size = strings.Trim(one.Etag, `"`), one.Size
-			files = append(files, f)
-		}
+		files = append(files, found...)
 	}
 	return files, nil
 }
 
-// stateOf reads what the lake knows of the files of one day: which are loaded, and whose notes
-// are counted.
-func (l *loader) stateOf(ctx context.Context, day time.Time, files []rawFile) (unitState, error) {
-	state := unitState{done: map[string]bool{}, held: map[string]bool{}, breaks: map[string]uint64{}}
+// listFolder gives the raw files of a source below a folder whose names fit `glob`.
+func (l *loader) listFolder(ctx context.Context, s *source, folder, glob string) (files []rawFile, err error) {
+	var found []struct {
+		Path string `json:"path"`
+		Etag string `json:"etag"`
+		Size int64  `json:"size"`
+	}
+	// The format `One` reads no file: ClickHouse lists the keys and that is all.
+	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT _path AS path, _etag AS etag, _size AS size FROM s3(%s, 'One')",
+		text(l.set.url(s.bucket, folder+glob))), &found); err != nil {
+		return nil, fmt.Errorf("the list of %s: %w", folder, err)
+	}
+	for _, one := range found {
+		// `_path` is the key, with the bucket before it.
+		at := strings.Index(one.Path, folder)
+		if at < 0 {
+			return nil, fmt.Errorf("the list of %s names %q, which does not lie there", folder, one.Path)
+		}
+		f, ok := s.parse(one.Path[at:])
+		if !ok {
+			continue
+		}
+		f.etag, f.size = strings.Trim(one.Etag, `"`), one.Size
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+func newState() unitState {
+	return unitState{done: map[string]bool{}, held: map[string]bool{}, breaks: map[string]uint64{}}
+}
+
+// stateOf adds to `state` what the lake knows of a source's files of one day: which are loaded, and
+// whose notes are counted.
+func (l *loader) stateOf(ctx context.Context, s *source, day string, files []rawFile, state unitState) error {
 	byKey := map[string]rawFile{}
 	for _, f := range files {
 		byKey[f.key] = f
 	}
-	partition := text(day.Format("20060102"))
+	partition := text(day) + " AND " + s.rows()
 	var loaded []struct {
 		Key     string `json:"src_key"`
 		Etag    string `json:"etag"`
 		Version string `json:"version"`
 	}
 	if err := l.db.rows(ctx, "", "SELECT src_key, etag, version FROM lake.loaded_fast WHERE _partition_id = "+partition, &loaded); err != nil {
-		return state, err
+		return err
+	}
+	var said map[string]string
+	if s.twins() {
+		var err error
+		if said, err = l.twinsOf(ctx, "_partition_id = "+partition); err != nil {
+			return err
+		}
 	}
 	for _, row := range loaded {
 		state.held[row.Key] = true
-		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag && l.version(f) == row.Version {
+		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag && l.version(f, said) == row.Version {
 			state.done[row.Key] = true
 		}
 	}
@@ -117,92 +143,208 @@ func (l *loader) stateOf(ctx context.Context, day time.Time, files []rawFile) (u
 		Breaks uint64 `json:"breaks"`
 	}
 	if err := l.db.rows(ctx, "", "SELECT src_key, etag, breaks FROM lake_load.seen WHERE _partition_id = "+partition, &seen); err != nil {
-		return state, err
+		return err
 	}
 	for _, row := range seen {
 		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag {
 			state.breaks[row.Key] = row.Breaks
 		}
 	}
-	return state, nil
+	return nil
 }
 
 // pass lists one scope and does what plan.go asks for. `worked`: it changed something.
-// `failures`: so many streams and hours could not be done, and the log says why.
+// `failures`: so many streams and hours could not be done, and the log says why. A source that
+// cannot be listed is one of them, and the sources after it are loaded all the same.
 func (l *loader) pass(ctx context.Context, sc scope) (worked bool, failures int, err error) {
 	if err := l.recover(ctx); err != nil {
 		return false, 0, err
 	}
 	for _, s := range l.sources {
-		files, err := l.list(ctx, s, sc)
-		if err != nil {
-			return worked, failures, err
-		}
-		if len(files) == 0 {
+		if sc.day.Before(s.since) {
 			continue
 		}
-		state, err := l.stateOf(ctx, sc.day, files)
-		if err != nil {
+		did, failed, err := l.source(ctx, s, sc)
+		worked, failures = worked || did, failures+failed
+		what := "the source " + s.name
+		var no *refused
+		switch {
+		case err == nil:
+			l.ended(what, nil)
+		case killed(ctx, err) || !errors.As(err, &no):
 			return worked, failures, err
-		}
-		units := map[string][]rawFile{}
-		for _, f := range files {
-			units[f.unit()] = append(units[f.unit()], f)
-			l.newestRaw = max(l.newestRaw, f.ns)
-			if state.done[f.key] {
-				l.newestKnown = max(l.newestKnown, f.ns)
-			}
-		}
-		names := make([]string, 0, len(units))
-		for unit := range units {
-			names = append(names, unit)
-		}
-		// The newest hour first. Within an hour the order of the streams does not matter.
-		sort.Sort(sort.Reverse(sort.StringSlice(names)))
-		jobs := make(chan string)
-		var wait sync.WaitGroup
-		var dead error
-		for worker := range l.set.workers {
-			wait.Add(1)
-			go func() {
-				defer wait.Done()
-				for unit := range jobs {
-					l.mu.Lock()
-					stop := dead != nil
-					l.mu.Unlock()
-					if stop {
-						continue
-					}
-					did, err := l.unit(ctx, worker, s, units[unit], state)
-					l.mu.Lock()
-					worked = worked || did
-					switch {
-					case err == nil:
-						delete(l.failing, unit)
-						delete(l.failed, unit)
-					case killed(ctx, err):
-						dead = err
-					default:
-						failures++
-						l.failing[unit]++
-						l.failed[unit] = err.Error()
-						log.Printf("%s: %v", unit, err)
-					}
-					l.mu.Unlock()
-				}
-			}()
-		}
-		for _, unit := range names {
-			jobs <- unit
-		}
-		close(jobs)
-		wait.Wait()
-		if dead != nil {
-			return worked, failures, dead
+		default:
+			failures++
+			l.ended(what, err)
 		}
 	}
 	return worked, failures, nil
 }
+
+// ended notes for `report` how a stream and hour, or a whole source, came out of a round.
+func (l *loader) ended(what string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err == nil {
+		delete(l.failing, what)
+		delete(l.failed, what)
+		return
+	}
+	l.failing[what]++
+	l.failed[what] = err.Error()
+	log.Printf("%s: %v", what, err)
+}
+
+// source does one source's part of a pass.
+func (l *loader) source(ctx context.Context, s *source, sc scope) (worked bool, failures int, err error) {
+	if s.first != "" && !l.ready[s.name] {
+		// Every file of that stream, whatever its day: one of them can say of a market of today
+		// that it is kept shut.
+		files, err := l.listFolder(ctx, s, s.prefix, "date=*/hour=*/stream="+s.first+"/**")
+		if err != nil {
+			return false, 0, err
+		}
+		if worked, failures, err = l.files(ctx, s, files); err != nil || failures > 0 {
+			return worked, failures, err
+		}
+		l.ready[s.name] = true
+	}
+	files, err := l.list(ctx, s, sc)
+	if err != nil {
+		return worked, failures, err
+	}
+	if s.live {
+		at := l.newest[s.name]
+		for _, f := range files {
+			at.raw = max(at.raw, f.ns)
+		}
+		l.newest[s.name] = at
+	}
+	if s.first != "" {
+		var first, rest []rawFile
+		for _, f := range files {
+			if f.stream == s.first {
+				first = append(first, f)
+			} else {
+				rest = append(rest, f)
+			}
+		}
+		did, failed, err := l.files(ctx, s, first)
+		worked, failures = worked || did, failures+failed
+		if err != nil || failed > 0 {
+			return worked, failures, err
+		}
+		files = rest
+	}
+	did, failed, err := l.files(ctx, s, files)
+	return worked || did, failures + failed, err
+}
+
+// files does what plan.go asks for with listed files of one source, several streams and hours at a time.
+func (l *loader) files(ctx context.Context, s *source, files []rawFile) (worked bool, failures int, err error) {
+	if len(files) == 0 {
+		return false, 0, nil
+	}
+	state := newState()
+	days := map[string]bool{}
+	for _, f := range files {
+		if !days[f.partition()] {
+			days[f.partition()] = true
+			if err := l.stateOf(ctx, s, f.partition(), files, state); err != nil {
+				return false, 0, err
+			}
+		}
+	}
+	units := map[string][]rawFile{}
+	for _, f := range files {
+		units[f.unit()] = append(units[f.unit()], f)
+		if state.done[f.key] {
+			l.known(f)
+		}
+	}
+	names := make([]string, 0, len(units))
+	for unit := range units {
+		names = append(names, unit)
+	}
+	// The newest hour first. Within an hour the order of the streams does not matter.
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	jobs := make(chan string)
+	var wait sync.WaitGroup
+	var dead error
+	for worker := range l.set.workers {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			for unit := range jobs {
+				l.mu.Lock()
+				stop := dead != nil
+				l.mu.Unlock()
+				if stop {
+					continue
+				}
+				did, err := l.unit(ctx, worker, s, units[unit], state)
+				died := err != nil && killed(ctx, err)
+				l.mu.Lock()
+				worked = worked || did
+				if did && units[unit][0].stream == s.first {
+					l.moved[s.name] = true
+				}
+				if died {
+					dead = err
+				} else if err != nil {
+					failures++
+				}
+				l.mu.Unlock()
+				if !died {
+					l.ended(unit, err)
+				}
+			}
+		}()
+	}
+	for _, unit := range names {
+		jobs <- unit
+	}
+	close(jobs)
+	wait.Wait()
+	if dead != nil {
+		return worked, failures, dead
+	}
+	if l.moved[s.name] {
+		if err := l.twinsMoved(ctx, s); err != nil {
+			return worked, failures, err
+		}
+		delete(l.moved, s.name)
+	}
+	return worked, failures, nil
+}
+
+// known notes that a file is loaded, for how far its source is.
+func (l *loader) known(f rawFile) {
+	if !f.source.live {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	at := l.newest[f.source.name]
+	at.known = max(at.known, f.ns)
+	l.newest[f.source.name] = at
+}
+
+// behind gives the newest raw file and the newest loaded one of the source that is furthest
+// behind, or of the one with the newest file when none is. One that fetches the past has files of
+// any day at any time and is never behind: what fails there is a problem by name.
+func (l *loader) behind() (raw, known uint64) {
+	for _, at := range l.newest {
+		late, most := at.raw-min(at.raw, at.known), raw-min(raw, known)
+		if late > most || (late == most && at.raw > raw) {
+			raw, known = at.raw, at.known
+		}
+	}
+	return raw, known
+}
+
+// how far a source is: the receive times of its newest raw file and of its newest loaded one.
+type newest struct{ raw, known uint64 }
 
 // unit handles the files of one stream and hour. `state` is read only: it belongs to all workers.
 // A key that is loaded and that the list did not name is left alone: raw files are never
@@ -271,9 +413,7 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 			continue
 		}
 		worked = true
-		l.mu.Lock()
-		l.newestKnown = max(l.newestKnown, f.ns)
-		l.mu.Unlock()
+		l.known(f)
 	}
 	return worked, failed
 }
@@ -287,6 +427,8 @@ func (l *loader) start(ctx context.Context) error {
 		return wrongSetting{"the loader has no list of the series that are kept shut: seal.go"}
 	}
 	l.failing, l.failed, l.checked = map[string]int{}, map[string]string{}, map[string]time.Time{}
+	l.newest, l.ready, l.moved = map[string]newest{}, map[string]bool{}, map[string]bool{}
+	l.past, l.pastAt = map[string][]time.Time{}, map[string]time.Time{}
 	l.db.settings = loaderSettings
 	if err := l.endLeftovers(ctx); err != nil {
 		return err
@@ -334,8 +476,12 @@ func (l *loader) round(ctx context.Context) (worked bool, err error) {
 			scopes = append(scopes, scope{at.Truncate(24 * time.Hour), at.Hour()})
 		}
 	}
+	days, err := l.backlogDays(ctx)
+	if err != nil {
+		return false, err
+	}
 	backlog := time.Time{}
-	for day := l.today().AddDate(0, 0, -2); !day.Before(l.first()); day = day.AddDate(0, 0, -1) {
+	for _, day := range days {
 		if now.Sub(l.checked[day.Format(time.DateOnly)]) >= backlogEvery {
 			backlog = day
 			scopes = append(scopes, scope{day, -1})
@@ -380,15 +526,60 @@ func (l *loader) readSealAgain() error {
 	return nil
 }
 
-// first is the earliest day that any source has files of.
-func (l *loader) first() time.Time {
-	first := l.today()
+// backlogDays gives the days before yesterday that can have files, the newest first. What is recorded
+// while it happens has files of every day since its first. What fetches the past can have some of
+// any day in years, so only the days that it has are looked at: a walk over thousands of empty days
+// asks ClickHouse so fast that its own log falls behind, and the door waits for that log.
+func (l *loader) backlogDays(ctx context.Context) ([]time.Time, error) {
+	yesterday := l.today().AddDate(0, 0, -1)
+	there := map[time.Time]bool{}
 	for _, s := range l.sources {
-		if s.since.Before(first) {
-			first = s.since
+		if s.live {
+			for day := s.since; day.Before(yesterday); day = day.AddDate(0, 0, 1) {
+				there[day] = true
+			}
+			continue
+		}
+		if l.now().Sub(l.pastAt[s.name]) >= pastEvery {
+			days, err := l.pastDays(ctx, s)
+			var no *refused
+			if err != nil && (killed(ctx, err) || !errors.As(err, &no)) {
+				return nil, err
+			}
+			l.ended("the days of the source "+s.name, err)
+			if err == nil {
+				l.past[s.name], l.pastAt[s.name] = days, l.now()
+			}
+		}
+		for _, day := range l.past[s.name] {
+			if day.Before(yesterday) && !day.Before(s.since) {
+				there[day] = true
+			}
 		}
 	}
-	return first
+	days := make([]time.Time, 0, len(there))
+	for day := range there {
+		days = append(days, day)
+	}
+	sort.Slice(days, func(i, j int) bool { return days[i].After(days[j]) })
+	return days, nil
+}
+
+// pastDays lists the days of which a source has files.
+func (l *loader) pastDays(ctx context.Context, s *source) (days []time.Time, err error) {
+	var found []struct {
+		Day string `json:"day"`
+	}
+	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT DISTINCT extract(_path, '/date=([0-9-]{10})/') AS day FROM s3(%s, 'One') ORDER BY day",
+		text(l.set.url(s.bucket, s.prefix+"date=*/hour=*/stream="+s.streams+"/**"))), &found); err != nil {
+		return nil, fmt.Errorf("the list of the days of %s: %w", s.name, err)
+	}
+	for _, one := range found {
+		if day, err := time.Parse(time.DateOnly, one.Day); err == nil {
+			days = append(days, day)
+		}
+	}
+	return days, nil
 }
 
 // report writes the row that `lake health` reads: how far the loader is, and what keeps failing.
@@ -409,9 +600,10 @@ func (l *loader) report(ctx context.Context) error {
 	}
 	// Fields that nobody expected, in the files of today and yesterday. Converting a file again
 	// with SQL that knows the field takes it out of the sum.
+	raw, known := l.behind()
 	return l.db.run(ctx, fmt.Sprintf(`INSERT INTO lake_load.pass SELECT %d, %d, %d,
     (SELECT sum(unknown_fields) FROM lake.loaded_fast WHERE _partition_id >= '%s'), [%s]::Array(String)`,
-		l.now().UnixMilli(), l.newestRaw, l.newestKnown, l.today().AddDate(0, 0, -1).Format("20060102"), strings.Join(quoted, ", ")))
+		l.now().UnixMilli(), raw, known, l.today().AddDate(0, 0, -1).Format("20060102"), strings.Join(quoted, ", ")))
 }
 
 // run is `lake load`: it goes on until it is told to stop. ClickHouse may not be up yet, or go
@@ -443,10 +635,11 @@ func (l *loader) run(ctx context.Context) error {
 // tell writes a problem where `lake health` reads it, for a loader that cannot get as far as a
 // round's end. As well as it can: the problem may be ClickHouse itself, and the log has it too.
 func (l *loader) tell(ctx context.Context, problem string) {
+	raw, known := l.behind()
 	for _, statement := range []string{
 		"CREATE DATABASE IF NOT EXISTS " + ownDB,
 		passTable,
-		fmt.Sprintf("INSERT INTO lake_load.pass SELECT %d, %d, %d, 0, [%s]", l.now().UnixMilli(), l.newestRaw, l.newestKnown, text(problem)),
+		fmt.Sprintf("INSERT INTO lake_load.pass SELECT %d, %d, %d, 0, [%s]", l.now().UnixMilli(), raw, known, text(problem)),
 	} {
 		if err := l.db.run(ctx, statement); err != nil {
 			log.Printf("the problem could not be written down for lake health: %v", err)
