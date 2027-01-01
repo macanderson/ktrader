@@ -10,12 +10,10 @@
  * missed and how often the judge says that it errs are all arguments.
  *
  * Decided by the agent that built it, 31 December 2026 (no ADR number: cloud session):
- * - A fake that passes puts results in doubt at once, also when it may have been luck. A judge whose bar
- *   counts every reading (`tries.ts`) lets one of a whole batch through once in many batches. One that
- *   does not count them is what this is here to find.
- * - "More often than the stated rate" means more fakes passed than rate times fakes and `margin` on top. Left
- *   out, the margin is nothing, and a judge that errs just as often as it says is switched off sooner or later.
- *   `PROGRAM_BATCH` in `settings.ts` holds the one that was tested.
+ * - Changed by the lead session on 1 January 2027: a batch is in doubt when more of its fakes pass than the
+ *   stated rate and luck explain, no longer with the first one. Luck is `margin` times the root of the number that
+ *   is expected, since it grows with that root: a fixed number would end an honest judge sooner or later. Left
+ *   out, the margin is nothing. `PROGRAM_BATCH` in `settings.ts` holds the one that was tested.
  * - A plant is missed twice when the same plant is missed in two checks with no find between them.
  */
 import type { MarketBars } from "../backtest"
@@ -302,17 +300,22 @@ export interface Review {
   putInAgain: string[]
 }
 
+const isBeyondLuck = (
+  passed: number,
+  expected: number,
+  margin: number
+): boolean => passed > expected + margin * Math.sqrt(Math.max(1, expected))
+
 /**
- * What all checks of one version of the judge say, the oldest first. A check is good when no fake
- * passed or broke and no plant was missed. `misses` is how many times in a row a plant is missed before results are in doubt.
- * `margin` is how many fakes may pass beyond the stated rate, over all checks, before the first reading is off.
+ * What all checks of one version of the judge say, the oldest first. A check is good when no more fakes passed
+ * than luck explains, none broke and no plant was missed. `misses` is how many times in a row a plant is missed
+ * before results are in doubt. Too many fakes in one check, or in all of them together, switch the first reading off.
  */
 export function reviewChecks(
   checks: readonly PlantCheck[],
   { misses, margin = 0 }: { misses: number; margin?: number }
 ): Review {
-  if (!(margin >= 0))
-    throw new RangeError("The margin is a number of fakes, zero or more.")
+  if (!(margin >= 0)) throw new RangeError("The margin is zero or more.")
   if (!Number.isInteger(misses) || misses < 1)
     throw new RangeError(
       "A plant is missed at least once before it says anything."
@@ -334,10 +337,16 @@ export function reviewChecks(
       missed.set(name, (missed.get(name) ?? 0) + 1)
     passed += check.fakesPassed.length
     expected += check.statedRate * check.fakes
-    isOff ||= passed > expected + margin
+    const ofThis = check.statedRate * check.fakes
+    const isOver =
+      isBeyondLuck(check.fakesPassed.length, ofThis, margin) ||
+      isBeyondLuck(passed, expected, margin)
+    isOff ||= isOver
 
     const why = [
-      ...check.fakesPassed.map((name) => `The fake "${name}" passed.`),
+      ...(isOver
+        ? check.fakesPassed.map((name) => `The fake "${name}" passed.`)
+        : []),
       ...check.plantsMissed
         .filter((name) => (missed.get(name) ?? 0) >= misses)
         .map(
@@ -352,10 +361,7 @@ export function reviewChecks(
       open.why.push(...why)
     }
     // A plant that was missed before and is not in this check is still out.
-    if (
-      check.fakesPassed.length + check.fakesBroken.length === 0 &&
-      missed.size === 0
-    ) {
+    if (!isOver && check.fakesBroken.length === 0 && missed.size === 0) {
       if (open !== null) open.before = check.at
       open = null
       good = check.at

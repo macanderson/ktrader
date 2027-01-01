@@ -169,17 +169,19 @@ describe("the book", () => {
     expect(bookOf(lines, settings).candidates.get("b")?.place).toBe(2)
   })
 
-  it("doubts a batch in which a fake passed, and lets it be read again on its days", () => {
+  it("doubts a batch whose plant was missed twice, and lets it be read again on its days", () => {
+    const missed = { plantsFound: [], plantsMissed: ["p"] }
     const lines: JudgeLine[] = [
       ...frozen,
-      ...reading(1, daysFrom(0), { a: "passed" }, { fakesPassed: ["f"] }),
+      ...reading(1, daysFrom(0), { a: "passed" }, missed),
+      ...reading(2, daysFrom(20), { b: "passed" }, missed),
     ]
     expect(bookOf(lines, settings).candidates.get("a")).toMatchObject({
       state: "in doubt",
       isForward: false,
     })
     expect(readingProblem(lines, "a", daysFrom(0), settings)).toBeNull()
-    const again = [...lines, ...reading(2, daysFrom(0), { a: "passed" })]
+    const again = [...lines, ...reading(3, daysFrom(0), { a: "passed" })]
     expect(bookOf(again, settings).candidates.get("a")).toMatchObject({
       state: "passed",
       isForward: true,
