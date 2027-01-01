@@ -26,12 +26,18 @@ import { logError } from "../../../server/log"
 import { isGivenBy } from "../../../server/record/giver"
 import {
   append,
+  type Line,
   newestLines,
   noteHead,
   withOutcomes,
 } from "../../../server/record/record"
 import type { CommandEntry } from "../../bot/api"
-import { newestEntries, type NewestEntries } from "../bot/newest-entries"
+import {
+  type EntriesAsked,
+  isAsked,
+  newestEntries,
+  type NewestEntries,
+} from "../bot/newest-entries"
 
 export interface ListLogEntry extends Pick<CommandEntry, "by" | "caller"> {
   id: string
@@ -97,17 +103,20 @@ export type ListChanges = NewestEntries<ListLogEntry> | { state: "unreachable" }
 export async function readListChanges(
   store: DocumentStore,
   viewer: Viewer,
-  most: number
+  most: number,
+  only?: EntriesAsked<ListLogEntry>
 ): Promise<ListChanges> {
   const folder = listRecord(viewer)
   try {
+    const asked = isAsked(only)
+    // What was not asked for takes no room, in the record as in the months before it.
+    const counting = (lines: readonly Line[]) =>
+      withOutcomes(lines, "change").filter(
+        (entry) => isEntry(entry) && asked(entry)
+      )
     const [record, before] = await Promise.all([
-      newestLines(
-        store,
-        folder,
-        (lines) => lines.filter(({ kind }) => kind === "change").length >= most
-      ),
-      newestEntries(store, monthsOf(viewer), monthOf, most),
+      newestLines(store, folder, (lines) => counting(lines).length >= most),
+      newestEntries(store, monthsOf(viewer), monthOf, most, only),
     ])
     if (record.state === "damaged") return record
     if (before.state === "damaged") return before
@@ -116,7 +125,7 @@ export async function readListChanges(
     // While a new version of the web app takes over, both can be written to for a moment.
     return {
       state: "ready",
-      entries: [...entries, ...before.entries]
+      entries: [...entries.filter(asked), ...before.entries]
         .sort((a, b) => b.ts - a.ts)
         .slice(0, most),
     }

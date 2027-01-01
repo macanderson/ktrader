@@ -9,10 +9,14 @@
 // before any view reads them from the fast table.
 //
 //	wider     fill the new days, note the new first day, then draw the views
-//	narrower  draw the views, take the old days off the fast disk, then note
+//	narrower  draw the views, note the new first day, then take the old days off the fast disk
 //
 // Killed anywhere, the note names a day from which on the fast table is whole, and the views
 // read no earlier day from it. Once a UTC day the window moves on by one day: `slide`.
+//
+// A window belongs to one UTC day (`loader.day`), and only `window` and `rebuild` take a new one
+// from the clock. So a file that is loaded just after midnight still goes where the note and the
+// views have its day, until the next round moves all three.
 package main
 
 import (
@@ -27,13 +31,13 @@ import (
 const fastFromTable = `CREATE TABLE IF NOT EXISTS lake_load.fast_from (name String, first Date, at DateTime64(9, 'UTC')) ENGINE = MergeTree ORDER BY (name, at)`
 
 // firstFast is the first day whose files lie in a table's fast part: the newest `days` days,
-// today included. With 0 days it is tomorrow, and nothing lies there.
+// the window's own day included. With 0 days it is the day after, and nothing lies there.
 func (l *loader) firstFast(t table) time.Time {
 	days := l.set.fastDays
 	if t.book {
 		days = l.set.fastBookDays
 	}
-	return l.today().AddDate(0, 0, 1-days)
+	return l.day.AddDate(0, 0, 1-days)
 }
 
 func (l *loader) inFast(t table, f rawFile) bool {
@@ -63,6 +67,7 @@ func (l *loader) fastFrom(ctx context.Context) (map[string]time.Time, error) {
 
 // window makes the fast tables and the views fit the window that the settings name today.
 func (l *loader) window(ctx context.Context) error {
+	l.day = l.today()
 	from, err := l.fastFrom(ctx)
 	if err != nil {
 		return err
@@ -90,17 +95,18 @@ func (l *loader) window(ctx context.Context) error {
 	if err := l.views(ctx); err != nil {
 		return err
 	}
-	if err := l.trim(ctx); err != nil {
-		return err
+	// Before `trim`: a note that still named a day which is off the fast disk would keep a later
+	// start with a wider window from filling it.
+	if changed {
+		var all []table
+		for _, s := range l.sources {
+			all = append(all, s.tables...)
+		}
+		if err := l.noteFastFrom(ctx, all); err != nil {
+			return err
+		}
 	}
-	if !changed {
-		return nil
-	}
-	var all []table
-	for _, s := range l.sources {
-		all = append(all, s.tables...)
-	}
-	return l.noteFastFrom(ctx, all)
+	return l.trim(ctx)
 }
 
 func (l *loader) noteFastFrom(ctx context.Context, tables []table) error {
@@ -157,8 +163,8 @@ func (l *loader) slide(ctx context.Context) error {
 	return l.window(ctx)
 }
 
-// trim takes the days before the fast window off the fast disk. Only after `views`: a day is
-// in the view at every moment, first from the fast table and then from the bucket.
+// trim takes the days before the fast window off the fast disk. Only after `views` and the note:
+// a day is in the view at every moment, first from the fast table and then from the bucket.
 func (l *loader) trim(ctx context.Context) error {
 	var old []struct {
 		Database string `json:"database"`

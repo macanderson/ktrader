@@ -22,7 +22,17 @@ import {
   type ExperimentStatus,
   type ExperimentVerdict,
 } from "@ktrader/core/experiments"
-import { and, asc, eq, getTableColumns, ilike, or, type SQL } from "drizzle-orm"
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  ilike,
+  or,
+  type SQL,
+} from "drizzle-orm"
 
 import { type Db, sqlState } from "./client"
 import {
@@ -260,3 +270,22 @@ export const listExperiments = (
       )
   )
 }
+
+export interface SubjectCount {
+  subject: string
+  experiments: number
+}
+
+/** Every subject with how many experiments it has, the one with the most first. */
+export const countExperiments = (
+  db: Db,
+  viewer: Viewer
+): Promise<SubjectCount[] | NoExperimentRegistry> =>
+  orNoRegistry(
+    db
+      .select({ subject: experiments.subject, experiments: count() })
+      .from(experiments)
+      .where(mine(viewer))
+      .groupBy(experiments.subject)
+      .orderBy(desc(count()), asc(experiments.subject))
+  )

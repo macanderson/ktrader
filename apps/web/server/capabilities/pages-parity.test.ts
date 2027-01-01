@@ -89,6 +89,21 @@ const PAGES: Record<
     reader: "candidatesPage",
     loader: "shepherd/candidates.ts",
   },
+  experiments: {
+    names: ["experiments_list"],
+    reader: "experimentsPage",
+    loader: "research/load.ts",
+  },
+  experiment: {
+    names: ["experiment_read"],
+    reader: "experimentWith",
+    loader: "research/load.ts",
+  },
+  changes: {
+    names: ["changes_list"],
+    reader: "readChangeLog",
+    loader: "research/load.ts",
+  },
   backtest: { names: ["backtest_setup"], reader: "readSetup" },
   journal: { names: ["journal_read"], reader: "readJournal" },
   lab: { names: ["lab_read"], reader: "readLab" },

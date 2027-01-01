@@ -4,6 +4,7 @@ import { backtestReaders } from "./backtests"
 import { botListChanges, botListReaders } from "./bot-list"
 import { candidateChanges } from "./candidates"
 import { candidateReaders } from "./candidates-read"
+import { changeReaders } from "./change-log"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
 import { codingChanges, codingReaders } from "./coding"
@@ -24,6 +25,7 @@ export const READERS: Readers = {
   ...backtestReaders,
   ...candidateReaders,
   ...experimentReaders,
+  ...changeReaders,
   ...codingReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,

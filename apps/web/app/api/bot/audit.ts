@@ -41,12 +41,13 @@ import type { BotOwner } from "../../bot/side"
 import { isGivenBy } from "../../../server/record/giver"
 import {
   append,
+  type Line,
   newestLines,
   noteHead,
   withOutcomes,
   type Written,
 } from "../../../server/record/record"
-import { newestEntries } from "./newest-entries"
+import { type EntriesAsked, isAsked, newestEntries } from "./newest-entries"
 
 interface CommandFile {
   /** Oldest first. */
@@ -165,16 +166,19 @@ export async function recordOutcome(
 export async function readCommands(
   store: DocumentStore,
   owner: BotOwner,
-  most: number
+  most: number,
+  only?: EntriesAsked<CommandEntry>
 ): Promise<Exclude<CommandList, { state: "unreachable" }>> {
   const folder = commandRecord(owner)
+  const asked = isAsked(only)
+  // What was not asked for takes no room, in the record as in the months before it.
+  const counting = (lines: readonly Line[]) =>
+    withOutcomes(lines, "command").filter(
+      (entry) => isEntry(entry) && asked(entry)
+    )
   const [record, before] = await Promise.all([
-    newestLines(
-      store,
-      folder,
-      (lines) => lines.filter(({ kind }) => kind === "command").length >= most
-    ),
-    newestEntries(store, monthsOf(owner), monthOf, most),
+    newestLines(store, folder, (lines) => counting(lines).length >= most),
+    newestEntries(store, monthsOf(owner), monthOf, most, only),
   ])
   if (record.state === "damaged") return record
   if (before.state === "damaged") return before
@@ -183,7 +187,7 @@ export async function readCommands(
   // While a new version of the web app takes over, both can be written to for a moment.
   return {
     state: "ready",
-    entries: [...entries, ...before.entries]
+    entries: [...entries.filter(asked), ...before.entries]
       .sort((a, b) => b.ts - a.ts)
       .slice(0, most),
   }
