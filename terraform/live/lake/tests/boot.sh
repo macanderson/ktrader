@@ -18,7 +18,8 @@ as_root() { if ((EUID == 0)); then "$@"; else sudo "$@"; fi; }
 tidy() {
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
   [[ -z $disk ]] || as_root losetup --detach "$disk" || true
-  rm -rf "$work"
+  # The machine wrote files of its own users into the folder of its S3.
+  as_root rm -rf "$work"
 }
 trap tidy EXIT
 inside() { docker exec "${proxy[@]}" "$name" "$@"; }
