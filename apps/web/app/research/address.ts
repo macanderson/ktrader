@@ -36,6 +36,9 @@ export const ALL_EXPERIMENTS: ExperimentsAsked = {
   before: null,
 }
 
+/** Where the experiments are shown. The links of a list and of an experiment stay in there. */
+export type ExperimentsHome = "/research" | "/lab"
+
 export type Params = Readonly<Record<string, string | string[] | undefined>>
 
 /** As long as `experiments_list` takes. */
@@ -88,10 +91,11 @@ const addressOf = (
 
 export const experimentsPath = (
   asked: Partial<ExperimentsAsked> = {},
-  practice = false
+  practice = false,
+  home: ExperimentsHome = "/research"
 ): Route =>
   addressOf(
-    "/research",
+    home,
     {
       text: asked.text ?? null,
       subject: asked.subject ?? null,
@@ -102,8 +106,11 @@ export const experimentsPath = (
     practice
   )
 
-export const experimentPath = (id: string, practice = false): Route =>
-  addressOf(`/research/experiments/${id}`, {}, practice)
+export const experimentPath = (
+  id: string,
+  practice = false,
+  home: ExperimentsHome = "/research"
+): Route => addressOf(`${home}/experiments/${id}`, {}, practice)
 
 export const changesPath = (
   before: string | null = null,

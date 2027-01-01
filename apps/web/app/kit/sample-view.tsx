@@ -36,6 +36,7 @@ import { NOT_TRADED } from "@/app/trading/model"
 import { type Live, LiveProvider } from "@/components/live-provider"
 import { HourLive } from "@/components/contract/hour-live"
 import { UpDownLive } from "@/components/contract/up-down-live"
+import { LabHeader } from "@/components/lab/header"
 import { PageHeader } from "@/components/page-header"
 import { StatusBar } from "@/components/shell/status-bar"
 import {
@@ -51,7 +52,7 @@ import {
   JournalSkeleton,
   JournalView,
 } from "@/components/views/journal"
-import { LabHeader, LabSkeleton, LabView } from "@/components/views/lab"
+import { LabSkeleton, LabView } from "@/components/views/lab"
 import { MarketList, MarketsSkeleton } from "@/components/views/markets"
 import { NewsHeader, NewsSkeleton, NewsView } from "@/components/views/news"
 import {
@@ -151,7 +152,7 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
   ),
   lab: (
     <>
-      <LabHeader />
+      <LabHeader tab="odds" />
       <LabView scores={sampleScoreLines} />
     </>
   ),
