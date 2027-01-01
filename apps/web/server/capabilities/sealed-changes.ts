@@ -86,7 +86,10 @@ const KEPT = "Not shown to an agent"
 /** What was sent, field by field. A text in its place when none of it may be shown. */
 const inputShown = ({ fields }: AnyLogRule, input: unknown): unknown => {
   const sent = Object.entries(fieldsOf(input))
-  return sent.length > 0 && sent.every(([field]) => fields[field] !== "shown")
+  // Something that is no object can hold any words.
+  const isOther = typeof input !== "object" || input === null
+  return isOther ||
+    (sent.length > 0 && sent.every(([field]) => fields[field] !== "shown"))
     ? SEALED_TEXT
     : Object.fromEntries(
         sent.map(([field, value]) => [

@@ -56,7 +56,7 @@ export const researchCapabilities = {
       })
       .refine(
         ({ id: _, ...changes }) =>
-          Object.values(changes).some((value) => value !== undefined),
+          Object.values<unknown>(changes).some((value) => value !== undefined),
         "Send at least one field to change, such as killIf."
       ),
   }),
@@ -276,7 +276,8 @@ export const researchCapabilities = {
       strategyId,
       body: z.record(z.string(), z.unknown()),
       name: experimentText(200).describe("What sets it apart, in a few words."),
-      note: experimentText(4_000).default(""),
+      // Not `experimentText`: what is written down is read again by this, its default too.
+      note: z.string().trim().max(4_000).default(""),
       parentVersionId: versionId("The version that it was made from.")
         .nullable()
         .default(null),

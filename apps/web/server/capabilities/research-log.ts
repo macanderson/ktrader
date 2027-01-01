@@ -43,7 +43,8 @@ const byField =
   (field: string) =>
   (sent: Readonly<Record<string, unknown>>): About | null => {
     const id = sent[field]
-    return id === null || id === undefined ? null : { id: String(id) }
+    // Without the field nobody knows what it is about, so it is kept: see `isKept`.
+    return id === null ? null : { id: String(id) }
   }
 
 /** As `EXPERIMENT_SEAL` has them. */

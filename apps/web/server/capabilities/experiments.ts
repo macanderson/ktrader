@@ -139,10 +139,7 @@ function clashRefusal(
  * Whether the same call was sent twice: the experiment that stands in the way is the very one
  * that was asked for. Then nothing is refused, and nothing changes.
  */
-const isSentAgain = (
-  clash: ExperimentClash,
-  { id }: ExperimentWish
-): clash is Extract<ExperimentClash, { kind: "tested_already" }> =>
+const isSentAgain = (clash: ExperimentClash, { id }: ExperimentWish): boolean =>
   clash.kind === "tested_already" && clash.experiment.id === id
 
 const sentAgain = (one: Experiment): string =>
@@ -304,7 +301,8 @@ export const experimentChanges: Pick<
       )
       if (answer === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
       if (!answer.registered)
-        return isSentAgain(answer.clash, wish)
+        return answer.clash.kind === "tested_already" &&
+          isSentAgain(answer.clash, wish)
           ? yes(sentAgain(answer.clash.experiment))
           : clashRefusal(answer.clash, wish)
       // It is registered, so nothing here may turn it into a failure.

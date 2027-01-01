@@ -143,6 +143,9 @@ export async function openTestDatabase(
     postgres,
     connections: () => connections,
     async close() {
+      // A statement that failed is answered before Postgres is ready again, and closing it in
+      // between throws. One that succeeds is answered after that.
+      await pool.query("select 1").catch(() => undefined)
       await pool.end()
       await postgres.close()
     },
