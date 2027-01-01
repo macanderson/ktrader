@@ -736,7 +736,10 @@ describe("an agent that asks about the sealed weeks in another way", () => {
 
   it("is told which fields of it are kept back", async () => {
     expect(await read("experiment_read", { id: SAMPLE.id })).toMatchObject({
-      withheld: expect.arrayContaining(["decides.bar", "seenBefore"]) as unknown,
+      withheld: expect.arrayContaining([
+        "decides.bar",
+        "seenBefore",
+      ]) as unknown,
     })
     const stored = await readExperiment(test.db, OWNER, SAMPLE.id)
     expect(stored).toMatchObject({ status: "planned" })
