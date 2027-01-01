@@ -63,8 +63,11 @@ export function AgentPanel() {
           />
         }
       >
-        <KaiMark className="sm:hidden" />
-        <KaiName className="h-4 max-sm:hidden" />
+        {/* The button makes an svg without a `size-` class 16 by 16. */}
+        <KaiMark className="size-5 sm:hidden" />
+        <span aria-hidden="true" className="max-sm:hidden">
+          <KaiName className="size-auto h-4" />
+        </span>
         <span className="sr-only">{"kAI, the agent"}</span>
       </SheetTrigger>
       <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
