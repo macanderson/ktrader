@@ -1202,7 +1202,8 @@ ended: a run that found the work done ends as well as one that did it.
 The process (`self-learning-process.ts`) is given the file store's token and no other
 secret. It is last in line for the processor and the first to go when the container's memory
 runs out. The status says so then (`learnerOutOfMemoryTs`), and the server sends a message. What the datasets hold it takes from there. The rest it reads from Kalshi's public API,
-from the bot's address and at the pace of the jobs, a tenth of what Kalshi allows an address.
+from the bot's address and always at 20 tokens a second, a tenth of what Kalshi allows an address
+(`steadyBulkRest`). The jobs of the web app can be faster, the process beside the bot never is.
 It keeps the parts of a day that it has read (`jobs/parts/`), and the history job uses them. Orders are counted by account, so it takes no room from
 them. The bot ends it when a turn takes too long, and it ends with the bot. Whatever happens
 to it, the bot trades on with what was learned last and says so in its log, once an hour at

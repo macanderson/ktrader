@@ -3,8 +3,14 @@ import { ChevronLeftIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
-import { experimentsPath } from "@/app/research/address"
-import { daysWords, variationParts } from "@/app/research/words"
+import { experimentPath, experimentsPath } from "@/app/research/address"
+import {
+  daysWords,
+  followedWords,
+  growthWords,
+  placeWords,
+  variationParts,
+} from "@/app/research/words"
 import { ExperimentState } from "@/components/views/experiments"
 import { dayAndTime } from "@/lib/records"
 import type { WholeExperiment } from "@/server/capabilities/experiments-read"
@@ -51,9 +57,41 @@ export function ExperimentView({
           >
             {one.subject}
           </Link>
-          <span>Registered {timeOf(one.registered)}</span>
-          <span>Last changed {timeOf(one.changed)}</span>
+          {one.imported === null ? (
+            <>
+              <span>
+                Registered {timeOf(one.registered)}
+                {one.by !== null && ` by ${one.by}`}
+              </span>
+              <span>Last changed {timeOf(one.changed)}</span>
+            </>
+          ) : (
+            <span>Written down on {one.imported.date}</span>
+          )}
         </div>
+        {one.imported !== null && (
+          <div className="max-w-[75ch] text-ui text-muted-foreground">
+            <p className="break-words">
+              From the old record: {placeWords(one.imported)}.
+              {one.imported.fromSealedWeeks && " From the sealed weeks."}
+              <Explain about="From the old record" className="ml-1">
+                It was done before experiments were registered. Its hypothesis
+                was not written down here before its result.
+              </Explain>
+            </p>
+            {one.imported.partOf !== undefined && (
+              <p className="mt-1">
+                Part of{" "}
+                <Link
+                  href={experimentPath(one.imported.partOf, isPractice)}
+                  className="rounded-md break-all underline underline-offset-4 touch-target hover:text-foreground"
+                >
+                  {one.imported.partOf}
+                </Link>
+              </p>
+            )}
+          </div>
+        )}
       </header>
       <div className="grid max-w-[75ch] gap-6">
         <Part title="Question">{one.question}</Part>
@@ -64,6 +102,19 @@ export function ExperimentView({
           {one.hypothesis}
         </Part>
         <Part title="Result">{one.result ?? "No result yet."}</Part>
+        <Part
+          title="Growth"
+          explain="How an account would grow with it, a day and a week. Many experiments measure something else, such as cents a contract, and have no growth."
+        >
+          {one.percentADay === null
+            ? "Not measured."
+            : `${growthWords(one.percentADay)}.`}
+        </Part>
+        <Part title="What followed">
+          {one.followed === null
+            ? "Not written down."
+            : followedWords(one.followed)}
+        </Part>
         <Part
           title="Luck alone"
           explain="How likely luck alone does as well, after all the versions that were tried. The more versions, the easier it is for one of them to look good by chance."
@@ -92,6 +143,37 @@ export function ExperimentView({
                 </React.Fragment>
               ))}
             </dl>
+          </section>
+        )}
+        {one.lines > 0 && (
+          <section>
+            <h3 className="font-semibold">In the old record</h3>
+            <Link
+              href={experimentsPath({ partOf: one.id }, isPractice)}
+              className="mt-1 inline-flex min-h-6 items-center rounded-md text-ui underline underline-offset-4 touch-target"
+            >
+              {one.lines === 1
+                ? "1 line of this study"
+                : `${one.lines} lines of this study`}
+            </Link>
+          </section>
+        )}
+        {one.repeats.length > 0 && (
+          <section>
+            <div className="flex items-center gap-1">
+              <h3 className="font-semibold">Refused as a repeat</h3>
+              <Explain about="Refused as a repeat">
+                Somebody asked to register the same test again. It was refused,
+                because this one tested it already.
+              </Explain>
+            </div>
+            <ul className="mt-1 grid gap-1 text-ui">
+              {one.repeats.map(({ id, title, time, by }) => (
+                <li key={id} className="break-words tabular-nums">
+                  {title}, {timeOf(time)}, by {by}
+                </li>
+              ))}
+            </ul>
           </section>
         )}
         {links.length > 0 && (

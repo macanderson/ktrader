@@ -9,11 +9,21 @@ import {
 } from "@ktrader/core/experiments"
 import type { Route } from "next"
 
+/** The state of an experiment that somebody asked to register again. It has one of the others too. */
+export const REPEATED = "repeated"
+export type AskedStatus = ExperimentStatus | typeof REPEATED
+export const ASKED_STATUSES: readonly AskedStatus[] = [
+  ...EXPERIMENT_STATUSES,
+  REPEATED,
+]
+
 /** Null is no filter, and the newest. */
 export interface ExperimentsAsked {
   text: string | null
   subject: string | null
-  status: ExperimentStatus | null
+  status: AskedStatus | null
+  /** The study whose lines in the old record are asked for. */
+  partOf: string | null
   /** `older` of the page before. */
   before: string | null
 }
@@ -22,6 +32,7 @@ export const ALL_EXPERIMENTS: ExperimentsAsked = {
   text: null,
   subject: null,
   status: null,
+  partOf: null,
   before: null,
 }
 
@@ -49,11 +60,13 @@ export const isPractice = ({ practice }: Params): boolean =>
 /** Turns the page's address into a request. Anything unknown means no filter. */
 export function experimentsAsked(params: Params): ExperimentsAsked {
   const subject = one(params, "subject")
+  const partOf = one(params, "study")
   const status = one(params, "state")
   return {
     text: one(params, "text")?.slice(0, MOST_TEXT) ?? null,
     subject: subject !== null && EXPERIMENT_SLUG.test(subject) ? subject : null,
-    status: EXPERIMENT_STATUSES.find((each) => each === status) ?? null,
+    status: ASKED_STATUSES.find((each) => each === status) ?? null,
+    partOf: partOf !== null && EXPERIMENT_SLUG.test(partOf) ? partOf : null,
     before: beforeIn(params),
   }
 }
@@ -83,6 +96,7 @@ export const experimentsPath = (
       text: asked.text ?? null,
       subject: asked.subject ?? null,
       state: asked.status ?? null,
+      study: asked.partOf ?? null,
       before: asked.before ?? null,
     },
     practice
