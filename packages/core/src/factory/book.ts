@@ -101,6 +101,9 @@ export interface ForwardLine extends Line {
   /** The candidates that have earned their place by then, and those whose test has ended. */
   earned: readonly string[]
   stopped: readonly string[]
+  /** Those whose live days agree with their first reading, and those whose days do not: `agreement.ts`. */
+  agreed: readonly string[]
+  doubted: readonly string[]
   /** Those whose days are not all there. Nothing is said of them. */
   missing: readonly { id: string; why: string }[]
   numbers: unknown
@@ -113,6 +116,8 @@ export interface WitnessLine extends Line {
   of: number
   words: readonly { id: string; word: Word }[]
   earned: readonly string[]
+  agreed: readonly string[]
+  doubted: readonly string[]
 }
 
 export type JudgeLine =
@@ -135,6 +140,11 @@ export interface Standing {
   admittedAt: number | null
   /** Whether it takes part in the forward judge now. */
   isForward: boolean
+  /**
+   * What the judge lets it in to. A first reading is enough for paper. Real money also needs live days that agree
+   * with it. It is a word for whoever picks strategies, and it holds up no bot.
+   */
+  admittedTo: "paper" | "real money" | null
 }
 
 export interface Book {
@@ -170,6 +180,26 @@ const isInDoubt = (review: Review, { at }: ReadingLine): boolean =>
       at > (after ?? -Infinity) && at < (before ?? Infinity)
   )
 
+/**
+ * The readings, by `at`, that a later forward line has put in doubt: one of those that they admitted did worse live.
+ * The days that they read may have been saved wrong, so everybody in them is in doubt and needs other days.
+ */
+function refutedIn(lines: readonly JudgeLine[]): Set<number> {
+  const admitting = new Map<string, number>()
+  const refuted = new Set<number>()
+  for (const line of lines) {
+    if (line.kind === "reading")
+      for (const { id, word } of line.results)
+        if (word === "passed") admitting.set(id, line.at)
+    if (line.kind === "forward")
+      for (const id of line.doubted) {
+        const at = admitting.get(id)
+        if (at !== undefined) refuted.add(at)
+      }
+  }
+  return refuted
+}
+
 /** All that the lines say, the oldest first. */
 export function bookOf(
   lines: readonly JudgeLine[],
@@ -187,6 +217,7 @@ export function bookOf(
       line.kind === "started" && line.isReplay ? [line.at] : []
     )
   )
+  const refuted = refutedIn(lines)
   let places = 0
   for (const [at, line] of lines.entries()) {
     // Frozen again for a later judge it starts anew. The days that it has read stay read: `openingsOn`.
@@ -201,10 +232,12 @@ export function bookOf(
         place: null,
         admittedAt: null,
         isForward: false,
+        admittedTo: null,
       })
     if (line.kind === "reading" && !replays.has(line.of)) {
       const review = reviews.get(line.form)
-      const isDoubted = !review || isInDoubt(review, line)
+      const isDoubted =
+        !review || isInDoubt(review, line) || refuted.has(line.at)
       // As the ledger stood then: a place that was given is never taken back.
       const then = reviewOf(lines.slice(0, at + 1), line.form, settings)
       const isOn = then.firstReading === "on" && !isInDoubt(then, line)
@@ -228,17 +261,25 @@ export function bookOf(
           one.admittedAt = line.at
         }
         one.isForward = one.place !== null && word === "passed" && !isDoubted
+        one.admittedTo = one.isForward ? "paper" : null
       }
     }
-    if (line.kind === "forward")
+    if (line.kind === "forward") {
+      for (const id of line.agreed) {
+        const one = candidates.get(id)
+        if (one?.admittedTo) one.admittedTo = "real money"
+      }
       for (const [state, ids] of [
         ["proven", line.earned],
         ["stopped", line.stopped],
       ] as const)
         for (const id of ids) {
           const one = candidates.get(id)
-          if (one?.isForward) one.state = state
+          if (!one?.isForward) continue
+          one.state = state
+          if (state === "stopped") one.admittedTo = null
         }
+    }
     if (line.kind === "witness") markDisputed(line, lines, candidates)
   }
   const review = reviews.get(settings.form)
@@ -246,6 +287,26 @@ export function bookOf(
     firstReading: review?.firstReading ?? "on",
     candidates,
   }
+}
+
+/** What was said of each candidate, in one text each. */
+function saidOf({
+  words,
+  earned,
+  agreed,
+  doubted,
+}: Pick<WitnessLine, "words" | "earned" | "agreed" | "doubted">): Map<
+  string,
+  string
+> {
+  const said = new Map<string, string>()
+  const add = (id: string, what: string): void =>
+    void said.set(id, `${said.get(id) ?? ""} ${what}`)
+  for (const { id, word } of words) add(id, word)
+  for (const id of earned) add(id, "earned")
+  for (const id of agreed) add(id, "agrees")
+  for (const id of doubted) add(id, "in doubt")
+  return said
 }
 
 function markDisputed(
@@ -258,15 +319,15 @@ function markDisputed(
       line.at === witness.of &&
       (line.kind === "reading" || line.kind === "forward")
   )
-  const said = new Map<string, string>()
-  if (done?.kind === "reading")
-    for (const { id, word } of done.results) said.set(id, word)
-  if (done?.kind === "forward")
-    for (const id of done.earned) said.set(id, "earned")
-  const seen = new Map<string, string>([
-    ...witness.words.map(({ id, word }) => [id, word] as const),
-    ...witness.earned.map((id) => [id, "earned"] as const),
-  ])
+  const nothing = { words: [], earned: [], agreed: [], doubted: [] }
+  const said = saidOf(
+    done?.kind === "reading"
+      ? { ...nothing, words: done.results }
+      : done?.kind === "forward"
+        ? { ...done, words: [] }
+        : nothing
+  )
+  const seen = saidOf(witness)
   for (const id of new Set([...said.keys(), ...seen.keys()])) {
     const one = candidates.get(id)
     if (one && said.get(id) !== seen.get(id)) one.isDisputed = true

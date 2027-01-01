@@ -40,3 +40,6 @@ export const PROGRAM_BATCH = {
   misses: 2,
   canaryBar: 3.82,
 } as const
+
+/** When live days are held against the first reading, and how many errors they may lie below it. Not found yet. */
+export const AGREEMENT = { days: 28, margin: 2 } as const

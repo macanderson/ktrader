@@ -122,6 +122,8 @@ describe("the book", () => {
       day: 0,
       earned: ["c"],
       stopped: [],
+      agreed: [],
+      doubted: [],
       missing: [],
       numbers: null,
     } as const
@@ -297,6 +299,47 @@ describe("the book", () => {
     })
   })
 
+  it("lets a first reading in to paper, and to real money once the live days agree", () => {
+    const lines: JudgeLine[] = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed", b: "passed", c: "broken" }),
+      ...reading(2, daysFrom(20), { c: "passed" }),
+    ]
+    const forward = (
+      at: number,
+      changes: Partial<Extract<JudgeLine, { kind: "forward" }>>
+    ): JudgeLine => ({
+      ...{ ...head, kind: "forward", at, day: 0, numbers: null },
+      ...{ earned: [], stopped: [], agreed: [], doubted: [], missing: [] },
+      ...changes,
+    })
+    const letIn = (all: readonly JudgeLine[]) =>
+      ["a", "b", "c"].map(
+        (id) => bookOf(all, settings).candidates.get(id)?.admittedTo
+      )
+    expect(letIn(lines)).toEqual(["paper", "paper", "paper"])
+    const agreed = [...lines, forward(3, { agreed: ["b"] })]
+    expect(letIn(agreed)).toEqual(["paper", "real money", "paper"])
+    expect(letIn([...agreed, forward(4, { stopped: ["b"] })])).toEqual([
+      ...["paper", null, "paper"],
+    ])
+    // Everybody that the same reading admitted read the same days. Nobody may read those again.
+    const doubted = [...agreed, forward(4, { doubted: ["a"] })]
+    expect(letIn(doubted)).toEqual([null, null, "paper"])
+    expect(bookOf(doubted, settings).candidates.get("b")).toMatchObject({
+      state: "in doubt",
+      isForward: false,
+    })
+    expect(readingProblem(doubted, "b", daysFrom(0), settings)).toContain(
+      "has read"
+    )
+    expect(readingProblem(doubted, "b", daysFrom(20), settings)).toBeNull()
+    const again = [...doubted, ...reading(5, daysFrom(40), { b: "passed" })]
+    expect(bookOf(again, settings).candidates.get("b")).toMatchObject({
+      ...{ place: 4, admittedAt: 5, admittedTo: "paper" },
+    })
+  })
+
   it("admits nobody whose orders wait", () => {
     const lines = [
       freeze("a", { orders: "wait" }),
@@ -378,6 +421,8 @@ describe("the book", () => {
         { id: "b", word: "not passed" },
       ],
       earned: [],
+      agreed: [],
+      doubted: [],
     }
     const { candidates } = bookOf([...lines, witness], settings)
     expect(candidates.get("a")?.isDisputed).toBe(false)

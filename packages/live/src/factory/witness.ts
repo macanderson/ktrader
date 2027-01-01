@@ -31,13 +31,15 @@ export async function witness(
     of,
     words: [],
     earned: [],
+    agreed: [],
+    doubted: [],
   }
   if (line?.kind === "forward") {
     const before = { ...open, lines: lines.slice(0, lines.indexOf(line)) }
-    return {
-      ...said,
-      earned: (await forwardTo(before, line.day))?.earned ?? [],
-    }
+    const again = await forwardTo(before, line.day)
+    if (!again) return said
+    const { earned, agreed, doubted } = again
+    return { ...said, earned, agreed, doubted }
   }
   const started = lines.find(
     (one) =>

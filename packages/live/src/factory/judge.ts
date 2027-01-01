@@ -7,6 +7,8 @@
  * answer that nobody counts. The ledger and the seals are asked before a day is opened, and the numbers can be
  * locked before there are any. Whoever reads what one of its family has read is told no more than that it may not.
  */
+import type { BacktestStats, BacktestTrade } from "@ktrader/core/backtest"
+import { agreementOf } from "@ktrader/core/factory/agreement"
 import { ThinDays, readBatch } from "@ktrader/core/factory/batch"
 import { bookOf, readingProblem, triesOn } from "@ktrader/core/factory/book"
 import type {
@@ -22,9 +24,10 @@ import type { ForwardCandidate } from "@ktrader/core/factory/forward"
 import type { BatchReading } from "@ktrader/core/factory/batch"
 import { ProgramError } from "@ktrader/core/factory/program"
 import type { ProgramRun } from "@ktrader/core/factory/program"
-import { couldSee } from "@ktrader/core/factory/reading"
+import { couldSee, wordOf } from "@ktrader/core/factory/reading"
 import {
   ACCEPTED_FALSE,
+  AGREEMENT,
   PROGRAM_BATCH,
   PROGRAM_JUDGE_FORM,
 } from "@ktrader/core/factory/settings"
@@ -255,6 +258,40 @@ export async function readForward(
   return forwardTo(setup, day)
 }
 
+const openedSince = (
+  { trades: markets }: Days,
+  trades: readonly BacktestTrade[],
+  from: number
+): BacktestTrade[] => {
+  const opened = new Map(markets.map((one) => [one.ticker, one.openTs]))
+  return trades.filter(({ ticker }) => (opened.get(ticker) ?? 0) >= from)
+}
+
+/**
+ * What the reading that admitted it at this moment showed. Run again, because the ledger holds the numbers locked.
+ * Throws when it is not what was read: then nothing can be compared.
+ */
+async function firstReadingOf(
+  setup: JudgeSetup,
+  frozen: FreezeLine,
+  admittedAt: number
+): Promise<BacktestStats> {
+  const { lines } = setup
+  const reading = lines.find(
+    (line) => line.kind === "reading" && line.at === admittedAt
+  )
+  if (reading?.kind !== "reading")
+    throw new Error("The ledger does not hold the reading that admitted it.")
+  const { days } = startedAt(lines, reading.of)
+  const found = await daysFor(setup, frozen, days)
+  const { trades } = runOn(setup, frozen, found, days.length)
+  const own = openedSince(found, trades, Math.min(...days))
+  const { word, stats } = wordOf(own, reading.tries, days.length)
+  if (word !== "passed")
+    throw new Error("Run again, its first reading does not pass.")
+  return stats
+}
+
 /** The same for the witness, who keeps no numbers. */
 export async function forwardTo(
   setup: JudgeSetup,
@@ -265,22 +302,26 @@ export async function forwardTo(
     throw new Error("A day is a whole UTC day that has ended.")
   const stopped: string[] = []
   const missing: { id: string; why: string }[] = []
+  const agreed: string[] = []
+  const doubted: string[] = []
   const candidates: ForwardCandidate[] = []
   let isChecked = false
   for (const one of bookOf(lines, BOOK).candidates.values()) {
     const { frozen, place, admittedAt, isForward } = one
     if (place === null || admittedAt === null || !isForward) continue
-    const first = Math.floor(admittedAt / DAY) * DAY
-    if (first > day) continue
+    const from = Math.floor(admittedAt / DAY) * DAY
+    if (from > day) continue
     if (!isChecked) checkMachine(setup, frozen)
     isChecked = true
     const days = Array.from(
-      { length: (day - first) / DAY + 1 },
-      (_, n) => first + n * DAY
+      { length: (day - from) / DAY + 1 },
+      (_, n) => from + n * DAY
     )
     let found: Days
+    let first: BacktestStats
     try {
       found = await daysFor(setup, frozen, days)
+      first = await firstReadingOf(setup, frozen, admittedAt)
     } catch (error) {
       const why = error instanceof Error ? error.message : "unknown"
       missing.push({ id: frozen.id, why })
@@ -298,6 +339,11 @@ export async function forwardTo(
         markets: found.trades,
         trades,
       })
+      const own = openedSince(found, trades, admittedAt)
+      const span = { admittedAt, until: day + DAY }
+      const answer = agreementOf(first, own, span, AGREEMENT)
+      if (answer !== null)
+        (answer === "agrees" ? agreed : doubted).push(frozen.id)
     } catch (error) {
       if (!(error instanceof ProgramError)) throw error
       stopped.push(frozen.id)
@@ -319,6 +365,8 @@ export async function forwardTo(
       one.earned && !one.stopped ? [one.entry] : []
     ),
     stopped: [...stopped, ...ended.map(({ entry }) => entry)],
+    agreed,
+    doubted,
     missing,
     numbers: numbersKey === null ? judged : sealNumbers(judged, numbersKey),
   }
