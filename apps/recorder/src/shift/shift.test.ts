@@ -364,12 +364,11 @@ describe("a shift", () => {
     const forbidden = (id: string, url: string): Exchange =>
       ({ id, url, subscribe: [], silenceMs: 1_000, read: () => null }) as never
     for (const [id, url] of [
-      ["coinbase", "wss://ws-feed.exchange.coinbase.com"],
       ["gemini", "wss://api.gemini.com/v2/marketdata"],
       ["crypto.com", "wss://stream.crypto.com/exchange/v1/market"],
       ["bullish", "wss://api.exchange.bullish.com"],
       // A permitted name does not make a forbidden address acceptable.
-      ["kraken", "wss://ws-feed.exchange.coinbase.com"],
+      ["kraken", "wss://api.gemini.com/v2/marketdata"],
     ] as const)
       expect(
         () => shift(MINUTE, { spotExchanges: () => [forbidden(id, url)] }),

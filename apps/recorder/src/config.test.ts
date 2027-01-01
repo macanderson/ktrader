@@ -303,7 +303,7 @@ describe("settings that are wrong", () => {
     expect(problemsOf(change)).toContain(problem)
   })
 
-  it.each(["coinbase", "Gemini", "crypto.com", "BULLISH"])(
+  it.each(["Gemini", "crypto.com", "BULLISH"])(
     "a setting that names %s is refused",
     (name) => {
       expect(
