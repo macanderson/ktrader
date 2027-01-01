@@ -65,6 +65,10 @@ test("the experiments are listed newest first, and stay in the Lab", async ({
     /\/lab\/experiments\/sample-early-exit\?practice=$/
   )
   const one = await settled(page)
+  // The list has the same texts, and can be there until the page has come.
+  await expect(
+    one.getByRole("heading", { level: 2, name: "Sell the sample rule early" })
+  ).toBeVisible()
   await expect(one.getByText("1 in 50, after 4 versions.")).toBeVisible()
   await looksRight(page, "lab-experiment")
   await one.getByRole("link", { name: "All experiments" }).click()
@@ -107,6 +111,9 @@ test("the strategies are those of the catalog, each with its versions", async ({
   await main.getByRole("link", { name: "Learned odds", exact: true }).click()
   await expect(page).toHaveURL(/\/lab\/strategies\/learned-odds$/)
   const one = await settled(page)
+  await expect(
+    one.getByRole("heading", { level: 2, name: "Learned odds" })
+  ).toBeVisible()
   const versions = STRATEGIES.find(({ id }) => id === "learned-odds")?.versions
   await expect(one.getByRole("link", { name: /^Tests and runs/ })).toHaveCount(
     versions?.length ?? 0
