@@ -27,15 +27,15 @@ export interface ForwardCandidate {
   /** What a contract has to make after fees, in price units. */
   line: Price
   /** The markets that it could trade since, and what it did in them. */
-  markets: readonly Pick<MarketBars, "ticker" | "openTs" | "closeTs">[]
+  markets: readonly Pick<MarketBars, "ticker" | "openTs">[]
   trades: readonly BacktestTrade[]
+  /** Every market that it could buy before this moment is in `markets`. A round that ends later may still grow. */
+  until: number
 }
 
 export function judgeForward(
   candidates: readonly ForwardCandidate[],
-  accepted: number,
-  /** Every market that opened before this moment is in `markets`. A round that ends later may still grow. */
-  until: number
+  accepted: number
 ): JudgedCandidate[] {
   const inOrder = [...candidates].sort((a, b) => a.place - b.place)
   let judged = inOrder.map(({ place, id, admittedAt }) =>
@@ -43,9 +43,14 @@ export function judgeForward(
   )
   const books = new Map(
     inOrder.map((one) => {
-      const { markets, trades, admittedAt } = one
-      const open = markets.filter(({ openTs }) => openTs >= admittedAt)
-      const rounds = roundsOf(open, trades, until)
+      const { markets, trades, admittedAt, until } = one
+      const open = new Set(
+        markets.flatMap(({ ticker, openTs }) =>
+          openTs >= admittedAt ? [ticker] : []
+        )
+      )
+      const own = trades.filter(({ ticker }) => open.has(ticker))
+      const rounds = roundsOf(own, until)
       return [one.place, { ...one, rounds }] as const
     })
   )

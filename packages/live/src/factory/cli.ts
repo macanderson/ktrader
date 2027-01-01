@@ -190,7 +190,7 @@ function list(): void {
   say(`The first reading is ${firstReading}.`)
   for (const [
     id,
-    { frozen, state, isDisputed, place, isForward },
+    { frozen, state, isDisputed, place, isForward, admittedTo },
   ] of candidates)
     say(
       [
@@ -198,6 +198,7 @@ function list(): void {
         `${state}${isDisputed ? ", disputed" : ""}`,
         ...(frozen.openUntil === null ? ["open door"] : []),
         ...(isForward ? [`forward at place ${place?.toString() ?? ""}`] : []),
+        ...(admittedTo ? [`admitted to ${admittedTo}`] : []),
         `${frozen.program} at ${frozen.commit.slice(0, 7)}`,
       ].join(" | ")
     )

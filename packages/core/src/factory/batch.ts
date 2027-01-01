@@ -14,13 +14,14 @@ import type { Reaction, Rule } from "../rule"
 import { MIN_DAYS, neededT, summarize } from "../sim/stats"
 import { errorsForTries, standardError } from "../tries"
 import { PRICE_ONE } from "../units"
+import { canaryOn } from "./canary"
 import { checkBatch, makeBatch } from "./planted-batch"
 import type { Plant, PlantCheck, Word } from "./planted-batch"
 import { worthlessMarkets } from "./planted-days"
 import { runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
-import { momentsOf, readItem, statedRate, steadiness } from "./reading"
-import type { ReadingNumbers } from "./reading"
+import { momentsOf, readItem, statedRate, steadiness, wordAt } from "./reading"
+import type { ItemReading, ReadingNumbers } from "./reading"
 import { ruleProgram } from "./rule-program"
 
 export interface BatchCandidate {
@@ -28,7 +29,7 @@ export interface BatchCandidate {
   orders: "take" | "wait"
   /** `FreezeLine.mostContracts`. */
   most?: number
-  /** A new one each time: it is asked once for the candidate and once for each fake made of it. */
+  /** A new one each time: it is asked once for the candidate and once for each fake made of it, twice where that broke. */
   start: () => Program
 }
 
@@ -48,6 +49,8 @@ export interface ReadBatchInput extends Pick<
   plants: number
   /** How many times the smallest edge that the bar should find `PLANT_FOUND` of the time. */
   plantSize: number
+  /** From this strength on the canary alarms. */
+  canaryBar: number
   /** The Kelly share that growth is counted at. */
   share: number
   seed: number
@@ -56,6 +59,7 @@ export interface ReadBatchInput extends Pick<
 
 export interface BatchReading {
   tries: number
+  /** Of nobody when the canary alarms: then no candidate has run. */
   words: Map<string, Word>
   check: PlantCheck
   /** For the ledger, sealed. */
@@ -75,10 +79,33 @@ export class ThinDays extends Error {
 const PLANT_FOUND = 0.8
 /** The dearest price that a plant pays, so that there is room above it for an edge. */
 const DEAREST = 70
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
 
-/** Takes the side that is ahead, in one part of a contract's life. Plant number `at` of `count`. */
+/**
+ * How long before its close a plant may buy a contract, so that the purchase is a bet of its own (`rounds.ts`): since
+ * the settlement before it, when contracts that settle at different moments are open at once. An hour at most, which
+ * is all that a rule can ask for. Settlements within ten minutes are taken for one.
+ */
+function reachOf(markets: readonly MarketBars[]): number {
+  const lives = markets.map((one) => one.closeTs - one.openTs)
+  const ends = [...new Set(markets.map(({ closeTs }) => closeTs))]
+  ends.sort((a, b) => a - b)
+  const gaps = ends.flatMap((end, at) => {
+    const gap = end - (ends[at - 1] ?? -Infinity)
+    return gap > 10 * MINUTE ? [gap] : []
+  })
+  return Math.min(
+    HOUR,
+    lives.reduce((a, b) => Math.max(a, b), 0),
+    ...gaps
+  )
+}
+
+/** Takes the side that is ahead, in one part of the time `reach` before the close. Plant number `at` of `count`. */
 function plantRule(
-  { kind, openTs, closeTs }: MarketBars,
+  { kind }: MarketBars,
+  reach: number,
   at: number,
   count: number
 ): Rule {
@@ -86,7 +113,7 @@ function plantRule(
     throw new ThinDays(
       "No rule trades markets of this kind, so nothing can be planted."
     )
-  const life = (closeTs - openTs) / 1_000
+  const life = reach / 1_000
   // The first tenth of its life a contract has hardly moved, and in the last one few prices are in reach.
   const left = (part: number): number =>
     Math.round(life * (0.9 - (0.8 * part) / count))
@@ -146,8 +173,9 @@ export function plantsFor(
   const counted = new Set(
     copy.flatMap(({ ticker, openTs }) => (openTs >= from ? [ticker] : []))
   )
+  const reach = reachOf(markets)
   return Array.from({ length: plants }, (_, at): Plant => {
-    const rule = plantRule(first, at, plants)
+    const rule = plantRule(first, reach, at, plants)
     const { trades } = runProgram(ruleProgram(rule, { delayMs, fees, bands }), {
       ...{ trades: copy, delayMs, fees, bands, resultWaitMs },
       orders: "take",
@@ -179,6 +207,20 @@ export function readBatch(input: ReadBatchInput): BatchReading {
   const random = createRandom(input.seed)
   const nextSeed = (): number => Math.floor(random.uniform() * 2 ** 32)
   const tries = earlier + candidates.length
+  const strength = canaryOn(worthlessMarkets(trades, bands, nextSeed()), {
+    ...{ reaction, resultWaitMs, fees, bands, from, days },
+  })
+  const canary =
+    strength === null ? "blind" : strength > input.canaryBar ? "alarm" : "quiet"
+  if (canary === "alarm")
+    return {
+      ...{ tries, words: new Map(), numbers: {}, moments: new Map() },
+      ended: new Set(),
+      check: {
+        ...{ at, statedRate: 0, fakes: 0, fakesPassed: [], fakesBroken: [] },
+        ...{ plantsFound: [], plantsMissed: [], canary },
+      },
+    }
   const { items, key } = makeBatch({
     candidates: candidates.map(({ id, orders }) => ({
       ...{ id, program: id },
@@ -205,6 +247,8 @@ export function readBatch(input: ReadBatchInput): BatchReading {
   const numbers: BatchReading["numbers"] = {}
   const moments: BatchReading["moments"] = new Map()
   const ended = new Set<string>()
+  /** Candidates with a broken fake. */
+  const unchecked = new Set<string>()
   for (const item of items) {
     const own = "rule" in item ? undefined : byId.get(item.program)
     const start =
@@ -212,19 +256,29 @@ export function readBatch(input: ReadBatchInput): BatchReading {
         ? () => ruleProgram(item.rule, { delayMs, fees, bands })
         : own?.start
     if (!start) throw new Error("A candidate of the batch has no program.")
-    const read = readItem(
-      {
-        id: item.id,
-        start,
-        most: own?.most,
-        orders: "rule" in item ? "take" : item.orders,
-        trades: item.markets,
-        reads: item.reads,
-        values,
-        from,
-      },
-      { delayMs, resultWaitMs, fees, bands, tries, share, days }
-    )
+    const readOnce = (): ItemReading =>
+      readItem(
+        {
+          id: item.id,
+          start,
+          most: own?.most,
+          orders: "rule" in item ? "take" : item.orders,
+          trades: item.markets,
+          reads: item.reads,
+          values,
+          from,
+        },
+        { delayMs, resultWaitMs, fees, bands, tries, share, days }
+      )
+    const read = readOnce()
+    if (read.word === "broken" && own && !real.has(item.id)) {
+      // It breaks on worthless days, so its fakes say nothing of the judge. Once may have been the machine.
+      if (readOnce().word !== "broken")
+        throw new Error(
+          `${own.id} ended on the way in one of two runs, so nothing is said. Do the same start again.`
+        )
+      unchecked.add(own.id)
+    }
     words.set(item.id, read.word)
     numbers[item.id] = read.numbers
     const name = real.get(item.id)
@@ -232,12 +286,22 @@ export function readBatch(input: ReadBatchInput): BatchReading {
     moments.set(name, momentsOf(read.trades))
     if (read.hasEnded) ended.add(name)
   }
-  const check = checkBatch(key, words, {
-    at,
-    statedRate: statedRate(tries, days),
-  })
+  // One lucky fake is a doubt, so the fakes are held to the bar of every item in the batch. The key is open by now.
+  const counted = tries + items.length - candidates.length
+  for (const { id, kind } of key) {
+    const stats = numbers[id]?.stats
+    if (kind === "fake" && stats) words.set(id, wordAt(stats, counted))
+  }
+  const check: PlantCheck = {
+    ...checkBatch(key, words, { at, statedRate: statedRate(counted, days) }),
+    canary,
+  }
   const nameOf = new Map(
-    key.map(({ id, kind, name }) => [id, `${kind}: ${name}`])
+    // Many fakes have one name, and each keeps its numbers.
+    key.map(({ id, kind, name }, at) => [
+      id,
+      kind === "fake" ? `fake: ${name} ${at.toString()}` : `${kind}: ${name}`,
+    ])
   )
   return {
     tries,
@@ -245,7 +309,10 @@ export function readBatch(input: ReadBatchInput): BatchReading {
     moments,
     ended,
     words: new Map(
-      [...real].map(([id, name]) => [name, words.get(id) ?? "broken"])
+      [...real].map(([id, name]) => [
+        name,
+        unchecked.has(name) ? "broken" : (words.get(id) ?? "broken"),
+      ])
     ),
     numbers: Object.fromEntries(
       Object.entries(numbers).map(([id, one]) => [nameOf.get(id) ?? id, one])

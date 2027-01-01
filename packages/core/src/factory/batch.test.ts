@@ -7,6 +7,7 @@ import { fairMarkets, requestWith, ruleWith } from "../sim/testing"
 import { ThinDays, readBatch } from "./batch"
 import type { BatchCandidate, ReadBatchInput } from "./batch"
 import type { Look, News, Program } from "./program"
+import { statedRate, wordAt } from "./reading"
 import { ruleProgram } from "./rule-program"
 
 const DAYS = 28
@@ -69,6 +70,7 @@ const run: Omit<ReadBatchInput, "candidates"> = {
   fakes: 6,
   plants: 2,
   plantSize: 1.5,
+  canaryBar: 3.82,
   share: 0.8,
   seed: 1,
   at: 1,
@@ -112,6 +114,73 @@ describe("a batch of programs", () => {
     expect(words.get("honest")).toBe("broken")
     expect(check.fakesBroken).toHaveLength(4)
     expect(numbers["candidate: honest"]?.stats).toBeUndefined()
+  })
+
+  it("calls a program broken that breaks on worthless days alone", () => {
+    const known = new Map(markets.map((one) => [one.ticker, one.bid]))
+    const picky: BatchCandidate = {
+      ...honest,
+      start: () => {
+        const own = ruleProgram(rule, BOT_REACTION)
+        let isReal = true
+        return {
+          see: (news) => {
+            isReal &&= news.bars.every(
+              ({ ticker, bar, bid }) => known.get(ticker)?.[bar] === bid
+            )
+            own.see(news)
+          },
+          decide: (look) =>
+            isReal ? own.decide(look) : (["?"] as unknown as Intent[]),
+        }
+      },
+    }
+    const { words, numbers } = readBatch({ ...run, candidates: [picky] })
+    expect(numbers["candidate: honest"]?.stats).toBeDefined()
+    expect(words.get("honest")).toBe("broken")
+  })
+
+  it("runs the canary on a worthless copy, and says so when it was blind", () => {
+    const withIndex = (of: (index: Float64Array) => Float64Array) =>
+      readBatch({
+        ...run,
+        candidates: [honest],
+        trades: markets.map((one) => ({ ...one, index: of(one.index) })),
+      }).check.canary
+    // On these very days it would alarm.
+    expect(
+      withIndex((index) => index.map((value, bar) => index[bar + 1] ?? value))
+    ).toBe("quiet")
+    expect(withIndex((index) => index.map(() => NaN))).toBe("blind")
+  })
+
+  it("holds the fakes to the bar of every item in the batch", () => {
+    const fakes = 40
+    // Few results cost little beside their luck, so now and then a fake passes the bar of one try.
+    const few = ruleWith({
+      entry: rule.entry,
+      filters: {
+        secondsLeft: { min: 240, max: 300 },
+        price: { min: 60, max: 64 },
+      },
+    })
+    const seldom: BatchCandidate = {
+      ...honest,
+      start: () => ruleProgram(few, BOT_REACTION),
+    }
+    const { check, numbers } = readBatch({
+      ...{ ...run, fakes, candidates: [seldom], seed: 6 },
+    })
+    const passedAt = (tries: number): string[] =>
+      Object.entries(numbers).flatMap(([name, { stats }]) =>
+        name.startsWith("fake: ") && stats && wordAt(stats, tries) === "passed"
+          ? [name.replace(/^fake: (.*) \d+$/, "$1")]
+          : []
+      )
+    const all = 1 + fakes + run.plants
+    expect(passedAt(1).length).toBeGreaterThan(passedAt(all).length)
+    expect(check.fakesPassed.sort()).toEqual(passedAt(all).sort())
+    expect(check.statedRate).toBe(statedRate(all, DAYS))
   })
 
   it("calls a program broken that buys more in a round than it said, and says so of thin days", () => {
