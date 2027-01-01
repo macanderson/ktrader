@@ -12,9 +12,9 @@ reservation: 5159122651e62b248e5abce9706518fa16f6d10f
 ## Context
 
 The experiments had two homes: the Research pages and the Lab showed the same registry at two addresses,
-with an option in the code for each. Both only listed it, newest first. With hundreds of rows, most of them
-failures, nobody could see from a list what had held up, what was still open, or whether anything had come of
-a result. An agent had to read page after page to answer the same.
+with an option in the code for each. Both only listed it, newest first. With hundreds of rows
+nobody could see from a list what had held up, what was still open, or whether anything had come of a
+result. An agent had to read page after page to answer the same.
 
 ## Decision
 
