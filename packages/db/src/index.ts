@@ -239,6 +239,7 @@ export {
   type StepsSet,
   type StepWish,
 } from "./experiment-steps"
+export { type LabRecord, listLabRecords } from "./lab-records"
 export {
   addStrategyVersion,
   type ExperimentLinked,

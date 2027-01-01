@@ -6,10 +6,22 @@ import { type LabTab, labTabPath } from "@/lib/lab/address"
 
 const TABS: readonly { tab: LabTab; label: string; explain: string }[] = [
   {
+    tab: "results",
+    label: "Results",
+    explain:
+      "What the research has found so far: what held up, what runs now and what came out last.",
+  },
+  {
     tab: "experiments",
     label: "Experiments",
     explain:
       "Every experiment that was done to find an edge, with what came of it.",
+  },
+  {
+    tab: "changes",
+    label: "Changes",
+    explain:
+      "Every change that was made to the trading, with why it was made and what came of it.",
   },
   {
     tab: "strategies",
@@ -24,7 +36,7 @@ const TABS: readonly { tab: LabTab; label: string; explain: string }[] = [
   },
 ]
 
-/** The name of the Lab and its three tabs. `app/(app)/lab/layout.tsx` has it for every page. */
+/** The name of the Lab and its tabs. `app/(app)/lab/layout.tsx` has it for every page. */
 export function LabHeader({
   tab,
   isPractice = false,
@@ -38,7 +50,11 @@ export function LabHeader({
         title="Lab"
         explain={TABS.find((one) => one.tab === tab)?.explain}
       />
-      <nav aria-label="Lab" className="mb-6 flex gap-1">
+      <nav
+        aria-label="Lab"
+        // Five tabs do not fit beside each other on a small phone, so they take a second line.
+        className="mb-6 flex flex-wrap gap-1"
+      >
         {TABS.map((one) => (
           <Link
             key={one.tab}

@@ -481,7 +481,7 @@ asks Kalshi for nothing, and it changes nothing that a bot reads. Before the fir
 measures what order books offered at the newest signals of all bots (`book-offers.ts`), and no
 order of a test buys more than that. Every look is saved with its runs, and whoever reads them
 leaves out the runs that were deleted since. While the list of deleted runs cannot be read,
-nothing is tested. The top of
+nothing is tested. Looks at sealed markets are left out ("The sealed weeks"). The top of
 `score-strategies.ts` says which days are tested and why only the newest ones of a very
 large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.
 
@@ -1221,7 +1221,7 @@ Notes for whoever wires a page:
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
   by dollars. `loadFlowHistory` covers 30 New York trading days, today included,
   so its totals and its days are about the same markets.
-- **The sealed weeks.** Bitcoin's 15-minute markets that closed after 6 December 2026,
+- **The sealed weeks.** Markets on Bitcoin's price that run 15 minutes or less, also those with Bitcoin among several coins (`jobs/seal-series.ts`), that closed after 6 December 2026,
   00:00 UTC, are kept for one test of the strategy. The owner's decision of 1 January 2027:
   "Keep Bitcoin 15-minute data from 6 December sealed for all agents until the January test has
   run and its result is recorded." (No ADR number: cloud session.) `jobs/seal.ts` is the one
@@ -1231,6 +1231,10 @@ Notes for whoever wires a page:
     nothing of those weeks, and `sealed` in the answer says why. `backtest_run` ends before them
     and names the days under `sealedDaysLeftOut`; `backtest_look` is refused and the rule keeps
     its look; results, K scores and journal entries that rest on them are withheld.
+    What the bots saw offered in the order books of those markets is sealed too, and that holds for
+    every test, also a person's and a nightly one: `book-offers.ts` leaves it out, so that the page and
+    a program get the same result. Until the seal is lifted, a test on Bitcoin's 15 minutes cuts no order
+    to what a book offered, and says how many were larger than usual.
   - `"person"`: the pages of the signed-in owner, who opened those weeks there on 28 December 2026.
   - `"job"`: what a job or a bot works with. It hands nothing out.
   - A command that cannot tell who types it counts as an agent: `read` of the recorder and the
@@ -1239,6 +1243,11 @@ Notes for whoever wires a page:
     and made, the coin's index, and Bitcoin's hourly contracts.
   - **To lift it,** a pull request writes the result of the January test into
     `packages/live/src/jobs/seal-lifted.ts`. No date does it.
+  - Which series that is, a row of `series-rows.ts` says, and the name of the series where there is
+    none. A name that leaves it open counts as sealed. One that says neither a price nor a length is
+    looked up by `market_read` and `chart_draw`: a market that ran 15 minutes or less is refused.
+  - Beside a sum of money that lacks the sizes of order books, the Backtest page and the capabilities
+    say that it is too large (`apps/web/lib/backtest/left-out-sizes.ts`).
   - A new capability that reads history fails `packages/platform-tests/src/sealed-readers.test.ts`
     until it goes through the seal.
 - **How the readers leave them out.** `loadJournal`, `loadScores`, `loadRecentJournal`,

@@ -155,14 +155,16 @@ it("works the same before migration 0017, which brings the plans", async () => {
       done: "Brought in the old record: 2 added, 0 marked, 0 there already.",
     })
     const context = { viewer: OWNER, tools, caller: "person" } as const
+    expect(await experimentWith("old-1", context)).toMatchObject({
+      value: { lines: 1, result: "It made 1 cent.", mechanism: null },
+    })
+    // Last, because its statements succeed. One that is refused, such as on the readings that are
+    // not there yet, still has an end to come, and closing the database before that throws.
     expect(await experimentsPage({}, context)).toMatchObject({
       value: {
         subjects: [{ subject: "sample-rule", experiments: 2 }],
         experiments: [{ id: "old-2" }, { id: "old-1" }],
       },
-    })
-    expect(await experimentWith("old-1", context)).toMatchObject({
-      value: { lines: 1, result: "It made 1 cent.", mechanism: null },
     })
   } finally {
     await earlier.close()

@@ -23,6 +23,7 @@ import {
 } from "@ktrader/core/strategy/recent"
 import type { Trend, TrendWeek } from "@ktrader/core/strategy/trend"
 
+import { upDownOf } from "@ktrader/kalshi/coins"
 import { sealedNote } from "@ktrader/live/jobs/seal"
 
 import {
@@ -269,7 +270,9 @@ const plainResults = (row: StrategyRow) => ({
             ? { cannotBeTested: line.problem }
             : {
                 tradesADay: line.tradesADay,
-                account: line.account && plainMoney(line.account),
+                account:
+                  line.account &&
+                  plainMoney(line.account, upDownOf(series)?.dataset ?? ""),
                 ...plainStats(line.stats),
               }),
         }),
@@ -280,7 +283,9 @@ const plainResults = (row: StrategyRow) => ({
     dataset: row.backtested.datasetId,
     coin: row.backtested.market,
     tradesADay: row.backtested.tradesADay,
-    account: row.backtested.account && plainMoney(row.backtested.account),
+    account:
+      row.backtested.account &&
+      plainMoney(row.backtested.account, row.backtested.datasetId),
     ...plainStats(row.backtested.stats),
   },
 })

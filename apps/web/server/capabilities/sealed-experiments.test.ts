@@ -30,6 +30,12 @@ it.each([
   ["15-minute minute bars of BTC, ETH and SOL", "2026-12-29", true],
   ["15-minute minute bars of ETH and SOL", "2026-12-29", false],
   ["Kalshi KXBTCD hourly ladder", "2026-12-29", false],
+  ["1-minute bars of bitcoin, KXBTCD", "2026-12-29", false],
+  // Made-up names and words for other short markets with Bitcoin in them.
+  ["minute bars of KXCRYPTORACE10M", "2026-12-29", true],
+  ["minute bars of KXCRYPTORACE10M", "2026-12-05", false],
+  ["5-minute windows of bitcoin", "2026-12-29", true],
+  ["15 min windows of every coin", "2026-12-29", true],
 ])("%s up to %s: %s", (source, to, isSealed) => {
   const data = { source, from: "2026-03-01", to }
   expect(isSealedExperiment({ data }, "agent")).toBe(isSealed)

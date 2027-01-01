@@ -736,6 +736,23 @@ export const CAPABILITIES = {
   }),
 
   /* The experiment registry: docs/agent.md, "The experiment registry" */
+  lab_overview: capability({
+    title: "Read the state of the research",
+    description:
+      'The research at a glance, as on the Results page of the Lab. Call it first when you plan research or are asked what was found. heldUpAndUnused: what held up with nothing written down as having come of it, so one in use without a note is here too. Strongest evidence first, never the largest growth. open: what has no answer yet, overdue first: "decide" has a judge reading and needs a verdict, "owner" waits for the owner to judge it. newest: the last results of every kind. subjects: how the questions of each ended. Each group has "all", how many there are, and "next", what to call to go on. finding is the first line of a result. evidence: measured (the lab ran the program), registered (written down before its result) or old_record (nobody knows which came first). luckAlone is how often luck alone does as well, from 0 to 1, or in words, which the order does not compare. days can be the span of the data.',
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      most: z
+        .int()
+        .min(1)
+        .max(100)
+        .default(5)
+        .describe(
+          "How many experiments of each group, and twice as many subjects. The default is about 2,000 tokens."
+        ),
+    }),
+  }),
   experiments_list: capability({
     title: "List experiments",
     description:
@@ -776,7 +793,7 @@ export const CAPABILITIES = {
   experiment_read: capability({
     title: "Read an experiment",
     description:
-      "One experiment, whole: its question, its hypothesis, its plan, what set it apart, the data it read, how it stands, its verdict, its result with the numbers, every reading, its steps, the strategy versions that it speaks for or against, and where its issue, pull requests, notes and runs are. What rests on weeks that agents may not see is kept back and named in withheld and withheldReadings.",
+      "One experiment, whole: its question, its hypothesis, its plan, what set it apart, the data it read, how it stands, its verdict, its result with the numbers, how likely luck alone does as well, its readings with judgedBy for the one that the verdict rests on, its steps, the strategy versions that it speaks for or against, and where its issue, pull requests, notes and runs are. What rests on weeks that agents may not see is kept back and named in withheld and withheldReadings.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({

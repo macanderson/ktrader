@@ -1,5 +1,5 @@
 /**
- * The one log of changes, as `changes_list` tells it to an agent and the Research page shows
+ * The one log of changes, as `changes_list` tells it to an agent and the Lab shows
  * it to the owner: what is in it, in which order, page by page, and what happens when a record
  * cannot be read. Every change here is made up.
  */

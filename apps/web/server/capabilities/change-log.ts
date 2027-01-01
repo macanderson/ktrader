@@ -1,6 +1,6 @@
 /**
  * One log of everything that was changed about the trading, newest first: what `changes_list`
- * answers and the Research page shows. It joins four records and keeps none of its own:
+ * answers and `/lab/changes` shows. It joins four records and keeps none of its own:
  *
  * - what agents did through a capability (`store.ts`),
  * - the commands that a person gave a bot (`app/api/bot/audit.ts`),

@@ -3,7 +3,7 @@ import Link from "next/link"
 import { connection } from "next/server"
 
 import { SampleNote } from "@/app/journal/sample-note"
-import { isPractice, type Params } from "@/app/research/address"
+import { isPractice, type Params } from "@/lib/lab/experiments/address"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { NoAnswer } from "@/components/no-answer"

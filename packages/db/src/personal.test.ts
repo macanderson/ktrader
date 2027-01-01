@@ -15,6 +15,7 @@ import { deleteWholeRun, listDeletedRuns } from "./deleted-runs"
 import * as inReadings from "./experiment-readings"
 import * as inSteps from "./experiment-steps"
 import * as inExperiments from "./experiments"
+import { listLabRecords } from "./lab-records"
 import * as inPersonal from "./personal"
 import { listRunFills } from "./run-record"
 import { omit } from "./rows"
@@ -48,6 +49,7 @@ const personal = {
   ...omit(inExperiments, "NO_EXPERIMENT_REGISTRY", "orNoRegistry"),
   ...inReadings,
   ...inSteps,
+  listLabRecords,
   // The rest of `strategies.ts` is about an account and not a person: `strategies.test.ts`.
   linkExperimentStrategy,
   listExperimentStrategies,
@@ -252,6 +254,7 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
     return personal.listExperimentSources(db, who)
   },
   countExperiments: (who) => personal.countExperiments(db, who),
+  listLabRecords: (who) => personal.listLabRecords(db, who),
 }
 
 describe("every function", () => {

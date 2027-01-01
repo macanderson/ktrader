@@ -834,7 +834,9 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 | `/bot`                  | One bot: the profit and loss of its run against the tests, what it does now, its settings  |
 | `/strategies`           | What can be traded, best first in each asset class, and the record of paper and real money |
 | `/strategies/<version>` | One version: every run it took part in, its tests, and its rule                            |
-| `/lab`                  | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`        |
+| `/lab`                  | What the research found: unused results, what runs or waits, the newest, each subject      |
+| `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`        |
+| `/lab/changes`          | Every change to the trading, with its reason and what came of it                           |
 | `/lab/strategies`       | The strategies of the code catalog, and the versions of each on `/lab/strategies/<id>`     |
 | `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                             |
 

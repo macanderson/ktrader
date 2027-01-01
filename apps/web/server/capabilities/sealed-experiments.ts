@@ -20,7 +20,12 @@ import type {
   ExperimentReading,
   ExperimentStep,
 } from "@ktrader/core/experiments"
-import { type Caller, SEALED_WORDS, sealedFor } from "@ktrader/live/jobs/seal"
+import {
+  type Caller,
+  SEALED_WORDS,
+  isSealedFor,
+  sealedAfter,
+} from "@ktrader/live/jobs/seal"
 
 const DAY = 24 * 60 * 60_000
 
@@ -29,25 +34,22 @@ export const SEALED_RESULT = `Not shown to an agent. ${SEALED_WORDS} The owner s
 export const SEALED_TEXT = `Not shown to an agent. ${SEALED_WORDS}`
 
 /** Whether an experiment can be sealed for the caller at all. False once the January test is recorded. */
-export const canBeSealed = (caller: Caller): boolean =>
-  Object.keys(sealedFor(caller)).length > 0
+export const canBeSealed = isSealedFor
 
-/** Other words for a series than its name: the coin and the length. */
-const NAMED_IN_WORDS: Readonly<Record<string, (source: string) => boolean>> = {
-  KXBTC15M: (source) =>
-    /\b(BTC|bitcoin)\b/i.test(source) && /\b15[- ]?min/i.test(source),
-}
+/** A length in words, and not the bars of one minute that any market is saved in: "15-minute", "5 min". */
+const SHORT_IN_WORDS = /\b(?:[2-9]|1[0-5])[- ]?min/i
+const BITCOIN_IN_WORDS =
+  /\b(?:BTC|bitcoin|crypto|(?:every|all|several) coins?)\b/i
 
-/** The moment after which the data of this source is sealed: of the first series that the seal covers and the source names. */
+/** The moment after which the data of this source is sealed: of the first series that it names, or that its words mean. */
 const sealedAfterOf = (source: string, caller: Caller): number =>
   Math.min(
-    ...Object.entries(sealedFor(caller))
-      .filter(
-        ([series]) =>
-          source.toUpperCase().includes(series) ||
-          NAMED_IN_WORDS[series]?.(source) === true
-      )
-      .map(([, after]) => after)
+    ...(source.toUpperCase().match(/KX[A-Z0-9]+/g) ?? []).map((series) =>
+      sealedAfter(series, caller)
+    ),
+    SHORT_IN_WORDS.test(source) && BITCOIN_IN_WORDS.test(source)
+      ? sealedAfter("KXBTC15M", caller)
+      : Infinity
   )
 
 /** Whether data of this source up to this day reach into the sealed weeks. So does a day that is not named or cannot be read, such as `infinity`. */
