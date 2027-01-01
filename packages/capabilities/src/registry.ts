@@ -1140,6 +1140,23 @@ export const CAPABILITIES = {
         .describe("The most parts and signals in the answer."),
     }),
   }),
+  bot_review: capability({
+    title: "Look whether a bot trades as its tests and its prices said",
+    description:
+      "What a bot traded in some days, over all its runs. growth is of its own trades. luckDoesAsWellPercent: how likely luck alone, after fees, grows the account as much. It is for one bot and one span (the best of several is as good by luck more often) and takes every fill on paper as real. Then averages for one contract with a 95% margin, for all orders, sides from 70 cents up, and each strategy: paidOverTheOfferSeen, gainAfter3Minutes (the price then minus the cost with the fee; priceAfter3Minutes counts what it rests on), madeAfterFees. againstTheTests: each run beside earlier tests. takenAtOnce: how much of that the book had on offer. With against, the trades that another bot made as well: what this one paid more, without the fee and with it, by who waited, and the trades of one alone. isWithin true is within the gate for real money, null is that nobody can tell yet. It is about prices, not about whether an order fills. Series in noPriceAfterASignalOf wait for a test.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      from: day("The first day. Left out, a week ends with the last one."),
+      to: day("The last day. Left out, the last day that is over."),
+      against: bot
+        .optional()
+        .describe(
+          "Another bot that trades the same strategies, by its id in bots_list: for a bot with real money, its twin on paper."
+        ),
+    }),
+  }),
   bot_activity: capability({
     title: "Read a bot's live log",
     description: "The newest lines of what a bot is doing, newest first.",
