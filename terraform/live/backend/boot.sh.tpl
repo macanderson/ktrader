@@ -26,6 +26,7 @@ KTRADER_JOBS=${jobs}
 KTRADER_ADDRESS=${jobs_at}
 %{ endif ~}
 DATABASE_POOL_SIZE=10
+JOURNAL_LIMIT_MB=50000
 X
 aws ssm get-parameter --region "${region}" --name /ktrader/database/CA --query Parameter.Value --output text \
   >/etc/ktrader/ca/ca.pem

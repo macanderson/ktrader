@@ -8,6 +8,7 @@ import { cn } from "@ktrader/ui/lib/utils"
 
 import type { TwoScores } from "@/app/strategies/picked"
 
+import { projectionWords } from "./projection-words"
 import { K_PROFIT, K_SAFETY, kScoreWords, TONE_WORDS } from "./words"
 
 const TONE_TEXT: Record<ScoreTone, string> = {
@@ -98,11 +99,29 @@ export const KScoresInline = ({ scores }: { scores: TwoScores }) => (
   </span>
 )
 
-/** Both scores with what they are read from, and one sentence when something speaks against them. */
+/** What the replays of a test ended with: the range first, and what it rests on beside it. The middle and the rest stand behind the icon. */
+function ProjectedRange({ scores }: { scores: KScores }) {
+  const { range, inside, source, mark } = projectionWords(scores)
+  return (
+    <div>
+      <div className="flex items-center gap-1">
+        <p className="font-medium">{range}</p>
+        <Explain about="this range" isLong>
+          <p>{inside}</p>
+          {source !== null && <p>{source}</p>}
+        </Explain>
+      </div>
+      <p className="text-ui text-muted-foreground">{mark}</p>
+    </div>
+  )
+}
+
+/** The range of the replays, both scores with what they are read from, and one sentence when something speaks against them. */
 export function KScoresView({ scores }: { scores: KScores }) {
   const words = kScoreWords(scores)
   return (
-    <div role="group" aria-label="K scores" className="grid gap-2">
+    <div role="group" aria-label="K scores" className="grid gap-3">
+      <ProjectedRange scores={scores} />
       <dl className="grid gap-x-10 gap-y-3 sm:grid-cols-2">
         {(
           [

@@ -181,6 +181,23 @@ describe("the output of the process", () => {
     })
   })
 
+  it("hides the keys when a thread ends before it can write by itself", () => {
+    const workers = new URL("./workers.ts", import.meta.url).href
+    // This thread has no `crash.ts`, like one that fails while its code is still loading.
+    const thread = `data:text/javascript,${encodeURIComponent(
+      `throw new Error(${JSON.stringify(SECRETS)})`
+    )}`
+    const { status, stdout, stderr } = crashWith(
+      `const { workersOf } = await import(${JSON.stringify(workers)})
+       const ended = await workersOf(${JSON.stringify(thread)})({})
+       process.stdout.write("ended with " + ended)`
+    )
+    expect(stderr).toContain("Error: Could not reach [an address was here] now")
+    expect(stdout + stderr).not.toMatch(HIDDEN)
+    expect(stdout).toBe("ended with 1")
+    expect(status).toBe(0)
+  })
+
   it("uses the other output when the first takes nothing", () => {
     const readOnly = openSync(devNull, "r")
     try {

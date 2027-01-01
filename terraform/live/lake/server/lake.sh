@@ -1,6 +1,8 @@
 #!/bin/bash
 # `lake`, for people in a session and for the units: the program of apps/lake with this machine's settings.
 set -euo pipefail
+# A question is not the loader's work and never gets the loader's login: apps/lake/ask asks as `author`.
+[[ ${1:-} != ask ]] || exec /usr/local/libexec/ktrader-lake-ask/lake "$@"
 set -a
 # shellcheck source=/dev/null
 . /etc/ktrader/lake.conf

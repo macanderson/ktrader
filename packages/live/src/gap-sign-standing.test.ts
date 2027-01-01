@@ -45,6 +45,7 @@ describe("gapSignStanding", () => {
     expect(gapSignStanding(planOf("btc-15m", null), null, 30)).toEqual({
       series: "btc-15m",
       coin: "btc-15m",
+      contracts: "Bitcoin's 15-minute windows",
       stage: "not_begun",
       firstDay: null,
       lastDay: null,

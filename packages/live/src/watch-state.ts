@@ -104,7 +104,7 @@ export function seriesWords(series: string): string {
 }
 
 /** The same for a gap sign, by the dataset that it reads. */
-const gapSignWords = (dataset: string): string =>
+export const gapSignWords = (dataset: string): string =>
   seriesWords(
     UPDOWN_SERIES.find((one) => one.dataset === dataset)?.series ?? dataset
   )
@@ -138,11 +138,25 @@ const WORDS: Readonly<Record<State, { title: string; sure: string }>> = {
     sure: "The sign has come close to its line and has not reached it. By chance that happens about ten times as often as an alarm.",
   },
 }
-/** Added for a gap sign, whose number is an aim: `gap-sign-lean.ts` says why. */
+/**
+ * The odds sign rings also while the rule earns (`RESULT_SIGN_SAYS`), so its alarm may
+ * not be called a lost edge.
+ */
+const ODDS_ALARM = "a strategy's odds may lie too far from the price"
+/**
+ * What a gap sign has seen when it rings, and what that does not say. The owner reads it in
+ * the message, and the shepherd when it wakes (`server/shepherd/alarms.ts` in the web app).
+ */
+const gapSignSeen = (dataset: string): string =>
+  `Our odds lie closer to Kalshi's price than on days of the same kind in the weeks before. (${gapSignWords(dataset)}) That would be a change in the market. It does not say that the edge is gone.`
+/**
+ * Follows the number of false alarms in the text of a gap sign, because that number only sets
+ * its line: `gap-sign-lean.ts` says why.
+ */
 const GAP_MOVES =
   "This sign can ring by chance more often than that, because the distance between our odds and the price also moves over weeks by itself."
 const NOTHING_STOPS =
-  "This sign is still in its test, and it stops nothing: the bot trades on. To see all signs, ask the agent in ktrader how the watch stands."
+  "This sign is still in its test, and it stops nothing: the bot trades on. To see how the signs stand, open the bot in ktrader."
 
 const idOf = (...parts: readonly (string | number)[]): string =>
   parts.join("-").replaceAll(/[^A-Za-z0-9]+/g, "-")
@@ -169,14 +183,14 @@ export function watchNews(
     times: readonly number[],
     name: readonly string[],
     seen: string,
-    sure: readonly string[] = []
+    { title = WORDS[state].title, sure = [] as readonly string[] } = {}
   ): void => {
     if (state === "doubt" && !tellsDoubt) return
     for (const ts of times)
       news.push({
         id: idOf(state, ...name, ts),
         ts,
-        title: WORDS[state].title,
+        title,
         text: [
           seen,
           [WORDS[state].sure, ...sure].join(" "),
@@ -187,17 +201,24 @@ export function watchNews(
   for (const [dataset, { alarms, doubts = [] }] of Object.entries(
     gaps?.signs ?? {}
   )) {
-    const seen = `Our odds lie closer to Kalshi's price than on days of the same kind in the weeks before. (${gapSignWords(dataset)})`
+    const seen = gapSignSeen(dataset)
+    const more = { sure: [GAP_MOVES] }
     const endOf = (place: number): number => (place + 1) * DAY
-    add("faded", alarms.map(endOf), ["gap", dataset], seen, [GAP_MOVES])
-    add("doubt", doubts.map(endOf), ["gap", dataset], seen, [GAP_MOVES])
+    add("faded", alarms.map(endOf), ["gap", dataset], seen, more)
+    add("doubt", doubts.map(endOf), ["gap", dataset], seen, more)
   }
   for (const sign of RESULT_SIGNS)
     for (const stream of Object.values(streams[sign]?.streams ?? {})) {
       const { series, hash, rang, doubted } = stream
       const name = [sign, botIdOf(stream), series, hash.slice(0, 12)]
       const seen = streamSeen(sign, stream)
-      add("faded", rang, name, seen)
+      add(
+        "faded",
+        rang,
+        name,
+        seen,
+        sign === "odds" ? { title: ODDS_ALARM } : {}
+      )
       add("doubt", doubted, name, seen)
     }
   return news
