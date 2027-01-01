@@ -11,7 +11,7 @@ Output (git-ignored) under ``data/spot``, with the columns of the Bitstamp and K
   seconds   ``coinbase_btcusd_1s/<day>.parquet``: 86,400 rows a UTC day, NaN where nothing traded.
 
 Source: ``https://api.exchange.coinbase.com/products/BTC-USD``, public, no key.  Trades are paged by trade id.
-Ids are consecutive, so a probe or two finds the id of a time.  Coinbase names the MAKER's side: a maker's
+Ids are consecutive, so a few pages find the id of a time.  Coinbase names the MAKER's side: a maker's
 "sell" is a taker's buy.  Limit: 10 requests a second for one address, over all runs together.
 
 Run it again to go on where it stopped.
@@ -50,7 +50,7 @@ class Coinbase:
     def __init__(self, rps: float) -> None:
         self.client = httpx.Client(timeout=30, headers={"User-Agent": tapes.USER_AGENT, "Accept": "application/json"})
         self.budget = tapes.Budget(rps)
-        self.known: list[tuple[float, int]] = []  # (time, id) of every trade probed, sorted
+        self.known: list[tuple[float, int]] = []  # (time, id) of trades seen, sorted
         self.lock = threading.Lock()
 
     def get(self, path: str, params: dict) -> list:
@@ -70,35 +70,38 @@ class Coinbase:
             self.budget.pause(min(30.0, 1.5**attempt))
         raise TimeoutError("coinbase")
 
-    def probe(self, trade_id: int | None) -> tuple[float, int]:
-        """(time, id) of one trade, the newest for None."""
-        row = self.get("/trades", {"limit": 1, **({"after": trade_id + 1} if trade_id else {})})[0]
-        found = pd.Timestamp(row["time"]).timestamp(), int(row["trade_id"])
+    def look(self, last: int | None) -> tuple[float, int, float] | None:
+        """Learns from the page of trades that ends with id ``last``: its newest (time, id) and its trades a second."""
+        rows = self.get("/trades", {"limit": PAGE, **({"after": last + 1} if last else {})})
+        ends = [(pd.Timestamp(r["time"]).timestamp(), int(r["trade_id"])) for r in (rows[0], rows[-1])] if rows else [(0.0, last or 0)]
         with self.lock:
-            bisect.insort(self.known, found)
-        return found
+            for end in ends:
+                bisect.insort(self.known, end)
+        return (*ends[0], len(rows) / max(ends[0][0] - ends[1][0], 1e-3)) if rows else None
 
     def around(self, when: float) -> tuple[int, int]:
-        """Two ids at most a page apart, one traded before ``when`` and one at or after it."""
+        """Two ids less than a page apart, one traded before ``when`` and one at or after it."""
         if not self.known:
-            self.probe(None)
+            self.look(None)
+        near = None
         for step in range(80):
             with self.lock:
                 i = bisect.bisect_left(self.known, (when, 0))
-                below = self.known[i - 1] if i else None
-                above = self.known[i] if i < len(self.known) else None
-            if above is None:
-                raise LookupError("later than the newest trade")
-            if below is None:
-                self.probe(max(1, above[1] - int((above[0] - when) * 12 * 1.5**step) - PAGE))
-                continue
-            (t0, a), (t1, b) = below, above
-            if b - a <= PAGE:
+                t0, a = self.known[i - 1] if i else (0.0, 0)
+                if i == len(self.known):
+                    raise LookupError("later than the newest trade")
+                t1, b = self.known[i]
+            if b - a < PAGE:
                 return a, b
-            guess = a + (b - a) * (when - t0) / max(t1 - t0, 1e-6) + (400 if step % 2 else -400)
-            if step % 3 == 2:  # a plain bisection, so that a burst or an outage cannot make it crawl
+            if step % 4 == 3:  # a plain bisection, so that a burst or an outage cannot make it crawl
                 guess = (a + b) / 2
-            self.probe(min(max(int(guess), a + 1), b - 1))
+            elif near:  # from the last page on, at that page's own pace
+                guess = near[1] + (when - near[0]) * near[2] + PAGE / 2
+            elif t0:
+                guess = a + (b - a) * (when - t0) / max(t1 - t0, 1e-6) + PAGE / 2
+            else:
+                guess = b - (t1 - when) * 8
+            near = self.look(min(max(int(guess), a + 1), b - 1)) or near
         raise LookupError("could not find the trades of that time")
 
     def trades(self, start: pd.Timestamp, end: pd.Timestamp, pool: ThreadPoolExecutor | None = None) -> tuple[pd.DataFrame, float]:
@@ -192,11 +195,12 @@ def windows(cb: Coinbase, pool: ThreadPoolExecutor, args: argparse.Namespace) ->
         return f
 
     for n, i in enumerate(range(0, len(todo), 50)):
-        frames = list(pool.map(one, todo[i : i + 50]))
+        batch = todo[i : i + 50]
+        frames = list(pool.map(one, batch))  # one without a trade (an outage) is in the ledger only
         table = pd.concat(frames, ignore_index=True)
         save(table.astype({"ticker": "category"}), out / f"part-{int(time.time() * 1000)}-{n:04d}.parquet")
         with ledger.open("a") as handle:
-            handle.write("".join(json.dumps({"ticker": f["ticker"].iloc[0], "trades": len(f)}) + "\n" for f in frames))
+            handle.write("".join(json.dumps({"ticker": t, "trades": len(f)}) + "\n" for t, f in zip(batch, frames, strict=True)))
         print(f"{len(done) + i + len(frames):,} windows, {cb.budget.calls:,} requests", flush=True)
 
 

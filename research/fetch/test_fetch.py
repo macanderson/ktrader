@@ -521,6 +521,13 @@ def test_coinbase_gives_every_trade_of_a_time_and_the_price_before_it() -> None:
     assert before == 100 + 5999
 
 
+def test_coinbase_gives_nothing_for_a_time_without_a_trade() -> None:
+    stop = TradeList.start + pd.Timedelta(seconds=10_000)
+    got, before = TradeList().trades(stop + pd.Timedelta(minutes=10), stop + pd.Timedelta(minutes=27))
+    assert got.empty
+    assert before == 100 + 19_999
+
+
 def test_coinbase_names_the_maker_so_its_sell_is_a_takers_buy() -> None:
     got, _ = TradeList().trades(TradeList.start + pd.Timedelta(seconds=2), TradeList.start + pd.Timedelta(seconds=3.5))
     assert got["taker_buy"].tolist() == [True, False, False, False]
