@@ -1393,7 +1393,7 @@ export const CAPABILITIES = {
         mailWhenInDoubt: z.boolean().optional(),
       })
       .refine(
-        (given) => Object.values(given).some((one) => one !== undefined),
+        (given) => Object.keys(given).length > 0,
         "Give at least one setting."
       )
       .refine(

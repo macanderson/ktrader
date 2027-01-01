@@ -25,7 +25,7 @@ import { expect, it } from "vitest"
 
 import { sendCommand } from "../../app/api/bot/service"
 import type { BotCommand } from "../../app/bot/api"
-import { botStatus, NOW, OWNER, testTools } from "../testing/tools"
+import { botStatus, NOW, testTools } from "../testing/tools"
 
 const LOST: Order = {
   clientId: "run-1-lost-1",
