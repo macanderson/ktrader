@@ -242,6 +242,7 @@ const PERSONS = [
   // The Flow page alone. `flow_history` reads `app/flow/history.ts`.
   "apps/web/app/flow/kept.ts",
   "apps/web/app/journal/sources.ts",
+  "apps/web/app/research/load.ts",
   "apps/web/app/shepherd/candidates.ts",
 ]
 

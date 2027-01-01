@@ -52,6 +52,49 @@ export interface ExperimentLinks {
   runs?: string[]
 }
 
+/**
+ * What followed from an experiment, in one word. `what` names it, such as the id of a candidate
+ * or a version like `above-98@1`. Which stored versions came out of it is said by
+ * `ExperimentStrategy` with the role "produced": that is the record (ADR 0014).
+ */
+export const EXPERIMENT_FOLLOWED = [
+  "candidate",
+  "version",
+  "change",
+  "nothing",
+] as const
+export interface ExperimentFollowed {
+  kind: (typeof EXPERIMENT_FOLLOWED)[number]
+  what?: string
+}
+
+/**
+ * Where an experiment from before the registry stood. The registry began on 31 December 2026,
+ * and the record of the studies before it was brought in later. One with this mark was never
+ * registered: its words were written down after its result, or with it.
+ */
+export interface ExperimentImport {
+  /** The path in the private data repository, and the line. */
+  file: string
+  line: number
+  /** The day of the record, in UTC. */
+  date: string
+  /** The id of the study that this line is one variant of. */
+  partOf?: string
+  /** The result rests on the weeks that are shut for agents (`packages/live/src/jobs/seal.ts`). */
+  fromSealedWeeks?: boolean
+}
+
+/** Somebody asked to register the same test once more, and was refused. */
+export interface ExperimentRepeat {
+  ts: number
+  /** The way in, like `Experiment.registeredBy`. */
+  by: string
+  /** The id and the title that it was to have. */
+  id: string
+  title: string
+}
+
 /** The three things that make two experiments the same one. Nothing else goes into the fingerprint. */
 export interface ExperimentIdentity {
   /** The short, stable name of the thing under test, such as `above-98`. Experiments of one kind share it. */
@@ -100,7 +143,7 @@ export interface ExperimentPlan {
   notBefore: string | null
   /** What has to be there first, in words. */
   waitsFor: string | null
-  /** The address of the GitHub issue it came from. */
+  /** The address of the GitHub issue it came from. Where one of the old record stood is in `imported`. */
   origin: string | null
 }
 
@@ -177,7 +220,17 @@ export interface Experiment extends ExperimentIdentity, ExperimentPlan {
   result: string | null
   /** How likely luck alone does as well, after all versions tried. */
   luck: string | null
+  /** The result as growth of an account, in percent a day. Null where it was not measured so. */
+  percentADay: number | null
+  /** What came of it. Null while nobody has said so. */
+  followed: ExperimentFollowed | null
   links: ExperimentLinks
+  /** The way in that registered it, such as `cli`. Null from before this was written down, and for an import. */
+  registeredBy: string | null
+  imported: ExperimentImport | null
+  /** The newest last. Null when nobody asked again. */
+  repeats: ExperimentRepeat[] | null
+  /** When it was registered. For an import, the day of the record. */
   createdTs: number
   updatedTs: number
 }
@@ -228,7 +281,7 @@ export interface ExperimentReading {
   runUrl: string | null
   outputSha256: string | null
   note: string | null
-  /** Who wrote it down. */
+  /** Who wrote this reading down. Who registered the experiment is in `registeredBy`. */
   by: string
   /** The `n` of the earlier reading of the same kind that this one takes the place of. */
   corrects: number | null
@@ -345,6 +398,8 @@ export interface ExperimentStanding {
   verdict?: ExperimentVerdict
   result?: string
   luck?: string
+  percentADay?: number
+  followed?: ExperimentFollowed
   links?: ExperimentLinks
 }
 
@@ -356,7 +411,15 @@ export type ExperimentPart = "verdict" | "result"
  */
 export function experimentAfter(
   experiment: Experiment,
-  { status, verdict, result, luck, links }: ExperimentStanding,
+  {
+    status,
+    verdict,
+    result,
+    luck,
+    percentADay,
+    followed,
+    links,
+  }: ExperimentStanding,
   now: number
 ):
   | { ok: true; experiment: Experiment }
@@ -367,6 +430,8 @@ export function experimentAfter(
     verdict: verdict ?? experiment.verdict,
     result: result ?? experiment.result,
     luck: luck ?? experiment.luck,
+    percentADay: percentADay ?? experiment.percentADay,
+    followed: followed ?? experiment.followed,
     links: mergeExperimentLinks(experiment.links, links ?? {}),
     updatedTs: now,
   }

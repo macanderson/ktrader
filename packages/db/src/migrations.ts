@@ -1521,8 +1521,21 @@ END $$;
 `,
   },
   {
-    tag: "0016_lab_store",
-    when: 1798776873992,
+    tag: "0016_experiment_origin",
+    when: 1798772483186,
+    sql: `-- What the registry keeps of an experiment since 1 January 2027: its growth and what followed
+-- (src/experiments.ts), the way in that registered it, where one of the old record stood
+-- (src/experiments-import.ts), and who asked for it again. Only new columns without a value, so
+-- the version before goes on with the table. The app runs without them: CAN_WAIT in src/client.ts.
+ALTER TABLE "ktrader"."experiments" ADD COLUMN "percent_a_day" double precision;--> statement-breakpoint
+ALTER TABLE "ktrader"."experiments" ADD COLUMN "followed" jsonb;--> statement-breakpoint
+ALTER TABLE "ktrader"."experiments" ADD COLUMN "registered_by" text;--> statement-breakpoint
+ALTER TABLE "ktrader"."experiments" ADD COLUMN "imported" jsonb;--> statement-breakpoint
+ALTER TABLE "ktrader"."experiments" ADD COLUMN "repeats" jsonb;`,
+  },
+  {
+    tag: "0017_lab_store",
+    when: 1798778947036,
     sql: `-- The Lab's store (src/schema-lab.ts): the plan, the readings and the steps of an experiment,
 -- and strategies with their versions. It only adds. The app runs without it: CAN_WAIT in
 -- src/client.ts. The fingerprint of an experiment is as it was, so no row gets another one.
@@ -1764,7 +1777,9 @@ CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."experiment_readings
 --> statement-breakpoint
 
 -- Once a number is known, what was going to be tested is fixed. How the experiment stands, its
--- links and its title are not. A new column has to choose: lab-guards.test.ts asks.
+-- links and its title are not. One that was there before the import of the old record can still
+-- get the mark of it, once, and with it the day of that record: the mark says that nobody
+-- registered it before its result. A new column has to choose: lab-guards.test.ts asks.
 -- And a verdict never says the opposite of the judge reading that counts, which is the one
 -- that no other corrects.
 CREATE FUNCTION "ktrader"."guard_experiment"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -1772,9 +1787,12 @@ DECLARE
 	fixed text[] := ARRAY[
 		'user_id', 'id', 'question', 'hypothesis', 'subject', 'variation', 'data', 'fingerprint', 'created_ts',
 		'mechanism', 'kill_if', 'seen_before', 'known_inputs', 'test_plan', 'luck_plan', 'worth', 'decides',
-		'follows_id', 'not_before', 'waits_for', 'origin'
+		'follows_id', 'not_before', 'waits_for', 'origin', 'registered_by', 'imported'
 	];
 BEGIN
+	IF OLD.imported IS NULL AND NEW.imported IS NOT NULL THEN
+		fixed := array_remove(array_remove(fixed, 'imported'), 'created_ts');
+	END IF;
 	IF EXISTS (SELECT FROM ktrader.experiment_readings r WHERE r.user_id = OLD.user_id AND r.experiment_id = OLD.id) THEN
 		-- The readings stay in their account, where the next check would not see them.
 		IF NEW.account_id <> OLD.account_id THEN

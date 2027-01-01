@@ -1,6 +1,6 @@
 /**
  * What the database refuses of the Lab's rows whoever asks, with plain SQL and without
- * `experiments.ts`, `experiment-readings.ts` or `strategies.ts` (migration 0016).
+ * `experiments.ts`, `experiment-readings.ts` or `strategies.ts` (migration 0017).
  */
 import { sql } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -120,6 +120,7 @@ describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
       data: "'{}'",
       fingerprint: "'x'",
       created_ts: TS.replace("28", "27"),
+      registered_by: "'x'",
     }
     for (const [column, value] of Object.entries(fixed))
       expect(await run(plan(column, value)), column).toEqual({
@@ -133,17 +134,38 @@ describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
       verdict: "'unclear'",
       result: "'x'",
       luck: "'x'",
+      percent_a_day: "0.1",
+      followed: `'{"kind": "nothing"}'`,
       links: `'{"issue": "x"}'`,
+      repeats: "'[]'",
       updated_ts: "now()",
     }
     for (const [column, value] of Object.entries(open))
       expect(await run(plan(column, value)), column).toBeNull()
+    // The import of the old record marks it once, with the day of that record.
+    const mark = (line: number, day: string) =>
+      run(
+        plan("imported", `'{"line": ${String(line)}}', created_ts = '${day}'`)
+      )
+    expect(await mark(1, "2026-12-20")).toBeNull()
+    for (const [line, day] of [
+      [2, "2026-12-20"],
+      [1, "2026-12-21"],
+    ] as const)
+      expect(await mark(line, day)).toEqual({
+        code: REFUSED,
+        rule: "experiments_plan_is_fixed",
+      })
     // A new column belongs in one of the two lists, and in `guard_experiment` when it is fixed.
     const { rows } = await test.postgres.query<{ name: string }>(
       "select attname as name from pg_attribute where attrelid = 'ktrader.experiments'::regclass and attnum > 0 and not attisdropped order by 1"
     )
     expect(rows.map(({ name }) => name)).toEqual(
-      ["account_id", ...Object.keys(fixed), ...Object.keys(open)].sort()
+      [
+        ...["account_id", "imported"],
+        ...Object.keys(fixed),
+        ...Object.keys(open),
+      ].sort()
     )
   })
 

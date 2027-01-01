@@ -38,6 +38,7 @@ export const changes: Omit<
   | "candidate_write"
   | "experiment_register"
   | "experiment_record_result"
+  | "experiment_import"
   | keyof typeof botListChanges
   | Extract<keyof Changes, `coding_${string}`>
 > = {

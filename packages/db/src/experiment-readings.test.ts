@@ -7,18 +7,25 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { type Db, ensureSchema } from "./client"
 import { addReading, listReadings } from "./experiment-readings"
+import { finishStep, setSteps } from "./experiment-steps"
 import {
   readExperiment,
   recordExperimentResult,
   registerExperiment,
   reviseExperimentPlan,
 } from "./experiments"
+import { importExperiments } from "./experiments-import"
 import {
   openTestDatabase,
   startOver,
   type TestDatabase,
 } from "./testing/database"
-import { experimentWish, NOW, readingWish } from "./testing/samples"
+import {
+  experimentWish,
+  NOW,
+  oldExperiment,
+  readingWish,
+} from "./testing/samples"
 import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
@@ -328,5 +335,58 @@ describe("a verdict and the judge reading", () => {
     })
     await recordExperimentResult(db, owner, id, { status: "running" }, NOW + 10)
     expect(await add({ passed: false })).toMatchObject({ added: true })
+  })
+})
+
+describe("an experiment of the old record", () => {
+  const old = oldExperiment(1)
+  const bring = (record: Partial<Parameters<typeof importExperiments>[2]>) =>
+    importExperiments(db, owner, { experiments: [], marks: [], ...record }, NOW)
+
+  it("takes a plan, readings and steps like any other, and is brought in again without a change", async () => {
+    await bring({ experiments: [old] })
+    expect(
+      await reviseExperimentPlan(db, owner, old.id, PLAN, NOW)
+    ).toMatchObject({ revised: true, experiment: PLAN })
+    expect(
+      await setSteps(db, owner, old.id, [{ text: "Collect" }])
+    ).toMatchObject({ set: true })
+    expect(
+      await finishStep(db, owner, old.id, 1, NOW, NOW - 1_000)
+    ).toMatchObject({ finished: true })
+    // It came in done, so its judge reading has to fit its verdict, as with any other.
+    expect(await add({ experimentId: old.id, passed: true })).toMatchObject({
+      problem: "contradicts_verdict",
+    })
+    const ts = NOW - 86_400_000
+    expect(
+      await add({ experimentId: old.id, passed: false, ts })
+    ).toMatchObject({ added: true, reading: { n: 1, ts } })
+    expect(
+      await reviseExperimentPlan(db, owner, old.id, { worth: "x" }, NOW)
+    ).toEqual({ revised: false, problem: "has_reading" })
+    const before = await readExperiment(db, owner, old.id)
+    expect(before).toMatchObject({ ...old, ...PLAN })
+    expect(await bring({ experiments: [old] })).toMatchObject({
+      plan: { added: [], known: 1 },
+    })
+    expect(await readExperiment(db, owner, old.id)).toEqual(before)
+  })
+
+  it("gets its mark even when it has a reading already", async () => {
+    await register()
+    // One from before migration 0016 says nobody registered it.
+    await test.postgres.exec(
+      "update ktrader.experiments set registered_by = null"
+    )
+    expect(await add()).toMatchObject({ added: true })
+    const { imported } = old
+    expect(await bring({ marks: [{ id, imported }] })).toMatchObject({
+      plan: { marked: [{ id }] },
+    })
+    expect(await readExperiment(db, owner, id)).toMatchObject({
+      imported,
+      createdTs: Date.parse(imported.date),
+    })
   })
 })

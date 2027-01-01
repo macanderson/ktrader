@@ -20,6 +20,7 @@ import type { VersionWish } from "@ktrader/core/strategy/record"
 
 import type { ReadingWish } from "../experiment-readings"
 import type { ExperimentWish } from "../experiments"
+import type { OldExperiment } from "../experiments-import"
 import type { BotRun } from "../personal"
 import type { predictions } from "../schema"
 import type { StrategyWish } from "../strategies"
@@ -287,6 +288,7 @@ export const experimentWish = (
   variation: { exit: "bid<=65", delaySeconds: 1 },
   data: { source: "made-up books", from: "2026-11-01", to: "2026-11-30" },
   links: {},
+  registeredBy: "cli",
   seen: [],
   ...changes,
 })
@@ -342,4 +344,27 @@ export const versionWish = (
   parentVersionId: null,
   by: "tester",
   ...changes,
+})
+
+/** A line of the old record (`experiments-import.ts`), one variant of the study `partOf` when that is given. */
+export const oldExperiment = (
+  line: number,
+  partOf?: string
+): OldExperiment => ({
+  id: `old-${String(line)}`,
+  title: `Line ${String(line)}`,
+  question: "Does it pay?",
+  hypothesis: "Does it pay?",
+  subject: "old-rule",
+  variation: { line },
+  data: { source: "the old record", from: null, to: null },
+  status: "done",
+  verdict: "fails",
+  result: "It lost 1 cent.",
+  luck: null,
+  links: {},
+  imported: {
+    ...{ file: "notes/old.md", line, date: `2026-12-${String(20 + line)}` },
+    ...(partOf !== undefined && { partOf }),
+  },
 })

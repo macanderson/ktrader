@@ -43,7 +43,10 @@ export interface StrategyRecord extends Strategy {
   versions: StrategyVersionRecord[]
 }
 
-/** What an experiment has to do with a version. */
+/**
+ * What an experiment has to do with a version. The links are the record of it, and
+ * `Experiment.followed` is the word of whoever wrote down the result (ADR 0014).
+ */
 export const EXPERIMENT_STRATEGY_ROLES = [
   "tests",
   "produced",

@@ -128,7 +128,12 @@ describe("experimentAfter", () => {
     verdict: null,
     result: null,
     luck: null,
+    percentADay: null,
+    followed: null,
     links: { issue: "issue-1" },
+    registeredBy: "cli",
+    imported: null,
+    repeats: null,
     createdTs: 1_000,
     updatedTs: 1_000,
   }

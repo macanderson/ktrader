@@ -3,7 +3,7 @@ import { type Approval, cardOf } from "@ktrader/capabilities/approval"
 import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
 import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
-import { SEALED_WORDS, sealedNote } from "@ktrader/live/jobs/seal"
+import { type Caller, SEALED_WORDS, sealedNote } from "@ktrader/live/jobs/seal"
 import { dollars } from "@ktrader/ui/lib/format"
 
 import {
@@ -107,11 +107,11 @@ const plainBooks = (
     .slice(0, MOST_LINES),
 })
 
-/** A look at the locked weeks leaves its result in the log of changes. One that read sealed days is told without it. */
-const withoutSealedLook = (one: Approval): Approval =>
+/** A look at the locked weeks leaves its result in the log of changes. One that read days which are sealed for the caller is told without it. */
+export const withoutSealedLook = (one: Approval, caller: Caller): Approval =>
   one.capability === "backtest_look" &&
   one.outcome !== null &&
-  one.askedTs > sealedAfterIn(String(one.input.dataset), "agent")
+  one.askedTs > sealedAfterIn(String(one.input.dataset), caller)
     ? { ...one, outcome: SEALED_WORDS }
     : one
 
@@ -512,7 +512,7 @@ export const recordReaders: Pick<
       older: page.older,
       approvals: [...page.approvals]
         .reverse()
-        .map((one) => cardOf(withoutSealedLook(one), now))
+        .map((one) => cardOf(withoutSealedLook(one, "agent"), now))
         .map(({ askedTs, ...card }) => ({ ...card, asked: at(askedTs) })),
     })
   },

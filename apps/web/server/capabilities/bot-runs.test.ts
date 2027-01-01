@@ -32,8 +32,9 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
-import { type Asker, invoke } from "./invoke"
+import type { Asker } from "./invoke"
 import { limitNow } from "./plain"
 
 /** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */

@@ -239,7 +239,9 @@ CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."experiment_readings
 --> statement-breakpoint
 
 -- Once a number is known, what was going to be tested is fixed. How the experiment stands, its
--- links and its title are not. A new column has to choose: lab-guards.test.ts asks.
+-- links and its title are not. One that was there before the import of the old record can still
+-- get the mark of it, once, and with it the day of that record: the mark says that nobody
+-- registered it before its result. A new column has to choose: lab-guards.test.ts asks.
 -- And a verdict never says the opposite of the judge reading that counts, which is the one
 -- that no other corrects.
 CREATE FUNCTION "ktrader"."guard_experiment"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -247,9 +249,12 @@ DECLARE
 	fixed text[] := ARRAY[
 		'user_id', 'id', 'question', 'hypothesis', 'subject', 'variation', 'data', 'fingerprint', 'created_ts',
 		'mechanism', 'kill_if', 'seen_before', 'known_inputs', 'test_plan', 'luck_plan', 'worth', 'decides',
-		'follows_id', 'not_before', 'waits_for', 'origin'
+		'follows_id', 'not_before', 'waits_for', 'origin', 'registered_by', 'imported'
 	];
 BEGIN
+	IF OLD.imported IS NULL AND NEW.imported IS NOT NULL THEN
+		fixed := array_remove(array_remove(fixed, 'imported'), 'created_ts');
+	END IF;
 	IF EXISTS (SELECT FROM ktrader.experiment_readings r WHERE r.user_id = OLD.user_id AND r.experiment_id = OLD.id) THEN
 		-- The readings stay in their account, where the next check would not see them.
 		IF NEW.account_id <> OLD.account_id THEN

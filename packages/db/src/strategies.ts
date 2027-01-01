@@ -6,7 +6,7 @@
  * an agent assigns it. The bots and the pages still read `strategy/catalog.ts`.
  *
  * Strategies belong to the account of the viewer, and a link belongs to the person whose
- * experiment it is. The tables arrive with migration 0016, which the app runs without.
+ * experiment it is. The tables arrive with migration 0017, which the app runs without.
  * Until then every function here answers `NO_STRATEGY_STORE` and does not throw.
  */
 import type { RuleProblem } from "@ktrader/core/rules/schema"
@@ -36,7 +36,7 @@ import {
 } from "./schema"
 import type { Viewer } from "./viewer"
 
-/** What every function answers in a database from before migration 0016. */
+/** What every function answers in a database from before migration 0017. */
 export const NO_STRATEGY_STORE = "no_strategy_store"
 export type NoStrategyStore = typeof NO_STRATEGY_STORE
 

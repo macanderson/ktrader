@@ -7,7 +7,7 @@
  *   accounts does: `user_id` comes first in the key.
  * - Strategies, their versions and the hash of each body belong to an account.
  *
- * What may never change is guarded by the triggers of migration 0016, for every login:
+ * What may never change is guarded by the triggers of migration 0017, for every login:
  * the plan of an experiment that has a reading, a reading, and a strategy version but for
  * its two dates.
  */
@@ -15,7 +15,10 @@ import { EXPERIMENT_SLUG } from "@ktrader/core/experiments"
 import type {
   DecidingNumber,
   ExperimentData,
+  ExperimentFollowed,
+  ExperimentImport,
   ExperimentLinks,
+  ExperimentRepeat,
   ExperimentStatus,
   ExperimentVariation,
   ExperimentVerdict,
@@ -52,7 +55,7 @@ import {
 /** `EXPERIMENT_SLUG` as Postgres reads it. */
 const SLUG = sql.raw(`'${EXPERIMENT_SLUG.source}'`)
 
-/** What the table has had since migration 0015. */
+/** What the table has had since migration 0016. */
 const experimentColumns = () => ({
   userId: text("user_id")
     .notNull()
@@ -70,12 +73,17 @@ const experimentColumns = () => ({
   verdict: text("verdict").$type<ExperimentVerdict>(),
   result: text("result"),
   luck: text("luck"),
+  percentADay: doublePrecision("percent_a_day"),
+  followed: jsonb("followed").$type<ExperimentFollowed>(),
   links: jsonb("links").$type<ExperimentLinks>().notNull(),
+  registeredBy: text("registered_by"),
+  imported: jsonb("imported").$type<ExperimentImport>(),
+  repeats: jsonb("repeats").$type<ExperimentRepeat[]>(),
   createdTs: moment("created_ts").notNull(),
   updatedTs: moment("updated_ts").notNull(),
 })
 
-/** The plan, since migration 0016. */
+/** The plan, since migration 0017. */
 const planColumns = () => ({
   mechanism: text("mechanism"),
   killIf: text("kill_if"),
@@ -93,7 +101,7 @@ const planColumns = () => ({
 
 /**
  * The same table without the plan, for a function and not for the migrations: an insert of
- * drizzle names every column of its table, and a database from before 0016 has no plan.
+ * drizzle names every column of its table, and a database from before 0017 has no plan.
  */
 export const experimentsWithoutPlan = () =>
   ktrader.table("experiments", experimentColumns())

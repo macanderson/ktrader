@@ -3,7 +3,7 @@
  * wrong gets another one of its kind that corrects it. The first one fixes the plan
  * (`reviseExperimentPlan` in `experiments.ts`).
  *
- * What is refused here the database refuses too, for every login (migration 0016). Here it
+ * What is refused here the database refuses too, for every login (migration 0017). Here it
  * gets a name that a caller can act on.
  */
 import {

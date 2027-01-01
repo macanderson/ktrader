@@ -11,7 +11,7 @@ reservation: 1b5b5e93bf935ba621ffa05e84f05f1db230753d
 
 ## Context
 
-The registry of experiments (migration 0015) says what was tested and how it ended. It does not
+The registry of experiments (migrations 0015 and 0016) says what was tested and how it ended. It does not
 say what was going to be tested before the first number was seen, so a plan could follow its
 result, and it has no link to the strategy versions that came out of it. A strategy version
 exists only as code in `packages/core/src/strategy/catalog.ts`: a new one needs a deploy, and why
@@ -21,7 +21,7 @@ somebody believes in it stands in no record. The Lab needs both in one place.
 
 The official record of a strategy and its versions is, in the owner's words of 31 December 2026,
 "Postgres with the code catalog imported". Experiments stay in the registry, which grows. There is
-no second one. Migration 0016 and `packages/db/src/schema-lab.ts` hold the schema:
+no second one. Migration 0017 and `packages/db/src/schema-lab.ts` hold the schema:
 
 - `experiments` gets its plan: twelve fields that may be null. The fingerprint stays as it is, so a
   plan never makes the same test a new one. A test on new days is a new experiment with `follows_id`.
@@ -36,6 +36,22 @@ no second one. Migration 0016 and `packages/db/src/schema-lab.ts` hold the schem
 Triggers hold these rules for every login, the owner of the tables too. An experiment cannot be done
 with a verdict that says the opposite of its judge reading. `unclear` is never the opposite: a value
 can reach the bar and still be luck.
+
+Three facts have a field that looks like another one. Each has one record:
+
+- **Which version came out of an experiment:** `experiment_strategies` with the role `produced`. It can
+  name several, and the database refuses a version that does not exist. `experiments.followed` is what
+  the writer of the result said in one word: a candidate, a version, a change or nothing. It is the
+  record of the other three, and the only trace of a version that is not in the store yet. The import of
+  the catalog makes a link of each `followed` that names a version. Where the two differ, the link counts.
+- **Where an experiment came from:** `experiments.imported` is the record for one of the old record, with
+  its file, line and day, and it alone says that nobody registered it. `experiments.origin` is the
+  address of the GitHub issue that asked the question. It never holds a file of the old record.
+- **Who wrote it:** `experiments.registered_by` is the way in that registered the experiment, and
+  `experiment_readings.by` is who wrote down one reading. Neither is filled from the other.
+
+A reading also fixes `registered_by` and `imported`. The one exception is the import of the old record:
+it can mark an experiment that has no mark yet, and set its day with it.
 
 Until the catalog is imported, bots and pages read the code catalog as before.
 

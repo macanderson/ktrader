@@ -24,7 +24,11 @@ import {
 } from "@ktrader/db/check"
 
 import { logError } from "../../../server/log"
-import { newestEntries, type NewestEntries } from "../bot/newest-entries"
+import {
+  type EntriesAsked,
+  newestEntries,
+  type NewestEntries,
+} from "../bot/newest-entries"
 
 export interface ListLogEntry {
   id: string
@@ -81,10 +85,11 @@ export type ListChanges = NewestEntries<ListLogEntry> | { state: "unreachable" }
 export async function readListChanges(
   store: DocumentStore,
   viewer: Viewer,
-  most: number
+  most: number,
+  only?: EntriesAsked<ListLogEntry>
 ): Promise<ListChanges> {
   try {
-    return await newestEntries(store, folderOf(viewer), documentOf, most)
+    return await newestEntries(store, folderOf(viewer), documentOf, most, only)
   } catch (error) {
     logError("reading the changes of the list of bots", error)
     return { state: "unreachable" }

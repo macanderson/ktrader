@@ -33,7 +33,7 @@ export type Reader<Name extends CapabilityName> = (
 ) => Promise<Answer<unknown>>
 
 export interface Change<Name extends CapabilityName> {
-  prepare(input: InputOf<Name>, context: Context): Promise<Answer<Plan>>
+  prepare(input: InputOf<Name>, context: ChangeContext): Promise<Answer<Plan>>
   /** Answers with one sentence that says what came of it. */
   run(input: InputOf<Name>, context: ChangeContext): Promise<Answer<string>>
 }

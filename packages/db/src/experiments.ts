@@ -7,13 +7,15 @@
  * Each function takes the viewer and only ever touches that person's rows, as `personal.ts`
  * does. A row is added and changed and never removed: what was tested stays known.
  *
- * The table arrives with migration 0015 and the plan with 0016. The app runs without both
- * (`CAN_WAIT` in `client.ts`). Until the table is there every function here answers
- * `NO_EXPERIMENT_REGISTRY` and does not throw, and so does each one that has to write a plan
- * until the plan is there. The types make each caller say what happens then.
+ * The table arrives with migration 0015, what came of an experiment and where it came from with
+ * 0016, and the plan with 0017. The app runs without all three (`CAN_WAIT` in `client.ts`).
+ * Until 0016 is there every function here answers `NO_EXPERIMENT_REGISTRY` and does not throw,
+ * and so does each one that has to write a plan until 0017 is there. The types make each
+ * caller say what happens then.
  *
- * `experiment-readings.ts` and `experiment-steps.ts` keep what hangs off an experiment, and
- * `strategies.ts` the strategy versions that it is about.
+ * `experiments-import.ts` brings in the old record, `experiment-readings.ts` and
+ * `experiment-steps.ts` keep what hangs off an experiment, and `strategies.ts` the strategy
+ * versions that it is about.
  */
 import {
   type Experiment,
@@ -24,6 +26,7 @@ import {
   type ExperimentLinks,
   type ExperimentPart,
   type ExperimentPlan,
+  type ExperimentRepeat,
   type ExperimentStanding,
   type ExperimentStatus,
   type ExperimentVerdict,
@@ -34,12 +37,15 @@ import {
 import {
   and,
   asc,
+  count,
+  desc,
   eq,
   getTableColumns,
   ilike,
+  isNotNull,
   or,
-  type SQL,
   sql,
+  type SQL,
 } from "drizzle-orm"
 
 import type { Db } from "./client"
@@ -65,13 +71,15 @@ import type { Viewer } from "./viewer"
 export const NO_EXPERIMENT_REGISTRY = "no_experiment_registry"
 export type NoExperimentRegistry = typeof NO_EXPERIMENT_REGISTRY
 
-const orNoRegistry = <T>(work: Promise<T>): Promise<T | NoExperimentRegistry> =>
+export const orNoRegistry = <T>(
+  work: Promise<T>
+): Promise<T | NoExperimentRegistry> =>
   unlessMissing(work, NO_EXPERIMENT_REGISTRY)
 
 const WITHOUT_PLAN = experimentsWithoutPlan()
 
 /**
- * The plan is read out of the whole row, because a database from before migration 0016 has
+ * The plan is read out of the whole row, because a database from before migration 0017 has
  * no such columns and would refuse a query that names one.
  */
 const COLUMNS = {
@@ -98,6 +106,10 @@ const experimentOf = ({ row, ...told }: Row): Experiment => ({
 const mine = ({ userId }: Viewer, ...more: (SQL | undefined)[]) =>
   and(eq(experiments.userId, userId), ...more)
 
+/** The lines of the old record that are one variant each of the study `id`. */
+const isLineOf = (id: string): SQL =>
+  sql`${experiments.imported} ->> 'partOf' = ${id}`
+
 /** An experiment that somebody wants to register. What is left out of the plan is null. */
 export interface ExperimentWish
   extends ExperimentIdentity, Partial<ExperimentPlan> {
@@ -106,6 +118,8 @@ export interface ExperimentWish
   question: string
   hypothesis: string
   links: ExperimentLinks
+  /** The way in, such as `cli`. */
+  registeredBy: string
   /** The ids of the experiments on the same subject that whoever asks has read. One that does not exist counts for nothing. */
   seen: readonly string[]
 }
@@ -115,7 +129,8 @@ export interface ExperimentWish
  * - `tested_already`: one with the same fingerprint is there, so this was tested already.
  * - `id_taken`: another one has the id.
  * - `unseen`: experiments on the same subject that are not in `seen`. Whoever asks has to
- *   read them first. This is what makes an agent look before it repeats something.
+ *   read them first. This is what makes an agent look before it repeats something. The
+ *   lines of an old study (`partOf`) are not asked for: the study itself is, and sums them up.
  * - `follows_nothing`: there is no experiment with the id in `followsId`.
  */
 export type ExperimentClash =
@@ -144,7 +159,13 @@ async function clashOf(
   const onSubject = await db
     .select(COLUMNS)
     .from(experiments)
-    .where(mine(viewer, eq(experiments.subject, wish.subject)))
+    .where(
+      mine(
+        viewer,
+        eq(experiments.subject, wish.subject),
+        sql`${experiments.imported} ->> 'partOf' is null`
+      )
+    )
     .orderBy(asc(experiments.createdTs), asc(experiments.id))
   const unseen = onSubject.filter(({ id }) => !wish.seen.includes(id))
   if (unseen.length > 0)
@@ -186,7 +207,7 @@ export const registerExperiment = (
     (async (): Promise<ExperimentRegistered> => {
       const clash = await clashOf(db, viewer, wish)
       if (clash) return { registered: false, clash }
-      const { id, title, question, hypothesis, links } = wish
+      const { id, title, question, hypothesis, links, registeredBy } = wish
       const { subject, variation, data } = wish
       const plan = planAfter(NO_EXPERIMENT_PLAN, wish)
       const told = {
@@ -198,11 +219,16 @@ export const registerExperiment = (
         variation,
         data,
         links,
+        registeredBy,
         fingerprint: experimentFingerprint(wish),
         status: "planned" as const,
         verdict: null,
         result: null,
         luck: null,
+        percentADay: null,
+        followed: null,
+        imported: null,
+        repeats: null,
         createdTs: now,
         updatedTs: now,
       }
@@ -262,16 +288,19 @@ export const recordExperimentResult = (
             problem: "not_whole",
             missing: after.missing,
           }
-        const { status, verdict, result, luck, links, updatedTs } =
-          after.experiment
+        const { status, verdict, result, luck, percentADay } = after.experiment
+        const { followed, links, updatedTs } = after.experiment
         await tx
           .update(experiments)
-          .set({ status, verdict, result, luck, links, updatedTs })
+          .set({
+            ...{ status, verdict, result, luck, percentADay },
+            ...{ followed, links, updatedTs },
+          })
           .where(mine(viewer, eq(experiments.id, id)))
         return { recorded: true, experiment: after.experiment }
       })
       .catch((error: unknown): ExperimentRecorded => {
-        // Left to the database: one from before migration 0016 has no readings to look at.
+        // Left to the database: one from before migration 0017 has no readings to look at.
         if (ruleBrokenBy(error) === "experiments_verdict_fits_judge")
           return { recorded: false, problem: "contradicts_judge" }
         throw error
@@ -346,6 +375,37 @@ export const reviseExperimentPlan = (
     })
   )
 
+/** As many as one experiment keeps of those who asked again. The first ones stay. */
+const MOST_REPEATS = 50
+
+/** Writes down that somebody asked to register the experiment `id` again. The same wish once more adds nothing. */
+export const noteExperimentRepeat = (
+  db: Db,
+  viewer: Viewer,
+  id: string,
+  repeat: ExperimentRepeat
+): Promise<void | NoExperimentRegistry> =>
+  orNoRegistry(
+    db.transaction(async (tx) => {
+      const [found] = await tx
+        .select({ repeats: experiments.repeats })
+        .from(experiments)
+        .where(mine(viewer, eq(experiments.id, id)))
+        .for("update")
+      const old = found?.repeats ?? []
+      if (
+        !found ||
+        old.length >= MOST_REPEATS ||
+        old.some((one) => one.id === repeat.id)
+      )
+        return
+      await tx
+        .update(experiments)
+        .set({ repeats: [...old, repeat] })
+        .where(mine(viewer, eq(experiments.id, id)))
+    })
+  )
+
 /** One experiment, whole. Null when there is none with this id. */
 export const readExperiment = (
   db: Db,
@@ -366,6 +426,10 @@ export interface ExperimentQuery extends PageRequest {
   subject?: string
   status?: ExperimentStatus
   verdict?: ExperimentVerdict
+  /** Only those that somebody asked for again and was refused. */
+  isRepeated?: boolean
+  /** Only the lines of this study of the old record (`ExperimentImport.partOf`). */
+  partOf?: string
 }
 
 /** `text` as a pattern that stands for itself: `%`, `_` and `\` mean something to LIKE. */
@@ -376,7 +440,16 @@ const containing = (text: string): string =>
 export const listExperiments = (
   db: Db,
   viewer: Viewer,
-  { text, subject, status, verdict, cursor, limit }: ExperimentQuery = {}
+  {
+    text,
+    subject,
+    status,
+    verdict,
+    isRepeated = false,
+    partOf,
+    cursor,
+    limit,
+  }: ExperimentQuery = {}
 ): Promise<Page<Experiment> | NoExperimentRegistry> => {
   const size = pageSize(limit)
   const pattern = text === undefined ? undefined : containing(text)
@@ -399,6 +472,8 @@ export const listExperiments = (
           subject === undefined ? undefined : eq(experiments.subject, subject),
           status === undefined ? undefined : eq(experiments.status, status),
           verdict === undefined ? undefined : eq(experiments.verdict, verdict),
+          isRepeated ? isNotNull(experiments.repeats) : undefined,
+          partOf === undefined ? undefined : isLineOf(partOf),
           olderThan(experiments.createdTs, experiments.id, cursor)
         )
       )
@@ -412,3 +487,36 @@ export const listExperiments = (
       )
   )
 }
+
+/** How many lines of the old record belong to the study `id`. */
+export const countExperimentLines = (
+  db: Db,
+  viewer: Viewer,
+  id: string
+): Promise<number | NoExperimentRegistry> =>
+  orNoRegistry(
+    db
+      .select({ lines: count() })
+      .from(experiments)
+      .where(mine(viewer, isLineOf(id)))
+      .then(([found]) => found?.lines ?? 0)
+  )
+
+export interface SubjectCount {
+  subject: string
+  experiments: number
+}
+
+/** Every subject with how many experiments it has, the one with the most first. */
+export const countExperiments = (
+  db: Db,
+  viewer: Viewer
+): Promise<SubjectCount[] | NoExperimentRegistry> =>
+  orNoRegistry(
+    db
+      .select({ subject: experiments.subject, experiments: count() })
+      .from(experiments)
+      .where(mine(viewer))
+      .groupBy(experiments.subject)
+      .orderBy(desc(count()), asc(experiments.subject))
+  )

@@ -7,6 +7,7 @@
  * route or reader it covers. Nothing else has to change.
  */
 import {
+  EXPERIMENT_FOLLOWED,
   EXPERIMENT_SLUG,
   EXPERIMENT_STATUSES,
   EXPERIMENT_VERDICTS,
@@ -38,6 +39,7 @@ import {
   listed,
 } from "./capability"
 import { bot, chartInput, coin } from "./chart"
+import { why } from "./why"
 
 const ticker = z.string().min(1).max(60).describe("A market ticker.")
 const nothing = z.strictObject({})
@@ -76,6 +78,8 @@ const newYorkDay = (what: string) =>
     .describe(
       `${what} A day in New York, as 2026-11-30. Left out, there is no end on this side.`
     )
+/** The registry began on the last day of 2026, and the files before it got no line after this day (the owner's decision of 1 January 2027). */
+const LAST_OLD_DAY = "2027-01-01"
 const experimentSlug = (what: string) =>
   z
     .string()
@@ -105,6 +109,51 @@ const experimentLinks = z
       .describe("The addresses of the runs that worked it out."),
   })
   .describe("Where the rest about the experiment is.")
+const experimentVariation = z
+  .record(
+    z.string().min(1).max(80),
+    z.union([z.string().max(400), z.number(), z.boolean()])
+  )
+  .refine((variation) => Object.keys(variation).length <= 40, {
+    error: "A variation has 40 keys at most.",
+  })
+  .refine((variation) => sameVariationKeys(variation).length === 0, {
+    error:
+      "Two keys of the variation differ only in capitals or spaces. Use one of them.",
+  })
+  .describe(
+    'What sets this experiment apart from the others on its subject, as a flat object of texts, numbers and yes or no: {"exit":"bid<=65","delaySeconds":1}.'
+  )
+const experimentData = z
+  .strictObject({
+    source: experimentText(200).describe(
+      "Which data it reads, by the name that the other experiments use for it."
+    ),
+    from: experimentDay("The first day it reads."),
+    to: experimentDay("The last day it reads."),
+  })
+  .describe("The data that the experiment reads.")
+const experimentImport = z
+  .strictObject({
+    file: experimentText(300).describe(
+      "The path in the private data repository."
+    ),
+    line: z.int().min(1).max(100_000),
+    date: z.iso
+      .date()
+      .refine((day) => day <= LAST_OLD_DAY, {
+        error: `The old record ends on ${LAST_OLD_DAY}. Register what began later with experiment_register.`,
+      })
+      .describe("The day of the record in UTC, as 2026-12-30."),
+    partOf: experimentSlug(
+      "The id of the study that this line is one variant of."
+    ).optional(),
+    fromSealedWeeks: z
+      .boolean()
+      .optional()
+      .describe("Its result rests on the weeks that are shut for agents."),
+  })
+  .describe("Where it stands in the old record.")
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
@@ -646,7 +695,7 @@ export const CAPABILITIES = {
       "Deletes strategies from every list to pick from: the Strategies and the Backtest page, the pages of the markets, the setups and the proposals. A bot that trades one goes on, and what was recorded stays. strategy_restore puts them back, except a saved rule, which is gone.",
     needs: "backtest",
     effect: "record",
-    input: z.strictObject({ strategies: strategyRefs }),
+    input: z.strictObject({ ...why, strategies: strategyRefs }),
   }),
   strategy_restore: capability({
     title: "Put deleted strategies back",
@@ -654,7 +703,7 @@ export const CAPABILITIES = {
       "Puts strategies that were deleted back into every list. strategies_list names them under deleted.",
     needs: "backtest",
     effect: "record",
-    input: z.strictObject({ strategies: strategyRefs }),
+    input: z.strictObject({ ...why, strategies: strategyRefs }),
   }),
   rule_delete: capability({
     title: "Delete a saved rule",
@@ -662,9 +711,7 @@ export const CAPABILITIES = {
       "Deletes one of the owner's saved rules. Its backtests stay counted, and a bot that trades it goes on.",
     needs: "backtest",
     effect: "record",
-    input: z.strictObject({
-      ruleId: z.string().min(1).max(200),
-    }),
+    input: z.strictObject({ ...why, ruleId: z.string().min(1).max(200) }),
   }),
   arxiv_search: capability({
     title: "Search research papers",
@@ -744,7 +791,7 @@ export const CAPABILITIES = {
   experiments_list: capability({
     title: "List experiments",
     description:
-      'Every research experiment that was registered, the one registered last first: its id, title, subject, what set it apart from the others on its subject, the data it read, how it stands, its verdict and the first line of its result. Call it before you plan any study, with the subject or a word of the question, so that nothing is tested twice. experiment_read has one of them whole. It answers with a page and with "older" for the next one.',
+      'Every research experiment that was registered, the one registered last first: its id, title, subject, hypothesis, what set it apart from the others on its subject, the data it read, how it stands, its verdict, the first lines of its result and of how likely luck alone does as well, its growth in percent a day, what followed from it, and when it was registered and how. "imported" says that one comes from the record before the registry, with its file and line: its words were not written down before its result. "subjects" counts the experiments on each subject, whatever you ask for. Call it before you plan any study, with the subject or a word of the question, so that nothing is tested twice. experiment_read has one of them whole. It answers with a page and with "older" for the next one.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -760,13 +807,22 @@ export const CAPABILITIES = {
       subject: experimentSlug("Only experiments on this subject.").optional(),
       status: z.enum(EXPERIMENT_STATUSES).optional(),
       verdict: z.enum(EXPERIMENT_VERDICTS).optional(),
+      repeated: z
+        .boolean()
+        .optional()
+        .describe(
+          "true for those only that somebody asked to register again and was refused."
+        ),
+      partOf: experimentSlug(
+        "Only the lines of this study of the old record."
+      ).optional(),
       before: z
         .string()
         .max(2_000)
         .nullable()
         .default(null)
         .describe('"older" of the answer before, for the next page.'),
-      most: z.int().min(1).max(100).default(50),
+      most: z.int().min(1).max(100).default(30),
     }),
   }),
   experiment_read: capability({
@@ -797,30 +853,8 @@ export const CAPABILITIES = {
       subject: experimentSlug(
         "The short, stable name of the thing under test, such as above-98 or order-book. Experiments of one kind share it: use the one that experiments_list shows for them."
       ),
-      variation: z
-        .record(
-          z.string().min(1).max(80),
-          z.union([z.string().max(400), z.number(), z.boolean()])
-        )
-        .refine((variation) => Object.keys(variation).length <= 40, {
-          error: "A variation has 40 keys at most.",
-        })
-        .refine((variation) => sameVariationKeys(variation).length === 0, {
-          error:
-            "Two keys of the variation differ only in capitals or spaces. Use one of them.",
-        })
-        .describe(
-          'What sets this experiment apart from the others on its subject, as a flat object of texts, numbers and yes or no: {"exit":"bid<=65","delaySeconds":1}.'
-        ),
-      data: z
-        .strictObject({
-          source: experimentText(200).describe(
-            "Which data it reads, by the name that the other experiments use for it."
-          ),
-          from: experimentDay("The first day it reads."),
-          to: experimentDay("The last day it reads."),
-        })
-        .describe("The data that the experiment reads."),
+      variation: experimentVariation,
+      data: experimentData,
       links: experimentLinks.optional(),
       seen: z
         .array(z.string().max(80))
@@ -834,7 +868,7 @@ export const CAPABILITIES = {
   experiment_record_result: capability({
     title: "Write down how an experiment stands",
     description:
-      "Changes the status of an experiment, and with it its verdict, its result, how likely luck alone does as well, and its links. What is left out stays as it is, and links are added to those that are there. An experiment that is done needs a verdict and a result, or it is refused and nothing changes.",
+      "Changes the status of an experiment, and with it its verdict, its result, its growth in percent a day, how likely luck alone does as well, what followed from it, and its links. What is left out stays as it is, and links are added to those that are there. An experiment that is done needs a verdict and a result, or it is refused and nothing changes.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -860,8 +894,81 @@ export const CAPABILITIES = {
         .describe(
           "How likely luck alone does as well, after all versions tried."
         ),
+      percentADay: z
+        .number()
+        .min(-100)
+        .max(100_000)
+        .optional()
+        .describe(
+          "The result as growth of an account, in percent a day: 0.5 is half a percent. Leave it out when it was not measured so. Never a balance."
+        ),
+      followed: z
+        .strictObject({
+          kind: z.enum(EXPERIMENT_FOLLOWED),
+          what: experimentText(200)
+            .optional()
+            .describe("The id of the candidate, the version or the change."),
+        })
+        .optional()
+        .describe(
+          "What came of it: a candidate, a version of a strategy, another change, or nothing."
+        ),
       links: experimentLinks.optional(),
     }),
+  }),
+  experiment_import: capability({
+    title: "Bring in the old record of experiments",
+    description:
+      "Brings experiments from before the registry into it, each with the file, the line and the day it was written down. It is for that old record only, which ends on 1 January 2027: register everything else with experiment_register. experiments adds what the registry does not have, and marks gives the file and line to one that it has already, whose words stay. All of it is brought in, or nothing when one of them stands in the way. What is there with the same file and line is passed over, so sending it twice adds nothing.",
+    needs: "backtest",
+    effect: "record",
+    input: z
+      .strictObject({
+        experiments: z
+          .array(
+            z
+              .strictObject({
+                id: experimentSlug("A short name for it."),
+                title: experimentText(200),
+                question: experimentText(2_000),
+                hypothesis: experimentText(1_000).describe(
+                  "As it was written. Where none was, the question."
+                ),
+                subject: experimentSlug("The subject of its study."),
+                variation: experimentVariation,
+                data: experimentData,
+                status: z.enum(EXPERIMENT_STATUSES),
+                verdict: z.enum(EXPERIMENT_VERDICTS).nullable(),
+                result: experimentText(20_000).nullable(),
+                luck: experimentText(2_000).nullable(),
+                links: experimentLinks.default({}),
+                imported: experimentImport,
+              })
+              .refine(
+                ({ status, verdict, result }) =>
+                  status !== "done" || (verdict !== null && result !== null),
+                {
+                  error:
+                    "An experiment that is done needs a verdict and a result.",
+                }
+              )
+          )
+          .max(50)
+          .default([]),
+        marks: z
+          .array(
+            z.strictObject({
+              id: experimentSlug("The id of an experiment that is there."),
+              imported: experimentImport,
+            })
+          )
+          .max(100)
+          .default([]),
+      })
+      .refine(
+        ({ experiments, marks }) => experiments.length + marks.length > 0,
+        { error: "Send experiments, marks or both." }
+      ),
   }),
 
   /* The bots */
@@ -937,6 +1044,7 @@ export const CAPABILITIES = {
     effect: "power",
     input: z
       .strictObject({
+        ...why,
         name: botName,
         money: z.enum(["paper", "real"]),
         series: z
@@ -993,6 +1101,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "setting",
     input: z.strictObject({
+      ...why,
       shares: z
         .array(
           z.strictObject({
@@ -1010,7 +1119,7 @@ export const CAPABILITIES = {
       "Stops a bot and takes it off the list of those in use. Its runs stay. Its share of the capital goes to the others. The first two bots cannot be put away.",
     needs: "practice_bot",
     effect: "power",
-    input: z.strictObject({ bot }),
+    input: z.strictObject({ ...why, bot }),
   }),
   accounts_read: capability({
     title: "Read both accounts",
@@ -1153,6 +1262,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "power",
     input: z.strictObject({
+      ...why,
       bot,
       minutes: z
         .int()
@@ -1169,6 +1279,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "power",
     input: z.strictObject({
+      ...why,
       bot,
       sells: z
         .boolean()
@@ -1183,7 +1294,7 @@ export const CAPABILITIES = {
     description: "Changes one or more limits of a bot. The others stay.",
     needs: "practice_bot",
     effect: "setting",
-    input: z.strictObject({ bot, limits }),
+    input: z.strictObject({ ...why, bot, limits }),
   }),
   bot_set_money: capability({
     title: "Change the size of the trades",
@@ -1192,6 +1303,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "setting",
     input: z.strictObject({
+      ...why,
       bot,
       sizing: sizing.optional(),
       minTradeDollars: z.number().min(0).max(MOST.dollars).optional(),
@@ -1231,6 +1343,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "setting",
     input: z.strictObject({
+      ...why,
       bot,
       subaccount: z
         .int()
@@ -1245,7 +1358,7 @@ export const CAPABILITIES = {
       "Starts the bot on paper on the fixed paper run, which judges the strategy. One that is under way goes on.",
     needs: "practice_bot",
     effect: "power",
-    input: nothing,
+    input: z.strictObject({ ...why }),
   }),
   bot_assign_strategy: capability({
     title: "Assign a strategy",
@@ -1253,7 +1366,7 @@ export const CAPABILITIES = {
       "Puts a strategy on duty for a bot. strategies_list has the K Profit Score and the K Safety Score of each. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    input: z.strictObject({ bot, strategy, onPlan }),
+    input: z.strictObject({ ...why, bot, strategy, onPlan }),
   }),
   bot_assign_strategies: capability({
     title: "Assign several strategies",
@@ -1261,7 +1374,7 @@ export const CAPABILITIES = {
       "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
     effect: "strategy",
-    input: z.strictObject({ bot, strategies, onPlan }),
+    input: z.strictObject({ ...why, bot, strategies, onPlan }),
   }),
   bot_start_over: capability({
     title: "Start over on paper",
@@ -1271,6 +1384,7 @@ export const CAPABILITIES = {
     effect: "power",
     input: z
       .strictObject({
+        ...why,
         bot: bot.default("paper"),
         strategy: strategy.optional(),
         strategies: strategies.optional(),
@@ -1288,6 +1402,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "record",
     input: z.strictObject({
+      ...why,
       bot,
       clientId: z
         .string()
@@ -1303,6 +1418,7 @@ export const CAPABILITIES = {
     needs: "practice_bot",
     effect: "power",
     input: z.strictObject({
+      ...why,
       commit: z.string().regex(/^[0-9a-f]{40}$/),
       paper: z
         .string()
@@ -1324,7 +1440,7 @@ export const CAPABILITIES = {
       "Deletes one whole run, with its orders, trades and profit. It cannot be undone. A run on paper that is still going on cannot be deleted, and neither can one with real money or on the demo exchange before it has ended. Kalshi keeps its own record of a run on an exchange. No part of a run can be changed or deleted. bot_history has the ids.",
     needs: "practice_bot",
     effect: "record",
-    input: z.strictObject({ runId: z.string().min(1).max(200) }),
+    input: z.strictObject({ ...why, runId: z.string().min(1).max(200) }),
   }),
   own_price_save: capability({
     title: "Note your own price",
@@ -1361,6 +1477,7 @@ export const CAPABILITIES = {
     effect: "setting",
     input: z
       .strictObject({
+        ...why,
         bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
         risk: z.enum(["careful", "standard"]).optional(),
         falseAlarms: z
@@ -1395,6 +1512,7 @@ export const CAPABILITIES = {
     effect: "setting",
     input: z
       .strictObject({
+        ...why,
         provider: z
           .enum(["anthropic", "openrouter", "other"])
           .optional()
@@ -1542,6 +1660,22 @@ export const CAPABILITIES = {
         "shepherd",
         "underlying-values",
       ]),
+    }),
+  }),
+  changes_list: capability({
+    title: "List what was changed",
+    description:
+      'One log of every tweak to the trading, newest first: strategy versions published, bots made, started, stopped, moved or given other strategies, money, limits and settings, whoever did it, a person on a page or an agent through a capability. Each entry says when, who or what did it, which bot it is about, whether it was made and what came of it. Registered experiments are in experiments_list, and approvals_list has the changes by agents alone. It answers with a page and with "older" for the next one.',
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      before: z
+        .string()
+        .max(2_000)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+      most: z.int().min(1).max(100).default(30),
     }),
   }),
   approvals_list: capability({
