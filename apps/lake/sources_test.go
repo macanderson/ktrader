@@ -274,7 +274,7 @@ func TestWhatIsKeptShutOfTheRecordersOverREST(t *testing.T) {
 		pastCandle("KXSHUT-30JAN01-T1", 7), pastCandle("KXSHUT-30JAN01-T1", 8), pastCandle("KXMADEUP-30JAN01-T1", 8))
 	// A file of a whole day that began long before the list's moment: the file's name says nothing.
 	day := w.putMarket(fmt.Sprintf("rest/v1/date=2029-12-31/hour=00/stream=past-trades/%d.tsv.zst", testdataStart-uint64(24*time.Hour)),
-		[]string{pastTrade("KXSHUT-30JAN01-T1", "8", 10, 0), at(24*60, 0, `{"type":"trade","msg":{"half`)})
+		[]string{pastTrade("KXSHUT-30JAN01-T1", "8", 10, 0), at(24*60, 0, `{"type":"trade","msg":{"half`), pastTrade("KXSHUT-30JAN01-T1", "9", 1, 30)})
 	w.set.pastSince = w.set.since.AddDate(0, 0, -1)
 	w.load()
 	for stream, name := range table {
@@ -296,13 +296,14 @@ func TestWhatIsKeptShutOfTheRecordersOverREST(t *testing.T) {
 	w.sorted(more, "shut ref_markets", "shut notes", "shut notes", "shut notes", "open notes", "shut ref_markets")
 	w.sorted(trades, "open trades", "shut trades", "open trades", "shut trades", "shut trades", "shut trades", "shut notes", "shut notes", "shut notes", "open notes")
 	w.sorted(candles, "open candles_1m", "shut candles_1m", "open candles_1m")
-	w.sorted(day, "shut trades", "shut notes")
+	w.sorted(day, "shut trades", "shut notes", "open trades")
 	w.well()
 
 	// A list that shuts it earlier moves the day's rows, in the old file too.
 	w.seal = []sealLine{{series: "KXSHUT", from: w.set.since.Add(time.Minute)}}
 	w.load()
 	w.sorted(trades, "shut trades", "shut trades", "open trades", "shut trades", "shut trades", "shut trades", "shut notes", "shut notes", "shut notes", "open notes")
+	w.sorted(day, "shut trades", "shut notes", "shut trades")
 	w.well()
 }
 
@@ -911,4 +912,24 @@ func TestTwoSourcesOfOneTableGiveTheSameColumns(t *testing.T) {
 	if err := l.start(context.Background()); err == nil || !strings.Contains(err.Error(), "sql/trades.sql and sql/past_candles.sql fill the table trades") {
 		t.Errorf("the start was to name both files: %v", err)
 	}
+}
+
+// A lost disk takes the notes of which markets a file names with it. The next start converts such a
+// file again, so a twin that comes after that still moves its rows.
+func TestATwinThatComesAfterARebuildStillMovesRows(t *testing.T) {
+	w := newWorld(t)
+	w.only = []string{"poly"}
+	w.putIn("poly", matchStream, 0, twinned(0, ofOpen, "KXMADEUP-30JAN01-T1", "same"))
+	f := w.putIn("poly", "poly-00", 10, []string{quoteOf(10, 0, ofOpen), quoteOf(10, 1, ofNobody)})
+	w.load()
+	want := w.picture()
+	w.loseTheDisk()
+	w.rebuild()
+	sameLake(t, "after the rebuild", w.picture(), want)
+	w.load()
+	w.sorted(f, "open poly_quotes", "shut poly_quotes")
+	w.putIn("poly", matchStream, 11, twinned(11, ofNobody, "KXMADEUP-30JAN01-T3", "same"))
+	w.load()
+	w.sorted(f, "open poly_quotes", "open poly_quotes")
+	w.well()
 }

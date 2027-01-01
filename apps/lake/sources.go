@@ -314,17 +314,17 @@ func referenceFeeds(stream string) []string {
 const isPast = "past-"
 
 func pastTables() []table {
-	// A line without a ticker of its own: what is left of it is in `extra`, and names the market there.
-	const without = `if(ticker = '', extractAll(extra, '\\bKX[A-Z0-9]+'), [])`
+	// Whose market or moment nobody can tell: the time of receipt says nothing here, and a moment
+	// later than `touches` looks for would stay open when a new line of the list comes.
+	without := fmt.Sprintf("ticker = '' OR ts_ms = 0 OR ts_ms >= toInt64(intDiv(%s + %d, 1000000))", fileNs, uint64(pastReach))
 	trades := tradesTable
-	trades.sql, trades.named, trades.untold = "past_trades", without, "ticker = ''"
+	trades.sql, trades.untold = "past_trades", without
 	return []table{
 		trades,
-		{name: "candles_1m", sql: "past_candles", order: "ticker, ts_ms", series: byTicker, named: without, untold: "ticker = ''"},
-		// As the tape's. The walk's own notes name markets and hold nothing of them.
-		{name: "notes", sql: "past_notes", order: notesOrder,
-			named:  "if(JSONExtractString(body, 'type') = 'tape', [], " + inBody + ")",
-			untold: "(JSONExtractString(body, 'type') != 'tape' AND empty(" + inBody + "))"},
+		{name: "candles_1m", sql: "past_candles", order: "ticker, ts_ms", series: byTicker, untold: without},
+		// The walk's own notes name markets and hold nothing of them. Any other line here is one that no
+		// table could take.
+		{name: "notes", sql: "past_notes", order: notesOrder, untold: "JSONExtractString(body, 'type') != 'tape'"},
 	}
 }
 

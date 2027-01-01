@@ -14,7 +14,8 @@
 //   - the moment that the row tells of is at or after the line's `from`: `ts_ms` when the source
 //     sent one, and else `recv_ns`. Of a source that is recorded while it happens (`source.live`)
 //     a row that was received at or after `from` is shut as well, whatever its `ts_ms` says: a
-//     wrong time in a frame then opens nothing.
+//     wrong time in a frame then opens nothing. Of one that fetches the past only `ts_ms`
+//     counts, and a row without it is shut.
 //
 // A row that holds a whole message of Kalshi (`life`, `notes`) is shut by every series that the
 // message names, wherever in it: that of a combo names the markets it is made of.
@@ -117,14 +118,19 @@ func sameSeal(a, b []sealLine) bool {
 	return true
 }
 
-// A file can hold lines of the hour before its own by a few milliseconds, and never of a later
-// hour than its folder's. So a line of the list counts for a file from one hour before. A file of a
-// source that fetches the past can hold a whole day and is named by its start: every line counts.
+// pastReach is how long after the start in its name a file of a source that fetches the past can hold
+// moments: a whole day, and an hour to spare.
+const pastReach = 25 * time.Hour
+
+// touches says whether a line of the list can shut a row of this file. A file can hold lines of the
+// hour before its own by a few milliseconds, and never of a later hour than its folder's. So a line
+// counts for a file from one hour before, and for one that holds the past from `pastReach` before.
 func (l sealLine) touches(f rawFile) bool {
+	reach := time.Hour
 	if !f.source.live {
-		return true
+		reach = pastReach
 	}
-	return f.ns+uint64(time.Hour) >= uint64(l.from.UnixNano())
+	return f.ns+uint64(reach) >= uint64(l.from.UnixNano())
 }
 
 // sealVersion names the lines that can shut a row of this file. Another list gives another name.
@@ -148,11 +154,10 @@ const fileNs = `toUInt64OrZero(extract(src_key, '/([0-9]+)(?:\\.cut)?\\.tsv'))`
 // toldOf is SQL over the common columns: the moment that a row tells of, in milliseconds. A line
 // without a readable time of receipt counts as received when its file began.
 func toldOf(live bool) string {
-	const received = "toInt64(intDiv(if(recv_ns = 0, " + fileNs + ", recv_ns), 1000000))"
 	if live {
-		return "greatest(ts_ms, " + received + ")"
+		return "greatest(ts_ms, toInt64(intDiv(if(recv_ns = 0, " + fileNs + ", recv_ns), 1000000)))"
 	}
-	return "if(ts_ms > 0, ts_ms, " + received + ")"
+	return "ts_ms"
 }
 
 // shut is SQL over the common columns and `series`, a text: 1 for a row that is kept shut.
@@ -168,7 +173,9 @@ func shut(lines []sealLine, series string, live bool) string {
 		series, toldOf(live), strings.Join(list, ", "))
 }
 
-// touched is SQL over the common columns: 1 for a row of a file that a line of the list touches.
+// touched is SQL over the common columns: 1 for a row of a file that a line of the list touches. In a
+// source that fetches the past it is always 1: what nobody can tell there is rare and stays shut, so
+// that a new line makes the loader read only those files again that can hold its days.
 func touched(lines []sealLine, live bool) string {
 	if len(lines) == 0 {
 		return "0"
@@ -191,8 +198,8 @@ func touched(lines []sealLine, live bool) string {
 //
 // A table with a market in its columns (`series`): by the series of that market and the moment. One
 // whose rows carry a whole message (`named`): by every series that the message names as well. A row
-// whose market nobody can tell (`untold`) is shut when a line of the list touches its file: it can
-// be the half of a frame with a price.
+// whose market nobody can tell (`untold`) is shut when a line of the list touches its file (`touched`):
+// it can be the half of a frame with a price.
 func sealedRow(lines []sealLine, t table, s *source) string {
 	if len(lines) == 0 {
 		return "0"

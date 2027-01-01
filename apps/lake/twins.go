@@ -13,7 +13,8 @@
 // lie in the lake already: a twin comes later, or a second one. The loader therefore notes which ids
 // each file names (`lake_load.markets`), and a file's version says what `match` knew of them
 // (`twinsOf`). When that changes, the version is another one, and the file is converted again.
-// Losing the note loses nothing: a file without it has the version of a file that names no id.
+// A disk that was made anew has no such notes: its files then have another version than `loaded`
+// says, so they are converted again. That takes time and loses nothing.
 package main
 
 import (
