@@ -93,10 +93,14 @@ export const BOT_ONLY = [
 ]
 
 /**
- * The one file that may import a module whose name is known only when it runs: the
- * loader for packages of contract types.
+ * The files that may import a module whose name is known only when they run: the loader for
+ * packages of contract types, and the check of the migrations, which reads its sample rows
+ * as an older commit has them.
  */
-export const LOADER = { workspace: "contracts", file: "src/load.ts" }
+export const LOADERS = [
+  { workspace: "contracts", file: "src/load.ts" },
+  { workspace: "db", file: "scripts/upgrade-check.ts" },
+]
 
 /** The scope of the private packages. They are named in a setting, never in the code. */
 export const PRIVATE_SCOPE = "@macanderson/"
@@ -254,7 +258,7 @@ const PLUGIN = {
       apps: APPS,
       tools: TOOLS,
       botOnly: BOT_ONLY,
-      loader: LOADER,
+      loaders: LOADERS,
       privateScope: PRIVATE_SCOPE,
     }),
   },

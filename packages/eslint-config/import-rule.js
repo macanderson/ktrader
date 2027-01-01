@@ -14,7 +14,7 @@ const TABLE = "packages/eslint-config/boundaries.js"
  * @property {readonly string[]} apps
  * @property {readonly string[]} tools
  * @property {readonly { workspace: string, module: string, why: string }[]} botOnly
- * @property {{ workspace: string, file: string }} loader
+ * @property {readonly { workspace: string, file: string }[]} loaders
  * @property {string} privateScope
  */
 
@@ -156,7 +156,9 @@ export const importRule = (lists) => ({
     // The private package is no workspace of this repository: its test loads what it built.
     const mayComputeNames =
       where.workspace.startsWith(lists.privateScope) ||
-      (where.workspace === lists.loader.workspace && file === lists.loader.file)
+      lists.loaders.some(
+        (one) => one.workspace === where.workspace && one.file === file
+      )
 
     /** @param {any} source */
     const check = (source) => {
@@ -166,7 +168,7 @@ export const importRule = (lists) => ({
           ? importProblem(lists, where, file, specifier)
           : mayComputeNames
             ? null
-            : `Write out the name of what is imported. Only packages/${lists.loader.workspace}/${lists.loader.file} may import something whose name is known only when it runs (LOADER in ${TABLE}).`
+            : `Write out the name of what is imported. Only ${lists.loaders.map((one) => `packages/${one.workspace}/${one.file}`).join(" and ")} may import something whose name is known only when it runs (LOADERS in ${TABLE}).`
       if (message !== null) context.report({ node: source, message })
     }
 

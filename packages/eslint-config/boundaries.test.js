@@ -97,6 +97,7 @@ describe("a forbidden import", () => {
     ["engine", "src/a.ts", "await import(name)"],
     ["contracts", "src/a.ts", "await import(name)"],
     ["engine", "src/load.ts", "await import(name)"],
+    ["db", "src/a.ts", "await import(name)"],
     ["contracts", "src/a.ts", `await import("${PRIVATE}")`],
     // Helpers of the tests.
     ["bot", "src/a.ts", 'import { r } from "@ktrader/core/testing/random"'],
@@ -129,6 +130,7 @@ describe("an allowed import", () => {
     ["kalshi", "src/gateway.test.ts", 'export * from "./gateway"'],
     ["vault", "src/open/kms.ts", 'import { o } from "../open"'],
     ["contracts", "src/load.ts", "await import(name)"],
+    ["db", "scripts/upgrade-check.ts", "await import(name)"],
     ["web", "app/a.ts", 'import { v } from "@ktrader/vault/store"'],
     ["core", "src/a.ts", 'import { a } from "@ktrader/core/units"'],
     ["core", "src/a.ts", 'import { z } from "zod"'],
