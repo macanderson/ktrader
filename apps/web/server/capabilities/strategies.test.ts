@@ -22,8 +22,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { BotSide } from "../../app/bot/side"
 import { publishSample, sampleDays } from "../../lib/backtest/testing"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
-import { type Asker, forModel, invoke } from "./invoke"
+import { type Asker, forModel } from "./invoke"
 
 /** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */
 const seal = vi.hoisted(() => ({ result: "made up" as string | null }))

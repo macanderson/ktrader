@@ -8,7 +8,7 @@ import { runLedger } from "../records/run-ledger"
 import type { LedgerFill } from "../records/run-ledger"
 import { LEARNED_ODDS } from "../rules/learned-odds"
 import { CENT, CONTRACT, DOLLAR } from "../units"
-import { eventOf, GROWTH_GOAL, growthOf } from "./growth"
+import { eventOf, GROWTH_GOAL, growthOf, timesAWeekOf } from "./growth"
 
 const RUN = "mrun1"
 const START = Date.UTC(2026, 0, 5)
@@ -155,4 +155,12 @@ it("names what settles on one number by the ticker without its strike", () => {
   expect(eventOf("KXBTC15M-26DEC281430-30")).toBe("KXBTC15M-26DEC281430")
   expect(eventOf("KXBTCD-26DEC2814-T98999.99")).toBe("KXBTCD-26DEC2814")
   expect(eventOf("PLAIN")).toBe("PLAIN")
+})
+
+it("says what a growth a day makes of a dollar in a week", () => {
+  expect(timesAWeekOf(0.1)).toBeCloseTo(1.9487, 4)
+  expect(timesAWeekOf(0)).toBe(1)
+  expect(timesAWeekOf(-1)).toBe(0)
+  const week = growthFrom([{ stake: 5, worth: 50, result: "yes", at: 0 }])
+  expect(timesAWeekOf(week.share ?? 0)).toBeCloseTo(week.timesAWeek ?? 0, 10)
 })
