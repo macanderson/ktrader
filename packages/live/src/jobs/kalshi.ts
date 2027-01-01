@@ -57,8 +57,8 @@ export interface LearnedPace {
 }
 
 /**
- * The owner decided on 1 January 2027 that no fixed number sets the pace of reading the past,
- * and that Kalshi's refusals teach it. Every answer makes it a token a second faster. A refusal
+ * No fixed number sets the pace of reading the past: Kalshi's refusals teach it. (Decided on
+ * 1 January 2027 by the session that leads the work. The owner had left it to the agents.) Every answer makes it a token a second faster. A refusal
  * halves it, and for a day it stays below the pace at which Kalshi refused. Not for ever:
  * strangers and our own pages use the same address, so a refusal says little about the next day.
  * It never goes below `least`. Where strangers use up an address, it stays there, and refusals
