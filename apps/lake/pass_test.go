@@ -253,3 +253,55 @@ func TestANodeWhoseFileCannotBeReadIsNotTheHoursNode(t *testing.T) {
 		t.Errorf("%d files are loaded, wanted the whole one of each node", n)
 	}
 }
+
+// The window of the fast tables is made wider after days were loaded that lay outside it: the
+// loader fills those days from the bucket, and no view loses a row at any moment.
+func TestAWiderFastWindowIsFilledFromTheBucket(t *testing.T) {
+	w := newWorld(t)
+	w.set.fastBookDays = 0
+	w.put("a", "books-00", 0, madeUp(t, "books-00", 0, 0))
+	w.put("a", "ticker", 0, madeUp(t, "ticker", 0, 0))
+	w.load()
+	count := func(table string) uint64 { return w.number("SELECT count() FROM " + table) }
+	books := func(part string) uint64 {
+		return count("lake.book_changes"+part) + count("lake_sealed.book_changes"+part) + count("lake.book_full"+part) + count("lake_sealed.book_full"+part)
+	}
+	all := books("")
+	if all == 0 || books("_fast") != 0 || books("_older") != all {
+		t.Fatalf("the books were to lie in the bucket only: %d rows, %d of them on the fast disk", all, books("_fast"))
+	}
+	if said, err := w.check(); err != nil {
+		t.Fatalf("the check with the books in the bucket only: %v\n%s", err, said)
+	}
+	w.set.fastBookDays = 14
+	// Before the loader has started with the wider window, the check reads what is there.
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check before the loader has filled the wider window: %v\n%s", err, said)
+	}
+	w.load()
+	if books("") != all || books("_fast") != all {
+		t.Errorf("after the window was made wider the views give %d rows of the books and the fast tables %d, wanted %d and %d", books(""), books("_fast"), all, all)
+	}
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check after the window was made wider: %v\n%s", err, said)
+	}
+	wider := w.picture()
+	// A third start changes nothing.
+	if w.load() {
+		t.Error("a start after the window was filled found work")
+	}
+	sameLake(t, "a third start", w.picture(), wider)
+	// The same lake as one that had the wider window from its first day.
+	w.empty()
+	w.load()
+	sameLake(t, "the window was made wider later", wider, w.picture())
+	// And narrower again: the rows leave the fast disk and stay in the views.
+	w.set.fastBookDays = 0
+	w.load()
+	if books("") != all || books("_fast") != 0 {
+		t.Errorf("after the window was made narrower the views give %d rows of the books and the fast tables %d, wanted %d and 0", books(""), books("_fast"), all)
+	}
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check after the window was made narrower: %v\n%s", err, said)
+	}
+}

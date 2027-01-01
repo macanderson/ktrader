@@ -307,7 +307,7 @@ func (w *world) corpus() (lines map[string]uint64) {
 func (w *world) empty() {
 	w.t.Helper()
 	statements := []string{"DROP DATABASE IF EXISTS " + open.database + " SYNC", "DROP DATABASE IF EXISTS " + sealed.database + " SYNC", "DROP DATABASE IF EXISTS " + workDB(0) + " SYNC"}
-	for _, table := range []string{"began", "seen", "pass", "frames", "raw_lines"} {
+	for _, table := range []string{"began", "seen", "pass", "fast_from", "frames", "raw_lines"} {
 		statements = append(statements, "DROP TABLE IF EXISTS "+ownDB+"."+table+" SYNC")
 	}
 	for _, statement := range statements {

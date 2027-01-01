@@ -11,7 +11,7 @@
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
 // stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
-// tables.go the databases, tables and views. load.go a file's way into the lake, step by step,
+// tables.go the databases, tables and views. window.go which days lie on the fast disk. load.go a file's way into the lake, step by step,
 // and what a start finds of a loader that was killed. pass.go what one round lists and does.
 // rebuild.go, check.go, health.go the other three commands. clickhouse.go the one way to
 // ClickHouse. raw.go a file that a crash cut off.

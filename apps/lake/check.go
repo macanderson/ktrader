@@ -5,8 +5,8 @@
 //
 //   - every loaded raw file is read again, and its lines are counted;
 //   - the rows of each file are counted in the Parquet of every table, open and shut;
-//   - and in the fast tables, for the tables whose fast part holds the day: each file has to
-//     have the same rows there as in Parquet;
+//   - and in the fast tables, for the tables whose fast part holds the day (window.go): each
+//     file has to have the same rows there as in Parquet;
 //   - every five minutes of a stream that a recorder has a file of have to be loaded from one
 //     node at least, and every file of a stream that is loaded from all nodes;
 //   - no table may hold rows of a file that `loaded` does not name.
@@ -60,6 +60,12 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 		if unknownTable(err) {
 			return fmt.Errorf("the lake has no tables yet: `lake load` or `lake rebuild` makes them")
 		} else if err != nil {
+			return err
+		}
+		// The days that a fast table holds whole, as the loader noted them: after the window
+		// was made wider the loader fills them first, and until then the views read the bucket.
+		fastFrom, err := l.fastFrom(ctx)
+		if err != nil && !unknownTable(err) {
 			return err
 		}
 		held := map[string]bool{}
@@ -134,7 +140,7 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 					return err
 				}
 				inFast := inParquet
-				if !day.Before(l.firstFast(t)) {
+				if first, noted := fastFrom[t.name]; noted && !day.Before(first) {
 					if inFast, err = l.rowsByFile(ctx, fmt.Sprintf("%s.%s WHERE _partition_id = '%s'", k.database, name(t.name+"_fast"), partition)); err != nil {
 						return err
 					}

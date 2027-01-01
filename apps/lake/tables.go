@@ -74,20 +74,6 @@ func structure(columns []column) string {
 // today is the UTC day that the loader's clock is in.
 func (l *loader) today() time.Time { return l.now().UTC().Truncate(24 * time.Hour) }
 
-// firstFast is the first day whose files lie in a table's fast part: the newest `days` days,
-// today included. With 0 days it is tomorrow, and nothing lies there.
-func (l *loader) firstFast(t table) time.Time {
-	days := l.set.fastDays
-	if t.book {
-		days = l.set.fastBookDays
-	}
-	return l.today().AddDate(0, 0, 1-days)
-}
-
-func (l *loader) inFast(t table, f rawFile) bool {
-	return f.day >= l.firstFast(t).Format(time.DateOnly)
-}
-
 // columnsOf asks ClickHouse which columns a table's SELECT gives. The file's name and the node
 // repeat in every row of a file, so they are kept as a number for each row and the text once.
 func (l *loader) columnsOf(ctx context.Context, t table) ([]column, error) {
@@ -136,6 +122,7 @@ var ownTables = []string{
 	`CREATE TABLE IF NOT EXISTS lake_load.began (src_key String, state Enum8('began' = 1, 'ended' = 2), at DateTime64(9, 'UTC')) ENGINE = MergeTree ORDER BY (src_key, at)`,
 	// What a count of a raw file found: plan.go picks the node by `breaks`.
 	`CREATE TABLE IF NOT EXISTS lake_load.seen (src_key String, etag String, lines UInt64, blank UInt64, breaks UInt64) ENGINE = MergeTree PARTITION BY ` + dayOfKey + ` ORDER BY src_key`,
+	fastFromTable,
 	// The columns that ../sql gives, by the SQL's hash and ClickHouse's version: asking for
 	// them takes a second, and a start is wanted fast.
 	`CREATE TABLE IF NOT EXISTS lake_load.shape (sql String, server String, name String, columns String) ENGINE = MergeTree ORDER BY (sql, server, name)`,
@@ -270,10 +257,7 @@ func (l *loader) ensure(ctx context.Context) error {
 			return fmt.Errorf("%s.%s has other columns than apps/lake/sql/%s.sql gives now. `lake rebuild` makes the table anew from the bucket", one.Database, one.Table, table)
 		}
 	}
-	if err := l.views(ctx); err != nil {
-		return err
-	}
-	if err := l.trim(ctx); err != nil {
+	if err := l.window(ctx); err != nil {
 		return err
 	}
 	for worker := range l.set.workers {
@@ -336,43 +320,5 @@ func (l *loader) views(ctx context.Context) error {
 		}
 	}
 	l.drawn = l.today()
-	return nil
-}
-
-// slide moves the day at which the views join their parts, once a UTC day.
-func (l *loader) slide(ctx context.Context) error {
-	if l.drawn.Equal(l.today()) {
-		return nil
-	}
-	if err := l.views(ctx); err != nil {
-		return err
-	}
-	return l.trim(ctx)
-}
-
-// trim takes the days before the fast window off the fast disk. Only after `views`: a day is
-// in the view at every moment, first from the fast table and then from the bucket.
-func (l *loader) trim(ctx context.Context) error {
-	var old []struct {
-		Database string `json:"database"`
-		Table    string `json:"table"`
-		ID       string `json:"partition_id"`
-	}
-	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT DISTINCT database, table, partition_id FROM system.parts WHERE database IN (%s, %s) AND active ORDER BY database, table, partition_id",
-		text(open.database), text(sealed.database)), &old); err != nil {
-		return err
-	}
-	for _, part := range old {
-		for _, s := range l.sources {
-			for _, t := range s.tables {
-				if part.Table != t.name+"_fast" || part.ID >= l.firstFast(t).Format("20060102") {
-					continue
-				}
-				if err := l.db.run(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION ID %s", part.Database, name(part.Table), text(part.ID))); err != nil {
-					return err
-				}
-			}
-		}
-	}
 	return nil
 }

@@ -159,6 +159,67 @@ func TestKilledBeforeEveryStatementOfALoadOverWhatIsLoaded(t *testing.T) {
 	t.Logf("a loader died before each of the %d statements after its start, in %s", whole-starting, time.Since(started).Round(time.Second))
 }
 
+// The window of the fast tables is made wider, and the start that fills it from the bucket dies
+// before each of its statements. The views lose no row at that moment, and the next loader ends
+// with the lake of one that had the wider window from its first day.
+func TestKilledBeforeEveryStatementOfAStartThatFillsAWiderWindow(t *testing.T) {
+	made := worlds(t, servers, func(w *world) {
+		w.put("a", "books-00", 0, madeUp(w.t, "books-00", 0, 0))
+		w.put("a", "books-00", 10, madeUp(w.t, "books-00", 10, 0, "KXMADEUP", "KXSHUT"))
+		w.put("a", "ticker", 0, madeUp(w.t, "ticker", 0, 0))
+	})
+	rows := func(w *world) string {
+		return w.ask("SELECT (SELECT count() FROM lake.book_changes), (SELECT count() FROM lake_sealed.book_changes), (SELECT count() FROM lake.book_full), (SELECT count() FROM lake_sealed.book_full)")
+	}
+	made[0].load()
+	want, wantRows := made[0].picture(), rows(made[0])
+	if strings.Contains(want, "\nlake_sealed.book_changes_fast\t0\t") || strings.Contains(want, "\nlake.book_full_fast\t0\t") {
+		t.Fatalf("the made-up books were to give open rows and rows that are kept shut on the fast disk:\n%s", want)
+	}
+	// A lake that was loaded while the books lay in the bucket only, before a start with 14 days.
+	before := func(w *world) {
+		w.empty()
+		w.set.fastBookDays = 0
+		w.load()
+		w.set.fastBookDays = 14
+	}
+	before(made[0])
+	// A start makes every table and view before it looks at the window, and the first test in
+	// here has killed each of those statements. So this one begins where the start reads its note
+	// of the window, and goes on to the start's last statement.
+	start := made[0].loader()
+	sent, reads := 0, 0
+	start.db.before = func(statement string) error {
+		if sent++; reads == 0 && strings.Contains(statement, "FROM lake_load.fast_from") {
+			reads = sent
+		}
+		return nil
+	}
+	if err := start.start(context.Background()); err != nil {
+		t.Fatal(explain(err))
+	}
+	starting := sent
+	if reads == 0 || starting-reads < 10 {
+		t.Fatalf("a start with a wider window sent %d statements and read its note of the window at statement %d", starting, reads)
+	}
+	sameLake(t, "an undisturbed start with the wider window", made[0].picture(), want)
+	several(t, made, starting-reads+1, func(w *world, at int) {
+		at += reads - 1
+		before(w)
+		sent, died := w.killedAt(at)
+		if !died || sent != at-1 {
+			t.Errorf("the loader was to die before statement %d of %d: it sent %d and died: %v", at, starting, sent, died)
+			return
+		}
+		if got := rows(w); got != wantRows {
+			t.Errorf("killed before statement %d of %d: the views give %s rows of the books, wanted %s", at, starting, got, wantRows)
+		}
+		w.load()
+		sameLake(t, "killed before statement "+itoa(at)+" of "+itoa(starting), w.picture(), want)
+	})
+	t.Logf("a start that fills a wider window died before each of its last %d statements, of %d", starting-reads+1, starting)
+}
+
 // A statement can go on in ClickHouse when the loader that sent it is dead. The next start ends it.
 func TestAStartEndsWhatADeadLoaderLeftRunning(t *testing.T) {
 	w := newWorld(t)
