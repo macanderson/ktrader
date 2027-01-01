@@ -2,12 +2,11 @@
  * The model's part of a wake: what it is told, the tools that it has, and what came of it.
  * This is the only file of the shepherd that knows `@ktrader/agent`.
  */
-import { type AskModel, ModelError } from "@ktrader/agent/answer"
-import { askModel } from "@ktrader/agent/ask"
-import type { Provider } from "@ktrader/agent/provider"
+import { ModelError } from "@ktrader/agent/answer"
 import { openPurse } from "@ktrader/agent/purse"
 import { connectStella, type Stella, StellaError } from "@ktrader/agent/stella"
 import {
+  type ModelAsker,
   MOST_STEPS,
   runTurn,
   type Tool,
@@ -17,7 +16,7 @@ import { listAll } from "@ktrader/capabilities/registry"
 import type { Clock } from "@ktrader/live/clock"
 import { abortAt } from "@ktrader/live/jobs/report"
 
-import { connectAgent } from "../agent/provider"
+import { askersOf, connectAgent } from "../agent/provider"
 import { agentSettings } from "../agent/settings"
 import { no } from "../capabilities/handler"
 import type { Asker } from "../capabilities/invoke"
@@ -59,9 +58,8 @@ export type Think = (
 
 export interface Model {
   stella: Stella
-  /** Asks the model of `provider`. Made anew for each wake. */
-  ask: AskModel
-  provider: Provider
+  /** Made anew for each wake. */
+  askers: readonly [ModelAsker, ...ModelAsker[]]
 }
 
 const TOOLS: readonly Tool[] = listAll()
@@ -132,19 +130,31 @@ export function wakingMessage(
 }
 
 export const thinkWith =
-  ({ stella, ask, provider }: Model): Think =>
+  ({ stella, askers }: Model): Think =>
   async (wake, asker, limits) => {
     const { limitUsd, clock, reportFromTs, signal } = limits
     const purse = openPurse(limitUsd)
+    const [first, ...others] = askers
     const asked: AskedTool[] = []
+    const models = new Set<string>()
     let answers = 0
     let wasCut = false
+    const counted = ({ provider, ask }: ModelAsker): ModelAsker => ({
+      provider,
+      async ask(request, on) {
+        const answer = await ask(request, on)
+        answers++
+        models.add(provider.model)
+        wasCut = answer.finish_reason === "length"
+        return answer
+      },
+    })
     const over = (rest: Pick<Thought, "report" | "problem">): Thought => ({
       ...rest,
       asked,
       costUsd: purse.costUsd,
       countedUsd: purse.spentUsd,
-      models: answers > 0 ? [provider.model] : [],
+      models: [...models],
     })
     const failed = (text: string, again = true): Thought =>
       over({ report: null, problem: { text, again } })
@@ -200,13 +210,7 @@ export const thinkWith =
     try {
       const end = await runTurn({
         stella,
-        ask: async (request, on) => {
-          const answer = await ask(request, on)
-          answers++
-          wasCut = answer.finish_reason === "length"
-          return answer
-        },
-        provider,
+        askers: [counted(first), ...others.map(counted)],
         messages: [
           { role: "system", content: INSTRUCTIONS },
           {
@@ -253,7 +257,7 @@ export const thinkWith =
     }
   }
 
-/** With the engine of the agent in the app, and with the model and the effort that are set for it. */
+/** With the engine of the agent in the app, and with the keys, models and efforts that are set for it. */
 export const think: Think = async (wake, asker, limits) => {
   const nothing = (text: string): Thought => ({
     ...{ report: null, asked: [], costUsd: 0, countedUsd: 0, models: [] },
@@ -276,7 +280,6 @@ export const think: Think = async (wake, asker, limits) => {
   const { stellaUrl, stellaToken } = read.settings
   return thinkWith({
     stella: connectStella({ url: stellaUrl, token: stellaToken }),
-    ask: askModel(connected.value),
-    provider: connected.value.provider,
+    askers: askersOf(connected.value, { ...tools, viewer }),
   })(wake, asker, limits)
 }
