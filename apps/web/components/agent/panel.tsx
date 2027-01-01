@@ -9,8 +9,12 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@ktrader/ui/components/sheet"
-import { LoadingMark, LoadingSteps } from "@ktrader/ui/kit/brand"
-import { StellaIcon, StellaLockup } from "@ktrader/ui/kit/stella"
+import {
+  KaiMark,
+  KaiName,
+  LoadingMark,
+  LoadingSteps,
+} from "@ktrader/ui/kit/brand"
 import { CheckIcon, SquarePenIcon, XIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
@@ -59,8 +63,9 @@ export function AgentPanel() {
           />
         }
       >
-        <StellaIcon />
-        <span className="max-sm:sr-only">Agent</span>
+        <KaiMark className="sm:hidden" />
+        <KaiName className="h-4 max-sm:hidden" />
+        <span className="sr-only">{"kAI, the agent"}</span>
       </SheetTrigger>
       <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
         <Conversation />
@@ -136,7 +141,7 @@ function Conversation() {
     <>
       <SheetHeader className="border-b pr-24">
         <SheetTitle>
-          <StellaLockup className="mb-1.5" />
+          <KaiName className="mb-1.5" />
           <span className="sr-only">, the agent of ktrader</span>
         </SheetTitle>
         <SheetDescription>

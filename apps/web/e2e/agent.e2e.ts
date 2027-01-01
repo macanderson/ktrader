@@ -386,7 +386,7 @@ for (const colorScheme of SCHEMES)
     }
     await openPractice(page, "/")
     await openAgent(page)
-    await expect(page.getByRole("img", { name: "Stella" })).toBeVisible()
+    await expect(page.getByRole("img", { name: "kAI" })).toBeVisible()
     await picture("empty")
     await say(page, "How are both bots doing today?")
     await expect(page.getByText("Thinking")).toBeVisible()
