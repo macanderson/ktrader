@@ -9,12 +9,18 @@ import type {
   ExperimentLinks,
   ExperimentVariation,
 } from "@ktrader/core/experiments"
-import type { Db, SubjectCount, Viewer } from "@ktrader/db"
+import type {
+  Db,
+  NoExperimentRegistry,
+  SubjectCount,
+  Viewer,
+} from "@ktrader/db"
 import {
   countExperimentLines,
   countExperiments,
   type ExperimentQuery,
   listExperiments,
+  listExperimentSources,
   NO_EXPERIMENT_REGISTRY,
   readExperiment,
 } from "@ktrader/db"
@@ -25,7 +31,7 @@ import { logError } from "../log"
 import { givenBy } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
 import { at } from "./plain"
-import { isSealedExperiment, SEALED_RESULT } from "./sealed-experiments"
+import { isSealedExperiment, partsShownTo } from "./sealed-experiments"
 
 /** What every experiment capability answers until migration 0016 is in the database. */
 export const NO_REGISTRY: Answer<never> = no(
@@ -87,20 +93,6 @@ export const linkWords = (links: ExperimentLinks): string =>
     .filter((link) => link !== undefined)
     .join(", ") || "None"
 
-/**
- * What a reader gets of an experiment. An agent gets no result from the weeks that are shut
- * for agents, and is told so in its place: how the experiment stands stays known, so nobody
- * runs it twice.
- */
-const shownTo = (caller: Caller, one: Experiment): Experiment =>
-  one.result !== null && isSealedExperiment(one, caller)
-    ? {
-        ...one,
-        ...{ result: SEALED_RESULT, luck: null, verdict: null },
-        ...{ percentADay: null, followed: null },
-      }
-    : one
-
 /** Who registered it. Null for one of the old record: nobody did. */
 const registrar = ({ registeredBy, imported }: Experiment): string | null =>
   imported === null ? givenBy(registeredBy ?? undefined) : null
@@ -127,7 +119,7 @@ const short = (one: Experiment) => ({
 })
 export type ShortExperiment = ReturnType<typeof short>
 
-const whole = (one: Experiment, lines: number) => {
+const whole = (one: Experiment, lines: number, withheld: string[]) => {
   const { createdTs, updatedTs, registeredBy: _, repeats, ...told } = one
   return {
     ...told,
@@ -140,6 +132,8 @@ const whole = (one: Experiment, lines: number) => {
       ...{ time: at(ts), by: givenBy(by) },
       ...{ id, title },
     })),
+    /** The fields that the seal keeps from the reader, whether they hold something or not. */
+    ...(withheld.length > 0 && { withheld }),
   }
 }
 export type WholeExperiment = ReturnType<typeof whole>
@@ -158,6 +152,21 @@ export interface ExperimentsPage {
   experiments: ShortExperiment[]
 }
 
+/** The experiments that a search may not find by their verdict or their result: that it finds one would tell it. */
+async function keptFrom(
+  db: Db,
+  { text, verdict }: ExperimentQuery,
+  { viewer, caller }: RegistryContext
+): Promise<string[] | NoExperimentRegistry> {
+  if (text === undefined && verdict === undefined) return []
+  const sources = await listExperimentSources(db, viewer)
+  return sources === NO_EXPERIMENT_REGISTRY
+    ? sources
+    : sources
+        .filter((one) => isSealedExperiment(one, caller))
+        .map(({ id }) => id)
+}
+
 /** What `experiments_list` answers, and the Research page shows. */
 export async function experimentsPage(
   query: ExperimentQuery,
@@ -165,8 +174,10 @@ export async function experimentsPage(
 ): Promise<Answer<ExperimentsPage>> {
   const db = await registryDb(context)
   if (!db.ok) return db
+  const keptResults = await keptFrom(db.value, query, context)
+  if (keptResults === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
   const [page, subjects] = await Promise.all([
-    listExperiments(db.value, context.viewer, query),
+    listExperiments(db.value, context.viewer, { ...query, keptResults }),
     countExperiments(db.value, context.viewer),
   ])
   if (page === NO_EXPERIMENT_REGISTRY || subjects === NO_EXPERIMENT_REGISTRY)
@@ -175,7 +186,9 @@ export async function experimentsPage(
   return yes({
     older: page.next,
     subjects,
-    experiments: page.rows.map((one) => short(shownTo(context.caller, one))),
+    experiments: page.rows.map((experiment) =>
+      short(partsShownTo(context.caller, { experiment }).experiment)
+    ),
   })
 }
 
@@ -212,9 +225,9 @@ export async function experimentWith(
   ])
   if (found === NO_EXPERIMENT_REGISTRY || lines === NO_EXPERIMENT_REGISTRY)
     return NO_REGISTRY
-  return found
-    ? yes(whole(shownTo(context.caller, found), lines))
-    : noExperiment(id)
+  if (!found) return noExperiment(id)
+  const shown = partsShownTo(context.caller, { experiment: found })
+  return yes(whole(shown.experiment, lines, shown.withheld))
 }
 
 export const experimentReaders: Pick<
