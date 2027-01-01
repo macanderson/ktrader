@@ -21,7 +21,13 @@ import {
   experimentsPath,
 } from "@/app/research/address"
 import { ExperimentsFilter } from "@/app/research/filter"
-import { STATUS_WORDS, VERDICT_WORDS } from "@/app/research/words"
+import {
+  followedWords,
+  growthWords,
+  STATUS_WORDS,
+  timesWords,
+  VERDICT_WORDS,
+} from "@/app/research/words"
 import { MoreLink } from "@/components/more-link"
 import { dayAndTime } from "@/lib/records"
 import type {
@@ -75,7 +81,10 @@ export function ExperimentsView({
   const { experiments, subjects, older } = page
   const all = subjects.reduce((sum, one) => sum + one.experiments, 0)
   const isFiltered =
-    asked.text !== null || asked.subject !== null || asked.status !== null
+    asked.text !== null ||
+    asked.subject !== null ||
+    asked.status !== null ||
+    asked.partOf !== null
   const isOlder = asked.before !== null
   return (
     <Panel
@@ -95,6 +104,18 @@ export function ExperimentsView({
         )
       }
     >
+      {asked.partOf !== null && (
+        <p className="mb-4 text-ui text-muted-foreground">
+          Lines of the old record that belong to{" "}
+          <Link
+            href={experimentPath(asked.partOf, isPractice)}
+            className="rounded-md break-all underline underline-offset-4 touch-target hover:text-foreground"
+          >
+            {asked.partOf}
+          </Link>
+          .
+        </p>
+      )}
       <ExperimentsFilter
         // What was typed begins anew with each address.
         key={JSON.stringify(asked)}
@@ -166,7 +187,12 @@ function ExperimentRow({
       <p className="text-ui text-muted-foreground tabular-nums">
         {one.subject}
         {one.registered !== null &&
-          `, ${dayAndTime(Date.parse(one.registered))}`}
+          (one.imported === null
+            ? `, ${dayAndTime(Date.parse(one.registered))}`
+            : `, ${one.imported.date}, from the old record`)}
+        {one.by !== null && `, by ${one.by}`}
+        {one.repeats > 0 &&
+          `. Asked for again ${timesWords(one.repeats)} and refused`}
       </p>
       <dl className="grid max-w-[85ch] gap-x-4 gap-y-1 text-ui sm:grid-cols-[6.5rem_minmax(0,1fr)]">
         <dt className="text-muted-foreground">Hypothesis</dt>
@@ -175,6 +201,18 @@ function ExperimentRow({
           <>
             <dt className="text-muted-foreground">Result</dt>
             <dd className="break-words tabular-nums">{one.result}</dd>
+          </>
+        )}
+        {one.percentADay !== null && (
+          <>
+            <dt className="text-muted-foreground">Growth</dt>
+            <dd className="tabular-nums">{growthWords(one.percentADay)}</dd>
+          </>
+        )}
+        {one.followed !== null && (
+          <>
+            <dt className="text-muted-foreground">What followed</dt>
+            <dd className="break-words">{followedWords(one.followed)}</dd>
           </>
         )}
         {one.luck !== null && (

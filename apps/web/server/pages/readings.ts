@@ -265,6 +265,7 @@ export const READINGS = {
       text: orNull(isId),
       subject: orNull(isId),
       status: orNull(isStatus),
+      partOf: orNull(isId),
       before: orNull(isId),
     }),
     async (asked) => {
