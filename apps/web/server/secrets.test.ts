@@ -120,6 +120,21 @@ describe("withoutSecrets", () => {
     )
   })
 
+  it("hides the AWS account where it stands without the bucket", () => {
+    const bucket = { DOCUMENTS_BUCKET: "made-up-documents-123456789012" }
+    expect(
+      withoutSecrets(
+        "arn:aws:sts::123456789012:assumed-role/web on arn:aws:s3:::made-up-documents-123456789012/a; queue /123456789012/b",
+        bucket
+      )
+    ).toBe(
+      "arn:aws:sts::[hidden]:assumed-role/web on arn:aws:s3:::[hidden]/a; queue /[hidden]/b"
+    )
+    expect(withoutSecrets("arn:aws:iam::210987654321:role/web", {})).toBe(
+      "arn:aws:iam::[hidden]:role/web"
+    )
+  })
+
   it("hides the recorder's second token and its webhook, and no other setting of the recorder", () => {
     const recorder = {
       RECORDER_SECOND_BLOB_TOKEN: "vercel_blob_rw_second_token",

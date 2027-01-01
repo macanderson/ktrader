@@ -186,3 +186,49 @@ describe("the build cache", () => {
     assert.notEqual(buildFor("preview"), buildFor("production"))
   })
 })
+
+describe("what the texts say about migrations", () => {
+  /** Sentences that let a merge or a build apply migrations, or put their login into Vercel. @param {string} text */
+  const wrong = (text) =>
+    text
+      // A row of a table and a paragraph end a sentence too.
+      .split(/\n\s*\n|\|\n/)
+      .flatMap((part) => part.replace(/\s+/g, " ").split(/(?<=[.:;]) /))
+      .filter(
+        (sentence) =>
+          (/\b(merge|build)\b.*\bappl(y|ies|ying)\b.*\bmigration/i.test(
+            sentence
+          ) ||
+            /Vercel.*DATABASE_OWNER_URL|DATABASE_OWNER_URL.*Vercel/.test(
+              sentence
+            )) &&
+          !/\b(no|not|never|neither)\b/i.test(sentence)
+      )
+
+  it("is that an update of the backend applies them, never a merge or Vercel", () => {
+    const found = tracked
+      // A decision record is never changed.
+      .filter((file) => file.endsWith(".md") && !file.startsWith("docs/adr/"))
+      .flatMap((file) =>
+        wrong(readFileSync(join(ROOT, file), "utf8")).map(
+          (sentence) => `${file}: ${sentence}`
+        )
+      )
+    assert.deepEqual(
+      found,
+      [],
+      "Only `ktrader-web update <commit>` applies migrations. Correct these: packages/db/scripts/README.md says how it is."
+    )
+  })
+
+  it("is found when it is wrong", () => {
+    for (const sentence of [
+      "A merge applies its own\nmigrations in the production build on Vercel.",
+      "A merge to `main` applies\nthe migration;",
+      "In Vercel,\n   add it as `DATABASE_OWNER_URL`, so that a merge can go on applying migrations.",
+      "In Vercel, add it as `DATABASE_OWNER_URL`.",
+    ])
+      assert.equal(wrong(sentence).length, 1, sentence)
+    assert.deepEqual(wrong("A merge alone applies no migration."), [])
+  })
+})

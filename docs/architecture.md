@@ -955,6 +955,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first                  |
 | `KALSHI_TRADE_SUBACCOUNT`                             | web, bot | The account of real orders until one is picked                      |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history                         |
+| `DATABASE_OWNER_URL`                                  | web      | The login of the deploy step (`packages/db/scripts/README.md`)      |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                                 |
 | `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store                             |

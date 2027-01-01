@@ -20,6 +20,7 @@ import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 
 import type { ReadKey } from "../open-hub"
+import { countedFetch } from "./kalshi"
 import { keyProblemOf } from "./record/settings"
 
 /**
@@ -59,6 +60,7 @@ export function openAccount(
     subaccount,
     rest: new KalshiRest({
       budget: createBudget(ACCOUNT_PACE),
+      fetch: countedFetch("account"),
       sign: (method, path, ts) => authHeaders(credentials, method, path, ts),
     }),
   }
