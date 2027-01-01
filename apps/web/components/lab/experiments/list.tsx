@@ -10,10 +10,10 @@ import { practiceExperiments } from "@/lib/lab/experiments/practice"
 import { Problems } from "@/components/held-back"
 import { NoAnswer } from "@/components/no-answer"
 import { ExperimentsView } from "@/components/lab/experiments/list-view"
-import { ResearchLocked, ResearchSkeleton } from "@/components/lab/states"
+import { ExperimentsLocked, LabLoading } from "@/components/lab/states"
 import { pageReading } from "@/server/pages/ask"
 
-/** The experiments as `/research` shows them, with links that stay in the Lab. */
+/** Every experiment, with filters: `/lab/experiments`. */
 export async function LabExperiments({
   searchParams,
 }: {
@@ -25,7 +25,7 @@ export async function LabExperiments({
   const practice = isPractice(params)
   const read = await pageReading("experiments", asked)
   if (!read.ok) return <NoAnswer />
-  if (!read.value) return <ResearchLocked />
+  if (!read.value) return <ExperimentsLocked />
   if (practice)
     return (
       <>
@@ -34,14 +34,13 @@ export async function LabExperiments({
           page={practiceExperiments(asked)}
           asked={asked}
           isPractice
-          home="/lab"
         />
       </>
     )
   if (!read.value.ok) return <Problems problems={[read.value.problem]} />
-  return <ExperimentsView page={read.value.value} asked={asked} home="/lab" />
+  return <ExperimentsView page={read.value.value} asked={asked} />
 }
 
 export const LabExperimentsSkeleton = () => (
-  <ResearchSkeleton what="the experiments" />
+  <LabLoading what="the experiments" />
 )

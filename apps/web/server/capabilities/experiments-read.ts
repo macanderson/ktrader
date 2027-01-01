@@ -138,7 +138,7 @@ const whole = (one: Experiment, lines: number, withheld: string[]) => {
 }
 export type WholeExperiment = ReturnType<typeof whole>
 
-/** What the registry is read with. The Research page brings the same (`lib/lab/experiments/load.ts`). */
+/** What the registry is read with. The Lab brings the same (`lib/lab/experiments/load.ts`). */
 export interface RegistryContext {
   viewer: Viewer
   tools: Pick<Context["tools"], "openDb">
@@ -167,7 +167,7 @@ async function keptFrom(
         .map(({ id }) => id)
 }
 
-/** What `experiments_list` answers, and the Research page shows. */
+/** What `experiments_list` answers, and `/lab/experiments` shows. */
 export async function experimentsPage(
   query: ExperimentQuery,
   context: RegistryContext

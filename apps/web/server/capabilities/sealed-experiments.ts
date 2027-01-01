@@ -23,7 +23,7 @@ import { type Caller, SEALED_WORDS, sealedFor } from "@ktrader/live/jobs/seal"
 
 const DAY = 24 * 60 * 60_000
 
-export const SEALED_RESULT = `Not shown to an agent. ${SEALED_WORDS} The owner sees the result on the Research page.`
+export const SEALED_RESULT = `Not shown to an agent. ${SEALED_WORDS} The owner sees the result in the Lab.`
 /** In place of any other text that can hold a number from those weeks. */
 export const SEALED_TEXT = `Not shown to an agent. ${SEALED_WORDS}`
 

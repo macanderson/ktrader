@@ -65,8 +65,10 @@ describe("the tabs", () => {
 
   it("say which one is open, also on the page of one experiment or strategy", () => {
     for (const [path, label] of [
-      ["/lab", "Experiments"],
+      ["/lab", "Results"],
+      ["/lab/experiments", "Experiments"],
       ["/lab/experiments/sample-exit", "Experiments"],
+      ["/lab/changes", "Changes"],
       ["/lab/strategies", "Strategies"],
       ["/lab/strategies/learned-odds", "Strategies"],
       ["/lab/odds", "Odds"],
@@ -78,9 +80,17 @@ describe("the tabs", () => {
   })
 
   it("keep the practice mode, which the odds do not have", () => {
-    expect(hrefs(at("/lab"))).toEqual(["/lab", "/lab/strategies", "/lab/odds"])
+    expect(hrefs(at("/lab"))).toEqual([
+      "/lab",
+      "/lab/experiments",
+      "/lab/changes",
+      "/lab/strategies",
+      "/lab/odds",
+    ])
     expect(hrefs(at("/lab", "practice="))).toEqual([
       "/lab?practice=",
+      "/lab/experiments?practice=",
+      "/lab/changes?practice=",
       "/lab/strategies?practice=",
       "/lab/odds",
     ])
@@ -90,7 +100,7 @@ describe("the tabs", () => {
 describe("the experiments", () => {
   const page = { ...practiceExperiments(ALL_EXPERIMENTS), older: "next" }
 
-  it("are all there in the order of the registry, and every link stays in the Lab", async () => {
+  it("are all there in the order of the registry, and every link leads to one of them", async () => {
     told({ ok: true, value: page })
     const shown = await html(LabExperiments(asking({ state: "done" })))
     expect(pageReading).toHaveBeenCalledWith("experiments", {
@@ -99,26 +109,26 @@ describe("the experiments", () => {
     })
     expect(hrefs(shown)).toEqual([
       ...page.experiments.map(({ id }) => `/lab/experiments/${id}`),
-      "/lab?state=done&amp;before=next",
+      "/lab/experiments?state=done&amp;before=next",
     ])
     expect(shown).toContain("Held up")
     expect(shown).toContain("Running")
   })
 
-  it("lead from a line of the old record to its study and back, inside the Lab", async () => {
+  it("lead from a line of the old record to its study and back", async () => {
     const study = "sample-round-prices"
     const line = "sample-old-round-prices-cents"
     told({ ok: true, value: practiceExperiment(line) })
     expect(hrefs(await html(LabExperiment(one(line))))).toEqual([
-      "/lab",
-      "/lab?subject=sample-books",
+      "/lab/experiments",
+      "/lab/experiments?subject=sample-books",
       `/lab/experiments/${study}`,
     ])
     told({ ok: true, value: practiceExperiment(study) })
     expect(hrefs(await html(LabExperiment(one(study))))).toEqual([
-      "/lab",
-      "/lab?subject=sample-books",
-      `/lab?study=${study}`,
+      "/lab/experiments",
+      "/lab/experiments?subject=sample-books",
+      `/lab/experiments?study=${study}`,
     ])
     const asked = { ...ALL_EXPERIMENTS, partOf: study }
     told({ ok: true, value: practiceExperiments(asked) })
@@ -147,8 +157,8 @@ describe("the experiments", () => {
     told({ ok: true, value: practiceExperiment("sample-early-exit") })
     const shown = await html(LabExperiment(one("sample-early-exit")))
     expect(hrefs(shown)).toEqual([
-      "/lab",
-      "/lab?subject=sample-rule",
+      "/lab/experiments",
+      "/lab/experiments?subject=sample-rule",
       "https://example.com/pull/1",
     ])
     told({ ok: true, value: null })

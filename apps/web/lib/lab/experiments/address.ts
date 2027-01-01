@@ -1,5 +1,5 @@
 /**
- * The addresses of the Research pages: which experiments the list shows, and from where on.
+ * The addresses of the experiments and the changes in the Lab: what a list shows, and from where on.
  * For the server, which reads them, and for the browser, which writes them.
  */
 import {
@@ -35,9 +35,6 @@ export const ALL_EXPERIMENTS: ExperimentsAsked = {
   partOf: null,
   before: null,
 }
-
-/** Where the experiments are shown. The links of a list and of an experiment stay in there. */
-export type ExperimentsHome = "/research" | "/lab"
 
 export type Params = Readonly<Record<string, string | string[] | undefined>>
 
@@ -91,11 +88,10 @@ const addressOf = (
 
 export const experimentsPath = (
   asked: Partial<ExperimentsAsked> = {},
-  practice = false,
-  home: ExperimentsHome = "/research"
+  practice = false
 ): Route =>
   addressOf(
-    home,
+    "/lab/experiments",
     {
       text: asked.text ?? null,
       subject: asked.subject ?? null,
@@ -106,13 +102,10 @@ export const experimentsPath = (
     practice
   )
 
-export const experimentPath = (
-  id: string,
-  practice = false,
-  home: ExperimentsHome = "/research"
-): Route => addressOf(`${home}/experiments/${id}`, {}, practice)
+export const experimentPath = (id: string, practice = false): Route =>
+  addressOf(`/lab/experiments/${id}`, {}, practice)
 
 export const changesPath = (
   before: string | null = null,
   practice = false
-): Route => addressOf("/research/changes", { before }, practice)
+): Route => addressOf("/lab/changes", { before }, practice)

@@ -1,17 +1,24 @@
-/** The addresses of the Lab. Those of its experiments come from `lib/lab/experiments/address.ts`, with "/lab" as their home. */
+/** The addresses of the Lab. Those of its experiments and changes come from `experiments/address.ts`. */
 import type { Route } from "next"
 
-import { experimentsPath } from "@/lib/lab/experiments/address"
+import { changesPath, experimentsPath } from "./experiments/address"
 
-export type LabTab = "experiments" | "strategies" | "odds"
+export type LabTab =
+  "results" | "experiments" | "changes" | "strategies" | "odds"
 
 /** The page of one experiment or one strategy is under the tab of its list. */
-export const labTabAt = (pathname: string): LabTab =>
-  pathname === "/lab/odds"
-    ? "odds"
-    : pathname === "/lab/strategies" || pathname.startsWith("/lab/strategies/")
-      ? "strategies"
-      : "experiments"
+export const labTabAt = (pathname: string): LabTab => {
+  const [, , tab] = pathname.split("/")
+  switch (tab) {
+    case "experiments":
+    case "changes":
+    case "strategies":
+    case "odds":
+      return tab
+    default:
+      return "results"
+  }
+}
 
 const withPractice = (path: string, practice: boolean): Route =>
   (practice ? `${path}?practice=` : path) as Route
@@ -22,8 +29,12 @@ export const labStrategyPath = (id: string, practice = false): Route =>
 /** The odds have no stand-in data for `?practice`, so their address never has it. */
 export const labTabPath = (tab: LabTab, practice = false): Route => {
   switch (tab) {
+    case "results":
+      return withPractice("/lab", practice)
     case "experiments":
-      return experimentsPath({}, practice, "/lab")
+      return experimentsPath({}, practice)
+    case "changes":
+      return changesPath(null, practice)
     case "strategies":
       return withPractice("/lab/strategies", practice)
     case "odds":

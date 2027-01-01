@@ -1,4 +1,4 @@
-/** What the Research pages show: what `experiments_list`, `experiment_read` and `changes_list` answer, for the owner as a person. */
+/** What the experiments and the changes of the Lab show: what `experiments_list`, `experiment_read` and `changes_list` answer, for the owner as a person. */
 import { type DocumentStore, getDb, getDocuments } from "@ktrader/db"
 
 import { requireViewerPage } from "@/app/owner"
@@ -25,7 +25,7 @@ export interface ChangesAsked {
   before: string | null
 }
 
-export interface ResearchContext extends RegistryContext {
+export interface LabContext extends RegistryContext {
   store: DocumentStore
   now: number
 }
@@ -40,7 +40,7 @@ export interface ChangesPage {
 }
 
 /** For the request at hand. Null when the account does not include what these capabilities ask for. */
-export async function requestResearch(): Promise<ResearchContext | null> {
+export async function requestLab(): Promise<LabContext | null> {
   // `practice_bot` is what `changes_list` asks for, `backtest` what the registry does.
   const viewer =
     (await requireViewerPage("practice_bot")) &&
@@ -72,9 +72,9 @@ async function told<T>(work: Promise<Answer<T>>): Promise<Told<T>> {
   }
 }
 
-export const readResearchExperiments = (
+export const readLabExperiments = (
   { text, subject, status, partOf, before }: ExperimentsAsked,
-  context: ResearchContext
+  context: LabContext
 ): Promise<Told<ExperimentsPage>> =>
   told(
     experimentsPage(
@@ -93,9 +93,9 @@ export const readResearchExperiments = (
   )
 
 /** `value` is null when there is no such experiment. */
-export const readResearchExperiment = (
+export const readLabExperiment = (
   id: string,
-  context: ResearchContext
+  context: LabContext
 ): Promise<Told<WholeExperiment | null>> =>
   told<WholeExperiment | null>(
     experimentWith(id, context).then((answer) =>
@@ -103,9 +103,9 @@ export const readResearchExperiment = (
     )
   )
 
-export async function readResearchChanges(
+export async function readLabChanges(
   { before }: ChangesAsked,
-  { store, viewer, now, caller, tools }: ResearchContext
+  { store, viewer, now, caller, tools }: LabContext
 ): Promise<ChangesPage> {
   const { page, problems } = await readChangeLog(
     { before, most: MOST },

@@ -1,4 +1,4 @@
-/** Stand-in data of the Research pages, for `?practice`. Every experiment and every change here is made up. */
+/** Stand-in data of the experiments and the changes, for `?practice`. Every experiment and every change here is made up. */
 import { NO_EXPERIMENT_PLAN } from "@ktrader/core/experiments"
 
 import type {

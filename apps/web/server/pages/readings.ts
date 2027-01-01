@@ -43,10 +43,10 @@ import { readNews } from "@/app/news/load"
 import { requireOwnerPage, requireViewerPage } from "@/app/owner"
 import {
   type ChangesAsked,
-  readResearchChanges,
-  readResearchExperiment,
-  readResearchExperiments,
-  requestResearch,
+  readLabChanges,
+  readLabExperiment,
+  readLabExperiments,
+  requestLab,
 } from "@/lib/lab/experiments/load"
 import type { ExperimentsAsked } from "@/lib/lab/experiments/address"
 import { readCandidates, requestCandidates } from "@/app/shepherd/candidates"
@@ -270,23 +270,23 @@ export const READINGS = {
       before: orNull(isId),
     }),
     async (asked) => {
-      const context = await requestResearch()
-      return context && readResearchExperiments(asked, context)
+      const context = await requestLab()
+      return context && readLabExperiments(asked, context)
     }
   ),
 
   /** One experiment, whole. */
   experiment: reading(isId, async (id) => {
-    const context = await requestResearch()
-    return context && readResearchExperiment(id, context)
+    const context = await requestLab()
+    return context && readLabExperiment(id, context)
   }),
 
   /** What was changed about the trading, by anybody. */
   changes: reading(
     exactly<ChangesAsked>({ before: orNull(isId) }),
     async (asked) => {
-      const context = await requestResearch()
-      return context && readResearchChanges(asked, context)
+      const context = await requestLab()
+      return context && readLabChanges(asked, context)
     }
   ),
 

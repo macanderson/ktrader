@@ -1,4 +1,4 @@
-/** What the Research pages call the states of an experiment and of a change. */
+/** What the Lab calls the states of an experiment and of a change. */
 import { timesAWeekOf } from "@ktrader/core/capture/growth"
 import type {
   ExperimentFollowed,
