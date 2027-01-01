@@ -10,8 +10,9 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
-import { type Asker, invoke } from "./invoke"
+import type { Asker } from "./invoke"
 import { readApprovals } from "./store"
 
 const PAPER = { ...OWNER, side: "paper" } as const
