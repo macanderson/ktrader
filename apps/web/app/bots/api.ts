@@ -54,6 +54,8 @@ export interface RunPart {
 export interface RunLedger {
   now: number
   bot: ListedBot
+  /** Every series that one of `runs` traded or its plan names, whatever was chosen. Missing from a backend older than the pages. */
+  series?: string[]
   /** The newest runs of this bot, newest first. */
   runs: RunLine[]
   /** The run that was asked for, or the newest. Null for a bot that never ran. */
@@ -68,6 +70,8 @@ export interface RunLedger {
         months?: ProjectedMonths | NothingProjected | null
         /** False when the signal log did not answer: then no trade says what its edge was. */
         knowsEdges: boolean
+        /** The sums of every contract of this run, whatever was chosen. Missing from a backend older than the pages, which also narrows nothing. */
+        every?: RunTotals
       })
     | null
 }

@@ -362,6 +362,8 @@ export type TradeRecord =
       every: { all: RecordSums; run: RecordSums | null }
       /** The newest runs one by one, newest first. */
       runs: RunSum[]
+      /** Every series that the plan or an order of these runs names, whatever was chosen: what can be chosen. Missing from a backend older than the pages. */
+      series?: string[]
     }
 
 /** What the trades of a bot made between two days, over all its runs. `bot_report` is made of the same. */

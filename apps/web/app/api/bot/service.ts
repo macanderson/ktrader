@@ -674,6 +674,13 @@ export async function readRecord(
     return {
       state: "ready",
       mode,
+      series: [
+        ...new Set([
+          ...(control.plan ? seriesOfPlan(control.plan, DEFAULT_SERIES) : []),
+          ...orders.map(({ series }) => series),
+          ...tallies.map(({ ticker }) => seriesOf(ticker)),
+        ]),
+      ].sort(),
       all: viewOf(null, control.plan),
       run: newest ? viewOf(newest, newest.plan) : null,
       every: { all: sumsOf(null), run: newest ? sumsOf(newest.id) : null },

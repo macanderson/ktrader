@@ -8,6 +8,12 @@
  */
 import { accountName, knowsOpenEnds } from "@ktrader/core"
 import { botsPositions } from "@ktrader/core/bot"
+import {
+  choiceKey,
+  type ContractChoice,
+  EVERY_CONTRACT,
+  isEveryContract,
+} from "@ktrader/kalshi/contract-choice"
 
 import type {
   BotCommand,
@@ -37,6 +43,8 @@ export interface HistoryAsk {
   check: boolean | "all"
   run: string | null
   before: string | null
+  /** The contracts that the history is about. Left out, every contract. */
+  choice?: ContractChoice
 }
 
 /** The server, as the page reaches it. None of these rejects. */
@@ -79,6 +87,8 @@ export interface Desk {
   subscribe(listener: () => void): () => void
   /** Begins to ask, and asks at once when the page comes back. Returns what ends it. */
   start(): () => void
+  /** Narrows the history to some contracts, and reads it again. */
+  choose(choice: ContractChoice): void
   /** Shows what the server read for this page when it is newer than what is shown. */
   take(reading: BotReading): void
   send(command: BotCommand): Promise<Sent>
@@ -257,6 +267,8 @@ export function createDesk({
   let changes = 0
   /** Runs that were deleted here. They never come back. */
   const deleted = new Set<string>()
+  /** The contracts that `state.history` is about, or is being read for. */
+  let chosen = EVERY_CONTRACT
   let isStopped = true
 
   /** Without file storage there is nothing to read, and nothing changes until the next deployment. */
@@ -295,15 +307,22 @@ export function createDesk({
     if (historyRead === null) await readHistory(() => ask)
   }
 
+  /** The question with the chosen contracts in it. */
+  const askedOf = (ask: HistoryAsk): HistoryAsk =>
+    isEveryContract(chosen) ? ask : { ...ask, choice: chosen }
+
   /** Keeps what the answer does not replace. */
   async function loadHistory(ask: HistoryAsk): Promise<void> {
     historyAt = now()
     historyBooks = booksOf(state.reading)
     const before = changes
+    const about = choiceKey(chosen)
     if (ask.check) busy({ check: true })
-    const reply = await api.history(ask)
+    const reply = await api.history(askedOf(ask))
     historyRead = null
     if (ask.check) busy({ check: false })
+    // Other contracts were chosen meanwhile, and the read for those is waiting.
+    if (about !== choiceKey(chosen)) return
     if (!reply.ok) {
       set({ historyProblem: refusalWords(reply.refusal) })
       return
@@ -389,6 +408,20 @@ export function createDesk({
         forget()
       }
     },
+    choose(choice) {
+      if (choiceKey(choice) === choiceKey(chosen)) return
+      const run = shownRun()
+      chosen = choice
+      historyBooks = null
+      // What is shown is about other contracts.
+      set({ history: null, historyProblem: null })
+      if (!isStopped && hasStorage())
+        void readHistory(() => ({
+          check: state.check === null,
+          run,
+          before: null,
+        }))
+    },
     take(reading) {
       if (reading.now <= state.reading.now) return
       set({ reading, heardAt: now(), readingProblem: null })
@@ -463,13 +496,17 @@ export function createDesk({
       if (shown?.state !== "ready" || shown.older === null || state.busy.older)
         return
       busy({ older: true })
-      const reply = await api.history({
-        check: false,
-        run: shown.runId,
-        before: shown.older,
-      })
+      const about = choiceKey(chosen)
+      const reply = await api.history(
+        askedOf({ check: false, run: shown.runId, before: shown.older })
+      )
       const current = state.history
-      if (reply.ok && current && reply.value.orders.state === "ready") {
+      if (
+        reply.ok &&
+        current &&
+        about === choiceKey(chosen) &&
+        reply.value.orders.state === "ready"
+      ) {
         const page = reply.value.orders
         const listed = current.orders
         // The list may have started again from its newest page in the meantime.

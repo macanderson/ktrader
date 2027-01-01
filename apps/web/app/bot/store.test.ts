@@ -981,6 +981,73 @@ describe("the page's side of the bot", () => {
   })
 })
 
+describe("a choice of contracts", () => {
+  const CRYPTO = { class: ["crypto"], asset: [], kind: [] }
+  const EURO = { class: [], asset: ["EURUSD"], kind: [] }
+  const EVERY = { class: [], asset: [], kind: [] }
+
+  it("reads the history again for it, and for every contract once it is taken back", async () => {
+    const { desk, asked, answers, settle } = bench()
+    answers.history = (ask) => ({
+      ok: true,
+      value: history(ask, ordersOf([ask.choice ? 1 : 2], "9")),
+    })
+    desk.start()
+    await settle()
+    desk.choose(EVERY)
+    await settle()
+    // Nothing changed, so nothing is asked.
+    expect(asked).toHaveLength(1)
+
+    desk.choose(CRYPTO)
+    // What is on the page is about other contracts, and is gone at once.
+    expect(desk.get().history).toBeNull()
+    await settle()
+    expect(asked[1]).toEqual({
+      check: false,
+      run: "run-1",
+      before: null,
+      choice: CRYPTO,
+    })
+    await desk.showOlder()
+    expect(asked[2]).toMatchObject({ before: "9", choice: CRYPTO })
+
+    desk.choose(EVERY)
+    await settle()
+    expect(asked[3]).toEqual({ check: false, run: "run-1", before: null })
+  })
+
+  it("asks for it from the first reading on, when the page opens with it", async () => {
+    const { desk, asked, settle } = bench()
+    desk.choose(CRYPTO)
+    desk.start()
+    await settle()
+    expect(asked).toEqual([
+      { check: true, run: null, before: null, choice: CRYPTO },
+    ])
+  })
+
+  it("drops the answer about a choice that was changed while it was read", async () => {
+    const { desk, asked, answers, settle } = bench()
+    desk.start()
+    await settle()
+    answers.history = (ask) => ({
+      ok: true,
+      value: history(ask, ordersOf([ask.choice === EURO ? 5 : 4], null)),
+    })
+    const seen: unknown[] = []
+    desk.subscribe(() => {
+      const orders = desk.get().history?.orders
+      if (orders?.state === "ready") seen.push(orders.orders[0]?.clientId)
+    })
+    desk.choose(CRYPTO)
+    desk.choose(EURO)
+    await settle()
+    expect(asked.map(({ choice }) => choice)).toEqual([undefined, CRYPTO, EURO])
+    expect(new Set(seen)).toEqual(new Set(["run-1-5"]))
+  })
+})
+
 describe("the page's way to the server", () => {
   const sent: { url: string; init: RequestInit | undefined }[] = []
   const api = (respond: () => Promise<Response>) =>
@@ -1004,11 +1071,21 @@ describe("the page's way to the server", () => {
       `${PATHS.history}?check=all&bot=real`,
       `${PATHS.commands}?bot=real`,
     ])
+
     expect(sent[4]?.init).toMatchObject({
       method: "POST",
       body: '{"kind":"stop"}',
     })
     for (const { init } of sent) expect(init?.cache).toBe("no-store")
+
+    sent.length = 0
+    await server.history({
+      ...{ check: false, run: null, before: null },
+      choice: { class: ["crypto"], asset: ["BTC", "ETH"], kind: [] },
+    })
+    expect(sent[0]?.url).toBe(
+      `${PATHS.history}?class=crypto&asset=BTC%2CETH&bot=real`
+    )
   })
 
   it("passes on the server's own words when it says no", async () => {
