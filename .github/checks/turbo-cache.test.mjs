@@ -175,10 +175,12 @@ describe("a test that reads outside its package", () => {
       "apps/web/server/secrets.test.ts",
       "apps/web/vitest.config.ts",
       "packages/db/src/migrate-live.test.ts",
+      "packages/db/src/restore-documents.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
     assert.deepEqual(found.map(told), [
       'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
+      'packages/db/src/restore-documents.test.ts reads terraform/live/data/buckets.tf. Add "$TURBO_ROOT$/terraform/live/data/buckets.tf" to the "inputs" of "@ktrader/db#test".',
       ...["app", "components", "lib", "worker"].map(
         (name) =>
           `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`

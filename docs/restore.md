@@ -129,8 +129,14 @@ The new machine finds an empty disk and a backup in S3, and brings back everythi
 
 The new disk has a new certificate authority, so every client refuses the server until it knows the new one:
 
-1. On both machines of the web app: `aws ssm get-parameter --region us-east-2 --name /ktrader/database/CA --query
-Parameter.Value --output text | sudo tee /etc/ktrader/ca/ca.pem`, then `sudo systemctl restart ktrader-web`.
+1. On both machines of the web app:
+
+   ```bash
+   aws ssm get-parameter --region us-east-2 --name /ktrader/database/CA --query Parameter.Value --output text |
+     sudo tee /etc/ktrader/ca/ca.pem
+   sudo systemctl restart ktrader-web
+   ```
+
 2. For the bots: put the same certificate into `/ktrader/bot/DATABASE_CA`, and `sudo ktrader-bot restart` on their server.
    They trade meanwhile, so this can wait for a quiet minute, but not for 2,000 orders.
 
