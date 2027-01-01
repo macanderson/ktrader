@@ -19,7 +19,7 @@ import type { BotListChange } from "../../bots/api"
 import { type BotTools, sendCommand } from "../bot/service"
 import { changeBots } from "./changes"
 import { readBots } from "./list"
-import { type ListLogEntry, listLogName, readListChanges } from "./list-log"
+import { type ListLogEntry, listRecord, readListChanges } from "./list-log"
 
 const leg = (series: string, share = 1) => ({
   id: "a",
@@ -62,13 +62,14 @@ const controlOf = async (
   { store }: BotTools,
   bot: { id: string; side: "real" | "paper" }
 ) => (await readBotControl(store, ownerOfBot(OWNER, bot))).control
+/** Oldest first. */
 const logOf = async ({ store }: BotTools) => {
-  const saved = await store.read(listLogName(OWNER, NOW))
-  const { entries } = JSON.parse(new TextDecoder().decode(saved?.body)) as {
-    entries: ListLogEntry[]
-  }
-  return entries.map(({ what, outcome }) => [what, outcome])
+  const log = await readListChanges(store, OWNER, 100)
+  if (log.state !== "ready") throw new Error(`The list is ${log.state}.`)
+  return log.entries.map(({ what, outcome }) => [what, outcome]).reverse()
 }
+/** A month of changes as the app wrote it until January 2027. */
+const OLD_MONTH = `bot/${OWNER.userId}/list-changes/2026-12.json`
 
 describe("a new bot", () => {
   it("on paper starts in an account of its own, and the bots that run are left alone", async () => {
@@ -456,17 +457,20 @@ describe("a change of the list", () => {
       ...{ what: "Call Paper Practice.", outcome: "Done." },
     }
     const file = JSON.stringify({ entries: [newer] })
-    await tools.store.write(listLogName(OWNER, NOW), file)
+    await tools.store.write(OLD_MONTH, file)
     await changed(tools, { kind: "rename", bot: "paper", name: "Mine" })
     expect(await readListChanges(tools.store, OWNER, 5)).toMatchObject({
       state: "ready",
       entries: [{ what: "Call Paper Mine.", outcome: "Done." }, newer],
     })
+    // What an older app wrote is read, and never written again.
+    const old = await tools.store.read(OLD_MONTH)
+    expect(new TextDecoder().decode(old?.body)).toBe(file)
   })
 
   it("is not made when it could not be written down", async () => {
     const tools = await bench()
-    await tools.store.write(listLogName(OWNER, NOW), "{")
+    await tools.store.write(`${listRecord(OWNER)}000000001.json`, "{")
     expect((await refusal(tools, PAPER))[1]).toBe("not_written_down")
     expect(await listOf(tools)).toHaveLength(2)
   })

@@ -1,18 +1,17 @@
 /**
- * Who changed the list of bots, when, and what came of it: one document for every month,
- * `list-changes/<year>-<month>.json` beside the list. A line is written before the change is
- * made and its outcome after it, like a command of a bot (`api/bot/audit.ts`).
+ * Who changed the list of bots, when, and what came of it: a record that only grows
+ * (`server/record/record.ts`), `list-record/` beside the list. A line is written before the
+ * change is made, and its outcome is another one after it, like a command of a bot
+ * (`api/bot/audit.ts`).
  *
  * WHY NOT AMONG THE COMMANDS. A version of the web app from before the list takes a kind of
  * command that it does not know for damage, and then gives that bot no command at all. This
- * document it never reads.
+ * record it never reads.
+ *
+ * Until January 2027 a month was one document that each change wrote again,
+ * `list-changes/<year>-<month>.json`. Those are read as they are and never written any more.
  */
-import {
-  type DocumentStore,
-  jsonDocument,
-  updateDocument,
-  type Viewer,
-} from "@ktrader/db"
+import { type DocumentStore, jsonDocument, type Viewer } from "@ktrader/db"
 import {
   isId,
   isMoment,
@@ -24,59 +23,78 @@ import {
 } from "@ktrader/db/check"
 
 import { logError } from "../../../server/log"
+import { isGivenBy } from "../../../server/record/giver"
+import {
+  append,
+  type Line,
+  newestLines,
+  noteHead,
+  withOutcomes,
+} from "../../../server/record/record"
+import type { CommandEntry } from "../../bot/api"
 import {
   type EntriesAsked,
+  isAsked,
   newestEntries,
   type NewestEntries,
 } from "../bot/newest-entries"
 
-export interface ListLogEntry {
+export interface ListLogEntry extends Pick<CommandEntry, "by" | "caller"> {
   id: string
   /** By the server's clock. */
   ts: number
   userId: string
-  /** Who changed it, as in `CommandEntry`. */
-  by?: string
   /** What was asked for, as a sentence. */
   what: string
   /** `Done.`, or why not. Null when it was never written down: the change may or may not have been made. */
   outcome: string | null
 }
 
-const isLog = shape<{ entries: ListLogEntry[] }>({
-  entries: listOf(
-    shape<ListLogEntry>({
-      id: isId,
-      ts: isMoment,
-      userId: isId,
-      by: orMissing(isId),
-      what: isText,
-      outcome: orNull(isText),
-    })
-  ),
+const isEntry = shape<ListLogEntry>({
+  id: isId,
+  ts: isMoment,
+  userId: isId,
+  by: orMissing(isId),
+  caller: orMissing(isGivenBy),
+  what: isText,
+  outcome: orNull(isText),
 })
+const isLog = shape<{ entries: ListLogEntry[] }>({ entries: listOf(isEntry) })
 
-const folderOf = ({ userId }: Viewer): string => `bot/${userId}/list-changes/`
-
-/** The document with the changes of the month of `ts`. */
-export const listLogName = (viewer: Viewer, ts: number): string =>
-  `${folderOf(viewer)}${new Date(ts).toISOString().slice(0, 7)}.json`
-
-const documentOf = (name: string) =>
+/** The documents of a month from before the record. */
+const monthsOf = ({ userId }: Viewer): string => `bot/${userId}/list-changes/`
+const monthOf = (name: string) =>
   jsonDocument(name, (saved) => (isLog(saved) ? saved : null))
 
-/** Writes a line, or the same line again with its outcome. A damaged document is left as it is, and then this throws. */
-export const writeListLog = (
+/** Where the record of the list is. */
+export const listRecord = ({ userId }: Viewer): string =>
+  `bot/${userId}/list-record/`
+
+/** Writes a change down before it is made. Throws when it cannot: then nobody may make it. */
+export async function recordListChange(
   store: DocumentStore,
   viewer: Viewer,
-  entry: ListLogEntry
-): Promise<void> => {
-  const name = listLogName(viewer, entry.ts)
-  return updateDocument(store, documentOf(name), (saved, isDamaged) => {
-    if (isDamaged) throw new Error(`${name} cannot be read.`)
-    const others = (saved?.entries ?? []).filter(({ id }) => id !== entry.id)
-    return { entries: [...others, entry] }
+  { outcome: _, ...entry }: ListLogEntry
+): Promise<void> {
+  const written = await append(store, listRecord(viewer), {
+    kind: "change",
+    ...entry,
   })
+  if (written.state === "damaged")
+    throw new Error(`${written.name} cannot be read.`)
+}
+
+/** Adds what came of a change. Throws when it cannot be written down. */
+export async function recordListOutcome(
+  store: DocumentStore,
+  viewer: Viewer,
+  said: { id: string; ts: number; outcome: string }
+): Promise<void> {
+  const folder = listRecord(viewer)
+  const written = await append(store, folder, { kind: "outcome", ...said })
+  if (written.state === "damaged")
+    throw new Error(`${written.name} cannot be read.`)
+  await noteHead(store, folder)
 }
 
 export type ListChanges = NewestEntries<ListLogEntry> | { state: "unreachable" }
@@ -88,8 +106,29 @@ export async function readListChanges(
   most: number,
   only?: EntriesAsked<ListLogEntry>
 ): Promise<ListChanges> {
+  const folder = listRecord(viewer)
   try {
-    return await newestEntries(store, folderOf(viewer), documentOf, most, only)
+    const asked = isAsked(only)
+    // What was not asked for takes no room, in the record as in the months before it.
+    const counting = (lines: readonly Line[]) =>
+      withOutcomes(lines, "change").filter(
+        (entry) => isEntry(entry) && asked(entry)
+      )
+    const [record, before] = await Promise.all([
+      newestLines(store, folder, (lines) => counting(lines).length >= most),
+      newestEntries(store, monthsOf(viewer), monthOf, most, only),
+    ])
+    if (record.state === "damaged") return record
+    if (before.state === "damaged") return before
+    const entries = withOutcomes(record.lines, "change")
+    if (!listOf(isEntry)(entries)) return { state: "damaged", name: folder }
+    // While a new version of the web app takes over, both can be written to for a moment.
+    return {
+      state: "ready",
+      entries: [...entries.filter(asked), ...before.entries]
+        .sort((a, b) => b.ts - a.ts)
+        .slice(0, most),
+    }
   } catch (error) {
     logError("reading the changes of the list of bots", error)
     return { state: "unreachable" }

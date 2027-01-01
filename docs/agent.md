@@ -36,10 +36,15 @@ flowchart LR
    `CapabilityEffect` in `packages/core/src/platform/capability.ts`. One that sends money to
    anybody but the account's owner, or lets anybody else take it, has the effect `money`.
 2. Bind it in `apps/web/server/capabilities/handlers.ts`. The types name what is missing. One that is about one bot names it
-   `bot`: `invoke()` finds it on the list then, and refuses one that is not there.
+   `bot`: `invoke()` finds it on the list then, and refuses one that is not there. One that acts on the old
+   bot on paper or on several says so with `actsOn` (`botOf` in `packages/capabilities/src/capability.ts`).
 
-The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app,
-a command of a bot, a change of the list of bots or a scheduled job has no capability.
+The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app with one of
+its methods, a command of a bot, a change of the list of bots or a scheduled job has no capability.
+`pages-parity.test.ts` does the same for each setting and for what a page reads on the server. The message
+names the file and the fix. `effects.test.ts` gives each command to a bot that trades and holds the declared
+effect against what changed: a command that does several things has the strictest of their effects, in the
+order of `CAPABILITY_EFFECTS`. So every command that can end a run is a `power`.
 
 ## The one guard, and nothing else
 
@@ -70,8 +75,15 @@ How a change is made:
 - **A change that has begun comes to its end,** also when nobody waits for the answer any more: the owner
   closed the page, or the agent's time was up. One that has not begun by then is not made.
 - Each command to a bot is in the list of commands of that bot as well, with who gave it: the owner on
-  the Bot page, or which agent (`CommandEntry.by`). `bot_status` and `bot_history` tell it. A change of
-  the list of bots is written down the same way (`list-log.ts`), and `bots_list` tells the newest.
+  the Bot page, or which agent, with its entry in the log of changes (`CommandEntry.caller`). `bot_status`
+  and `bot_history` tell it. A change of the list of bots is in the record of the list (`list-log.ts`), and
+  `bots_list` tells the newest. Every other change by an agent, and what a page changes of settings, own prices, saved
+  rules, strategies and runs, is in the record of the account (`apps/web/server/record/account.ts`).
+  All three are the same kind of record: it only grows, and `record_read` reads each and says whether it is whole.
+- **Which agent it was is its own word.** Programs share their tokens, so the name proves nothing and decides
+  nothing. A program sends it in `X-Ktrader-Agent`. Without that it is the first word of its `User-Agent`, such as
+  `curl`, and without both the way in, such as `http`. The command line takes it from `KTRADER_AGENT`, or else from the
+  id of the cloud session. An MCP client can send the header when it lets you set one (`agent-name.ts`).
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
   new version can end the paper run for good, and the card says it with the sentence of the Bot page.
   `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.
@@ -305,7 +317,8 @@ answers again. A new key starts with the newest Opus at medium effort.
   `OWNER_ACCESS_KEY` before it is stored (`server/agent/key.ts`), and opens for one account and one
   server only: another address needs the key again. When `OWNER_ACCESS_KEY` changes, enter it again. Only
   the page of the owner can save one. It is no input of a capability, because the log of changes
-  writes inputs down, and no answer has it.
+  writes inputs down, and no answer has it. The record of the account says of each change which address
+  the key goes to and whether a new one was sent, and never the key (`server/agent/written-down.ts`).
 - **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
   `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, where an answer without a
   known cost counts as its tokens at the dearest price that is known (`purse.ts`).

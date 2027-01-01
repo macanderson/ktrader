@@ -5,9 +5,9 @@
  * Live days owe nothing to the days that were read, so they are the same for who passed and who did not: all are
  * counted, and not only the few that pass.
  *
- *   npx tsx src/factory/forward-study.ts run <seed> <count> >> run.jsonl
- *   cat pick.jsonl | npx tsx src/factory/forward-study.ts pick
- *   cat confirm.jsonl | npx tsx src/factory/forward-study.ts confirm <days> <bar>
+ *   npx tsx src/factory/testing/forward-study.ts run <seed> <count> >> run.jsonl
+ *   cat pick.jsonl | npx tsx src/factory/testing/forward-study.ts pick
+ *   cat confirm.jsonl | npx tsx src/factory/testing/forward-study.ts confirm <days> <bar>
  */
 import { readFileSync } from "node:fs"
 
@@ -21,8 +21,7 @@ import { createRandom } from "@ktrader/core/math/random"
 import { BOT_REACTION } from "@ktrader/core/rule"
 import type { Rule } from "@ktrader/core/rule"
 import { MIN_TRADES } from "@ktrader/core/sim/stats"
-// A study on made-up days. Nothing of the app imports this file.
-// eslint-disable-next-line no-restricted-imports
+// In a folder `testing` because it reads the helpers of the tests: nothing of the app imports it.
 import { fairMarkets } from "@ktrader/core/sim/testing"
 
 const MINUTE = 60_000

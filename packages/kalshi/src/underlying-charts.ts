@@ -16,6 +16,17 @@ import type { Stretch, Timetable } from "@ktrader/core/trading-hours"
 
 import type { Coin } from "./series-rows"
 
+/** The hours of a price, and how far somebody looked up its holidays. */
+export interface PriceCalendar extends Timetable {
+  /**
+   * The last day in New York up to which `days` has every holiday and early close of
+   * `documents`. Null: the price has none. `calendarProblem` says when it ends too soon.
+   */
+  through: string | null
+  /** Where the holidays stand, for whoever adds the next ones. */
+  documents: readonly string[]
+}
+
 /** The events whose charts draw one value a minute. */
 export interface MinuteCharts {
   /**
@@ -42,7 +53,7 @@ export interface UnderlyingChart extends Pick<Coin, "name" | "source"> {
    * that no contract settles on. A holiday that is missing here is read like any day,
    * and a chart that repeats itself is then saved as if it were the market.
    */
-  tradingHours: Timetable
+  tradingHours: PriceCalendar
   /**
    * Its 15-minute series: each chart draws one value a second for the hour up to the close,
    * also where no contract is listed in the series. Null: Kalshi answers 404 for its tickers.
@@ -76,6 +87,13 @@ const WITH_BREAK: readonly Stretch[] = [
   [SIX_PM, MIDNIGHT],
 ]
 
+/**
+ * The schedule of every price of Pyth, in the field `schedule`. `settlement_sources` of a
+ * series at Kalshi names its price there. A day of it has no year and it reaches about half
+ * a year ahead, so it confirms the calendar of an exchange and seldom replaces it.
+ */
+const PYTH = "https://history.pyth-lazer.dourolabs.app/history/v1/symbols"
+
 const weekOf = (
   sunday: readonly Stretch[],
   toThursday: readonly Stretch[],
@@ -90,72 +108,186 @@ const weekOf = (
   NONE,
 ]
 
-/** Christmas and New Year, when currencies and metals close at 5 PM on the eve. */
-const YEAR_END: Timetable["days"] = {
-  "2026-12-24": UNTIL_FIVE,
-  "2026-12-25": NONE,
+/** New Year, when currencies and metals close at 5 PM on the eve. */
+const NEW_YEAR: Timetable["days"] = {
   "2026-12-31": UNTIL_FIVE,
   "2027-01-01": NONE,
 }
+/** With Christmas, which most of them keep the same way. */
+const YEAR_END: Timetable["days"] = {
+  "2026-12-24": UNTIL_FIVE,
+  "2026-12-25": NONE,
+  ...NEW_YEAR,
+}
+
+/**
+ * The currencies of Pyth that follow New York close on these days alone. In 2027 Christmas
+ * is a Saturday and both eves are Fridays, so that year adds no day.
+ */
+const CURRENCY_DAYS: Omit<PriceCalendar, "week"> = {
+  days: YEAR_END,
+  through: "2027-12-31",
+  documents: [PYTH],
+}
 
 /** Currencies: from Sunday 5 PM to Friday 5 PM without a stop. */
-const CURRENCIES: Timetable = {
+const CURRENCIES: PriceCalendar = {
   week: weekOf([[FIVE_PM, MIDNIGHT]], ALL_DAY, UNTIL_FIVE),
-  days: YEAR_END,
+  ...CURRENCY_DAYS,
 }
 
 /** Currencies whose price also stops from 5 to 6 PM. */
-const CURRENCIES_WITH_BREAK: Timetable = {
+const CURRENCIES_WITH_BREAK: PriceCalendar = {
   week: weekOf([[SIX_PM, MIDNIGHT]], WITH_BREAK, UNTIL_FIVE),
-  days: YEAR_END,
+  ...CURRENCY_DAYS,
 }
 
-/** The Brazilian real: 8 AM to 5 PM. */
-const BRAZIL: Timetable = {
+/** The Thai baht is made on Christmas as on any other day: `FX.USD/THB` closes for New Year alone. */
+const THAILAND: PriceCalendar = { ...CURRENCIES, days: NEW_YEAR }
+
+/** So is the Turkish lira, `FX.USD/TRY`. */
+const TURKEY: PriceCalendar = { ...CURRENCIES_WITH_BREAK, days: NEW_YEAR }
+
+/** The Brazilian real: 8 AM to 5 PM. On both eves the charts stood still all day. */
+const BRAZIL: PriceCalendar = {
   week: weekOf(NONE, [[480, FIVE_PM]], [[480, FIVE_PM]]),
-  days: YEAR_END,
+  days: {
+    "2026-12-24": NONE,
+    "2026-12-25": NONE,
+    "2026-12-31": NONE,
+    "2027-01-01": NONE,
+    "2027-02-08": NONE,
+    "2027-02-09": NONE,
+    // Ash Wednesday, from 1 PM in São Paulo.
+    "2027-02-10": [[660, FIVE_PM]],
+    "2027-03-26": NONE,
+    "2027-04-21": NONE,
+    "2027-05-27": NONE,
+    "2027-09-07": NONE,
+    "2027-10-12": NONE,
+    "2027-11-02": NONE,
+    "2027-11-15": NONE,
+    "2027-12-24": NONE,
+    "2027-12-31": NONE,
+  },
+  through: "2027-12-31",
+  documents: [
+    "B3, Ofício Circular 057/2026-VNC, https://www.b3.com.br (Calendário de feriados em 2027)",
+    PYTH,
+  ],
 }
 
-/** The yuan on the mainland: Shanghai's hours, which are an hour later here in summer. This holds both. */
-const SHANGHAI: Timetable = {
+/** A day in Shanghai is the evening before it and the morning of it here. */
+const SHANGHAI_EVENING: Stretch = [1_230, MIDNIGHT]
+const SHANGHAI_MORNING: Stretch = [0, 690]
+
+/**
+ * What is left of the days here when Shanghai has these holidays. An evening belongs to the
+ * next day there, and no eve of a holiday ends early. The working Saturdays and Sundays
+ * that make up for a holiday bring no price: Pyth lists none.
+ */
+function closedInShanghai(holidays: readonly string[]): Timetable["days"] {
+  const after = (day: string, days: number): string =>
+    new Date(Date.parse(day) + days * DAY).toISOString().slice(0, 10)
+  const trades = (day: string): boolean =>
+    new Date(day).getUTCDay() % 6 !== 0 && !holidays.includes(day)
+  return Object.fromEntries(
+    holidays
+      .flatMap((holiday) => [after(holiday, -1), holiday])
+      .map((day) => [
+        day,
+        [
+          ...(trades(day) ? [SHANGHAI_MORNING] : []),
+          ...(trades(after(day, 1)) ? [SHANGHAI_EVENING] : []),
+        ],
+      ])
+  )
+}
+
+/**
+ * The yuan on the mainland: Shanghai's hours, which are an hour later here in summer. This
+ * holds both. Christmas is a working day there.
+ */
+const SHANGHAI: PriceCalendar = {
   week: weekOf(
-    [[1_230, MIDNIGHT]],
-    [
-      [0, 690],
-      [1_230, MIDNIGHT],
-    ],
-    [[0, 690]]
+    [SHANGHAI_EVENING],
+    [SHANGHAI_MORNING, SHANGHAI_EVENING],
+    [SHANGHAI_MORNING]
   ),
-  days: YEAR_END,
+  days: closedInShanghai([
+    "2027-01-01",
+    "2027-02-05",
+    "2027-02-08",
+    "2027-02-09",
+    "2027-02-10",
+    "2027-02-11",
+    "2027-02-12",
+    "2027-04-05",
+    "2027-05-03",
+    "2027-05-04",
+    "2027-05-05",
+    "2027-06-09",
+    "2027-09-15",
+    "2027-10-01",
+    "2027-10-04",
+    "2027-10-05",
+    "2027-10-06",
+    "2027-10-07",
+  ]),
+  through: "2027-12-31",
+  documents: [
+    "China Foreign Exchange Trade System, holidays of the currencies of the interbank foreign exchange market, row CNY (notice 315 of 2026), https://www.chinamoney.com.cn/chinese/mgwhjjr/",
+    PYTH,
+  ],
 }
 
-const METALS: Timetable = {
+/** A US holiday on which COMEX stops at 2:30 PM and opens again in the evening. */
+const METALS_HOLIDAY: readonly Stretch[] = [
+  [0, 870],
+  [SIX_PM, MIDNIGHT],
+]
+
+/**
+ * COMEX. It settles the hours of a holiday about two weeks before, and Pyth's schedule of
+ * platinum (`Metal.XPT/USD`) ends with July: what comes from Labor Day on is not known yet.
+ */
+const METALS: PriceCalendar = {
   week: weekOf([[SIX_PM, MIDNIGHT]], WITH_BREAK, UNTIL_FIVE),
   days: {
     ...YEAR_END,
-    // Thanksgiving, and Christmas Eve.
-    "2026-11-26": [
-      [0, 870],
-      [SIX_PM, MIDNIGHT],
-    ],
+    "2026-11-26": METALS_HOLIDAY,
     "2026-12-24": [[0, 825]],
+    "2027-01-18": METALS_HOLIDAY,
+    "2027-02-15": METALS_HOLIDAY,
+    "2027-03-25": UNTIL_FIVE,
+    "2027-03-26": NONE,
+    "2027-05-31": METALS_HOLIDAY,
+    "2027-06-18": [[0, 780]],
+    "2027-07-05": METALS_HOLIDAY,
   },
+  through: "2027-09-05",
+  documents: [
+    PYTH,
+    "CME Group, https://www.cmegroup.com/tools-information/holiday-calendar.html",
+  ],
 }
 
-/** Oil and US gas. Kalshi also lists them on Friday evenings and at Christmas. */
-const ENERGY: Timetable = {
+/** Oil and US gas. Kalshi also lists them on Friday evenings and at Christmas, and Pyth makes their prices around the clock. */
+const ENERGY: PriceCalendar = {
   week: weekOf([[SIX_PM, MIDNIGHT]], WITH_BREAK, WITH_BREAK),
   days: {},
+  through: null,
+  documents: [PYTH],
 }
 
+const GAS_EVENING: Stretch = [1_190, MIDNIGHT]
+/** A US holiday: it stops at 1:30 PM and opens again in the evening. */
+const GAS_HOLIDAY: readonly Stretch[] = [[0, 809], GAS_EVENING]
 /** Dutch gas: from 7:50 PM to 5 PM. Its contracts close a minute before the hour. */
-const DUTCH_GAS: Timetable = {
+const DUTCH_GAS: PriceCalendar = {
   week: weekOf(
-    [[1_190, MIDNIGHT]],
-    [
-      [0, FIVE_PM - 1],
-      [1_190, MIDNIGHT],
-    ],
+    [GAS_EVENING],
+    [[0, FIVE_PM - 1], GAS_EVENING],
     [[0, FIVE_PM - 1]]
   ),
   days: {
@@ -163,13 +295,31 @@ const DUTCH_GAS: Timetable = {
     "2026-12-25": NONE,
     "2026-12-31": [[0, 899]],
     "2027-01-01": NONE,
+    // Good Friday to Easter Monday. The evening before belongs to the closed day.
+    "2027-03-25": [[0, FIVE_PM - 1]],
+    "2027-03-26": NONE,
+    "2027-03-28": NONE,
+    "2027-03-29": [GAS_EVENING],
+    "2027-05-31": GAS_HOLIDAY,
+    "2027-06-18": [[0, 809]],
+    "2027-07-05": GAS_HOLIDAY,
+    "2027-09-06": GAS_HOLIDAY,
+    "2027-11-25": GAS_HOLIDAY,
+    "2027-11-26": [[0, 899]],
+    "2027-12-24": [[0, 839]],
+    "2027-12-31": [[0, 899]],
   },
+  through: "2027-12-31",
+  documents: [
+    "ICE Endex, https://www.ice.com/publicdocs/ICE_Endex_Trading_Schedule.pdf",
+    PYTH,
+  ],
 }
 
 /** Stocks: 9:30 AM to 4 PM. The holidays are those of the New York Stock Exchange. */
 const STOCKS_DAY: readonly Stretch[] = [[570, 960]]
 const STOCKS_SHORT: readonly Stretch[] = [[570, 780]]
-const STOCKS: Timetable = {
+const STOCKS: PriceCalendar = {
   week: weekOf(NONE, STOCKS_DAY, STOCKS_DAY),
   days: {
     "2026-09-07": NONE,
@@ -189,31 +339,59 @@ const STOCKS: Timetable = {
     "2027-11-26": STOCKS_SHORT,
     "2027-12-24": NONE,
   },
+  through: "2027-12-31",
+  documents: ["NYSE, https://www.nyse.com/markets/hours-calendars"],
 }
 
-/** US yields: 2:30 AM to 5 PM. The holidays are those of the US bond market: on them the charts stood still. */
+/**
+ * US yields: 2:30 AM to 5 PM. The holidays and the early closes at 2 PM are those of the US
+ * bond market: on them the charts stood still. On a holiday in London alone they begin at 8 AM,
+ * also on the days that London takes off in place of a Christmas at the weekend.
+ */
 const YIELDS_DAY: readonly Stretch[] = [[150, FIVE_PM]]
-const YIELDS: Timetable = {
+const YIELDS_SHORT: readonly Stretch[] = [[150, 840]]
+const YIELDS_LATE: readonly Stretch[] = [[480, FIVE_PM]]
+const YIELDS: PriceCalendar = {
   week: weekOf(NONE, YIELDS_DAY, YIELDS_DAY),
   days: {
     "2026-10-12": NONE,
     "2026-11-11": NONE,
     "2026-11-26": NONE,
-    "2026-12-24": [[150, 840]],
+    "2026-11-27": YIELDS_SHORT,
+    "2026-12-24": YIELDS_SHORT,
     "2026-12-25": NONE,
+    "2026-12-28": YIELDS_LATE,
+    "2026-12-31": YIELDS_SHORT,
     "2027-01-01": NONE,
     "2027-01-18": NONE,
     "2027-02-15": NONE,
+    "2027-03-25": YIELDS_SHORT,
     "2027-03-26": NONE,
+    "2027-03-29": YIELDS_LATE,
+    "2027-05-03": YIELDS_LATE,
+    "2027-05-28": YIELDS_SHORT,
     "2027-05-31": NONE,
     "2027-06-18": NONE,
+    "2027-07-02": YIELDS_SHORT,
     "2027-07-05": NONE,
+    "2027-08-30": YIELDS_LATE,
     "2027-09-06": NONE,
     "2027-10-11": NONE,
     "2027-11-11": NONE,
     "2027-11-25": NONE,
+    "2027-11-26": YIELDS_SHORT,
+    "2027-12-23": YIELDS_SHORT,
     "2027-12-24": NONE,
+    "2027-12-27": YIELDS_LATE,
+    "2027-12-28": YIELDS_LATE,
+    "2027-12-31": YIELDS_SHORT,
   },
+  through: "2027-12-31",
+  documents: [
+    "SIFMA, https://www.sifma.org/resources/general/holiday-schedule/",
+    "For London, https://www.gov.uk/bank-holidays.json",
+    PYTH,
+  ],
 }
 
 /** One chart a day, of the 24 hours up to its close. */
@@ -240,7 +418,7 @@ const hourly = (
 const priced = (
   id: string,
   name: string,
-  tradingHours: Timetable,
+  tradingHours: PriceCalendar,
   seconds: string | null,
   minutes: MinuteCharts
 ): UnderlyingChart => ({
@@ -257,7 +435,7 @@ const currency = (
   name: string,
   seconds: string | null,
   minutes: MinuteCharts,
-  tradingHours: Timetable = CURRENCIES
+  tradingHours: PriceCalendar = CURRENCIES
 ): UnderlyingChart => priced(id, name, tradingHours, seconds, minutes)
 
 /** What is saved first when time is short: those with 15-minute contracts, then the others. Many of these have charts by the second all the same. */
@@ -532,14 +710,15 @@ export const UNDERLYING_CHARTS: readonly UnderlyingChart[] = [
     "USDTHB",
     "US dollar in Thai baht",
     "KXUSDTHB15M",
-    daily("KXUSDTHBAD-{yy}{MON}{dd}")
+    daily("KXUSDTHBAD-{yy}{MON}{dd}"),
+    THAILAND
   ),
   currency(
     "USDTRY",
     "US dollar in Turkish lira",
     "KXUSDTRY15M",
     daily("KXUSDTRYAD-{yy}{MON}{dd}"),
-    CURRENCIES_WITH_BREAK
+    TURKEY
   ),
   currency(
     "USDTWD",
@@ -560,3 +739,15 @@ export const UNDERLYING_CHARTS: readonly UnderlyingChart[] = [
 /** The row of an underlying. Null for an id that has none, as a coin's. */
 export const underlyingChartOf = (id: string): UnderlyingChart | null =>
   UNDERLYING_CHARTS.find((row) => row.id === id) ?? null
+
+/**
+ * Why nobody can trust the hours of a row up to a day: its holidays are looked up to an
+ * earlier one. With what to do. Null when they reach that day.
+ */
+export function calendarProblem(
+  { id, name, tradingHours: { through, documents } }: UnderlyingChart,
+  day: string
+): string | null {
+  if (through === null || through >= day) return null
+  return `${name} (${id}) has its holidays up to ${through}, and not up to ${day}. Add the later ones to its "days" in packages/kalshi/src/underlying-charts.ts and move "through". They stand in: ${documents.join("; ")}.`
+}

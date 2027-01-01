@@ -428,6 +428,52 @@ describe("the bot's control document", () => {
     expect([control.enabled, control.armedUntil]).toEqual([false, 0])
   })
 
+  it("is checked on the very document that a change replaces, and left alone when the check says no", async () => {
+    const store = memoryStore()
+    const owner: BotOwner = { userId: "owner", role: "owner" }
+    await armBot(store, owner, NOW, 60_000)
+    const { revision } = (await readBotControl(store, owner)).control
+    const onlyAt = (current: BotControl): void => {
+      if (current.revision !== revision) throw new Error("changed")
+    }
+    // Somebody else is first, in the same millisecond, so both would count the same revision.
+    let isFirst = true
+    const raced: DocumentStore = {
+      ...store,
+      async compareAndSwap(name, body, expected) {
+        if (isFirst) {
+          isFirst = false
+          await changeBotControl(store, owner, NOW, () => ({
+            flattenOnStop: true,
+          }))
+        }
+        return store.compareAndSwap(name, body, expected)
+      },
+    }
+    await expect(
+      setBotLimits(raced, owner, NOW, PAPER_LIMITS, onlyAt)
+    ).rejects.toThrow("changed")
+    const after = (await readBotControl(store, owner)).control
+    expect(after).toMatchObject({ flattenOnStop: true })
+    for (const change of [
+      armBot(store, owner, NOW, 60_000, true, onlyAt),
+      clearBotOrder(store, owner, NOW, "one", onlyAt),
+      setBotMoney(
+        store,
+        owner,
+        NOW,
+        DEFAULT_MONEY,
+        DEFAULT_LIMITS,
+        true,
+        onlyAt
+      ),
+      assignRule(store, owner, NOW, RULE, onlyAt),
+      startOver(store, owner, NOW, planFor(RULE), onlyAt),
+    ])
+      await expect(change).rejects.toThrow("changed")
+    expect((await readBotControl(store, owner)).control).toEqual(after)
+  })
+
   it("is left alone when there is nothing to change", async () => {
     await store.write(FILE, JSON.stringify(armed))
     const before = await store.read(FILE)

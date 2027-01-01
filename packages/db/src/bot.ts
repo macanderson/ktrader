@@ -15,6 +15,8 @@
  * it is saved again, and no start goes ahead without it. The bot's own books are in
  * `bot-state.ts`, the signal log is in `bot-signals.ts`.
  */
+import { isDeepStrictEqual } from "node:util"
+
 import {
   type BotAccounts,
   type BotControl,
@@ -438,13 +440,21 @@ export async function readBotSwitch(
   return value ?? null
 }
 
+/** Whether `saved` is what was written, once it has been through JSON. */
+const isSame = (saved: unknown, written: unknown): boolean =>
+  isDeepStrictEqual(saved, JSON.parse(JSON.stringify(written)))
+
+/** Throws when a change may not take the place of what these commands hold. It sees the very document that is replaced. */
+export type ControlCheck = (current: BotControl) => void
+
 /**
  * The page and the bot both change this document, and neither may undo what the
  * other just did. So `change` gets the newest version, may be asked again when
  * that changes in between, and returns null to leave it alone. Starts from "off"
  * when there is no usable document. What a damaged one lost stays marked as `lost`
  * until a change sets it. `isDamaged` says that `current` is that "off" and not what is
- * stored: a bot that is running still goes by its last commands then.
+ * stored: a bot that is running still goes by its last commands then. `check` runs before
+ * it, and what it throws leaves the document as it is.
  */
 export async function changeBotControl(
   store: DocumentStore,
@@ -454,26 +464,32 @@ export async function changeBotControl(
     current: BotControl,
     lost: readonly OwnChoice[],
     isDamaged: boolean
-  ) => Partial<Omit<BotControl, "revision" | "updatedTs">> | null
+  ) => Partial<Omit<BotControl, "revision" | "updatedTs">> | null,
+  check?: ControlCheck
 ): Promise<void> {
   let written = -1
+  let tried: StoredControl | null = null
   await updateDocument(store, controlOf(owner), (saved, isDamaged) => {
     written = -1
     const before: StoredControl = saved ?? off(owner)
     const { lost = isDamaged ? OWN_CHOICES : [], ...current } = before
+    // After an answer that got lost, this very change can be there already. Two changes of
+    // one millisecond can have the same revision, so the whole document is compared.
+    if (tried === null || !isSame(saved, tried)) check?.(current)
     const changes = change(current, lost, isDamaged)
     if (!changes) return null
     // Never repeats, not even after a damaged document made the count start over.
     const revision = Math.max(current.revision + 1, now)
     const missing = lost.filter((choice) => !(choice in changes))
     written = revision
-    return {
+    tried = {
       ...current,
       ...changes,
       revision,
       updatedTs: now,
       ...(missing.length > 0 && { lost: missing }),
     }
+    return tried
   })
   // The bot reads its commands from time to time in any case, so this only makes it quicker.
   if (written >= 0) await noteCommands(store, owner, written).catch(() => null)
@@ -494,13 +510,20 @@ async function changeUnlessLost(
   owner: BotOwner,
   now: number,
   withMoney: boolean,
-  change: (current: BotControl) => Partial<BotControl>
+  change: (current: BotControl) => Partial<BotControl>,
+  check?: ControlCheck
 ): Promise<readonly OwnChoice[]> {
   let missing: readonly OwnChoice[] = []
-  await changeBotControl(store, owner, now, (current, lost) => {
-    missing = neededOf(lost, withMoney)
-    return missing.length > 0 ? null : change(current)
-  })
+  await changeBotControl(
+    store,
+    owner,
+    now,
+    (current, lost) => {
+      missing = neededOf(lost, withMoney)
+      return missing.length > 0 ? null : change(current)
+    },
+    check
+  )
   return missing
 }
 
@@ -532,35 +555,43 @@ export const armBot = (
   owner: BotOwner,
   now: number,
   forMs: number | null,
-  withMoney = true
+  withMoney = true,
+  check?: ControlCheck
 ): Promise<readonly OwnChoice[]> =>
-  changeUnlessLost(store, owner, now, withMoney, (current) => ({
-    enabled: true,
-    armedTs: now,
-    armedUntil: forMs === null ? null : now + forMs,
-    ...(current.mode === "paper" && { flattenOnStop: false }),
-    ...(current.plan === null && { plan: defaultPlan() }),
-    ...(paperRunStart(current) !== null && {
-      plan: defaultPlan(),
-      limits: PAPER_LIMITS,
-      money: { ...DEFAULT_MONEY, openedTs: now },
+  changeUnlessLost(
+    store,
+    owner,
+    now,
+    withMoney,
+    (current) => ({
+      enabled: true,
+      armedTs: now,
+      armedUntil: forMs === null ? null : now + forMs,
+      ...(current.mode === "paper" && { flattenOnStop: false }),
+      ...(current.plan === null && { plan: defaultPlan() }),
+      ...(paperRunStart(current) !== null && {
+        plan: defaultPlan(),
+        limits: PAPER_LIMITS,
+        money: { ...DEFAULT_MONEY, openedTs: now },
+      }),
+      ...(!withMoney && { money: null }),
+      ...(withMoney &&
+        current.money === null &&
+        usesMoney(current) &&
+        (current.mode === "live"
+          ? {
+              money: { ...REAL_MONEY },
+              ...(hasDefaultLimits(current.limits) && {
+                limits: { ...REAL_LIMITS },
+              }),
+            }
+          : {
+              money: DEFAULT_MONEY,
+              ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
+            })),
     }),
-    ...(!withMoney && { money: null }),
-    ...(withMoney &&
-      current.money === null &&
-      usesMoney(current) &&
-      (current.mode === "live"
-        ? {
-            money: { ...REAL_MONEY },
-            ...(hasDefaultLimits(current.limits) && {
-              limits: { ...REAL_LIMITS },
-            }),
-          }
-        : {
-            money: DEFAULT_MONEY,
-            ...(hasDefaultLimits(current.limits) && { limits: PAPER_LIMITS }),
-          })),
-  }))
+    check
+  )
 
 /**
  * Stop now: the bot cancels every order and, if `flattenOnStop` is set, sells what it holds.
@@ -605,12 +636,18 @@ export const clearBotOrder = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  clientId: string
+  clientId: string,
+  check?: ControlCheck
 ): Promise<void> =>
-  changeBotControl(store, owner, now, ({ clearedOrders }) =>
-    clearedOrders.includes(clientId)
-      ? null
-      : { clearedOrders: [...clearedOrders, clientId].slice(-MOST_CLEARED) }
+  changeBotControl(
+    store,
+    owner,
+    now,
+    ({ clearedOrders }) =>
+      clearedOrders.includes(clientId)
+        ? null
+        : { clearedOrders: [...clearedOrders, clientId].slice(-MOST_CLEARED) },
+    check
   )
 
 /**
@@ -622,14 +659,21 @@ async function changeIfAllowed(
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  change: (current: BotControl) => Partial<BotControl> | null
+  change: (current: BotControl) => Partial<BotControl> | null,
+  check?: ControlCheck
 ): Promise<boolean> {
   let isAllowed = false
-  await changeBotControl(store, owner, now, (current) => {
-    const changes = change(current)
-    isAllowed = changes !== null
-    return changes
-  })
+  await changeBotControl(
+    store,
+    owner,
+    now,
+    (current) => {
+      const changes = change(current)
+      isAllowed = changes !== null
+      return changes
+    },
+    check
+  )
   return isAllowed
 }
 
@@ -642,10 +686,15 @@ export const setBotLimits = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  limits: RiskLimits
+  limits: RiskLimits,
+  check?: ControlCheck
 ): Promise<boolean> =>
-  changeIfAllowed(store, owner, now, (current) =>
-    paperRunStart(current) === null ? { limits } : null
+  changeIfAllowed(
+    store,
+    owner,
+    now,
+    (current) => (paperRunStart(current) === null ? { limits } : null),
+    check
   )
 
 /** What the owner sets about the paper account. When the account was opened is written here, by the clock of the server. */
@@ -667,20 +716,27 @@ export const setBotMoney = (
   now: number,
   settings: MoneySettings,
   limits: RiskLimits,
-  newAccount: boolean
+  newAccount: boolean,
+  check?: ControlCheck
 ): Promise<boolean> =>
-  changeIfAllowed(store, owner, now, (current) => {
-    if (!usesMoney(current)) return null
-    if (owner.side === "real")
-      return { limits, money: { ...settings, bankroll: 0, openedTs: 0 } }
-    const { money } = current
-    const { openedTs } = money ?? DEFAULT_MONEY
-    const opens = opensAccount(money, settings, newAccount)
-    return {
-      limits,
-      money: { ...settings, openedTs: opens ? now : openedTs },
-    }
-  })
+  changeIfAllowed(
+    store,
+    owner,
+    now,
+    (current) => {
+      if (!usesMoney(current)) return null
+      if (owner.side === "real")
+        return { limits, money: { ...settings, bankroll: 0, openedTs: 0 } }
+      const { money } = current
+      const { openedTs } = money ?? DEFAULT_MONEY
+      const opens = opensAccount(money, settings, newAccount)
+      return {
+        limits,
+        money: { ...settings, openedTs: opens ? now : openedTs },
+      }
+    },
+    check
+  )
 
 /**
  * Picks the account at Kalshi that real money trades in. The bot goes there at its next
@@ -691,10 +747,15 @@ export const setKalshiAccount = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  subaccount: number
+  subaccount: number,
+  check?: ControlCheck
 ): Promise<void> =>
-  changeBotControl(store, owner, now, (current) =>
-    current.subaccount === subaccount ? null : { subaccount }
+  changeBotControl(
+    store,
+    owner,
+    now,
+    (current) => (current.subaccount === subaccount ? null : { subaccount }),
+    check
   )
 
 /**
@@ -709,20 +770,29 @@ export const startPaperRun = (
   owner: BotOwner,
   now: number,
   isNew: boolean,
-  forMs: number | null = null
+  forMs: number | null = null,
+  check?: ControlCheck
 ): Promise<void> =>
-  changeBotControl(store, owner, now, (current) => ({
-    enabled: true,
-    armedTs: now,
-    armedUntil: forMs === null ? null : now + forMs,
-    flattenOnStop: false,
-    ...((isNew || paperRunStart(current) === null || hasOldLines(current)) && {
-      mode: "paper",
-      plan: PAPER_RUN_PLAN,
-      limits: PAPER_RUN_LIMITS,
-      money: paperRunMoney(now),
+  changeBotControl(
+    store,
+    owner,
+    now,
+    (current) => ({
+      enabled: true,
+      armedTs: now,
+      armedUntil: forMs === null ? null : now + forMs,
+      flattenOnStop: false,
+      ...((isNew ||
+        paperRunStart(current) === null ||
+        hasOldLines(current)) && {
+        mode: "paper",
+        plan: PAPER_RUN_PLAN,
+        limits: PAPER_RUN_LIMITS,
+        money: paperRunMoney(now),
+      }),
     }),
-  }))
+    check
+  )
 
 /**
  * Starts the paper bot over on one strategy or on several, as one change: a new paper
@@ -735,18 +805,25 @@ export const startOver = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
-  plan: BotPlan
+  plan: BotPlan,
+  check?: ControlCheck
 ): Promise<void> =>
-  changeBotControl(store, owner, now, () => ({
-    enabled: true,
-    armedTs: now,
-    armedUntil: null,
-    flattenOnStop: false,
-    mode: "paper",
-    plan,
-    limits: PAPER_LIMITS,
-    money: { ...DEFAULT_MONEY, openedTs: now },
-  }))
+  changeBotControl(
+    store,
+    owner,
+    now,
+    () => ({
+      enabled: true,
+      armedTs: now,
+      armedUntil: null,
+      flattenOnStop: false,
+      mode: "paper",
+      plan,
+      limits: PAPER_LIMITS,
+      money: { ...DEFAULT_MONEY, openedTs: now },
+    }),
+    check
+  )
 
 /**
  * Puts a strategy version, or a rule of the owner's own, on duty. A bot that may trade
@@ -761,7 +838,7 @@ export const assignRule = (
   owner: BotOwner,
   now: number,
   rule: Rule,
-  check?: PlanCheck
+  check?: ControlCheck
 ): Promise<void> => assignPlan(store, owner, now, planFor(rule), check)
 
 /**
@@ -774,30 +851,30 @@ export const assignSet = (
   owner: BotOwner,
   now: number,
   legs: readonly PlanLeg[],
-  check?: PlanCheck
+  check?: ControlCheck
 ): Promise<void> =>
   assignPlan(store, owner, now, { kind: "set", legs: [...legs] }, check)
-
-/** Throws when the change may not take the place of what these commands hold. It sees the very document that is replaced. */
-type PlanCheck = (current: BotControl) => void
 
 const assignPlan = (
   store: DocumentStore,
   owner: BotOwner,
   now: number,
   plan: BotPlan,
-  check?: PlanCheck
+  check?: ControlCheck
 ): Promise<void> =>
-  changeBotControl(store, owner, now, (current) => {
-    check?.(current)
-    return {
+  changeBotControl(
+    store,
+    owner,
+    now,
+    (current) => ({
       plan,
       ...(paperRunStart(current) !== null && {
         limits: PAPER_LIMITS,
         money: { ...DEFAULT_MONEY, openedTs: now },
       }),
-    }
-  })
+    }),
+    check
+  )
 
 /**
  * What to trade, where, and what to do with positions at a stop. A run that is
