@@ -715,69 +715,70 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
   return (
     <ol className="divide-y border-y">
       {trials.map(({ id, ts, rule, outcome, locked, missing }) => (
-        <li key={id} className="flex items-baseline gap-4 py-3">
-          <div className="min-w-0 flex-1">
-            <TriedName rule={rule} />
-            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              {dayOfYear(ts)},{" "}
-              {outcome
-                ? BACKTEST_WORDS[outcome.verdict].title
-                : "No result came back"}
-              {outcome?.account && outcome.stats.trades > 0 && (
-                <span>{perContract(outcome.stats.net)}</span>
+        <li key={id} className="grid grid-cols-1 gap-1 py-3">
+          <div className="flex items-baseline gap-4">
+            <div className="min-w-0 flex-1">
+              <TriedName rule={rule} />
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                {dayOfYear(ts)},{" "}
+                {outcome
+                  ? BACKTEST_WORDS[outcome.verdict].title
+                  : "No result came back"}
+                {outcome?.account && outcome.stats.trades > 0 && (
+                  <span>{perContract(outcome.stats.net)}</span>
+                )}
+                {missingCount(missing) && <span>{missingCount(missing)}</span>}
+                {locked && <Badge variant="outline">Locked weeks</Badge>}
+              </p>
+            </div>
+            <div
+              className={cn(
+                "text-right figure font-medium whitespace-nowrap",
+                !outcome || outcome.stats.trades === 0
+                  ? "text-muted-foreground"
+                  : DIRECTION_TEXT[
+                      directionOf(
+                        outcome.account
+                          ? outcome.account.end - outcome.account.start
+                          : outcome.stats.net
+                      )
+                    ]
               )}
-              {missingCount(missing) && <span>{missingCount(missing)}</span>}
-              {locked && <Badge variant="outline">Locked weeks</Badge>}
-            </p>
+            >
+              {!outcome
+                ? "No result"
+                : outcome.stats.trades === 0
+                  ? "No trades"
+                  : outcome.account
+                    ? became(outcome.account.start, outcome.account.end)
+                    : perContract(outcome.stats.net)}
+            </div>
           </div>
-          <div
-            className={cn(
-              "text-right figure font-medium whitespace-nowrap",
-              !outcome || outcome.stats.trades === 0
-                ? "text-muted-foreground"
-                : DIRECTION_TEXT[
-                    directionOf(
-                      outcome.account
-                        ? outcome.account.end - outcome.account.start
-                        : outcome.stats.net
-                    )
-                  ]
-            )}
-          >
-            {!outcome
-              ? "No result"
-              : outcome.stats.trades === 0
-                ? "No trades"
-                : outcome.account
-                  ? became(outcome.account.start, outcome.account.end)
-                  : perContract(outcome.stats.net)}
-            {outcome?.account && outcome.stats.trades > 0 && (
-              <TriedRange scores={outcome.account.kScores ?? null} />
-            )}
-          </div>
+          {outcome?.account && outcome.stats.trades > 0 && (
+            <TriedRange scores={outcome.account.kScores ?? null} />
+          )}
         </li>
       ))}
     </ol>
   )
 }
 
-/** Where the replays of a test ended, below the sum that its own order of days made. */
+/**
+ * Where the replays of a test ended, on a line of its own below the name and the sum. It is a
+ * whole sentence: in the cell of the sum, which never breaks, it leaves the name no room.
+ */
 function TriedRange({ scores }: { scores: KScores | null }) {
   if (scores === null)
-    return (
-      <span className="block text-xs font-normal text-muted-foreground">
-        No range
-      </span>
-    )
+    return <p className="text-xs text-muted-foreground">No range</p>
   const { inside, source } = projectionWords(scores)
   return (
-    <span className="flex items-center justify-end gap-1 text-xs font-normal text-muted-foreground">
-      {endsWords(scores)}
+    <div className="flex items-start gap-1 text-xs text-muted-foreground tabular-nums">
+      <p className="min-w-0 text-pretty">{endsWords(scores)}</p>
       <Explain about="this range" isLong>
         <p>{inside}</p>
         {source !== null && <p>{source}</p>}
       </Explain>
-    </span>
+    </div>
   )
 }
 

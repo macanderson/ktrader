@@ -6,6 +6,8 @@ import { DOLLAR } from "@ktrader/core/units"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it } from "vitest"
 
+import { breaksLines } from "@/lib/testing/breaks-lines"
+
 import { MonthsAgainstTests } from "./projected-months"
 
 const ends = { low: -20 * DOLLAR, middle: 5 * DOLLAR, high: 60 * DOLLAR }
@@ -59,4 +61,16 @@ it("says why nothing was projected", () => {
   expect(said("short_test")).toContain("had no test of at least five days")
   expect(said("never_traded")).toContain("never traded in their tests")
   expect(said("never_traded")).not.toContain("five days")
+})
+
+it("lets the sentences below its numbers break, so that they do not widen the table", () => {
+  const html = renderToStaticMarkup(<MonthsAgainstTests months={months} />)
+  for (const sentence of [
+    "About 1 month in 20 is this low with all of the edge",
+    "$100.00 from 20 trades that no test projected",
+    "All of the edge from $0.012, none up to $0.029",
+  ])
+    expect(breaksLines(html, sentence), sentence).toBe(true)
+  // The numbers themselves stay in one line.
+  expect(breaksLines(html, "42 of 58")).toBe(false)
 })

@@ -40,7 +40,7 @@ export function countWords({ basis }: KScores): string | null {
   return `at ${count.toLocaleString("en-US")} ${count === 1 ? "trade" : "trades"} a month, as in ${lately < tradesADay ? "the last four weeks of the test" : "the whole test"}`
 }
 
-/** The two ends with their days and their count, for a table: "$52 to $840 in 90 days, at 375 trades a month, as in the whole test". */
+/** The two ends with their days and their count, for a list. A whole sentence, so it needs a line that can break: "$52 to $840 in 90 days, at 375 trades a month, as in the whole test". */
 export function endsWords(scores: KScores): string {
   const { low, high } = endsOf(scores)
   const count = countWords(scores)

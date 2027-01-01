@@ -54,6 +54,13 @@ const Small = ({ children }: { children: React.ReactNode }) => (
   </span>
 )
 
+/** A sentence below a number. The cells of numbers never break a line, and a sentence in a single line pushes the verdict out of view. */
+const Note = ({ children }: { children: React.ReactNode }) => (
+  <span className="ml-auto block max-w-56 font-sans text-xs font-normal tracking-normal text-pretty whitespace-normal text-muted-foreground">
+    {children}
+  </span>
+)
+
 function MonthVerdict({ verdict }: Pick<ProjectedMonth, "verdict">) {
   const Icon = ICONS[verdict]
   const note = MONTH_NOTES[verdict]
@@ -67,7 +74,7 @@ function MonthVerdict({ verdict }: Pick<ProjectedMonth, "verdict">) {
         <Icon aria-hidden="true" data-icon="inline-start" />
         {MONTH_WORDS[verdict]}
       </Badge>
-      {note !== null && <Small>{note}</Small>}
+      {note !== null && <Note>{note}</Note>}
     </span>
   )
 }
@@ -102,7 +109,7 @@ const COLUMNS: Column<ProjectedMonth>[] = [
             <DirectionMark direction={direction} className="size-[0.6em]" />
             {signedDollars(made)}
           </span>
-          {without !== null && <Small>{without}</Small>}
+          {without !== null && <Note>{without}</Note>}
         </>
       )
     },
@@ -135,7 +142,7 @@ const COLUMNS: Column<ProjectedMonth>[] = [
       ) : (
         <>
           {signedEachDollars(edge.made)}
-          <Small>{edgeWords(edge)}</Small>
+          <Note>{edgeWords(edge)}</Note>
         </>
       ),
   },
