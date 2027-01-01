@@ -71,10 +71,12 @@ writeFileSync(process.env.STAND_IN + ".clipboard", readFileSync(0))
 const SITE = `
 import { readFileSync } from "node:fs"
 let asked = 0
-globalThis.fetch = async (url, { headers }) => {
+globalThis.fetch = async (url, { headers, method, body }) => {
   const state = JSON.parse(readFileSync(process.env.STAND_IN, "utf8"))
   const isKnown =
-    url.startsWith("https://api.ktrader.app/api/") &&
+    (method === "POST"
+      ? url === "https://mcp.ktrader.app/mcp" && JSON.parse(body).method === "ping"
+      : url.startsWith("https://api.ktrader.app/api/")) &&
     headers.Authorization === "Bearer " + state.live &&
     !(state.isHalf && asked++ % 2 === 1)
   return Response.json({}, { status: isKnown ? 200 : 401 })
@@ -221,6 +223,24 @@ describe("agent-access", () => {
     assert.equal(run("--widget", "--new").status, 0)
     assert.notEqual(saved().KTRADER_WIDGET_TOKEN, token)
     assert.equal(saved().KTRADER_TOKEN, agents)
+  })
+
+  it("makes the agents that come over MCP a password of their own", () => {
+    const { run, saved, aws, calls } = bench()
+    run()
+    const { KTRADER_TOKEN: agents } = saved()
+    const { status, said } = run("--mcp")
+    assert.equal(status, 0, said)
+    const { KTRADER_MCP_TOKEN: token } = saved()
+    assert.match(token, /^[A-Za-z0-9]{48}$/)
+    assert.equal(aws().parameter.Name, "/ktrader/web/KTRADER_MCP_TOKEN")
+    assert.equal(aws().parameter.Value, token)
+    assert.equal(saved().KTRADER_TOKEN, agents)
+    assert.match(said, /https:\/\/mcp\.ktrader\.app\/mcp/)
+    assert.ok(said.includes("grep '^KTRADER_MCP_TOKEN=' "), said)
+    assert.ok(!said.includes(token), "A password was printed.")
+    assert.ok(!calls().includes(token), "A password was an argument.")
+    assert.equal(run("--mcp", "--widget").status, 1)
   })
 
   it("says so when a machine does not come back, and goes on in the next run", () => {

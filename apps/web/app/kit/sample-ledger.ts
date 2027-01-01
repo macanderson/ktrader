@@ -129,7 +129,9 @@ export function sampleLedger({
           ...{ leg: null, hash: bodyHash(rule), series: SERIES },
           strategy: strategyName(bodyHash(rule)),
           contracts: marketName(SERIES, rule),
-          ...{ totals: run.totals, against: run.against },
+          totals: run.totals,
+          // A sample is never narrowed, so its run has a strategy.
+          against: run.against === "no_strategy" ? null : run.against,
         },
       ],
       months: projectedMonths([part], trades, seriesOf, {

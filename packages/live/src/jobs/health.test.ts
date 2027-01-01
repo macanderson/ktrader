@@ -43,6 +43,7 @@ import { watchStateDocument } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
+import { noAnswers } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { collectResults, followPredictions } from "./results"
 import { JOBS, readRuns, saveRun } from "./runs"
@@ -207,6 +208,7 @@ describe("jobsHealth", () => {
       lastTs: NOW - MINUTE,
       goodTs: NOW - MINUTE,
       failed: null,
+      kalshi: { asked: 0, refused: 0 },
       lateAfterMs: LATE_AFTER_MS.minute,
       isLate: false,
     })
@@ -894,6 +896,7 @@ describe("jobsHealth", () => {
     const first = NOW - 8 * HOUR
     const none = new KalshiError("Kalshi has no such event.", 404, "not_found")
     let gaveUp = 0
+    expect((await look()).givenUp).toEqual({ results: 0, tapes: 0 })
     const step = 5 * MINUTE
     for (let ts = first - step; ts <= NOW; ts += step) {
       // One contract closes every hour, and none of them ever gets a result.
@@ -902,6 +905,8 @@ describe("jobsHealth", () => {
       expect((await look(ts)).ok).toBe(ts <= first + 2 * HOUR)
     }
     expect(gaveUp).toBeGreaterThan(3)
+    expect((await look()).givenUp).toEqual({ results: gaveUp, tapes: 0 })
+    expect((await look(NOW + 2 * DAY)).givenUp.results).toBe(0)
   })
 
   it("says so when the journal does not reach the database", async () => {
@@ -978,6 +983,79 @@ describe("jobsHealth", () => {
 })
 
 describe("saveRun", () => {
+  it("counts for a day how often a job asked Kalshi and was refused", async () => {
+    const answers = {
+      ...noAnswers(),
+      bulk: { asked: 10, refused: 4 },
+      quick: { asked: 2, refused: 0 },
+    }
+    const run = (ts: number) =>
+      saveRun(store, "archive", { ts, failed: null, answers })
+    // Longer ago than a day, then two in one hour.
+    for (const ts of [NOW - 26 * HOUR, NOW - 1, NOW]) await run(ts)
+    expect((await look()).jobs).toMatchObject({
+      archive: { kalshi: { asked: 24, refused: 8 } },
+      minute: { kalshi: { asked: 0, refused: 0 } },
+    })
+    // What is over goes with the next run.
+    expect((await readRuns(store)).archive?.kalshi).toHaveLength(1)
+    // An app from before this was counted finds everything that it knows.
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      goodTs: NOW,
+      failed: null,
+    })
+  })
+
+  it("counts a run once when it was saved and the answer of the store got lost", async () => {
+    const answers = { ...noAnswers(), bulk: { asked: 100, refused: 20 } }
+    const run = (to: DocumentStore, ts: number) =>
+      saveRun(to, "archive", { ts, failed: null, answers })
+    await run(store, NOW - 1)
+    let isLost = false
+    await run(
+      {
+        ...store,
+        compareAndSwap: async (...write) => {
+          const etag = await store.compareAndSwap(...write)
+          if (isLost) return etag
+          isLost = true
+          return null
+        },
+      },
+      NOW
+    )
+    expect(isLost).toBe(true)
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      kalshi: [{ asked: 200, refused: 40 }],
+    })
+  })
+
+  it("counts both runs when another one was saved first", async () => {
+    const answers = { ...noAnswers(), bulk: { asked: 100, refused: 20 } }
+    const run = (to: DocumentStore, ts: number) =>
+      saveRun(to, "archive", { ts, failed: null, answers })
+    let isFirst = true
+    await run(
+      {
+        ...store,
+        compareAndSwap: async (...write) => {
+          if (isFirst) {
+            isFirst = false
+            await run(store, NOW - 1)
+          }
+          return store.compareAndSwap(...write)
+        },
+      },
+      NOW
+    )
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      kalshi: [{ asked: 200, refused: 40 }],
+    })
+  })
+
   it("keeps the last good time while runs fail", async () => {
     await saveRun(store, "pack", { ts: NOW, failed: "It broke." })
     expect((await readRuns(store)).pack).toEqual({
