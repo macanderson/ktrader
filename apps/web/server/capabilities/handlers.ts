@@ -11,6 +11,7 @@ import { experimentChanges } from "./experiments"
 import { experimentReaders } from "./experiments-read"
 import type { Changes, Readers } from "./handler"
 import { marketReaders } from "./market"
+import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { readShepherd } from "./shepherd"
 import { strategyReaders } from "./strategies"
@@ -29,6 +30,7 @@ export const READERS: Readers = {
   ...underlyingReaders,
   chart_draw: buildChart,
   shepherd_read: readShepherd,
+  record_read: readRecord,
 }
 
 export const CHANGES: Changes = {

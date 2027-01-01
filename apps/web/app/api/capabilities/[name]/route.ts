@@ -1,3 +1,4 @@
+import { agentOfRequest } from "../../../../server/capabilities/agent-name"
 import { invoke } from "../../../../server/capabilities/invoke"
 import { programsOften } from "../../../../server/capabilities/often"
 import { openTools } from "../../../../server/capabilities/tools"
@@ -23,5 +24,6 @@ export const POST = route(
       tools: openTools(viewer),
       via: request.headers.get("x-ktrader-client") === "cli" ? "cli" : "http",
       conversation: null,
+      ...agentOfRequest(request),
     })
 )

@@ -1,4 +1,5 @@
 import { isObject, route } from "../../../../server/http"
+import { recorded } from "../../../../server/record/account"
 
 import { saveOwnPrice } from "../service"
 import { onAskedBot } from "../tools"
@@ -7,5 +8,14 @@ import { onAskedBot } from "../tools"
 export const POST = route(
   { feature: "practice_bot", changes: true, body: isObject },
   ({ viewer, query, body }) =>
-    onAskedBot(query, viewer, (tools) => saveOwnPrice(tools, body))
+    onAskedBot(query, viewer, (tools) => {
+      const { ticker, side, price } = body
+      return recorded(
+        tools,
+        "page",
+        "own_price_save",
+        { ticker, side, price },
+        () => saveOwnPrice(tools, body)
+      )
+    })
 )

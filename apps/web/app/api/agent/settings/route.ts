@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 import { getDocuments } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 
@@ -12,6 +14,7 @@ import {
 import { no, yes } from "../../../../server/capabilities/handler"
 import { route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
+import { recorded } from "../../../../server/record/account"
 
 export const maxDuration = 60
 
@@ -51,7 +54,20 @@ export const POST = route(
       return no(403, "not_a_page", "A key is entered on ktrader's own page.")
     const tools = toolsFor(viewer)
     if (body.kind === "test") return testAgent(tools)
-    const saved = await saveProvider(tools, body)
+    // The key is no part of what is written down, only whether one was sent.
+    const { id, model, effort, key } = body
+    const saved = await recorded(
+      { ...tools, newId: randomUUID },
+      "page",
+      "agent_settings_save",
+      {
+        id,
+        model,
+        effort,
+        key: key === undefined ? "kept" : key === null ? "taken away" : "new",
+      },
+      () => saveProvider(tools, body)
+    )
     return saved.ok ? yes(await showAgent(tools)) : saved
   }
 )

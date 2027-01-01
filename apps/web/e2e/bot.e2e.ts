@@ -836,6 +836,49 @@ test.describe("Bot", () => {
     await looksRight(page, "bot-after-commands")
   })
 
+  for (const [scene, tab, button, dialog, save] of [
+    ["off", "Limits", "Change limits", "Change limits", "Save the limits"],
+    [
+      ...["running", "Trading settings", "Change settings"],
+      ...["Change trading settings", "Save settings"],
+    ],
+  ] as const)
+    test(`does not save "${dialog}" over what somebody else changed meanwhile`, async ({
+      page,
+      context,
+      problems,
+    }) => {
+      await ask(context, scene, true)
+      const main = await open(page)
+      await show(main, "Settings")
+      await panel(main, tab).getByRole("button", { name: button }).click()
+      const form = page.getByRole("dialog", { name: dialog })
+      await expect(form).toBeVisible()
+      // By an agent, or in another tab.
+      const stop = { kind: "stop", sells: true }
+      const other = await page.evaluate(async (body) => {
+        const answer = await fetch("/api/bot/commands?bot=paper", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })
+        return answer.status
+      }, stop)
+      expect(other).toBe(200)
+      // The page reads the bot again meanwhile. The form still names what it was opened on.
+      await page.waitForResponse((answer) =>
+        new URL(answer.url()).pathname.endsWith("/api/bot")
+      )
+      await form.getByRole("button", { name: save }).click()
+      await expect(form).toContainText(
+        "The settings of this bot have changed since this was opened, so nothing was changed."
+      )
+      // The browser notes every answer that is a no.
+      expect(problems).not.toEqual([])
+      expect(problems.filter((one) => !one.includes("409"))).toEqual([])
+      problems.length = 0
+    })
+
   test("changes the account, the trade size and the limits in one form", async ({
     page,
     context,

@@ -6,14 +6,12 @@
  * list, also when the answer got lost on the way. A line without an outcome
  * says exactly that: it may or may not have been carried out.
  *
- * The list is kept in file storage next to the commands themselves, one
- * document for every month: `commands/<year>-<month>.json` in the folder of the
- * bot, so the bot with real money has a list of its own. Every change is a
- * compare-and-swap, and nothing is ever removed. A document that cannot be read
- * is never taken for an empty one: that would lose what it holds.
+ * The list is a record that only grows (`server/record/record.ts`), one for every bot in the
+ * bot's own folder: a command is a line, and its outcome is another one.
+ *
+ * Until January 2027 a month of commands was one document that each command wrote again,
+ * `commands/<year>-<month>.json`. Those are read as they are and never written any more.
  */
-import { setTimeout as sleep } from "node:timers/promises"
-
 import { isSubaccount } from "@ktrader/core"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { botFolder, jsonDocument } from "@ktrader/db"
@@ -40,6 +38,14 @@ import type {
 } from "../../bot/api"
 import { isSetLegs } from "../../bot/plan-set"
 import type { BotOwner } from "../../bot/side"
+import { isGivenBy } from "../../../server/record/giver"
+import {
+  append,
+  newestLines,
+  noteHead,
+  withOutcomes,
+  type Written,
+} from "../../../server/record/record"
 import { newestEntries } from "./newest-entries"
 
 interface CommandFile {
@@ -109,91 +115,76 @@ const isFailed = shape<Extract<CommandOutcome, { kind: "failed" }>>({
 const isOutcome: Check<CommandOutcome> = (value): value is CommandOutcome =>
   isDone(value) || isRefused(value) || isFailed(value)
 
-const isFile = shape<CommandFile>({
-  entries: listOf(
-    shape<CommandEntry>({
-      id: isId,
-      ts: isMoment,
-      userId: isId,
-      by: orMissing(isId),
-      command: isCommand,
-      outcome: orNull(isOutcome),
-    })
-  ),
+const isEntry = shape<CommandEntry>({
+  id: isId,
+  ts: isMoment,
+  userId: isId,
+  by: orMissing(isId),
+  caller: orMissing(isGivenBy),
+  command: isCommand,
+  outcome: orNull(isOutcome),
 })
+const isFile = shape<CommandFile>({ entries: listOf(isEntry) })
 
-const folderOf = (owner: BotOwner): string => `${botFolder(owner)}commands/`
-
-/** The UTC month of a moment, as "2026-12". */
-const monthOf = (ts: number): string => new Date(ts).toISOString().slice(0, 7)
-
-/** The document that holds the commands given in the month of `ts`. */
-export const commandsName = (owner: BotOwner, ts: number): string =>
-  `${folderOf(owner)}${monthOf(ts)}.json`
-
-const fileOf = (name: string): JsonDocument<CommandFile> =>
+/** The documents of a month from before the record. */
+const monthsOf = (owner: BotOwner): string => `${botFolder(owner)}commands/`
+const monthOf = (name: string): JsonDocument<CommandFile> =>
   jsonDocument(name, (saved) => (isFile(saved) ? saved : null))
 
-const ATTEMPTS = 20
+/** Where the record of a bot's commands is. */
+export const commandRecord = (owner: BotOwner): string =>
+  `${botFolder(owner)}command-record/`
 
-/**
- * Loads, changes and saves one month until nobody else came in between.
- * `next` can run more than once, also on its own result when an answer got
- * lost on the way, so it has to be safe to repeat. It returns the file it was
- * given to leave it as it is.
- */
-async function change(
-  store: DocumentStore,
-  name: string,
-  next: (file: CommandFile) => CommandFile
-): Promise<"saved" | "damaged"> {
-  const document = fileOf(name)
-  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
-    const { value, etag } = await document.load(store)
-    if (value === null && etag !== null) return "damaged"
-    const file = value ?? { entries: [] }
-    const changed = next(file)
-    if (changed === file) return "saved"
-    if ((await document.replace(store, changed, etag)) !== null) return "saved"
-    await sleep(Math.random() * 20 * attempt)
-  }
-  throw new Error("The list of commands kept changing while a line was added.")
-}
-
-/** Writes a command down before it is carried out. `damaged` when the month's document cannot be read: nothing is written then. */
+/** Writes a command down before it is carried out. `damaged` when the end of the record cannot be read: nothing is written then. */
 export const recordCommand = (
   store: DocumentStore,
   owner: BotOwner,
-  entry: CommandEntry
-): Promise<"saved" | "damaged"> =>
-  change(store, commandsName(owner, entry.ts), (file) =>
-    // After a lost answer this very line can be there already.
-    file.entries.some(({ id }) => id === entry.id)
-      ? file
-      : { entries: [...file.entries, entry] }
-  )
+  { outcome: _, ...entry }: CommandEntry
+): Promise<Written> =>
+  append(store, commandRecord(owner), { kind: "command", ...entry })
 
 /** Adds what came of a command. The first word stands: a second one changes nothing. */
-export const recordOutcome = (
+export async function recordOutcome(
   store: DocumentStore,
   owner: BotOwner,
-  entry: Pick<CommandEntry, "id" | "ts">,
+  { id }: Pick<CommandEntry, "id">,
   outcome: CommandOutcome
-): Promise<"saved" | "damaged"> =>
-  change(store, commandsName(owner, entry.ts), (file) => {
-    const found = file.entries.find(({ id }) => id === entry.id)
-    if (!found || found.outcome !== null) return file
-    return {
-      entries: file.entries.map((one) =>
-        one === found ? { ...one, outcome } : one
-      ),
-    }
+): Promise<Written> {
+  const folder = commandRecord(owner)
+  const written = await append(store, folder, {
+    kind: "outcome",
+    id,
+    ts: outcome.ts,
+    outcome,
   })
+  await noteHead(store, folder)
+  return written
+}
 
 /** The newest commands, newest first, `most` at the most. Rejects when file storage does not answer. */
-export const readCommands = (
+export async function readCommands(
   store: DocumentStore,
   owner: BotOwner,
   most: number
-): Promise<Exclude<CommandList, { state: "unreachable" }>> =>
-  newestEntries(store, folderOf(owner), fileOf, most)
+): Promise<Exclude<CommandList, { state: "unreachable" }>> {
+  const folder = commandRecord(owner)
+  const [record, before] = await Promise.all([
+    newestLines(
+      store,
+      folder,
+      (lines) => lines.filter(({ kind }) => kind === "command").length >= most
+    ),
+    newestEntries(store, monthsOf(owner), monthOf, most),
+  ])
+  if (record.state === "damaged") return record
+  if (before.state === "damaged") return before
+  const entries = withOutcomes(record.lines, "command")
+  if (!listOf(isEntry)(entries)) return { state: "damaged", name: folder }
+  // While a new version of the web app takes over, both can be written to for a moment.
+  return {
+    state: "ready",
+    entries: [...entries, ...before.entries]
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, most),
+  }
+}

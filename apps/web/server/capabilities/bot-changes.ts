@@ -116,7 +116,8 @@ export const botChanges: Pick<
       return next.ok
         ? send(
             bot,
-            next.value,
+            // What was not asked about stays as it was read, so it has to be the same still.
+            { ...next.value, onRevision: read.value.control.revision },
             context,
             (name) => `Changed the limits of ${name}.`
           )
@@ -194,7 +195,7 @@ export const botChanges: Pick<
       return next.ok
         ? send(
             input.bot,
-            next.value,
+            { ...next.value, onRevision: read.value.control.revision },
             context,
             (name) => `Changed the trade settings of ${name}.`
           )
