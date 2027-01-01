@@ -45,6 +45,7 @@ Every command happens at once, also with real money.
 The token is the value of AGENT_ACCESS_TOKEN at the backend. Save it in ~/.config/ktrader/token,
 which only you may read (chmod 600), or in the file that KTRADER_TOKEN_FILE names, or
 set KTRADER_TOKEN. A cloud session needs none of them: its network adds the saved token.
+KTRADER_AGENT names you in the record of changes. Unless given: the id of a cloud session, or cli.
 KTRADER_URL only for another address than ${OWNERS}.
 Exit code: 0 done, 1 failed, 2 wrong use.`
 
@@ -103,6 +104,12 @@ function describe({ name, title, description, input }: Listed): string {
   return [`${name}: ${title}`, description, ...flags].join("\n")
 }
 
+/** Who the record of changes says it was. Only letters that a header can hold. */
+const agentIn = (env: Surroundings["env"]): string =>
+  (env.KTRADER_AGENT?.trim() || env.CLAUDE_CODE_REMOTE_SESSION_ID || "")
+    .replace(/[^\x20-\x7e]+/g, "")
+    .trim()
+
 export async function run(
   words: readonly string[],
   { env, home, isTerminal, send, out, err }: Surroundings
@@ -117,6 +124,7 @@ export async function run(
     if (!base || (base.protocol !== "https:" && !isHere))
       throw new Problem("KTRADER_URL has to begin with https://.")
     const isCommand = body !== undefined
+    const agent = agentIn(env)
     const token = await tokenOf(env, home)
     let answer: Response
     try {
@@ -129,6 +137,7 @@ export async function run(
           Accept: "application/json",
           "Content-Type": "application/json",
           "X-Ktrader-Client": "cli",
+          ...(agent && { "X-Ktrader-Agent": agent }),
         },
         ...(isCommand && { body: JSON.stringify(body) }),
       })

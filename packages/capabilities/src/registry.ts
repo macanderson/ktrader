@@ -1570,14 +1570,14 @@ export const CAPABILITIES = {
   record_read: capability({
     title: "Read who changed what",
     description:
-      "The record of changes, newest first: when, whether a person or an agent, what was asked for and what came of it. The record of the account has settings, own prices, saved rules, deleted strategies and deleted runs. The record of a bot has its commands, from January 2027 on: bot_history has the older ones too. It only grows, and isWhole says whether a line was changed or taken out.",
+      "The record of changes, newest first: when, whether a person or an agent, what was asked for and what came of it. The record of the account has settings, own prices, saved rules, deleted strategies, deleted runs and what agents changed besides. The record of a bot has its commands, and the record bots what was done to the list of bots, both from January 2027 on: bot_history and bots_list have the older ones too. An agent goes by the name that it gave itself. It only grows, and isWhole says whether a line was changed or taken out.",
     needs: "signed_in",
     effect: "read",
     input: z.strictObject({
       of: z
-        .union([z.literal("account"), bot])
+        .union([z.enum(["account", "bots"]), bot])
         .default("account")
-        .describe("account, or the id of a bot."),
+        .describe("account, bots for the list of bots, or the id of a bot."),
       most: z.int().min(1).max(200).default(40),
     }),
   }),

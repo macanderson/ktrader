@@ -75,9 +75,14 @@ How a change is made:
   closed the page, or the agent's time was up. One that has not begun by then is not made.
 - Each command to a bot is in the list of commands of that bot as well, with who gave it: the owner on
   the Bot page, or which agent, with its entry in the log of changes (`CommandEntry.caller`). `bot_status`
-  and `bot_history` tell it. Settings, own prices, saved rules and deleted strategies and runs are in the
-  record of the account, whether a page or an agent changed them (`apps/web/server/record/account.ts`).
-  `record_read` reads each record and says whether it is whole. A change of the list of bots is written down the same way (`list-log.ts`), and `bots_list` tells the newest.
+  and `bot_history` tell it. A change of the list of bots is in the record of the list (`list-log.ts`), and
+  `bots_list` tells the newest. Every other change by an agent, and what a page changes of settings, own prices, saved
+  rules, strategies and runs, is in the record of the account (`apps/web/server/record/account.ts`).
+  All three are the same kind of record: it only grows, and `record_read` reads each and says whether it is whole.
+- **Which agent it was is its own word.** One token serves every program, so the name proves nothing and decides
+  nothing. A program sends it in `X-Ktrader-Agent`. Without that it is the first word of its `User-Agent`, such as
+  `curl`, and without both the way in, such as `http`. The command line takes it from `KTRADER_AGENT`, or else from the
+  id of the cloud session. An MCP client can send the header when it lets you set one (`agent-name.ts`).
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
   new version can end the paper run for good, and the card says it with the sentence of the Bot page.
   `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.

@@ -1,6 +1,11 @@
 /**
- * The record of the account: what was changed on a page besides the commands of a bot.
- * `record.ts` keeps it. The list of bots has a log of its own (`app/api/bots/list-log.ts`).
+ * The record of the account: every change but the commands of a bot (`app/api/bot/audit.ts`)
+ * and the changes of the list of bots (`app/api/bots/list-log.ts`), which have records of
+ * their own. `record.ts` keeps all three.
+ *
+ * WHY THE AGENT'S ID IS HERE and not in the log of changes (`capabilities/store.ts`): that
+ * log refuses an entry with a field it does not know, so an app that is taken back to an
+ * older version would close it, and no agent could change anything. `caller.change` joins them.
  */
 import type { ChangeName } from "@ktrader/capabilities/registry"
 import type { DocumentStore, Viewer } from "@ktrader/db"
@@ -40,9 +45,13 @@ interface RecordTools {
   newId: () => string
 }
 
+/** Whether a change writes its line in the record of a bot or of the list of bots. `only-grows.test.ts` holds it. */
+export const hasOtherRecord = (name: ChangeName): boolean =>
+  name.startsWith("bot_") && !isOnRecord(name)
+
 /**
  * Writes a change down, makes it, and writes down what came of it. `input` is what was sent:
- * never a key or a password.
+ * never a key or a password. Left out, the log of changes alone has it.
  *
  * A change is made also when it cannot be written down, as a stop of a bot is: a record that
  * cannot be read must not keep the owner out of the settings. The log of the server says so.
@@ -50,7 +59,7 @@ interface RecordTools {
 export async function recorded<A extends Answer<unknown>>(
   { viewer, store, now, newId }: RecordTools,
   by: Giver | AgentGiver,
-  capability: OnRecord,
+  capability: ChangeName,
   input: unknown,
   work: () => Promise<A>
 ): Promise<A> {

@@ -2,18 +2,27 @@
  * No code path changes or removes a line of a record: every way in that writes one is used
  * here, by a person and by each kind of agent, over a store that looks at every write.
  */
-import { NAMES } from "@ktrader/capabilities/registry"
+import { isChange, NAMES } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import { type DocumentStore, writeBotStatus } from "@ktrader/db"
 import { beforeEach, expect, it } from "vitest"
 
 import { commandRecord, readCommands } from "../../app/api/bot/audit"
 import { sendCommand } from "../../app/api/bot/service"
+import { changeBots } from "../../app/api/bots/changes"
+import { listRecord } from "../../app/api/bots/list-log"
 import { commit } from "../../lib/backtest/server/service"
 import { type Asker, invoke } from "../capabilities/invoke"
+import { readApprovals } from "../capabilities/store"
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { accountRecord, isOnRecord, ON_RECORD, recorded } from "./account"
+import {
+  accountRecord,
+  hasOtherRecord,
+  isOnRecord,
+  ON_RECORD,
+  recorded,
+} from "./account"
 import { checkRecord, LINES_ON_A_PAGE } from "./record"
 
 const PAPER = { ...OWNER, side: "paper" } as const
@@ -57,8 +66,9 @@ function watched(store: DocumentStore): DocumentStore {
 }
 
 let tools: TestTools
+let bare: TestTools
 beforeEach(async () => {
-  const bare = testTools()
+  bare = testTools()
   const store = watched(bare.store)
   const bot: TestTools["bot"] = async (side) => ({
     ...(await bare.bot(side)),
@@ -178,6 +188,74 @@ it("writes down a change of the account by a page and by an agent, and what came
   })
 })
 
+it("only adds lines for the list of bots, names the agent and finds a line that was changed", async () => {
+  const asker: Asker = {
+    ...{ viewer: OWNER, tools, via: "http", agentId: "laptop" },
+    conversation: null,
+  }
+  const rename = { kind: "rename", bot: "paper", name: "Mine" }
+  await changeBots(await tools.bot("paper"), rename, "page")
+  tools.clock.now += 1_000
+  const answer = await invoke(
+    "bot_rename",
+    { bot: "paper", name: "Yours" },
+    asker
+  )
+  const change = answer.ok ? answer.value.approval?.id : null
+  expect(change).toEqual(expect.any(String))
+  const read = () => invoke("record_read", { of: "bots" }, asker)
+  const caller = { kind: "agent", agentId: "laptop", change }
+  expect(await read()).toMatchObject({
+    value: {
+      value: {
+        ...{ of: "bots", isWhole: true, lines: 4 },
+        changes: [
+          { what: "Call Mine Yours.", caller, outcome: "Done." },
+          {
+            ...{ what: "Call Paper Mine.", outcome: "Done." },
+            caller: { kind: "person", userId: OWNER.userId },
+          },
+        ],
+      },
+    },
+  })
+  expect(await invoke("bots_list", {}, asker)).toMatchObject({
+    value: { value: { newestChanges: [{ agent: "laptop", change }, {}] } },
+  })
+
+  const page = `${listRecord(OWNER)}000000001.json`
+  const text = new TextDecoder().decode((await tools.store.read(page))?.body)
+  // Past the store that looks at every write, as somebody with the keys would.
+  await bare.store.write(page, text.replace("Call Paper Mine.", "Nothing."))
+  expect(await read()).toMatchObject({ value: { value: { isWhole: false } } })
+})
+
+it("leaves a line with the agent for a change that no page can make, and no field that an older app refuses", async () => {
+  const asker: Asker = {
+    ...{ viewer: OWNER, tools, via: "http", agentId: "laptop" },
+    conversation: null,
+  }
+  const answer = await invoke("job_run", { job: "minute" }, asker)
+  const change = answer.ok ? answer.value.approval?.id : null
+  expect(change).toEqual(expect.any(String))
+  const read = await invoke("record_read", {}, asker)
+  expect(read).toMatchObject({
+    value: {
+      value: {
+        changes: [
+          {
+            capability: "job_run",
+            caller: { kind: "agent", agentId: "laptop", change },
+          },
+        ],
+      },
+    },
+  })
+  expect(
+    Object.keys((await readApprovals(tools.store, OWNER))[0] ?? {})
+  ).toEqual(expect.not.arrayContaining(["agent", "agentId"]))
+})
+
 it("makes a change also when it cannot be written down", async () => {
   const page = `${accountRecord(OWNER)}000000001.json`
   const plain = testTools()
@@ -195,4 +273,16 @@ it("makes a change also when it cannot be written down", async () => {
 
 it("knows its own names", () => {
   expect(NAMES.filter(isOnRecord).sort()).toEqual([...ON_RECORD].sort())
+  // Each goes through `sendCommand` or `changeBots`, which write the line.
+  expect(
+    NAMES.filter((name) => isChange(name) && hasOtherRecord(name)).sort()
+  ).toEqual(
+    [
+      ...["bot_create", "bot_rename", "bot_shares_set", "bot_put_away"],
+      ...["bot_start", "bot_stop", "bot_set_limits", "bot_set_money"],
+      ...["bot_set_kalshi_account", "bot_start_paper_run", "bot_start_over"],
+      ...["bot_assign_strategy", "bot_assign_strategies", "bot_move"],
+      "bot_clear_order",
+    ].sort()
+  )
 })

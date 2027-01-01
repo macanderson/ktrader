@@ -86,14 +86,20 @@ export interface Accounts {
 /** The size of the trades and, on paper, the account. The server adds when an account was opened. */
 export type MoneySettings = Omit<BotMoney, "openedTs">
 
-export type SentCommand = BotCommand & {
-  /**
-   * The `revision` of the commands that it was made for. It is refused when they have
-   * changed since. A stop is never refused for it. Left out, it is carried out on whatever
-   * there is.
-   */
-  onRevision?: number
-}
+/**
+ * A command with the `revision` of the commands that it was made for (`onRevision`). It is
+ * refused when they have changed since. A stop is never refused for it. Without one it is
+ * carried out on whatever there is.
+ *
+ * Limits and money replace settings as a whole, so whoever sends one has to say which ones it
+ * saw: undefined only when they could not be read.
+ */
+export type SentCommand =
+  | (Extract<BotCommand, { kind: ReplacesSettings }> & {
+      onRevision: number | undefined
+    })
+  | (Exclude<BotCommand, { kind: ReplacesSettings }> & { onRevision?: number })
+type ReplacesSettings = "limits" | "money"
 
 /** What the owner can tell the bot from the page. */
 export type BotCommand =

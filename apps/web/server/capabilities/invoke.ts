@@ -104,7 +104,6 @@ export async function invoke(
       ...plan.value,
       via: asker.via,
       conversation: asker.conversation,
-      ...(asker.agentId !== undefined && { agent: asker.agentId }),
       askedTs,
     })
   )

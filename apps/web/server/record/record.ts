@@ -1,7 +1,7 @@
 /**
  * The record: who changed what, when, and what came of it. Each bot has one for its
- * commands (`app/api/bot/audit.ts`), and the account has one for everything else that is
- * changed on a page (`account.ts`).
+ * commands (`app/api/bot/audit.ts`), the list of bots has one (`app/api/bots/list-log.ts`),
+ * and the account has one for everything else (`account.ts`).
  *
  * IT ONLY GROWS. `append` is the one way to write, and it adds a line at the end. What came
  * of a change is a line of its own, never a change of the line before. Nothing here
@@ -181,6 +181,25 @@ export async function newestLines(
     lines.push(...[...(value?.lines ?? [])].reverse())
   }
   return { state: "ready", lines }
+}
+
+/**
+ * The lines of this kind, each with what came of it, newest first. Null stands for an outcome
+ * that was never written down. The first word stands: a second one changes nothing.
+ */
+export function withOutcomes(
+  lines: readonly Line[],
+  ofKind: string
+): Record<string, unknown>[] {
+  const outcomes = new Map<string, unknown>()
+  const entries: Record<string, unknown>[] = []
+  for (const { kind, id, seq: _, prev: __, ...line } of lines) {
+    // Newest first, so what was said first comes last and stands.
+    if (kind === "outcome") outcomes.set(id, line.outcome)
+    if (kind === ofKind)
+      entries.push({ id, ...line, outcome: outcomes.get(id) ?? null })
+  }
+  return entries
 }
 
 export interface Checked {

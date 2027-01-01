@@ -28,10 +28,6 @@ const isAgent = shape<Extract<GivenBy, { kind: "agent" }>>({
   change: orNull(isId),
 })
 
-/** The word for how a change was made. */
-export const wayOf = (by: Giver | AgentGiver): Giver =>
-  typeof by === "string" ? by : by.via
-
 /** The two fields of a line that say who it was. None when nobody said. */
 export function givenFields(
   by: Giver | AgentGiver | undefined,

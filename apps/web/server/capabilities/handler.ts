@@ -23,7 +23,7 @@ export interface Context {
 /** Whoever makes a change says how it was asked for, so that it is told later. */
 export interface ChangeContext extends Context {
   via: WayIn
-  /** Which agent it is, for a way in that knows more than one. Left out, the way in is its name. */
+  /** Which agent it is, as `agent-name.ts` reads it from a request. Left out, the way in is its name. */
   agentId?: string
   /** The entry of this change in the log of changes. `carry.ts` adds it before it calls `run`. */
   change?: string

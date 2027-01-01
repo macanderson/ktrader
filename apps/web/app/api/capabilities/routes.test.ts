@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { botStatus } from "../../../server/testing/tools"
+import { readCommands } from "../bot/audit"
 import { POST as talk } from "../agent/turn/route"
 import { POST as mcp } from "../mcp/route"
 
@@ -172,4 +173,33 @@ it("changes what is saved at once too, by MCP as by HTTP", async () => {
   expect(await rpc("tools/call", { name: "approve" })).toMatchObject({
     result: { isError: true },
   })
+})
+
+it("writes down which program it was, by HTTP as by MCP", async () => {
+  const real = { ...owner, side: "real" } as const
+  const stop = { bot: "real" }
+  const agents: [Record<string, string>, string][] = [
+    [{ "X-Ktrader-Agent": "night watch" }, "night watch"],
+    [{ "User-Agent": "python-requests/2.32.3" }, "python-requests"],
+    // Its own word goes before that of the program it runs in, and only plain letters stay.
+    [{ "X-Ktrader-Agent": "a<b>", "User-Agent": "curl/8" }, "ab"],
+    [{ "X-Ktrader-Client": "cli" }, "cli"],
+    [{}, "http"],
+  ]
+  const newest = async () => {
+    const list = await readCommands(store, real, 1)
+    return list.state === "ready" ? list.entries[0]?.caller : null
+  }
+  for (const [said, agentId] of agents) {
+    await use(post(stop, { ...BEARER, ...said }), named("bot_stop"))
+    expect(await newest()).toMatchObject({ kind: "agent", agentId })
+  }
+  const call = {
+    ...{ jsonrpc: "2.0", id: 1, method: "tools/call" },
+    params: { name: "bot_stop", arguments: stop },
+  }
+  await mcp(post(call, { ...BEARER, "User-Agent": "claude-code/2" }), named(""))
+  expect(await newest()).toMatchObject({ agentId: "claude-code" })
+  await mcp(post(call, BEARER), named(""))
+  expect(await newest()).toMatchObject({ agentId: "mcp" })
 })

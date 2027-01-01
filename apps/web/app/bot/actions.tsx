@@ -96,9 +96,12 @@ export function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
 export function useOpenedOn({ control, controlProblem }: BotReading) {
   const [onRevision, setRevision] = React.useState<number | undefined>()
   return {
-    openedOn: onRevision === undefined ? {} : { onRevision },
-    noteOpened: () =>
-      setRevision(controlProblem === null ? control.revision : undefined),
+    openedOn: { onRevision },
+    noteOpened: () => {
+      // A bot that was never told anything has revision 0, and its first command changes that.
+      const isRead = controlProblem === null || controlProblem === "missing"
+      setRevision(isRead ? control.revision : undefined)
+    },
   }
 }
 

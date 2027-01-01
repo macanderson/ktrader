@@ -13,7 +13,7 @@ import {
 } from "@ktrader/capabilities/registry"
 
 import { logError } from "../log"
-import { isOnRecord, recorded } from "../record/account"
+import { hasOtherRecord, isOnRecord, recorded } from "../record/account"
 
 import { mayUse } from "./access"
 import { agentOf, type Change, type ChangeContext } from "./handler"
@@ -85,15 +85,16 @@ async function carryOut(
     return { ok: false, outcome: CHANGED }
   const run = () =>
     change.run(read.data as never, { ...context, change: one.id })
-  const answer = isOnRecord(name)
-    ? await recorded(
+  const answer = hasOtherRecord(name)
+    ? await run()
+    : await recorded(
         { ...context.tools, viewer: context.viewer },
         agentOf({ ...context, change: one.id }),
         name,
-        one.input,
+        // The others can hold a whole strategy or a task in words: the log of changes has them.
+        isOnRecord(name) ? one.input : undefined,
         run
       )
-    : await run()
   return answer.ok
     ? { ok: true, outcome: answer.value }
     : { ok: false, outcome: answer.refusal.error }

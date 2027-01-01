@@ -41,9 +41,10 @@ export const plainCommands = (commands: CommandList, most?: number) =>
 /** Changes of the list of bots, newest first. */
 export const plainListChanges = (changes: ListChanges) =>
   changes.state === "ready"
-    ? changes.entries.map(({ ts, by, what, outcome }) => ({
+    ? changes.entries.map(({ ts, by, caller, what, outcome }) => ({
         time: at(ts),
         by: givenBy(by),
+        ...agentWords({ caller }),
         what,
         outcome: outcome ?? "The answer got lost. It may or may not be made.",
       }))

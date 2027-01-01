@@ -1,3 +1,4 @@
+import { agentOfRequest } from "../../../server/capabilities/agent-name"
 import { answerMcp } from "../../../server/capabilities/mcp"
 import { programsOften } from "../../../server/capabilities/often"
 import { openTools } from "../../../server/capabilities/tools"
@@ -14,11 +15,12 @@ export const POST = route(
     programs: true,
     limit: { by: programsOften },
   },
-  ({ viewer, body }) =>
+  ({ request, viewer, body }) =>
     answerMcp(body, {
       viewer,
       tools: openTools(viewer),
       via: "mcp",
       conversation: null,
+      ...agentOfRequest(request),
     })
 )

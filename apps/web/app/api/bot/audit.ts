@@ -41,9 +41,9 @@ import type { BotOwner } from "../../bot/side"
 import { isGivenBy } from "../../../server/record/giver"
 import {
   append,
-  type Line,
   newestLines,
   noteHead,
+  withOutcomes,
   type Written,
 } from "../../../server/record/record"
 import { newestEntries } from "./newest-entries"
@@ -161,21 +161,6 @@ export async function recordOutcome(
   return written
 }
 
-/** The commands among these lines, newest first. Null when one of them cannot be read. */
-function entriesOf(lines: readonly Line[]): CommandEntry[] | null {
-  const outcomes = new Map<string, unknown>()
-  const entries: CommandEntry[] = []
-  for (const { kind, id, seq: _, prev: __, ...line } of lines) {
-    // Newest first, so what was said first comes last and stands.
-    if (kind === "outcome") outcomes.set(id, line.outcome)
-    if (kind !== "command") continue
-    const entry: unknown = { id, ...line, outcome: outcomes.get(id) ?? null }
-    if (!isEntry(entry)) return null
-    entries.push(entry)
-  }
-  return entries
-}
-
 /** The newest commands, newest first, `most` at the most. Rejects when file storage does not answer. */
 export async function readCommands(
   store: DocumentStore,
@@ -193,8 +178,8 @@ export async function readCommands(
   ])
   if (record.state === "damaged") return record
   if (before.state === "damaged") return before
-  const entries = entriesOf(record.lines)
-  if (entries === null) return { state: "damaged", name: folder }
+  const entries = withOutcomes(record.lines, "command")
+  if (!listOf(isEntry)(entries)) return { state: "damaged", name: folder }
   // While a new version of the web app takes over, both can be written to for a moment.
   return {
     state: "ready",

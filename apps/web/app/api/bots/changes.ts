@@ -45,7 +45,7 @@ import { logError } from "../../../server/log"
 import {
   type AgentGiver,
   type Giver,
-  wayOf,
+  givenFields,
 } from "../../../server/record/giver"
 import type { BotReading, RefusalReason } from "../../bot/api"
 import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
@@ -64,7 +64,11 @@ import {
   Refused,
   sendCommand,
 } from "../bot/service"
-import { type ListLogEntry, writeListLog } from "./list-log"
+import {
+  type ListLogEntry,
+  recordListChange,
+  recordListOutcome,
+} from "./list-log"
 import { NOT_ALLOWED } from "./runs"
 
 const refused = (
@@ -418,12 +422,12 @@ export async function changeBots(
     id: tools.newId(),
     ts: tools.now(),
     userId: viewer.userId,
-    ...(by && { by: wayOf(by) }),
+    ...givenFields(by, viewer.userId),
     what: changeWords(change, list?.bots ?? []),
     outcome: null,
   }
   try {
-    await writeListLog(store, viewer, entry)
+    await recordListChange(store, viewer, entry)
   } catch (error) {
     logError("writing a change of the list of bots down", error)
     return refused(
@@ -450,10 +454,10 @@ export async function changeBots(
     }
   }
   // Without this the line stays, as a change whose outcome is not known.
-  await writeListLog(store, viewer, { ...entry, outcome }).catch(
-    (error: unknown) => {
-      logError("writing down what came of a change of the list", error)
-    }
-  )
+  await recordListOutcome(store, viewer, {
+    ...{ id: entry.id, ts: tools.now(), outcome },
+  }).catch((error: unknown) => {
+    logError("writing down what came of a change of the list", error)
+  })
   return answer
 }

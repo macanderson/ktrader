@@ -49,8 +49,6 @@ const approval = z.strictObject({
   via: z.string().min(1).max(40),
   /** The conversation in the app, or the wake of the shepherd, that it came from. Null for the other ways. */
   conversation: z.string().max(100).nullable(),
-  /** Which agent it was, for a way in that knows more than one. Left out, `via` is its name. */
-  agent: z.string().min(1).max(200).optional(),
   askedTs: moment,
   state: z.enum([
     "waiting",
@@ -92,7 +90,6 @@ export type Asked = Pick<
   | "summary"
   | "details"
   | "conversation"
-  | "agent"
   | "askedTs"
 > & { via: WayIn }
 
