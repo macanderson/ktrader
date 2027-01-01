@@ -21,6 +21,9 @@ SOURCE=https://github.com/macanderson/ktrader.git
 REFUSED=$ETC/web.refused
 # As long as the longest job may take (800 s), and a little more.
 LONGEST_JOB=830
+# Longer than the load balancer needs to see it: unhealthy_threshold x interval in
+# terraform/live/backend/door.tf, and one check more.
+LEAVE_SECONDS=45
 
 say() { echo "ktrader-web: $*"; }
 fail() {
@@ -147,6 +150,16 @@ healthy() {
   return 1
 }
 
+# systemd calls it before it stops the app. The load balancer's check fails from now on while the app
+# still answers, so new requests go to the other server and none meets a closed port (502).
+# When the other one is down too, the load balancer sends requests to both, so nothing is lost by it.
+leave() {
+  [[ $(setting KTRADER_BALANCER) == on ]] || return 0
+  # An app that is down has nothing to leave. apps/web/lib/leaving.ts looks for the file.
+  docker exec ktrader-web touch /tmp/ktrader-leaving 2>/dev/null || return 0
+  sleep "$LEAVE_SECONDS"
+}
+
 # Changes to the image that CI made of a commit. The tables come first, as on Vercel: a
 # version whose migrations fail does not go live. One that does not answer is taken back.
 update() {
@@ -231,6 +244,7 @@ ktrader-web setup            Put the script, the units and the timers in place
 ktrader-web update <commit>  Migrate, change to that version, and go back when it does not answer
 ktrader-web follow           Move to the newest commit of main that passed all checks. A timer does it
 ktrader-web migrate          Apply the migrations of the version that runs
+ktrader-web leave            Send new requests to the other server. systemd does it before every stop
 ktrader-web call <job>       Run a scheduled job now and wait for it
 ktrader-web job <job>        The same without waiting. The timers use it
 ktrader-web secrets          Fetch the secrets again. systemd does it before every start
@@ -238,6 +252,6 @@ HELP
 }
 
 case ${1:-help} in
-setup | update | follow | migrate | call | job | secrets | help) "$@" ;;
+setup | update | follow | migrate | leave | call | job | secrets | help) "$@" ;;
 *) fail "there is no command \"$1\". See: ktrader-web help" ;;
 esac
