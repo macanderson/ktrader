@@ -206,7 +206,8 @@ answers again. A new key starts with the newest Opus at medium effort.
   `OWNER_ACCESS_KEY` before it is stored (`server/agent/key.ts`), and opens for one account and one
   server only: another address needs the key again. When `OWNER_ACCESS_KEY` changes, enter it again. Only
   the page of the owner can save one. It is no input of a capability, because the log of changes
-  writes inputs down, and no answer has it.
+  writes inputs down, and no answer has it. The record of the account says of each change which address
+  the key goes to and whether a new one was sent, and never the key (`server/agent/written-down.ts`).
 - **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
   `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, where an answer without a
   known cost counts as its tokens at the dearest price that is known (`purse.ts`).
