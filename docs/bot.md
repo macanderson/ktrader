@@ -949,6 +949,13 @@ strategy or no list explains has a row too. The bot writes its profit curve down
 together, so the curve of a choice is made of its results (`listLegTallies` of that run and
 `records/profit-curve.ts`), and an open position is in it only once its market has ended. The signals of a choice are those among the
 lines of one page of the log, so a page can be short or empty while `olderLine` leads to older ones.
+On the Bot page one bar chooses, and the choice stands in the address. It narrows the "Profit and
+loss" tab (`GET /api/bots/run` takes the same three, and `run.every` has the sums of the run's
+contracts all together) and the History tab. "Now" and the settings are never narrowed: nor is the
+alert of a buy, which reads `log.orderLines`, the lines about an order of every contract. The signs of
+the watch under "Profit and loss" are about every strategy too. The agent
+narrows a run the same way with `bot_ledger`. A run without a strategy for the chosen contracts has
+`against: "no_strategy"` and no months. "Strategies and contracts" in the trade record is the table of `record.all.parts`.
 
 **Checked against Kalshi.** A job of the web app compares every finished day with Kalshi
 ("The books job" in `docs/jobs.md`): with real money the orders, fees, payouts and cash of the

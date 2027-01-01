@@ -53,12 +53,18 @@ test("shows what the trades of the chosen days and contracts made", async ({
   const parts = rowsOf(report, "Results by strategy")
   const every = await parts.count()
   expect(every).toBeGreaterThan(1)
-  await report
+  // The bar above the tab narrows the report and the record under it.
+  await main
     .getByRole("group", { name: "Asset", exact: true })
     .getByRole("button", { name: "Ethereum", exact: true })
     .click()
   await expect(parts).toHaveCount(1)
   await expect(parts).toContainText("Ethereum")
+  await expect(
+    panel(main, "Trade record").getByRole("table", {
+      name: "The chosen contracts beside all contracts",
+    })
+  ).toContainText("All contracts")
 
   await last.fill("2026-12-24")
   await expect(report).toContainText("It is before the first day.")

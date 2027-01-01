@@ -21,10 +21,7 @@ import {
   reportPeriod,
 } from "@/app/bot/report-days"
 import { withBot } from "@/app/bot/side"
-import {
-  ContractChoiceBar,
-  useContractChoice,
-} from "@/components/contract-choice"
+import { useContractChoice } from "@/components/contract-choice"
 import { Problems } from "@/components/held-back"
 import { useLater } from "@/lib/fresh"
 import { ReportNumbers } from "@/components/bot/period-report-numbers"
@@ -36,8 +33,8 @@ import { ReportNumbers } from "@/components/bot/period-report-numbers"
 export function PeriodReportPanel({ bot, now }: { bot: string; now: number }) {
   const path = usePathname()
   const search = useSearchParams()
-  const [choice, setChoice] = useContractChoice()
-  const [series, setSeries] = React.useState<readonly string[]>([])
+  // The bar above the tab sets it, for the report and for everything under it.
+  const [choice] = useContractChoice()
   const period = reportPeriod(search.get("days"), now)
   const { from, to } = period
   // What the two fields begin with: the days that are shown.
@@ -88,11 +85,6 @@ export function PeriodReportPanel({ bot, now }: { bot: string; now: number }) {
             }}
           />
         )}
-        <ContractChoiceBar
-          tickers={series}
-          choice={choice}
-          onChange={setChoice}
-        />
         {!isBackwards(shown) && (
           <Report
             // It asks one address for as long as it lives.
@@ -100,7 +92,6 @@ export function PeriodReportPanel({ bot, now }: { bot: string; now: number }) {
             address={address}
             period={period}
             isPart={!isEveryContract(choice)}
-            onSeries={setSeries}
           />
         )}
       </div>
@@ -160,20 +151,14 @@ function Report({
   address,
   period,
   isPart,
-  onSeries,
 }: {
   address: string
   period: ReportPeriod
   /** Whether only some contracts are chosen. */
   isPart: boolean
-  onSeries: (series: readonly string[]) => void
 }) {
   const { value: answer, problem } = useLater<PeriodAnswer>(address)
   const report = answer?.state === "ready" ? answer : null
-  const series = report?.series
-  React.useEffect(() => {
-    if (series) onSeries(series)
-  }, [series, onSeries])
   if (answer?.state === "no_database")
     return (
       <EmptyState
