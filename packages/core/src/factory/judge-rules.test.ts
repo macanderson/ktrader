@@ -23,7 +23,7 @@ import {
 } from "./reading"
 import { createRandom } from "../math/random"
 import { summarize } from "../sim/stats"
-import { mostInRound } from "./rounds"
+import { mostInRound, roundsOf } from "./rounds"
 import { sealProblem, sealedDays } from "./sealed"
 import type { Seal } from "./sealed"
 
@@ -85,6 +85,7 @@ const reading = (
       fakesBroken: [],
       plantsFound: ["p"],
       plantsMissed: [],
+      canary: "quiet",
       ...check,
     },
     admits: true,
@@ -121,6 +122,9 @@ describe("the book", () => {
       day: 0,
       earned: ["c"],
       stopped: [],
+      live: "saved",
+      agreed: [],
+      doubted: [],
       missing: [],
       numbers: null,
     } as const
@@ -227,6 +231,16 @@ describe("the book", () => {
     expect(readingProblem(lines, "a", daysFrom(0), later)).toContain("has read")
   })
 
+  it("admits nobody of a batch whose canary saw nothing", () => {
+    for (const canary of ["blind", "alarm", undefined] as const) {
+      const lines = [
+        ...frozen,
+        ...reading(1, daysFrom(0), { a: "passed" }, { canary }),
+      ]
+      expect(bookOf(lines, settings).candidates.get("a")?.place).toBeNull()
+    }
+  })
+
   it("takes the order of its lines for the order of time, whatever a check says", () => {
     const lines = [
       ...frozen,
@@ -256,6 +270,108 @@ describe("the book", () => {
     expect(readingProblem(again, "a", daysFrom(0), settings)).toContain(
       "has read"
     )
+  })
+
+  it("gives no place out of a batch in doubt, and after a doubt a new place from the new reading on", () => {
+    const doubtful = { fakesPassed: ["f"] }
+    const lines: JudgeLine[] = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed" }, doubtful),
+    ]
+    expect(bookOf(lines, settings).firstReading).toBe("on")
+    expect(bookOf(lines, settings).candidates.get("a")).toMatchObject({
+      state: "in doubt",
+      place: null,
+    })
+    const again = [...lines, ...reading(2, daysFrom(20), { a: "passed" })]
+    expect(bookOf(again, settings).candidates.get("a")).toMatchObject({
+      ...{ state: "passed", place: 1, admittedAt: 2, isForward: true },
+    })
+    // Here the doubt came after the admission: the first place stays taken.
+    const missed = { plantsFound: [], plantsMissed: ["p"] }
+    const late: JudgeLine[] = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed" }, missed),
+      ...reading(2, daysFrom(20), { b: "not passed" }, missed),
+      ...reading(3, daysFrom(40), { a: "passed" }),
+    ]
+    expect(bookOf(late, settings).candidates.get("a")).toMatchObject({
+      ...{ place: 2, admittedAt: 3, isForward: true },
+    })
+  })
+
+  it("lets a first reading in to paper, and to real money once the live days agree", () => {
+    const lines: JudgeLine[] = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed", b: "passed", c: "broken" }),
+      ...reading(2, daysFrom(20), { c: "passed" }),
+    ]
+    const forward = (
+      at: number,
+      changes: Partial<Extract<JudgeLine, { kind: "forward" }>>
+    ): JudgeLine => ({
+      ...{ ...head, kind: "forward", at, day: 0, live: "recorded" },
+      numbers: null,
+      ...{ earned: [], stopped: [], agreed: [], doubted: [], missing: [] },
+      ...changes,
+    })
+    const both = (admittedAt: number) =>
+      ["a", "b"].map((id) => ({ id, admittedAt }))
+    const letIn = (all: readonly JudgeLine[]) =>
+      ["a", "b", "c"].map(
+        (id) => bookOf(all, settings).candidates.get(id)?.admittedTo
+      )
+    expect(letIn(lines)).toEqual(["paper", "paper", "paper"])
+    const agreed = [
+      ...lines,
+      forward(3, { agreed: [{ id: "b", admittedAt: 1 }] }),
+    ]
+    expect(letIn(agreed)).toEqual(["paper", "real money", "paper"])
+    const stopped = [...agreed, forward(4, { stopped: ["b"] })]
+    expect(letIn(stopped)).toEqual(["paper", null, "paper"])
+    // Stopped for good, whatever it is read on and whatever its live days say.
+    const after = [...stopped, ...reading(5, daysFrom(40), { b: "passed" })]
+    const late = { agreed: [{ id: "b", admittedAt: 5 }] }
+    expect(letIn([...after, forward(6, late)])[1]).toBeNull()
+    // Days that were saved as the first ones were are as early as those.
+    const saved = forward(3, { live: "saved", agreed: both(1) })
+    expect(letIn([...lines, saved])).toEqual(["paper", "paper", "paper"])
+    // An answer on another admission says nothing about this one.
+    expect(letIn([...lines, forward(3, late)])[1]).toBe("paper")
+    // Everybody that the same reading admitted read the same days. Nobody may read those again.
+    const doubted = [
+      ...agreed,
+      forward(4, { doubted: [{ id: "a", admittedAt: 1 }] }),
+    ]
+    expect(letIn(doubted)).toEqual([null, null, "paper"])
+    expect(bookOf(doubted, settings).candidates.get("b")).toMatchObject({
+      state: "in doubt",
+      isForward: false,
+    })
+    expect(readingProblem(doubted, "b", daysFrom(0), settings)).toContain(
+      "has read"
+    )
+    expect(readingProblem(doubted, "b", daysFrom(20), settings)).toBeNull()
+    const again = [...doubted, ...reading(5, daysFrom(40), { b: "passed" })]
+    expect(bookOf(again, settings).candidates.get("b")).toMatchObject({
+      ...{ place: 4, admittedAt: 5, admittedTo: "paper" },
+    })
+    // A later reading of one of them, or a replay, does not lift the doubt from the others.
+    expect(letIn(again)).toEqual([null, "paper", "paper"])
+    const [started, answer] = reading(5, daysFrom(0), { a: "passed" })
+    const replay = [{ ...started, isReplay: true }, answer]
+    const then = forward(6, { doubted: [{ id: "a", admittedAt: 1 }] })
+    expect(letIn([...agreed, ...replay, then])).toEqual([null, null, "paper"])
+  })
+
+  it("admits nobody whose orders wait", () => {
+    const lines = [
+      freeze("a", { orders: "wait" }),
+      ...reading(1, daysFrom(0), { a: "passed" }),
+    ]
+    expect(bookOf(lines, settings).candidates.get("a")).toMatchObject({
+      ...{ state: "passed", place: null },
+    })
   })
 
   it("switches the first reading off for good, and admits nobody of that batch", () => {
@@ -328,7 +444,7 @@ describe("the book", () => {
         { id: "a", word: "passed" },
         { id: "b", word: "not passed" },
       ],
-      earned: [],
+      ...{ earned: [], stopped: [], agreed: [], doubted: [], missing: [] },
     }
     const { candidates } = bookOf([...lines, witness], settings)
     expect(candidates.get("a")?.isDisputed).toBe(false)
@@ -336,6 +452,39 @@ describe("the book", () => {
       isDisputed: true,
       isForward: true,
     })
+  })
+
+  it("compares all that the witness says of the live days, where both had them", () => {
+    const nothing = { earned: [], stopped: [], agreed: [], doubted: [] }
+    const a = [{ id: "a", admittedAt: 1 }]
+    const isDisputed = (
+      judge: Partial<Extract<JudgeLine, { kind: "forward" }>>,
+      other: Partial<Extract<JudgeLine, { kind: "witness" }>>
+    ) =>
+      bookOf(
+        [
+          ...[...frozen, ...reading(1, daysFrom(0), { a: "passed" })],
+          {
+            ...{ ...head, kind: "forward", at: 3, day: 0, live: "saved" },
+            ...{ ...nothing, missing: [], numbers: null, ...judge },
+          },
+          {
+            ...{ ...head, kind: "witness", at: 4, of: 3, words: [] },
+            ...{ ...nothing, missing: [], ...other },
+          },
+        ],
+        settings
+      ).candidates.get("a")?.isDisputed
+    for (const said of [
+      ...[{ earned: ["a"] }, { stopped: ["a"] }, { agreed: a }, { doubted: a }],
+    ]) {
+      expect(isDisputed(said, said)).toBe(false)
+      expect(isDisputed(said, {})).toBe(true)
+      expect(isDisputed({}, said)).toBe(true)
+      expect(isDisputed(said, { missing: ["a"] })).toBe(false)
+      const missing = [{ id: "a", why: "" }]
+      expect(isDisputed({ missing }, said)).toBe(false)
+    }
   })
 })
 
@@ -537,7 +686,7 @@ describe("the forward judge", () => {
     }))
     return {
       ...{ id: place.toString(), key: place.toString(), place, trades },
-      ...{ admittedAt: FIRST, mostContracts: 1, line: 0 },
+      ...{ admittedAt: FIRST, mostContracts: 1, line: 0, until: END },
       markets: trades.map(({ ticker, entryTs, exitTs }) => ({
         ticker,
         openTs: entryTs - 60_000,
@@ -546,16 +695,12 @@ describe("the forward judge", () => {
     }
   }
   it("finds who earns, by rounds that opened after the admission", () => {
-    const [bad, good] = judgeForward(
-      [candidate(2, 8), candidate(1, 5)],
-      0.1,
-      END
-    )
+    const [bad, good] = judgeForward([candidate(2, 8), candidate(1, 5)], 0.1)
     expect(good).toMatchObject({ place: 2, stopped: null })
     expect(good?.earned).not.toBeNull()
     expect(bad?.earned).toBeNull()
     const late = { ...candidate(1, 8), admittedAt: FIRST + 59 * DAY }
-    const [one] = judgeForward([late], 0.1, END)
+    const [one] = judgeForward([late], 0.1)
     expect(one?.test.seen).toBe(24)
   })
 
@@ -569,9 +714,7 @@ describe("the forward judge", () => {
         pnl: trade.pnl * 3,
       })),
     }
-    expect(judgeForward([greedy], 0.1, END)[0]?.stopped?.why).toBe(
-      "more_contracts"
-    )
+    expect(judgeForward([greedy], 0.1)[0]?.stopped?.why).toBe("more_contracts")
   })
 
   it("counts contracts by the round, with all markets that overlap in it", () => {
@@ -587,19 +730,70 @@ describe("the forward judge", () => {
       ...{ ...won!, ticker, entryTs: openTs + 1 },
       exitTs: closeTs,
     }))
-    expect(mostInRound(markets, trades)).toBe(5)
-    expect(mostInRound(markets.slice(1), trades)).toBe(1)
+    expect(mostInRound(trades)).toBe(5)
+    expect(mostInRound(trades.slice(1))).toBe(1)
     const judged = (mostContracts: number) =>
       judgeForward(
         [{ ...candidate(1, 5), mostContracts, trades, markets }],
-        0.1,
-        END
+        0.1
       )[0]?.stopped
     expect(judged(4)?.why).toBe("more_contracts")
     expect(judged(5)).toBeNull()
   })
 
-  it("puts markets that overlap into one round, so that no loss falls out of it", () => {
+  it("takes the strikes of a ladder for a day as one bet, however long it was open", () => {
+    const [won] = tradesOf(1, 1, 1, 1)
+    // Each opens four days before it settles, so one is always open. Three strikes are bought in the last hour.
+    const ladders = Array.from({ length: 30 }, (_, day) =>
+      [0, 1, 2].map((strike) => ({
+        ...won!,
+        ticker: `${day.toString()}-${strike.toString()}`,
+        entryTs: FIRST + (day + 4) * DAY - 3_600_000 + strike,
+        exitTs: FIRST + (day + 4) * DAY,
+      }))
+    ).flat()
+    const markets = ladders.map(({ ticker, exitTs }) => ({
+      ticker,
+      openTs: exitTs - 4 * DAY,
+    }))
+    expect(roundsOf(ladders, END).size).toBe(30)
+    expect(mostInRound(ladders)).toBe(3)
+    const one = { ...candidate(1, 5), mostContracts: 3, trades: ladders }
+    expect(judgeForward([{ ...one, markets }], 0.1)[0]?.test.seen).toBe(30)
+    // Bought as soon as it opens, the next one is held before the last has settled: one bet without an end.
+    const held = ladders.map((trade) => ({
+      ...trade,
+      entryTs: trade.exitTs - 3 * DAY,
+    }))
+    expect(roundsOf(held, END).size).toBe(1)
+    expect(readingStats(held, 30).days).toBe(1)
+  })
+
+  it("ends a round when nothing is held, in whatever order the trades come", () => {
+    const [won] = tradesOf(1, 1, 1, 1)
+    const held = (from: number, to: number) => ({
+      ...{ ...won!, entryTs: FIRST + from, exitTs: FIRST + to },
+    })
+    // The second is bought at the moment that the first settles.
+    const trades = [held(20, 30), held(10, 20), held(0, 10), held(5, 8)]
+    expect([...roundsOf(trades, FIRST + 30).keys()]).toEqual([
+      ...[FIRST + 10, FIRST + 20, FIRST + 30],
+    ])
+    expect(roundsOf(trades, FIRST + 29).size).toBe(2)
+    expect(mostInRound(trades)).toBe(2)
+  })
+
+  it("counts one settlement that was bought on three days as one day", () => {
+    const [won] = tradesOf(1, 1, 1, 1)
+    const exitTs = FIRST + 3.5 * DAY
+    const bought = [0.5, 1.5, 2.5].map((day, n) => ({
+      ...{ ...won!, ticker: n.toString(), entryTs: FIRST + day * DAY, exitTs },
+    }))
+    expect(summarize(bought).days).toBe(3)
+    expect(readingStats(bought, 28).days).toBe(1)
+  })
+
+  it("puts bets that are held at once into one round, so that no loss falls out of it", () => {
     const at = (hours: number): number => FIRST + hours * 3_600_000
     // The short ones win and the long one beside them loses more.
     const [won] = tradesOf(1, 1, 1, 1)
@@ -619,10 +813,10 @@ describe("the forward judge", () => {
       closeTs: exitTs,
     }))
     const one = { ...candidate(1, 5), mostContracts: 4, trades: made, markets }
-    const [judged] = judgeForward([one], 0.1, END)
+    const [judged] = judgeForward([one], 0.1)
     expect(judged?.test.seen).toBe(60)
     expect(judged?.earned).toBeNull()
     // A round that may still grow is not judged.
-    expect(judgeForward([one], 0.1, at(5))[0]?.test.seen).toBe(0)
+    expect(judgeForward([{ ...one, until: at(5) }], 0.1)[0]?.test.seen).toBe(0)
   })
 })
