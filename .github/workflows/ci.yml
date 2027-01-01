@@ -168,9 +168,9 @@ jobs:
         if: steps.db.outputs.changed == 'yes'
       - name: The database of the commit before takes the new migrations
         if: steps.db.outputs.changed == 'yes'
-        env:
-          TEST_POSTGRES_URL: postgres://postgres:made-up@127.0.0.1:5432/postgres
-        run: pnpm --filter @ktrader/db exec tsx scripts/upgrade-check.ts HEAD^1
+        run: >-
+          pnpm --filter @ktrader/db exec tsx scripts/upgrade-check.ts
+          HEAD^1 postgres://postgres:made-up@127.0.0.1:5432/postgres
 
   check:
     # One name for the parts, the build, the research tests and the migrations, so that main can require it however many parts there are.

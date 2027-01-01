@@ -2,15 +2,15 @@
  * The migrations on a real Postgres, which PGlite is not: it has one session. CI runs this
  * (.github/workflows/ci.yml, job "migrations") against a server of its own.
  *
- *   TEST_POSTGRES_URL=postgres://postgres:...@127.0.0.1:5432/postgres \
- *     pnpm --filter @ktrader/db exec tsx scripts/upgrade-check.ts <commit before this change>
+ *   pnpm --filter @ktrader/db exec tsx scripts/upgrade-check.ts \
+ *     <commit before this change> postgres://postgres:...@127.0.0.1:5432/postgres
  *
  * It makes databases and logins there, so it takes a server on this machine only, and an empty
  * one: a second run on the same server fails.
  *
  * 1. Two deploy steps that start at once bring an empty database to the newest tables.
  * 2. A database as the commit before left it (its migrations, its logins.sql, its rows of
- *    src/testing/rows.ts) is brought up by two more, signed in as ktrader_migrator.
+ *    sample-rows.ts) is brought up by two more, signed in as ktrader_migrator.
  * 3. The app's login then starts, reads every table and cannot change one.
  *
  * Ends with 1, and with the name of the migration when one does not apply.
@@ -33,8 +33,8 @@ import {
   sqlState,
 } from "../src/client"
 import { type Migration, MIGRATIONS } from "../src/migrations"
-import type * as rowsModule from "../src/testing/rows"
 import { reason } from "./migrate"
+import type * as rowsModule from "./sample-rows"
 
 const PACKAGE = join(import.meta.dirname, "..")
 const PASSWORD = "made-up"
@@ -48,7 +48,7 @@ export function testServer(url: string | undefined): URL {
   // A parameter such as "?host=" would lead elsewhere than the address says.
   if (!server || server.hostname !== "127.0.0.1" || server.search)
     throw new Error(
-      "Set TEST_POSTGRES_URL to an empty Postgres at 127.0.0.1, without parameters. Never to a database that is in use."
+      "Give the address of an empty Postgres at 127.0.0.1, without parameters. Never one of a database that is in use."
     )
   return server
 }
@@ -146,10 +146,11 @@ async function twice(admin: string, owner: string): Promise<void> {
   )
   const failures = await using(admin, async (holder) => {
     await holder.query("select pg_advisory_lock($1)", [MIGRATION_LOCK])
-    let ended = false
     const both = [deployStep(owner), deployStep(owner)]
-    for (const one of both) void one.then(() => (ended = true))
-    for (let tries = 0; pending.length > 0 && !ended; tries++) {
+    // One that ends before both wait has failed or skipped the lock: do not wait for it.
+    const step = { ended: false }
+    for (const one of both) void one.then(() => (step.ended = true))
+    for (let tries = 0; pending.length > 0 && !step.ended; tries++) {
       const { rows } = await holder.query<{ waiting: number }>(
         "select count(*)::int as waiting from pg_locks where locktype = 'advisory' and not granted"
       )
@@ -200,9 +201,12 @@ async function runtimeLogin(url: string): Promise<void> {
   })
 }
 
-async function main(ref: string | undefined): Promise<void> {
+async function main(
+  ref: string | undefined,
+  url: string | undefined
+): Promise<void> {
   if (!ref) throw new Error("Name the commit before this change.")
-  const server = testServer(process.env.TEST_POSTGRES_URL)
+  const server = testServer(url)
   const before = await moduleOf<{ MIGRATIONS: readonly Migration[] }>(
     ref,
     "src/migrations.ts"
@@ -211,8 +215,8 @@ async function main(ref: string | undefined): Promise<void> {
     throw new Error(`Could not read the migrations of ${ref}. Fetch it first.`)
   // The rows of the commit before fit its tables. The first commit with this check has none there.
   const { ROWS, PLATFORM_ROWS } =
-    (await moduleOf<typeof rowsModule>(ref, "src/testing/rows.ts")) ??
-    (await import("../src/testing/rows"))
+    (await moduleOf<typeof rowsModule>(ref, "scripts/sample-rows.ts")) ??
+    (await import("./sample-rows"))
   const logins = execFileSync(
     "git",
     ["show", `${ref}:packages/db/scripts/logins.sql`],
@@ -260,7 +264,7 @@ async function main(ref: string | undefined): Promise<void> {
 
 const started = process.argv[1]
 if (started && realpathSync(started) === fileURLToPath(import.meta.url))
-  main(process.argv[2]).catch((error: unknown) => {
+  main(process.argv[2], process.argv[3]).catch((error: unknown) => {
     process.stderr.write(`${reason(error)}\n`)
     process.exitCode = 1
   })

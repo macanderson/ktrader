@@ -5,9 +5,9 @@ import { testServer } from "../scripts/upgrade-check"
 
 describe("where the check of the migrations may run", () => {
   it("takes a server on this machine", () => {
-    expect(testServer("postgres://postgres:x@127.0.0.1:5432/postgres").port).toBe(
-      "5432"
-    )
+    expect(
+      testServer("postgres://postgres:x@127.0.0.1:5432/postgres").port
+    ).toBe("5432")
   })
 
   it("refuses every other address", () => {
@@ -18,6 +18,6 @@ describe("where the check of the migrations may run", () => {
       "postgres://u:p@127.0.0.1.example.com/postgres",
       "postgres://u:p@127.0.0.1/postgres?host=db.ktrader.internal",
     ])
-      expect(() => testServer(url)).toThrow("TEST_POSTGRES_URL")
+      expect(() => testServer(url)).toThrow("at 127.0.0.1")
   })
 })

@@ -1,10 +1,10 @@
 /**
- * One row for each table that has a rule, as SQL. migrations.test.ts writes them, and
- * scripts/upgrade-check.ts writes those of the commit before into a real Postgres before it
+ * One row for each table that has a rule, as SQL. src/migrations.test.ts writes them, and
+ * upgrade-check.ts writes those of the commit before into a real Postgres before it
  * applies the new migrations. It reads this file alone out of git: import nothing here.
  */
 export type Row = Record<string, string>
-const TS = "'2026-12-28T13:15:00Z'"
+export const TS = "'2026-12-28T13:15:00Z'"
 
 /** One row for each table with a rule, as SQL. A row comes after those it points at. */
 export const ROWS = {

@@ -120,4 +120,4 @@ new migrations from two deploy steps at once. It fails with the name of the migr
 not apply. The top of the file says how to run it on a server of your own.
 
 A new table with a rule, or a new column that old rows must survive, gets its row in
-`src/testing/rows.ts`: a migration is only tried against the rows that are there.
+`sample-rows.ts`: a migration is only tried against the rows that are there.
