@@ -537,7 +537,7 @@ func TestTheChecksAgreeOnTheFilesOfADay(t *testing.T) {
 	folder, from := edgeDays(t, true)
 	both("a day whose last file holds a trade of the next", folder, from, true)
 	both("a day with a trade in the file of the day before", folder, from.Add(day), true)
-	folder, from = halfAgain(t, true, 12)
+	folder, _, from = halfAgain(t, true, 12)
 	both("a day asked again only in part", folder, from, false)
 
 	// An hour that lacks its trades and its candles is apart by nothing.

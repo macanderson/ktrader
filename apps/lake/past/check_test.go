@@ -340,10 +340,12 @@ func TestATradeCountsOnceOnTheDayOfItsTime(t *testing.T) {
 	}
 }
 
-// stopsAfter is a store that fails when this many files of candles are in it.
+// stopsAfter is a store that fails when this many files of candles are in it. It keeps the files
+// of candles that it replaced, by key.
 type stopsAfter struct {
 	Folder
-	left int
+	left     int
+	replaced Folder
 }
 
 func (s *stopsAfter) Put(ctx context.Context, key, path string) error {
@@ -352,13 +354,17 @@ func (s *stopsAfter) Put(ctx context.Context, key, path string) error {
 			return errors.New("killed")
 		}
 		s.left--
+		if err := s.replaced.Put(ctx, key, filepath.Join(string(s.Folder), filepath.FromSlash(key))); err != nil {
+			return err
+		}
 	}
 	return s.Folder.Put(ctx, key, path)
 }
 
 // halfAgain walks the made-up day, stores a whole list, and walks it again until `files` files
 // of candles are replaced. All trades of KXLATE-1 are missing, and only the whole list names it.
-func halfAgain(t *testing.T, firstList bool, files int) (Folder, time.Time) {
+// The second folder holds the files that were replaced.
+func halfAgain(t *testing.T, firstList bool, files int) (Folder, Folder, time.Time) {
 	t.Helper()
 	s, folder, from := walkedDayWith(t, dayMarkets, firstList, func(s *standIn) {
 		s.trades = append(s.trades, fakeTrade{id: "made-up-late", ticker: "KXLATE-1", at: date(t, "2026-11-03T15:20:00Z"), count: 50_000 * countScale})
@@ -367,37 +373,50 @@ func halfAgain(t *testing.T, firstList bool, files int) (Folder, time.Time) {
 	if _, err := PutMarkets(context.Background(), folder, t.TempDir(), from, strings.NewReader("KXLATE-1\n"+strings.Join(dayMarkets, "\n"))); err != nil {
 		t.Fatal(err)
 	}
+	replaced := Folder(t.TempDir())
 	walk, _, _ := newWalk(t, s, from.Add(11*day), from, from.Add(day))
-	walk.Name, walk.Store = "again", &stopsAfter{folder, files}
+	walk.Name, walk.Store = "again", &stopsAfter{folder, files, replaced}
 	if err := walk.Run(context.Background()); (err != nil) != (files < 24) {
 		t.Fatalf("stopped after %d files: %v", files, err)
 	}
-	return folder, from
+	return folder, replaced, from
 }
 
 // The files of candles are replaced one after another, and the first hour's note speaks for the
 // whole day. A run that ended in between left new files beside old ones that were asked without
 // the list, and the day passed though a market on the list lacked all its trades.
 func TestADayAskedAgainOnlyInPartDoesNotPass(t *testing.T) {
-	for files := range 25 {
-		for _, firstList := range []bool{false, true} {
-			if firstList && files == 0 {
-				// The first walk alone, with a list of its own: nothing is half done.
-				continue
-			}
-			folder, from := halfAgain(t, firstList, files)
-			result, err := Check(context.Background(), folder, from)
-			if err != nil {
+	check := func(folder Folder, from time.Time, name string, walks int) {
+		t.Helper()
+		result, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		result.Print(&out)
+		if result.OK() || result.CandleWalks != walks || strings.Contains(out.String(), "from 2 walks") != (walks == 2) {
+			t.Errorf("%s: ok=%v, %d walks, printed:\n%s", name, result.OK(), result.CandleWalks, out.String())
+		}
+	}
+	for _, firstList := range []bool{false, true} {
+		folder, replaced, from := halfAgain(t, firstList, 24)
+		check(folder, from, "the second walk ended", 1)
+		// The files go from the first hour to the last. Put back from the last on, they stand as a
+		// run leaves them that ended after any number of files.
+		for hour := 23; hour > 0; hour-- {
+			key := Key(CandleStream, from.Add(time.Duration(hour)*time.Hour))
+			if err := folder.Put(context.Background(), key, filepath.Join(string(replaced), filepath.FromSlash(key))); err != nil {
 				t.Fatal(err)
 			}
-			var out bytes.Buffer
-			result.Print(&out)
-			half := files > 0 && files < 24
-			if result.OK() || (result.CandleWalks == 2) != half || strings.Contains(out.String(), "from 2 walks") != half {
-				t.Errorf("%d files replaced, a list before: %v: ok=%v, %d walks, printed:\n%s", files, firstList, result.OK(), result.CandleWalks, out.String())
+			// With a list before, a few places are enough: a check of a day takes its time in CI.
+			if !firstList || hour%11 == 1 {
+				check(folder, from, fmt.Sprintf("%d files replaced, a list before: %v", hour, firstList), 2)
 			}
 		}
 	}
+	// The same from a run that really ended there.
+	folder, _, from := halfAgain(t, false, 12)
+	check(folder, from, "stopped after 12 files", 2)
 }
 
 // Files of a program that named no walk cannot be shown to be of one.

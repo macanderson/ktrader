@@ -181,6 +181,14 @@ func TestATradeAMomentOutsideItsHourIsNeverLost(t *testing.T) {
 		if !reflect.DeepEqual(in, want) {
 			t.Errorf("exact=%v: the trades stand in %v, want %v", exact, in, want)
 		}
+		// The second day's candles know the market from the file of the hour before, the first's do not.
+		for i, want := range []int{9, 10} {
+			for _, line := range stored(t, folder)[Key(CandleStream, from.Add(time.Duration(i)*day))] {
+				if line.Markets != nil && *line.Markets != want {
+					t.Errorf("exact=%v: day %d had %d markets with a trade, want %d", exact, i+1, *line.Markets, want)
+				}
+			}
+		}
 		for _, at := range []time.Time{from, from.Add(day)} {
 			result, err := Check(context.Background(), folder, at)
 			if err != nil {
