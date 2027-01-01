@@ -1031,7 +1031,7 @@ export const CAPABILITIES = {
   bots_summary: capability({
     title: "Read what the bots made, in short",
     description:
-      "All bots in a few numbers, for a quick look: whether each one trades, what it made today, in 7 days and in all after fees, and what its open trades stand at if they were sold right now. With the sums for real money and for paper, which also have what bots made that were put away since. A trade without a price is counted in withoutAPrice and left out of the number, and open is null when nobody can tell what a bot holds. The widgets on the owner's phone and Mac show the same. bots_list and bot_ledger say more.",
+      "All bots in a few numbers, for a quick look: whether each one trades, what it made today, in 7 days and in all after fees, and what its open trades stand at if they were sold right now. With the sum for real money, which also has what bots made that were put away since. The sum for paper is the main paper bot alone: the other paper bots often make the same trade, so a sum of them would count one bet many times. They are listed one by one. A trade without a price is counted in withoutAPrice and left out of the number, and open is null when nobody can tell what a bot holds. The widgets on the owner's phone and Mac show the sums, and no paper bot but the main one. bots_list and bot_ledger say more.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,
