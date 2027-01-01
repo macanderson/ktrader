@@ -24,21 +24,30 @@ flowchart LR
   core["@ktrader/core<br/>odds, signals, rules, simulator"] -.-> worker & cron & bot
 ```
 
-| Package                 | Owns                                                                                  | May import                    |
-| ----------------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
-| `packages/core`         | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                       |
-| `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
-| `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
-| `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
-| `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                          |
-| `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
-| `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
-| `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                       |
-| `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
-| `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
-| `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
-| `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
-| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                         |
+| Package                 | Owns                                                                                  | May import                                      |
+| ----------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `packages/core`         | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                                         |
+| `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                                            |
+| `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                                            |
+| `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db                         |
+| `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                                            |
+| `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)                     |
+| `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                                            |
+| `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                                         |
+| `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, billing, vault                |
+| `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db, contracts, vault |
+| `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db                   |
+| `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                                         |
+| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                                           |
+
+The rows of `apps/engine`, `apps/stream`, `packages/contracts`, `packages/billing`,
+`packages/vault` and `packages/platform-tests` are in `docs/platform.md`.
+`packages/eslint-config` and `packages/typescript-config` hold the settings of the tools.
+`apps/tape`, `apps/lake` and `apps/widget` are outside the pnpm workspace.
+
+Lint enforces these tables from `packages/eslint-config/boundaries.js`, and a test there compares
+it with every row of both. `EXCEPTIONS` in it lists the imports that still break them: the web app
+may import the recorder only in the files named there.
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
@@ -725,19 +734,43 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
    page or route is locked without anybody thinking of it. A page is sent to
    `/sign-in?next=<path>`, and `next` can only ever be a page of this site.
    An address under `/api` gets `401` with a JSON reason.
-2. `apps/web/app/owner.ts` is asked again close to the data. Every route
-   handler that serves the owner starts with `requireOwner()`, and every reader
-   behind a page (`botTools`, `backtestTools`, the Journal's sources, the News
-   page, the kept Flow history, the setup notice, the account menu, the
-   settings pages) starts with
-   `requireOwnerPage()`. A mistake in the proxy's list therefore does not open
-   the data. `apps/web/app/api/owner-check.test.ts` reads every `route.ts` and
-   every file that reaches storage, and fails when one does not ask.
+2. `apps/web/app/owner.ts` is asked again close to the data, and there the request also names the
+   feature that the account has to include. A mistake in the proxy's list therefore does not open
+   the data.
+
+**The two doors.** A new route or page goes through one of them:
+
+- A route under `/api` is made with `route` from `apps/web/server/http.ts`. It checks the person,
+  the sender of a change, the feature, the size, the shape and how often, before the route's own
+  code runs. A route that changes something says `changes: true`. The scheduled jobs are made with
+  `cronJob`, and signing in and out with `openRoute`.
+- A page reads through `pageReading` (`apps/web/server/pages/ask.ts`) and never reaches storage
+  itself, because a frontend has none (`docs/web-on-aws.md`). The reading in
+  `server/pages/readings.ts` begins with `requireViewerPage(feature)`: a stranger is sent to the
+  sign-in page, and for an account without the feature it returns null, so the page says so.
+
+```ts
+// app/api/<name>/route.ts
+export const GET = route({ feature: "live" }, async ({ viewer }) => ({
+  ok: true,
+  value: await readSomething(viewer),
+}))
+
+// server/pages/readings.ts. The page: await connection(), then pageReading("news", null).
+news: reading(isNothing, async () => {
+  const viewer = await requireViewerPage("live")
+  return viewer && readNews(getDocuments())
+}),
+```
+
+`apps/web/app/api/owner-check.test.ts` fails for a route or a file that reaches storage without
+asking. Some older ones ask only for the owner (`requireOwner`, `requireOwnerPage`): that test
+lists them, and a new one does not join them.
 
 **What needs no session:** the sign-in page, `/api/session` and
 `/api/session/sign-out`, Next's built files, the files listed in
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
-offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
+offline page and service worker), and `/api/cron/*`. The jobs keep their own check: they are called with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` and
 `/api/jobs/health` need a session or `CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
 `AGENT_ACCESS_TOKEN` (`docs/agent.md`), and `/api/mcp` also `KTRADER_MCP_TOKEN`, which opens nothing else. `/api/bots/summary` takes a session or
@@ -1000,9 +1033,13 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
 the app stays locked for everybody (see "The owner lock"). `pnpm dev` is open
 without it. For the rest, the page shows what is missing and what it would add.
-Vercel sets `DATABASE_URL` and `BLOB_STORE_ID` itself when a store is connected, and
-the Blob library then signs in with the deployment's own identity. The storage code
-must accept either Blob setting.
+On the backend `DATABASE_URL` holds the login of the app, `ktrader_runtime`, and not that of
+the owner of the tables: it reads and writes rows and cannot make or change a table.
+`DATABASE_OWNER_URL` holds `ktrader_migrator`, which only the deploy step signs in with
+(`packages/db/scripts/README.md`). A frontend holds no database (`docs/web-on-aws.md`).
+
+Vercel sets `BLOB_STORE_ID` itself when a Blob store is connected, and the Blob library then
+signs in with the deployment's own identity. The storage code must accept either Blob setting.
 
 `DOCUMENTS_BUCKET` keeps the documents in a private S3 bucket (`packages/db/src/blob.ts`,
 `packages/db/src/s3-documents.ts`). It wins over both Blob settings, and set wrongly it is
@@ -1013,6 +1050,5 @@ sees what the other wrote. The bucket is a general purpose one, in the region
 on what is in it. Without `s3:ListBucket` S3 answers 403 for a document that does not
 exist, which reads as a failure and not as "none".
 
-On Vercel the database (`ktrader-journal`), the private Blob store (`ktrader-state`) and `CRON_SECRET` are connected
-for production only, so a preview can never write the bot's commands. A new `OWNER_ACCESS_KEY` can come from
-`openssl rand -base64 36`. It counts after the next deployment.
+A new `OWNER_ACCESS_KEY` can come from `openssl rand -base64 36`. It counts once the app has
+started again, on Vercel after the next deployment.

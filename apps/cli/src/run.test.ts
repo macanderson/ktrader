@@ -91,6 +91,26 @@ describe("ktrader", () => {
     expect(sent?.init.headers).toMatchObject({ "X-Ktrader-Client": "cli" })
   })
 
+  it("says which agent it is, and nothing when nobody named it", async () => {
+    const named = async (env: Record<string, string>) => {
+      const { asked } = await type(
+        ["news_read"],
+        { "/api/capabilities/news_read": [200, {}] },
+        { ...SETTINGS, ...env }
+      )
+      return new Headers(asked.at(-1)?.init.headers).get("X-Ktrader-Agent")
+    }
+    const CLAUDE_CODE_REMOTE_SESSION_ID = "session-1"
+    expect(await named({})).toBeNull()
+    expect(await named({ CLAUDE_CODE_REMOTE_SESSION_ID })).toBe("session-1")
+    expect(
+      await named({
+        KTRADER_AGENT: "Nachtwäche\n",
+        CLAUDE_CODE_REMOTE_SESSION_ID,
+      })
+    ).toBe("Nachtwche")
+  })
+
   it("says it in words to a person, and as JSON to a program", async () => {
     const answers: Record<string, [number, unknown]> = {
       "/api/capabilities/news_read": [

@@ -26,7 +26,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 
 import { sendCommand } from "../../app/api/bot/service"
 import { changeBots } from "../../app/api/bots/changes"
-import { listLogName } from "../../app/api/bots/list-log"
+import { listRecord } from "../../app/api/bots/list-log"
 import {
   botStatus,
   NOW,
@@ -322,11 +322,15 @@ describe("an agent", () => {
     await ask("bot_put_away", { bot: id })
 
     const owner = { by: "the owner, on the Bot page" }
-    const program = { by: "the owner or another agent, with the command line" }
-    const shepherd = { by: "the shepherd" }
+    const program = {
+      by: "the owner or another agent, with the command line",
+      agent: "cli",
+    }
+    const shepherd = { by: "the shepherd", agent: "shepherd" }
     expect((await ask("bots_list", {})).newestChanges).toEqual([
       {
         ...{ time: "2026-12-28T19:22:30.000Z", ...shepherd },
+        change: expect.any(String) as string,
         ...{ what: "Stop Mine and put it away.", outcome: "Done." },
       },
       expect.objectContaining({
@@ -348,7 +352,7 @@ describe("an agent", () => {
   })
 
   it("is told when nobody can read who changed the list", async () => {
-    const name = listLogName(OWNER, NOW)
+    const name = `${listRecord(OWNER)}000000001.json`
     await tools.store.write(name, "not json")
     const damaged = { state: "damaged", name }
     expect((await ask("bots_list", {})).newestChanges).toEqual(damaged)

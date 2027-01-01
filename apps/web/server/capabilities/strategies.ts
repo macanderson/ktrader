@@ -1,7 +1,8 @@
 /**
  * What an agent reads of the strategies: a list that says which is best for each kind of
- * contract (`strategies_list`), one strategy with every number (`strategy_read`), and what
- * each made beside what its test had promised (`strategies_record`).
+ * contract (`strategies_list`), one strategy with every number (`strategy_read`), what
+ * each made beside what its test had promised (`strategies_record`), and the code catalog
+ * without results, as the Lab shows it (`strategy_catalog`).
  *
  * The list has to stay far below what a model is given of an answer (`forModel`). With every
  * number of every strategy it was several times as long, so a model saw the first few
@@ -34,6 +35,10 @@ import { ruleOf } from "../../app/strategies/names"
 import type { Proposal } from "../../app/strategies/proposals"
 import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 import { nightLacks } from "../../components/strategy-results/words"
+import {
+  readLabStrategies,
+  readLabStrategy,
+} from "../../lib/lab/strategies/load"
 
 import { plainMarkets } from "./bot-sets"
 import { no, type Readers, yes } from "./handler"
@@ -317,7 +322,7 @@ const plainTrack = (track: NamedTrack) => ({
 
 export const strategyReaders: Pick<
   Readers,
-  "strategies_list" | "strategies_record" | "strategy_read"
+  "strategies_list" | "strategies_record" | "strategy_read" | "strategy_catalog"
 > = {
   async strategies_list({ series, most }, { tools }) {
     const [paper, real] = await Promise.all([
@@ -373,6 +378,20 @@ export const strategyReaders: Pick<
         .map(plainTrack),
       problem,
     })
+  },
+
+  async strategy_catalog({ id }, { tools }) {
+    const paper = await tools.bot("paper")
+    if (id === null) return yes(await readLabStrategies(paper))
+    const { found, problems } = await readLabStrategy(id, paper)
+    // With a problem nobody knows whether it was deleted: the problem goes with what is known.
+    return found === null
+      ? no(
+          404,
+          "no_such_strategy",
+          "The catalog has no strategy with this id. Call this without an id to get them all."
+        )
+      : yes({ found, problems })
   },
 
   async strategy_read({ strategy }, { tools }) {

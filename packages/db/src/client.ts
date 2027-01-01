@@ -166,7 +166,7 @@ const migrationLog = pgSchema("drizzle").table("ktrader_migrations", {
 })
 
 /** Any fixed number: whoever holds this lock is the one changing the tables. */
-const MIGRATION_LOCK = 5_842_917
+export const MIGRATION_LOCK = 5_842_917
 
 /** The database and this code do not agree on which migrations there are. The message names the first one that is wrong. */
 export class SchemaError extends Error {

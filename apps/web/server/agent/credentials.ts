@@ -247,16 +247,19 @@ const GONE = no(
 
 export type Saving = Omit<Extract<AgentSettingsAsked, { kind: "save" }>, "kind">
 
-/** Adds a key, or changes one in the list. Answers with its id. */
-export async function saveCredential(
-  tools: CredentialTools,
-  { id, name, provider: of, api, endpoint, model, effort, key, place }: Saving
-): Promise<Answer<string>> {
-  const { viewer, env, now } = tools
+/** What goes with a key as it is saved, without the key, or what is wrong with the address. The record of the account reads it too. */
+export function chosenIn({
+  name,
+  provider: of,
+  api,
+  endpoint,
+  model,
+  effort,
+}: Saving): Omit<Saved, "id" | "key"> | { problem: string } {
   const isFixed = of !== "other"
   const where = isFixed ? AT_FIRST[of] : readEndpoint(api, endpoint)
-  if ("problem" in where) return no(400, "bad_endpoint", where.problem)
-  const rest = {
+  if ("problem" in where) return where
+  return {
     name: name.trim().slice(0, MOST_NAME) || PROVIDER_NAMES[of],
     of,
     api: isFixed ? AT_FIRST[of].api : api,
@@ -264,6 +267,17 @@ export async function saveCredential(
     model: model.trim(),
     effort,
   }
+}
+
+/** Adds a key, or changes one in the list. Answers with its id. */
+export async function saveCredential(
+  tools: CredentialTools,
+  asked: Saving
+): Promise<Answer<string>> {
+  const { viewer, env, now } = tools
+  const { id, provider: of, key, place } = asked
+  const rest = chosenIn(asked)
+  if ("problem" in rest) return no(400, "bad_endpoint", rest.problem)
   if (!isModelName(rest.model))
     return no(
       400,

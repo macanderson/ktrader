@@ -20,7 +20,7 @@ import { useRouter } from "next/navigation"
 import * as React from "react"
 
 import { NotNow, Problem } from "@/app/bot/actions"
-import type { BotCommand } from "@/app/bot/api"
+import type { SentCommand } from "@/app/bot/api"
 import { createApi } from "@/app/bot/client"
 import { type BotSide, botPath } from "@/app/bot/side"
 import { doneWords } from "@/app/bot/store"
@@ -56,7 +56,7 @@ const assign = (side: BotSide, strategy: StrategyRef): Promise<Ended> =>
 /** Gives a bot a command from this page, and says how it went. Never rejects. */
 export async function sendTo(
   side: BotSide,
-  command: BotCommand
+  command: SentCommand
 ): Promise<Ended> {
   const reply = await createApi((...asked) => fetch(...asked), side).command(
     command

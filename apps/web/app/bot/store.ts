@@ -17,6 +17,7 @@ import {
 
 import type {
   BotCommand,
+  SentCommand,
   BotHistory,
   BotReading,
   CommandAnswer,
@@ -51,7 +52,7 @@ export interface HistoryAsk {
 export interface DeskApi {
   reading(): Promise<Reply<BotReading>>
   history(ask: HistoryAsk): Promise<Reply<BotHistory>>
-  command(command: BotCommand): Promise<Reply<CommandAnswer>>
+  command(command: SentCommand): Promise<Reply<CommandAnswer>>
   ownPrice(price: OwnPrice): Promise<Reply<OwnTradeList>>
   deleteRun(runId: string): Promise<Reply<{ runId: string }>>
 }
@@ -91,7 +92,7 @@ export interface Desk {
   choose(choice: ContractChoice): void
   /** Shows what the server read for this page when it is newer than what is shown. */
   take(reading: BotReading): void
-  send(command: BotCommand): Promise<Sent>
+  send(command: SentCommand): Promise<Sent>
   /** Asks at once when the bot is deciding right now, also while nobody looks at the page. */
   watch(): void
   /** Writes down what the owner paid for one contract. */

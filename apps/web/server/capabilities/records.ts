@@ -30,6 +30,11 @@ import { type BotSide, sideOf } from "../../app/bot/side"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
+import {
+  ACCOUNT_KEYS,
+  DEFAULT_SETTINGS,
+  pickSettings,
+} from "../../lib/settings/values"
 import { readDeletedStrategies } from "../../app/strategies/deleted"
 import { missingSettings } from "../../lib/setup"
 
@@ -418,7 +423,12 @@ export const recordReaders: Pick<
     const answer = await readAccount({ ...tools, viewer })
     if (!answer.ok) return answer
     const { storage, values } = answer.value
-    return yes({ storage, saved: values, note: DEFAULTS_NOTE })
+    return yes({
+      storage,
+      saved: values,
+      defaults: pickSettings(DEFAULT_SETTINGS, ACCOUNT_KEYS),
+      note: DEFAULTS_NOTE,
+    })
   },
 
   async agent_settings_read(_, { viewer, tools }) {

@@ -606,6 +606,21 @@ export const CAPABILITIES = {
         .describe("Paper or real money alone. Left out: both."),
     }),
   }),
+  strategy_catalog: capability({
+    title: "List the catalog's strategies",
+    description:
+      "What the Strategies tab of the Lab shows: the strategies of the code catalog, with every version, its rule in words and whether the owner deleted it, and no result. strategies_list ranks them by results, and strategy_read has those of one version.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      id: z
+        .string()
+        .regex(/^[a-z0-9-]{1,60}$/)
+        .nullable()
+        .default(null)
+        .describe("One strategy, as learned-odds. Null for all."),
+    }),
+  }),
   strategy_read: capability({
     title: "Read a strategy",
     description:
@@ -1101,6 +1116,7 @@ export const CAPABILITIES = {
       "Sets how much of the capital each bot with real money uses. All shares make up 100 percent. A bot that is left out keeps its proportion in what is left. The capital is shared among the bots in the same account at Kalshi, in the proportions of their shares: one that is off, or in another account, leaves its share to those that are on there.",
     needs: "practice_bot",
     effect: "setting",
+    actsOn: "several",
     input: z.strictObject({
       ...why,
       shares: z
@@ -1302,7 +1318,7 @@ export const CAPABILITIES = {
     description:
       "Changes how much a bot puts into each trade and, on paper, opens a new account. What is left out stays.",
     needs: "practice_bot",
-    effect: "setting",
+    effect: "power",
     input: z.strictObject({
       ...why,
       bot,
@@ -1342,7 +1358,7 @@ export const CAPABILITIES = {
     description:
       "Tells a bot with real money in which account at Kalshi it trades. bot_status lists them under kalshiAccounts: balanceDollars is all predictions cash there. Of that, cashDollars is on the exchange where the bot trades, and cashElsewhereDollars on Kalshi's other exchanges, where no order of the bot can use it yet. A bot that is on ends its run and goes on there in a new one. Refused while it has orders, or contracts without a result, in the account that it is in.",
     needs: "practice_bot",
-    effect: "setting",
+    effect: "power",
     input: z.strictObject({
       ...why,
       bot,
@@ -1359,6 +1375,7 @@ export const CAPABILITIES = {
       "Starts the bot on paper on the fixed paper run, which judges the strategy. One that is under way goes on.",
     needs: "practice_bot",
     effect: "power",
+    actsOn: "paper",
     input: z.strictObject({ ...why }),
   }),
   bot_assign_strategy: capability({
@@ -1366,7 +1383,7 @@ export const CAPABILITIES = {
     description:
       "Puts a strategy on duty for a bot. strategies_list has the K Profit Score and the K Safety Score of each. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
-    effect: "strategy",
+    effect: "power",
     input: z.strictObject({ ...why, bot, strategy, onPlan }),
   }),
   bot_assign_strategies: capability({
@@ -1374,7 +1391,7 @@ export const CAPABILITIES = {
     description:
       "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
-    effect: "strategy",
+    effect: "power",
     input: z.strictObject({ ...why, bot, strategies, onPlan }),
   }),
   bot_start_over: capability({
@@ -1418,6 +1435,7 @@ export const CAPABILITIES = {
       "Moves both bots to a version that is ready on their server. bot_status lists the ready ones.",
     needs: "practice_bot",
     effect: "power",
+    actsOn: "several",
     input: z.strictObject({
       ...why,
       commit: z.string().regex(/^[0-9a-f]{40}$/),
@@ -1465,7 +1483,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: how many false alarms a year the watch aims at, and whether a sign in doubt sends a mail.",
+      "The settings kept in the account: how many false alarms a year the watch aims at, and whether a sign in doubt sends a mail. defaults has what goes for one that is not saved.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1668,6 +1686,20 @@ export const CAPABILITIES = {
         "shepherd",
         "underlying-values",
       ]),
+    }),
+  }),
+  record_read: capability({
+    title: "Read who changed what",
+    description:
+      "The record of changes, newest first: when, whether a person or an agent, what was asked for and what came of it. The record of the account has settings, own prices, saved rules, deleted strategies, deleted runs and what agents changed besides. The record of a bot has its commands, and the record bots what was done to the list of bots, both from January 2027 on: bot_history and bots_list have the older ones too. An agent goes by the name that it gave itself. It only grows, and isWhole says whether a line was changed or taken out.",
+    needs: "signed_in",
+    effect: "read",
+    input: z.strictObject({
+      of: z
+        .union([z.enum(["account", "bots"]), bot])
+        .default("account")
+        .describe("account, bots for the list of bots, or the id of a bot."),
+      most: z.int().min(1).max(200).default(40),
     }),
   }),
   changes_list: capability({

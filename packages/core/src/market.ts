@@ -15,7 +15,7 @@ export type Ending = Side | Price
  * - `updown`: the 15-minute contract. YES when Bitcoin ends at or above where the window opened.
  * - `above`: one rung of the hourly ladder. YES when Bitcoin ends above the strike.
  * - `range`: one hourly bucket. YES when Bitcoin ends inside it.
- * - `other`: any other Kalshi market (the scanner and the backtester can still use it).
+ * - `other`: any other Kalshi market (the backtester can still use it).
  */
 export type MarketKind = "updown" | "above" | "range" | "other"
 

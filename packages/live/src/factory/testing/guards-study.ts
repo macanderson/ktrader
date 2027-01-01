@@ -2,9 +2,9 @@
  * Tests the two guards of a planted batch on made-up days: the canary for a lab that is early, and the sum over
  * all batches for a judge that passes too much. The plan and its results are in the private repository, issue 253.
  *
- *   npx tsx src/factory/guards-study.ts spread <seed> <count> >> spread.jsonl   the canary of an honest lab alone
- *   npx tsx src/factory/guards-study.ts run <seed> <count> >> run.jsonl         canaries in four labs, fakes in three, plants
- *   cat *.jsonl | npx tsx src/factory/guards-study.ts sum
+ *   npx tsx src/factory/testing/guards-study.ts spread <seed> <count> >> spread.jsonl   the canary of an honest lab alone
+ *   npx tsx src/factory/testing/guards-study.ts run <seed> <count> >> run.jsonl         canaries in four labs, fakes in three, plants
+ *   cat *.jsonl | npx tsx src/factory/testing/guards-study.ts sum
  *
  * In this order: the labs that are early, the canary and its strength, one batch (`batchOf`), then the sums over
  * all batches: `sumCanaries`, `sumFakes`, `sumPlants`.
@@ -29,8 +29,7 @@ import { createRandom } from "@ktrader/core/math/random"
 import { BOT_REACTION } from "@ktrader/core/rule"
 import type { Rule } from "@ktrader/core/rule"
 import { MIN_DAYS, MIN_TRADES } from "@ktrader/core/sim/stats"
-// A study on made-up days. Nothing of the app imports this file.
-// eslint-disable-next-line no-restricted-imports
+// In a folder `testing` because it reads the helpers of the tests: nothing of the app imports it.
 import { fairMarkets, ruleWith } from "@ktrader/core/sim/testing"
 import { triesBar } from "@ktrader/core/tries"
 

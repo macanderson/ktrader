@@ -16,6 +16,15 @@ export interface EntriesAsked<T> {
   keep?(entry: T): boolean
 }
 
+/** Whether an entry is one of those asked for. */
+export const isAsked =
+  <T extends { ts: number }>({
+    until = Infinity,
+    keep,
+  }: EntriesAsked<T> = {}) =>
+  (entry: T): boolean =>
+    entry.ts <= until && (keep === undefined || keep(entry))
+
 /**
  * The newest entries, newest first, `most` at the most. Reads the newest month, and older
  * ones only while there is room left. Rejects when file storage does not answer.
@@ -36,7 +45,8 @@ export async function newestEntries<T extends { ts: number }>(
     names.push(...page.documents.map(({ name }) => name))
     next = page.next
   } while (next !== null)
-  const { until = Infinity, keep = () => true } = only
+  const { until = Infinity } = only
+  const asked = isAsked(only)
   const lastMonth =
     until === Infinity ? "9999-12" : new Date(until).toISOString().slice(0, 7)
   const months = names
@@ -49,11 +59,7 @@ export async function newestEntries<T extends { ts: number }>(
     if (entries.length >= most) break
     const { value, etag } = await documentOf(name).load(store)
     if (value === null && etag !== null) return { state: "damaged", name }
-    entries.push(
-      ...(value?.entries ?? [])
-        .filter((entry) => entry.ts <= until && keep(entry))
-        .reverse()
-    )
+    entries.push(...(value?.entries ?? []).filter(asked).reverse())
   }
   return { state: "ready", entries: entries.slice(0, most) }
 }

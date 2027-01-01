@@ -901,6 +901,10 @@ keeps them. This job saves them, so that a later study of such contracts has the
   one that no contract settles on, so those values are left out, and the time is written
   down as closed. Open time without a value is a gap. A closing value that is worked out
   after the close is kept (`closingMs`). A holiday that a row does not know is read like any day.
+  `through` of its hours says up to which day they were looked up, and `documents` where.
+- **When the hours of a row change,** each saved day whose `closed` no longer agrees is gone
+  through again (`reopenDays` and `corrected`). Time that was taken for closed gets its
+  values, also from charts that were read before. Time that is closed now keeps the values that were saved of it.
 - **The newest first, then back.** A chart is asked for six minutes after its event closed
   (`readyTs`; the exception is below). When nothing is due the job goes back day by day, the
   newest day of all underlyings first, for seconds and for minutes until five trading days in a
@@ -1036,8 +1040,9 @@ interface JobsHealth {
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
 - `news` is what the owner has to hear of and what is no fault of a job, so it does not change
-  `ok`. Each has an `id` that stays the same, and the bots' server mails each id once. That one
-  is no longer named says nothing. It has two sources:
+  `ok`. Each has an `id` that stays the same, and the bots' server mails each id once. What has
+  to be mailed again needs a new one. That one is no longer named says nothing. It has three
+  sources:
   - The books (`booksNews` in `jobs/books-news.ts`): a day whose books differ from Kalshi's, with
     real money or on paper, and the cash of a bot that does. Nothing says when a difference is
     over, and as one more problem under one name the first would hide the second. Each is named
@@ -1045,6 +1050,9 @@ interface JobsHealth {
     differs, and no amounts.
   - The watch (`readWatchNews` in `watch-state.ts`): an edge that may have faded, or a
     strategy's odds that may lie too far from the price. Each is named for a week.
+  - The calendars of the underlyings (`calendarNews` in `underlyings-kept.ts`): prices whose
+    holidays are not looked up for the next 14 days, with the document that has them. Its
+    `id` is another one each week, until they are there.
 - The underlying-values job is late as well when the newest saved price of an underlying is
   too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
   hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
@@ -1261,7 +1269,7 @@ Notes for whoever wires a page:
 | `KTRADER_JOBS`                            | Which jobs this server runs. All when not set                                                      |
 | `BLOB_STORE_ID`                           | Everything the jobs keep                                                                           |
 | `DOCUMENTS_BUCKET`, `AWS_REGION`          | The same in an S3 bucket, in place of the Blob store                                               |
-| `DATABASE_URL`                            | The permanent journal                                                                              |
+| `DATABASE_URL`                            | The permanent journal, with the login `ktrader_runtime` (`packages/db/scripts/README.md`)          |
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set                                                    |
 | `JOURNAL_KEEP_DAYS`                       | How many days of the journal stay in Neon, at least 31. Not set: all of them. See "The repair job" |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled                                             |
