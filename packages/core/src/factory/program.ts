@@ -86,6 +86,8 @@ export interface Look {
 export interface Program {
   see(news: News): void
   decide(look: Look): readonly Intent[]
+  /** Nothing comes any more, whether the days are over or it broke. */
+  end?(): void
 }
 
 /** What the program did cannot be replayed. The reading is then "broken". */
@@ -194,6 +196,14 @@ export function runProgram(
   program: Program,
   input: ProgramRunInput
 ): ProgramRun {
+  try {
+    return replayed(program, input)
+  } finally {
+    program.end?.()
+  }
+}
+
+function replayed(program: Program, input: ProgramRunInput): ProgramRun {
   const { delayMs, resultWaitMs, orders, fees = STANDARD_FEES } = input
   if (!(delayMs >= 0 && resultWaitMs >= 0))
     throw new RangeError("A wait is zero or more.")
