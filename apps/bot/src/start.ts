@@ -17,7 +17,7 @@ import type { LiveEvent } from "@ktrader/core"
 import { DEFAULT_MONEY } from "@ktrader/core"
 import { cashPeers, sharersOf } from "@ktrader/core/bots/capital"
 import type { Allotment } from "@ktrader/core/bots/capital"
-import { OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
+import { OLD_BOTS } from "@ktrader/core/bots/list"
 import type { ListedBot } from "@ktrader/core/bots/list"
 import type { TradedLeg } from "@ktrader/core/plan-legs"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
@@ -72,6 +72,7 @@ import {
 } from "./inputs"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
+import { BEAT_MS, LateMessages } from "./late-messages"
 import { openLastingDocuments } from "./lasting-documents"
 import { isOrderOf, legsOfRun } from "./legs"
 import {
@@ -175,7 +176,8 @@ export interface ThreadPlace {
   /** Called once the settings are right and the bots begin. The other threads wait for it. */
   onBegin?: (about: {
     shiftEndsTs: number | null
-    hasRealMoney: boolean
+    /** False on the demo exchange, where one paper bot trades and nobody else. */
+    hasOthers: boolean
   }) => void
 }
 
@@ -467,8 +469,13 @@ export async function runBot(
     // Counted once, so a thread that comes later slows down itself and not the others.
     const budget = hubBudget(
       () => clock.now(),
-      place === undefined ? 1 : 1 + withRealMoney(crew.bots).length
+      place === undefined ? 1 : 1 + crew.otherThreads.length
     )
+    const lateMessages = new LateMessages({
+      now: () => clock.now(),
+      steady: () => clock.measure.base(),
+      log,
+    })
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -482,6 +489,10 @@ export async function runBot(
         }),
       onIndex: (event) => {
         orderTimes.hear(event, clock.now())
+      },
+      // Every connection, not only the home coin's that the listeners hear of.
+      onHealth: (series, feeds) => {
+        lateMessages.hear(series, feeds)
       },
       inputs: {
         learned: {},
@@ -714,6 +725,7 @@ export async function runBot(
         learnerOutOfMemoryTs: () => crew.learnerOutOfMemoryTs,
         clockGapMs: () => clock.gapMs(),
         pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),
+        lateMessages: () => lateMessages.report(),
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
         turns: (turn) => {
@@ -724,6 +736,9 @@ export async function runBot(
 
     const tellOfPrices = priceNews(log)
     const tellOfClock = clockNews(log, () => clock.gapMs())
+    const stopBeating = clock.every(BEAT_MS, () => {
+      lateMessages.beat()
+    })
     const followed = new FollowedMarkets()
     /** One look. It never throws: what goes wrong is in the status. */
     const look = async (
@@ -779,7 +794,8 @@ export async function runBot(
           await look(bot, trader, page, now)
           const { state } = trader
           needed = new Set(state ? seriesNeeded(state) : [])
-          if (state && bot.side === "real")
+          // The first thread knows its own paper bots.
+          if (state && (bot.side === "real" || !isFirst))
             crew.say(bot.id, {
               ...wordOf(state, [...needed], switches),
               ...trader.cashPlace,
@@ -839,7 +855,7 @@ export async function runBot(
       hearNews()
     })
     follow(ready)
-    onBegin?.({ shiftEndsTs, hasRealMoney: !switches.allowDemo })
+    onBegin?.({ shiftEndsTs, hasOthers: !switches.allowDemo })
     log(
       "info",
       `The bot ${holder} starts. It trades on paper${switches.allowDemo ? " or on the demo exchange" : " and with real money, each when you start it"}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
@@ -879,6 +895,7 @@ export async function runBot(
     stopFollowing()
     selfLearning?.stop()
     stopRefreshing()
+    stopBeating()
     stopAsking()
     leave()
     desk.stop()

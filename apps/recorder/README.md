@@ -80,7 +80,7 @@ Every line has two times: `ts`, the time the sender stamped, and `seenTs`, the
 time the line arrived here. Lines from Kalshi also have `sentTs`, the time
 Kalshi sent the message, and `seq`, its number on the channel.
 
-Prices from Coinbase, Gemini, Crypto.com and Bullish are never recorded. Their
+Prices from Gemini, Crypto.com and Bullish are never recorded. Their
 terms do not allow what this project does with prices. The code refuses them in
 five places: when the settings are read, when a feed is set up, when a line is
 written, when a file is read and before the nightly line is sent. Tests cover
@@ -108,7 +108,7 @@ The kinds of lines (`t`):
 | `t`        | What it is                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------- |
 | `header`   | First line of a file                                                                          |
-| `snapshot` | A whole order book. `src` is `kalshi`, `checkpoint` (ours, at the top of an hour), `handover` |
+| `snapshot` | A whole order book. `src` is `kalshi`, `checkpoint` (our own copy of the book), or `handover` |
 | `delta`    | One change to an order book, as Kalshi sent it                                                |
 | `trade`    | One trade, as Kalshi sent it                                                                  |
 | `market`   | News about a market or an event, as Kalshi sent it                                            |
@@ -152,6 +152,18 @@ confirmed. A manifest holds counts, never a price.
   rebuild them.
 - Every five minutes (`RECORDER_VERIFY_SECONDS`) a fresh book from Kalshi is
   compared with ours. This catches a loss that Kalshi's numbering did not show.
+- The two books can be from different moments. Kalshi's `clock` on them says so.
+  An older one is compared with the changes since in it, and our own copy follows
+  it in the file as a `checkpoint`. A newer one, or one with the same clock, is
+  compared once the changes that it holds have come, at most a second later: one
+  action can make several changes with one clock. Only a book that still differs is
+  marked. Without a `clock` any difference is marked at once.
+- Whoever rebuilds a book skips a `delta` whose `clock` is not above the one of
+  the `snapshot` before it: that book has the change already (`src/replay.ts`).
+  Unless its `ts` is more than a second after the one of the `snapshot`: Kalshi's
+  clock can go down during maintenance, and the change is a new one then.
+- What was marked stays marked. Nothing in a file can show later that the book
+  was right.
 
 The causes of a gap:
 
@@ -574,15 +586,22 @@ lines to the log. The second one comes a second later and holds counts, never a
 price or a size:
 
 ```text
-Counts for the order book of <market>. Levels only in ours: 1, only in Kalshi's: 0, with another size: 2. Changes since the last whole book: 5210, while waiting for this one: 3. Kalshi's number on the last change: 88120, on this book: 88121. Changes in the 1 s after it: 4.
+Counts for the order book of <market>. Levels only in ours: 1, only in Kalshi's: 0, with another size: 2. Changes since the last whole book: 5210, while waiting for this one: 3. Kalshi's number on the last change: 88120, on this book: 88121. Kalshi's clock on the last change: 4182057, on this book: 4182061. Changes in the 1 s after it: 4.
 ```
 
-- **No changes while waiting and none after:** the market was quiet, so the two
-  books should show the same state. Ours was probably wrong since earlier.
-- **Changes while waiting or right after:** the books may be from different
-  moments. Look whether the same market differs again at the next comparison.
+- **Both clocks the same:** ours was still another book a second later. A change
+  was lost or counted wrongly, maybe one of several with this clock.
+- **The clock on the book is higher:** it holds changes that never came one by
+  one. Either Kalshi put them into the book instead of sending them, or they were
+  lost.
+- **The clock on the book is lower:** even with the changes since, it is another
+  book than ours.
 - **Many markets at the same second:** look for one loss on the connection in
   the time since the comparison before.
+
+A line `... fresh order books were from another moment than ours` counts the
+books that differed only for that reason since the comparison before. No time is
+marked for them.
 
 ## Check on first run
 
@@ -668,6 +687,7 @@ that could not be checked. Look at each one on the first day.
 | `src/main.ts`                                 | The process: settings, signals, exit codes                                  |
 | `src/recorder.ts`                             | Puts everything together: feeds, files, copies, health, lock, nightly check |
 | `src/kalshi-feed.ts`, `src/contracts.ts`      | Order books, trades and news from Kalshi. Gaps and fresh books              |
+| `src/book-clock.ts`                           | Which of two messages about a book is newer                                 |
 | `src/following.ts`                            | Which markets to record right now                                           |
 | `src/index-feed.ts`, `src/spot-feed.ts`       | The official index, and prices from Kraken and Bitstamp                     |
 | `src/sources.ts`                              | The guard against exchanges the project may not use                         |

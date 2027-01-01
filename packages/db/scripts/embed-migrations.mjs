@@ -7,10 +7,15 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 const root = join(import.meta.dirname, "..")
+/** @param {string} path below the migrations folder */
 const read = (path) => readFileSync(join(root, "migrations", path), "utf8")
+/** @param {string} text */
 const escape = (text) => text.replace(/\\|`|\$\{/g, "\\$&")
 
-const migrations = JSON.parse(read("meta/_journal.json")).entries.map(
+/** @type {{ entries: { tag: string, when: number }[] }} */
+const journal = JSON.parse(read("meta/_journal.json"))
+
+const migrations = journal.entries.map(
   ({ tag, when }) => `  {
     tag: "${tag}",
     when: ${when},

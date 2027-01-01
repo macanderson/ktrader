@@ -6,9 +6,6 @@ import { createSettingsStore, DEFAULT_SETTINGS, readSettings } from "./settings"
 const OWNERS = "ktrader.account.owner.settings"
 
 const chosen = {
-  bankroll: 250_000_000,
-  risk: 500,
-  maxTrade: 25_000_000,
   sound: true,
   notifications: true,
   backgroundAlerts: true,
@@ -44,16 +41,6 @@ describe("readSettings", () => {
     expect(readSettings(JSON.stringify(chosen))).toEqual(chosen)
   })
 
-  it.each([
-    ["careful", 500],
-    ["standard", 1_000],
-  ])("reads the size %s from before it was a percentage", (name, share) => {
-    expect(readSettings(JSON.stringify({ ...chosen, risk: name }))).toEqual({
-      ...chosen,
-      risk: share,
-    })
-  })
-
   it.each([null, "", "{", "null", "[]", "7", '"sound"', '{"other":1}'])(
     "falls back to the defaults for %s",
     (saved) => {
@@ -63,20 +50,6 @@ describe("readSettings", () => {
 
   it("replaces only the fields that are damaged", () => {
     const damaged = [
-      { bankroll: -1 },
-      { bankroll: 0.5 },
-      { bankroll: 0 },
-      { bankroll: 1_000_001 },
-      { bankroll: "1000" },
-      { bankroll: null },
-      { risk: "bold" },
-      { risk: "toString" },
-      { risk: 0 },
-      { risk: -5_000 },
-      { risk: 12.5 },
-      { maxTrade: -10_000 },
-      { maxTrade: 9_999 },
-      { maxTrade: null },
       { sound: 1 },
       { notifications: "yes" },
       { botAlerts: 1 },
@@ -93,11 +66,6 @@ describe("readSettings", () => {
   })
 })
 
-it("keeps a share above the whole Kelly stake", () => {
-  for (const risk of [10_001, 25_000, 1_000_000])
-    expect(readSettings(JSON.stringify({ risk })).risk).toBe(risk)
-})
-
 describe("createSettingsStore", () => {
   it("saves a change, tells everyone, and finds it the next time", () => {
     const { storage } = browser()
@@ -109,12 +77,12 @@ describe("createSettingsStore", () => {
     expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, sound: true })
     expect(store.get()).toBe(store.get())
     leave()
-    store.change({ bankroll: 5_000_000 })
+    store.change({ watchFalseAlarms: "monthly" })
     expect(told).toBe(1)
     expect(createSettingsStore(storage, null, () => "owner").get()).toEqual({
       ...DEFAULT_SETTINGS,
       sound: true,
-      bankroll: 5_000_000,
+      watchFalseAlarms: "monthly",
     })
   })
 
@@ -145,16 +113,16 @@ describe("createSettingsStore", () => {
     }
     for (const storage of [null, blocked]) {
       const store = createSettingsStore(storage, null, () => "owner")
-      store.change({ risk: 500 })
-      expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, risk: 500 })
+      store.change({ botAlerts: true })
+      expect(store.get()).toEqual({ ...DEFAULT_SETTINGS, botAlerts: true })
     }
   })
 
   it("keeps nothing while nobody is signed in", () => {
     const { kept, storage } = browser()
     const store = createSettingsStore(storage, null, () => null)
-    store.change({ risk: 500 })
-    expect(store.get().risk).toBe(500)
+    store.change({ botAlerts: true })
+    expect(store.get().botAlerts).toBe(true)
     expect(store.account).toBeNull()
     expect([...kept]).toEqual([])
   })
@@ -163,7 +131,7 @@ describe("createSettingsStore", () => {
     const { kept, storage } = browser()
     let here: string | null = "owner"
     const store = createSettingsStore(storage, null, () => here)
-    store.change({ risk: 500 })
+    store.change({ botAlerts: true })
     expect([...kept.keys()]).toEqual([OWNERS])
     for (const next of [null, "somebody-else"]) {
       here = next

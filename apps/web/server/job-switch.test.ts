@@ -36,4 +36,13 @@ describe("KTRADER_JOBS", () => {
       "Set KTRADER_JOBS to on"
     )
   })
+
+  it("never tells the server beside the one with the jobs to switch them on too", () => {
+    const why = whyNotHere("minute", {
+      KTRADER_JOBS: "off",
+      KTRADER_ADDRESS: "http://jobs.ktrader.test:3000",
+    })
+    expect(why).toContain("Another server runs the scheduled jobs.")
+    expect(why).not.toContain("KTRADER_JOBS")
+  })
 })

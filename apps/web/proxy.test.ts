@@ -315,6 +315,19 @@ describe("the host name for MCP", () => {
     }
   })
 
+  it("is opened by the token made for it, which opens nothing else", async () => {
+    const own = "a-made-up-token-for-mcp-0123456789012"
+    vi.stubEnv("KTRADER_MCP_TOKEN", own)
+    const headers = { authorization: `Bearer ${own}` }
+    for (const path of ["/", "/mcp", "/api/mcp"])
+      expect((await post(HOST, path, headers)).status, path).toBe(200)
+    for (const path of ["/api/capabilities", "/api/capabilities/bot_start"])
+      expect((await post("ktrader.test", path, headers)).status).toBe(401)
+    vi.stubEnv("KTRADER_MCP_TOKEN", "short")
+    const short = { authorization: "Bearer short" }
+    expect((await post(HOST, "/mcp", short)).status).toBe(401)
+  })
+
   it("asks for the token there like anywhere else", async () => {
     for (const path of ["/", "/mcp", "/api/mcp"]) {
       const response = await post(HOST, path, {})

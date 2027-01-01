@@ -1,6 +1,9 @@
 // Which files of one stream and hour are loaded. The contract: one node for each stream and
 // hour, the one with fewer `gap` and `disconnected` notes, and the other's file where one is
 // missing. No ClickHouse in here: plan_test.go tries every rule.
+//
+// Read more widely than the contract's words, which name two notes: a break is every sign that
+// a node was away. So `stopped` counts as well (load.go, `countSQL`), and `pick` says what else.
 package main
 
 import "sort"
@@ -15,7 +18,14 @@ type unitState struct {
 	// The hour ended long ago. A node that is loaded whole then stays, and no file is read
 	// again to count its notes: reading old raw files costs money.
 	settled bool
+	// The first five minutes whose files may still be on their way: those that ended less than
+	// `onItsWay` ago. 0: none. Both recorders put a file up at the same moment, and a list sees
+	// one of them first. Such a slot is neither a break of the node that lacks it nor filled
+	// from the other node yet, or the hour's node would change with every file.
+	young uint64
 }
+
+func (s unitState) isYoung(slot uint64) bool { return s.young != 0 && slot >= s.young }
 
 type unitPlan struct {
 	// Files whose notes have to be counted before a node can be picked. When it is not empty
@@ -28,7 +38,8 @@ type unitPlan struct {
 
 // wanted gives the files to load when `node` is picked: all of its files, and for each
 // five-minute slot that it has no file of, the files of the first other node that has one.
-func wanted(files []rawFile, node string) []rawFile {
+// `young`: says of a slot whether the node's own file may still come. Nothing fills it then.
+func wanted(files []rawFile, node string, young func(slot uint64) bool) []rawFile {
 	has := map[uint64]bool{}
 	for _, f := range files {
 		if f.node == node {
@@ -37,7 +48,7 @@ func wanted(files []rawFile, node string) []rawFile {
 	}
 	filler := map[uint64]string{}
 	for _, f := range files {
-		if has[f.slot()] {
+		if has[f.slot()] || young(f.slot()) {
 			continue
 		}
 		if now, found := filler[f.slot()]; !found || f.node < now {
@@ -46,7 +57,7 @@ func wanted(files []rawFile, node string) []rawFile {
 	}
 	var want []rawFile
 	for _, f := range files {
-		if f.node == node || (!has[f.slot()] && filler[f.slot()] == f.node) {
+		if filled, found := filler[f.slot()]; f.node == node || (found && filled == f.node) {
 			want = append(want, f)
 		}
 	}
@@ -66,21 +77,32 @@ func nodesOf(files []rawFile) []string {
 	return nodes
 }
 
-// pick gives the node with the fewest breaks. A slot that a node has no file of counts as one
-// break, so a node that was away is not picked for its silence. A tie goes to `stay`, the node
-// that is loaded already, and then to the first name.
-func pick(files []rawFile, breaks map[string]uint64, stay string) string {
+// pick gives the node with the fewest breaks. A tie goes to `stay`, the node that is loaded
+// already, and then to the first name. Beside the notes that a file holds these count as one
+// break each, because the node was away and wrote no note of it:
+//
+//   - five minutes that the node has no file of, unless its file may still come (`young`);
+//   - a file that a crash cut off (`.cut`).
+func pick(files []rawFile, breaks map[string]uint64, stay string, young func(slot uint64) bool) string {
 	slots := map[uint64]bool{}
 	for _, f := range files {
-		slots[f.slot()] = true
+		if !young(f.slot()) {
+			slots[f.slot()] = true
+		}
 	}
 	best, bestScore := "", uint64(0)
 	for _, node := range nodesOf(files) {
 		score := uint64(0)
 		has := map[uint64]bool{}
 		for _, f := range files {
-			if f.node == node {
-				score += breaks[f.key]
+			if f.node != node {
+				continue
+			}
+			score += breaks[f.key]
+			if f.cut {
+				score++
+			}
+			if slots[f.slot()] {
 				has[f.slot()] = true
 			}
 		}
@@ -124,7 +146,7 @@ func planUnit(files []rawFile, everyNode bool, state unitState) unitPlan {
 			}
 		}
 		if state.settled && stay != "" {
-			if kept := wanted(files, stay); sameKeys(kept, state.held) {
+			if kept := wanted(files, stay, state.isYoung); sameKeys(kept, state.held) {
 				want = kept
 				break
 			}
@@ -138,7 +160,7 @@ func planUnit(files []rawFile, everyNode bool, state unitState) unitPlan {
 		if len(count2) > 0 {
 			return unitPlan{count: count2}
 		}
-		want = wanted(files, pick(files, state.breaks, stay))
+		want = wanted(files, pick(files, state.breaks, stay, state.isYoung), state.isYoung)
 	}
 	plan := unitPlan{}
 	keep := map[string]bool{}

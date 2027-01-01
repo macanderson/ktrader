@@ -2,7 +2,6 @@
 import { planFor } from "@ktrader/core"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import { findVersion } from "@ktrader/core/strategy/catalog"
-import { DOLLAR } from "@ktrader/core/units"
 import { saveBotHistory } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { insertMinute } from "@ktrader/db/journal"
@@ -15,7 +14,6 @@ import { prediction, run } from "@ktrader/db/testing/samples"
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
 import { saveAccount } from "../../app/api/settings/service"
-import { DEFAULT_SETTINGS } from "../../lib/settings/values"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { type Asker, invoke } from "./invoke"
@@ -63,26 +61,16 @@ it("reads the orders of the run that was asked for, or says that it is not among
   })
 })
 
-it("reads the settings in dollars and percent, and the defaults as they are", async () => {
+it("reads the settings, and the defaults as they are", async () => {
   const { saved: none, note } = await ask("settings_read", {})
   expect(none).toEqual({})
-  expect(DEFAULT_SETTINGS).toMatchObject({
-    ...{ bankroll: 100 * DOLLAR, risk: 5_000, maxTrade: 0 },
-  })
-  expect(note).toContain(
-    "a bankroll of $100, 50% of the Kelly stake, and no cap on a trade"
-  )
   expect(note).toContain("aims at one false alarm a year")
-
-  const save = (values: object) =>
-    saveAccount({ ...tools, viewer: OWNER }, { values })
-  await save({ bankroll: 500 * DOLLAR, risk: 2_500, maxTrade: 25 * DOLLAR })
+  await saveAccount(
+    { ...tools, viewer: OWNER },
+    { values: { watchTellsDoubt: true } }
+  )
   expect((await ask("settings_read", {})).saved).toEqual({
-    ...{ bankrollDollars: 500, kellySharePercent: 25, maxTradeDollars: 25 },
-  })
-  await save({ risk: "standard", maxTrade: 0 })
-  expect((await ask("settings_read", {})).saved).toEqual({
-    ...{ bankrollDollars: 500, kellySharePercent: 10, maxTradeDollars: null },
+    watchTellsDoubt: true,
   })
 })
 

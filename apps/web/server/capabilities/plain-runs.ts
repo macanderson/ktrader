@@ -1,7 +1,12 @@
 /** What a program reads of the list of bots and of a run's ledger. Reads nothing itself: `bot-list.ts` does. */
 import type { LedgerSide, LedgerTrade } from "@ktrader/core/records/run-ledger"
-import type { AgainstTest } from "@ktrader/core/strategy/against-test"
 import type { Comparison } from "@ktrader/core/strategy/compare"
+import {
+  type ContractChoice,
+  choiceWords,
+  EVERY_CONTRACT,
+  isEveryContract,
+} from "@ktrader/kalshi/contract-choice"
 import type {
   EdgeEnds,
   MonthEnds,
@@ -9,6 +14,7 @@ import type {
   ProjectedMonths,
 } from "@ktrader/core/strategy/projected-months"
 
+import { NO_STRATEGY } from "../../app/bots/against-words"
 import {
   MONTH_NOTES,
   MONTH_RANGE,
@@ -18,6 +24,7 @@ import {
 } from "../../app/bots/month-words"
 import type {
   BotLine,
+  RunAgainst,
   RunLedger,
   RunLine,
   RunPart,
@@ -79,21 +86,23 @@ const plainComparison = (profit: Comparison) =>
       }
     : profit
 
-const plainAgainst = (against: AgainstTest | null) =>
-  against && {
-    trades: against.trades && {
-      ...against.trades,
-      expected: Math.round(against.trades.expected * 10) / 10,
-      margin: Math.round(against.trades.margin * 10) / 10,
-      ratio: Math.round(against.trades.ratio * 100) / 100,
-    },
-    profit: plainComparison(against.profit),
-    money: against.money && {
-      madeDollars: inDollars(against.money.made),
-      testsPromisedDollars: inDollars(against.money.promised),
-    },
-    testedEdgeCents: averageInCents(against.testedEdge),
-  }
+const plainAgainst = (against: RunAgainst) =>
+  against === "no_strategy"
+    ? { nothingToCompare: NO_STRATEGY }
+    : against && {
+        trades: against.trades && {
+          ...against.trades,
+          expected: Math.round(against.trades.expected * 10) / 10,
+          margin: Math.round(against.trades.margin * 10) / 10,
+          ratio: Math.round(against.trades.ratio * 100) / 100,
+        },
+        profit: plainComparison(against.profit),
+        money: against.money && {
+          madeDollars: inDollars(against.money.made),
+          testsPromisedDollars: inDollars(against.money.promised),
+        },
+        testedEdgeCents: averageInCents(against.testedEdge),
+      }
 
 export const plainLine = (line: RunLine) => ({
   run: line.id,
@@ -129,13 +138,15 @@ export const plainNewest = ({
   tradesOver: totals.stats.settled,
   winPercent: inPercent(totals.stats.winRate),
   largestFallDollars: inDollars(totals.maxDrawdown),
-  againstTheTests: against && {
-    trades: against.trades?.verdict ?? null,
-    profit: against.profit.kind,
-    testsPromisedDollars: against.money
-      ? inDollars(against.money.promised)
-      : null,
-  },
+  // The list is never narrowed to contracts, so there is always a strategy.
+  againstTheTests: against !== "no_strategy" &&
+    against && {
+      trades: against.trades?.verdict ?? null,
+      profit: against.profit.kind,
+      testsPromisedDollars: against.money
+        ? inDollars(against.money.promised)
+        : null,
+    },
 })
 
 const plainMonthEnds = ({ low, middle, high }: MonthEnds) => ({
@@ -244,15 +255,23 @@ const plainLedgerTrade = (trade: LedgerTrade) => ({
 })
 
 export const plainLedger = (
-  { now, bot, runs, run }: RunLedger,
-  most: number
+  { now, bot, series, runs, run }: RunLedger,
+  most: number,
+  choice: ContractChoice = EVERY_CONTRACT
 ) => ({
   time: at(now),
   bot: bot.id,
   name: bot.name,
+  contracts: choiceWords(choice) ?? "All contracts",
+  seriesToChooseFrom: series,
   run: run && {
     ...plainLine(run),
-    monthsAgainstTheProjection: plainMonths(run.months ?? null),
+    everyContract:
+      isEveryContract(choice) || !run.every ? null : plainTotals(run.every),
+    monthsAgainstTheProjection:
+      run.against === "no_strategy"
+        ? { nothingProjected: NO_STRATEGY }
+        : plainMonths(run.months ?? null),
     strategies: run.parts.map(plainPart),
     trades: run.trades.slice(0, most).map(plainLedgerTrade),
     tradesLeftOut: Math.max(0, run.trades.length - most),

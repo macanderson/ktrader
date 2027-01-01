@@ -366,6 +366,43 @@ describe("several strategies", () => {
     })
   })
 
+  it("reads whether Kalshi's messages come in time, and nothing from a bot that does not say it", async () => {
+    const lateOf = async (): Promise<unknown> => {
+      const read = await invoke("bot_status", { bot: "real" }, asker)
+      if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+      return (read.value.value as { bot: { messagesFromKalshi: unknown } }).bot
+        .messagesFromKalshi
+    }
+    const older = { ...botStatus("live"), ...NEWEST }
+    await writeBotStatus(tools.store, REAL, older)
+    expect(await lateOf()).toBeNull()
+    await writeBotStatus(tools.store, REAL, {
+      ...older,
+      lateMessages: {
+        longestPauseMs: 9_000,
+        spell: {
+          sinceTs: Date.UTC(2026, 11, 30, 12),
+          lastTs: Date.UTC(2026, 11, 30, 12, 17),
+          lateMs: 700_000,
+          worstMs: 35_000,
+          busy: 99,
+          processor: 48,
+        },
+      },
+    })
+    expect(await lateOf()).toEqual({
+      longestPauseOfTheLastHourMs: 9_000,
+      lastLate: {
+        from: "2026-12-30T12:00:00.000Z",
+        to: "2026-12-30T12:17:00.000Z",
+        lateForMs: 700_000,
+        worstMs: 35_000,
+        threadBusyPercent: 99,
+        threadHadProcessorPercent: 48,
+      },
+    })
+  })
+
   it("reads the K scores of each setup, in the order of the card", async () => {
     const scoresOf = async (): Promise<object[]> => {
       const read = await invoke("bot_status", { bot: "paper" }, asker)

@@ -77,16 +77,29 @@ function setup(verifyMs = 0) {
         link.trades.add(ticker)
       }
     },
-    snapshot(ticker: string, yes: string[][] = [], no: string[][] = []): void {
+    /** `clock` is Kalshi's own on the message. Without it nothing says which moment a book is from. */
+    snapshot(
+      ticker: string,
+      yes: string[][] = [],
+      no: string[][] = [],
+      clock?: number
+    ): void {
       recorder.onBook(
         frame("orderbook_snapshot", {
           market_ticker: ticker,
           ...(yes.length > 0 && { yes_dollars_fp: yes }),
           ...(no.length > 0 && { no_dollars_fp: no }),
+          ...(clock !== undefined && { clock }),
         })
       )
     },
-    delta(ticker: string, side: "yes" | "no", price: string, by: string): void {
+    delta(
+      ticker: string,
+      side: "yes" | "no",
+      price: string,
+      by: string,
+      clock?: number
+    ): void {
       recorder.onBook(
         frame("orderbook_delta", {
           market_ticker: ticker,
@@ -94,6 +107,7 @@ function setup(verifyMs = 0) {
           delta_fp: by,
           side,
           ts_ms: now - 4,
+          ...(clock !== undefined && { clock }),
         })
       )
     },
@@ -585,6 +599,7 @@ describe("gaps", () => {
         "Levels only in ours: 1, only in Kalshi's: 1, with another size: 1. " +
         "Changes since the last whole book: 2, while waiting for this one: 1. " +
         "Kalshi's number on the last change: 3, on this book: 4. " +
+        "Kalshi's clock on the last change: none, on this book: none. " +
         "Changes in the 1 s after it: 1.",
     ])
     // Once is enough, and nothing stays in memory.
@@ -799,5 +814,271 @@ describe("comparing books with Kalshi", () => {
     expect(test.recorder.held).toBe(4)
     test.follow()
     expect(test.recorder.held).toBe(2)
+  })
+})
+
+describe("a fresh book from another moment than ours", () => {
+  /** One exact book at clock 100, and a comparison that is on its way. */
+  function asked() {
+    const test = setup(5 * MINUTE)
+    test.whole(A)
+    test.snapshot(A, [["0.4000", "10.00"]], [["0.6000", "5.00"]], 100)
+    test.tick(5 * MINUTE)
+    test.recorder.tick()
+    expect(test.link.refreshed).toEqual([[A]])
+    test.lines.length = 0
+    return test
+  }
+
+  /** What a reader of the file makes of it, which has to be what Kalshi has. */
+  const rebuilt = (lines: readonly Line[]) => {
+    const replay = replayBooks()
+    for (const line of lines) replay.apply(line)
+    const book = replay.book(A)
+    return (
+      book && {
+        bids: book.bids.map(({ price, qty }) => [price, qty]),
+        asks: book.asks.map(({ price, qty }) => [price, qty]),
+      }
+    )
+  }
+
+  it("marks nothing for an older one that is ours without the last changes, and keeps those changes", () => {
+    const test = asked()
+    test.delta(A, "yes", "0.4100", "3.00", 101)
+    test.delta(A, "yes", "0.4000", "-10.00", 102)
+    test.tick(20)
+    test.snapshot(
+      A,
+      [
+        ["0.4000", "10.00"],
+        ["0.4100", "3.00"],
+      ],
+      [["0.6000", "5.00"]],
+      101
+    )
+    // Taken from the older book alone, 41 cents would hold too, but 40 cents would be back.
+    test.delta(A, "yes", "0.4100", "-1.00", 103)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toEqual([])
+    expect(test.recorder.hasGap).toBe(false)
+    expect(only(test.lines, "snapshot").map(({ src }) => src)).toEqual([
+      "kalshi",
+      "checkpoint",
+    ])
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [[4_100, 200]],
+      asks: [[6_000, 500]],
+    })
+    test.tick(5 * MINUTE)
+    test.recorder.tick()
+    expect(test.logs).toEqual([
+      expect.stringContaining("1 fresh order books were from another moment"),
+    ])
+  })
+
+  it("marks nothing for a newer one once the changes that it holds have come, and counts none of them twice", () => {
+    const test = asked()
+    test.tick(20)
+    test.snapshot(A, [["0.4100", "3.00"]], [["0.6000", "5.00"]], 102)
+    expect(gapsOf(test.lines)).toEqual([])
+    test.delta(A, "yes", "0.4100", "3.00", 101)
+    test.delta(A, "yes", "0.4000", "-10.00", 102)
+    test.delta(A, "no", "0.6000", "-2.00", 103)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toEqual([])
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [[4_100, 300]],
+      asks: [[6_000, 300]],
+    })
+    // Our own copy at the top of an hour is the same.
+    test.lines.length = 0
+    test.recorder.startHour("KXBTC15M")
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [[4_100, 300]],
+      asks: [[6_000, 300]],
+    })
+  })
+
+  it("says in our own copy which changes it holds, when an hour begins before they have come", () => {
+    const test = asked()
+    test.snapshot(A, [["0.4100", "3.00"]], [["0.6000", "5.00"]], 102)
+    test.lines.length = 0
+    test.recorder.startHour("KXBTC15M")
+    test.delta(A, "yes", "0.4100", "3.00", 101)
+    test.delta(A, "yes", "0.4000", "-10.00", 102)
+    test.delta(A, "yes", "0.4100", "1.00", 103)
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [[4_100, 400]],
+      asks: [[6_000, 500]],
+    })
+  })
+
+  it("marks the time a second later when both have the same clock and no other change with it comes", () => {
+    const test = asked()
+    test.tick(20)
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 100)
+    expect(gapsOf(test.lines)).toEqual([])
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(test.lines.map(({ t }) => t)).toEqual([
+      "snapshot",
+      "gap",
+      "snapshot",
+      "resume",
+    ])
+    expect(test.lines[1]).toMatchObject({ cause: "book mismatch", fromTs: T })
+  })
+
+  it("marks nothing when the book comes between two changes with the same clock", () => {
+    const test = asked()
+    test.delta(A, "yes", "0.4000", "1.00", 101)
+    test.snapshot(
+      A,
+      [
+        ["0.4000", "11.00"],
+        ["0.4100", "2.00"],
+      ],
+      [["0.6000", "5.00"]],
+      101
+    )
+    test.delta(A, "yes", "0.4100", "2.00", 101)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toEqual([])
+    test.lines.splice(0, 1)
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [
+        [4_100, 200],
+        [4_000, 1_100],
+      ],
+      asks: [[6_000, 500]],
+    })
+  })
+
+  it("counts every change after Kalshi's clock went down while the connection stayed open", () => {
+    const test = setup(5 * MINUTE)
+    test.whole(A)
+    test.snapshot(A, [["0.4000", "10.00"]], [["0.6000", "5.00"]], 5_000)
+    test.tick(2 * MINUTE)
+    test.delta(A, "yes", "0.4000", "5.00", 10)
+    const now = { bids: [[4_000, 1_500]], asks: [[6_000, 500]] }
+    expect(rebuilt(test.lines)).toEqual(now)
+    const before = test.lines.length
+    test.recorder.startHour("KXBTC15M")
+    expect(rebuilt(test.lines.slice(before))).toEqual(now)
+    // The next comparison goes by the new clock.
+    test.tick(3 * MINUTE)
+    test.recorder.tick()
+    expect(test.link.refreshed).toEqual([[A]])
+    test.snapshot(A, [["0.4000", "15.00"]], [["0.6000", "5.00"]], 10)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines.slice(before))).toEqual([])
+    expect(test.logs).toEqual([])
+  })
+
+  it("marks the time when an older one differs in more than the changes since", () => {
+    const test = asked()
+    test.delta(A, "yes", "0.4100", "3.00", 101)
+    test.tick(20)
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 100)
+    expect(test.lines.map(({ t }) => t)).toEqual([
+      "delta",
+      "gap",
+      "snapshot",
+      "snapshot",
+      "resume",
+    ])
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [
+        [4_100, 300],
+        [4_000, 900],
+      ],
+      asks: [[6_000, 500]],
+    })
+  })
+
+  it.each([
+    ["a second later when nothing explains a newer one", "tick"],
+    ["with the next change after it", "delta"],
+    ["when the connection is lost meanwhile", "lose"],
+    ["when the recorder stops meanwhile", "stop"],
+    ["when the market is dropped meanwhile", "drop"],
+  ] as const)("marks the time %s", (_, then) => {
+    const test = asked()
+    test.tick(20)
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 105)
+    expect(gapsOf(test.lines)).toEqual([])
+    if (then === "tick") {
+      test.tick(SECOND - 1)
+      test.recorder.tick()
+      expect(gapsOf(test.lines)).toEqual([])
+      test.tick(1)
+      test.recorder.tick()
+    } else if (then === "delta") test.delta(A, "yes", "0.4000", "1.00", 106)
+    else if (then === "lose") test.recorder.lose("lost connection", test.now())
+    else if (then === "stop") test.recorder.stop()
+    else test.recorder.follow([])
+    expect(gapsOf(test.lines)[0]).toMatchObject({
+      cause: "book mismatch",
+      scope: A,
+      fromTs: T,
+      seenTs: test.now(),
+    })
+    expect(only(test.lines, "resume")[0]).toMatchObject({ toTs: test.now() })
+    expect(test.logs[0]).toContain("had drifted from Kalshi's")
+    if (then !== "delta" && then !== "tick") return
+    // After the gap the file holds the book again, and the next change goes on from there.
+    if (then === "tick") test.delta(A, "yes", "0.4000", "1.00", 106)
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [[4_000, 1_000]],
+      asks: [[6_000, 500]],
+    })
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(test.logs[1]).toContain(
+      "Kalshi's clock on the last change: 100, on this book: 105."
+    )
+  })
+
+  it("marks the time when a change that a newer one holds does not fit ours", () => {
+    const test = asked()
+    test.snapshot(A, [["0.4000", "10.00"]], [["0.6000", "5.00"]], 102)
+    expect(gapsOf(test.lines)).toEqual([])
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 105)
+    test.delta(A, "yes", "0.5500", "-1.00", 104)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toHaveLength(1)
+  })
+
+  it("reads a book again after a change that did not fit, without losing what came while it was on its way", () => {
+    const test = setup()
+    test.whole(A)
+    test.snapshot(A, [["0.4000", "10.00"]], [["0.6000", "5.00"]], 100)
+    test.delta(A, "yes", "0.5500", "-4.00", 101)
+    test.delta(A, "yes", "0.4000", "2.00", 102)
+    test.tick(50)
+    test.snapshot(
+      A,
+      [
+        ["0.4000", "10.00"],
+        ["0.5500", "6.00"],
+      ],
+      [["0.6000", "5.00"]],
+      100
+    )
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [
+        [5_500, 200],
+        [4_000, 1_200],
+      ],
+      asks: [[6_000, 500]],
+    })
+    expect(test.recorder.hasGap).toBe(false)
+    expect(test.recorder.held).toBe(3)
   })
 })

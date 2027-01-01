@@ -9,14 +9,16 @@ import { URL } from "node:url"
 
 import { expect, it } from "vitest"
 
-/** The first thread with all paper bots. */
-const FIRST_THREAD = 100
+/** A thread of `PAPER_BOTS_A_THREAD` paper bots (src/crew.ts), and how many of these threads the docs promise room for. */
+const [PAPER_THREAD, PAPER_THREADS] = [100, 5]
 /** Every bot with real money has a thread of its own. */
 const THREAD = 40
 /** `HEAP_MB` in src/self-learning-process.ts says what is in it. */
 const LEARNER = 330
 /** For so many bots with real money the docs promise that it is enough. */
 const BOTS = 12
+/** What one bot process takes for the bots that the docs promise, without the learner. */
+const ONE_BOT = PAPER_THREADS * PAPER_THREAD + BOTS * THREAD
 /** What a `c8g.xlarge` has for programs, and what its system and Docker take of that. */
 const [SERVER, SYSTEM] = [7_700, 300]
 /** An update runs the old bot and the new one side by side for a minute or two. */
@@ -30,10 +32,10 @@ const limitsIn = (text) =>
     ([, size, unit]) => Number(size) * (unit === "g" ? 1_024 : 1)
   )
 
-it("has room for a dozen bots with real money beside the process that learns", async () => {
+it("has room for a dozen bots with real money and fifty paper bots beside the process that learns", async () => {
   const [limit, ...more] = limitsIn(await read("ktrader-bot@.service"))
   expect(more).toEqual([])
-  expect(limit).toBeGreaterThanOrEqual(FIRST_THREAD + BOTS * THREAD + LEARNER)
+  expect(limit).toBeGreaterThanOrEqual(ONE_BOT + LEARNER)
 
   // The recorder may share the server, the sign of life runs once a minute, and all of it fits.
   const [heartbeat = NaN] = limitsIn(await read("ktrader-bot.sh"))
@@ -46,6 +48,14 @@ it("has room for a dozen bots with real money beside the process that learns", a
   expect(
     SYSTEM + BOTS_IN_UPDATE * limit + recorder + heartbeat
   ).toBeLessThanOrEqual(SERVER)
+})
+
+it("moves the bot only when a second one of that size fits beside the first", async () => {
+  const script = await read("ktrader-bot.sh")
+  const room = Number(/^ROOM=(\d+)$/m.exec(script)?.[1])
+  expect(room).toBe(ONE_BOT)
+  // A full server still has that much without any swap, so it never keeps an update away for good.
+  expect(room).toBeLessThanOrEqual(SERVER - SYSTEM - ONE_BOT - LEARNER)
 })
 
 it("starts in CI with as much as on the server", async () => {

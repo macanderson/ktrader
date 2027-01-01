@@ -14,10 +14,11 @@ import type { Exchange } from "@ktrader/feeds/exchanges/exchange"
 import { fakeSockets } from "@ktrader/feeds/exchanges/fake-socket"
 import type { FakeSocket } from "@ktrader/feeds/exchanges/fake-socket"
 import type { Candle } from "@ktrader/kalshi/normalize"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseManifest } from "./archive"
 import type { Manifest } from "./archive"
+import { ContractRecorder } from "./contracts"
 import {
   DAY,
   fileName,
@@ -742,6 +743,28 @@ describe("when the disk is nearly full", () => {
 })
 
 describe("stopping and starting", () => {
+  it("writes what it settles about the books as it stops before the last line", async () => {
+    const test = await run()
+    await flowing(test)
+    const settle = vi
+      .spyOn(ContractRecorder.prototype, "stop")
+      .mockImplementation(function (this: ContractRecorder) {
+        // Any line will do.
+        this.unlist("lost connection", null)
+      })
+    try {
+      await test.recorder.stop("a test")
+      expect(
+        test
+          .wal(FAMILY)
+          .slice(-2)
+          .map(({ t }) => t)
+      ).toEqual(["gap", "stop"])
+    } finally {
+      settle.mockRestore()
+    }
+  })
+
   it("stops cleanly: a last line in every file, everything on disk, the lock given back", async () => {
     const test = await run()
     await flowing(test)
@@ -966,10 +989,10 @@ describe("an index that Kalshi does not send", () => {
 })
 
 describe("exchanges this project may not use", () => {
-  const coinbase: Exchange = {
-    id: "coinbase",
-    label: "Coinbase",
-    url: "wss://advanced-trade-ws.coinbase.com",
+  const gemini: Exchange = {
+    id: "gemini",
+    label: "Gemini",
+    url: "wss://api.gemini.com/v2/marketdata",
     subscribe: [],
     silenceMs: 10_000,
     read: () => null,
@@ -1015,9 +1038,9 @@ describe("exchanges this project may not use", () => {
         timing: PATIENT,
       })
     const connections = test.exchange.connections
-    await expect(start(() => [coinbase])).rejects.toThrow(ForbiddenSourceError)
-    await expect(start(() => [coinbase])).rejects.toThrow(
-      "Prices from coinbase must never be recorded. Remove it from the recorder's setup."
+    await expect(start(() => [gemini])).rejects.toThrow(ForbiddenSourceError)
+    await expect(start(() => [gemini])).rejects.toThrow(
+      "Prices from gemini must never be recorded. Remove it from the recorder's setup."
     )
     expect(sockets.made).toEqual([])
     expect(test.sockets).toHaveLength(made)

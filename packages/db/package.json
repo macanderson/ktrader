@@ -20,6 +20,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests --testTimeout 60000",
+    "migrate": "tsx scripts/migrate.ts",
     "migrate-live": "tsx scripts/migrate-live.ts"
   },
   "dependencies": {
