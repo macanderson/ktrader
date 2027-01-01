@@ -3,10 +3,17 @@
  * It has a connection of its own, so that a doubt about its channel never
  * touches the order books.
  *
- * Only Bitcoin's name on this channel, BRTI, was ever seen. If Kalshi does not
- * accept the names of the other coins, the feed goes on with BRTI alone and
- * says so. Once it has accepted them all, they are asked for from then on: a
+ * Kalshi takes a name that it sends nothing for without a word, so each coin is
+ * watched by itself. If it ever turns the names down, the feed goes on with the
+ * first half of them, down to Bitcoin's alone, and says so. Once it has accepted
+ * a list, all of them or what was left, that list is asked for from then on: a
  * later refusal says nothing about the names.
+ *
+ * A coin outside `COINS` without an index is a note in health and not a problem: its
+ * order books are recorded all the same. An update at the server is taken back when
+ * health has a problem that it did not have before (`comes_up` in
+ * deploy/aws/ktrader-recorder.sh), so one index that Kalshi does not send would hold
+ * up every later version.
  */
 import type { Agent } from "node:http"
 
@@ -16,7 +23,7 @@ import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 import { asRow } from "@ktrader/kalshi/wire"
 import type { Frame } from "@ktrader/kalshi/wire"
 
-import { INDEX_STREAM } from "./families"
+import { INDEX_STREAM, needsIndex } from "./families"
 import { SECOND } from "./format"
 import type { GapCause, Line } from "./format"
 import { Gaps } from "./gaps"
@@ -28,13 +35,13 @@ import type { Log } from "./log"
 const CHANNEL = "cfbenchmarks_value"
 /** The index comes once a second. This long without it is a gap. */
 const QUIET = 5 * SECOND
-/** How long Kalshi gets to accept all the names before the feed goes on with the first one. */
+/** How long Kalshi gets to accept all the names before the feed goes on with half of them. */
 const ACCEPT_WITHIN = 20 * SECOND
 
 export interface IndexFeedOptions {
   credentials: KalshiCredentials
   url: string
-  /** Kalshi's name for each coin's index. The first one is the one known to work. */
+  /** Kalshi's name for each coin's index. Those known to work come first. */
   ids: Readonly<Record<string, string>>
   write: (stream: string, line: Line) => void
   now: () => number
@@ -51,6 +58,8 @@ export interface IndexFeedStatus {
   /** When each coin's index last arrived. */
   lastTs: Record<string, number | null>
   problems: string[]
+  /** What is missing of the coins that are recorded without an index when Kalshi has none. */
+  notes: string[]
 }
 
 export class IndexFeed {
@@ -60,8 +69,8 @@ export class IndexFeed {
   private connection: Connection
   /** The coins whose names are asked for. Fewer than all after Kalshi turned the others down. */
   private asked: string[]
-  /** Kalshi took all the names once, so they are right. */
-  private acceptedAll = false
+  /** Kalshi took the names in `asked` once, so they are right. It ends the falling back for good. */
+  private accepted = false
   private unacceptedSince: number | null = null
   private startedTs = 0
   private paused = false
@@ -129,8 +138,7 @@ export class IndexFeed {
             now
           )
       }
-    if (connection.has(CHANNEL) && this.asked.length === this.coins.length)
-      this.acceptedAll = true
+    if (connection.has(CHANNEL)) this.accepted = true
     const waiting =
       connection.isOpen &&
       !connection.has(CHANNEL) &&
@@ -141,7 +149,7 @@ export class IndexFeed {
       this.unacceptedSince !== null &&
       now - this.unacceptedSince >= ACCEPT_WITHIN &&
       this.asked.length > 1 &&
-      !this.acceptedAll
+      !this.accepted
     )
       this.fallBack()
   }
@@ -150,6 +158,7 @@ export class IndexFeed {
     const now = this.options.now()
     const { ids } = this.options
     const problems: string[] = []
+    const notes: string[] = []
     const late = this.coins.filter(
       (coin) => now - (this.seen.get(coin) ?? this.startedTs) > QUIET
     )
@@ -157,24 +166,36 @@ export class IndexFeed {
       problems.push(
         "This API key may not read the official index. Ask Kalshi for access to it."
       )
-    else if (this.asked.length < this.coins.length)
-      problems.push(
-        `Kalshi did not accept the index names ${this.coins
-          .filter((coin) => !this.asked.includes(coin))
-          .map((coin) => ids[coin])
-          .join(", ")}. Only ${this.asked
-          .map((coin) => ids[coin])
-          .join(
-            ", "
-          )} is recorded. Set RECORDER_INDEX_IDS to the right names and start again.`
-      )
-    else if (late.length > 0)
-      problems.push(`The official index of ${late.join(", ")} is not arriving.`)
+    else
+      for (const needed of [true, false]) {
+        const mine = this.coins.filter((coin) => needsIndex(coin) === needed)
+        const refused = mine.filter((coin) => !this.asked.includes(coin))
+        const quiet = mine.filter(
+          (coin) => late.includes(coin) && !refused.includes(coin)
+        )
+        const words: string[] = []
+        if (refused.length > 0)
+          words.push(
+            `Kalshi did not accept the index names ${refused.map((coin) => ids[coin]).join(", ")}. Set RECORDER_INDEX_IDS to the right names and start again.`
+          )
+        if (quiet.length > 0)
+          words.push(
+            `The official index of ${quiet.join(", ")} is not arriving.`
+          )
+        if (needed) problems.push(...words)
+        else
+          notes.push(
+            ...words.map(
+              (one) => `${one} The order books are recorded all the same.`
+            )
+          )
+      }
     return {
       lastTs: Object.fromEntries(
         this.coins.map((coin) => [coin, this.seen.get(coin) ?? null])
       ),
       problems,
+      notes,
     }
   }
 
@@ -259,16 +280,17 @@ export class IndexFeed {
       : breakCause(this.connection, CHANNEL, now)
   }
 
-  /** Kalshi keeps turning the subscription down. Go on with the one name that is known to work. */
+  /** Kalshi keeps turning the subscription down. Go on with the first half, down to the one name in front. */
   private fallBack(): void {
-    const [first] = this.asked
-    if (first === undefined) return
+    const half = this.asked.slice(0, Math.floor(this.asked.length / 2))
+    const names = (coins: readonly string[]): string =>
+      coins.map((coin) => this.options.ids[coin]).join(", ")
     this.options.log(
       "warn",
-      `Kalshi did not accept the index names ${this.asked.map((coin) => this.options.ids[coin]).join(", ")}. Going on with ${this.options.ids[first]} alone.`
+      `Kalshi did not accept the index names ${names(this.asked)}. Going on with ${names(half)} alone.`
     )
     this.unacceptedSince = null
-    this.asked = [first]
+    this.asked = half
     this.connection.stop()
     this.connection = this.connect()
     this.connection.start()
