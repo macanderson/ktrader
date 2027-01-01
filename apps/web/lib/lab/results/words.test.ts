@@ -4,6 +4,7 @@ import {
   barWords,
   countOfDays,
   luckWords,
+  partWords,
   sampleWords,
   untilWords,
   valueWords,
@@ -33,17 +34,27 @@ it("says how many days, and until when", () => {
     "Not written down",
   ])
   const one = { id: "a", title: "A", subject: "a", waitsFor: null }
-  const until = (what: "start" | "step" | "data") =>
+  const until = (what: "start" | "step" | "data", isOver = false) =>
     untilWords({
       ...{ ...one, state: "running" },
-      until: { day: "2027-01-20", what },
+      until: { day: "2027-01-20", what, isOver },
     })
   expect(until("start")).toBe("Begins on Jan 20, 2027 or later")
   expect(until("step")).toBe("Next step on Jan 20, 2027 or later")
   expect(until("data")).toBe("Collects data until Jan 20, 2027")
+  expect(until("step", true)).toBe("Next step was due on Jan 20, 2027")
+  expect(until("data", true)).toBe("Data ended on Jan 20, 2027")
   expect(untilWords({ ...one, state: "running", until: null })).toBe(
     "No end written down"
   )
+})
+
+it("says how many there are, and how many of them are here", () => {
+  expect(partWords({ all: 1, first: [1] }, "result")).toBe("1 result")
+  expect(partWords({ all: 3, first: [1, 2, 3] }, "experiment")).toBe(
+    "3 experiments"
+  )
+  expect(partWords({ all: 9, first: [1, 2] }, "result")).toBe("2 of 9 results")
 })
 
 it("says a bar, what was measured against it, and on how much", () => {

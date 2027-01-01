@@ -30,6 +30,7 @@ research results, and that the whole is optimized for agents.
   capability to call.
 - The strongest evidence comes first: measured by the lab, then registered before its result, then the
   old record. Within each, the lowest share of luck, then the most days. The size of a growth plays no part.
+  Luck told in words is shown and not compared, so such a result stands below those with a share.
 - A line of an old study is no question of its own, so it is counted with its study.
 - What the seal keeps from an agent is withheld before anything is counted or put in order.
 

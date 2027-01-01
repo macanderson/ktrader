@@ -12,7 +12,15 @@ import {
   standingJudge,
 } from "@ktrader/core/experiments"
 import type { LabExperiment } from "@ktrader/core/lab-overview"
-import { and, asc, eq, getTableColumns, isNull, sql } from "drizzle-orm"
+import {
+  and,
+  asc,
+  eq,
+  getTableColumns,
+  isNull,
+  sql,
+  type SQL,
+} from "drizzle-orm"
 
 import type { Db } from "./client"
 import { type NoExperimentRegistry, orNoRegistry } from "./experiments"
@@ -21,16 +29,17 @@ import { omit } from "./rows"
 import { experimentReadings, experiments, experimentSteps } from "./schema"
 import type { Viewer } from "./viewer"
 
-/** What migration 0017 added is read out of the whole row: before it, a query that names such a column fails. */
-const WHOLE_ROW = sql`to_jsonb(${sql.identifier("experiments")})`
+const { result: RESULT } = experiments
+const BLANKS = " \n\r\t"
 
-/** No long text is among them: with all of them the rows are megabytes. */
+/** Only the beginning of a result: its first line is what is shown, and whole they are megabytes. */
 const COLUMNS = {
   id: experiments.id,
   title: experiments.title,
   subject: experiments.subject,
   status: experiments.status,
   verdict: experiments.verdict,
+  result: sql<string | null>`left(ltrim(${RESULT}, ${BLANKS}), 300)`,
   luck: experiments.luck,
   percentADay: experiments.percentADay,
   followed: experiments.followed,
@@ -38,9 +47,30 @@ const COLUMNS = {
   imported: experiments.imported,
   createdTs: experiments.createdTs,
   updatedTs: experiments.updatedTs,
-  notBefore: sql<string | null>`${WHOLE_ROW} ->> 'not_before'`,
-  waitsFor: sql<string | null>`${WHOLE_ROW} ->> 'waits_for'`,
 }
+
+type PlanColumns = Record<"notBefore" | "waitsFor", SQL<string | null>>
+const PLAN_COLUMNS: PlanColumns = {
+  notBefore: sql`${experiments.notBefore}::text`,
+  waitsFor: sql`${experiments.waitsFor}`,
+}
+/** Before migration 0017 a query that names one of them fails. */
+const NO_PLAN_COLUMNS: PlanColumns = {
+  notBefore: sql`null::text`,
+  waitsFor: sql`null::text`,
+}
+
+const experimentsOf = (
+  db: Db,
+  { userId }: Viewer,
+  plan: PlanColumns
+): Promise<LabExperiment[]> =>
+  db
+    .select({ ...COLUMNS, ...plan })
+    .from(experiments)
+    .where(eq(experiments.userId, userId))
+    .orderBy(asc(experiments.id))
+    .then((rows) => rows)
 
 export interface LabRecord {
   experiment: LabExperiment
@@ -82,15 +112,15 @@ export const listLabRecords = (
 ): Promise<LabRecord[] | NoExperimentRegistry> =>
   orNoRegistry(
     (async (): Promise<LabRecord[]> => {
-      const [rows, judges, steps] = await Promise.all([
-        db
-          .select(COLUMNS)
-          .from(experiments)
-          .where(eq(experiments.userId, viewer.userId))
-          .orderBy(asc(experiments.id)),
+      const [planned, judges, steps] = await Promise.all([
+        unlessMissing(experimentsOf(db, viewer, PLAN_COLUMNS), "none"),
         unlessMissing(judgesOf(db, viewer), "none"),
         unlessMissing(nextStepsOf(db, viewer), "none"),
       ])
+      const rows =
+        planned === "none"
+          ? await experimentsOf(db, viewer, NO_PLAN_COLUMNS)
+          : planned
       const judging = new Map<string, ExperimentReading[]>()
       if (judges !== "none")
         for (const one of judges)

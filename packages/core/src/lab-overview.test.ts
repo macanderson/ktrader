@@ -30,7 +30,8 @@ const row = (
 ): LabRow => ({
   experiment: {
     ...{ id, title: `The sample ${id}`, subject: "sample-rule" },
-    ...{ status: "planned", verdict: null, luck: null, percentADay: null },
+    ...{ status: "planned", verdict: null, result: null, luck: null },
+    percentADay: null,
     ...{ followed: null, imported: null, notBefore: null, waitsFor: null },
     data: { source: "made-up books", from: "2026-11-01", to: "2026-11-30" },
     ...{ createdTs: NOW - 10 * DAY, updatedTs: NOW - 5 * DAY },
@@ -86,9 +87,24 @@ describe("what held up and is not used yet", () => {
     ])
   })
 
-  it("says how each one was measured", () => {
+  it("does not compare luck that is told in words, and puts it below a share", () => {
     const { unused } = overview([
-      row("read", { ...passes, percentADay: 0.4, luck: "1 in 25." }, {}),
+      row("words", { ...passes, luck: "1 in 1000." }, { luckShare: null }),
+      row("share", passes, { luckShare: 0.9, sampleDays: 1 }),
+    ])
+    expect(ids(unused)).toEqual(["share", "words"])
+  })
+
+  it("says what was found in its first line, and how each one was measured", () => {
+    const { unused } = overview([
+      row(
+        "read",
+        {
+          ...{ ...passes, percentADay: 0.4, luck: "1 in 25." },
+          result: "\n  It earned 1 cent. \nA second line.",
+        },
+        {}
+      ),
       row("older", {
         ...passes,
         imported: old,
@@ -98,10 +114,11 @@ describe("what held up and is not used yet", () => {
     expect(unused.first).toMatchObject([
       {
         ...{ percentADay: 0.4, luckShare: 0.04, luck: "1 in 25." },
+        finding: "It earned 1 cent.",
         ...{ versionsTried: 3, days: 28, evidence: "measured", ts: NOW },
       },
       {
-        ...{ luckShare: null, versionsTried: null, days: null },
+        ...{ luckShare: null, versionsTried: null, days: null, finding: null },
         ...{ evidence: "old_record", ts: NOW - 10 * DAY },
       },
     ])
@@ -109,38 +126,70 @@ describe("what held up and is not used yet", () => {
 })
 
 describe("what has no answer yet", () => {
-  it("stands in the order in which it wants somebody, with the day it goes on", () => {
+  it("stands in the order in which it wants somebody, with the day it goes on or was due", () => {
     const made = { source: "made-up books", from: "2026-12-01" }
-    const { open } = overview([
-      row("can-begin"),
-      row("begins-today", { notBefore: "2026-12-28" }),
-      row("begins-later", { notBefore: "2027-01-20" }),
-      row("begins-sooner", { notBefore: "2026-12-29" }),
-      row("waits", { waitsFor: "The sample feed.", notBefore: "2026-12-01" }),
-      row("runs", { status: "running" }),
-      row("collects", {
-        status: "running",
-        data: { ...made, to: "2027-01-05" },
-      }),
-      row("has-a-step", { status: "running" }, null, {
-        nextStep: {
-          ...{ experimentId: "has-a-step", n: 2, text: "Judge" },
-          ...{ notBefore: "2027-01-03", doneTs: null },
-        },
-      }),
-      row("was-read", { status: "running" }, {}),
-      row("over", fails),
-      row("called-off", { status: "abandoned" }),
-    ])
-    expect(open.all).toBe(9)
+    const step = (id: string, notBefore: string | null) => ({
+      nextStep: {
+        ...{ experimentId: id, n: 2, text: "Judge", notBefore },
+        doneTs: null,
+      },
+    })
+    const { open } = overview(
+      [
+        row("can-begin"),
+        row("begins-today", { notBefore: "2026-12-28" }),
+        row("begins-later", { notBefore: "2027-01-20" }),
+        row("begins-sooner", { notBefore: "2026-12-29" }),
+        row("waits", { waitsFor: "The sample feed.", notBefore: "2026-12-01" }),
+        row("runs", { status: "running", data: { ...made, to: null } }),
+        row("data-ended", { status: "running" }),
+        row(
+          "step-without-a-day",
+          { status: "running", data: { ...made, to: "2026-12-27" } },
+          null,
+          step("step-without-a-day", null)
+        ),
+        row(
+          "step-was-due",
+          { status: "running", data: { ...made, to: "2027-01-05" } },
+          null,
+          step("step-was-due", "2026-12-20")
+        ),
+        row("ends-today", {
+          status: "running",
+          data: { ...made, to: "2026-12-28" },
+        }),
+        row("collects", {
+          status: "running",
+          data: { ...made, to: "2027-01-05" },
+        }),
+        row(
+          "has-a-step",
+          { status: "running" },
+          null,
+          step("has-a-step", "2027-01-03")
+        ),
+        row("was-read", { status: "running" }, {}),
+        row("was-read-sealed", { status: "running" }, {}, { isWithheld: true }),
+        row("over", fails),
+        row("called-off", { status: "abandoned" }),
+      ],
+      20
+    )
+    expect(open.all).toBe(14)
     expect(
       open.first.map(({ id, state, until }) => [
         id,
         state,
-        until && `${until.what} ${until.day}`,
+        until && `${until.what} ${until.day}${until.isOver ? " over" : ""}`,
       ])
     ).toEqual([
+      ["data-ended", "running", "data 2026-11-30 over"],
+      ["step-was-due", "running", "step 2026-12-20 over"],
+      ["step-without-a-day", "running", "data 2026-12-27 over"],
       ["was-read", "decide", null],
+      ["was-read-sealed", "owner", null],
+      ["ends-today", "running", "data 2026-12-28"],
       ["has-a-step", "running", "step 2027-01-03"],
       ["collects", "running", "data 2027-01-05"],
       ["runs", "running", null],
@@ -215,6 +264,9 @@ it("tells as many as it is asked for, and counts all of them", () => {
   const told = overview(rows, 2)
   expect(told.unused).toMatchObject({ all: 12 })
   expect(told.unused.first).toHaveLength(2)
+  const whole = labOverview(rows, { now: NOW, most: 2, isUnusedWhole: true })
+  expect(whole.unused.first).toHaveLength(12)
+  expect(whole.newest.first).toHaveLength(2)
   expect(told.newest.first).toHaveLength(2)
   expect(told.subjects.all).toBe(12)
   expect(told.subjects.first).toHaveLength(4)
@@ -223,7 +275,7 @@ it("tells as many as it is asked for, and counts all of them", () => {
 it("puts a withheld result into no group that would tell its verdict", () => {
   const withheld = row(
     "kept",
-    { status: "done" },
+    { status: "done", result: "Not shown." },
     { luckShare: null },
     { isWithheld: true }
   )
@@ -233,7 +285,7 @@ it("puts a withheld result into no group that would tell its verdict", () => {
     ...{ tried: 2, heldUp: 1, failed: 0, cannotTell: 0, withheld: 1 },
   })
   expect(told.newest.first).toMatchObject([
-    { id: "kept", verdict: null, isWithheld: true },
+    { id: "kept", verdict: null, isWithheld: true, finding: null },
     { id: "open", isWithheld: false },
   ])
 })

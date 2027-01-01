@@ -7,7 +7,11 @@ import { afterAll, beforeAll, expect, it } from "vitest"
 import { type Db, ensureSchema } from "./client"
 import { addReading } from "./experiment-readings"
 import { finishStep, setSteps } from "./experiment-steps"
-import { recordExperimentResult, registerExperiment } from "./experiments"
+import {
+  NO_EXPERIMENT_REGISTRY,
+  recordExperimentResult,
+  registerExperiment,
+} from "./experiments"
 import { importExperiments } from "./experiments-import"
 import { listLabRecords } from "./lab-records"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
@@ -63,7 +67,12 @@ it("has every experiment with the reading that judged it and its next step", asy
     db,
     owner,
     experimentId,
-    { status: "done", verdict: "passes", result: "A long text.", luck: "x" },
+    {
+      status: "done",
+      verdict: "passes",
+      luck: "x",
+      result: `\n The finding.\n${"A long text. ".repeat(100)}The end.`,
+    },
     NOW + 1
   )
   await importExperiments(
@@ -89,6 +98,9 @@ it("has every experiment with the reading that judged it and its next step", asy
       nextStep: { n: 2, text: "Judge", notBefore: "2026-12-31" },
     },
   ])
-  // The long texts stay in the database.
-  expect(JSON.stringify(records)).not.toContain("A long text.")
+  // The long texts stay in the database, but for the beginning of the result.
+  const [, sample] = records === NO_EXPERIMENT_REGISTRY ? [] : records
+  expect(sample?.experiment.result).toMatch(/^The finding\.\nA long text\./)
+  expect(sample?.experiment.result).toHaveLength(300)
+  expect(JSON.stringify(records)).not.toContain("The end.")
 })

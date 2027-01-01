@@ -9,6 +9,7 @@ import {
   labOverview,
   type LabOverview,
   type LabResult,
+  type OverviewAsked,
 } from "@ktrader/core/lab-overview"
 import { listLabRecords, NO_EXPERIMENT_REGISTRY } from "@ktrader/db"
 
@@ -23,12 +24,6 @@ import {
 import { type Reader, yes } from "./handler"
 import { at } from "./plain"
 import { partsShownTo } from "./sealed-experiments"
-
-export interface OverviewAsked {
-  now: number
-  /** How many experiments of each group. */
-  most: number
-}
 
 export async function overviewOf(
   asked: OverviewAsked,
@@ -57,6 +52,7 @@ export async function overviewOf(
 
 /** The most letters of a title and of any other text in a line. The id leads to the whole. */
 const TITLE = 90
+const FINDING = 100
 const TEXT = 60
 
 /** What nobody wrote down is left out of a line: an agent pays for every word. */
@@ -73,6 +69,7 @@ const resultLine = (one: LabResult) =>
     title: clipped(one.title, TITLE),
     subject: one.subject,
     verdict: one.isWithheld ? "not shown to an agent" : one.verdict,
+    finding: one.finding && clipped(one.finding, FINDING),
     percentADay: one.percentADay,
     luckAlone: one.luckShare ?? clippedLine(one.luck),
     versionsTried: one.versionsTried,
@@ -94,7 +91,9 @@ const openLine = ({ id, title, subject, state, until, waitsFor }: LabOpen) =>
     title: clipped(title, TITLE),
     subject,
     state,
-    ...(until && { [UNTIL[until.what]]: until.day }),
+    ...(until && {
+      [(until.isOver ? WAS_DUE : UNTIL)[until.what]]: until.day,
+    }),
     waitsFor: clippedLine(waitsFor),
   })
 
@@ -103,6 +102,12 @@ const UNTIL = {
   start: "notBefore",
   step: "nextStepNotBefore",
   data: "dataUntil",
+} as const
+/** The same for a day that has passed. */
+const WAS_DUE = {
+  ...UNTIL,
+  step: "overdueNextStepWasDue",
+  data: "overdueDataEnded",
 } as const
 
 const clippedLine = (text: string | null): string | null => {
@@ -113,8 +118,8 @@ const clippedLine = (text: string | null): string | null => {
 /** What to call after each group. The ids are in its lines. */
 export const NEXT = {
   heldUpAndUnused:
-    'experiment_read {"id":"<id>"}, then candidate_write for a rule that new days can judge. All that held up: experiments_list {"verdict":"passes"}',
-  open: 'experiment_read {"id":"<id>"}, and experiment_record_result for one to decide. All of them: experiments_list {"status":"running"} and {"status":"planned"}',
+    'experiment_read {"id":"<id>"}, then candidate_write for a rule that new days can judge. For one that is in use already, write it down: experiment_record_result {"id":"<id>","status":"done","followed":{"kind":"candidate","what":"<its id>"}}, or the kind version or change. More of them: lab_overview {"most":50}',
+  open: 'experiment_read {"id":"<id>"}, and experiment_record_result for one to decide. Leave "owner" to the owner: you would be refused. All of them: experiments_list {"status":"running"} and {"status":"planned"}',
   newest:
     'experiment_read {"id":"<id>"}. All of them: experiments_list {"status":"done"}',
   subjects:

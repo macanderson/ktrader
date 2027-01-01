@@ -1,7 +1,11 @@
 /** The addresses of the Lab. Those of its experiments and changes come from `experiments/address.ts`. */
 import type { Route } from "next"
 
-import { changesPath, experimentsPath } from "./experiments/address"
+import {
+  changesPath,
+  experimentsPath,
+  type Params,
+} from "./experiments/address"
 
 export type LabTab =
   "results" | "experiments" | "changes" | "strategies" | "odds"
@@ -20,6 +24,12 @@ export const labTabAt = (pathname: string): LabTab =>
 
 const withPractice = (path: string, practice: boolean): Route =>
   (practice ? `${path}?practice=` : path) as Route
+
+/** Every result that held up and is not used yet, in the order of its evidence. */
+export const unusedPath = (practice = false): Route =>
+  `/lab?show=unused${practice ? "&practice=" : ""}` as Route
+
+export const isUnusedAsked = ({ show }: Params): boolean => show === "unused"
 
 export const labStrategyPath = (id: string, practice = false): Route =>
   withPractice(`/lab/strategies/${id}`, practice)

@@ -187,7 +187,9 @@ experiment holds a question, and many trials can belong to one.
 **Begin with `lab_overview`** to plan research or to say what was found. Each group says how many there are,
 has the ids of the first ones, and names the next capability to call. `most` asks for more.
 `packages/core/src/lab-overview.ts` says what is in each group and in which order: the strongest evidence
-first, never the largest growth. A result from the sealed weeks is counted as `withheld` and stands in no group
+first, never the largest growth. A result counts as used once `followed` says what came of it, so one in
+use without that note stands among the unused. An experiment that is overdue comes first among the open ones.
+A result from the sealed weeks is counted as `withheld` and stands in no group
 that would tell its verdict.
 
 **Look first.** An agent calls `experiments_list` before it plans a study, and registers the study

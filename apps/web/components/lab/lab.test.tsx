@@ -111,7 +111,9 @@ describe("the results", () => {
 
   it("begin with what held up and is not used, and every line leads to its experiment", async () => {
     const page = await shownAs(overview)
-    expect(pageReading).toHaveBeenCalledWith("labResults", null)
+    expect(pageReading).toHaveBeenCalledWith("labResults", {
+      isUnusedWhole: false,
+    })
     const headings = [...page.matchAll(/<h2[^>]*>([^<]*)/g)].map(([, h]) => h)
     expect(headings).toEqual([
       "Held up and not used yet",
@@ -146,8 +148,35 @@ describe("the results", () => {
       /Growth<\/dt><dd[^>]*>\+0\.2% a day[^<]*<\/dd><\/div><div[^>]*><dt[^>]*>Luck alone<\/dt><dd[^>]*>4\.0% of the time, after 3 versions/
     )
     expect(measured).not.toContain("from the old record")
+    expect(measured).toContain("measured by the lab")
+    // What was found comes before every number.
+    expect(measured).toMatch(
+      /<\/div><p[^>]*>It earned 1\.2 cents a contract on made-up books\.<\/p>/
+    )
     expect(old).toContain("The sample rule at weekends")
     expect(old).toContain("from the old record")
+  })
+
+  it("say what is overdue and what waits for the owner", async () => {
+    const [first, second] = overview.open.first
+    const page = await shownAs({
+      ...overview,
+      open: {
+        all: 2,
+        first: [
+          {
+            ...first,
+            state: "running",
+            until: { day: "2026-12-20", what: "step", isOver: true },
+          },
+          { ...second, state: "owner", until: null },
+        ],
+      },
+    })
+    const open = below(page, "Running and waiting")
+    expect(open).toContain("2 experiments")
+    expect(open).toContain("Next step was due on Dec 20, 2026")
+    expect(open).toContain("Waits for the owner")
   })
 
   it("say until when something runs or waits, and what proves nothing", async () => {
@@ -165,8 +194,22 @@ describe("the results", () => {
       ...overview,
       unused: { ...overview.unused, all: 40 },
     })
-    expect(below(page, "Held up and not used yet")).toContain("2 of 40")
-    expect(hrefs(page)).toContain("/lab/experiments?state=passes")
+    expect(below(page, "Held up and not used yet")).toContain("2 of 40 results")
+    expect(hrefs(page)).toContain("/lab?show=unused")
+  })
+
+  it("have all that waits to be used at an address of its own", async () => {
+    told({ ok: true, value: overview })
+    const page = await html(LabResults(asking({ show: "unused" })))
+    expect(pageReading).toHaveBeenCalledWith("labResults", {
+      isUnusedWhole: true,
+    })
+    expect([...page.matchAll(/<h2/g)]).toHaveLength(1)
+    expect(below(page, "Held up and not used yet")).toContain("2 results")
+    expect(hrefs(page)).toEqual([
+      "/lab",
+      ...overview.unused.first.map(({ id }) => `/lab/experiments/${id}`),
+    ])
   })
 
   it("say that there is none, and what is wrong", async () => {

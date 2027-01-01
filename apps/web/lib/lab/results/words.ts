@@ -1,6 +1,8 @@
 /** How the Lab says the numbers of a result, of a plan and of a reading, and their days. */
 import type { DecidingNumber, ReadingKind } from "@ktrader/core/experiments"
 import type {
+  LabEvidence,
+  LabGroup,
   LabOpen,
   LabOpenState,
   LabResult,
@@ -32,8 +34,23 @@ export const luckWords = ({
 export const countOfDays = (days: number | null): string =>
   days === null ? "Not written down" : days === 1 ? "1 day" : `${days} days`
 
+/** How a result came about, as a part of a list. */
+export const EVIDENCE_WORDS: Readonly<Record<LabEvidence, string>> = {
+  measured: "measured by the lab",
+  registered: "registered before its result",
+  old_record: "from the old record",
+}
+
+/** "2 of 9 results", or "1 result" when all of them are here. */
+export const partWords = (
+  { all, first }: LabGroup<unknown>,
+  noun: string
+): string =>
+  `${first.length < all ? `${first.length} of ` : ""}${all} ${noun}${all === 1 ? "" : "s"}`
+
 export const OPEN_WORDS: Readonly<Record<LabOpenState, string>> = {
   decide: "Needs a verdict",
+  owner: "Waits for the owner",
   running: "Running",
   waiting: "Waiting",
   ready: "Ready to begin",
@@ -42,11 +59,15 @@ export const OPEN_WORDS: Readonly<Record<LabOpenState, string>> = {
 /** A UTC day such as "2027-01-20" as "Jan 20, 2027". */
 export const dayWords = (day: string): string => utcDate(Date.parse(day))
 
-/** Until when an experiment runs or waits: "Begins on Jan 20, 2027 or later". */
+/** Until when an experiment runs or waits, or since when it is overdue: "Begins on Jan 20, 2027 or later". */
 export function untilWords({ state, until }: LabOpen): string {
   if (until === null)
     return state === "running" ? "No end written down" : "No day written down"
   const day = dayWords(until.day)
+  if (until.isOver)
+    return until.what === "data"
+      ? `Data ended on ${day}`
+      : `Next step was due on ${day}`
   return {
     start: `Begins on ${day} or later`,
     step: `Next step on ${day} or later`,

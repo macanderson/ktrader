@@ -74,6 +74,6 @@ const TIMES = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
 })
 
-/** A growth of an account: "+10% a day, 1.95 times a week". Never a balance. */
+/** A growth of an account: "+10% a day, ×1.95 in a week". Never a balance, and never "times a week", which reads like how often. */
 export const growthWords = (percentADay: number): string =>
-  `${PERCENT.format(percentADay)}% a day, ${TIMES.format(timesAWeekOf(percentADay / 100))} times a week`
+  `${PERCENT.format(percentADay)}% a day, ×${TIMES.format(timesAWeekOf(percentADay / 100))} in a week`

@@ -1,6 +1,5 @@
 import type {
   LabCounts,
-  LabGroup,
   LabOpen,
   LabOverview,
   LabResult,
@@ -13,12 +12,14 @@ import {
   GavelIcon,
   HourglassIcon,
   ListStartIcon,
+  UserIcon,
 } from "lucide-react"
 import Link from "next/link"
 
 import { DataTable } from "@/components/data-table"
 import { ExperimentState } from "@/components/lab/experiments/list-view"
 import { MoreLink } from "@/components/more-link"
+import { labTabPath, unusedPath } from "@/lib/lab/address"
 import { experimentPath, experimentsPath } from "@/lib/lab/experiments/address"
 import {
   followedWords,
@@ -27,22 +28,21 @@ import {
 } from "@/lib/lab/experiments/words"
 import {
   countOfDays,
+  EVIDENCE_WORDS,
   luckWords,
   OPEN_WORDS,
+  partWords,
   untilWords,
 } from "@/lib/lab/results/words"
 import { utcDate } from "@/lib/records"
 
 const OPEN_ICONS = {
   decide: GavelIcon,
+  owner: UserIcon,
   running: CirclePlayIcon,
   waiting: HourglassIcon,
   ready: ListStartIcon,
 }
-
-/** "2 of 9", or "2" when all of them are here. */
-const partWords = <T,>({ all, first }: LabGroup<T>): string =>
-  first.length < all ? `${first.length} of ${all}` : String(all)
 
 /** "12 questions tried: 2 held up, 9 did not hold up, 1 unclear". */
 const countWords = ({ tried, heldUp, failed, cannotTell }: LabCounts): string =>
@@ -51,9 +51,12 @@ const countWords = ({ tried, heldUp, failed, cannotTell }: LabCounts): string =>
 /** What held up and waits to be used, what runs, what came out last, and how each subject did. */
 export function ResultsView({
   overview,
+  isUnusedAlone = false,
   isPractice = false,
 }: {
   overview: LabOverview
+  /** Only what held up and is not used yet. The overview then has all of it. */
+  isUnusedAlone?: boolean
   isPractice?: boolean
 }) {
   const { counts, lines, unused, open, newest, subjects } = overview
@@ -66,56 +69,21 @@ export function ResultsView({
         description="An agent registers an experiment before it begins a study. What comes out of it is here from then on."
       />
     )
+  const unusedPanel = (
+    <UnusedPanel
+      unused={unused}
+      isAlone={isUnusedAlone}
+      isPractice={isPractice}
+    />
+  )
+  if (isUnusedAlone) return unusedPanel
   return (
     <div className="grid gap-10">
-      <Panel
-        title="Held up and not used yet"
-        details={
-          <>
-            <p>
-              These held up, and no candidate, strategy version or change has
-              come of them yet.
-            </p>
-            <p>
-              The strongest evidence comes first, not the largest growth. Among
-              many results the largest one is most often luck.
-            </p>
-            <p>
-              First come those that the lab measured with a program of its own,
-              then those that were registered before their result, then those of
-              the old record. Within each, the one that luck alone matches least
-              often comes first, and then the one with the most days.
-            </p>
-            <p>
-              One from the old record was done before experiments were
-              registered. Its words were not written down before its result, so
-              it counts least.
-            </p>
-          </>
-        }
-        fact={unused.all > 0 && partWords(unused)}
-        action={
-          unused.all > 0 && (
-            <MoreLink href={experimentsPath({ status: "passes" }, isPractice)}>
-              All that held up
-            </MoreLink>
-          )
-        }
-      >
-        <ResultList
-          results={unused.first}
-          isPractice={isPractice}
-          none={{
-            title: "Nothing waits to be used",
-            description:
-              "What holds up is here until a candidate, a version or a change comes of it.",
-          }}
-        />
-      </Panel>
+      {unusedPanel}
       <Panel
         title="Running and waiting"
-        explain="What has no answer yet. First what needs a verdict, then what runs, what waits and what can begin. The days are in UTC."
-        fact={open.all > 0 && partWords(open)}
+        explain="What has no answer yet. First what is overdue, then what needs a verdict, what runs, what waits and what can begin. The days are in UTC."
+        fact={open.all > 0 && partWords(open, "experiment")}
         action={
           <MoreLink href={experimentsPath({}, isPractice)}>
             All experiments
@@ -141,7 +109,7 @@ export function ResultsView({
       <Panel
         title="Newest results"
         explain="Every result counts, also one that did not hold up: nobody has to try it again. One from the old record was done before experiments were registered, so its words were not written down before its result."
-        fact={newest.all > 0 && partWords(newest)}
+        fact={newest.all > 0 && partWords(newest, "result")}
         action={
           newest.all > 0 && (
             <MoreLink href={experimentsPath({ status: "done" }, isPractice)}>
@@ -168,7 +136,7 @@ export function ResultsView({
         }`}
         fact={`${countWords(counts)}${
           subjects.first.length < subjects.all
-            ? `. ${partWords(subjects)} subjects`
+            ? `. ${partWords(subjects, "subject")}`
             : ""
         }`}
       >
@@ -212,6 +180,77 @@ export function ResultsView({
         />
       </Panel>
     </div>
+  )
+}
+
+/** What held up and waits to be used, the strongest evidence first. */
+function UnusedPanel({
+  unused,
+  isAlone,
+  isPractice,
+}: {
+  unused: LabOverview["unused"]
+  isAlone: boolean
+  isPractice: boolean
+}) {
+  return (
+    <Panel
+      title="Held up and not used yet"
+      details={
+        <>
+          <p>
+            These held up, and nothing is written down as having come of them:
+            no candidate, no strategy version and no change. One that is in use
+            without such a note stands here too, until somebody writes it down.
+          </p>
+          <p>
+            The strongest evidence comes first, not the largest growth. Among
+            many results the largest one is most often luck.
+          </p>
+          <p>
+            First come those that the lab measured with a program of its own,
+            then those that were registered before their result, then those of
+            the old record. Within each, the one that luck alone matches least
+            often comes first, and then the one with the most days.
+          </p>
+          <p>
+            Luck that was written down in words is shown, but the order does not
+            compare it: such a result stands below those with a number. Where
+            the measured days are not known, the days are those from the first
+            day of the data to the last.
+          </p>
+          <p>
+            One from the old record was done before experiments were registered.
+            Its words were not written down before its result, so it counts
+            least.
+          </p>
+        </>
+      }
+      fact={unused.all > 0 && partWords(unused, "result")}
+      action={
+        isAlone ? (
+          <MoreLink href={labTabPath("results", isPractice)}>
+            Every group
+          </MoreLink>
+        ) : (
+          unused.first.length < unused.all && (
+            <MoreLink href={unusedPath(isPractice)}>
+              {`Show all ${unused.all}`}
+            </MoreLink>
+          )
+        )
+      }
+    >
+      <ResultList
+        results={unused.first}
+        isPractice={isPractice}
+        none={{
+          title: "Nothing waits to be used",
+          description:
+            "What holds up is here until a candidate, a version or a change is written down as having come of it.",
+        }}
+      />
+    </Panel>
   )
 }
 
@@ -289,9 +328,13 @@ function ResultRow({
         <RowTitle id={one.id} title={one.title} isPractice={isPractice} />
         <ExperimentState status="done" verdict={one.verdict} />
       </div>
+      {one.finding !== null && (
+        <p className="line-clamp-2 max-w-[85ch] break-words tabular-nums">
+          {one.finding}
+        </p>
+      )}
       <p className="text-ui break-words text-muted-foreground tabular-nums">
-        {one.subject}, {utcDate(one.ts)}
-        {one.evidence === "old_record" && ", from the old record"}
+        {one.subject}, {utcDate(one.ts)}, {EVIDENCE_WORDS[one.evidence]}
         {one.isSeen && ". Not measured by the lab, so it proves nothing"}
       </p>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-ui @min-[44rem]/panel:grid-cols-4">

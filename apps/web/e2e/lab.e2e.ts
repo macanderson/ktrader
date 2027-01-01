@@ -54,6 +54,11 @@ test("the first page has the results, and every line leads to its experiment", a
   ])
   await expect(unused).toContainText("4.0% of the time, after 3 versions")
   await expect(unused).toContainText("from the old record")
+  await expect(unused).toContainText("measured by the lab")
+  await expect(unused).toContainText("2 results")
+  await expect(unused).toContainText(
+    "It earned 1.2 cents a contract on made-up books."
+  )
   await expect(
     main.getByRole("region", { name: "Running and waiting" })
   ).toContainText("Next step on Jan 5, 2027 or later")
@@ -63,6 +68,9 @@ test("the first page has the results, and every line leads to its experiment", a
     .click()
   const words = page.getByRole("dialog")
   await expect(words).toContainText("The strongest evidence comes first")
+  await expect(words).toContainText(
+    "nothing is written down as having come of them"
+  )
   await page.keyboard.press("Escape")
   await expect(words).toHaveCount(0)
 
@@ -82,6 +90,34 @@ test("the first page has the results, and every line leads to its experiment", a
   ).toHaveCount(2)
 })
 
+test("the icon of a heading stays beside its last word when the heading wraps", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 812 })
+  const main = await open(page, "/lab?show=unused&practice")
+  const heading = main.getByRole("heading", { level: 2 })
+  await expect(heading).toHaveText(["Held up and not used yet"])
+  // A heading that wraps has one box for each line.
+  const ends = await heading.evaluate((element) => {
+    const words = document.createRange()
+    words.selectNodeContents(element)
+    const lines = [...words.getClientRects()]
+    const last = lines.at(-1)
+    return { lines: lines.length, right: last?.right, bottom: last?.bottom }
+  })
+  expect(ends.lines).toBeGreaterThan(1)
+  const icon = await main
+    .getByRole("button", { name: "About Held up and not used yet" })
+    .boundingBox()
+  const gap = (icon?.x ?? 0) - (ends.right ?? 0)
+  expect(gap).toBeGreaterThanOrEqual(0)
+  expect(gap).toBeLessThan(8)
+  expect(icon?.y).toBeLessThan(ends.bottom ?? 0)
+  await expectNoSidewaysScroll(page)
+  await main.getByRole("link", { name: "Every group" }).click()
+  await expect(page).toHaveURL(/\/lab\?practice=$/)
+})
+
 /** CI keeps these pictures of every run: see "What the Lab looks like" in `.github/workflows/ci.yml`. */
 for (const scheme of SCHEMES)
   test(`the results, the experiments and one experiment can be read in ${scheme}`, async ({
@@ -90,6 +126,7 @@ for (const scheme of SCHEMES)
     await page.emulateMedia({ colorScheme: scheme })
     for (const [name, path] of [
       ["results", "/lab?practice"],
+      ["unused", "/lab?show=unused&practice"],
       ["experiments", "/lab/experiments?practice"],
       ["experiment", "/lab/experiments/sample-two-signals?practice"],
     ] as const) {
@@ -153,7 +190,7 @@ test("the experiments are listed newest first, filtered and opened", async ({
   ).toBeVisible()
   await expect(seen(one.getByText("1 in 50, after 4 versions."))).toBeVisible()
   await expect(one).toContainText("The half with quiet days did as well")
-  await expect(one).toContainText("+0.4% a day, 1.03 times a week")
+  await expect(one).toContainText("+0.4% a day, ×1.03 in a week")
   await expect(one).toContainText("Sell the sample rule at 65 cents")
   await one.getByRole("link", { name: "All experiments" }).click()
   await expect(page).toHaveURL(/\/lab\/experiments\?practice=$/)
@@ -200,8 +237,8 @@ test("the changes say who made them and what came of them", async ({
     "by the shepherd",
     "Another change came first.",
     "It sold too late in 4 of 9 made-up rounds.",
-    "+0.3% a day, 1.02 times a week",
-    "+0.21% a day, 1.01 times a week, over 3.5 days and 64 trades",
+    "+0.3% a day, ×1.02 in a week",
+    "+0.21% a day, ×1.01 in a week, over 3.5 days and 64 trades",
     "No reason recorded.",
   ])
     await expect(main).toContainText(words)

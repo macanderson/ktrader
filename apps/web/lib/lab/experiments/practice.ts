@@ -309,7 +309,7 @@ const stored = (
 })
 
 /** The same overview as of a real registry, on the evening of the newest stand-in. */
-export const practiceResults = (): LabOverview =>
+export const practiceResults = (isUnusedWhole = false): LabOverview =>
   labOverview(
     EXPERIMENTS.map((one) => {
       const judge = one.readings?.find(({ n }) => n === one.judgedBy)
@@ -325,7 +325,7 @@ export const practiceResults = (): LabOverview =>
         isWithheld: false,
       }
     }),
-    { now: Date.UTC(2026, 11, 28, 20), most: 12 }
+    { now: Date.UTC(2026, 11, 28, 20), most: 12, isUnusedWhole }
   )
 
 export const PRACTICE_IDS = EXPERIMENTS.map(({ id }) => id)

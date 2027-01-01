@@ -103,6 +103,7 @@ it("tells in few words what stands where, with the next command for each group",
   const told: unknown = JSON.parse(await overview())
   const pass = {
     ...{ id: "sample-pass", title: "The study sample-pass" },
+    finding: "A sample result.",
     ...{ subject: "sample-pass", verdict: "passes", percentADay: 0.4 },
     ...{ luckAlone: 0.04, versionsTried: 3, days: 30, evidence: "measured" },
     day: new Date(NOW).toISOString().slice(0, 10),
@@ -130,6 +131,7 @@ it("tells in few words what stands where, with the next command for each group",
         {
           ...{ id: "sample-fail", title: "The study sample-fail" },
           ...{ subject: "sample-fail", verdict: "fails", days: 30 },
+          finding: "A sample result.",
           ...{ luckAlone: "1 in 2.", evidence: "registered" },
           ...{ followed: "nothing", day: pass.day },
         },
@@ -156,6 +158,7 @@ it("is short by default, and tells more when it is asked for more", async () => 
       ...(n % 3 > 0 && {
         result: {
           ...{ verdict: "passes", luck: title.repeat(3) },
+          result: title.repeat(9),
           ...{ percentADay: n / 10 },
         },
       }),
@@ -166,6 +169,78 @@ it("is short by default, and tells more when it is asked for more", async () => 
   expect((await overview({ most: 20 })).length).toBeGreaterThan(
     2 * short.length
   )
+})
+
+it("keeps a result at hand until what came of it is written down, as its next command says", async () => {
+  await study("sample-pass", { result: { verdict: "passes" } })
+  expect(JSON.parse(await overview())).toMatchObject({
+    heldUpAndUnused: {
+      all: 1,
+      next: expect.stringContaining(
+        'experiment_record_result {"id":"<id>","status":"done","followed":{"kind":"candidate"'
+      ) as unknown,
+    },
+  })
+  const followed = { kind: "candidate", what: "sample-late" }
+  const answer = await invoke(
+    "experiment_record_result",
+    { id: "sample-pass", status: "done", followed },
+    asker
+  )
+  expect(answer.ok).toBe(true)
+  expect(JSON.parse(await overview())).toMatchObject({
+    heldUpAndUnused: { all: 0 },
+  })
+})
+
+it("says what is overdue, and that first", async () => {
+  const data = { source: "made-up books", from: "2020-01-01" }
+  await study("sample-a-ready", {
+    wish: { data: { ...data, to: "2020-01-31" } },
+  })
+  await study("sample-over", {
+    wish: { data: { ...data, to: "2020-02-29" } },
+    result: { status: "running" },
+  })
+  expect(JSON.parse(await overview())).toMatchObject({
+    open: {
+      experiments: [
+        {
+          ...{ id: "sample-over", state: "running" },
+          overdueDataEnded: "2020-02-29",
+        },
+        { id: "sample-a-ready", state: "ready" },
+      ],
+    },
+  })
+})
+
+it("leaves a judged experiment on the sealed weeks to the owner, and tells nothing of the reading", async () => {
+  const answers: string[] = []
+  for (const judge of [
+    { passed: true, value: 9, luckShare: 0.01 },
+    { passed: false, value: -9, luckShare: 0.9 },
+    { passed: null, value: null, luckShare: null },
+  ]) {
+    await startOver(test)
+    await study("sample-sealed", {
+      wish: {
+        data: { source: "KXBTC15M minute bars", from: "2026-12-06", to: null },
+      },
+      judge: { ...judge, dataFrom: null, dataTo: "2026-12-20" },
+    })
+    answers.push(await overview())
+    const { viewer, tools } = asker
+    const person = { viewer, tools, caller: "person" } as const
+    const page = await overviewOf({ now: NOW, most: 5 }, person)
+    expect(page.ok && page.value.open.first).toMatchObject([
+      { id: "sample-sealed", state: "decide" },
+    ])
+  }
+  expect(new Set(answers).size).toBe(1)
+  expect(JSON.parse(answers[0] ?? "")).toMatchObject({
+    open: { experiments: [{ id: "sample-sealed", state: "owner" }] },
+  })
 })
 
 it("gives an agent the same answer whatever came out on the sealed weeks", async () => {

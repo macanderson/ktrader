@@ -8,7 +8,8 @@
  *   (`partOf`) is none: of many variants one always looks good, so the study speaks for them.
  *   `lines` counts them.
  * - **The strongest evidence comes first** (`byEvidence`), and never the largest growth: among
- *   many results the largest one is most often luck.
+ *   many results the largest one is most often luck. Only a share of luck in numbers is compared.
+ *   One that is told in words is shown and never parsed.
  * - **A result that is withheld from the reader** (`isWithheld`) has a count of its own and is
  *   in no group that would tell its verdict. What this answers about it depends on nothing
  *   that is withheld.
@@ -21,7 +22,7 @@ import type {
 
 const DAY = 24 * 60 * 60_000
 
-/** What the overview needs of an experiment. Its long texts are not among it. */
+/** What the overview needs of an experiment. Of its long texts only `result`, whose beginning is enough. */
 export type LabExperiment = Pick<
   Experiment,
   | "id"
@@ -29,6 +30,7 @@ export type LabExperiment = Pick<
   | "subject"
   | "status"
   | "verdict"
+  | "result"
   | "luck"
   | "percentADay"
   | "followed"
@@ -68,14 +70,16 @@ export interface LabResult {
   /** Null only for one that is withheld. */
   verdict: Experiment["verdict"]
   isWithheld: boolean
+  /** The first line of its result. Null for one that is withheld. */
+  finding: string | null
   /** Its growth in percent a day. Null where it was not measured so. */
   percentADay: number | null
   /** From 0 to 1: how often luck alone does as well. Null where no reading says it. */
   luckShare: number | null
-  /** The same in the words of whoever wrote the result down. */
+  /** The same in the words of whoever wrote the result down. The order does not compare it. */
   luck: string | null
   versionsTried: number | null
-  /** The days that were measured, or else those from the first day of its data to the last. */
+  /** The days that were measured, or else the span from the first day of its data to the last. */
   days: number | null
   followed: Experiment["followed"]
   evidence: LabEvidence
@@ -88,12 +92,15 @@ export interface LabResult {
 /**
  * How an experiment without an answer stands, the most urgent first:
  * - `decide`: its judge reading is there, and nobody has written down a verdict.
+ * - `owner`: the same, and what the reading found is withheld from the reader, who therefore
+ *   cannot write the verdict down. The owner can.
  * - `running`: its study has begun.
  * - `waiting`: it cannot begin before a day, or something else has to be there first.
  * - `ready`: it is registered, and nothing holds it up.
  */
 export const LAB_OPEN_STATES = [
   "decide",
+  "owner",
   "running",
   "waiting",
   "ready",
@@ -107,11 +114,16 @@ export interface LabOpen {
   subject: string
   state: LabOpenState
   /**
-   * A UTC day that is today or later, and what it is: the day before which it cannot begin
-   * (`start`), before which its next step cannot be taken (`step`), or the last one of its
-   * data (`data`). Null when nobody wrote one down.
+   * A UTC day, and what it is: the day before which it cannot begin (`start`), before which its
+   * next step cannot be taken (`step`), or the last one of its data (`data`). Null when nobody
+   * wrote one down, and for one that can begin.
    */
-  until: { day: string; what: "start" | "step" | "data" } | null
+  until: {
+    day: string
+    what: "start" | "step" | "data"
+    /** The day has passed, and the experiment runs still. Never so for a `start`. */
+    isOver: boolean
+  } | null
   waitsFor: string | null
 }
 
@@ -139,9 +151,12 @@ export interface LabOverview {
   counts: LabCounts
   /** Lines of old studies, which are no questions of their own. */
   lines: number
-  /** It held up, and neither a candidate nor a version nor a change came of it. The strongest evidence first. */
+  /**
+   * It held up, and nobody has written down that a candidate, a version or a change came of it.
+   * One that is in use without such a note is here too. The strongest evidence first.
+   */
   unused: LabGroup<LabResult>
-  /** What has no answer yet, in the order of `LAB_OPEN_STATES`. What ends first comes first. */
+  /** What has no answer yet: first what is overdue, then in the order of `LAB_OPEN_STATES`. What ends first comes first. */
   open: LabGroup<LabOpen>
   /** Every kind of result, the newest first. */
   newest: LabGroup<LabResult>
@@ -171,6 +186,12 @@ const evidenceOf = ({ experiment, judge }: LabRow): LabEvidence =>
       ? "measured"
       : "registered"
 
+const firstLineOf = (text: string | null): string | null =>
+  text
+    ?.split("\n")
+    .map((line) => line.trim())
+    .find((line) => line !== "") ?? null
+
 function resultOf(row: LabRow): LabResult {
   const { experiment: one, judge, isWithheld } = row
   return {
@@ -179,6 +200,7 @@ function resultOf(row: LabRow): LabResult {
     subject: one.subject,
     verdict: one.verdict,
     isWithheld,
+    finding: isWithheld ? null : firstLineOf(one.result),
     percentADay: one.percentADay,
     luckShare: judge?.luckShare ?? null,
     luck: one.luck,
@@ -192,25 +214,29 @@ function resultOf(row: LabRow): LabResult {
 }
 
 function openOf(
-  { experiment: one, judge, nextStep }: LabRow,
+  { experiment: one, judge, nextStep, isWithheld }: LabRow,
   today: string
 ): LabOpen {
-  const { id, title, subject, waitsFor } = one
-  const ahead = (
+  const { id, title, subject, notBefore, waitsFor } = one
+  const dayOf = (
     day: string | null | undefined,
-    what: NonNullable<LabOpen["until"]>["what"]
+    what: "step" | "data"
   ): LabOpen["until"] =>
-    day != null && IS_DAY.test(day) && day >= today ? { day, what } : null
+    day != null && IS_DAY.test(day) ? { day, what, isOver: day < today } : null
   const told = { id, title, subject, waitsFor }
-  if (judge !== null) return { ...told, state: "decide", until: null }
+  if (judge !== null)
+    return { ...told, state: isWithheld ? "owner" : "decide", until: null }
   if (one.status === "running")
     return {
       ...told,
       state: "running",
-      until: ahead(nextStep?.notBefore, "step") ?? ahead(one.data.to, "data"),
+      until: dayOf(nextStep?.notBefore, "step") ?? dayOf(one.data.to, "data"),
     }
   // On the day itself it can begin.
-  const start = one.notBefore === today ? null : ahead(one.notBefore, "start")
+  const start: LabOpen["until"] =
+    notBefore !== null && IS_DAY.test(notBefore) && notBefore > today
+      ? { day: notBefore, what: "start", isOver: false }
+      : null
   return {
     ...told,
     state: start === null && waitsFor === null ? "ready" : "waiting",
@@ -232,7 +258,9 @@ const byNewest = (a: LabResult, b: LabResult): number =>
 
 /**
  * The strongest evidence first: how the result came about, then how rarely luck alone does as
- * well, then the days of data, then the newest. The size of the growth plays no part.
+ * well, then the days of data, then the newest. The size of the growth plays no part. A reading
+ * that proves nothing (`isSeen`) stands below every other of its class, and so does its share of
+ * luck. Among the others, one without a share stands below each one that has it.
  */
 const byEvidence = (a: LabResult, b: LabResult): number =>
   LAB_EVIDENCE.indexOf(a.evidence) - LAB_EVIDENCE.indexOf(b.evidence) ||
@@ -242,6 +270,7 @@ const byEvidence = (a: LabResult, b: LabResult): number =>
   byNewest(a, b)
 
 const byUrgency = (a: LabOpen, b: LabOpen): number =>
+  Number(b.until?.isOver ?? false) - Number(a.until?.isOver ?? false) ||
   LAB_OPEN_STATES.indexOf(a.state) - LAB_OPEN_STATES.indexOf(b.state) ||
   nullLast(a.until?.day ?? null, b.until?.day ?? null, byText) ||
   byText(a.id, b.id)
@@ -272,10 +301,17 @@ const isUnused = ({ verdict, isWithheld, followed }: LabResult): boolean =>
   verdict === "passes" &&
   (followed === null || followed.kind === "nothing")
 
-/** @param most How many experiments of each group are told. The counts are always of all. */
+export interface OverviewAsked {
+  now: number
+  /** How many experiments of each group are told. The counts are always of all. */
+  most: number
+  /** Every experiment of `unused` is told, however many there are. */
+  isUnusedWhole?: boolean
+}
+
 export function labOverview(
   rows: readonly LabRow[],
-  { now, most }: { now: number; most: number }
+  { now, most, isUnusedWhole = false }: OverviewAsked
 ): LabOverview {
   const today = new Date(now).toISOString().slice(0, 10)
   const firstOf = <T>(
@@ -296,7 +332,11 @@ export function labOverview(
   return {
     counts: countsOf(questions),
     lines: rows.length - questions.length,
-    unused: firstOf(results.filter(isUnused), byEvidence),
+    unused: firstOf(
+      results.filter(isUnused),
+      byEvidence,
+      isUnusedWhole ? results.length : most
+    ),
     open: firstOf(
       questions
         .filter(

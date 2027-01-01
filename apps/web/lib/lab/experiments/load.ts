@@ -25,6 +25,11 @@ const MOST = 30
 /** Experiments in each group of the results. */
 const MOST_RESULTS = 12
 
+export interface ResultsAsked {
+  /** Every result that held up and is not used yet, and not only the first ones. */
+  isUnusedWhole: boolean
+}
+
 export interface ChangesAsked {
   before: string | null
 }
@@ -77,9 +82,12 @@ async function told<T>(work: Promise<Answer<T>>): Promise<Told<T>> {
 }
 
 export const readLabResults = (
+  { isUnusedWhole }: ResultsAsked,
   context: LabContext
 ): Promise<Told<LabOverview>> =>
-  told(overviewOf({ now: context.now, most: MOST_RESULTS }, context))
+  told(
+    overviewOf({ now: context.now, most: MOST_RESULTS, isUnusedWhole }, context)
+  )
 
 export const readLabExperiments = (
   { text, subject, status, partOf, before }: ExperimentsAsked,

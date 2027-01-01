@@ -17,6 +17,7 @@ import {
 import {
   type Check,
   exactly,
+  isBoolean,
   isCount,
   isId,
   isText,
@@ -47,6 +48,7 @@ import {
   readLabExperiments,
   readLabResults,
   requestLab,
+  type ResultsAsked,
 } from "@/lib/lab/experiments/load"
 import type {
   AskedStatus,
@@ -268,10 +270,13 @@ export const READINGS = {
   }),
 
   /** What the research has found so far. Null for an account without it. */
-  labResults: reading(isNothing, async () => {
-    const context = await requestLab()
-    return context && readLabResults(context)
-  }),
+  labResults: reading(
+    exactly<ResultsAsked>({ isUnusedWhole: isBoolean }),
+    async (asked) => {
+      const context = await requestLab()
+      return context && readLabResults(asked, context)
+    }
+  ),
 
   /** The experiment registry. Null for an account without it. */
   experiments: reading(
