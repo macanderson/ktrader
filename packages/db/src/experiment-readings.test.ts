@@ -190,7 +190,7 @@ describe("addReading", () => {
     const bare = {
       kind: "learn",
       dataFrom: null,
-      dataTo: null,
+      dataTo: "2026-11-30",
       value: null,
       margin: null,
       baselineValue: null,
@@ -256,6 +256,30 @@ describe("addReading", () => {
       })
   })
 
+  it("refuses days after the last day of the experiment, and days that nobody names", async () => {
+    for (const dataTo of ["2026-12-01", "2026-12-07", null])
+      expect(await add({ dataTo })).toEqual({
+        added: false,
+        problem: "outside_data",
+      })
+    expect(await listReadings(db, owner, id)).toEqual([])
+    // One whose data has no last day goes on, and a reading of it need not name its days.
+    const open = {
+      id: "open-end",
+      data: { source: "made-up books", from: "2026-11-01", to: null },
+      seen: [id],
+    }
+    await register(open)
+    for (const [kind, dataTo] of [
+      ["learn", "2026-12-07"],
+      ["repeat", null],
+    ] as const)
+      expect(await add({ experimentId: open.id, kind, dataTo })).toMatchObject({
+        added: true,
+        reading: { dataTo },
+      })
+  })
+
   it("names what is wrong with its days or its luck share, and adds nothing", async () => {
     expect(await add({ dataFrom: "2026-11-30", dataTo: "2026-11-01" })).toEqual(
       { added: false, problem: "days_reversed" }
@@ -317,8 +341,8 @@ describe("addReading", () => {
     })
     // Not even an insert by hand can say that it was there earlier.
     await test.postgres.exec(`
-      insert into ktrader.experiment_readings (user_id, experiment_id, n, kind, ts, added_ts, metric, unit, provenance, by)
-      values ('owner', '${id}', 3, 'learn', '2026-01-01', '2026-01-01', 'm', 'u', 'seen', 'tester')`)
+      insert into ktrader.experiment_readings (user_id, experiment_id, n, kind, ts, added_ts, data_to, metric, unit, provenance, by)
+      values ('owner', '${id}', 3, 'learn', '2026-01-01', '2026-01-01', '2026-11-30', 'm', 'u', 'seen', 'tester')`)
     const end = await clock()
     const readings = await listReadings(db, owner, id)
     if (typeof readings === "string") throw new Error(readings)

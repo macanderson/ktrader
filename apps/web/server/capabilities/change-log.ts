@@ -52,7 +52,7 @@ import {
 import { givenBy } from "./given-commands"
 import { type Readers, yes } from "./handler"
 import { at } from "./plain"
-import { withoutSealedLook } from "./records"
+import { withoutSealedLook } from "./sealed-changes"
 import { newestChanges } from "./store"
 
 export interface LoggedChange {

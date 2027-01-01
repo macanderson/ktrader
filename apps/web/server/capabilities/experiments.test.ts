@@ -35,6 +35,7 @@ import {
 
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
+import { experimentChanges } from "./experiments"
 import { experimentsPage, experimentWith } from "./experiments-read"
 import { type Asker, invoke } from "./invoke"
 import { readApprovals } from "./store"
@@ -620,6 +621,16 @@ describe("an agent that asks about the sealed weeks in another way", () => {
       answers.push(
         await refused("experiment_record_result", record({ status: "done" }))
       )
+      // Nor can it be opened again, called off, or given another result.
+      for (const input of [
+        { status: "running", verdict: "fails" },
+        { status: "running" },
+        { status: "abandoned" },
+        { status: "planned", result: "x" },
+        { status: "planned", luck: "x" },
+        { status: "planned", percentADay: 1 },
+      ])
+        answers.push(await refused("experiment_record_result", record(input)))
       expect(new Set(answers.map((one) => JSON.stringify(one))).size).toBe(1)
       expect(answers[0]).toMatchObject({ reason: "judged_on_sealed_weeks" })
       expect(JSON.stringify(answers[0])).not.toMatch(
@@ -628,6 +639,58 @@ describe("an agent that asks about the sealed weeks in another way", () => {
       expect(await rows()).toEqual(before)
     }
   )
+
+  it.each([true, false, null])(
+    "gets the same answer from the change itself when the judge came in after the plan and said %s",
+    async (passed) => {
+      await judge(passed)
+      const before = await rows()
+      const { run } = experimentChanges.experiment_record_result
+      const answers = []
+      for (const sent of [
+        { status: "done", verdict: "passes", result },
+        { status: "done", verdict: "fails", result },
+        { status: "done", verdict: "unclear", result },
+        { status: "running", verdict: "fails" },
+      ] as const)
+        answers.push(await run({ id: SAMPLE.id, ...sent }, asker))
+      // The database would take "unclear" and the verdict that fits, so this is the check in `run`.
+      for (const answer of answers) {
+        expect(answer).toMatchObject({
+          ok: false,
+          refusal: { reason: "judged_on_sealed_weeks" },
+        })
+        expect(answer).toEqual(answers[0])
+      }
+      expect(await rows()).toEqual(before)
+    }
+  )
+
+  it("can add links and what followed after the judge, and is not told how it stands", async () => {
+    await done(
+      "experiment_record_result",
+      record({ status: "done", verdict: "passes", result })
+    )
+    await judge(true)
+    for (const sent of [
+      { links: { runs: ["run-9"] } },
+      { followed: { kind: "nothing" } },
+    ]) {
+      const { value, approval } = await done(
+        "experiment_record_result",
+        record({ status: "done", ...sent })
+      )
+      expect(value).toMatchObject({
+        done: 'Added what was sent to the experiment "sample-exit-65". How it stands was not touched.',
+      })
+      expect(JSON.stringify(approval)).not.toMatch(/passes|7 cents/)
+    }
+    expect(await readExperiment(test.db, OWNER, SAMPLE.id)).toMatchObject({
+      ...{ status: "done", verdict: "passes", result },
+      links: { runs: ["run-9"] },
+      followed: { kind: "nothing" },
+    })
+  })
 
   it("learns no verdict from what it wrote down, from a refusal or from a search", async () => {
     await done(
@@ -639,7 +702,7 @@ describe("an agent that asks about the sealed weeks in another way", () => {
       record({ status: "done" })
     )
     expect(again.value).toMatchObject({
-      done: 'Wrote down that the experiment "sample-exit-65" is done.',
+      done: 'Added what was sent to the experiment "sample-exit-65". How it stands was not touched.',
     })
     expect(again.approval?.details).toEqual(
       expect.arrayContaining(

@@ -207,7 +207,7 @@ under another name is still refused. The database holds each fingerprint once.
   new days is a new experiment with `followsId`.
 - **A reading** is one measurement (`ExperimentReading`), and is only ever added. One that was wrong
   gets another one that names it in `corrects`. The judge reading that no other corrects is the one that counts.
-  No capability adds or shows one yet.
+  It ends within the days of its experiment (`outside_data`). No capability adds or shows one yet.
 - **`contradicts_judge`:** `experiment_record_result` refuses to call an experiment done with the opposite of
   what its judge reading says. The caller gets the reason `not_done` with that sentence. Send the verdict that the reading supports, or `unclear`.
 - **Before migration 0017** there is no plan and no reading, and the registry works as before
@@ -232,9 +232,19 @@ beside `handlers.ts` do the work, with `experiments-import.ts` for the old recor
   decides. `withheld` of `experiment_read` names these fields, so that an empty one is not taken for one that
   nobody filled in. Of a reading the numbers, its answer, its note and its run are kept back, and of a step its text.
 - **Not found:** `experiments_list` does not find such an experiment by its verdict or by words of its result.
-- **Not told by a refusal:** once it has a judge reading, `experiment_record_result` refuses to call it done,
-  with the same words for every verdict (`judged_on_sealed_weeks`). Otherwise an agent could send both and see
-  which one is taken. Whatever adds readings has to answer in the same way.
+- **Not told by a refusal:** once it has a judge reading, `experiment_record_result` refuses to change its status,
+  verdict, result, luck or growth, with the same words whatever was sent (`judged_on_sealed_weeks`). Otherwise an
+  agent could send both verdicts and see which one is taken. Links and what followed can still be added.
+- **Not told by the log of changes:** `approvals_list`, the brief of the shepherd and `shepherd_read` leave the
+  results out (`changesForAgent` in `sealed-changes.ts`). When the registry cannot be asked, they leave them out for
+  every experiment. The log itself keeps them.
+- **A reading of later days cannot get past this:** the database refuses a reading that ends after the last day of its
+  experiment, or that does not name its last day when the experiment does.
+- **For whoever builds the capability that adds readings:** of a sealed experiment, `addReading` tells the result in
+  three ways, and an agent gets none of them. `repeated` and `differs` say whether a guessed value is the stored one:
+  answer both alike. `repeated`, `differs` and `judged_already` come with the stored `reading`: show it through
+  `partsShownTo` or not at all. `contradicts_verdict` comes with the `verdict`, and that it is refused says the same:
+  answer a judge reading alike whatever its `passed` is.
 - A new capability that shows an experiment, a reading or a step takes it from `partsShownTo`. A new field fails
   `sealed-experiments.test.ts` until somebody decides whether it is shown.
 

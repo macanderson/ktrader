@@ -144,21 +144,30 @@ const judgedOnSealedWeeks = (id: string): Answer<never> =>
   no(
     409,
     "judged_on_sealed_weeks",
-    `"${id}" has a judge reading from weeks that are kept unseen for agents, so an agent cannot call it done, whatever the verdict. Nothing was changed. It can be done once the January test is recorded.`
+    `"${id}" has a judge reading from weeks that are kept unseen for agents, so an agent cannot change its status, its verdict, its result, its luck or its growth. Nothing was changed. That can be done once the January test is recorded. Links and what followed can be added now: send them with the status that it has, and with nothing else.`
   )
 
+/** Whether it says how the experiment stands, and does not only add links or what followed. */
+const changesStanding = (
+  old: Experiment,
+  { status, verdict, result, luck, percentADay }: ExperimentStanding
+): boolean =>
+  status !== old.status ||
+  [verdict, result, luck, percentADay].some((sent) => sent !== undefined)
+
 /**
- * Refuses to call an experiment on the sealed weeks done once it has a judge reading. An agent
- * could send one verdict and then the other, and learn from which one is taken what the judge
- * found. So no verdict is taken, and the answer is the same for each, and for none.
+ * Refuses to change how an experiment on the sealed weeks stands once it has a judge reading.
+ * An agent could send one verdict and then the other, and learn from which one is taken what
+ * the judge found. It could also set it back to running and write over what was found. So
+ * nothing of that is taken, and the answer is the same whatever was sent.
  */
-async function sealedVerdict(
+async function sealedStanding(
   db: Db,
   viewer: Viewer,
   old: Experiment,
-  { status }: ExperimentStanding
+  sent: ExperimentStanding
 ): Promise<Answer<never> | null> {
-  if (status !== "done" || !isSealed(old)) return null
+  if (!isSealed(old) || !changesStanding(old, sent)) return null
   const readings = await listReadings(db, viewer, old.id)
   return readings !== NO_EXPERIMENT_REGISTRY && standingJudge(readings)
     ? judgedOnSealedWeeks(old.id)
@@ -236,7 +245,7 @@ export const experimentChanges: Pick<
       if (!old) return noExperiment(input.id)
       // With the time it has: a plan holds nothing that moves by itself.
       const sent = standingOf(input)
-      const refusal = await sealedVerdict(db.value, context.viewer, old, sent)
+      const refusal = await sealedStanding(db.value, context.viewer, old, sent)
       if (refusal) return refusal
       const after = experimentAfter(old, sent, old.updatedTs)
       if (!after.ok) return notWhole(after.missing)
@@ -291,7 +300,7 @@ export const experimentChanges: Pick<
       if (old === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
       if (!old) return noExperiment(input.id)
       const sent = standingOf(input)
-      const refusal = await sealedVerdict(db.value, context.viewer, old, sent)
+      const refusal = await sealedStanding(db.value, context.viewer, old, sent)
       if (refusal) return refusal
       const answer = await recordExperimentResult(
         db.value,
@@ -303,6 +312,12 @@ export const experimentChanges: Pick<
       if (answer === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
       if (answer.recorded) {
         const { id, status, verdict } = answer.experiment
+        // Not "is done", which would read as a yes to what an agent cannot be told.
+        if (isSealed(old) && !changesStanding(old, sent))
+          return {
+            ok: true,
+            value: `Added what was sent to the experiment "${id}". How it stands was not touched.`,
+          }
         return {
           ok: true,
           value: `Wrote down that the experiment "${id}" is ${status}${verdict === null || isSealed(old) ? "" : `, with the verdict "${verdict}"`}.`,

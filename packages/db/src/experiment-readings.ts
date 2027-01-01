@@ -75,6 +75,11 @@ export type ReadingAdded =
   | { added: false; problem: "differs"; reading: ExperimentReading }
   /** `dataTo` is before `dataFrom`, or `luckShare` is not from 0 to 1. */
   | { added: false; problem: "days_reversed" | "bad_luck_share" }
+  /**
+   * The experiment names the last day of its data, and `dataTo` is later or null. A test on
+   * other days is a new experiment with `followsId`.
+   */
+  | { added: false; problem: "outside_data" }
   /** There is a judge reading. Another one has to name it in `corrects`. */
   | { added: false; problem: "judged_already"; reading: ExperimentReading }
   /** `corrects` names no reading of this kind, or one that was corrected already. */
@@ -117,12 +122,14 @@ const agree = (
   fields: readonly (keyof ReadingWish)[]
 ): boolean => fields.every((field) => a[field] === b[field])
 
-/** The checks of the table that a wish can break, and what each one means to a caller. */
-const PROBLEM_OF: Readonly<Record<string, "days_reversed" | "bad_luck_share">> =
-  {
-    experiment_readings_days: "days_reversed",
-    experiment_readings_luck_share: "bad_luck_share",
-  }
+/** The checks of the database that a wish can break, and what each one means to a caller. */
+const PROBLEM_OF: Readonly<
+  Record<string, "days_reversed" | "bad_luck_share" | "outside_data">
+> = {
+  experiment_readings_days: "days_reversed",
+  experiment_readings_luck_share: "bad_luck_share",
+  experiment_readings_within_data: "outside_data",
+}
 
 /**
  * Adds a reading. The same one sent twice is added once (`SAME_MEASUREMENT`), so whoever got

@@ -4,6 +4,10 @@
  * experiment says only in words which data it read, so this goes by those words, and by its
  * last day.
  *
+ * The days of the readings need no look of their own: the database refuses a reading that
+ * ends after the last day of its experiment, or that does not say when it ends
+ * (`experiment_readings_within_data`, migration 0017).
+ *
  * Whatever shows an experiment, its readings or its steps goes through `partsShownTo`. A
  * refusal can tell a result too: one that says that a verdict contradicts the judge reading
  * names the judge's answer. So `experiments.ts` refuses every verdict on such an experiment
@@ -21,6 +25,10 @@ const DAY = 24 * 60 * 60_000
 export const SEALED_RESULT = `Not shown to an agent. ${SEALED_WORDS} The owner sees the result on the Research page.`
 /** In place of any other text that can hold a number from those weeks. */
 export const SEALED_TEXT = `Not shown to an agent. ${SEALED_WORDS}`
+
+/** Whether an experiment can be sealed for the caller at all. False once the January test is recorded. */
+export const canBeSealed = (caller: Caller): boolean =>
+  sealedAfter("KXBTC15M", caller) < Infinity
 
 /** Whether the source names Bitcoin's 15-minute contracts: by their series, or by the coin and the length. */
 const isOnBitcoinQuarters = (source: string): boolean =>

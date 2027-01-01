@@ -84,8 +84,8 @@ const plan = (column: string, value: string) =>
 const standing = (status: string, verdict: string) =>
   `update ktrader.experiments set status = '${status}', verdict = '${verdict}', result = 'R' where id = 'sample-exit-65'`
 const judge = (n: number, passed: boolean | null, corrects: number | null) =>
-  `insert into ktrader.experiment_readings (user_id, experiment_id, n, kind, ts, metric, unit, provenance, by, passed, corrects)
-   values ('owner', 'sample-exit-65', ${n}, 'judge', ${TS}, 'm', 'u', 'lab', 'tester', ${String(passed)}, ${String(corrects)})`
+  `insert into ktrader.experiment_readings (user_id, experiment_id, n, kind, ts, data_to, metric, unit, provenance, by, passed, corrects)
+   values ('owner', 'sample-exit-65', ${n}, 'judge', ${TS}, '2026-11-30', 'm', 'u', 'lab', 'tester', ${String(passed)}, ${String(corrects)})`
 const version = (set: string) => `update ktrader.strategy_versions set ${set}`
 
 describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
@@ -198,6 +198,13 @@ describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
     expect(
       await run(judge(1, true, null).replace("sample-exit-65", "none"))
     ).toEqual({ code: "23503", rule: "experiment_readings_experiment" })
+  })
+
+  it("a reading ends within the days of its experiment", async () => {
+    for (const day of ["'2026-12-01'", "null"])
+      expect(await run(judge(4, true, 3).replace("'2026-11-30'", day))).toEqual(
+        { code: REFUSED, rule: "experiment_readings_within_data" }
+      )
   })
 
   it("an experiment is not done against its judge reading, from either side", async () => {
