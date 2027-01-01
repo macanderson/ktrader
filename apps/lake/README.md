@@ -96,9 +96,10 @@ ORDER BY table, position
 
 ```sql
 SELECT
-    fromUnixTimestamp64Milli(max(ts_ms), 'UTC') AS newest,
+    fromUnixTimestamp64Nano(max(recv_ns), 'UTC') AS newest,
     dateDiff('minute', newest, now('UTC')) AS minutes_old
 FROM lake.trades_heard
+WHERE node != 'rest'
 ```
 
 ### 3. What traded most on a day?

@@ -785,7 +785,11 @@ func TestATradeOfTheTapeAndOfThePastIsOneTrade(t *testing.T) {
 	again := strings.Replace(pastTrade(row[0], row[1], 0, second), ".000000Z", fmt.Sprintf(".%03d000Z", ms%1000), 1)
 	w.putIn("rest", "past-trades", 0, []string{again, pastTrade("KXMADEUP-30JAN01-T1", "only-in-the-past", 0, 1)})
 	before := w.number("SELECT count() FROM lake.trades")
+	newest, _, _ := strings.Cut(w.ask(questionsOf(t)["2"]), "\t")
 	w.load()
+	if got, _, _ := strings.Cut(w.ask(questionsOf(t)["2"]), "\t"); got != newest {
+		t.Errorf("old trades that were fetched later make the newest row %s, and it is of %s", got, newest)
+	}
 	if all := w.number("SELECT count() FROM lake.trades_heard WHERE trade_id = " + text(row[1])); all < 2 {
 		t.Fatalf("the trade was to be heard twice, and has %d rows", all)
 	}
