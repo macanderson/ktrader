@@ -43,11 +43,14 @@ would hang on a tag, which whoever may tag a role or a session can set), and a p
    between: `1.<question>.<purpose>.<format>.<database>[.<name>=<value>]...`. Session Manager pastes a
    parameter into a command of the shell as text, so the document allows letters of base64 and dots only
    (`allowedPattern`), and `answer.sh` checks the same form again.
-2. `answer.sh` runs ClickHouse's own client as the login, with the purpose as `log_comment` and a limit that
-   lets it write no file (`INTO OUTFILE` fails). The door (`../door`) decides which rows come back.
-   Each value hangs on its option with `=`, in one word (`--log_comment=<purpose>`): the client takes a word
-   of its own that begins with a dash for an option, and `--pager=<command>` as a purpose ran that command
-   as the machine's user, who reaches more than the login does.
+2. `answer.sh` hands the question to ClickHouse's HTTP interface as the login, with the purpose as
+   `log_comment`. The server alone reads it, and the door (`../door`) decides which rows come back.
+   **Never through ClickHouse's own client** (decision of 1 January 2027, no ADR number: cloud session): that
+   is a program for a person at the machine, with options, commands and clauses of its own, and it does them
+   as the machine's user, who reaches more than the login does. Over HTTP none of them means anything: a
+   question that begins with one is refused as no SQL, and `INTO OUTFILE` makes no file. `curl` carries the
+   question and is given no word of the asker's: each lies in a file.
+   A question whose asker is gone is ended (`cancel_http_readonly_queries_on_client_close` in the door).
 3. The answer comes back between `-----BEGIN LAKE ANSWER-----` and `-----END LAKE ANSWER-----`: a line
    `status <n>` and the answer in gzip and base64. A session prints lines of its own and may cut an answer
    off: `lake` gives an answer only when both marks are there, and never half of one.
@@ -66,8 +69,8 @@ through the session's text channel, which is slow for much more than some MB: as
 Exit 1 is also an answer that is too large, and a server without its list of sealed series ("Sealed rows"):
 the message says which.
 A held table gives `author` no error, only no rows for days inside the hold.
-`FORMAT <name>` at the end of a question is refused with 64: ClickHouse's client would drop it without a
-word, because it is always started with a format here. Say `--format <name>`.
+`FORMAT <name>` at the end of a question is refused with 64: an answer has one format, and `--format <name>`
+names it. Two statements in one question are refused by ClickHouse (`Multi-statements are not allowed`).
 
 ## What a cloud session needs
 
@@ -117,7 +120,7 @@ moves what is loaded already.
 ## Test
 
 ```bash
-CLICKHOUSE=<path of the program> node --test apps/lake/ask/ask.test.mjs   # 40 seconds, made-up rows only
+CLICKHOUSE=<path of the program> node --test apps/lake/ask/ask.test.mjs   # 1 minute, made-up rows only
 ```
 
 It converts the made-up frames of `../testdata` with `../sql`, copies them under every ticker of
