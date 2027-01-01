@@ -43,7 +43,7 @@ The alarm `ktrader-studies-broken` mails the owner when the machine is awake for
    `journalctl -u 'studies-slot@*' -n 50`.
 2. `Not configured` or `registration has been deleted`: GitHub forgot the runners, see above.
 3. `aws ssm` is refused or a parameter is missing: `/opt/studies/register.sh` did not finish.
-4. To send all studies back to GitHub's machines meanwhile, stop the machine and take the step `Wake the
-   machine of the studies` out of the workflow.
+4. To send all studies back to GitHub's machines meanwhile, stop the machine and take the step
+   `Wake the machine of the studies` out of the workflow.
 
 **What it costs.** About $0.93 an hour while it is on, and $20 a month for its disk.
