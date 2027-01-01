@@ -54,9 +54,9 @@ Kraken, Bitstamp and Polymarket have frames files of their own: `frames.sql` giv
 its functions and no rows. `under_frames.sql` has their contract, where it differs: one
 line can be many rows.
 
-| Stream                               | Run first                                           | Tables                                                                                                                      |
-| ------------------------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `kraken-*`, `bitstamp-*` (`live/v1`) | `frames.sql`, `under_frames.sql`                    | `under_book`, `under_orders`, `under_trades`, `under_notes` into `notes`                                                    |
+| Stream                               | Run first                                           | Tables                                                                                                                                                     |
+| ------------------------------------ | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kraken-*`, `bitstamp-*` (`live/v1`) | `frames.sql`, `under_frames.sql`                    | `under_book`, `under_orders`, `under_trades`, `under_notes` into `notes`                                                                                   |
 | Polymarket's (`poly/v1`)             | `frames.sql`, `under_frames.sql`, `poly_frames.sql` | `poly_book_changes`, `poly_book_full`, `poly_trades`, `poly_quotes`, `poly_life`, `poly_markets`, `match` (stream `poly-match`), `poly_notes` into `notes` |
 
 `poly_both.sql` makes the view `both` and belongs to no stream: run it once.
@@ -64,10 +64,10 @@ line can be many rows.
 The files over REST (`rest/v1`) have two writers. `apps/lake/reference` and `apps/lake/past` say what
 their lines hold, and test these files. Never run `notes.sql` over them: it would put every market into `notes`.
 
-| Stream                                              | Run first                         | Tables                                                                                                         |
-| --------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `series`, `events`, `markets`, `milestones`, `live` | `ref_frames.sql`                  | `ref_series`, `ref_events`, `ref_markets`, `ref_milestones`, `ref_live`, one a stream, `ref_notes` into `notes` |
-| `past-trades`, `past-candles`                       | `frames.sql`, `past_frames.sql`   | `past_trades` into `trades`, `past_candles` into `candles_1m`, `past_notes` into `notes`                       |
+| Stream                                              | Run first                       | Tables                                                                                                          |
+| --------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `series`, `events`, `markets`, `milestones`, `live` | `ref_frames.sql`                | `ref_series`, `ref_events`, `ref_markets`, `ref_milestones`, `ref_live`, one a stream, `ref_notes` into `notes` |
+| `past-trades`, `past-candles`                       | `frames.sql`, `past_frames.sql` | `past_trades` into `trades`, `past_candles` into `candles_1m`, `past_notes` into `notes`                        |
 
 `../sources.go` has the same as code, and its tests fail when a file here belongs to no source.
 
