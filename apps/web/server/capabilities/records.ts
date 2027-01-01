@@ -2,7 +2,6 @@
 import { cardOf } from "@ktrader/capabilities/approval"
 import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
-import { dollars } from "@ktrader/ui/lib/format"
 
 import {
   askedContracts,
@@ -30,11 +29,11 @@ import { type BotSide, sideOf } from "../../app/bot/side"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
-import { DEFAULT_SETTINGS } from "../../lib/settings/values"
 import { readDeletedStrategies } from "../../app/strategies/deleted"
 import { missingSettings } from "../../lib/setup"
 
-import { readAgent, showAgent } from "../agent/provider"
+import { readCredentials } from "../agent/credentials"
+import { showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
 import { plainCapture } from "./capture"
@@ -73,9 +72,7 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   openDb: tools.openDb,
 })
 
-/** A share of the Kelly stake, which the settings keep in hundredths of a percent. */
-const inKellyPercent = (share: number): number => share / 100
-const DEFAULTS_NOTE = `A setting that is not listed has its default: a bankroll of ${dollars(DEFAULT_SETTINGS.bankroll, 0)}, ${inKellyPercent(Number(DEFAULT_SETTINGS.risk))}% of the Kelly stake, and no cap on a trade. The watch aims at one false alarm a year, and sends no mail when a sign is only in doubt.`
+const DEFAULTS_NOTE = `A setting that is not listed has its default: the watch aims at one false alarm a year, and sends no mail when a sign is only in doubt.`
 
 const plainBooks = (
   books: Extract<BooksReading, { state: "ready" }>,
@@ -416,39 +413,20 @@ export const recordReaders: Pick<
     const answer = await readAccount({ ...tools, viewer })
     if (!answer.ok) return answer
     const { storage, values } = answer.value
-    const { bankroll, risk, maxTrade, ...others } = values
-    return yes({
-      storage,
-      saved: {
-        ...others,
-        ...(typeof bankroll === "number" && {
-          bankrollDollars: inDollars(bankroll),
-        }),
-        ...(typeof risk === "number" && {
-          kellySharePercent: inKellyPercent(risk),
-        }),
-        // Null is no cap.
-        ...(typeof maxTrade === "number" && {
-          maxTradeDollars: inDollars(maxTrade || null),
-        }),
-      },
-      note: DEFAULTS_NOTE,
-    })
+    return yes({ storage, saved: values, note: DEFAULTS_NOTE })
   },
 
   async agent_settings_read(_, { viewer, tools }) {
-    const { used, providers, claudes, isLive, lacks } = await showAgent({
+    const { credentials, claudes, isLive, lacks } = await showAgent({
       ...tools,
       viewer,
     })
     return yes({
-      used,
-      providers: Object.fromEntries(
-        Object.entries(providers).map(([id, { key, ...provider }]) => [
-          id,
-          { ...provider, key: key.state },
-        ])
-      ),
+      keys: credentials.map(({ key, refused, ...rest }) => ({
+        ...rest,
+        state: key.state,
+        lastRefused: refused && { time: at(refused.ts), why: refused.text },
+      })),
       anthropicModels: claudes.map(({ id, name, efforts }) => ({
         id,
         name,
@@ -464,14 +442,14 @@ export const recordReaders: Pick<
     const [jobs, recorder, agent] = await Promise.all([
       found(checks.jobs),
       found(checks.recorder),
-      readAgent({ ...tools, viewer }),
+      readCredentials({ ...tools, viewer }),
     ])
     return yes({
       jobs,
       recorder,
       agentLacks: [
         ...missingForAgent(env),
-        ...(agent.providers[agent.used].key === null
+        ...(agent.every(({ key }) => key === null)
           ? [
               "A key for its model. The owner enters it in the settings, under Agent.",
             ]

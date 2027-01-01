@@ -73,10 +73,10 @@ export function askOpenAi({
         signal: AbortSignal.any([signal, silence.signal]),
       })
       if (!answer.ok || !answer.body) {
-        const said = await answer.text().catch(() => "")
+        const said = wordsIn(await answer.text().catch(() => ""))
         throw new ModelError(
-          `${model} answered ${answer.status}: ${saidWithout(key, wordsIn(said))}`,
-          refusalKind(answer.status),
+          `${model} answered ${answer.status}: ${saidWithout(key, said)}`,
+          refusalKind(answer.status, said),
           { waitMs: waitFrom(answer.headers) }
         )
       }
