@@ -123,21 +123,26 @@ describe("the version of Node", () => {
     }
   })
 
-  it("is what every image, server and command installs", () => {
+  it("is what every image, server, command and text names", () => {
     const names = [
       /\bnode:(\d+)-/g,
       /\bnode[ -]v?(\d+)\.\d+\.\d+/g,
       /\bsetup_(\d+)\.x/g,
-      /\bNode\.js (\d+)/g,
+      /\bNode(?:\.js)? v?(\d{2})\b/g,
+      /\bnodejs-?(\d{2})\b/g,
     ]
-    for (const file of files(/(Dockerfile|\.sh|\.ya?ml|\.md)$/))
+    // The package of Amazon Linux, which has its own versions. It runs a stand-in in a test's container.
+    const other = { "terraform/live/lake/tests/boot.sh": /\bnodejs22\b/g }
+    for (const file of files(/(Dockerfile|\.(sh|ya?ml|md|tf|tpl|mjs|ts))$/))
       // A decision record is never changed.
-      if (!file.startsWith("docs/adr/"))
+      if (!file.startsWith("docs/adr/")) {
+        const text = read(file).replace(other[file] ?? /(?!)/, "")
         for (const name of names)
           same(
             file,
-            [...read(file).matchAll(name)].map(([, version]) => version)
+            [...text.matchAll(name)].map(([, version]) => version)
           )
+      }
   })
 
   it("is what CI runs", () => {

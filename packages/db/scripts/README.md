@@ -142,9 +142,19 @@ working, in `sudo -u postgres psql ktrader`. Without the last three words it doe
 GRANT ktrader_migrator TO <today's login> WITH INHERIT TRUE;
 ```
 
-Then run `logins.sql` as in step 4, give both new logins a password, and do steps 2, 5 and 6 with
-them. When both have worked for a day, give the old login a new password with `\password`, so that
-no old copy of its address works any more. Until then the old address goes back into the parameters.
+Then run `logins.sql` as in step 4. Neither new login can sign in yet, so in `sudo -u postgres psql`
+let both, each with a password of its own:
+
+```
+ALTER ROLE ktrader_migrator LOGIN;
+\password ktrader_migrator
+ALTER ROLE ktrader_runtime LOGIN;
+\password ktrader_runtime
+```
+
+Then do steps 2, 5 and 6 with them. When both have worked for a day, give the old login a new
+password with `\password`, so that no old copy of its address works any more. Until then the old
+address goes back into the parameters.
 
 **A new password for one of them:** `\password` in `psql` on the machine of the database, then the
 parameters that hold the address, then restart what reads them.
