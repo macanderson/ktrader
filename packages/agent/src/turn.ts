@@ -1,7 +1,7 @@
 /**
  * One turn: a message of the owner, as many model answers and tool calls as it takes, and
- * the reply. Stella decides the order. This file answers what Stella asks for, always with
- * the one model that was chosen, and counts the money.
+ * the reply. Stella decides the order. This file answers what Stella asks for with the first
+ * model that can, and counts the money. Once a turn has moved on to the next one, it stays there.
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
@@ -43,15 +43,24 @@ export interface TurnEnd {
   text: string
   /** `Purse.costUsd` */
   costUsd: number | null
-  /** The model, once it has answered. */
+  /** Every model that has answered. */
   models: string[]
+}
+
+/** One model that can answer, with the key that pays for it. Made anew for each turn. */
+export interface ModelAsker {
+  provider: Provider
+  /** Asks the model of `provider`. */
+  ask: AskModel
 }
 
 export interface TurnParts {
   stella: Stella
-  /** Asks the model of `provider`. Made anew for each turn. */
-  ask: AskModel
-  provider: Provider
+  /**
+   * The first one answers. The next one steps in when a key is refused or used up, or when a
+   * provider is down.
+   */
+  askers: readonly [ModelAsker, ...ModelAsker[]]
   messages: Message[]
   tools: readonly Tool[]
   callTool: (
@@ -69,13 +78,13 @@ export interface TurnParts {
 export const MOST_STEPS = 24
 /** What a model writes in one answer. Thinking counts as well, so one that is told to think gets more. */
 const MOST_OUTPUT = { thinking: 16_000, plain: 6_000 }
-/** How often the model is asked for one answer. */
-const MOST_TRIES = 3
+/** How often one model is asked for one answer: the last one of the line, and one with another behind it. */
+const MOST_TRIES = { last: 3, others: 2 }
 /** A provider can ask to be left alone for longer than anybody waits for an answer. */
 const LONGEST_WAIT_MS = 20_000
 
 export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
-  const { stella, provider, tools, messages, emit, purse, callTool } = parts
+  const { stella, askers, tools, messages, emit, purse, callTool } = parts
   // Ends whatever still runs for a turn that is over.
   const over = new AbortController()
   const signal = AbortSignal.any([parts.signal, over.signal])
@@ -85,7 +94,7 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
   const turn = await stella.start(
     {
       // Stella learns by this name how its count of tokens differs from the provider's.
-      provider_id: hostOf(provider.endpoint),
+      provider_id: hostOf(askers[0].provider.endpoint),
       messages,
       tools: tools.map(({ name, description, input, readOnly }) => ({
         version: 1,
@@ -106,7 +115,11 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
       budget: { mode: "enforced", turn_limit_usd: purse.limitUsd },
       engine: {
         max_output_tokens:
-          MOST_OUTPUT[provider.effort === null ? "plain" : "thinking"],
+          MOST_OUTPUT[
+            askers.every(({ provider }) => provider.effort === null)
+              ? "plain"
+              : "thinking"
+          ],
       },
     },
     parts.signal
@@ -172,7 +185,7 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
     ok,
     text,
     costUsd: purse.costUsd,
-    models: model.hasAnswered ? [provider.model] : [],
+    models: [...model.answered],
   })
   let isComplete = false
   try {
@@ -188,14 +201,14 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
           isComplete = true
           if (frame.outcome.status === "completed")
             return end(true, frame.outcome.text)
-          return end(false, whyNot(model, provider, purse))
+          return end(false, whyNot(model, purse))
         case "event":
         case "turn_held":
         case "turn_released":
         case "requery_request":
           break
       }
-    return end(false, whyNot(model, provider, purse))
+    return end(false, whyNot(model, purse))
   } catch (error) {
     throw broken[0] ?? error
   } finally {
@@ -210,7 +223,9 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
 interface Model {
   /** With what the answer counts as its cost, so that Stella holds the same limit. */
   answer(request: CompletionRequest): Promise<CompletionResult>
-  hasAnswered: boolean
+  readonly answered: ReadonlySet<string>
+  /** The provider that is asked now. */
+  readonly provider: Provider
   problem: ModelError | null
 }
 
@@ -242,17 +257,26 @@ const usedBy = (
     : usedByLetters(request, text + JSON.stringify(calls))
 
 function createModel(
-  { ask, emit, purse, provider }: TurnParts,
+  { askers, emit, purse }: TurnParts,
   signal: AbortSignal
 ): Model {
-  const model: Model = {
-    hasAnswered: false,
+  const answered = new Set<string>()
+  let [now, ...next] = askers
+  return {
+    answered,
+    get provider() {
+      return now.provider
+    },
     problem: null,
     async answer(request) {
+      let isAgain = false
       for (let tries = 1; ; tries++) {
         if (purse.spentUsd >= purse.limitUsd)
           throw new ModelError("The turn has spent its limit.", "request")
-        emit({ type: "answer", again: tries > 1 })
+        emit({ type: "answer", again: isAgain })
+        isAgain = true
+        const asker = now
+        const { provider, ask } = asker
         let heard = ""
         try {
           const answer = await ask(request, {
@@ -262,7 +286,7 @@ function createModel(
             },
             signal,
           })
-          model.hasAnswered = true
+          answered.add(provider.model)
           const { costUsd, ...result } = answer
           return {
             ...result,
@@ -281,8 +305,18 @@ function createModel(
           })
           if (!(error instanceof ModelError)) throw error
           const { kind, waitMs } = error
-          if (kind === "key" || kind === "request" || tries === MOST_TRIES)
-            throw error
+          if (kind === "request") throw error
+          const [following, ...rest] = next
+          const isOver =
+            kind === "key" || (kind === "down" && tries >= MOST_TRIES.others)
+          if (now === asker && following && isOver)
+            [now, next] = [following, rest]
+          // Two answers can be asked for at once, and then the other one may have moved the turn on.
+          if (now !== asker) {
+            tries = 0
+            continue
+          }
+          if (kind === "key" || tries >= MOST_TRIES.last) throw error
           if (kind === "down")
             await sleep(
               Math.min(waitMs ?? 1_000 * 2 ** tries, LONGEST_WAIT_MS),
@@ -293,13 +327,11 @@ function createModel(
       }
     },
   }
-  return model
 }
 
 /** Why a turn ended without a reply, for the owner. */
 function whyNot(
-  { problem }: Model,
-  provider: Provider,
+  { problem, provider }: Model,
   { spentUsd, limitUsd }: Purse
 ): string {
   if (spentUsd >= limitUsd)

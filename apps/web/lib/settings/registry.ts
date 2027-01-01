@@ -6,8 +6,6 @@
  * To add a setting, add one entry to a section. To add a page, add one entry to
  * a domain. `docs/architecture.md`, "The settings area", has the steps.
  */
-import { KELLY_ONE, RISK_PROFILES } from "@ktrader/core/live/risk-profile"
-import { DOLLAR, MOST_CASH } from "@ktrader/core/units"
 import type { FalseAlarmChoice } from "@ktrader/core/watch/false-alarms"
 import {
   FALSE_ALARMS_KEY,
@@ -20,7 +18,6 @@ import {
   CircleUserIcon,
   MessageSquareTextIcon,
   SunMoonIcon,
-  WalletIcon,
 } from "lucide-react"
 
 import type {
@@ -28,8 +25,6 @@ import type {
   CustomField,
   Field,
   InfoField,
-  MoneyField,
-  PercentField,
   SwitchField,
   ValueField,
 } from "./fields"
@@ -60,64 +55,6 @@ const LISTED = [
     id: "trading",
     title: "Trading",
     pages: [
-      {
-        slug: "position-size",
-        title: "Position size",
-        description: "How many contracts ktrader suggests.",
-        icon: WalletIcon,
-        sections: [
-          {
-            title: "Money",
-            fields: [
-              {
-                type: "money",
-                key: "bankroll",
-                label: "Bankroll",
-                help: "The money you set aside for trading. Suggested sizes are a share of it. ktrader does not read your Kalshi balance.",
-                default: 100 * DOLLAR,
-                min: DOLLAR,
-                // Sums end only where they can no longer be counted to the cent.
-                max: MOST_CASH,
-                scope: "account",
-                needs: "live",
-              },
-              {
-                type: "percent",
-                key: "risk",
-                label: "Share of the Kelly stake",
-                help: "The Kelly stake grows with the edge: the better the odds against the price, the bigger the bet. 100% is the whole Kelly stake, and 50% is half of it.",
-                default: KELLY_ONE / 2,
-                min: 1,
-                // Any share above nothing. No suggestion costs more than the bankroll, and that is the only bound.
-                max: Number.MAX_SAFE_INTEGER,
-                names: RISK_PROFILES,
-                scope: "account",
-                needs: "live",
-              },
-              {
-                type: "money",
-                key: "maxTrade",
-                label: "Largest trade",
-                help: "A larger trade is cut to this. Leave it empty for no cap.",
-                default: 0,
-                min: DOLLAR / 100,
-                max: MOST_CASH,
-                mayBeEmpty: true,
-                scope: "account",
-                needs: "live",
-              },
-              {
-                type: "info",
-                key: "most-at-risk",
-                label: "Most one trade can cost",
-                help: "A suggestion this large would need a contract that cannot lose. The size of the bot's trades is set on the Bot page.",
-                shows: "most_at_risk",
-                needs: "live",
-              },
-            ],
-          },
-        ],
-      },
       {
         slug: "alerts",
         title: "Alerts",
@@ -277,18 +214,18 @@ const LISTED = [
         slug: "agent",
         title: "Agent",
         description:
-          "Which model answers when you talk to ktrader, and the key that pays for it.",
+          "Which models answer when you talk to ktrader and do its research, and the keys that pay for them.",
         icon: MessageSquareTextIcon,
         sections: [
           {
-            title: "Provider and model",
+            title: "Keys and models",
             fields: [
               {
                 type: "custom",
-                key: "agent-provider",
-                label: "Provider",
-                help: "The key is encrypted before it is saved.",
-                control: "agent_provider",
+                key: "agent-keys",
+                label: "Keys",
+                help: "A key is encrypted before it is saved.",
+                control: "agent_keys",
                 needs: null,
               },
             ],
@@ -330,11 +267,9 @@ type ValueOf<F> = F extends {
   options: readonly { value: infer V }[]
 }
   ? V
-  : F extends { type: "money" | "percent" }
-    ? number
-    : F extends { type: "switch" }
-      ? boolean
-      : never
+  : F extends { type: "switch" }
+    ? boolean
+    : never
 
 /** The name of every setting that holds a value. */
 export type SettingKey = ListedValue["key"]
@@ -352,10 +287,7 @@ type KeyOf<T extends ValueField["type"]> = Extract<
 
 /** A field that holds a value. Its key fits its kind: `settings[field.key]` of a switch is a boolean. */
 export type SettingField =
-  | MoneyField<KeyOf<"money">>
-  | PercentField<KeyOf<"percent">>
-  | ChoiceField<KeyOf<"choice">>
-  | SwitchField<KeyOf<"switch">>
+  ChoiceField<KeyOf<"choice">> | SwitchField<KeyOf<"switch">>
 export type SettingsField = SettingField | InfoField | CustomField
 
 export const SETTINGS_DOMAINS: readonly SettingsDomain<SettingsField>[] = LISTED
