@@ -206,13 +206,7 @@ export const changes: Omit<
   },
 
   settings_save: {
-    prepare: ({
-      bankrollDollars,
-      kellySharePercent,
-      maxTradeDollars,
-      falseAlarms,
-      mailWhenInDoubt,
-    }) =>
+    prepare: ({ bankrollDollars, risk, falseAlarms, mailWhenInDoubt }) =>
       Promise.resolve(
         plan(
           "Change your settings. Suggested sizes and the watch follow them.",
@@ -224,19 +218,9 @@ export const changes: Omit<
                   dollars(Math.round(bankrollDollars * DOLLAR))
                 ),
               ]),
-          ...(kellySharePercent === undefined
+          ...(risk === undefined
             ? []
-            : [detail("Share of the Kelly stake", `${kellySharePercent}%`)]),
-          ...(maxTradeDollars === undefined
-            ? []
-            : [
-                detail(
-                  "Largest trade",
-                  maxTradeDollars === null
-                    ? "No cap"
-                    : dollars(Math.round(maxTradeDollars * DOLLAR))
-                ),
-              ]),
+            : [detail("Size", risk === "careful" ? "Careful" : "Standard")]),
           ...(falseAlarms === undefined
             ? []
             : [detail("False alarms", falseAlarms.replaceAll("_", " "))]),
@@ -251,13 +235,7 @@ export const changes: Omit<
         )
       ),
     async run(
-      {
-        bankrollDollars,
-        kellySharePercent,
-        maxTradeDollars,
-        falseAlarms,
-        mailWhenInDoubt,
-      },
+      { bankrollDollars, risk, falseAlarms, mailWhenInDoubt },
       { tools, viewer }
     ) {
       const answer = await saveAccount(
@@ -267,13 +245,7 @@ export const changes: Omit<
             ...(bankrollDollars !== undefined && {
               bankroll: Math.round(bankrollDollars * DOLLAR),
             }),
-            // A percentage is kept in hundredths, and no cap as 0.
-            ...(kellySharePercent !== undefined && {
-              risk: Math.round(kellySharePercent * 100),
-            }),
-            ...(maxTradeDollars !== undefined && {
-              maxTrade: Math.round((maxTradeDollars ?? 0) * DOLLAR),
-            }),
+            ...(risk !== undefined && { risk }),
             ...(falseAlarms !== undefined && {
               [FALSE_ALARMS_KEY]: falseAlarms,
             }),
