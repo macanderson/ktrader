@@ -6,6 +6,9 @@
 //	lake check <date>   a UTC day: raw lines against rows, ends with 1 when they differ
 //	lake health         one JSON object, ends with 0 when all is well
 //
+//	LAKE_SEALED         the list of the series that are kept shut, a file of macanderson/ktrader-data.
+//	                    Not named: /etc/ktrader/sealed.tsv. Without the file nothing runs but `health`
+//
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
 // stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
 // tables.go the databases, tables and views. load.go a file's way into the lake, step by step,
@@ -68,6 +71,8 @@ type settings struct {
 	// is 0: the book is read from the bucket until the package S6 has measured a day and set
 	// LAKE_FAST_DAYS and LAKE_FAST_BOOK_DAYS on the server.
 	fastDays, fastBookDays int
+	// The file with the list of the series that are kept shut: seal.go.
+	sealed string
 }
 
 // url gives an object's address in the form that ClickHouse's settings tie the role to
@@ -98,6 +103,10 @@ func readSettings() (settings, error) {
 	}
 	if set.clickhouseURL == "" {
 		set.clickhouseURL = "http://127.0.0.1:8123"
+	}
+	if set.sealed = os.Getenv("LAKE_SEALED"); set.sealed == "" {
+		// Where the server has it: terraform/live/lake/README.md.
+		set.sealed = "/etc/ktrader/sealed.tsv"
 	}
 	var missing []string
 	for name, value := range map[string]string{
@@ -142,9 +151,11 @@ func readSettings() (settings, error) {
 	return set, nil
 }
 
+// newLoader gives a loader without a list of what is kept shut: `command` reads it, and a test
+// sets its own. A loader without one loads nothing (`loader.start`).
 func newLoader(set settings, instance string) *loader {
 	return &loader{
-		set: set, now: time.Now, sources: sources(set), seal: sealLines,
+		set: set, now: time.Now, sources: sources(set),
 		db: &clickhouse{address: set.clickhouseURL, user: set.user, password: set.password, name: writes + instance},
 	}
 }
@@ -162,6 +173,16 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	l := newLoader(set, fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()))
+	// Every command that sorts rows or counts them needs the list, and none runs without it: no
+	// list is never "nothing is kept shut". `health` reads no row and says what the loader said.
+	if l.seal, err = readSeal(set.sealed); err != nil {
+		problem := wrongSetting{err.Error() + ". Name the file in LAKE_SEALED, or put it there: it is notes/platform/all-data/sealed.tsv of macanderson/ktrader-data, and nothing is loaded without it"}
+		if args[0] == "load" && len(args) == 1 {
+			l.tell(ctx, problem.said)
+		}
+		return problem
+	}
+	l.sealFile = set.sealed
 	switch {
 	case args[0] == "load" && len(args) == 1:
 		return l.run(ctx)

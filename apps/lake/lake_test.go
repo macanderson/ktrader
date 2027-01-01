@@ -30,7 +30,7 @@ const (
 )
 
 // The made-up market that the tests keep shut, from seven and a half minutes into the hour on.
-var madeUpSeal = []sealLine{{"KXSHUT", time.Unix(0, int64(testdataStart)).Add(450 * time.Second), "made up"}}
+var madeUpSeal = []sealLine{{series: "KXSHUT", from: time.Unix(0, int64(testdataStart)).Add(450 * time.Second)}}
 
 // The loader's log is for the server's journal. A test that fails says what it needs itself.
 func TestMain(m *testing.M) {

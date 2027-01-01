@@ -123,7 +123,7 @@ func TestAChangedListOfWhatIsShutMovesWhatIsLoaded(t *testing.T) {
 	if open == 0 || w.number("SELECT count() FROM lake_sealed.quotes") != 0 {
 		t.Fatal("the made-up quotes were all to be open")
 	}
-	w.seal = append([]sealLine{{"KXMADEUP", madeUpSeal[0].from.Add(-time.Hour), "made up"}}, madeUpSeal...)
+	w.seal = append([]sealLine{{series: "KXMADEUP", from: madeUpSeal[0].from.Add(-time.Hour)}}, madeUpSeal...)
 	if !w.load() {
 		t.Fatal("the loader found nothing to do after the list changed")
 	}

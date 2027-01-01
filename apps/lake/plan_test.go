@@ -145,7 +145,7 @@ func TestACrashLeavesTwoFilesInOneSlot(t *testing.T) {
 
 func TestSealedFromItsHourOn(t *testing.T) {
 	tape := sources(settings{tapeBucket: "raw", nodes: []string{"a", "b"}})[0]
-	lines := []sealLine{{"KXSHUT", time.Date(2030, 1, 1, 1, 0, 0, 0, time.UTC), "made up"}}
+	lines := []sealLine{{series: "KXSHUT", from: time.Date(2030, 1, 1, 1, 0, 0, 0, time.UTC)}}
 	before := madeUpFile(tape, "a", "ticker", -5)
 	inHour := madeUpFile(tape, "a", "ticker", 0)
 	if sealVersion(lines, before) != "open" {
@@ -154,7 +154,7 @@ func TestSealedFromItsHourOn(t *testing.T) {
 	if sealVersion(lines, inHour) == "open" {
 		t.Error("a file of the hour before the line can hold a row of it and has to be touched")
 	}
-	if sealVersion(lines, inHour) == sealVersion(append(lines, sealLine{"KXOTHER", lines[0].from, "made up"}), inHour) {
+	if sealVersion(lines, inHour) == sealVersion(append(lines, sealLine{series: "KXOTHER", from: lines[0].from}), inHour) {
 		t.Error("another list has to give another version, or what is loaded stays where it is")
 	}
 }

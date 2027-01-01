@@ -45,7 +45,10 @@ type loader struct {
 	db      *clickhouse
 	now     func() time.Time
 	sources []*source
-	seal    []sealLine
+	// The list of what is kept shut, and the file it is read from again every round. A test
+	// sets the list and names no file.
+	seal     []sealLine
+	sealFile string
 	// Table to its columns, as ClickHouse writes them in a CREATE.
 	columns map[string]string
 	// The UTC day for which the views were made.

@@ -249,6 +249,9 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 
 // start makes the loader ready: nothing of an earlier one runs or lies about any more.
 func (l *loader) start(ctx context.Context) error {
+	if len(l.seal) == 0 {
+		return wrongSetting{"the loader has no list of the series that are kept shut: seal.go"}
+	}
 	l.failing, l.failed, l.checked = map[string]int{}, map[string]string{}, map[string]time.Time{}
 	l.db.settings = loaderSettings
 	if err := l.endLeftovers(ctx); err != nil {
@@ -278,6 +281,9 @@ var loaderSettings = map[string]string{
 
 // round is one turn of `lake load`: the newest hours, now and then both days, one day of the backlog.
 func (l *loader) round(ctx context.Context) (worked bool, err error) {
+	if err := l.readSealAgain(); err != nil {
+		return false, err
+	}
 	if err := l.slide(ctx); err != nil {
 		return false, err
 	}
@@ -313,6 +319,24 @@ func (l *loader) round(ctx context.Context) (worked bool, err error) {
 		}
 	}
 	return worked, l.report(ctx)
+}
+
+// readSealAgain reads the list of what is kept shut from its file. Another list than before
+// moves what is loaded: every day is listed anew, and a file whose version is another one now is
+// converted again (`loader.version`). A list that cannot be read any more ends the round.
+func (l *loader) readSealAgain() error {
+	if l.sealFile == "" {
+		return nil
+	}
+	lines, err := readSeal(l.sealFile)
+	if err != nil {
+		return err
+	}
+	if !sameSeal(lines, l.seal) {
+		log.Printf("the list of the series that are kept shut has changed: every day is looked at again")
+		l.seal, l.checked, l.warm = lines, map[string]time.Time{}, time.Time{}
+	}
+	return nil
 }
 
 // first is the earliest day that any source has files of.

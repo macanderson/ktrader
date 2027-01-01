@@ -42,6 +42,9 @@ type source struct {
 	tables []table
 	// The first UTC day that has files.
 	since time.Time
+	// Recorded while it happens: a row's time of receipt is then a moment that it tells of, and
+	// seal.go shuts by it too. Not so for a source that fetches the past.
+	live bool
 }
 
 // feeds names the tables that a stream's lines go to: ../sql/README.md, "How to run it".
@@ -118,7 +121,7 @@ func tapeTables() []table {
 func sources(set settings) []*source {
 	return []*source{{
 		name: "tape", bucket: set.tapeBucket, prefix: "tape/v1/", nodes: set.nodes,
-		frames: "frames.sql", tables: tapeTables(), since: set.since,
+		frames: "frames.sql", tables: tapeTables(), since: set.since, live: true,
 	}}
 }
 
