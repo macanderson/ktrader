@@ -282,8 +282,20 @@ export function createDesk({
       : reading.now + Math.max(0, now() - heardAt)
   }
 
-  const shownRun = (): string | null =>
+  /** A check of the signal log that is still owed to whoever asked for it. */
+  let unproven: HistoryAsk["check"] = false
+  /** The run that a person opened and that is not on the page yet. */
+  let opening: string | null = null
+  /** The run of a history that was dropped for another choice of contracts. */
+  let kept: string | null = null
+
+  /** The run whose orders the history lists. */
+  const listedRun = (): string | null =>
     state.history?.orders.state === "ready" ? state.history.orders.runId : null
+
+  /** The run that the next read is about, also while there is no history. */
+  const shownRun = (): string | null =>
+    opening ?? (state.history ? listedRun() : kept)
 
   const withoutDeleted = (
     record: BotHistory["record"]
@@ -322,7 +334,13 @@ export function createDesk({
     historyRead = null
     if (ask.check) busy({ check: false })
     // Other contracts were chosen meanwhile, and the read for those is waiting.
-    if (about !== choiceKey(chosen)) return
+    if (about !== choiceKey(chosen)) {
+      // A check is about the whole log, whatever was chosen. One that failed is made again,
+      // after the read for the new choice, which must not wait for it.
+      if (reply.ok) set({ check: reply.value.check ?? state.check })
+      else if (ask.check) unproven = ask.check
+      return
+    }
     if (!reply.ok) {
       set({ historyProblem: refusalWords(reply.refusal) })
       return
@@ -338,13 +356,18 @@ export function createDesk({
           shown && { commands: shown.commands, own: shown.own }),
         record: withoutDeleted(value.record),
         orders:
-          shown && ask.run === shownRun()
+          shown && ask.run === listedRun()
             ? mergeOrders(shown.orders, value.orders)
             : value.orders,
       },
       historyProblem: null,
       check: value.check ?? state.check,
     })
+    if (unproven) {
+      const check = unproven
+      unproven = false
+      void readHistory(() => ({ check, run: shownRun(), before: null }))
+    }
   }
 
   async function ask(): Promise<void> {
@@ -410,7 +433,7 @@ export function createDesk({
     },
     choose(choice) {
       if (choiceKey(choice) === choiceKey(chosen)) return
-      const run = shownRun()
+      kept = shownRun()
       chosen = choice
       historyBooks = null
       // What is shown is about other contracts.
@@ -418,7 +441,7 @@ export function createDesk({
       if (!isStopped && hasStorage())
         void readHistory(() => ({
           check: state.check === null,
-          run,
+          run: shownRun(),
           before: null,
         }))
     },
@@ -464,6 +487,7 @@ export function createDesk({
       if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
       // It leaves the list at once, also when the history is being read just now.
       deleted.add(runId)
+      if (kept === runId) kept = null
       changes += 1
       const { history } = state
       if (history)
@@ -488,7 +512,11 @@ export function createDesk({
     async showRun(runId) {
       if (state.busy.run) return
       busy({ run: true })
+      opening = runId
       await readHistory(() => ({ check: false, run: runId, before: null }))
+      // A read that a new choice dropped leaves the run for the one that follows.
+      if (state.history === null) kept = runId
+      opening = null
       busy({ run: false })
     },
     async showOlder() {

@@ -472,8 +472,8 @@ export function BotRecord({
           {chosen !== null && every && (
             <ChoiceSums
               words={chosen}
-              chosen={view.trades}
-              every={every.trades}
+              chosen={{ ...view.trades, trades: view.trades.settled }}
+              every={{ ...every.trades, trades: every.trades.settled }}
             />
           )}
           {view.orders.sent === 0 && view.recent.length === 0 ? (

@@ -43,6 +43,12 @@ import { RunTrades } from "./run-trades"
 type Run = NonNullable<RunLedger["run"]>
 
 const count = (n: number): string => n.toLocaleString("en-US")
+/** The trades of a run are those that are over and those still open, wherever they are counted. */
+const sumsOf = ({ stats: { settled, net, fees }, open }: RunTotals) => ({
+  trades: settled + open.trades,
+  net,
+  fees,
+})
 /** A number that is not known shows as a dash. */
 const known = <T,>(value: T | null, words: (value: T) => string) =>
   value === null ? null : words(value)
@@ -268,7 +274,11 @@ function OneRun({
       >
         <div className="grid gap-7 rounded-xl border bg-card p-4 md:p-6">
           {words !== null && run.every && (
-            <ChoiceSums words={words} chosen={stats} every={run.every.stats} />
+            <ChoiceSums
+              words={words}
+              chosen={sumsOf(totals)}
+              every={sumsOf(run.every)}
+            />
           )}
           <StatRow className="grid-cols-2 sm:grid-cols-4">
             <StatTile
@@ -281,7 +291,7 @@ function OneRun({
             <StatTile
               size="large"
               label="Trades"
-              value={count(stats.settled + open.trades)}
+              value={count(sumsOf(totals).trades)}
               note={
                 open.trades === 0
                   ? "None open"

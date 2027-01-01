@@ -1045,6 +1045,68 @@ describe("a choice of contracts", () => {
     await settle()
     expect(asked.map(({ choice }) => choice)).toEqual([undefined, CRYPTO, EURO])
     expect(new Set(seen)).toEqual(new Set(["run-1-5"]))
+    // The second press came before the first answer, and still asks about the same run.
+    expect(asked.map(({ run }) => run)).toEqual([null, "run-1", "run-1"])
+  })
+
+  it.each([
+    ["while it is being opened", false],
+    ["once it is on the page", true],
+  ])("stays with the run that was opened, chosen %s", async (_, isRead) => {
+    const { desk, asked, answers, settle } = bench()
+    desk.start()
+    await settle()
+    answers.history = (ask) => ({
+      ok: true,
+      value: history(ask, ordersOf([9], null, ask.run ?? "run-1")),
+    })
+    const opened = desk.showRun("run-0")
+    if (isRead) await opened
+    desk.choose(CRYPTO)
+    desk.choose(EURO)
+    await opened
+    await settle()
+    expect(asked.slice(1).map(({ run }) => run)).not.toContain("run-1")
+    expect(asked.slice(1).map(({ run }) => run)).not.toContain(null)
+    expect(asked.at(-1)).toMatchObject({ run: "run-0", choice: EURO })
+    expect(desk.get().history?.orders).toMatchObject({ runId: "run-0" })
+  })
+
+  it("keeps the result of a check that was made while the choice changed", async () => {
+    const { desk, answers, settle } = bench()
+    desk.start()
+    await settle()
+    answers.history = (ask) => {
+      const value = history(ask)
+      if (value.check) value.check.count = 7
+      return { ok: true, value }
+    }
+    const checked = desk.checkLog("start")
+    desk.choose(CRYPTO)
+    await checked
+    await settle()
+    expect(desk.get().check?.count).toBe(7)
+    expect(desk.get().busy.check).toBe(false)
+  })
+
+  it("makes a check again that failed while the choice changed, after the read for the choice", async () => {
+    const { desk, asked, answers, settle } = bench()
+    desk.start()
+    await settle()
+    answers.history = (ask) =>
+      ask.check && !ask.choice
+        ? { ok: false, refusal: REFUSED }
+        : { ok: true, value: history(ask) }
+    const checked = desk.checkLog("start")
+    desk.choose(CRYPTO)
+    await checked
+    await settle()
+    expect(asked.slice(1).map(({ check }) => check)).toEqual([
+      "all",
+      false,
+      "all",
+    ])
+    expect(desk.get().history).not.toBeNull()
   })
 })
 

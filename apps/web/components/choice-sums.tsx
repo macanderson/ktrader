@@ -4,7 +4,8 @@ import { paidDollars } from "@/app/bot/small-money"
 import { DataTable } from "@/components/data-table"
 import { Money } from "@/components/money"
 
-type Sums = Pick<TradeStats, "settled" | "net" | "fees">
+/** `trades` is the count that the tiles beside this table show under the same name. */
+type Sums = Pick<TradeStats, "net" | "fees"> & { trades: number }
 
 /** What the chosen contracts made, beside what all of them made. Both are the server's numbers. */
 export function ChoiceSums({
@@ -33,7 +34,7 @@ export function ChoiceSums({
         {
           head: "Trades",
           numeric: true,
-          cell: ({ sums }) => sums.settled.toLocaleString("en-US"),
+          cell: ({ sums }) => sums.trades.toLocaleString("en-US"),
         },
         {
           head: "Profit",

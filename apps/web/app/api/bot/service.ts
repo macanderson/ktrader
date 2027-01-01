@@ -440,22 +440,29 @@ async function readLog(
       ),
       readDeleted(tools),
     ])
-    const known = linesAbout(
-      choice,
-      withoutRuns(
-        lines,
-        deleted.map(({ runId }) => runId)
-      )
+    const sound = withoutRuns(
+      lines,
+      deleted.map(({ runId }) => runId)
     )
+    const known = linesAbout(choice, sound)
     const isPaged = most !== undefined || beforeLine !== null
     const size = most ?? LOG_LINES
-    const entries = (
-      isPaged
-        ? known.filter(
+    const pageOf = (all: readonly SignalEntry[]) =>
+      (isPaged
+        ? all.filter(
             ({ seq }) => seq >= from && (beforeLine === null || seq <= end)
           )
-        : known
-    ).slice(-size)
+        : all
+      ).slice(-size)
+    const entries = pageOf(known)
+    const orderLines = isEveryContract(choice)
+      ? null
+      : pageOf(sound).filter(
+          ({ line }) =>
+            line.kind === "fill" ||
+            line.kind === "order" ||
+            (line.kind === "signal" && line.order !== null)
+        )
     // A page that lost lines to a deleted run or to the choice is shorter, or empty, and still leads to the next one.
     const oldest = (entries.length === size && entries[0]?.seq) || from
     return {
@@ -463,6 +470,7 @@ async function readLog(
       log: {
         state: "ready",
         entries: [...entries].reverse(),
+        ...(orderLines && { orderLines: [...orderLines].reverse() }),
         costs: signalCosts(isPaged ? known : entries),
         ...(isPaged && { older: oldest > 1 ? oldest : null }),
       },

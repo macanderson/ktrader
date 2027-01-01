@@ -16,6 +16,7 @@ import {
   runLedger,
 } from "@ktrader/core/records/run-ledger"
 import {
+  type AgainstTest,
   againstTest,
   type TestedPart,
 } from "@ktrader/core/strategy/against-test"
@@ -106,7 +107,7 @@ interface RunRecords {
     run: BotRun,
     trades: readonly LedgerTrade[],
     parts: readonly TestedPart[]
-  ) => RunLine
+  ) => RunLine & { against: AgainstTest | null }
   /** All of the run month by month, beside what its tests had projected. Null when the tests could not be read. `parts`: all of the run, or those of some contracts. */
   monthsOf: (
     run: BotRun,
@@ -321,15 +322,25 @@ export async function readRunLedger(
       trades.filter(({ ticker }) => isChosen(choice, ticker))
     const chosenParts = (one: BotRun) =>
       partsOf(one).filter(({ series }) => isChosen(choice, series))
-    const lineOfRun = (one: BotRun, seen: readonly SignalEntry[] = []) =>
-      lineOf(one, chosenTrades(tradesOf(one, seen)), chosenParts(one))
+    // No test says anything about contracts that a run has no strategy for.
+    const isOutside = (one: BotRun) =>
+      !isEveryContract(choice) && chosenParts(one).length === 0
+    const lineOfRun = (
+      one: BotRun,
+      seen: readonly SignalEntry[] = []
+    ): RunLine => {
+      const line = lineOf(
+        one,
+        chosenTrades(tradesOf(one, seen)),
+        chosenParts(one)
+      )
+      return isOutside(one) ? { ...line, against: "no_strategy" } : line
+    }
     if (asked === null)
       return { ok: true, value: { now: tools.now(), bot, runs: [], run: null } }
     const whole = tradesOf(asked, signals ?? [])
     const trades = chosenTrades(whole)
     const tested = chosenParts(asked)
-    // No test says anything about contracts that the run has no strategy for.
-    const isOutside = !isEveryContract(choice) && tested.length === 0
     const series = new Set(
       all.flatMap((one) => [
         ...partsOf(one).map((part) => part.series),
@@ -361,11 +372,10 @@ export async function readRunLedger(
         runs: rows.map((one) => lineOfRun(one)),
         run: {
           ...lineOfRun(asked, signals ?? []),
-          ...(isOutside && { against: null }),
           trades,
           curve: ledgerTotals(trades).curve,
           parts,
-          months: isOutside ? null : monthsOf(asked, trades, tested),
+          months: isOutside(asked) ? null : monthsOf(asked, trades, tested),
           every: totalsOf(whole),
           knowsEdges: signals !== null,
         },

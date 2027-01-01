@@ -21,6 +21,9 @@ import type { SetLeg } from "../bot/plan-set"
 /** What a run made, without its curve. */
 export type RunTotals = Omit<LedgerTotals, "curve">
 
+/** How a run compares with its tests. Null when the tests could not be read. `no_strategy`: no strategy of the run is for the chosen contracts. */
+export type RunAgainst = AgainstTest | "no_strategy" | null
+
 /** One run in a list: what it made, and how that compares with the tests of what it trades. */
 export interface RunLine {
   id: string
@@ -33,7 +36,7 @@ export interface RunLine {
   stopReason: StopReason | null
   totals: RunTotals
   /** Null when the tests could not be read. */
-  against: AgainstTest | null
+  against: RunAgainst
 }
 
 /** One strategy of a run on one series. */

@@ -25,6 +25,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
 import { stillMissing } from "../../bots/each-version"
+import type { RunAgainst } from "../../bots/api"
 import type { BotTools } from "../bot/service"
 import { readBots } from "./list"
 import { readRunLedger, readVersionRuns } from "./runs"
@@ -54,6 +55,10 @@ beforeEach(async () => {
     "paper"
   )
 })
+
+/** No run of these tests is narrowed to contracts. */
+const tested = (against: RunAgainst | undefined) =>
+  against === "no_strategy" ? undefined : against
 
 /** Ten contracts bought at 98 cents, and what became of them. */
 const bought = (runId: string, ticker: string, ts: number) => ({
@@ -159,7 +164,10 @@ describe("the ledger of a run", () => {
     await saveTests()
     const { run: read } = await ledger(RUN)
     // Five hours of 24 trades a day are five trades, and it made three.
-    expect(read?.against?.trades).toMatchObject({ found: 3, expected: 5 })
+    expect(tested(read?.against)?.trades).toMatchObject({
+      found: 3,
+      expected: 5,
+    })
     expect(read?.parts).toHaveLength(1)
     expect(read?.parts[0]).toMatchObject({
       series: "KXBTC15M",
@@ -197,9 +205,9 @@ describe("the ledger of a run", () => {
       heartbeatTs: NOW - 2 * HOUR,
     })
     const { run: read, runs } = await ledger(RUN)
-    expect(read?.against?.trades?.expected).toBeCloseTo(3, 1)
+    expect(tested(read?.against)?.trades?.expected).toBeCloseTo(3, 1)
     // The one before it ended when the next began.
-    expect(runs[1]?.against?.trades?.expected).toBeCloseTo(25, 1)
+    expect(tested(runs[1]?.against)?.trades?.expected).toBeCloseTo(25, 1)
   })
 
   it("ends a run that was cut off at the bot's next one, also when that is not among those listed", async () => {
@@ -213,7 +221,7 @@ describe("the ledger of a run", () => {
       })
     for (const hours of [100, 99, ...Array(25).keys()]) await start(hours)
     const { run: read } = await ledger(newRunId(false, NOW - 100 * HOUR))
-    expect(read?.against?.trades?.expected).toBeCloseTo(1, 1)
+    expect(tested(read?.against)?.trades?.expected).toBeCloseTo(1, 1)
   })
 
   it("is empty for a bot that never ran", async () => {
@@ -299,7 +307,7 @@ describe("the runs of a strategy version", () => {
       [RUN, "Paper", "Bitcoin", 2],
       [OLDER, "Paper", "Bitcoin", 0],
     ])
-    expect(answer.value.runs[1]?.against?.trades?.found).toBe(3)
+    expect(tested(answer.value.runs[1]?.against)?.trades?.found).toBe(3)
   })
 
   it("end at the bot's next run, also when that traded another strategy", async () => {
@@ -318,7 +326,10 @@ describe("the runs of a strategy version", () => {
     })
     const first = await readVersionRuns(tools, "version:above-98@1")
     if (!first.ok) throw new Error(first.refusal.error)
-    expect(first.value.runs[0]?.against?.trades?.expected).toBeCloseTo(1, 1)
+    expect(tested(first.value.runs[0]?.against)?.trades?.expected).toBeCloseTo(
+      1,
+      1
+    )
 
     // A ladder strategy trades a part of the hour, and both answers say so.
     const second = await readVersionRuns(tools, "version:ladder-above-98@1")
@@ -374,7 +385,7 @@ describe("the list of bots", () => {
       ["paper", RUN, -170_000, 99 * DOLLAR],
       ["b00001", NEW_BOT, 180_000, null],
     ])
-    expect(bots[1]?.run?.against?.trades?.found).toBe(3)
+    expect(tested(bots[1]?.run?.against)?.trades?.found).toBe(3)
     expect(away.map(({ bot }) => bot.name)).toEqual(["Gone"])
     expect([noNewBot, problem]).toEqual([null, null])
   })
