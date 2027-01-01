@@ -101,7 +101,9 @@ of `@ktrader/db`). Without that document there are the two bots from before the 
 the ids `real` and `paper`. They stay on it. Every other bot has an id like `b0a9z1`.
 
 **Paper bots.** Each has an account of its own, and any of them may trade the same
-markets. They share the first thread of the process.
+markets. Ten of them share a thread (`PAPER_BOTS_A_THREAD` in `apps/bot/src/crew.ts`). The first
+thread of the process runs the first ten and reads the list of bots for all threads. A paper bot
+keeps its thread until the process ends.
 
 **Every strategy version has a paper bot of its own**, so that its trades on prices of the day can
 be held against its tests (the owner's decision of 30 December 2026). `versionBots` in

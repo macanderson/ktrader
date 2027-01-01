@@ -9,8 +9,8 @@ import { URL } from "node:url"
 
 import { expect, it } from "vitest"
 
-/** The first thread with all paper bots. */
-const FIRST_THREAD = 100
+/** A thread of `PAPER_BOTS_A_THREAD` paper bots (src/crew.ts), and how many of these threads the docs promise room for. */
+const [PAPER_THREAD, PAPER_THREADS] = [100, 5]
 /** Every bot with real money has a thread of its own. */
 const THREAD = 40
 /** `HEAP_MB` in src/self-learning-process.ts says what is in it. */
@@ -30,10 +30,12 @@ const limitsIn = (text) =>
     ([, size, unit]) => Number(size) * (unit === "g" ? 1_024 : 1)
   )
 
-it("has room for a dozen bots with real money beside the process that learns", async () => {
+it("has room for a dozen bots with real money and fifty paper bots beside the process that learns", async () => {
   const [limit, ...more] = limitsIn(await read("ktrader-bot@.service"))
   expect(more).toEqual([])
-  expect(limit).toBeGreaterThanOrEqual(FIRST_THREAD + BOTS * THREAD + LEARNER)
+  expect(limit).toBeGreaterThanOrEqual(
+    PAPER_THREADS * PAPER_THREAD + BOTS * THREAD + LEARNER
+  )
 
   // The recorder may share the server, the sign of life runs once a minute, and all of it fits.
   const [heartbeat = NaN] = limitsIn(await read("ktrader-bot.sh"))
