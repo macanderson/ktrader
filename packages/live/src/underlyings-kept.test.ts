@@ -9,6 +9,7 @@ import { blobLike } from "./jobs/testing/market"
 import {
   firstDayOf,
   hasAllOf,
+  calendarNews,
   lateUnderlyings,
   readUnderlyingsKept,
   saveUnderlyingsKept,
@@ -112,6 +113,37 @@ describe("lateUnderlyings", () => {
     expect(isLate("INX", utc(12, 28, 20), { newestTs })).toBe(true)
   })
 
+  // What the live app said on that day: the yuan counted as open up to 5 PM in New York on
+  // the eve, as if it kept the hours of the other currencies.
+  it("names nothing on New Year's Day whose market is shut, and what is missing once it is open again", () => {
+    const at2027 = (day: number, hour: number, minute = 0): number =>
+      Date.UTC(2027, 0, day, hour, minute)
+    const newestTs = utc(12, 31, 15, 30)
+    expect(isLate("USDCNY", at2027(1, 3, 25), { newestTs })).toBe(false)
+    // Shanghai opens on Monday the 4th at 9:30 AM, which is 1:30 in UTC.
+    expect(isLate("USDCNY", at2027(4, 1, 30), { newestTs })).toBe(false)
+    expect(isLate("USDCNY", at2027(4, 6), { newestTs })).toBe(true)
+
+    // Everything that closed on the eve, with the last price it made then.
+    const closes: [id: string, newestTs: number, open: number][] = [
+      ["GOLD", utc(12, 31, 22), at2027(4, 5)],
+      ["US10Y", utc(12, 31, 19), at2027(4, 13)],
+      ["INX", utc(12, 31, 21), at2027(4, 20)],
+      ["EURUSD", utc(12, 31, 22), at2027(4, 4)],
+      ["USDBRL", utc(12, 30, 22), at2027(5, 20)],
+      ["TTF", utc(12, 31, 20), at2027(5, 23)],
+    ]
+    for (const [id, last, open] of closes) {
+      for (const hour of [3, 12, 23])
+        expect(isLate(id, at2027(1, hour), { newestTs: last }), id).toBe(false)
+      expect(isLate(id, open, { newestTs: last }), id).toBe(true)
+    }
+    // Oil trades through the holiday, so there a price is missing on the day itself.
+    expect(isLate("WTI", at2027(1, 12), { newestTs: utc(12, 31, 22) })).toBe(
+      true
+    )
+  })
+
   it("gives charts of a day or a week the time that they cover on top", () => {
     const newestTs = utc(12, 28, 22)
     // Just before the next chart comes it is a day old.
@@ -161,5 +193,19 @@ describe("lateUnderlyings", () => {
         utc(12, 29, 20)
       )
     ).toEqual(UNDERLYING_CHARTS.map((row) => ({ row, newestTs: null })))
+  })
+})
+
+describe("calendarNews", () => {
+  it("names prices whose holidays are not known for the next 30 days, once for each day on which they end", () => {
+    const rows = [rowOf("GOLD"), rowOf("INX"), rowOf("NDQ"), rowOf("WTI")]
+    expect(calendarNews(rows, Date.UTC(2027, 7, 5))).toEqual([])
+    const [gold, ...others] = calendarNews(rows, Date.UTC(2027, 7, 8))
+    expect(others).toEqual([])
+    expect(gold?.id).toBe("underlying-calendar-2027-09-05")
+    const both = calendarNews(rows.slice(1), Date.UTC(2027, 11, 5))
+    expect(both).toHaveLength(1)
+    expect(both[0]?.text).toContain("S&P 500 (INX)")
+    expect(both[0]?.text).toContain("Nasdaq 100 (NDQ)")
   })
 })

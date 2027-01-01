@@ -15,7 +15,10 @@ import {
   recordOf,
   shape,
 } from "@ktrader/db/check"
+import { calendarProblem } from "@ktrader/kalshi/underlying-charts"
 import type { UnderlyingChart } from "@ktrader/kalshi/underlying-charts"
+
+import type { OwnerNews } from "./owner-news"
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -158,4 +161,32 @@ export function lateUnderlyings(
       ? [{ row, newestTs }]
       : []
   })
+}
+
+/** An exchange names the holidays of a year at the end of the one before, and COMEX its hours later still: asked for earlier, there is nothing to add. */
+const CALENDAR_AHEAD_MS = 30 * DAY
+
+/**
+ * The underlyings whose holidays are not known for the next 30 days, one piece of news for
+ * all that end on the same day. It is no fault of a job, so it is no alarm. Left alone, the
+ * first holiday after that day becomes one: the price then counts as late.
+ */
+export function calendarNews(
+  rows: readonly UnderlyingChart[],
+  now: number
+): OwnerNews[] {
+  const until = new Date(now + CALENDAR_AHEAD_MS).toISOString().slice(0, 10)
+  const ending = new Map<string, string[]>()
+  for (const row of rows) {
+    const { through } = row.tradingHours
+    const problem = calendarProblem(row, until)
+    if (through === null || problem === null) continue
+    ending.set(through, [...(ending.get(through) ?? []), problem])
+  }
+  return [...ending].map(([through, problems]) => ({
+    id: `underlying-calendar-${through}`,
+    ts: now,
+    title: `the saved prices know no holidays after ${through}`,
+    text: problems.join("\n"),
+  }))
 }

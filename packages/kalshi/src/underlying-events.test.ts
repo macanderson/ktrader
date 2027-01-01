@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest"
 
 import { COINS } from "./coins"
 import { ASSETS, KALSHI_SERIES } from "./series-rows"
-import { UNDERLYING_CHARTS, underlyingChartOf } from "./underlying-charts"
+import {
+  calendarProblem,
+  UNDERLYING_CHARTS,
+  underlyingChartOf,
+} from "./underlying-charts"
 import type { UnderlyingChart } from "./underlying-charts"
 import { chartEventsOf, readUnderlyingChart } from "./underlying-events"
 
@@ -69,6 +73,79 @@ describe("the table", () => {
 
   it("has no coin: their index is kept elsewhere", () => {
     for (const { id } of COINS) expect(underlyingChartOf(id)).toBeNull()
+  })
+})
+
+/** Every January: move this on by a year, and the test names each row that needs the new holidays. `calendarNews` in `@ktrader/live` asks the same of today. */
+const CHECKED_ON = "2027-01-01"
+/** COMEX settles the hours of a holiday two weeks before: no document has them from Labor Day on. Take a row out once its calendar reaches the year's end. */
+const NOT_PUBLISHED = ["GOLD", "SILVER", "COPPER", "PLATINUM", "PALLADIUM"]
+
+describe("the holidays", () => {
+  const problemsOn = (day: string) => {
+    const year = Number(day.slice(0, 4)) + 1
+    const last = new Date(Date.parse(`${year.toString()}${day.slice(4)}`) - 1)
+    const until = last.toISOString().slice(0, 10)
+    return UNDERLYING_CHARTS.flatMap((row) => {
+      const problem = calendarProblem(row, until)
+      return problem === null ? [] : [{ id: row.id, problem }]
+    })
+  }
+
+  it("of every row are known twelve months ahead, where an exchange has published them", () => {
+    const open = problemsOn(CHECKED_ON)
+    expect(
+      open.filter(({ id }) => !NOT_PUBLISHED.includes(id)).map((o) => o.problem)
+    ).toEqual([])
+    expect(open.map(({ id }) => id)).toEqual(NOT_PUBLISHED)
+  })
+
+  it("say which row ends too soon and what to do", () => {
+    const later = problemsOn("2027-01-02")
+    // Only what trades through every holiday needs none.
+    expect(later).toHaveLength(UNDERLYING_CHARTS.length - 3)
+    expect(later.find(({ id }) => id === "USDCNY")?.problem).toMatch(
+      /^US dollar in onshore yuan \(USDCNY\) has its holidays up to 2027-12-31, and not up to 2028-01-01\. Add the later ones to its "days" in packages\/kalshi\/src\/underlying-charts\.ts and move "through"\..*chinamoney/
+    )
+  })
+
+  it("lie in the time that was looked up, and each changes its day", () => {
+    for (const { id, tradingHours } of UNDERLYING_CHARTS)
+      for (const [day, open] of Object.entries(tradingHours.days)) {
+        expect(day <= (tradingHours.through ?? ""), `${id} ${day}`).toBe(true)
+        // An entry on a weekend would be the wrong date.
+        const usual = tradingHours.week[new Date(day).getUTCDay()]
+        expect(usual?.length, `${id} ${day}`).toBeGreaterThan(0)
+        if (!["2026-12-24", "2026-12-31"].includes(day))
+          expect(open, `${id} ${day}`).not.toEqual(usual)
+      }
+  })
+
+  it("of Shanghai close the evening before here, and no eve of New Year or Christmas", () => {
+    const MORNING = [0, 690]
+    const EVENING = [1_230, 1_440]
+    const { week, days } = rowOf("USDCNY").tradingHours
+    const on = (day: string) => days[day] ?? week[new Date(day).getUTCDay()]
+    // The eve of 1 January ends as on any day, not at 5 PM.
+    expect(on("2026-12-31")).toEqual([MORNING])
+    expect(on("2027-01-01")).toEqual([])
+    expect(on("2027-01-03")).toEqual([EVENING])
+    expect(on("2026-12-24")).toEqual([MORNING, EVENING])
+    expect(on("2026-12-25")).toEqual([MORNING])
+    // Spring Festival: from Friday the 5th through Friday the 12th.
+    expect(on("2027-02-04")).toEqual([MORNING])
+    for (const day of [5, 7, 8, 9, 10, 11, 12])
+      expect(on(`2027-02-${String(day).padStart(2, "0")}`)).toEqual([])
+    expect(on("2027-02-14")).toEqual([EVENING])
+    // One day in the middle of a week.
+    expect(on("2027-06-08")).toEqual([MORNING])
+    expect(on("2027-06-09")).toEqual([EVENING])
+  })
+
+  // What the nights, the history job, the odds and every bot read: `tradingHours` of a coin.
+  it("decide nothing for a coin: each is made on New Year's Day as on any other", () => {
+    for (const { id, tradingHours } of COINS)
+      expect(tradingHours, id).toBe("always")
   })
 })
 

@@ -820,6 +820,28 @@ describe("jobsHealth", () => {
     ])
   })
 
+  it("finds no late price on New Year's Day where the market is shut, and finds the one that is missing where it is open", async () => {
+    const eve = Date.UTC(2026, 11, 31, 22)
+    const until = Object.fromEntries(
+      UNDERLYING_CHARTS.map(({ id }) => [id, eve])
+    )
+    // Shanghai closes earlier. The live app called the yuan late at 3:25.
+    until.USDCNY = Date.UTC(2026, 11, 31, 15, 30)
+    await saveUnderlyingsKept(store, { pausedUntil: 0, kept: keptWith(until) })
+    const pricesAt = async (hour: number, minute = 0): Promise<string[]> => {
+      const now = Date.UTC(2027, 0, 1, hour, minute)
+      const { problems, news } = await look(now)
+      // The holidays of the year are known, so nobody is asked for more.
+      expect(news).toEqual([])
+      return problems.filter((problem) => problem.includes("saved price"))
+    }
+    expect(await pricesAt(3, 25)).toEqual([])
+    // Oil and gas trade through the holiday.
+    expect(await pricesAt(12)).toEqual([
+      "The newest saved prices are too old while the market is open: WTI crude oil (2026-12-31 22:00 UTC), Brent crude oil (2026-12-31 22:00 UTC), US natural gas (2026-12-31 22:00 UTC).",
+    ])
+  })
+
   it("says so when the job that saves the prices of the underlyings never gets its turn, though its runs count as good", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(NOW)

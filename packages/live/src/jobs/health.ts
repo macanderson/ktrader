@@ -36,7 +36,11 @@ import { NIGHT_LATE_MS, NIGHT_LEFT_MS, nightsHoldUntil } from "../nights"
 import type { OwnerNews } from "../owner-news"
 import { scoresDocument, setScoresDocument } from "../scores"
 import { isUntaught } from "../trust"
-import { lateUnderlyings, readUnderlyingsKept } from "../underlyings-kept"
+import {
+  calendarNews,
+  lateUnderlyings,
+  readUnderlyingsKept,
+} from "../underlyings-kept"
 import { readWatchNews } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { booksNews, readBooksFound } from "./books-news"
@@ -518,6 +522,7 @@ export async function jobsHealth({
     news: [
       ...booksNews(await readBooksFound(store, viewer), now),
       ...(await readWatchNews(store, now)),
+      ...calendarNews(UNDERLYING_CHARTS, now),
     ],
   }
 }

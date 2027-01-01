@@ -883,6 +883,7 @@ keeps them. This job saves them, so that a later study of such contracts has the
   one that no contract settles on, so those values are left out, and the time is written
   down as closed. Open time without a value is a gap. A closing value that is worked out
   after the close is kept (`closingMs`). A holiday that a row does not know is read like any day.
+  `through` of its hours says up to which day they were looked up, and `documents` where.
 - **The newest first, then back.** A chart is asked for six minutes after its event closed
   (`readyTs`; the exception is below). When nothing is due the job goes back day by day, the
   newest day of all underlyings first, for seconds and for minutes until five trading days in a
@@ -1017,7 +1018,7 @@ interface JobsHealth {
   up after three, so while no results come in there is always one that says so.
 - `news` is what the owner has to hear of and what is no fault of a job, so it does not change
   `ok`. Each has an `id` that stays the same, and the bots' server mails each id once. That one
-  is no longer named says nothing. It has two sources:
+  is no longer named says nothing. It has three sources:
   - The books (`booksNews` in `jobs/books-news.ts`): a day whose books differ from Kalshi's, with
     real money or on paper, and the cash of a bot that does. Nothing says when a difference is
     over, and as one more problem under one name the first would hide the second. Each is named
@@ -1025,6 +1026,8 @@ interface JobsHealth {
     differs, and no amounts.
   - The watch (`readWatchNews` in `watch-state.ts`): an edge that may have faded, or a
     strategy's odds that may lie too far from the price. Each is named for a week.
+  - The calendars of the underlyings (`calendarNews` in `underlyings-kept.ts`): prices whose
+    holidays are not looked up for the next 30 days, with the document that has them.
 - The underlying-values job is late as well when the newest saved price of an underlying is
   too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
   hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
