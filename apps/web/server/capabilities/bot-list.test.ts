@@ -250,6 +250,22 @@ describe("an agent", () => {
     expect(await bots()).toHaveLength(3)
   })
 
+  it("calls a program that gave its name an agent, and not the owner", async () => {
+    asker = { ...asker, agentId: "fx-paper-bot" }
+    await ask("bot_create", PAPER)
+    const signed = {
+      by: "an agent, with the command line",
+      agent: "fx-paper-bot",
+    }
+    const { newestChanges } = await ask("bots_list", {})
+    expect(newestChanges).toMatchObject([signed])
+    const { newestCommands } = await ask("bot_status", {
+      bot: await idOf(PAPER.name),
+    })
+    expect(newestCommands).toMatchObject(newestCommands.map(() => signed))
+    expect(newestCommands).not.toEqual([])
+  })
+
   it("shares out the capital, and reads what each had before", async () => {
     await ask("bot_create", real())
     const id = await idOf("Mine")
