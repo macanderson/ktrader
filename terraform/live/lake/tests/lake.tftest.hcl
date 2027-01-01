@@ -361,6 +361,11 @@ run "clickhouse_is_pinned_and_listens_to_this_machine_only" {
     condition     = can(regex("(?m)^clickhouse=[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", file("${path.module}/server/install.sh")))
     error_message = "server/install.sh names one exact version of ClickHouse. A new one is a change that somebody reads."
   }
+  # The tests of apps/lake run in the ClickHouse of this file.
+  assert {
+    condition     = strcontains(file("${path.module}/server/install.sh"), "\nclickhouse=${split(" ", file("${path.module}/../../../apps/lake/sql/clickhouse-version.txt"))[0]}\n")
+    error_message = "server/install.sh and apps/lake/sql/clickhouse-version.txt name two versions of ClickHouse. The server has to run what the tests ran in."
+  }
   assert {
     condition = (
       strcontains(file("${path.module}/server/clickhouse.xml"), "<listen_host replace=\"replace\">127.0.0.1</listen_host>") &&

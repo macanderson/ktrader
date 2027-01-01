@@ -64,7 +64,7 @@ done
 . "$(dirname "$0")/sealed-list.sh"
 problem=$(list_problem "$list")
 [[ -z $problem ]] ||
-  refuse "This machine has no list of the series that are kept shut, so nothing is answered: $list, $problem. The list is notes/platform/all-data/sealed.tsv of macanderson/ktrader-data: terraform/live/lake/README.md, \"Who may ask\"."
+  refuse "This machine has no list of the series that are kept shut, so nothing is answered: $list, $problem. The list is notes/platform/all-data/sealed.tsv of macanderson/ktrader-data: terraform/live/lake/README.md, \"The list of sealed series\"."
 
 login=
 for name in author judge; do

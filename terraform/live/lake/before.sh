@@ -12,10 +12,17 @@ stop() {
   echo "$*" >&2
   exit 1
 }
+# main as GitHub has it now, fetched into the checkout $1 from $2. By its number: FETCH_HEAD is another
+# commit as soon as another session fetches in the same checkout.
+newest_main() {
+  local main
+  main=$(git -C "$1" ls-remote "$2" refs/heads/main | cut -f 1) && [[ -n $main ]] &&
+    git -C "$1" fetch --quiet "$2" refs/heads/main && echo "$main"
+}
 if [[ -z ${TF_VAR_commit:-} ]]; then
   TF_VAR_commit=$(git rev-parse HEAD)
-  git fetch --quiet https://github.com/macanderson/ktrader.git main || stop "GitHub does not say what main is now."
-  git merge-base --is-ancestor HEAD FETCH_HEAD ||
+  main=$(newest_main . https://github.com/macanderson/ktrader.git) || stop "GitHub does not say what main is now."
+  git merge-base --is-ancestor HEAD "$main" ||
     stop "This checkout is no commit of main, and the machine fetches its programs from there: git checkout origin/main"
   [[ -z $(git status --porcelain -- . ../../../apps/lake ../../run.sh) ]] ||
     stop "There are changes here that are not on main: the machine would install something else than is applied."
@@ -36,10 +43,10 @@ if [[ -z ${TF_VAR_sealed:-} ]]; then
     git clone --quiet --depth 1 --no-checkout https://github.com/macanderson/ktrader-data.git "$data" ||
       stop "No checkout of macanderson/ktrader-data is beside this one, and it cannot be fetched. Name one in KTRADER_DATA."
   fi
-  git -C "$data" fetch --quiet origin main || stop "The list of sealed series cannot be fetched: $data has no way to GitHub."
+  main=$(newest_main "$data" origin) || stop "The list of sealed series cannot be fetched: $data has no way to GitHub."
   folder=${XDG_CACHE_HOME:-$HOME/.cache}/ktrader
   mkdir -p "$folder"
-  (umask 077 && git -C "$data" show "FETCH_HEAD:$name" >"$folder/sealed.tsv.new") || stop "macanderson/ktrader-data has no $name on main."
+  (umask 077 && git -C "$data" show "$main:$name" >"$folder/sealed.tsv.new") || stop "macanderson/ktrader-data has no $name on main."
   [[ -z $fetched ]] || rm -rf "$fetched"
   problem=$(list_problem "$folder/sealed.tsv.new")
   [[ -z $problem ]] || stop "$name of macanderson/ktrader-data is no list: $problem."

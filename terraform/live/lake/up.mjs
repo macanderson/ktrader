@@ -85,11 +85,16 @@ function run(program, args, options) {
     )
   return out.trim()
 }
-const aws = (...args) => JSON.parse(run("aws", [...args, "--output", "json"]) || "null")
+const aws = (...args) =>
+  JSON.parse(run("aws", [...args, "--output", "json"]) || "null")
 /** Terraform in this root. What it prints goes to the screen unless somebody wants it. */
 const terraform = (args, isShown = false) =>
   run("bash", [join(root, "terraform/run.sh"), "lake", ...args], {
-    stdio: ["ignore", isShown ? "inherit" : "pipe", isShown ? "inherit" : "pipe"],
+    stdio: [
+      "ignore",
+      isShown ? "inherit" : "pipe",
+      isShown ? "inherit" : "pipe",
+    ],
   })
 
 const TOOLS = {
@@ -108,7 +113,12 @@ function lookAtTheTools() {
     throw new Problem(
       `Not on this computer: ${missing.join(", ")}. On a Mac: brew install awscli jq git hashicorp/tap/terraform, and brew install --cask session-manager-plugin.`
     )
-  const { status, out, err } = attempt("aws", ["sts", "get-caller-identity", "--output", "json"])
+  const { status, out, err } = attempt("aws", [
+    "sts",
+    "get-caller-identity",
+    "--output",
+    "json",
+  ])
   if (status !== 0)
     throw new Problem(
       `Nobody is signed in to AWS: aws login --profile ktrader --region ${REGION}\n${err.trim()}`
@@ -129,7 +139,7 @@ async function onServer(machine, script, comment) {
     "--parameters",
     JSON.stringify({ commands: [script], executionTimeout: ["172800"] })
   )
-  for (let lost = 0; ; ) {
+  for (let lost = 0; ;) {
     await wait(MINUTE / 12)
     const { status, out, err } = attempt("aws", [
       ...["ssm", "get-command-invocation", "--command-id", sent.CommandId],
@@ -138,19 +148,26 @@ async function onServer(machine, script, comment) {
     if (status !== 0) {
       // AWS needs a moment to know a command that it has just taken, and a line can break.
       lost += 1
-      if (lost > 60) throw new Problem(`AWS does not say how the command went: ${err.trim()}`)
+      if (lost > 60)
+        throw new Problem(
+          `AWS does not say how the command went: ${err.trim()}`
+        )
       continue
     }
     lost = 0
     const said = JSON.parse(out)
-    if (["Pending", "InProgress", "Delayed", "Cancelling"].includes(said.Status)) continue
+    if (
+      ["Pending", "InProgress", "Delayed", "Cancelling"].includes(said.Status)
+    )
+      continue
     return {
       // -1: it did not run to its end, such as `TimedOut` or `Undeliverable`.
       code: said.ResponseCode,
-      text: [said.StandardOutputContent, said.StandardErrorContent]
-        .map((part) => (part ?? "").trim())
-        .filter(Boolean)
-        .join("\n") || said.StatusDetails,
+      text:
+        [said.StandardOutputContent, said.StandardErrorContent]
+          .map((part) => (part ?? "").trim())
+          .filter(Boolean)
+          .join("\n") || said.StatusDetails,
     }
   }
 }
@@ -159,7 +176,12 @@ async function onServer(machine, script, comment) {
 async function untilItAnswers(machine) {
   for (let waited = 0; waited < 15; waited += 1) {
     const { InstanceInformationList: found } = aws(
-      ...["ssm", "describe-instance-information", "--filters", `Key=InstanceIds,Values=${machine}`]
+      ...[
+        "ssm",
+        "describe-instance-information",
+        "--filters",
+        `Key=InstanceIds,Values=${machine}`,
+      ]
     )
     if (found[0]?.PingStatus === "Online") return
     await wait(MINUTE)
@@ -174,20 +196,38 @@ async function untilItAnswers(machine) {
 /** One for the whole account, so it belongs to no root of Terraform, like the bucket of the states. */
 function letGitHubIn(account) {
   const arn = `arn:aws:iam::${account}:oidc-provider/${PROVIDER}`
-  const { OpenIDConnectProviderList: there } = aws("iam", "list-open-id-connect-providers")
+  const { OpenIDConnectProviderList: there } = aws(
+    "iam",
+    "list-open-id-connect-providers"
+  )
   if (!there.some(({ Arn }) => Arn === arn)) {
     aws(
-      ...["iam", "create-open-id-connect-provider", "--url", `https://${PROVIDER}`],
+      ...[
+        "iam",
+        "create-open-id-connect-provider",
+        "--url",
+        `https://${PROVIDER}`,
+      ],
       ...["--client-id-list", "sts.amazonaws.com"]
     )
     return
   }
   const { ClientIDList: known } = aws(
-    ...["iam", "get-open-id-connect-provider", "--open-id-connect-provider-arn", arn]
+    ...[
+      "iam",
+      "get-open-id-connect-provider",
+      "--open-id-connect-provider-arn",
+      arn,
+    ]
   )
   if (!known.includes("sts.amazonaws.com"))
     aws(
-      ...["iam", "add-client-id-to-open-id-connect-provider", "--client-id", "sts.amazonaws.com"],
+      ...[
+        "iam",
+        "add-client-id-to-open-id-connect-provider",
+        "--client-id",
+        "sts.amazonaws.com",
+      ],
       ...["--open-id-connect-provider-arn", arn]
     )
 }
@@ -197,8 +237,12 @@ function apply() {
   try {
     const plan = join(folder, "plan")
     terraform(["plan", "-input=false", `-out=${plan}`], true)
-    const { resource_changes: changes = [] } = JSON.parse(terraform(["show", "-json", plan]))
-    const lost = changes.filter(({ change }) => change.actions.includes("delete"))
+    const { resource_changes: changes = [] } = JSON.parse(
+      terraform(["show", "-json", plan])
+    )
+    const lost = changes.filter(({ change }) =>
+      change.actions.includes("delete")
+    )
     if (lost.length > 0)
       throw new Problem(
         `Nothing was applied. The plan deletes or replaces: ${lost.map(({ address }) => address).join(", ")}. Somebody has to read it first: terraform/run.sh lake plan`
@@ -228,13 +272,23 @@ async function switchOn(account) {
   letGitHubIn(account)
   apply()
   const machine = terraform(["output", "-raw", "machine"])
-  say(`The machine is ${machine}. Waiting for it, installing, and starting the loader: some minutes.`)
-  say("With Parquet in the bucket and an empty disk `lake rebuild` runs first, for hours.")
+  say(
+    `The machine is ${machine}. Waiting for it, installing, and starting the loader: some minutes.`
+  )
+  say(
+    "With Parquet in the bucket and an empty disk `lake rebuild` runs first, for hours."
+  )
   await untilItAnswers(machine)
-  const { code, text } = await onServer(machine, updateTo(commit), `The lake at ${commit.slice(0, 8)}`)
+  const { code, text } = await onServer(
+    machine,
+    updateTo(commit),
+    `The lake at ${commit.slice(0, 8)}`
+  )
   say(text)
   if (code !== 0 || !text.endsWith(`${commit} runs on the lake's server.`))
-    throw new Problem("The server is not at this commit: see above. Put it right and run this again.")
+    throw new Problem(
+      "The server is not at this commit: see above. Put it right and run this again."
+    )
   return machine
 }
 
@@ -243,7 +297,9 @@ async function switchOn(account) {
 const results = []
 function result(name, isPassed, text) {
   results.push(isPassed)
-  say(`${isPassed ? "pass" : "FAIL"}  ${name}: ${text.trim().replaceAll("\n", "\n      ")}`)
+  say(
+    `${isPassed ? "pass" : "FAIL"}  ${name}: ${text.trim().replaceAll("\n", "\n      ")}`
+  )
   return isPassed
 }
 
@@ -251,7 +307,10 @@ function result(name, isPassed, text) {
 async function verify(machine, name, ...args) {
   const { code, text } = await onServer(
     machine,
-    ["/usr/local/bin/ktrader-lake-verify", ...args.map((arg) => `'${arg}'`)].join(" "),
+    [
+      "/usr/local/bin/ktrader-lake-verify",
+      ...args.map((arg) => `'${arg}'`),
+    ].join(" "),
     `The lake: ${args[0]}`
   )
   return result(name, code === 0, text)
@@ -260,14 +319,20 @@ async function verify(machine, name, ...args) {
 /** The loader takes the newest first and then day after day, back to the tape's first. */
 async function untilLoaded(machine, hours) {
   const until = Date.now() + hours * 60 * MINUTE
-  for (let last = ""; ; ) {
+  for (let last = ""; ;) {
     const { code, text } = await onServer(
       machine,
       `/usr/local/bin/ktrader-lake-verify backlog ${FIRST_DAY}`,
       "The lake: backlog"
     )
-    if (code !== 3) return result("everything since 30 December 2026 is loaded", code === 0, text)
-    if (text !== last) say(`      ${new Date().toISOString().slice(0, 16)}Z ${text}`)
+    if (code !== 3)
+      return result(
+        "everything since 30 December 2026 is loaded",
+        code === 0,
+        text
+      )
+    if (text !== last)
+      say(`      ${new Date().toISOString().slice(0, 16)}Z ${text}`)
     last = text
     if (Date.now() > until)
       return result(
@@ -301,7 +366,12 @@ async function askerOf(login, { Account: account, Arn: caller }, folder) {
   }
   for (let tried = 1; ; tried += 1) {
     const { status, out, err } = attempt("aws", [
-      ...["sts", "assume-role", "--role-arn", `arn:aws:iam::${account}:role/ktrader-lake-${login}`],
+      ...[
+        "sts",
+        "assume-role",
+        "--role-arn",
+        `arn:aws:iam::${account}:role/ktrader-lake-${login}`,
+      ],
       ...["--role-session-name", SESSION, "--output", "json"],
     ])
     if (status === 0) {
@@ -316,7 +386,10 @@ async function askerOf(login, { Account: account, Arn: caller }, folder) {
       return { env, note: "", isRole: true }
     }
     // A role that was just made is known everywhere after some seconds.
-    if (tried === 6) throw new Problem(`The role ktrader-lake-${login} cannot be taken: ${err.trim()}`)
+    if (tried === 6)
+      throw new Problem(
+        `The role ktrader-lake-${login} cannot be taken: ${err.trim()}`
+      )
     await wait(MINUTE / 6)
   }
 }
@@ -329,9 +402,21 @@ async function checkAsking(machine, caller, purpose) {
     for (const login of ["author", "judge"]) {
       const { env, note, isRole } = await askerOf(login, caller, folder)
       const ask = (sql) =>
-        attempt("bash", [join(root, "apps/lake/ask/lake"), "ask", sql, "--purpose", purpose, "--format", "TSV"], {
-          env: { ...env, LAKE_MACHINE: machine },
-        })
+        attempt(
+          "bash",
+          [
+            join(root, "apps/lake/ask/lake"),
+            "ask",
+            sql,
+            "--purpose",
+            purpose,
+            "--format",
+            "TSV",
+          ],
+          {
+            env: { ...env, LAKE_MACHINE: machine },
+          }
+        )
       const who = ask("SELECT currentUser()")
       // A right that was just given can be a minute on its way.
       for (let tried = 1; who.status === 2 && tried <= 6; tried += 1) {
@@ -362,15 +447,36 @@ async function checkAsking(machine, caller, purpose) {
       result(
         `a long answer reaches ${login} whole`,
         many.status === 0 && many.out.split("\n").length === 20_001,
-        many.status === 0 ? `${many.out.length} letters in ${many.out.split("\n").length - 1} rows.` : many.err
+        many.status === 0
+          ? `${many.out.length} letters in ${many.out.split("\n").length - 1} rows.`
+          : many.err
       )
       if (!isRole) continue
-      const shell = attempt("aws", ["ssm", "start-session", "--target", machine], { env })
-      const files = attempt("aws", ["s3api", "list-objects-v2", "--bucket", `ktrader-lake-${caller.Account}`, "--max-keys", "1"], { env })
+      const shell = attempt(
+        "aws",
+        ["ssm", "start-session", "--target", machine],
+        { env }
+      )
+      const files = attempt(
+        "aws",
+        [
+          "s3api",
+          "list-objects-v2",
+          "--bucket",
+          `ktrader-lake-${caller.Account}`,
+          "--max-keys",
+          "1",
+        ],
+        { env }
+      )
       result(
         `the role of ${login} gets no shell and no file of the bucket`,
-        [shell, files].every(({ status, err }) => status !== 0 && err.includes("AccessDenied")),
-        [shell, files].every(({ status, err }) => status !== 0 && err.includes("AccessDenied"))
+        [shell, files].every(
+          ({ status, err }) => status !== 0 && err.includes("AccessDenied")
+        ),
+        [shell, files].every(
+          ({ status, err }) => status !== 0 && err.includes("AccessDenied")
+        )
           ? "AWS refuses both."
           : `a shell: ${shell.err.trim() || "was given"}. The files: ${files.err.trim() || "were given"}.`
       )
@@ -399,25 +505,56 @@ function daysToCheck(isEveryDay) {
 
 async function check(machine, caller, { isEveryDay, hours }) {
   const purpose = `all-data S6: the checks of up.mjs, ${new Date().toISOString().slice(0, 19)}Z`
-  const sealed = aws("s3api", "head-object", "--bucket", `ktrader-lake-${caller.Account}`, "--key", "server/sealed.tsv")
-  if (!sealed.ContentLength) throw new Problem("The bucket has an empty list of sealed series.")
-  const list = attempt("aws", ["s3", "cp", "--only-show-errors", `s3://ktrader-lake-${caller.Account}/server/sealed.tsv`, "-"])
+  const sealed = aws(
+    "s3api",
+    "head-object",
+    "--bucket",
+    `ktrader-lake-${caller.Account}`,
+    "--key",
+    "server/sealed.tsv"
+  )
+  if (!sealed.ContentLength)
+    throw new Problem("The bucket has an empty list of sealed series.")
+  const list = attempt("aws", [
+    "s3",
+    "cp",
+    "--only-show-errors",
+    `s3://ktrader-lake-${caller.Account}/server/sealed.tsv`,
+    "-",
+  ])
   const hash = createHash("sha256").update(list.out).digest("hex")
 
   await verify(machine, "what has to run does, once", "units")
   await verify(machine, "the list of sealed series is there", "list", hash)
   await verify(machine, "no second loader, no rebuild beside it", "second")
-  say("      Now the loader has to come back to the first day. That takes hours the first time.")
+  say(
+    "      Now the loader has to come back to the first day. That takes hours the first time."
+  )
   await untilLoaded(machine, hours)
   await verify(machine, "health", "health")
   say("      Now an hour of looking once a minute.")
-  await verify(machine, "the newest row is under 15 minutes old for an hour on end", "fresh", 60)
+  await verify(
+    machine,
+    "the newest row is under 15 minutes old for an hour on end",
+    "fresh",
+    60
+  )
   for (const day of daysToCheck(isEveryDay))
     await verify(machine, `lake check ${day}`, "day", day)
-  await verify(machine, "a query over a day of all trades within 10 seconds", "speed", THE_DAY)
+  await verify(
+    machine,
+    "a query over a day of all trades within 10 seconds",
+    "speed",
+    THE_DAY
+  )
   await verify(machine, "sealed rows lie where no reader has a right", "shut")
   await checkAsking(machine, caller, purpose)
-  await verify(machine, "every read is logged and the log is in the bucket", "log", purpose)
+  await verify(
+    machine,
+    "every read is logged and the log is in the bucket",
+    "log",
+    purpose
+  )
   await verify(machine, `what a day takes (${THE_DAY})`, "sizes", THE_DAY)
   const failed = results.filter((isPassed) => !isPassed).length
   say(
@@ -432,13 +569,21 @@ async function main(args) {
   const hoursAt = args.indexOf("--hours")
   const hours = hoursAt === -1 ? 48 : Number(args[hoursAt + 1])
   const rest = hoursAt === -1 ? args : args.toSpliced(hoursAt, 2)
-  if (!(hours >= 0) || rest.some((one) => !["check", "--every-day"].includes(one)))
-    throw new Problem("node terraform/live/lake/up.mjs [check] [--every-day] [--hours <number>]")
+  if (
+    !(hours >= 0) ||
+    rest.some((one) => !["check", "--every-day"].includes(one))
+  )
+    throw new Problem(
+      "node terraform/live/lake/up.mjs [check] [--every-day] [--hours <number>]"
+    )
   const caller = lookAtTheTools()
   const machine = rest.includes("check")
     ? terraform(["output", "-raw", "machine"])
     : await switchOn(caller.Account)
-  return check(machine, caller, { isEveryDay: rest.includes("--every-day"), hours })
+  return check(machine, caller, {
+    isEveryDay: rest.includes("--every-day"),
+    hours,
+  })
 }
 
 try {

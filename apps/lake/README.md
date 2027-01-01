@@ -12,7 +12,8 @@ newest months on the fast disk of one ClickHouse server. This page is for whoeve
 | `ask/`       | `lake ask`: a question from a cloud session to the server. How a row is sealed    |
 | `testdata/`  | Made-up frames of every kind. No real data lies in this repository                |
 
-The server, its bucket and its alarms: `terraform/live/lake/README.md`.
+The server, its bucket and its alarms: `terraform/live/lake/README.md`. One command switches it on and checks it:
+"Switch it on" there.
 
 ## Ask
 
