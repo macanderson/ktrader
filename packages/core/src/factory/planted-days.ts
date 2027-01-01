@@ -33,6 +33,7 @@ import { movedOdds } from "../sim/robust"
 import { snapDown, snapUp } from "../ticks"
 import { PRICE_ONE } from "../units"
 import type { Price } from "../units"
+import { bandsOf } from "./program"
 
 /** A run on contracts. The hours of a ladder rule are made of contracts later, so a copy starts from those. */
 export type PlantInput = Omit<BacktestInput, "markets" | "account"> & {
@@ -193,9 +194,12 @@ function seedsFrom(seed: number): () => number {
   return () => Math.floor(random.uniform() * 2 ** 32)
 }
 
-function copiesOf(input: PlantInput, nextSeed: () => number): Copy[] {
-  const { markets } = input
-  const { bands } = runSettings(input)
+/** @param bands What every one of these markets takes. Left out, what its kind takes. */
+function copiesOf(
+  markets: readonly MarketBars[],
+  bands: readonly PriceBand[] | undefined,
+  nextSeed: () => number
+): Copy[] {
   const moments = new Set<number>()
   for (const market of markets)
     for (let bar = 0; bar < market.bid.length; bar++)
@@ -205,8 +209,22 @@ function copiesOf(input: PlantInput, nextSeed: () => number): Copy[] {
     markets.map(({ closeTs }) => closeTs),
     nextSeed()
   )
-  return markets.map((market) => copyOf(market, bands, moveAt, resultAt))
+  return markets.map((market) =>
+    copyOf(market, bands ?? bandsOf(market), moveAt, resultAt)
+  )
 }
+
+/**
+ * All that a program trades and reads as days on which no program that takes its prices earns anything,
+ * whatever it sets against what: one toss moves every market of a moment, and one draw settles all that
+ * close at a moment. A program whose orders wait is not worthless here (head of this file).
+ */
+export const worthlessMarkets = (
+  markets: readonly MarketBars[],
+  bands: readonly PriceBand[] | undefined,
+  seed: number
+): MarketBars[] =>
+  copiesOf(markets, bands, seedsFrom(seed)).map(({ market }) => market)
 
 /**
  * The markets of a run as days on which its rule is worth nothing, and any other rule that takes its
@@ -214,7 +232,7 @@ function copiesOf(input: PlantInput, nextSeed: () => number): Copy[] {
  */
 export function worthlessDays(input: PlantInput, seed: number): MarketBars[] {
   refuse(input.rule, false)
-  return copiesOf(input, seedsFrom(seed)).map(({ market }) => market)
+  return worthlessMarkets(input.markets, runSettings(input).bands, seed)
 }
 
 /**
@@ -231,7 +249,8 @@ export function daysWithEdge(
   refuse(input.rule, true)
   if (!(edge > 0)) throw new Error("A planted edge is more than nothing.")
   const nextSeed = seedsFrom(seed)
-  const copies = copiesOf(input, nextSeed)
+  const { bands } = runSettings(input)
+  const copies = copiesOf(input.markets, bands, nextSeed)
   const byTicker = new Map(copies.map((copy) => [copy.market.ticker, copy]))
   if (byTicker.size < copies.length)
     throw new Error("Two of these contracts have the same name.")

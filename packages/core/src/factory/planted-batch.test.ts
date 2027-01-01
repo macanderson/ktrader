@@ -175,14 +175,21 @@ describe("all checks of a judge", () => {
   })
   const missedA = { plantsFound: ["b"], plantsMissed: ["a"] }
 
-  it("put results in doubt from the last good check to the next one when a fake passes", () => {
-    const review = reviewChecks(
-      [check(1), check(2, { fakesPassed: ["f"] }), check(3)],
-      settings
-    )
+  it("put results in doubt from the last good check to the next one when more fakes pass than luck explains", () => {
+    // Two of twenty are what it says of itself.
+    const three = { fakesPassed: ["f", "g", "h"] }
+    const lucky = [check(1), check(2, { fakesPassed: ["f", "g"] })]
+    expect(reviewChecks(lucky, settings).inDoubt).toEqual([])
+    const review = reviewChecks([check(1), check(2, three), check(3)], settings)
     expect(review).toEqual({
-      inDoubt: [{ after: 1, before: 3, why: ['The fake "f" passed.'] }],
-      firstReading: "on",
+      inDoubt: [
+        {
+          after: 1,
+          before: 3,
+          why: ["f", "g", "h"].map((name) => `The fake "${name}" passed.`),
+        },
+      ],
+      firstReading: "off",
       putInAgain: [],
     })
   })
@@ -232,12 +239,25 @@ describe("all checks of a judge", () => {
     ).toBe("off")
   })
 
+  it("allow for luck as it grows with the number of fakes", () => {
+    const four = { fakesPassed: ["f", "g", "h", "i"] }
+    const isOn = (margin: number, count: number): boolean =>
+      reviewChecks(
+        Array.from({ length: count }, (_, at) => check(at, four)),
+        { ...settings, margin }
+      ).firstReading === "on"
+    // Two expected and four passed is 1.4 roots away, and twice as often is twice as far after four checks.
+    expect(isOn(1.5, 1)).toBe(true)
+    expect(isOn(1.5, 4)).toBe(false)
+    expect(isOn(3, 4)).toBe(true)
+  })
+
   it("count a broken fake neither as read nor as good", () => {
     const review = reviewChecks(
       [
         check(1),
         check(2, { fakes: 19, fakesBroken: ["f"] }),
-        check(3, { fakesPassed: ["f"] }),
+        check(3, { fakesPassed: ["f", "g", "h", "i", "j"] }),
       ],
       settings
     )

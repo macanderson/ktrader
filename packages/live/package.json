@@ -12,6 +12,7 @@
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "judge": "tsx src/factory/cli.ts",
     "variables": "tsx src/variables/cli.ts",
     "test": "vitest run --passWithNoTests --testTimeout 60000"
   },
