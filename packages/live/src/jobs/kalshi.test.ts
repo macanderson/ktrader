@@ -1,19 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
+  BULK_MOST,
   BULK_PACE,
   BULK_PATIENCE,
   bulkRest,
+  KALSHI_ADDRESS,
+  learnedPace,
   QUICK_PACE,
   quickRest,
 } from "./kalshi"
 
-/** Kalshi allows 200 tokens a second. The project stays below 40 (docs/jobs.md). */
-const MOST_A_SECOND = 40
 /** Tokens for one list of markets. */
 const LIST_COST = 100
-/** What Kalshi gives an address to start with. */
-const START = 600
 
 /** Kalshi, with no markets at all. It counts what it is asked. */
 const empty = () =>
@@ -32,11 +31,14 @@ afterEach(() => {
 })
 
 describe("the jobs' two ways to Kalshi", () => {
-  it("stay below 40 tokens a second together", () => {
-    expect(BULK_PACE.perSecond + QUICK_PACE.perSecond).toBeLessThan(
-      MOST_A_SECOND
+  it("fit into what Kalshi gives an address, at the fastest that bulk reading can learn", () => {
+    expect(BULK_MOST).toBeGreaterThan(BULK_PACE.perSecond)
+    expect(BULK_MOST + QUICK_PACE.perSecond).toBeLessThan(
+      KALSHI_ADDRESS.perSecond
     )
-    expect(BULK_PACE.capacity + QUICK_PACE.capacity).toBeLessThanOrEqual(START)
+    expect(BULK_PACE.capacity + QUICK_PACE.capacity).toBeLessThanOrEqual(
+      KALSHI_ADDRESS.capacity
+    )
   })
 
   it("do not make a quick read wait behind a day of bulk reading", async () => {
@@ -65,21 +67,40 @@ describe("the jobs' two ways to Kalshi", () => {
     expect(fetch.mock.calls.length).toBe(day.length + 1)
   })
 
-  it("lets the bulk reading through at its own pace and no faster", async () => {
-    const fetch = empty()
-    vi.stubGlobal("fetch", fetch)
-    const bulk = bulkRest()
-    const day = Array.from({ length: 40 }, () =>
-      bulk.markets({ seriesTicker: "KXBTCD" })
+  it("reads in bulk faster with every answer, up to what the others leave, and at the first pace again once Kalshi refuses", async () => {
+    vi.resetModules()
+    // A process of its own, which has learned nothing yet.
+    const fresh = await import("./kalshi")
+    let isRefusing = false
+    const fetch = vi.fn(() =>
+      isRefusing
+        ? Promise.resolve(new Response("{}", { status: 429 }))
+        : empty()()
     )
-    await vi.advanceTimersByTimeAsync(0)
-    const atOnce = fetch.mock.calls.length
-    await vi.advanceTimersByTimeAsync(10_000)
-    const inTenSeconds = fetch.mock.calls.length - atOnce
-    // Ten seconds refill 200 tokens, which pay for two lists.
-    expect(inTenSeconds).toBe((BULK_PACE.perSecond * 10) / LIST_COST)
-    await vi.runAllTimersAsync()
-    await Promise.all(day)
+    vi.stubGlobal("fetch", fetch)
+    const bulk = fresh.bulkRest()
+    void Promise.allSettled(
+      Array.from({ length: 400 }, () =>
+        bulk.markets({ seriesTicker: "KXBTCD" })
+      )
+    )
+    /** Tokens a second that were asked for in the next 100 seconds. */
+    const rate = async (): Promise<number> => {
+      const before = fetch.mock.calls.length
+      await vi.advanceTimersByTimeAsync(100_000)
+      return ((fetch.mock.calls.length - before) * LIST_COST) / 100
+    }
+    const first = await rate()
+    expect(first).toBeGreaterThanOrEqual(BULK_PACE.perSecond)
+    await rate()
+    await rate()
+    const fastest = await rate()
+    expect(fastest).toBeGreaterThan(BULK_MOST - 2)
+    expect(fastest).toBeLessThanOrEqual(BULK_MOST + 1)
+
+    isRefusing = true
+    await rate()
+    expect(await rate()).toBeLessThanOrEqual(BULK_PACE.perSecond + 1)
   })
 
   it("keeps asking in bulk while strangers use up what Kalshi gives the address, but not longer than a run, and not when Kalshi is down", async () => {
@@ -100,5 +121,73 @@ describe("the jobs' two ways to Kalshi", () => {
       if (status === 429)
         expect(Date.now() - began).toBeGreaterThan((asked - 1) * 1_000)
     }
+  })
+})
+
+describe("the pace that Kalshi's answers set", () => {
+  const times = (count: number, what: () => void): void => {
+    for (let i = 0; i < count; i++) what()
+  }
+
+  it("starts at the least, goes up with each answer, and never past the most", () => {
+    const pace = learnedPace(20, 90)
+    expect(pace.now()).toBe(20)
+    times(5, pace.answered)
+    expect(pace.now()).toBe(25)
+    times(500, pace.answered)
+    expect(pace.now()).toBe(90)
+  })
+
+  it("halves at a refusal, comes back, and stays for a day below the pace that was refused", () => {
+    let ts = 0
+    const pace = learnedPace(20, 90, () => ts)
+    times(40, pace.answered)
+    pace.refused()
+    expect(pace.now()).toBe(30)
+    times(500, pace.answered)
+    expect(pace.now()).toBe(59)
+    ts += 86_400_000 - 1
+    pace.answered()
+    expect(pace.now()).toBe(59)
+    ts += 1
+    pace.answered()
+    expect(pace.now()).toBe(60)
+  })
+
+  it("never goes below the least, however often Kalshi refuses", () => {
+    const pace = learnedPace(20, 90)
+    times(50, pace.refused)
+    expect(pace.now()).toBe(20)
+    times(50, pace.answered)
+    expect(pace.now()).toBe(20)
+  })
+
+  it("gives way when a quick read is refused, not only when its own are", async () => {
+    vi.resetModules()
+    const fresh = await import("./kalshi")
+    let status = 200
+    const fetch = vi.fn(() =>
+      status === 200
+        ? empty()()
+        : Promise.resolve(new Response("{}", { status }))
+    )
+    vi.stubGlobal("fetch", fetch)
+    const bulk = fresh.bulkRest()
+    const learn = Promise.all(
+      Array.from({ length: 60 }, () => bulk.markets({ seriesTicker: "KXBTCD" }))
+    )
+    await vi.runAllTimersAsync()
+    await learn
+    const before = fresh.bulkPaceNow()
+    expect(before).toBeGreaterThan(2 * BULK_PACE.perSecond)
+    status = 429
+    const quick = fresh
+      .quickRest()
+      .markets({ seriesTicker: "KXBTC15M" })
+      .catch(() => null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fresh.bulkPaceNow()).toBe(before / 2)
+    await vi.runAllTimersAsync()
+    await quick
   })
 })
