@@ -47,18 +47,20 @@ test("the experiments are listed newest first, and stay in the Lab", async ({
     "The sample rule in wide books",
     "Sell the sample rule early",
     "Round prices",
+    "Round prices, the line on 50 cents",
   ])
   for (const [index, state] of [
     "Registered",
     "Running",
     "Held up",
     "Did not hold up",
+    "Did not hold up",
   ].entries())
     await expect(rows.nth(index)).toContainText(state)
   await looksRight(page, "lab-experiments")
 
   await main.getByLabel("State").selectOption("done")
-  await expect(rows).toHaveCount(2)
+  await expect(rows).toHaveCount(3)
   await expect(page).toHaveURL(/\/lab\?state=done&practice=$/)
   await main.getByRole("link", { name: "Sell the sample rule early" }).click()
   await expect(page).toHaveURL(

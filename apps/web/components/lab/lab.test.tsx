@@ -105,6 +105,30 @@ describe("the experiments", () => {
     expect(shown).toContain("Running")
   })
 
+  it("lead from a line of the old record to its study and back, inside the Lab", async () => {
+    const study = "sample-round-prices"
+    const line = "sample-old-round-prices-cents"
+    told({ ok: true, value: practiceExperiment(line) })
+    expect(hrefs(await html(LabExperiment(one(line))))).toEqual([
+      "/lab",
+      "/lab?subject=sample-books",
+      `/lab/experiments/${study}`,
+    ])
+    told({ ok: true, value: practiceExperiment(study) })
+    expect(hrefs(await html(LabExperiment(one(study))))).toEqual([
+      "/lab",
+      "/lab?subject=sample-books",
+      `/lab?study=${study}`,
+    ])
+    const asked = { ...ALL_EXPERIMENTS, partOf: study }
+    told({ ok: true, value: practiceExperiments(asked) })
+    expect(hrefs(await html(LabExperiments(asking({ study }))))).toEqual([
+      `/lab/experiments/${study}`,
+      `/lab/experiments/${line}`,
+    ])
+    expect(pageReading).toHaveBeenLastCalledWith("experiments", asked)
+  })
+
   it("say that the registry is not there yet", async () => {
     if (NO_REGISTRY.ok) throw new Error("This is a refusal.")
     const problem = NO_REGISTRY.refusal.error

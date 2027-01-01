@@ -94,6 +94,7 @@ export interface ChangeLog {
 const ELSEWHERE: ReadonlySet<string> = new Set<CapabilityName>([
   "experiment_register",
   "experiment_record_result",
+  "experiment_import",
 ])
 
 /** For a change that was made before anybody was asked why. Never make a reason up for one. */

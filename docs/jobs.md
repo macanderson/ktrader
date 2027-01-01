@@ -105,9 +105,12 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   `withoutSecrets`, which hides the values of every secret setting (`SECRET_NAMES` in
   `apps/web/server/secrets.ts`).
 - **Kalshi's allowance.** Kalshi counts requests by address. The jobs use two
-  clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading at 20 tokens a
-  second, one for the few quick reads at 10. With the recorder's shifts at 8 that is 38, below
-  the 40 a second the project allows itself. Learning, the datasets, the archive, the nights,
+  clients (`packages/live/src/jobs/kalshi.ts`): one for bulk reading, one for the few
+  quick reads at 10 tokens a second. The recorder's shifts have 8. Kalshi's answers set the pace
+  of bulk reading (`learnedPace`): it starts at 20 tokens a second, each answer makes it one
+  faster, and a refusal of any job halves it and keeps it below the refused pace for a day. It
+  never goes below 20, nor above 90 (`BULK_MOST`): what Kalshi gives an address a second, less
+  what the quick reads and a shift that starts may ask in that second. Learning, the datasets, the archive, the nights,
   the books, the prices of the underlyings and the recorder's nightly check share one lease,
   `jobs/leases/kalshi.json`, so only one of them reads in bulk at a time. "Reading the past" says who is next.
 - **A bot's server can learn in their place.** While what a bot trades by is hours late, it
@@ -388,6 +391,12 @@ can cover all of it.
   day of the series. The page and `backtest_run` begin with the newest 30 open days
   (`DAYS_OF_A_BACKTEST`), because a run loads all of its days first. All open days are one click
   or one `firstDay` away.
+- **Why they are not in the dataset itself.** Decided on 31 December 2026 by the agent that built
+  it, no ADR number: cloud session. Learning, the scores, the followed strategies, the candidates
+  and a bot's own server read the manifest. More days there would change the trust in our odds,
+  and with it what a running bot buys. They would also give a rule a second look at the locked
+  weeks, because that look goes by a name made of the dataset's days. The lake on S3 did not hold
+  these days yet. Once it does, a `BacktestHistory` can read them from there.
 
 ## The nights job
 
