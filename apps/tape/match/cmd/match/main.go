@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -23,6 +24,10 @@ import (
 )
 
 const sealedHelp = "the file with the Kalshi series that are kept shut. MATCH_SEALED names it too. Nothing runs without one"
+
+// A twin has to be on the tape within a minute of its opening. The recorder reads the list every 5 seconds and then
+// asks for the market, so its row has to be there this soon after the opening, or before it.
+const openWithin = 30 * time.Second
 
 func main() {
 	if len(os.Args) < 2 {
@@ -70,6 +75,15 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 
+	list := filepath.Join(*dir, "match.jsonl")
+	before, err := match.ReadJSONL[match.Row](list)
+	if err != nil && !os.IsNotExist(err) {
+		// The recorder needs the new list more than the `no` rows. They are lost, so it is said.
+		fmt.Printf("the last match.jsonl cannot be read, so no pair of it can be taken back: %v\n", err)
+		before = nil
+	}
+
+	began := time.Now()
 	var source match.Source
 	polys, err := listOr(*polyFile, match.ReadPolyFile, func() ([]match.Poly, error) { return source.ListPoly(ctx) })
 	if err != nil {
@@ -84,7 +98,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	input := match.Input{Polys: polys, Kalshis: kalshis, Sealed: sealed, Answers: answers}
+	input := match.Input{Polys: polys, Kalshis: kalshis, Sealed: sealed, Answers: answers, Before: before}
 	if key := os.Getenv("MATCH_MODEL_KEY"); key != "" {
 		judge, err := model.New(model.Settings{Key: key, Sealed: sealed, Endpoint: os.Getenv("MATCH_MODEL_ENDPOINT"), Model: os.Getenv("MATCH_MODEL"), Effort: os.Getenv("MATCH_MODEL_EFFORT")})
 		if err != nil {
@@ -99,14 +113,16 @@ func run(ctx context.Context, args []string) error {
 	// With an error the rows are still the whole list: every row of a rule and of every stored answer. Only the
 	// asking ended early (match.Run), so the list is written, and the next run asks who is still waiting.
 	result, runErr := match.Run(ctx, input)
-	if err := match.WriteJSONL(filepath.Join(*dir, "match.jsonl"), result.Rows); err != nil {
+	rows := append(slices.Clone(result.Rows), result.Refuted...)
+	if err := match.WriteJSONL(list, rows); err != nil {
 		return err
 	}
+	written := time.Now()
 	tape, err := os.Create(filepath.Join(*dir, "tape", fmt.Sprintf("%d.tsv", started.UnixNano())))
 	if err != nil {
 		return err
 	}
-	if err := match.WriteTape(tape, started.UnixNano(), result.Rows); err != nil {
+	if err := match.WriteTape(tape, started.UnixNano(), rows); err != nil {
 		tape.Close()
 		return err
 	}
@@ -121,7 +137,10 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if *sample > 0 {
-		drawn := match.Describe(match.Sample(result.Rows, *sample, *seed, sealed), polys, kalshis, sealed)
+		drawn, err := match.Draw(result.Rows, *sample, *seed, polys, kalshis, sealed)
+		if err != nil {
+			return err
+		}
 		if err := match.WriteJSONL(filepath.Join(*dir, "sample.jsonl"), drawn); err != nil {
 			return err
 		}
@@ -146,7 +165,16 @@ func run(ctx context.Context, args []string) error {
 		fmt.Printf("pairs, %s: %d\n", name, len(pairs[name]))
 	}
 	fmt.Printf("rows: %d, tokens to record: %d\n", len(result.Rows), len(match.AssetIDs(result.Rows)))
+	fmt.Printf("pairs taken back, rows of kind no: %d\n", len(result.Refuted))
+	fmt.Printf("time from the first question to the written list: %d s\n", int64(written.Sub(began).Seconds()))
+	if len(before) > 0 {
+		fresh, late, longest := match.Late(before, result.Rows, written.UnixMilli(), openWithin.Milliseconds())
+		fmt.Printf("new tokens: %d, of them %d written more than %d s after both markets were open, the longest after %d s\n", fresh, late, int64(openWithin.Seconds()), longest/1000)
+	}
 	fmt.Printf("candidates: %d asked now, %d wait for a judge (waiting.jsonl), of them %d that the judge could not answer\n", result.Asked, len(result.Waiting), result.Failed)
+	if result.Undecided > 0 {
+		fmt.Printf("tokens without a row because the judge gave them several twins: %d\n", result.Undecided)
+	}
 
 	// VolumeShare leaves out every series that is kept shut by itself. The flag names more.
 	leftOut := map[string]bool{}
@@ -193,13 +221,19 @@ func check(args []string) error {
 	if err != nil {
 		return err
 	}
-	checks, err := match.ReadJSONL[match.Checked](filepath.Join(*dir, "checked.jsonl"))
-	if err != nil {
-		return fmt.Errorf("%w. The second agent writes one line for each pair of sample.jsonl: condition_id, kalshi_ticker, holds, blocked, note, by", err)
-	}
 	all, err := match.ReadJSONL[match.Row](filepath.Join(*dir, "match.jsonl"))
 	if err != nil {
 		return err
+	}
+	// The rows of kind `no` are no twins: nothing was drawn from them and nothing is to prove.
+	all = match.Twins(all)
+	sample, list, err := match.Tied(drawn, all, sealed)
+	if err != nil {
+		return err
+	}
+	checks, err := match.ReadJSONL[match.Checked](filepath.Join(*dir, "checked.jsonl"))
+	if err != nil {
+		return fmt.Errorf("%w. The second agent writes one line for each pair of sample.jsonl: list, condition_id, kalshi_ticker, holds, blocked, note, by", err)
 	}
 	// A family counts as there when it has a pair that can be drawn: Sample draws none of a market that is kept shut.
 	have := map[string]bool{}
@@ -212,12 +246,16 @@ func check(args []string) error {
 	for family := range have {
 		families = append(families, family)
 	}
-	sample := make([]match.Row, 0, len(drawn))
-	for _, d := range drawn {
-		sample = append(sample, d.Row)
-	}
-	tally := match.Score(sample, checks)
+	tally := match.Score(sample, list, checks)
 	fmt.Printf("pairs %d, unchecked %d, unsigned %d, blocked %d, same %d of %d hold, near %d of %d hold\n", tally.Pairs, tally.Unchecked, tally.Unsigned, tally.Blocked, tally.SameHold, tally.Same, tally.NearHold, tally.Near)
+	names := make([]string, 0, len(tally.Signed))
+	for name := range tally.Signed {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Printf("signed by %q: %d. It may not be who wrote the rules\n", name, tally.Signed[name])
+	}
 	if problems := tally.Problems(match.SampleSize, families); len(problems) > 0 {
 		return fmt.Errorf("%s", strings.Join(problems, "\n"))
 	}

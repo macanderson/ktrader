@@ -146,6 +146,8 @@ type Input struct {
 	Answers *Answers
 	// Judge is asked about candidates that have no answer yet. Nil asks nobody: they come back in Result.Waiting.
 	Judge Judge
+	// Before is the last run's match.jsonl. Nil for a first run: then nothing can be taken back.
+	Before []Row
 }
 
 // Result is what one run found.
@@ -153,11 +155,16 @@ type Result struct {
 	// Rows is the whole list as far as it is known, also when Run returns an error: every row of a rule and
 	// of every stored answer. `match run` writes it as the whole list, so it may never be a part of one.
 	Rows []Row
+	// Refuted are rows of kind `no`: pairs of Input.Before that the matcher takes back (refuted.go). They are no
+	// twins and stand in match.jsonl behind Rows, for the recorder and the lake.
+	Refuted []Row
 	// Blocked counts Polymarket markets that never.go kept out.
 	Blocked int
 	// Failed counts candidates on which the judge gave an error or an answer that Verdict.Valid refuses.
 	// They are in Waiting and are asked again in the next run.
 	Failed int
+	// Undecided counts the Polymarket tokens that a judge gave several twins, with no row for any of them (`oneTwin`).
+	Undecided int
 	// Waiting are candidates that nobody has judged yet.
 	Waiting []Pair
 	// Asked counts the questions this run put to the judge.
@@ -201,6 +208,7 @@ func Run(ctx context.Context, in Input) (Result, error) {
 	rows, rest := byRules(polys, kalshis)
 	out.Rows = rows
 
+	var judged []Row
 	var stopped error
 	failedInARow := 0
 	for _, pair := range Candidates(rest, asked) {
@@ -236,9 +244,22 @@ func Run(ctx context.Context, in Input) (Result, error) {
 			// further answer would be paid for again in the next run.
 			stopped = in.Answers.Put(pair, verdict)
 		}
-		out.Rows = append(out.Rows, verdict.rows(pair)...)
+		judged = append(judged, verdict.rows(pair)...)
 	}
+	known := decided{rest: map[string]bool{}, waiting: map[string]bool{}, judged: map[string]bool{}}
+	for _, p := range rest {
+		known.rest[p.ConditionID] = true
+	}
+	for _, pair := range out.Waiting {
+		known.waiting[pair.Key()] = true
+	}
+	for _, r := range judged {
+		known.judged[r.AssetID+"|"+r.KalshiTicker] = true
+	}
+	judged, out.Undecided = oneTwin(judged)
+	out.Rows = append(out.Rows, judged...)
 	sortRows(out.Rows)
+	out.Refuted = refuted(in.Before, out.Rows, in, known)
 	return out, stopped
 }
 
@@ -290,6 +311,37 @@ func byRules(polys []Poly, kalshis []Kalshi) (rows []Row, rest []Poly) {
 		}
 	}
 	return rows, rest
+}
+
+// oneTwin keeps one twin for each token, as byRules does. A judge sees one pair at a time, so it can find several
+// Kalshi markets for one token, and a join over the list would count that token's prices once for each. If
+// exactly one of them is `same`, that is the twin and the `near` ones go. Otherwise it is a guess, and a guess is
+// worse than no row. undecided counts the tokens that are left without one.
+//
+// A candidate that still waits is no twin yet: a row can go when its answer comes, and the list is whole anew on
+// every run.
+func oneTwin(rows []Row) (kept []Row, undecided int) {
+	type count struct{ all, same int }
+	twins := map[string]count{}
+	for _, row := range rows {
+		c := twins[row.AssetID]
+		c.all++
+		if row.Kind == Same {
+			c.same++
+		}
+		twins[row.AssetID] = c
+	}
+	for _, row := range rows {
+		if c := twins[row.AssetID]; c.all == 1 || (c.same == 1 && row.Kind == Same) {
+			kept = append(kept, row)
+		}
+	}
+	for _, c := range twins {
+		if c.all > 1 && c.same != 1 {
+			undecided++
+		}
+	}
+	return kept, undecided
 }
 
 // span is the time in which a pair can be open on both venues: from the later open to Kalshi's planned close.
@@ -347,11 +399,11 @@ func sortRows(rows []Row) {
 	})
 }
 
-// AssetIDs are the Polymarket tokens of the rows, each once, sorted: what the recorder of Polymarket subscribes to.
+// AssetIDs are the Polymarket tokens of the twins among the rows, each once, sorted: what the recorder of Polymarket subscribes to.
 func AssetIDs(rows []Row) []string {
 	seen := map[string]bool{}
 	var ids []string
-	for _, r := range rows {
+	for _, r := range Twins(rows) {
 		if !seen[r.AssetID] {
 			seen[r.AssetID] = true
 			ids = append(ids, r.AssetID)

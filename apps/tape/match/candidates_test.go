@@ -127,7 +127,8 @@ func manyPairs(n int) ([]Poly, []Kalshi) {
 	var polys []Poly
 	var kalshis []Kalshi
 	for i := range n {
-		question := fmt.Sprintf("Will Quillco open store number %d before July 2027?", 100+i)
+		// Two words of its own keep each market the only candidate of its twin.
+		question := fmt.Sprintf("Will Quillco%d buy Marlow%d before July 2027?", 100+i, 100+i)
 		polys = append(polys, yesNoPoly(fmt.Sprintf("0x%02d", i), fmt.Sprintf("quillco-%d", i), question, "2027-07-01T04:00:00Z"))
 		kalshis = append(kalshis, Kalshi{Ticker: fmt.Sprintf("KXQ-%02d", i), EventTitle: question, Title: question, Close: at("2027-07-01T03:59:00Z")})
 	}
@@ -343,5 +344,92 @@ func TestAMarketThatIsKeptShutIsNoQuestionForAJudge(t *testing.T) {
 	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Judge: failIfAsked{t}})
 	if err != nil || len(result.Rows) != 0 || len(result.Waiting) != 0 || result.Asked != 0 {
 		t.Fatalf("%d rows, %d wait, %d asked, error %v", len(result.Rows), len(result.Waiting), result.Asked, err)
+	}
+}
+
+// judgeBy answers by the Kalshi ticker.
+type judgeBy map[string]Verdict
+
+func (j judgeBy) Judge(_ context.Context, pair Pair) (Verdict, error) {
+	return j[pair.Kalshi.Ticker], nil
+}
+
+// A judge sees one pair at a time. A token still has one twin, as with the rules, or a join would count its
+// prices twice.
+func TestATokenHasOneTwinFromTheJudgeToo(t *testing.T) {
+	polys, kalshis := ipoPair()
+	second := kalshis[0]
+	second.Ticker = "KXQB-27JUL"
+	kalshis = append(kalshis, second)
+	same := Verdict{Kind: "same", YesOutcome: 0, By: "model:stand-in"}
+	near := Verdict{Kind: "near", YesOutcome: 0, Differs: "Made up.", By: "model:stand-in"}
+	other := Verdict{Kind: "same", YesOutcome: 1, By: "model:stand-in"}
+	for name, c := range map[string]struct {
+		judge     judgeBy
+		want      []string
+		undecided int
+	}{
+		"two that are the same": {judgeBy{"KXQ-27JUL": same, "KXQB-27JUL": same}, nil, 2},
+		"two that are near":     {judgeBy{"KXQ-27JUL": near, "KXQB-27JUL": near}, nil, 2},
+		"the exact one wins":    {judgeBy{"KXQ-27JUL": near, "KXQB-27JUL": same}, []string{"0xi-no KXQB-27JUL no", "0xi-yes KXQB-27JUL yes"}, 0},
+		"a no is no twin":       {judgeBy{"KXQ-27JUL": near, "KXQB-27JUL": {Kind: "no", YesOutcome: -1}}, []string{"0xi-no KXQ-27JUL no", "0xi-yes KXQ-27JUL yes"}, 0},
+	} {
+		result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Judge: c.judge})
+		if err != nil || result.Asked != 2 {
+			t.Fatalf("%s: %d asked, error %v", name, result.Asked, err)
+		}
+		if got := sides(result.Rows); !equal(got, c.want) || result.Undecided != c.undecided {
+			t.Errorf("%s: rows %v, want %v. %d undecided, want %d", name, got, c.want, result.Undecided, c.undecided)
+		}
+	}
+	// Two outcomes with a name of their own are two tokens, and each has its twin.
+	polys[0].Outcomes = []string{"Quill", "Marlow"}
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Judge: judgeBy{"KXQ-27JUL": same, "KXQB-27JUL": other}})
+	if got, want := sides(result.Rows), []string{"0xi-yes KXQ-27JUL yes", "0xi-no KXQB-27JUL yes"}; err != nil || !equal(got, want) {
+		t.Errorf("two named outcomes: rows %v, want %v, error %v", got, want, err)
+	}
+}
+
+// Each further answer would be paid for again, so an answer that cannot be stored ends the asking.
+func TestAnAnswerThatCannotBeStoredEndsTheAsking(t *testing.T) {
+	polys, kalshis := manyPairs(4)
+	answers, err := OpenAnswers(filepath.Join(t.TempDir(), "no such folder", "answers.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	judge := &fixedJudge{verdict: Verdict{Kind: "same", YesOutcome: 0, By: "model:stand-in"}}
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Answers: answers, Judge: judge})
+	if !errors.Is(err, os.ErrNotExist) || len(judge.asked) != 1 || len(result.Rows) != 2 || len(result.Waiting) != 3 {
+		t.Fatalf("error %v, %d asked, %d rows, %d wait", err, len(judge.asked), len(result.Rows), len(result.Waiting))
+	}
+}
+
+func TestALineInTheMiddleThatIsNoAnswerIsCounted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "answers.jsonl")
+	line := `{"condition_id":"0x%d","kalshi_ticker":"KXQ-1","verdict":{"kind":"no","yes_outcome":-1}}` + "\n"
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(line, 1)+"not an answer\n"+fmt.Sprintf(line, 2)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	answers, err := OpenAnswers(path)
+	if err != nil || answers.Unread != 1 || len(answers.known) != 2 {
+		t.Fatalf("%d unread, %d known, error %v", answers.Unread, len(answers.known), err)
+	}
+}
+
+// stoppedJudge is told to stop while it is asked.
+type stoppedJudge struct{ stop context.CancelFunc }
+
+func (j stoppedJudge) Judge(ctx context.Context, _ Pair) (Verdict, error) {
+	j.stop()
+	return Verdict{}, ctx.Err()
+}
+
+func TestAStopSignalDuringAQuestionIsNoFailureOfTheJudge(t *testing.T) {
+	polys, kalshis := manyPairs(3)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	result, err := Run(ctx, Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Judge: stoppedJudge{stop}})
+	if !errors.Is(err, context.Canceled) || result.Failed != 0 || len(result.Waiting) != 3 {
+		t.Fatalf("error %v, %d failed, %d wait", err, result.Failed, len(result.Waiting))
 	}
 }
