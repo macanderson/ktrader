@@ -147,7 +147,13 @@ export {
   type LostJournal,
 } from "./journal-store"
 export { readOwnTrades, saveOwnTrade } from "./own-trades"
-export type { Page, PageRequest } from "./paging"
+export {
+  type Page,
+  type PageRequest,
+  type Position,
+  readCursor,
+  toPage,
+} from "./paging"
 export { sumTiers, type TierTotal, type TierTotalsQuery } from "./tier-totals"
 export {
   type ApiCredential,
@@ -195,6 +201,7 @@ export {
   type ExperimentRecorded,
   type ExperimentRegistered,
   type ExperimentWish,
+  countExperiments,
   findExperimentClash,
   listExperiments,
   NO_EXPERIMENT_REGISTRY,
@@ -202,6 +209,7 @@ export {
   readExperiment,
   recordExperimentResult,
   registerExperiment,
+  type SubjectCount,
 } from "./experiments"
 export {
   type AccountScope,

@@ -1,0 +1,97 @@
+/**
+ * The addresses of the Research pages: which experiments the list shows, and from where on.
+ * For the server, which reads them, and for the browser, which writes them.
+ */
+import {
+  EXPERIMENT_SLUG,
+  EXPERIMENT_STATUSES,
+  type ExperimentStatus,
+} from "@ktrader/core/experiments"
+import type { Route } from "next"
+
+/** Null is no filter, and the newest. */
+export interface ExperimentsAsked {
+  text: string | null
+  subject: string | null
+  status: ExperimentStatus | null
+  /** `older` of the page before. */
+  before: string | null
+}
+
+export const ALL_EXPERIMENTS: ExperimentsAsked = {
+  text: null,
+  subject: null,
+  status: null,
+  before: null,
+}
+
+export type Params = Readonly<Record<string, string | string[] | undefined>>
+
+/** As long as `experiments_list` takes. */
+const MOST_TEXT = 200
+const MOST_CURSOR = 1_000
+
+const one = (params: Params, name: string): string | null => {
+  const value = params[name]
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null
+}
+
+/** Where a page begins. Anything that cannot be a place in a list means the newest. */
+export const beforeIn = (params: Params): string | null => {
+  const before = one(params, "before")
+  return before !== null && before.length <= MOST_CURSOR ? before : null
+}
+
+/** `?practice` shows stand-in data. */
+export const isPractice = ({ practice }: Params): boolean =>
+  practice !== undefined
+
+/** Turns the page's address into a request. Anything unknown means no filter. */
+export function experimentsAsked(params: Params): ExperimentsAsked {
+  const subject = one(params, "subject")
+  const status = one(params, "state")
+  return {
+    text: one(params, "text")?.slice(0, MOST_TEXT) ?? null,
+    subject: subject !== null && EXPERIMENT_SLUG.test(subject) ? subject : null,
+    status: EXPERIMENT_STATUSES.find((each) => each === status) ?? null,
+    before: beforeIn(params),
+  }
+}
+
+const addressOf = (
+  path: string,
+  values: Record<string, string | null>,
+  practice: boolean
+): Route => {
+  const query = new URLSearchParams(
+    Object.entries(values).filter(
+      (entry): entry is [string, string] => entry[1] !== null
+    )
+  )
+  if (practice) query.set("practice", "")
+  const search = query.toString()
+  return (search ? `${path}?${search}` : path) as Route
+}
+
+export const experimentsPath = (
+  asked: Partial<ExperimentsAsked> = {},
+  practice = false
+): Route =>
+  addressOf(
+    "/research",
+    {
+      text: asked.text ?? null,
+      subject: asked.subject ?? null,
+      state: asked.status ?? null,
+      before: asked.before ?? null,
+    },
+    practice
+  )
+
+export const experimentPath = (id: string, practice = false): Route =>
+  addressOf(`/research/experiments/${id}`, {}, practice)
+
+export const changesPath = (
+  before: string | null = null,
+  practice = false
+): Route => addressOf("/research/changes", { before }, practice)
