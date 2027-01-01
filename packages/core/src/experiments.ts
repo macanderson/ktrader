@@ -7,6 +7,9 @@
  * `packages/db/src/experiments.ts` stores the rows, and the capabilities `experiments_list`,
  * `experiment_read`, `experiment_register` and `experiment_record_result` are the way in.
  *
+ * Its plan (`ExperimentPlan`) is fixed with its first reading (`ExperimentReading`). Readings
+ * are only ever added. `strategy/record.ts` joins an experiment to strategy versions.
+ *
  * It is neither of these two, which hold rules and not questions:
  * - a trial (`TrialRecord`) is one backtest of one rule on one dataset,
  * - a candidate (`watch/candidate-list.ts`) is one rule that is judged on new markets.
@@ -57,8 +60,108 @@ export interface ExperimentIdentity {
   data: ExperimentData
 }
 
+export const DECIDING_DIRECTIONS = ["at_least", "at_most"] as const
+export type DecidingDirection = (typeof DECIDING_DIRECTIONS)[number]
+
+/** The one number that decides, and the bar it has to reach. */
+export interface DecidingNumber {
+  metric: string
+  unit: string
+  bar: number
+  /** On which side of the bar the experiment passes. The bar itself passes. */
+  direction: DecidingDirection
+  /** What the number is compared with, in words. Its number is the `baselineValue` of a reading. */
+  baseline: string | null
+}
+
+/**
+ * What was fixed before the first number was seen. Null is what nobody wrote down. The first
+ * reading closes all of it, and the database refuses a change from then on. The same test on
+ * new days is a new experiment with `followsId`, because the days are in the fingerprint.
+ */
+export interface ExperimentPlan {
+  /** Why it should pay, and who pays. */
+  mechanism: string | null
+  /** What proves the hypothesis wrong. */
+  killIf: string | null
+  /** What was seen of this data or this idea before. */
+  seenBefore: string | null
+  /** The inputs, and how old each one is when it is used. */
+  knownInputs: string | null
+  testPlan: string | null
+  /** How luck is told from an edge, with the number of versions that will be tried. */
+  luckPlan: string | null
+  /** What it is worth when it holds. */
+  worth: string | null
+  decides: DecidingNumber | null
+  /** The experiment that this one continues. */
+  followsId: string | null
+  /** A UTC day, such as `2026-11-30`, before which it cannot start. */
+  notBefore: string | null
+  /** What has to be there first, in words. */
+  waitsFor: string | null
+  /** The address of the GitHub issue it came from. */
+  origin: string | null
+}
+
+/** The plan of an experiment that has none, such as each one from before there were plans. */
+export const NO_EXPERIMENT_PLAN: Readonly<ExperimentPlan> = {
+  mechanism: null,
+  killIf: null,
+  seenBefore: null,
+  knownInputs: null,
+  testPlan: null,
+  luckPlan: null,
+  worth: null,
+  decides: null,
+  followsId: null,
+  notBefore: null,
+  waitsFor: null,
+  origin: null,
+}
+
+export const EXPERIMENT_PLAN_FIELDS = Object.keys(
+  NO_EXPERIMENT_PLAN
+) as readonly (keyof ExperimentPlan)[]
+
+/** A plan after a change. What is left out or undefined stays, and null clears a field. Other keys of `changes` count for nothing. */
+export function planAfter(
+  plan: Readonly<ExperimentPlan>,
+  changes: Partial<ExperimentPlan>
+): ExperimentPlan {
+  return Object.fromEntries(
+    EXPERIMENT_PLAN_FIELDS.map((field) => [
+      field,
+      changes[field] === undefined ? plan[field] : changes[field],
+    ])
+  ) as unknown as ExperimentPlan
+}
+
+/** Whether two plans say the same, whatever the order of the keys in `decides`. */
+export const samePlan = (
+  a: Readonly<ExperimentPlan>,
+  b: Readonly<ExperimentPlan>
+): boolean =>
+  EXPERIMENT_PLAN_FIELDS.every((field) =>
+    field === "decides"
+      ? sameDeciding(a.decides, b.decides)
+      : a[field] === b[field]
+  )
+
+const sameDeciding = (
+  a: DecidingNumber | null,
+  b: DecidingNumber | null
+): boolean =>
+  a === null || b === null
+    ? a === b
+    : a.metric === b.metric &&
+      a.unit === b.unit &&
+      a.bar === b.bar &&
+      a.direction === b.direction &&
+      a.baseline === b.baseline
+
 /** One experiment, whole. Times are epoch milliseconds. */
-export interface Experiment extends ExperimentIdentity {
+export interface Experiment extends ExperimentIdentity, ExperimentPlan {
   /** A slug that whoever registered it chose, such as `fast-exit-65`. */
   id: string
   title: string
@@ -77,6 +180,87 @@ export interface Experiment extends ExperimentIdentity {
   links: ExperimentLinks
   createdTs: number
   updatedTs: number
+}
+
+/**
+ * What a reading is for:
+ * - `learn`: looks at data to form an idea, and proves nothing.
+ * - `judge`: the one reading that the verdict rests on.
+ * - `repeat`: the same measurement once more, to see whether it holds.
+ * - `live`: measured on trades of a bot.
+ */
+export const READING_KINDS = ["learn", "judge", "repeat", "live"] as const
+export type ReadingKind = (typeof READING_KINDS)[number]
+
+/** `lab`: the workflow ran a program from main. `seen`: anything else, and it proves nothing. */
+export const READING_PROVENANCES = ["lab", "seen"] as const
+export type ReadingProvenance = (typeof READING_PROVENANCES)[number]
+
+/** One measurement. It is only ever added. A number that was not measured is null. */
+export interface ExperimentReading {
+  experimentId: string
+  /** Counts from 1 within the experiment. */
+  n: number
+  kind: ReadingKind
+  /** When it was written down, in epoch milliseconds. */
+  ts: number
+  /** The first and the last UTC day of the data, such as `2026-11-30`. */
+  dataFrom: string | null
+  dataTo: string | null
+  metric: string
+  unit: string
+  value: number | null
+  /** How far the value can be off, in the same unit. */
+  margin: number | null
+  baselineValue: number | null
+  sampleCount: number | null
+  sampleDays: number | null
+  versionsTried: number | null
+  /** From 0 to 1: how often luck alone does as well. */
+  luckShare: number | null
+  /** Whether the value reached the bar. */
+  passed: boolean | null
+  provenance: ReadingProvenance
+  program: string | null
+  commit: string | null
+  runUrl: string | null
+  outputSha256: string | null
+  note: string | null
+  /** Who wrote it down. */
+  by: string
+  /** The `n` of the earlier reading of the same kind that this one takes the place of. */
+  corrects: number | null
+}
+
+/** The judge reading that counts: the last one of the chain of corrections. */
+export const standingJudge = (
+  readings: readonly ExperimentReading[]
+): ExperimentReading | null =>
+  readings.find(
+    ({ kind, n }) =>
+      kind === "judge" && !readings.some(({ corrects }) => corrects === n)
+  ) ?? null
+
+/**
+ * Whether a verdict says the opposite of a judge reading. `unclear` never does: a value can
+ * reach the bar and still be luck. The database has the same rule (`guard_experiment`).
+ */
+export const contradictsReading = (
+  verdict: ExperimentVerdict | null,
+  passed: boolean | null
+): boolean =>
+  (verdict === "passes" && passed === false) ||
+  (verdict === "fails" && passed === true)
+
+/** One step on the way to an answer. */
+export interface ExperimentStep {
+  experimentId: string
+  /** Counts from 1, in the order in which they are taken. */
+  n: number
+  text: string
+  /** A UTC day before which it cannot be taken. */
+  notBefore: string | null
+  doneTs: number | null
 }
 
 /** Capitals and spaces around a text are no difference between two experiments. */
