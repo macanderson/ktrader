@@ -10,7 +10,7 @@ import { barsFrom, CLOSE, OPEN, viewWith } from "../sim/testing"
 import type { Row } from "../sim/testing"
 import { findVersion } from "../strategy/catalog"
 import { CONTRACT } from "../units"
-import { ABOVE_98, ABOVE_98_BID_FIRST } from "./above-98"
+import { ABOVE_98, ABOVE_98_BID_FIRST, ABOVE_98_STOP_65 } from "./above-98"
 import { describeRule, ruleInWords } from "./describe"
 import { parseRule } from "./schema"
 
@@ -110,6 +110,14 @@ describe("its words", () => {
       "Every 60 seconds, once at most, buys the side that ktrader's own odds put at least 0.25 cents above its price after the fee, worked out with the numbers that are learned again each night, when it costs 98.1 to 99.8 cents with 1 to 14 minutes left. Pays more when the price has moved, as long as that edge is left. Holds to the result."
     )
     expect(JSON.stringify(ruleInWords(ABOVE_98).parts)).not.toContain("spread")
+  })
+
+  it("say for version 3 that it sells at its line, and not that it holds to the result", () => {
+    const words = describeRule(ABOVE_98_STOP_65)
+    expect(words).toMatch(
+      / Sells once the best bid for what it holds is at 65 cents or less, otherwise holds to the result\.$/
+    )
+    expect(words).not.toContain(" Holds to the result.")
   })
 })
 
