@@ -278,7 +278,7 @@ describe("reading a stored file", () => {
       t: "spot",
       ts: 1,
       seenTs: 2,
-      venue: "coinbase",
+      venue: "gemini",
       coin: "BTC",
       bid: 1,
       ask: 2,
