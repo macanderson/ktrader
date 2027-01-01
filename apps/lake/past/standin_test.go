@@ -44,6 +44,9 @@ type standIn struct {
 	trades []fakeTrade
 	// Trades that the trade endpoints leave out, though the candles count them.
 	hidden map[string]bool
+	// Kalshi files these trades under another time than their `created_time`: `min_ts` and
+	// `max_ts` are compared with this one.
+	filedAt map[string]time.Time
 	// Markets whose candles are in the archive, and markets that have none anywhere.
 	archived, nowhere map[string]bool
 	// Answers for the next requests, before anything else is looked at.
@@ -149,6 +152,9 @@ func (s *standIn) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			least, most := time.Unix(number("min_ts"), 0), time.Unix(number("max_ts"), 0)
 			at := trade.at
+			if filed, other := s.filedAt[trade.id]; other {
+				at = filed
+			}
 			if !s.exact {
 				at = at.Truncate(time.Second)
 			}
@@ -308,8 +314,13 @@ type storedLine struct {
 	Event  string          `json:"event"`
 	Msg    json.RawMessage `json:"msg"`
 	// Of a note.
-	Rows    int64    `json:"rows"`
-	Without []string `json:"without_candles"`
+	Rows      int64    `json:"rows"`
+	Without   []string `json:"without_candles"`
+	Edge      int64    `json:"edge"`
+	Outside   int64    `json:"outside"`
+	Markets   *int     `json:"markets"`
+	Listed    *int     `json:"listed"`
+	NotListed []string `json:"not_listed"`
 }
 
 // stored reads every raw file of a folder: key to its lines, in the file's order.
@@ -340,8 +351,9 @@ func stored(t *testing.T, folder Folder) map[string][]storedLine {
 	return files
 }
 
-// tradeIDs counts how often each trade stands in the files, and checks that each stands in the
-// file of its own hour, unchanged.
+// tradeIDs counts how often each trade stands in the file of its own hour, and checks that none
+// was changed. A trade on the edge of an hour may stand in the file beside it too, by less than
+// a second: Kalshi gives it for both hours, and the walk keeps what Kalshi gives.
 func tradeIDs(t *testing.T, files map[string][]storedLine, s *standIn) map[string]int {
 	t.Helper()
 	sent := map[string]fakeTrade{}
@@ -365,12 +377,13 @@ func tradeIDs(t *testing.T, files map[string][]storedLine, s *standIn) map[strin
 			if err := json.Unmarshal(line.Msg, &trade); err != nil {
 				t.Fatal(err)
 			}
-			ids[trade.ID]++
 			was := sent[trade.ID]
 			if string(line.Msg) != was.raw {
 				t.Errorf("%s was changed on the way:\n%s\n%s", trade.ID, line.Msg, was.raw)
 			}
-			if key != Key(TradeStream, was.at.Truncate(time.Hour)) {
+			if key == Key(TradeStream, was.at.Truncate(time.Hour)) {
+				ids[trade.ID]++
+			} else if key != Key(TradeStream, was.at.Add(-time.Second).Truncate(time.Hour)) && key != Key(TradeStream, was.at.Add(time.Second).Truncate(time.Hour)) {
 				t.Errorf("%s of %s is in %s", trade.ID, was.at.Format(time.RFC3339Nano), key)
 			}
 		}

@@ -1,4 +1,5 @@
-/// The app that brings the widgets along. It takes the setup code and shows the same numbers live.
+/// The app that brings the widgets along. It takes the setup code, shows the same numbers live and
+/// opens the whole site.
 import SwiftUI
 import WidgetKit
 
@@ -10,6 +11,8 @@ struct KtraderApp: App {
     #if os(macOS)
       Window("ktrader", id: "main") { MainView(model: model) }
         .defaultSize(width: 440, height: 560)
+      Window("ktrader.app", id: "site") { SiteView(model: model) }
+        .defaultSize(width: 1200, height: 800)
     #else
       WindowGroup { MainView(model: model) }
     #endif
@@ -24,8 +27,10 @@ final class Model {
   /// Why the setup code was not taken.
   var setupProblem: String?
 
-  /// Where ktrader itself is, for the link.
-  var address: URL? { try? AccessStore.read()?.address }
+  let site = SitePage()
+  var isSiteShown = false
+
+  func openSite() { site.open(Site.home(for: try? AccessStore.read())) }
 
   func refresh() async {
     isBusy = true
@@ -63,6 +68,7 @@ final class Model {
       reading = Reading(problem: .notSetUp)
       isSetUp = false
       WidgetCenter.shared.reloadAllTimelines()
+      Task { await site.forget() }
     } catch {
       setupProblem = error.localizedDescription
     }

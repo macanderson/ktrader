@@ -449,8 +449,16 @@ for (const colorScheme of SCHEMES)
         })
     }
     await openPractice(page, "/")
-    await openAgent(page)
-    await expect(page.getByRole("img", { name: "Stella" })).toBeVisible()
+    const button = page.getByRole("button", {
+      name: "kAI, the agent",
+      exact: true,
+    })
+    const mark = await button.locator("svg:visible").boundingBox()
+    const isPhone = (page.viewportSize()?.width ?? 0) < 640
+    expect(mark?.height).toBeCloseTo(isPhone ? 20 : 16, 0)
+    expect(mark?.width).toBeCloseTo(isPhone ? 20 : 36, 0)
+    await button.click()
+    await expect(page.getByRole("img", { name: "kAI" })).toBeVisible()
     await picture("empty")
     await say(page, "How are both bots doing today?")
     await expect(page.getByText("Thinking")).toBeVisible()

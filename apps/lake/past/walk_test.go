@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +47,179 @@ func TestEveryTradeIsStoredOnceInItsHourUnchanged(t *testing.T) {
 		if len(files) != 96 {
 			t.Errorf("%d files, want 96", len(files))
 		}
+	}
+}
+
+// Kalshi does not say which time of a trade `min_ts` and `max_ts` are compared with. The walk
+// dropped a trade that came for an hour and whose `created_time` lay outside it, sure that its
+// own hour would bring it. With another time behind the filter it never came, and no note said so.
+func TestATradeThatKalshiGivesForAnotherHourThanItsOwnIsKeptAndCounted(t *testing.T) {
+	from, to := date(t, "2026-11-03T00:00:00Z"), date(t, "2026-11-04T00:00:00Z")
+	made := from.Add(7*time.Hour + 20*time.Minute)
+	trade := fakeTrade{id: "made-up-filed-late", ticker: "KXMADEUP-A", at: made, count: 500 * countScale, price: "0.5600"}
+	trade.raw = fmt.Sprintf(`{"trade_id":%q,"ticker":%q,"count_fp":"500.00","yes_price_dollars":"0.5600","no_price_dollars":"0.4400","created_time":%q,"is_block_trade":false}`,
+		trade.id, trade.ticker, made.Format(time.RFC3339Nano))
+	s := newStandIn(t, from.Add(-30*day), []fakeTrade{trade})
+	s.filedAt = map[string]time.Time{trade.id: from.Add(10*time.Hour + 5*time.Minute)}
+	walk, _, folder := newWalk(t, s, to.Add(10*day), from, to)
+	if _, err := PutMarkets(context.Background(), folder, t.TempDir(), from, strings.NewReader("KXMADEUP-A")); err != nil {
+		t.Fatal(err)
+	}
+	if err := walk.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var in []string
+	var outside int64
+	for key, lines := range stored(t, folder) {
+		for _, line := range lines {
+			if line.Type == TradeType {
+				in = append(in, key)
+				if string(line.Msg) != trade.raw {
+					t.Errorf("the trade was changed on the way: %s", line.Msg)
+				}
+			}
+			if line.Type == NoteType && line.Outside != 0 {
+				if key != Key(TradeStream, from.Add(10*time.Hour)) || line.Rows != 1 {
+					t.Errorf("%s says %d trades of another hour in %d rows", key, line.Outside, line.Rows)
+				}
+				outside += line.Outside
+			}
+		}
+	}
+	// It stands in the file of the hour that Kalshi gave it for: no other request brings it.
+	if !slices.Equal(in, []string{Key(TradeStream, from.Add(10*time.Hour))}) || outside != 1 {
+		t.Fatalf("the trade is stored in %v and %d notes count it, want once in the hour that Kalshi gave it for", in, outside)
+	}
+	result, err := Check(context.Background(), folder, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	result.Print(&out)
+	if !result.OK() || result.Traded != trade.count || result.Volume != trade.count || result.Outside != 1 || !strings.Contains(out.String(), "1 trades came for another hour") {
+		t.Errorf("%+v, printed:\n%s", result, out.String())
+	}
+}
+
+// A trade on the first instant of an hour comes for two hours and stands in both files. The note
+// of the hour before says how many of its trades lie outside it.
+func TestATradeThatComesForTwoHoursIsKeptInBothAndCountedInTheNote(t *testing.T) {
+	for _, exact := range []bool{false, true} {
+		s, from, to := twoDays(t)
+		s.exact = exact
+		walk, _, folder := newWalk(t, s, to.Add(30*day), from, to)
+		if err := walk.Run(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		var want, got, outside, lines int64
+		for _, trade := range s.trades {
+			at := trade.at
+			if !exact {
+				at = at.Truncate(time.Second)
+			}
+			if at.Equal(at.Truncate(time.Hour)) && !at.Before(from.Add(time.Hour)) && !at.After(to) {
+				want++
+			}
+		}
+		for _, file := range stored(t, folder) {
+			for _, line := range file {
+				got, outside = got+line.Edge, outside+line.Outside
+				if line.Type == TradeType {
+					lines++
+				}
+			}
+		}
+		if want == 0 || got != want || outside != 0 || lines != int64(len(wanted(s, from, to)))+want {
+			t.Errorf("exact=%v: %d lines, and the notes count %d trades just outside their hour and %d of another hour, want %d and 0", exact, lines, got, outside, want)
+		}
+	}
+}
+
+// edgeDays are two days of made-up trades with two that Kalshi files a moment before their
+// `created_time`: just before an hour's end, and just before midnight. No other request brings
+// them. The second one's market opened at midnight, so only the second day's list names it.
+func edgeDays(t *testing.T, exact bool) (Folder, time.Time) {
+	t.Helper()
+	s, from, to := twoDays(t)
+	s.exact, s.filedAt = exact, map[string]time.Time{}
+	for ticker, at := range map[string]time.Time{"KXMADEUP-A": from.Add(7 * time.Hour), "KXMIDNIGHT-1": from.Add(day)} {
+		made := at.Add(200 * time.Millisecond)
+		trade := fakeTrade{id: "made-up-edge-" + ticker, ticker: ticker, at: made, count: 900 * countScale}
+		trade.raw = fmt.Sprintf(`{"trade_id":%q,"ticker":%q,"count_fp":"900.00","yes_price_dollars":"0.5600","no_price_dollars":"0.4400","created_time":%q,"is_block_trade":false}`,
+			trade.id, ticker, made.Format(time.RFC3339Nano))
+		s.trades = append(s.trades, trade)
+		s.filedAt[trade.id] = at.Add(-300 * time.Millisecond)
+	}
+	walk, _, folder := newWalk(t, s, to.Add(10*day), from, to)
+	for i, list := range [][]string{dayMarkets, append(slices.Clone(dayMarkets), "KXMIDNIGHT-1")} {
+		if _, err := PutMarkets(context.Background(), folder, t.TempDir(), from.Add(time.Duration(i)*day), strings.NewReader(strings.Join(list, "\n"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := walk.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return folder, from
+}
+
+// The walk left a trade under a second outside its hour for the hour next to it, sure that it
+// would come there again. One that did not was in no file, and the check passed without it.
+func TestATradeAMomentOutsideItsHourIsNeverLost(t *testing.T) {
+	for _, exact := range []bool{false, true} {
+		folder, from := edgeDays(t, exact)
+		in := map[string][]string{}
+		for key, lines := range stored(t, folder) {
+			for _, line := range lines {
+				for _, ticker := range []string{"KXMADEUP-A", "KXMIDNIGHT-1"} {
+					if strings.Contains(string(line.Msg), "made-up-edge-"+ticker) {
+						in[ticker] = append(in[ticker], key)
+					}
+				}
+			}
+		}
+		want := map[string][]string{"KXMADEUP-A": {Key(TradeStream, from.Add(6*time.Hour))}, "KXMIDNIGHT-1": {Key(TradeStream, from.Add(23*time.Hour))}}
+		if !reflect.DeepEqual(in, want) {
+			t.Errorf("exact=%v: the trades stand in %v, want %v", exact, in, want)
+		}
+		// The second day's candles know the market from the file of the hour before, the first's do not.
+		for i, want := range []int{9, 10} {
+			for _, line := range stored(t, folder)[Key(CandleStream, from.Add(time.Duration(i)*day))] {
+				if line.Markets != nil && *line.Markets != want {
+					t.Errorf("exact=%v: day %d had %d markets with a trade, want %d", exact, i+1, *line.Markets, want)
+				}
+			}
+		}
+		for _, at := range []time.Time{from, from.Add(day)} {
+			result, err := Check(context.Background(), folder, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.OK() || result.Difference != 0 || at.Equal(from) && result.OtherDay == 0 {
+				t.Errorf("exact=%v: %+v", exact, result)
+			}
+		}
+	}
+}
+
+// Kalshi answered 50 for a batch of candles with one market, twice, on 31 December 2026. A
+// plan of 10 overspends the first request by 40 tokens, and README.md said 10.
+func TestABatchOfYoungCandlesIsPlannedAtWhatKalshiCharges(t *testing.T) {
+	s, from, to := twoDays(t)
+	s.costs["/trade-api/v2/markets/candlesticks"] = "50"
+	walk, _, _ := newWalk(t, s, to.Add(10*day), from, to)
+	if err := walk.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if learned, corrected := walk.Kalshi.costs["candles"]; corrected {
+		t.Errorf("the plan for a batch of candles had to be corrected to %.0f tokens", learned)
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := regexp.MustCompile("(?m)^\\| A day of candles, young .*\\| *(\\d+) *\\|$").FindSubmatch(readme)
+	if row == nil || string(row[1]) != strconv.Itoa(batchCost) {
+		t.Errorf("README.md, \"What is asked\": a young day of candles costs %s, the code plans %d", row, batchCost)
 	}
 }
 
@@ -258,7 +434,14 @@ func TestWithoutAFirstDayItStartsAtTheOldestTradeThatKalshiGives(t *testing.T) {
 		t.Errorf("%d trades stored, want all 200", len(got))
 	}
 	// Days older than two years get no candles: the spec asks for two years of them.
-	if st.Candles != 0 || st.Trades != 200 {
+	// A trade on the first instant of an hour stands in two files, and the state counts lines.
+	var twice int64
+	for _, lines := range stored(t, folder) {
+		for _, line := range lines {
+			twice += line.Edge
+		}
+	}
+	if st.Candles != 0 || st.Trades != 200+twice {
 		t.Errorf("state counts %d trades and %d candles", st.Trades, st.Candles)
 	}
 }

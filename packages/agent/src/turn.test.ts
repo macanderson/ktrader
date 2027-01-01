@@ -382,5 +382,5 @@ it("keeps the token out of an error", async () => {
         stella: connectStella({ url: engine.url, token: "wrong-secret" }),
       }
     ).end
-  ).rejects.toThrow(/^Stella answered 401: (?!.*wrong-secret)/)
+  ).rejects.toThrow(/^kAI answered 401: (?!.*wrong-secret)/)
 })

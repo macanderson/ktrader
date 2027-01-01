@@ -31,6 +31,8 @@ type Settings struct {
 	Model string
 	// Effort is low, medium, high, xhigh or max. Empty means medium: one pair is a small question.
 	Effort string
+	// Sealed are the series that are kept shut. Without the list the judge asks about nothing.
+	Sealed *match.SealedList
 }
 
 // Judge asks the model once for each pair.
@@ -38,6 +40,7 @@ type Judge struct {
 	client anthropic.Client
 	model  string
 	effort anthropic.OutputConfigEffort
+	sealed *match.SealedList
 }
 
 // New makes the judge. It asks nothing yet.
@@ -50,7 +53,7 @@ func New(s Settings) (*Judge, error) {
 		// Others who speak this API look for the key under its older name (`packages/agent/src/anthropic.ts`).
 		options = append(options, option.WithBaseURL(s.Endpoint), option.WithHeader("x-api-key", s.Key))
 	}
-	j := &Judge{client: anthropic.NewClient(options...), model: s.Model, effort: anthropic.OutputConfigEffort(s.Effort)}
+	j := &Judge{client: anthropic.NewClient(options...), model: s.Model, effort: anthropic.OutputConfigEffort(s.Effort), sealed: s.Sealed}
 	if j.model == "" {
 		j.model = DefaultModel
 	}
@@ -96,7 +99,7 @@ type question struct {
 
 // Judge asks about one pair. A refusal of the model counts as its own block: the pair stays out.
 func (j *Judge) Judge(ctx context.Context, pair match.Pair) (match.Verdict, error) {
-	if match.Sealed(pair.Kalshi.Ticker) {
+	if j.sealed.Has(pair.Kalshi.Ticker) {
 		return match.Verdict{}, fmt.Errorf("%s is kept shut: its words go to no model", pair.Kalshi.Ticker)
 	}
 	var q question
