@@ -200,6 +200,23 @@ under another name is still refused. The database holds each fingerprint once.
 `packages/db/src/experiments.ts` keeps the rows, and `experiments.ts` and `experiments-read.ts`
 beside `handlers.ts` do the work of the four.
 
+**Sealed weeks.** An agent is told of an experiment on them that it has a result, and not which
+(`sealed-experiments.ts`, by the seal of `packages/live/src/jobs/seal.ts`).
+
+## The Research page
+
+`/research` shows the owner every experiment, `/research/experiments/<id>` one of them whole, and
+`/research/changes` the log of everything that was changed about the trading. The owner asked on
+1 January 2027 to see all the research, with the tweaks that came of it and the reasons for them
+(no ADR number: cloud session). `app/research/load.ts` reads through the same functions as
+`experiments_list`, `experiment_read` and `changes_list`, so an agent sees the same, except what rests
+on the sealed weeks. `?practice` shows made-up data (`app/research/practice.ts`).
+
+`changes_list` (`change-log.ts`) keeps nothing of its own. It joins the changes by agents, the
+commands that a person gave a bot, what a person changed on the list of bots, and the strategy
+versions that were published. The day of each version stands in `app/strategies/published.ts`, and a
+new version needs its line there.
+
 ## Which model answers
 
 The owner keeps a list of keys. Each has a provider, a model and an effort of its own, and a provider can

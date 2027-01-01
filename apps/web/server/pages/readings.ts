@@ -7,6 +7,7 @@
  * account without it. What it answers has to be plain data: see `plain.ts`.
  */
 import { inUse, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
+import type { ExperimentStatus } from "@ktrader/core/experiments"
 import {
   can,
   getDocuments,
@@ -40,6 +41,14 @@ import { requestSources } from "@/app/journal/sources"
 import { readLab } from "@/app/lab/load"
 import { readNews } from "@/app/news/load"
 import { requireOwnerPage, requireViewerPage } from "@/app/owner"
+import {
+  type ChangesAsked,
+  readResearchChanges,
+  readResearchExperiment,
+  readResearchExperiments,
+  requestResearch,
+} from "@/app/research/load"
+import type { ExperimentsAsked } from "@/app/research/address"
 import { readCandidates, requestCandidates } from "@/app/shepherd/candidates"
 import { beforeOf, readShepherdPage, requestWakes } from "@/app/shepherd/load"
 import { readDeletedStrategies } from "@/app/strategies/deleted"
@@ -75,6 +84,12 @@ const isShow = oneOf<JournalRequest["show"]>({
   scored: true,
   calls: true,
   all: true,
+})
+const isStatus = oneOf<ExperimentStatus>({
+  planned: true,
+  running: true,
+  done: true,
+  abandoned: true,
 })
 const isSetting = oneOf<SettingId>({
   prices: true,
@@ -243,6 +258,35 @@ export const READINGS = {
     )
     return { page }
   }),
+
+  /** The experiment registry. Null for an account without it. */
+  experiments: reading(
+    exactly<ExperimentsAsked>({
+      text: orNull(isId),
+      subject: orNull(isId),
+      status: orNull(isStatus),
+      before: orNull(isId),
+    }),
+    async (asked) => {
+      const context = await requestResearch()
+      return context && readResearchExperiments(asked, context)
+    }
+  ),
+
+  /** One experiment, whole. */
+  experiment: reading(isId, async (id) => {
+    const context = await requestResearch()
+    return context && readResearchExperiment(id, context)
+  }),
+
+  /** What was changed about the trading, by anybody. */
+  changes: reading(
+    exactly<ChangesAsked>({ before: orNull(isId) }),
+    async (asked) => {
+      const context = await requestResearch()
+      return context && readResearchChanges(asked, context)
+    }
+  ),
 
   backtest: reading(isNothing, async () => {
     const tools = await backtestTools()

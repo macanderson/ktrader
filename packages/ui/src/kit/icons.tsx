@@ -137,3 +137,13 @@ export function ShepherdIcon(props: React.SVGProps<SVGSVGElement>) {
     </Frame>
   )
 }
+
+/** A page of notes under a lens. */
+export function ResearchIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <Frame {...props}>
+      <path d="M12 21H4V3h13v5M7.500 7.500H13M7.500 11.500H10" />
+      <path d="M15.500 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM18.500 18l3 3" />
+    </Frame>
+  )
+}
