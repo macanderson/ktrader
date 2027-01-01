@@ -718,6 +718,7 @@ describe("the bot's status", () => {
     for (const lateMessages of [
       { longestPauseMs: 12, spell: null },
       { longestPauseMs: 9_000, spell },
+      { longestPauseMs: 9_000, spell, thread: "paper-2" },
     ]) {
       await writeBotStatus(store, owner, { ...status, lateMessages })
       expect(await readBotStatus(store, owner)).toEqual({
@@ -730,6 +731,7 @@ describe("the bot's status", () => {
       null,
       { longestPauseMs: 9_000 },
       { longestPauseMs: 9_000, spell: { ...spell, busy: "all" } },
+      { longestPauseMs: 9_000, spell, thread: 2 },
     ]) {
       const saved = { ...status, lateMessages: broken }
       await store.write("bot/owner/status.json", JSON.stringify(saved))

@@ -903,6 +903,7 @@ const isLateMessagesReport = shape<LateMessagesReport>({
       processor: isCount,
     })
   ),
+  thread: orMissing(isText),
 })
 
 /** The details are optional, and a bot of any age may leave them out. */

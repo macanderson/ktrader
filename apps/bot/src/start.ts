@@ -725,7 +725,10 @@ export async function runBot(
         learnerOutOfMemoryTs: () => crew.learnerOutOfMemoryTs,
         clockGapMs: () => clock.gapMs(),
         pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),
-        lateMessages: () => lateMessages.report(),
+        lateMessages: () => {
+          const thread = crew.threadOf(bot)
+          return { ...lateMessages.report(), ...(thread && { thread }) }
+        },
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
         turns: (turn) => {
