@@ -305,14 +305,14 @@ bucket, a trial beside Vercel and the switch.
 On a new server (Amazon Linux 2023 or Ubuntu) in us-east-2:
 
 ```bash
-# Node 22 and pnpm
-curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash -   # or the deb script on Ubuntu
+# Node
+curl -fsSL https://rpm.nodesource.com/setup_26.x | sudo bash -   # or the deb script on Ubuntu
 sudo dnf install -y nodejs git                                    # or apt-get
-sudo corepack enable
 
 # The code
 sudo git clone https://github.com/<owner>/ktrader.git /opt/ktrader
 cd /opt/ktrader
+sudo npm install --global "$(node -p 'require("./package.json").packageManager')"
 sudo pnpm install --frozen-lockfile --prod --filter "recorder..."
 
 # A user that owns nothing but the recordings

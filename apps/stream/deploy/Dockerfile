@@ -7,12 +7,15 @@
 #
 # Nothing secret goes into the image. Every setting comes from the environment
 # when the container starts: see apps/stream/README.md.
-FROM node:22-bookworm-slim
+FROM node:26-bookworm-slim
 
 ENV CI=true
-RUN corepack enable
 
 WORKDIR /app
+# pnpm in the version that package.json names. Node brings no Corepack any more.
+COPY package.json ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager.split("+")[0]')" \
+  && rm -rf /root/.npm
 # What is left out of the build is listed in Dockerfile.dockerignore next to this file.
 COPY . .
 # Only what the stream needs to run: itself and the packages it uses, without the

@@ -11,7 +11,7 @@ deleted.
 | Change or end one     | `node scripts/adr.mjs supersede 7 "Title of the new one"` |
 | Check before you push | `node scripts/adr.mjs check origin/main`                  |
 
-They need git and Node 22, and no install.
+They need git and Node, and no install.
 
 1. Run `new` or `supersede` on your branch. It reserves the number on GitHub and writes
    the file. Never pick, change or reuse a number yourself.

@@ -85,6 +85,82 @@ describe("the images of the servers", () => {
     })
 })
 
+describe("the version of Node", () => {
+  const read = (path) => readFileSync(join(ROOT, path), "utf8")
+  // One place names it. CI reads the file itself; what cannot is compared with it here.
+  const major = read(".nvmrc").trim()
+  /** @param {RegExp} name */
+  const files = (name) => tracked.filter((path) => name.test(path))
+  /** Fails with the file and what it names, when any of `found` is another version. */
+  const same = (file, found) => {
+    for (const version of found)
+      assert.equal(
+        version,
+        major,
+        `${file} names Node ${version}, and .nvmrc names ${major}.`
+      )
+  }
+
+  it("is a major version and nothing else", () => assert.match(major, /^\d+$/))
+
+  it("is what every package asks for", () => {
+    const named = files(/(^|\/)package\.json$/).flatMap((file) => {
+      const { engines } = JSON.parse(read(file))
+      if (!engines?.node) return []
+      same(file, [engines.node.replace(/\.x$/, "")])
+      return [file]
+    })
+    // Vercel takes the one of apps/web, and no setting of its project.
+    assert.ok(named.includes("apps/web/package.json"))
+    assert.doesNotMatch(read("terraform/live/frontend/main.tf"), /node_version/)
+  })
+
+  it("has the types of that version", () => {
+    for (const file of ["pnpm-workspace.yaml", "infra/package.json"]) {
+      const found = [...read(file).matchAll(/@types\/node"?: "?\^(\d+)/g)]
+      assert.equal(found.length, 1, file)
+      same(file, [found[0][1]])
+    }
+  })
+
+  it("is what every image, server and command installs", () => {
+    const names = [
+      /\bnode:(\d+)-/g,
+      /\bnode[ -]v?(\d+)\.\d+\.\d+/g,
+      /\bsetup_(\d+)\.x/g,
+      /\bNode\.js (\d+)/g,
+    ]
+    for (const file of files(/(Dockerfile|\.sh|\.ya?ml|\.md)$/))
+      // A decision record is never changed.
+      if (!file.startsWith("docs/adr/"))
+        for (const name of names)
+          same(
+            file,
+            [...read(file).matchAll(name)].map(([, version]) => version)
+          )
+  })
+
+  it("is what CI runs", () => {
+    for (const file of files(/^\.github\/workflows\//)) {
+      const text = read(file)
+      assert.equal(
+        text.match(/node-version-file: \.nvmrc$/gm)?.length ?? 0,
+        text.match(/uses: actions\/setup-node@/g)?.length ?? 0,
+        `${file}: every setup-node takes "node-version-file: .nvmrc".`
+      )
+    }
+  })
+
+  it("installs pnpm without Corepack, which Node no longer brings", () => {
+    for (const file of files(/(^|\/)Dockerfile$/)) {
+      const text = read(file)
+      if (!/\bpnpm\b/.test(text)) continue
+      assert.doesNotMatch(text, /corepack enable/, file)
+      assert.match(text, /npm install --global .*packageManager/, file)
+    }
+  })
+})
+
 describe("the bot's server", () => {
   const read = (path) => readFileSync(join(ROOT, path), "utf8")
 
