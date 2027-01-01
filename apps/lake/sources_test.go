@@ -779,7 +779,7 @@ func TestATradeOfTheTapeAndOfThePastIsOneTrade(t *testing.T) {
 	heardTwice := madeUp(t, "trades", 0, 0)
 	w.put("a", "trades", 0, heardTwice)
 	w.load()
-	row := strings.Split(w.ask("SELECT ticker, trade_id, ts_ms FROM lake.trades WHERE trade_id != '' ORDER BY ts_ms LIMIT 1"), "\t")
+	row := strings.Split(w.ask("SELECT ticker, trade_id, ts_ms FROM lake.trades WHERE trade_id != '' AND ts_ms > 0 ORDER BY ts_ms LIMIT 1"), "\t")
 	ms, _ := strconv.ParseInt(row[2], 10, 64)
 	second := int((ms - atMs(0, 0)) / 1000)
 	again := strings.Replace(pastTrade(row[0], row[1], 0, second), ".000000Z", fmt.Sprintf(".%03d000Z", ms%1000), 1)

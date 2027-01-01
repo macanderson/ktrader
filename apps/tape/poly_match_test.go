@@ -430,7 +430,12 @@ func TestKeepTellsTheListAndClosesTheStream(t *testing.T) {
 	if err := json.Unmarshal(f.data, &row); !open || err != nil || row.KalshiTicker != "KXMADEUP-1" {
 		t.Errorf("told %s: %v", f.data, err)
 	}
-	if _, open := <-hub.rows; open {
+	select {
+	case _, open := <-hub.rows:
+		if open {
+			t.Error("a second row was told")
+		}
+	default:
 		t.Error("the stream is still open after the end")
 	}
 }
