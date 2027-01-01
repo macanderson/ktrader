@@ -53,6 +53,8 @@ export interface DeskOptions {
    * listeners hear anything of it. They hear the home coin's alone.
    */
   onIndex?(event: LiveEventOf<"index">): void
+  /** Hears what every hub says about its feeds, by the series of the hub. The listeners hear the home series' alone. */
+  onHealth?(series: string, feeds: readonly FeedHealth[]): void
 }
 
 export interface SeriesProblem {
@@ -160,8 +162,10 @@ export function createDesk(options: DeskOptions): Desk {
     if (event.type === "markets") {
       one.markets = event.markets
       one.tickers = new Set(event.markets.map(({ ticker }) => ticker))
-    } else if (event.type === "health") one.feeds = event.feeds
-    else if (
+    } else if (event.type === "health") {
+      one.feeds = event.feeds
+      options.onHealth?.(one.of.series, event.feeds)
+    } else if (
       event.type === "index" &&
       event.tick.source === "official" &&
       // The engine drops a reading of another coin, so it does not count here either.

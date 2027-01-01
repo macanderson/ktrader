@@ -20,7 +20,7 @@ import type { StakeShares } from "./money"
 import type { Position } from "./orders"
 import { contractKind } from "./rule"
 import type { Rule, RuleMarket } from "./rule"
-import { hashOf } from "./rules/hash"
+import { hashOf, onceForEach } from "./rules/hash"
 import { parseRule } from "./rules/schema"
 import { entrySize } from "./rules/signal"
 import type { EntrySizer } from "./rules/signal"
@@ -246,21 +246,21 @@ export function setProblem(legs: readonly PlanLeg[]): string | null {
 }
 
 /** A name for a set as it is: the same legs, rules, series and shares give the same name. */
-export const legsKey = (
-  legs: readonly Pick<PlanLeg, "id" | "rule" | "markets">[]
-): string =>
-  hashOf({
-    legs: legs.map(({ id, rule, markets }) => ({
-      id,
-      rule,
-      markets: markets.map(({ series, share, grows }) => ({
-        series,
-        share,
-        // Left out where it is not set, so that a set from before keeps its name.
-        ...(grows && { grows }),
+export const legsKey = onceForEach(
+  (legs: readonly Pick<PlanLeg, "id" | "rule" | "markets">[]): string =>
+    hashOf({
+      legs: legs.map(({ id, rule, markets }) => ({
+        id,
+        rule,
+        markets: markets.map(({ series, share, grows }) => ({
+          series,
+          share,
+          // Left out where it is not set, so that a set from before keeps its name.
+          ...(grows && { grows }),
+        })),
       })),
-    })),
-  })
+    })
+)
 
 /**
  * The sizer of one leg on one market: what `sizeOf` gives, times the share, to

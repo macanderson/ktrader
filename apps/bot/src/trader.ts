@@ -62,6 +62,7 @@ import type {
   OrderGateway,
   OrderRequest,
   Permission,
+  LateMessagesReport,
   PingReport,
   Position,
   Price,
@@ -544,6 +545,8 @@ export interface TraderOptions {
   clockGapMs?: () => number
   /** How Kalshi answers the pings of this process, for the status alone. */
   pings?: () => PingReport
+  /** Whether Kalshi's messages come in time, for the status alone. */
+  lateMessages?: () => LateMessagesReport
   log?: Log
   /** Hears what the rule decides in every turn, and what becomes of every order. */
   trace?: (line: TraceLine, runId: string | null) => void
@@ -733,6 +736,7 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     prices: status.prices && { source: status.prices.source },
     clockGapMs: Math.sign(status.clockGapMs ?? 0),
     pings: null,
+    lateMessages: null,
   })
 
 /** Whether the cash is all that keeps an order from being sent. */
@@ -5568,6 +5572,9 @@ export class Trader {
       ...(Math.abs(clockGapMs) >= CLOCK_GAP_MS && { clockGapMs }),
       ...(learnerOutOfMemoryTs !== null && { learnerOutOfMemoryTs }),
       ...(this.options.pings && { pings: this.options.pings() }),
+      ...(this.options.lateMessages && {
+        lateMessages: this.options.lateMessages(),
+      }),
     }
   }
 

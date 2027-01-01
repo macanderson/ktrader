@@ -57,6 +57,7 @@ type polyCommand struct {
 
 type polyLine struct {
 	name, url string
+	client    *http.Client
 	frames    chan frame
 	stats     lineStats
 	// What Polymarket refused last. Empty: it is well.
@@ -98,7 +99,7 @@ type polyLine struct {
 }
 
 func newPolyLine(name, url string) *polyLine {
-	l := &polyLine{name: name, url: url, frames: make(chan frame, queueLength), silence: silence, pause: time.Second,
+	l := &polyLine{name: name, url: url, client: &http.Client{}, frames: make(chan frame, queueLength), silence: silence, pause: time.Second,
 		ping: polyPing, settling: 5 * time.Second, want: map[string]string{}, markets: map[string]int{}, wake: make(chan struct{}, 1),
 		wholeName: strings.Replace(name, "poly-", "poly-whole-", 1), whole: make(chan frame, queueLength), wholeWait: 10 * time.Second, wholeWithin: 30 * time.Minute}
 	l.untilWhole = func() time.Duration {
@@ -215,7 +216,7 @@ func (l *polyLine) connect(parent context.Context) error {
 	defer cancel()
 	dialCtx, dialed := context.WithTimeout(ctx, polyDial)
 	defer dialed()
-	conn, _, err := websocket.Dial(dialCtx, l.url, &websocket.DialOptions{CompressionMode: websocket.CompressionDisabled, HTTPClient: &http.Client{}})
+	conn, _, err := websocket.Dial(dialCtx, l.url, &websocket.DialOptions{CompressionMode: websocket.CompressionDisabled, HTTPClient: l.client})
 	if err != nil {
 		return err
 	}
@@ -427,7 +428,7 @@ func (l *polyLine) fetchBooks(parent context.Context, assets []string) (came map
 	defer cancel()
 	dialCtx, dialed := context.WithTimeout(ctx, polyDial)
 	defer dialed()
-	conn, _, err := websocket.Dial(dialCtx, l.url, &websocket.DialOptions{CompressionMode: websocket.CompressionDisabled, HTTPClient: &http.Client{}})
+	conn, _, err := websocket.Dial(dialCtx, l.url, &websocket.DialOptions{CompressionMode: websocket.CompressionDisabled, HTTPClient: l.client})
 	if err != nil {
 		return came, err
 	}
