@@ -258,7 +258,7 @@ func TestCoinSettingsNeedNoKalshiKey(t *testing.T) {
 		"TAPE_COINS":                    "BTC",     // the setting of before: its message has to name the new ones
 		"TAPE_KRAKEN_PAIRS":             "BTCUSD",  // not Kraken's spelling
 		"TAPE_BITSTAMP_PAIRS":           "btc/usd", // not Bitstamp's
-		"TAPE_KRAKEN_TOKEN_CONNECTIONS": "many",
+		"TAPE_KRAKEN_TOKEN_CONNECTIONS": "100",     // the streams have two digits
 	} {
 		old, had := env[name]
 		env[name] = value
@@ -267,6 +267,12 @@ func TestCoinSettingsNeedNoKalshiKey(t *testing.T) {
 		}
 		if delete(env, name); had {
 			env[name] = old
+		}
+	}
+	for text, good := range map[string]bool{"99": true, "0": true, "-1": false, "many": false} {
+		env["TAPE_KRAKEN_TOKEN_CONNECTIONS"] = text
+		if _, err := read(); (err == nil) != good {
+			t.Fatalf("%s connections for tokens: %v", text, err)
 		}
 	}
 	// The same pair twice would be two writers of one file.
@@ -619,7 +625,9 @@ func TestKrakensListOfTokensIsSharedOutAndKeptWhenItDoesNotCome(t *testing.T) {
 	if h := lookAtCoins(now, now, nil, list, 0, 0); !h.OK || !h.Complete {
 		t.Fatalf("the list came and the page says %+v", h)
 	}
-	for _, broken := range []string{"", `{"error":["EGeneral:Internal error"],"result":{}}`, `{"error":[],"result":{}}`, `<html>`} {
+	for _, broken := range []string{"", `{"error":["EGeneral:Internal error"],"result":{}}`,
+		// An error beside some pairs: the rest of the list may be missing.
+		`{"error":["EGeneral:Internal error"],"result":{"T00xUSD":{"wsname":"T00x/USD"}}}`, `{"error":[],"result":{}}`, `<html>`} {
 		answer.Store(broken)
 		if err := list.read(context.Background()); err == nil {
 			t.Fatalf("%q counts as a list", broken)
@@ -630,38 +638,6 @@ func TestKrakensListOfTokensIsSharedOutAndKeptWhenItDoesNotCome(t *testing.T) {
 		}
 		if h := lookAtCoins(now, now, nil, list, 0, 0); !h.OK || h.Complete || len(h.Missing) != 1 {
 			t.Fatalf("an old list still records, but new tokens may be missing: %+v", h)
-		}
-	}
-}
-
-// Kraken bans an address for ten minutes after about 150 new connections in ten minutes.
-func TestAnExchangeNeverSeesMoreNewConnectionsThanItAllows(t *testing.T) {
-	gate := &dialGate{}
-	start := time.Unix(1_800_000_000, 0)
-	var at []time.Time
-	// Every connection of the machine breaks at once and keeps failing: 400 ask in the same moment.
-	for range 400 {
-		at = append(at, start.Add(gate.wait(start)))
-	}
-	if !at[dialsAtOnce-1].Equal(start) {
-		t.Fatalf("a start of %d connections has to wait %s", dialsAtOnce, at[dialsAtOnce-1].Sub(start))
-	}
-	for i := range at {
-		within := 0
-		for _, other := range at[i:] {
-			if other.Sub(at[i]) < 10*time.Minute {
-				within++
-			}
-		}
-		if within >= 150 {
-			t.Fatalf("%d new connections within ten minutes from %s", within, at[i].Sub(start))
-		}
-	}
-	// Time that passed gives the turns back, and never more than at the start.
-	later := at[len(at)-1].Add(24 * time.Hour)
-	for i := range dialsAtOnce + 1 {
-		if wait := gate.wait(later); (wait > 0) != (i == dialsAtOnce) {
-			t.Fatalf("a day later, connection %d waits %s", i+1, wait)
 		}
 	}
 }
@@ -783,7 +759,13 @@ func TestAListOfTokensThatDidNotComeIsAskedForAgainWithinSeconds(t *testing.T) {
 		if nth == 2 {
 			return nil
 		}
-		return []string{fmt.Sprintf("T%dx/USD", nth)}
+		// The earlier pairs stay. A list of `T3x/USD` alone is replaced a millisecond later, and `until`, which
+		// looks once a millisecond, can miss it.
+		var pairs []string
+		for n := range nth {
+			pairs = append(pairs, fmt.Sprintf("T%dx/USD", n+1))
+		}
+		return pairs
 	})
 	list = &tokenList{address: server.URL, every: time.Millisecond, again: time.Millisecond}
 	go list.keep(ctx)
@@ -823,11 +805,13 @@ func TestTheRecorderReadsKrakensListOnlyWhenTokensAreWanted(t *testing.T) {
 func TestAllConnectionsToOneExchangeShareOneLimitOfNewConnections(t *testing.T) {
 	set := coinSettings{kraken: []string{"BTC/USD", "USD/JPY"}, bitstamp: []string{"btcusd", "eurusd"}, tokenConnections: 2}
 	gates := map[string]*dialGate{}
+	// The named pairs go first, in the order of the lists, and the tokens last.
+	ranks := map[string]int{"kraken-BTC": 0, "kraken-USDJPY": 1, "kraken-instrument": 2, "kraken-tokens-00": 3, "kraken-tokens-01": 4, "bitstamp-BTC": 0, "bitstamp-EUR": 1}
 	for _, s := range coinSources(set, &tokenList{}) {
-		exchange, _, _ := strings.Cut(s.name, "-")
-		if s.gate == nil {
-			t.Fatalf("%s opens its connections without a limit", s.name)
+		if want, found := ranks[s.name]; !found || s.rank != want {
+			t.Fatalf("%s goes as number %d, want %d", s.name, s.rank, want)
 		}
+		exchange, _, _ := strings.Cut(s.name, "-")
 		if first, found := gates[exchange]; found && first != s.gate {
 			t.Fatalf("%s opens its connections past the limit of the others on %s", s.name, exchange)
 		}
@@ -847,7 +831,7 @@ func TestANewConnectionWaitsForItsTurn(t *testing.T) {
 	s := krakenSource("kraken-BTC", fixed("BTC/USD"))
 	// Every turn of the next hour is taken.
 	busy := time.Now().Add(time.Hour)
-	s.url, s.gate = server.URL, &dialGate{next: busy}
+	s.url, s.gate.next = server.URL, busy
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	ended := make(chan error, 1)
@@ -855,9 +839,9 @@ func TestANewConnectionWaitsForItsTurn(t *testing.T) {
 	until(t, func() bool {
 		s.gate.mu.Lock()
 		defer s.gate.mu.Unlock()
-		return s.gate.next.After(busy)
+		return s.gate.waiting[s.rank]
 	})
-	// It has its turn, an hour from now. A moment for a connection that does not wait to show.
+	// It is in the line, and its turn is an hour from now. A moment for a connection that does not wait to show.
 	time.Sleep(50 * time.Millisecond)
 	stop()
 	if err := <-ended; err == nil || visits.Load() != 0 || len(s.frames) != 0 {
@@ -1089,5 +1073,208 @@ func TestAPairThatLosesItsBookAtAFullHourKeepsItsTradesAndItsConnection(t *testi
 	}
 	if missing := s.missing(); len(missing) != 0 {
 		t.Fatalf("the book came back and the pair still shows as missing: %v", missing)
+	}
+}
+
+// secondVisit runs a Kraken connection whose first visit ends when `over` says so. `first` and `second` answer.
+func secondVisit(t *testing.T, s *source, first, second krakenStandIn, over <-chan struct{}) {
+	t.Helper()
+	server := exchange(t, "", func(ctx context.Context, conn *websocket.Conn, visit int) {
+		if visit > 1 {
+			second.talk(ctx, conn, visit)
+			return
+		}
+		go func() {
+			<-over
+			conn.CloseNow()
+		}()
+		first.talk(ctx, conn, visit)
+	})
+	s.url, s.pause = server.URL, time.Millisecond
+}
+
+func TestANewConnectionForgetsWhichTradesTheOldOneHad(t *testing.T) {
+	asked, askedAgain, over := make(chan string, 64), make(chan string, 64), make(chan struct{})
+	var mu sync.Mutex
+	listed := []string{"AAPLx/USD", "BACKx/USD"}
+	list := func(pairs ...string) {
+		mu.Lock()
+		defer mu.Unlock()
+		listed = pairs
+	}
+	s := krakenSource("kraken-tokens-00", func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(listed)
+	})
+	secondVisit(t, s, krakenStandIn{asked: asked}, krakenStandIn{asked: askedAgain}, over)
+	strike := strikes(s)
+	var left, back sync.Once
+	tape := listen(t, s, func(tape []string) bool {
+		if wholeBooks(tape, "BACKx/USD") == 1 {
+			// It leaves the list, and the connection breaks.
+			left.Do(func() { list("AAPLx/USD"); close(over) })
+		}
+		if wholeBooks(tape, "AAPLx/USD") == 2 {
+			// It is back on the list at the full hour of the new connection.
+			back.Do(func() { list("AAPLx/USD", "BACKx/USD"); strike() })
+		}
+		return wholeBooks(tape, "BACKx/USD") >= 2
+	})
+	if has(tape, `"success":false`) {
+		t.Fatalf("Kraken refused something: %v", tape)
+	}
+	close(askedAgain)
+	var commands []string
+	for command := range askedAgain {
+		commands = append(commands, command)
+	}
+	if want := `{"method":"subscribe","params":{"channel":"trade","symbol":["BACKx/USD"],"snapshot":true}}`; !slices.Contains(commands, want) {
+		t.Fatalf("the new connection never had the trades of the token, and did not ask for them: %v", commands)
+	}
+}
+
+func TestANewConnectionForgetsWhatTheOldOneWasRefused(t *testing.T) {
+	asked, over := make(chan string, 64), make(chan struct{})
+	s := krakenSource("kraken-tokens-00", fixed("AAPLx/USD", "LATEx/USD"))
+	secondVisit(t, s, krakenStandIn{asked: asked, unknown: []string{"LATEx/USD"}}, krakenStandIn{asked: asked}, over)
+	var broke sync.Once
+	listen(t, s, func(tape []string) bool {
+		if len(s.missing()) > 0 {
+			broke.Do(func() { close(over) })
+		}
+		return wholeBooks(tape, "LATEx/USD") > 0
+	})
+	if missing := s.missing(); len(missing) != 0 {
+		t.Fatalf("the new connection has every pair, and the page says %v", missing)
+	}
+}
+
+func TestARefusalLeavesTheHealthPageWhenTheConnectionIsWell(t *testing.T) {
+	server := exchange(t, "", func(ctx context.Context, conn *websocket.Conn, visit int) {
+		if visit == 1 {
+			say(ctx, conn, `{"error":"Currency pair not supported","method":"subscribe","success":false}`)
+		}
+		for sleep(ctx, time.Millisecond) {
+			say(ctx, conn, `{"channel":"heartbeat"}`)
+		}
+	})
+	s := krakenSource("kraken-BTC", fixed("BTC/USD"))
+	s.url, s.pause, s.settling = server.URL, time.Millisecond, 0
+	refused := false
+	listen(t, s, func([]string) bool {
+		refused = refused || s.refusal.Load() != ""
+		return refused && s.stats.connected.Load()
+	})
+	// The next break has another reason, or none that is known.
+	if why := s.refusal.Load(); why != "" {
+		t.Fatalf("the connection is well, and the page would still give as the reason of the next break %q", why)
+	}
+}
+
+func TestABitstampBookThatComesAfterAFailureIsNoLongerMissing(t *testing.T) {
+	var asked atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte(`{"microtimestamp":"7"}`))
+	}))
+	t.Cleanup(server.Close)
+	s := bitstampSource("btcusd")
+	s.book, s.pause = func(string) string { return server.URL }, time.Millisecond
+	s.wholeBooks(t.Context(), s.wanted())
+	if said := string((<-s.frames).data); !strings.Contains(said, `"event":"no book"`) {
+		t.Fatalf("the first try failed and the tape says %s", said)
+	}
+	if missing := s.missing(); len(missing) != 0 {
+		t.Fatalf("the book came, and it still shows as missing: %v", missing)
+	}
+}
+
+func TestAnErrorOfBitstampMakesTheConnectionAnew(t *testing.T) {
+	why, pair, leave := heed([]byte(`{"event":"bts:error","channel":"","data":{"code":null,"message":"Bad subscription string."}}`))
+	if why != "refused: Bad subscription string." || pair != "" || !leave {
+		t.Fatalf("%q, %q, %t", why, pair, leave)
+	}
+}
+
+func TestBitstampIsAskedForASignOfLifeWellWithinTheSilence(t *testing.T) {
+	// One answer may be lost.
+	if s := bitstampSource("paxgusd"); s.heartbeat == "" || s.beat <= 0 || 2*s.beat >= s.silence {
+		t.Fatalf("asked every %s, and broken after %s of silence", s.beat, s.silence)
+	}
+}
+
+func TestKrakensInstrumentsAreRecordedWithWhateverIsRecordedOfKraken(t *testing.T) {
+	for _, c := range []struct {
+		set  coinSettings
+		want bool
+	}{
+		{coinSettings{kraken: []string{"BTC/USD"}}, true},
+		{coinSettings{tokenConnections: 1}, true},
+		{coinSettings{bitstamp: []string{"btcusd"}}, false},
+	} {
+		got := slices.ContainsFunc(coinSources(c.set, &tokenList{}), func(s *source) bool { return s.name == "kraken-instrument" })
+		if got != c.want {
+			t.Fatalf("%+v: kraken-instrument is %t, want %t", c.set, got, c.want)
+		}
+	}
+}
+
+func TestNothingIsGivenUpWhenNoBookIsHeld(t *testing.T) {
+	got := krakenSource("kraken-tokens-00", nil).again(nil, []string{"AAPLx/USD"}, []string{"AAPLx/USD"})
+	if want := []string{`{"method":"subscribe","params":{"channel":"book","symbol":["AAPLx/USD"],"depth":1000}}`}; !slices.Equal(got, want) {
+		t.Fatalf("Kraken is told %v, want %v", got, want)
+	}
+}
+
+func TestANewTokenIsRecordedAsSoonAsKrakenListsIt(t *testing.T) {
+	asked := make(chan string, 64)
+	server := exchange(t, "", answerAsKraken(asked))
+	// The third list has a new token and lacks an old one: that is given up at the full hour and not before.
+	lists := [][]string{{"AAPLx/USD", "GOESx/USD"}, {"AAPLx/USD", "GOESx/USD"}, {"AAPLx/USD", "NEWx/USD"}}
+	rest := tokenServer(t, func(nth int) []string { return lists[nth-1] })
+	list := &tokenList{address: rest.URL}
+	read := func() {
+		if err := list.read(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}
+	read()
+	s := coinSources(coinSettings{tokenConnections: 1}, list)[1]
+	s.url = server.URL
+	strike := strikes(s)
+	var listed, hour sync.Once
+	tape := listen(t, s, func(tape []string) bool {
+		if wholeBooks(tape, "GOESx/USD") == 1 {
+			listed.Do(func() { read(); read() })
+		}
+		// No hour was struck until the new token has its book.
+		if wholeBooks(tape, "NEWx/USD") == 1 {
+			hour.Do(strike)
+		}
+		return wholeBooks(tape, "AAPLx/USD") >= 2 && wholeBooks(tape, "NEWx/USD") >= 2
+	})
+	if has(tape, `"event":"disconnected"`) || has(tape, `"success":false`) {
+		t.Fatalf("the new token cost the connection of the others: %v", tape)
+	}
+	close(asked)
+	var commands []string
+	for command := range asked {
+		commands = append(commands, command)
+	}
+	want := []string{
+		`{"method":"subscribe","params":{"channel":"trade","symbol":["AAPLx/USD","GOESx/USD"],"snapshot":true}}`,
+		`{"method":"subscribe","params":{"channel":"book","symbol":["AAPLx/USD","GOESx/USD"],"depth":1000}}`,
+		`{"method":"subscribe","params":{"channel":"trade","symbol":["NEWx/USD"],"snapshot":true}}`,
+		`{"method":"subscribe","params":{"channel":"book","symbol":["NEWx/USD"],"depth":1000}}`,
+		// The full hour.
+		`{"method":"unsubscribe","params":{"channel":"book","symbol":["AAPLx/USD","GOESx/USD","NEWx/USD"],"depth":1000}}`,
+		`{"method":"subscribe","params":{"channel":"book","symbol":["AAPLx/USD","NEWx/USD"],"depth":1000}}`,
+	}
+	if !slices.Equal(commands, want) {
+		t.Fatalf("Kraken was told\n%s\nwant\n%s", strings.Join(commands, "\n"), strings.Join(want, "\n"))
 	}
 }

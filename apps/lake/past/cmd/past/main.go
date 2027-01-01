@@ -1,6 +1,7 @@
 // past: every trade and the one-minute candles that Kalshi's public API still gives, into the
 // raw form `rest/v1/`. `past run` goes on for weeks, `past check <date>` compares a day with
-// Kalshi's own volume, `past status` says how far the walk is. ../../README.md has the rest.
+// Kalshi's own volume, `past markets <date>` stores the list of a day's markets from its input,
+// `past status` says how far the walk is. ../../README.md has the rest.
 package main
 
 import (
@@ -90,8 +91,8 @@ func main() {
 	if len(os.Args) > 1 {
 		command = os.Args[1]
 	}
-	if command != "run" && command != "status" && !(command == "check" && len(os.Args) == 3) {
-		fmt.Fprintln(os.Stderr, "usage: past run | past check <UTC day> | past status")
+	if command != "run" && command != "status" && !((command == "check" || command == "markets") && len(os.Args) == 3) {
+		fmt.Fprintln(os.Stderr, "usage: past run | past check <UTC day> | past markets <UTC day> < tickers, one a line | past status")
 		os.Exit(2)
 	}
 	s, err := readSettings(os.Getenv)
@@ -136,6 +137,16 @@ func main() {
 			log.Fatal(err)
 		}
 		json.NewEncoder(os.Stdout).Encode(st)
+	case "markets":
+		day, err := time.Parse(time.DateOnly, os.Args[2])
+		if err != nil {
+			log.Fatalf("%q is not a UTC day like 2026-11-01", os.Args[2])
+		}
+		n, err := past.PutMarkets(ctx, store, s.dir, day, os.Stdin)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("%s names %d markets", past.MarketsKey(day), n)
 	case "check":
 		from, err := time.Parse(time.DateOnly, os.Args[2])
 		if err != nil {

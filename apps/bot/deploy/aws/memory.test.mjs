@@ -17,8 +17,10 @@ const THREAD = 40
 const LEARNER = 330
 /** For so many bots with real money the docs promise that it is enough. */
 const BOTS = 12
-/** What a `t4g.small` has for programs, and what its system and Docker take of that. */
-const [SERVER, SYSTEM] = [1_850, 300]
+/** What a `c8g.xlarge` has for programs, and what its system and Docker take of that. */
+const [SERVER, SYSTEM] = [7_700, 300]
+/** An update runs the old bot and the new one side by side for a minute or two. */
+const BOTS_IN_UPDATE = 2
 
 /** @param {string} path */
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8")
@@ -33,10 +35,17 @@ it("has room for a dozen bots with real money beside the process that learns", a
   expect(more).toEqual([])
   expect(limit).toBeGreaterThanOrEqual(FIRST_THREAD + BOTS * THREAD + LEARNER)
 
-  // Once a minute the sign of life runs beside it, and all of it fits into the server.
+  // The recorder may share the server, the sign of life runs once a minute, and all of it fits.
   const [heartbeat = NaN] = limitsIn(await read("ktrader-bot.sh"))
-  expect(await read("stack.yaml")).toContain("InstanceType: t4g.small")
-  expect(SYSTEM + limit + heartbeat).toBeLessThanOrEqual(SERVER)
+  const aws = "../../../recorder/deploy/aws"
+  const [recorder = NaN] = limitsIn(
+    await read(`${aws}/ktrader-recorder.service`)
+  )
+  for (const stack of ["stack.yaml", `${aws}/stack.yaml`])
+    expect(await read(stack)).toContain("InstanceType: c8g.xlarge")
+  expect(
+    SYSTEM + BOTS_IN_UPDATE * limit + recorder + heartbeat
+  ).toBeLessThanOrEqual(SERVER)
 })
 
 it("starts in CI with as much as on the server", async () => {

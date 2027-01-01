@@ -81,6 +81,26 @@ func writesProfitWithItsSign(micros: Int, full: String, short: String) {
   #expect(access.token == "a?>made-up")
 }
 
+@Test func opensThePagesWhereTheyAre() throws {
+  let live = #"{"address":"https://api.ktrader.test","token":"a"}"#
+  #expect(Site.home(for: Access(setupCode: code(live))) == Site.address)
+  #expect(Site.home(for: nil) == Site.address)
+  let local = try #require(Access(setupCode: code(#"{"address":"http://localhost:3000","token":"a"}"#)))
+  #expect(Site.home(for: local).port == 3000)
+}
+
+@Test(arguments: [
+  ("https://ktrader.app/bot?practice", Site.Place.here), ("HTTPS://KTRADER.APP/", .here),
+  ("about:blank", .here), ("https://kalshi.com/markets", .outside),
+  ("http://ktrader.app/", .outside), ("https://ktrader.app:8443/", .outside),
+  ("https://ktrader.app.example.com/", .outside), ("https://ktrader.app@example.com/", .outside),
+  ("mailto:somebody@example.com", .outside), ("file:///etc/hosts", .nowhere),
+  ("javascript:alert(1)", .nowhere), ("somebodys-app://open", .nowhere),
+])
+func keepsOnlyPagesOfKtraderInTheApp(address: String, place: Site.Place) throws {
+  #expect(Site.place(of: try #require(URL(string: address)), home: Site.address) == place)
+}
+
 @Test(arguments: [
   "", "hello", "not base64!", code("{}"),
   code(#"{"address":"http://ktrader.test","token":"a"}"#),

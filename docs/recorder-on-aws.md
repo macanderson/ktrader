@@ -1,12 +1,12 @@
 # The recorder on AWS
 
-One small server that runs the recorder all day (`apps/recorder/README.md`),
+One server that runs the recorder all day (`apps/recorder/README.md`),
 and a private bucket for the recordings. It takes over from the shifts on
 Vercel (`docs/recorder-on-vercel.md`).
 
 | What                                      | Where                                        |
 | ----------------------------------------- | -------------------------------------------- |
-| The server, `t4g.small`, 30 GB disk       | us-east-2 (Ohio), close to Kalshi            |
+| The server, `c8g.xlarge`, 30 GB disk      | us-east-2 (Ohio), close to Kalshi            |
 | Every finished hour                       | The S3 bucket `ktrader-recordings-<account>` |
 | The Kalshi key and the Blob store's token | Parameter Store, encrypted                   |
 | Health                                    | `GET /api/recorder/health`, as before        |
@@ -35,13 +35,13 @@ reads it there. No page and no job reads the recordings themselves.
 
 Public prices for us-east-2. Check them on the day you start.
 
-| What                | A month                                                          |
-| ------------------- | ---------------------------------------------------------------- |
-| Server, `t4g.small` | About $12.26. AWS has a free trial of this size with an end date |
-| Public IPv4 address | About $3.65                                                      |
-| Disk, 30 GB `gp3`   | About $2.40                                                      |
-| Bucket, first month | About $0.023 for each GB stored                                  |
-| Bucket, after that  | About $0.004 for each GB stored                                  |
+| What                 | A month                         |
+| -------------------- | ------------------------------- |
+| Server, `c8g.xlarge` | About $116. The bots share it   |
+| Public IPv4 address  | About $3.65                     |
+| Disk, 30 GB `gp3`    | About $2.40                     |
+| Bucket, first month  | About $0.023 for each GB stored |
+| Bucket, after that   | About $0.004 for each GB stored |
 
 After 30 days an hour's file moves to the class Glacier Instant Retrieval. It
 opens as fast as before, but reading it costs about $0.03 for each GB, and AWS
@@ -269,8 +269,8 @@ when the stack is updated. Make a change set first and read it. Keep `Commit` an
 `ImageId` as they are ("Use existing value"), and both alarm addresses too once they are set:
 an empty one removes the alarm. For a change to the bucket it may list
 `Recordings` and `RecordingsPolicy` with `Replacement: False` and nothing else.
-If it lists `Server`, stop: the recorder is running there, and the paper bot may be too
-(`docs/bot-on-aws.md`).
+If it lists `Server`, stop: the recorder is running there, and the bots may be too. Only a new
+size of the server may list it ("Another size of the server" in `docs/bot-on-aws.md`).
 
 After changing a parameter, `sudo systemctl restart ktrader-recorder`. Security
 updates of the system: `sudo dnf upgrade --releasever=latest`, then a restart
