@@ -1,6 +1,6 @@
 /**
  * S3 as far as ktrader uses it: put, get, list and delete, in memory, with
- * the conditions of a write. The real client talks to it, so its requests and the
+ * the conditions of a write and with every older version. The real client talks to it, so its requests and the
  * answers' XML are part of the tests. Only the network is left out.
  */
 import { createHash } from "node:crypto"
@@ -38,6 +38,14 @@ export interface FakeS3 {
   kept: Set<string>
 }
 
+/** One version in the bucket. Without a body it is the mark of a deletion. */
+interface FakeVersion {
+  key: string
+  id: string
+  ts: number
+  body: Uint8Array | null
+}
+
 const REGION = "us-east-2"
 
 const escaped = (text: string): string =>
@@ -66,13 +74,47 @@ async function bytesOf(body: unknown): Promise<Buffer> {
 
 export function fakeS3(
   bucket: string,
-  /** `page`: names on one page of a list. `damages`: every upload arrives with a wrong byte. */
-  { page = 1_000, damages = false }: { page?: number; damages?: boolean } = {}
+  /** `page`: names on one page of a list. `damages`: every upload arrives with a wrong byte. `now`: what S3 dates versions by. */
+  {
+    page = 1_000,
+    damages = false,
+    now = Date.now,
+  }: { page?: number; damages?: boolean; now?: () => number } = {}
 ): FakeS3 {
   const files = new Map<string, Uint8Array>()
   const kept = new Set<string>()
   const failures: S3Failure[] = []
   const requests: string[] = []
+  /** Newest first. */
+  const versions: FakeVersion[] = []
+  const keep = (key: string, body: Uint8Array | null): void => {
+    if (body === null) files.delete(key)
+    else files.set(key, body)
+    versions.unshift({ key, id: `v${versions.length + 1}`, ts: now(), body })
+  }
+  /** As S3 lists them: by name, each from its newest version on, deletions in elements of their own. */
+  const listVersions = (query: NonNullable<Request["query"]>): string => {
+    const all = versions
+      .filter(({ key }) => key.startsWith(String(query.prefix ?? "")))
+      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    const from =
+      all.findIndex(({ id }) => id === query["version-id-marker"]) + 1
+    const last = all[from + page - 1]
+    const more =
+      last && from + page < all.length
+        ? `<IsTruncated>true</IsTruncated><NextKeyMarker>${escaped(last.key)}</NextKeyMarker><NextVersionIdMarker>${last.id}</NextVersionIdMarker>`
+        : "<IsTruncated>false</IsTruncated>"
+    const items = all.slice(from, from + page).map(({ key, id, ts, body }) => {
+      const isLatest = versions.find((one) => one.key === key)?.id === id
+      // S3 dates by the second.
+      const date = new Date(Math.floor(ts / 1_000) * 1_000).toISOString()
+      const about = `<Key>${escaped(key)}</Key><VersionId>${id}</VersionId><IsLatest>${isLatest}</IsLatest><LastModified>${date}</LastModified>`
+      return body === null
+        ? `<DeleteMarker>${about}</DeleteMarker>`
+        : `<Version>${about}<ETag>${escaped(etagOf(body))}</ETag></Version>`
+    })
+    return `<ListVersionsResult>${more}${items.join("")}</ListVersionsResult>`
+  }
 
   const answer = (
     status: number,
@@ -99,6 +141,20 @@ export function fakeS3(
     const key = decodeURIComponent(rest.join("/"))
     const query = request.query ?? {}
     if (asked !== bucket) return failure(404, "NoSuchBucket")
+    const source = request.headers["x-amz-copy-source"]
+    if (request.method === "PUT" && source !== undefined) {
+      const [path = "", id] = source.split("?versionId=")
+      const wanted = decodeURIComponent(path)
+      const found = versions.find(
+        (one) => one.id === id && `${bucket}/${one.key}` === wanted
+      )
+      if (!found?.body) return failure(404, "NoSuchVersion")
+      keep(key, found.body)
+      return answer(
+        200,
+        `<CopyObjectResult><ETag>${escaped(etagOf(found.body))}</ETag></CopyObjectResult>`
+      )
+    }
     if (request.method === "PUT") {
       const body = await bytesOf(request.body)
       if (damages) body.writeUInt8(body.readUInt8(0) ^ 1, 0)
@@ -114,7 +170,7 @@ export function fakeS3(
         (request.headers["if-none-match"] === "*" && saved)
       )
         return failure(412, "PreconditionFailed")
-      files.set(key, new Uint8Array(body))
+      keep(key, new Uint8Array(body))
       return answer(200, "", { etag: etagOf(body) })
     }
     if (request.method === "POST" && "delete" in query) {
@@ -125,9 +181,11 @@ export function fakeS3(
           errors.push(
             `<Error><Key>${escaped(name)}</Key><Code>AccessDenied</Code></Error>`
           )
-        else files.delete(name)
+        else keep(name, null)
       return answer(200, `<DeleteResult>${errors.join("")}</DeleteResult>`)
     }
+    if (request.method === "GET" && "versions" in query)
+      return answer(200, listVersions(query))
     if (request.method === "GET" && key === "") {
       const prefix = String(query.prefix ?? "")
       const from = Number(query["continuation-token"] ?? 0)

@@ -6,6 +6,7 @@ import { join } from "node:path"
 import type { SignalEntry, SignalHead, SignalLine } from "@ktrader/core"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { carryOut, planRestore } from "../scripts/restore-documents"
 import { type DocumentStore, memoryStore } from "./blob"
 import {
   appendSignals,
@@ -27,6 +28,8 @@ import {
   FIRST_MOVE_MS,
 } from "./journal-store"
 import { botFolder, type BotOwner } from "./bot-owner"
+import { s3Documents } from "./s3-documents"
+import { type FakeS3, fakeS3 } from "./testing/fake-s3"
 import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
@@ -488,6 +491,37 @@ describe("the lease", () => {
     expect(bot.store.mayOpen(owner)).toBe(true)
     expect((await stored()).orders).toEqual(["order-1", "order-2"])
     expect(await readSignals(remote.store, owner)).toHaveLength(2)
+  })
+
+  it("goes on when somebody removed the books: the copy brings them back", async () => {
+    const a = start("a")
+    await a.take()
+    await a.order(1)
+    await settle()
+    await remote.base.remove([STATE])
+    await a.order(2)
+    await settle()
+    expect(await stored()).toMatchObject({
+      orders: ["order-1", "order-2"],
+      lease: { holder: "a" },
+    })
+    expect(a.store.mayOpen(owner)).toBe(true)
+    expect(await start("b").take()).toBe(false)
+  })
+
+  it("is lost when another process has begun new books after somebody removed them", async () => {
+    const a = start("a")
+    await a.take()
+    await a.order(1)
+    await settle()
+    await remote.base.remove([STATE])
+    const b = start("b", { folder: join(folder, "another disk") })
+    expect(await b.take()).toBe(true)
+    a.decide(2)
+    await a.save()
+    await settle()
+    expect(a.store.mayOpen(owner)).toBe(false)
+    expect(await stored()).toMatchObject({ lease: { holder: "b" } })
   })
 
   it("is given up only once the shared store has everything", async () => {
@@ -1104,5 +1138,87 @@ describe("the first move from a bot without a journal", () => {
     const second = start("b", { files })
     await second.take()
     expect(await waits(second, 2)).toBe(true)
+  })
+})
+
+/** The steps of docs/restore.md, "The books of a bot", with a bucket that keeps old versions. */
+describe("books that are brought back from older versions", () => {
+  const BUCKET = "documents-test"
+  let s3: FakeS3
+  beforeEach(() => {
+    s3 = fakeS3(BUCKET, { now: () => now })
+    remote = slowStore(s3Documents(BUCKET, "us-east-2", s3.settings))
+  })
+  const bringBack = async (at: number, ...names: string[]): Promise<void> => {
+    now += 10_000
+    const plan = await planRestore(s3.client, BUCKET, names, at, now)
+    await carryOut(s3.client, BUCKET, plan)
+  }
+  /** Two orders, the moment to go back to, two more, and a clean stop. */
+  const wentWrong = async (): Promise<number> => {
+    const bot = start("a")
+    await bot.take()
+    await bot.order(1)
+    await bot.order(2)
+    await settle()
+    const at = (now += 5_000)
+    now += 5_000
+    await bot.order(3)
+    await bot.order(4)
+    await settle()
+    expect(await bot.save(0)).toBe(true)
+    return at
+  }
+  const LOG = "bot/owner/signals/"
+
+  it("go on with their log from the same moment, once the disk's copy is aside", async () => {
+    await bringBack(await wentWrong(), STATE, LOG)
+    now += LEASE_MS
+    const next = start("b", { folder: join(folder, "a new folder") })
+    expect(await next.take()).toBe(true)
+    expect(next.orders).toEqual(["order-1", "order-2"])
+    await next.order(5)
+    await settle()
+    expect(await checkSignalLog(remote.store, owner, next.head)).toMatchObject({
+      ok: true,
+      count: 3,
+    })
+  })
+
+  it("lose to the disk's copy while that is there, and their log does not fit it", async () => {
+    await bringBack(await wentWrong(), STATE, LOG)
+    now += LEASE_MS
+    const next = start("b")
+    expect(await next.take()).toBe(true)
+    expect(next.orders).toHaveLength(4)
+    next.decide(5)
+    await next.save()
+    await expect(next.log()).rejects.toThrow(SignalConflict)
+  })
+
+  it("go on without a loss when only the copy in the bucket was damaged and the bot is down", async () => {
+    const bot = start("a")
+    await bot.take()
+    await bot.order(1)
+    await settle()
+    // It dies before its last order is copied.
+    remote.trouble = "before"
+    await bot.order(2)
+    const at = (now += 5_000)
+    now += 5_000
+    remote = slowStore(remote.base)
+    await remote.base.write(STATE, "{}")
+    await bringBack(at, STATE)
+    now += LEASE_MS
+    const next = start("b")
+    expect(await next.take()).toBe(true)
+    expect(next.orders).toEqual(["order-1", "order-2"])
+    await next.log()
+    await next.order(3)
+    await settle()
+    expect(await checkSignalLog(remote.store, owner, next.head)).toMatchObject({
+      ok: true,
+      count: 3,
+    })
   })
 })

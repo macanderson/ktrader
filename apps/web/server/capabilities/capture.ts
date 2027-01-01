@@ -14,7 +14,7 @@ import { at, inDollars, inPercent } from "./plain"
 const finite = (value: number | null): number | null =>
   value !== null && Number.isFinite(value) ? value : null
 
-const plainGrowth = ({
+export const plainGrowth = ({
   log,
   share,
   timesAWeek,
