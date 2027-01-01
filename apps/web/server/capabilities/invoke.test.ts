@@ -408,6 +408,17 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { id: "sample-exit-65", status: "running" },
     /No database/,
   ],
+  experiment_import: [
+    {
+      marks: [
+        {
+          id: "sample-exit-65",
+          imported: { file: "notes/old.md", line: 3, date: "2026-12-01" },
+        },
+      ],
+    },
+    /No database/,
+  ],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
