@@ -25,12 +25,14 @@ ExecStartPre=-/usr/bin/docker rm -f ktrader-bot-%i
 ExecStartPre=/usr/bin/install -d -m 700 -o 1000 -g 1000 /var/lib/ktrader-bot-journal
 # The memory is enough for a dozen bots with real money and the process that learns in place of
 # the web app. During an update two of these fit beside the recorder: see memory.test.mjs beside this file.
+# A crash leaves no copy of the memory: the system's handler worked on one for five minutes, and the
+# container cannot end or start again before that (docs/bot-on-aws.md, "How much memory it has").
 # Node reads the keys itself. Given to Docker as settings, they would be written
 # into Docker's own files on the disk.
 ExecStart=/usr/bin/docker run --rm --name ktrader-bot-%i \
   --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges \
-  --memory 2560m --ulimit nofile=65536 --log-driver none \
+  --memory 2560m --ulimit nofile=65536 --ulimit core=0 --log-driver none \
   --volume /run/ktrader/bot-%i.env:/run/ktrader/bot.env:ro \
   --volume /var/lib/ktrader-bot-journal:/journal \
   --env BOT_JOURNAL_DIR=/journal \
