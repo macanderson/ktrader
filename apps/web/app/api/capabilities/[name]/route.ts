@@ -1,4 +1,5 @@
 import { agentOfRequest } from "../../../../server/capabilities/agent-name"
+import { httpVia, logHttpStop } from "../../../../server/capabilities/door"
 import { invoke } from "../../../../server/capabilities/invoke"
 import { programsOften } from "../../../../server/capabilities/often"
 import { openTools } from "../../../../server/capabilities/tools"
@@ -14,15 +15,16 @@ export const POST = route(
   {
     feature: "signed_in",
     changes: true,
-    programs: true,
+    programs: "http",
     body: isObject,
     limit: { by: programsOften },
+    onStop: logHttpStop,
   },
   ({ request, viewer, params, body }) =>
     invoke(params.name ?? "", body, {
       viewer,
       tools: openTools(viewer),
-      via: request.headers.get("x-ktrader-client") === "cli" ? "cli" : "http",
+      via: httpVia(request),
       conversation: null,
       ...agentOfRequest(request),
     })

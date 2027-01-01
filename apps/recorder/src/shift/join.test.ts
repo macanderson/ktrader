@@ -183,6 +183,46 @@ describe("joining the shifts of an hour", () => {
     expect(await bidAt(lines, K, T + 700 * SECOND + 1)).toBeNull()
   })
 
+  it.each([
+    ["in the middle of the hour", T + 5 * MINUTE, "handover", T + MINUTE],
+    ["at the top of the hour", T, "checkpoint", null],
+  ] as const)(
+    "says which changes its own copy holds, for those that still follow it %s",
+    async (_, turn, src, firstTs) => {
+      const clocked = (text: string, clock: number): string => {
+        const line = JSON.parse(text) as { msg: object }
+        return JSON.stringify({ ...line, msg: { ...line.msg, clock } })
+      }
+      const second: ShiftLines = {
+        shift: B,
+        startedTs: turn - MINUTE,
+        lines: [
+          gap(turn - MINUTE, "restart-first", "restart", null),
+          follow(turn - MINUTE, K),
+          clocked(book(turn - 10, "3.00"), 102),
+          resume(turn - 5, "restart-first"),
+          // The book above has this one already.
+          clocked(more(turn + 20, "3.00", 2), 101),
+          clocked(more(turn + 30, "1.00", 3), 103),
+        ],
+        later: [],
+        toTs: turn + MINUTE,
+        provenTs: turn + MINUTE,
+      }
+      const lines = join([
+        ...(firstTs === null ? [] : [fresh(A, firstTs, "3.00", [], turn - 1)]),
+        second,
+      ])
+      const copies = read(lines).filter(
+        (line) => line.t === "snapshot" && line.src === src
+      )
+      expect(copies).toMatchObject([{ seenTs: turn, msg: { clock: 102 } }])
+      expect(await bidAt(lines, K, turn)).toBe("4800 x 300")
+      expect(await bidAt(lines, K, turn + 20)).toBe("4800 x 300")
+      expect(await bidAt(lines, K, turn + 30)).toBe("4800 x 400")
+    }
+  )
+
   it("marks the time between two shifts that do not overlap as a gap", async () => {
     const lines = join([
       fresh(A, T + MINUTE, "10.00", [], T + 5 * MINUTE),

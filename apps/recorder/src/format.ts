@@ -81,7 +81,7 @@ export type Line =
       sealedUntilTs: number
     })
   /**
-   * A whole order book: Kalshi's, or at the start of an hour our own copy of it.
+   * A whole order book: Kalshi's, or our own copy of it at the start of an hour and where Kalshi's was not the newest.
    * An hour that was joined from shifts also has `handover`: our own copy at the
    * moment the file goes on with another shift's changes. `shift` names the shift
    * whose changes follow.

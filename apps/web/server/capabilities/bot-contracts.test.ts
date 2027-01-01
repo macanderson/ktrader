@@ -4,6 +4,8 @@
  * Bitcoin and on the euro and another on Bitcoin alone. Before that it traded a series that
  * the list of series does not have.
  */
+import { readRunLedger } from "../../app/api/bots/runs"
+import { readRecord } from "../../app/api/bot/service"
 import { CAPABILITIES } from "@ktrader/capabilities/registry"
 import type { SignalEntry, SignalLine } from "@ktrader/core"
 import { newRunId } from "@ktrader/core/bots/run-id"
@@ -30,6 +32,7 @@ import { choiceOf, type ChoiceParams } from "@ktrader/kalshi/contract-choice"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { readPeriodReport } from "../../app/api/bot/period"
+import { NO_STRATEGY } from "../../app/bots/against-words"
 import { readHistory } from "../../app/api/bot/service"
 import { botStatus, NOW, OWNER, testTools } from "../testing/tools"
 
@@ -681,5 +684,99 @@ describe("the report of a period", () => {
     [{ from: "2026-12-30", to: "2026-12-01" }, /first day.*after the last/],
   ])("refuses %o", async (days, words) => {
     await expect(reportOf(days)).rejects.toThrow(words)
+  })
+})
+
+interface Ledger {
+  contracts: string
+  seriesToChooseFrom: string[]
+  run: {
+    profitDollars: number
+    everyContract: { profitDollars: number } | null
+    trades: { ticker: string }[]
+  }
+}
+
+describe("what the Bot page reads of a choice", () => {
+  const ledgerOf = async (params: ChoiceParams) => {
+    const answer = await readRunLedger(bot, null, choiceOf(params))
+    if (!answer.ok) throw new Error(answer.refusal.error)
+    return answer.value
+  }
+  const SERIES = ["KXBTC15M", "KXEURUSD15M", "KXHIGHNY"]
+
+  it("offers every series of the record, whatever is chosen", async () => {
+    const read = await readRecord(bot, choiceOf({ class: "currencies" }))
+    expect(read).toMatchObject({ state: "ready", series: SERIES })
+  })
+
+  it("narrows the run to the chosen contracts, beside all of them", async () => {
+    const all = await ledgerOf({})
+    const [crypto, euro] = await Promise.all(
+      ["crypto", "currencies"].map((id) => ledgerOf({ class: id }))
+    )
+    expect(euro?.series).toEqual(SERIES)
+    expect(euro?.run?.trades.map(({ ticker }) => ticker).sort()).toEqual([
+      EURO,
+      EURO_OPEN,
+    ])
+    // The parts add up to the whole, to the micro-dollar.
+    const whole = all.run?.totals.stats
+    expect(euro?.run?.every?.stats).toEqual(whole)
+    for (const key of ["net", "fees", "settled"] as const)
+      expect(
+        (crypto?.run?.totals.stats[key] ?? 0) +
+          (euro?.run?.totals.stats[key] ?? 0)
+      ).toBe(whole?.[key])
+    expect(euro?.run?.curve.at(-1)?.pnl).toBe(euro?.run?.totals.stats.net)
+    expect(euro?.runs[0]?.totals).toEqual(euro?.run?.totals)
+    expect(euro?.run?.parts.map(({ series }) => series)).toEqual([
+      "KXEURUSD15M",
+    ])
+  })
+
+  it("holds nothing against the tests for contracts that the run has no strategy for", async () => {
+    const { run } = await ledgerOf({ asset: "ETH" })
+    expect(run).toMatchObject({
+      trades: [],
+      parts: [],
+      against: "no_strategy",
+      months: null,
+    })
+  })
+
+  it("says the same of that run in the list of runs, and to a program", async () => {
+    const { runs } = await ledgerOf({ asset: "ETH" })
+    expect(runs.map(({ against }) => against)).toEqual(
+      runs.map(() => "no_strategy")
+    )
+    const told = await read<Ledger>("bot_ledger", { asset: "ETH" })
+    expect(told.run).toMatchObject({
+      againstTheTests: { nothingToCompare: NO_STRATEGY },
+      monthsAgainstTheProjection: { nothingProjected: NO_STRATEGY },
+    })
+  })
+
+  it("narrows a run for a program as for the page", async () => {
+    const page = await ledgerOf({ class: "currencies" })
+    const told = await read<Ledger>("bot_ledger", { class: "currencies" })
+    expect(told.contracts).toBe("Currencies")
+    expect(told.seriesToChooseFrom).toEqual(SERIES)
+    expect(told.run.trades.map(({ ticker }) => ticker)).toEqual(
+      page.run?.trades.map(({ ticker }) => ticker)
+    )
+    expect(micros(told.run.profitDollars)).toBe(page.run?.totals.stats.net)
+    expect(micros(told.run.everyContract?.profitDollars ?? 0)).toBe(
+      page.run?.every?.stats.net
+    )
+    const whole = await read<Ledger>("bot_ledger", {})
+    expect(whole.contracts).toBe("All contracts")
+    expect(whole.run.everyContract).toBeNull()
+    const wrong = await invoke(
+      "bot_ledger",
+      { bot: "paper", asset: "Bitcoin" },
+      asker
+    )
+    expect(wrong).toMatchObject({ ok: false, status: 400 })
   })
 })

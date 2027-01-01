@@ -1,7 +1,7 @@
 /**
  * Which program a request with the token came from, for the record of who changed what.
  *
- * One token serves every program, so nobody can prove which one it was: the name is what the
+ * Programs share their tokens, so nobody can prove which one it was: the name is what the
  * program says of itself. It decides nothing. `may-call.ts` treats all of them alike.
  *
  * The app and the shepherd are one agent each, and their way in is their name (`agentOf`).

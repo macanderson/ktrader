@@ -5,10 +5,12 @@ import {
   tradeStats,
 } from "@ktrader/core/records/bot-trades"
 import { CONTRACT, DOLLAR } from "@ktrader/core/units"
+import { defaultPlan } from "@ktrader/core"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 import type { TradeRecord } from "@/app/bot/api"
+import type { ContractChoice } from "@ktrader/kalshi/contract-choice"
 
 import { BotRecord } from "./bot-record"
 
@@ -66,5 +68,41 @@ describe("the profit factor of the trade record", () => {
 
   it("is what was won for each dollar lost from the first loss on", () => {
     expect(profitFactor("yes", "yes", "no")).toBe(`${MEANING} 2.00`)
+  })
+})
+
+describe("a record of chosen contracts", () => {
+  const words = (choice?: ContractChoice): string => {
+    const record = recordOf(["yes", "no", "yes"])
+    if (record.state !== "ready") throw new Error("The record is ready.")
+    record.all.parts = [
+      {
+        strategy: "a",
+        rule: defaultPlan().rule,
+        series: "KXBTC15M",
+        market: { series: "KXBTC15M", share: 0.25 },
+        ...{ trades: 3, waiting: 0, wins: 2, winRate: 2 / 3 },
+        ...{ net: 5 * DOLLAR, fees: 0 },
+      },
+    ]
+    return renderToStaticMarkup(
+      <BotRecord record={record} own={null} failed={null} choice={choice} />
+    )
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+  }
+
+  it("tables what each strategy made, by asset and contract type, with its share", () => {
+    const page = words()
+    expect(page).toContain("Strategies and contracts")
+    expect(page).toMatch(
+      /Bitcoin 15-minute up or down 25% 3 66\.7% \+\$5\.00 \$0\.00/
+    )
+    expect(page).not.toContain("All contracts")
+  })
+
+  it("puts the sums of all contracts beside those of the choice", () => {
+    const page = words({ class: ["crypto"], asset: [], kind: [] })
+    expect(page).toMatch(/Crypto 3 \+\$5\.00 \$0\.00 All contracts 3 \+\$5\.00/)
   })
 })

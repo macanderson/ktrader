@@ -72,6 +72,7 @@ import {
 } from "./inputs"
 import { guarded, openJournal } from "./journal"
 import { bookRecovery, kalshiBookkeeper } from "./journal-recovery"
+import { BEAT_MS, LateMessages } from "./late-messages"
 import { openLastingDocuments } from "./lasting-documents"
 import { isOrderOf, legsOfRun } from "./legs"
 import {
@@ -470,6 +471,11 @@ export async function runBot(
       () => clock.now(),
       place === undefined ? 1 : 1 + crew.otherThreads.length
     )
+    const lateMessages = new LateMessages({
+      now: () => clock.now(),
+      steady: () => clock.measure.base(),
+      log,
+    })
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -483,6 +489,10 @@ export async function runBot(
         }),
       onIndex: (event) => {
         orderTimes.hear(event, clock.now())
+      },
+      // Every connection, not only the home coin's that the listeners hear of.
+      onHealth: (series, feeds) => {
+        lateMessages.hear(series, feeds)
       },
       inputs: {
         learned: {},
@@ -715,6 +725,7 @@ export async function runBot(
         learnerOutOfMemoryTs: () => crew.learnerOutOfMemoryTs,
         clockGapMs: () => clock.gapMs(),
         pings: () => ({ sinceTs: startedTs, ...clock.measure.pings }),
+        lateMessages: () => lateMessages.report(),
         log: calmly(logTo([page], prefix), () => clock.now()),
         trace: traceTo(page, prefix),
         turns: (turn) => {
@@ -725,6 +736,9 @@ export async function runBot(
 
     const tellOfPrices = priceNews(log)
     const tellOfClock = clockNews(log, () => clock.gapMs())
+    const stopBeating = clock.every(BEAT_MS, () => {
+      lateMessages.beat()
+    })
     const followed = new FollowedMarkets()
     /** One look. It never throws: what goes wrong is in the status. */
     const look = async (
@@ -881,6 +895,7 @@ export async function runBot(
     stopFollowing()
     selfLearning?.stop()
     stopRefreshing()
+    stopBeating()
     stopAsking()
     leave()
     desk.stop()

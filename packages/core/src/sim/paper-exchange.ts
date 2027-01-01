@@ -341,6 +341,8 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     const last = market.hasBook ? market.levels : null
     market.levels = next(last ?? { bid: [], ask: [] })
     for (const book of ["bid", "ask"] as const) {
+      // Most of the time nothing was taken, and every bot on paper sees every book.
+      if (market.taken[book].size === 0) continue
       const shown = new Set(market.levels[book].map(({ price }) => price))
       const best = market.levels[book][0]?.price
       for (const price of market.taken[book].keys()) {

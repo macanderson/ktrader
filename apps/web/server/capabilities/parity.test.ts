@@ -57,6 +57,7 @@ const ROUTES: Record<string, Entry> = {
   "agent/settings POST": ["agent_settings_save"],
   "agent/turn POST": "It is the agent.",
   "capabilities GET": "It is the list itself.",
+  "capabilities/openapi GET": "It is the list itself, as an OpenAPI document.",
   "pages/[name] GET":
     "What a page shows, for a frontend. `pages-parity.test.ts` has each of them.",
   "capabilities/[name] POST": "It is the way in to all of them.",
@@ -233,6 +234,20 @@ it("has no other way in: a change goes through an address", () => {
           ),
           `apps/web/${folder}/${file} has a server action, which this check cannot see. Make it a route below apps/web/app/api.`
         ).toBe(false)
+})
+
+it("lets a program's token in only where the guard for agents is asked", () => {
+  const open = routes.filter((route) =>
+    /\bprograms\b|requireOwnerOrProgram/.test(
+      readFileSync(path.join(API, route, "route.ts"), "utf8")
+    )
+  )
+  expect(open.sort()).toEqual([
+    "capabilities",
+    "capabilities/[name]",
+    "capabilities/openapi",
+    "mcp",
+  ])
 })
 
 it("has one for every command of a bot and of the list, and each is written down as a change", () => {

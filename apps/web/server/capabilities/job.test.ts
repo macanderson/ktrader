@@ -74,4 +74,39 @@ describe("starting a job", () => {
       expect.anything()
     )
   })
+
+  it("passes on why the other server does not run it, and calls no such answer a failed run", async () => {
+    const env = { ...OURS, CRON_SECRET: SECRET, KTRADER_JOBS: "off" }
+    const answers = (status: number, body: string) =>
+      startJob("record", env, () =>
+        Promise.resolve(new Response(body, { status }))
+      )
+    expect(
+      await answers(503, '{"reason":"not_here","error":"Only the recorder."}')
+    ).toMatchObject({
+      status: 409,
+      refusal: { reason: "not_here", error: "Only the recorder." },
+    })
+    for (const [status, body] of [
+      [503, '{"error":"CRON_SECRET is not set."}'],
+      [503, "<html>"],
+      [500, "{}"],
+    ] as const)
+      expect(await answers(status, body), body).toMatchObject({
+        status: 502,
+        refusal: { reason: "job_failed" },
+      })
+  })
+
+  it("starts it at itself once it has taken the jobs over, whoever is still named", async () => {
+    const fetch = fine()
+    const env = { ...OURS, CRON_SECRET: SECRET, KTRADER_JOBS: "on" }
+    expect((await startJob("news", env, fetch)).ok).toBe(true)
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:3000/api/cron/news",
+      expect.anything()
+    )
+    expect(await startJob("record", env, fetch)).toMatchObject({ status: 409 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
 })

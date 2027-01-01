@@ -763,7 +763,7 @@ lists them, and a new one does not join them.
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: they are called with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` and
 `/api/jobs/health` need a session or `CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
-`AGENT_ACCESS_TOKEN` (`docs/agent.md`). `/api/bots/summary` takes a session or
+`AGENT_ACCESS_TOKEN` (`docs/agent.md`), and `/api/mcp` also `KTRADER_MCP_TOKEN`, which opens nothing else. `/api/bots/summary` takes a session or
 `KTRADER_WIDGET_TOKEN`, which opens nothing else (`apps/widget/README.md`). The sample gallery under `/kit` does
 not exist on the production site: it answers `404` there, with a session too.
 Everywhere else it needs a session like any page. It shows made-up data, but it
@@ -965,6 +965,8 @@ and a store that is down can be told apart. The answer to the browser never says
   as a command for a bot, one line has the `event` `request_refused` with the `account`
   and the `reason`. The list of commands on the Bot page belongs to one account, so
   nobody else can write into it.
+- **Uses of a capability.** Each one leaves a line with the `event` `capability_called`: `docs/agent.md`, "The doors
+  for programs".
 - **What it never holds.** `withoutSecrets` in `apps/web/server/secrets.ts` hides the
   value of every secret setting. The part of the address behind the question mark,
   the body and the values of a query are left out. A setting whose name ends
@@ -990,7 +992,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first                  |
 | `KALSHI_TRADE_SUBACCOUNT`                             | web, bot | The account of real orders until one is picked                      |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history                         |
-| `DATABASE_OWNER_URL`                                  | web      | The login that makes and changes tables, for the deploy step        |
+| `DATABASE_OWNER_URL`                                  | web      | The login of the deploy step (`packages/db/scripts/README.md`)      |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                                 |
 | `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store                             |
@@ -1001,6 +1003,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                                  |
 | `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings                     |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                                            |
+| `KTRADER_MCP_TOKEN`                                   | web      | MCP alone. At least 32 characters                                   |
 | `KTRADER_WIDGET_TOKEN`                                | web      | The widgets on the owner's iPhone and Mac. At least 32 characters   |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent                          |
 | `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                            |

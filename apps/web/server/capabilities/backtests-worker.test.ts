@@ -1,16 +1,21 @@
 /**
  * One rule on one dataset, tested twice: by the Backtest page with its worker, and by
  * `backtest_run` on the server. Both start from what a person or a program types, so an
- * input that only one of them knows or reads in its own way fails here.
+ * input that only one of them knows or reads in its own way fails here. Every trade is
+ * compared, and that neither way gets at a locked day.
  */
+import type * as Engine from "@ktrader/core/sim/backtest"
+import { type BacktestInput, replayRun } from "@ktrader/core/sim/backtest"
 import { ruleWith } from "@ktrader/core/sim/testing"
-import { afterEach, expect, it, vi } from "vitest"
+import { DATASETS, lockedFromAt } from "@ktrader/live/jobs/history"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { FIRST_ACCOUNT } from "../../lib/backtest/account"
 import type { RunView } from "../../lib/backtest/api"
 import type { FromWorker, ToWorker } from "../../lib/backtest/messages"
 import { readRecord } from "../../lib/backtest/server/record"
 import {
+  type BacktestTools,
   commit,
   finishRun,
   readDay,
@@ -40,10 +45,29 @@ import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 import { plainResult } from "./backtests"
 import { invoke } from "./invoke"
 
-// The made-up results here lie in the sealed weeks. What an agent gets while those are shut: `sealed.test.ts`.
+/** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */
+const seal = vi.hoisted(() => ({ result: "made up" as string | null }))
 vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
-  JANUARY_TEST_RESULT: "made up",
+  get JANUARY_TEST_RESULT() {
+    return seal.result
+  },
 }))
+beforeEach(() => void (seal.result = "made up"))
+
+/** What the engine was handed in each run, whoever asked. Every test starts with none. */
+const inputs = vi.hoisted((): BacktestInput[] => [])
+/** As it is, and it notes its input: a result names only its newest trades. */
+vi.mock("@ktrader/core/sim/backtest", async (original) => {
+  const real = await original<typeof Engine>()
+  return {
+    ...real,
+    runBacktest: (input: BacktestInput) => {
+      inputs.push(input)
+      return real.runBacktest(input)
+    },
+  }
+})
+afterEach(() => void inputs.splice(0))
 
 const DAY = 24 * 3_600_000
 const TODAY = Math.floor(NOW / DAY) * DAY
@@ -55,21 +79,24 @@ const ORIGIN = "https://ktrader.test"
 
 const EARLIER = 370
 
+/** `perDay` made-up markets on each day. Our odds always lie 6¢ above the fair price, so RULE buys. */
+const marketsOn = (firstDay: number, days: number, perDay: number) =>
+  sampleDays({ firstDay, days, perDay }).map((markets) =>
+    markets.map((market) => ({
+      ...market,
+      odds: market.ask.map((price) => Math.min(9_900, price + 600)),
+    }))
+  )
+
 /**
  * Thirty open days and the ten newest locked. The same made-up markets every time: their
  * prices are fair and our odds always lie 6¢ higher, so stakes that follow the edge shrink.
  */
 async function bench(): Promise<TestTools> {
   const tools = testTools()
-  const days = sampleDays({ firstDay: TODAY - 40 * DAY, days: 40, perDay: 24 })
   const published = await publishSample(
     tools.store,
-    days.map((markets) =>
-      markets.map((market) => ({
-        ...market,
-        odds: market.ask.map((price) => Math.min(9_900, price + 600)),
-      }))
-    ),
+    marketsOn(TODAY - 40 * DAY, 40, 24),
     TODAY - 10 * DAY
   )
   // And more than a year from before the dataset began.
@@ -87,8 +114,15 @@ async function bench(): Promise<TestTools> {
 
 afterEach(() => vi.unstubAllGlobals())
 
+/** The service as the page's routes call it: for the person who looks at the page. `testTools` asks as an agent. */
+const ofThePage = ({ backtest }: TestTools): BacktestTools => ({
+  ...backtest,
+  caller: "person",
+})
+
 /** `backtest.worker.ts` itself. What goes in and out is copied, as between two threads. */
-async function openWorker({ backtest }: TestTools): Promise<WorkerLike> {
+async function openWorker(tools: TestTools): Promise<WorkerLike> {
+  const backtest = ofThePage(tools)
   const worker: WorkerLike = {
     onmessage: null,
     onerror: null,
@@ -125,7 +159,7 @@ async function onThePage(
   tools: TestTools,
   typed: Partial<Settings>
 ): Promise<Outcome> {
-  const { backtest } = tools
+  const backtest = ofThePage(tools)
   const setup = await readSetup(backtest)
   const [dataset] = setup.datasets
   const form = dataset && settingsFor(dataset, setup.rules)
@@ -257,6 +291,14 @@ it.each(CASES)(
     // And in the engine's own units: what was asked, and what the record keeps of the result.
     expect(run?.end).toMatchObject({ kind: "result" })
     expect(server.run).toEqual(run)
+    // Every trade, in the same order: when it was bought and sold, at what price, and what it made.
+    expect(inputs).toHaveLength(2)
+    const [page = [], program] = inputs.map((input) => replayRun(input).trades)
+    expect(page).toHaveLength(outcome.result.all.trades)
+    expect(program).toEqual(page)
+    expect(page.slice(-outcome.result.trades.length)).toEqual(
+      outcome.result.trades
+    )
     expect(outcome.result.account?.trades).toBeGreaterThan(50)
     if (sent.firstDay === day(40 + EARLIER))
       expect(outcome.ticket.days).toHaveLength(EARLIER + 30)
@@ -268,5 +310,165 @@ it.each(CASES.slice(1))(
   async ({ sent }) => {
     const [usual, moved] = [await onTheServer({}), await onTheServer(sent)]
     expect(moved.run?.end).not.toEqual(usual.run?.end)
+  }
+)
+
+/**
+ * Bitcoin's 15-minute windows from 6 December 2026 on, which one test of the strategy is
+ * about. Two things hold them back:
+ * - The seal (`packages/live/src/jobs/seal.ts`) keeps them from a program on any date, until
+ *   the result of that test is recorded. The rest of it: `sealed.test.ts`.
+ * - The lock of the newest four weeks (`lockedFromAt`) refuses a person and a program by the
+ *   same code. For a person, and for a program once the seal is lifted, it is the only one.
+ *   It moves on every Monday, so the first of these weeks opens on the page on 4 January
+ *   2027, before that test has run.
+ */
+const SEALED = Date.UTC(2026, 11, 6)
+const MONDAYS = [
+  { at: NOW, open: "2026-11-29", shut: ["2026-11-30", "2026-12-06"] },
+  {
+    at: Date.UTC(2027, 0, 4),
+    open: "2026-12-06",
+    shut: ["2026-12-07", "2027-01-03"],
+  },
+  {
+    at: Date.UTC(2027, 0, 11),
+    open: "2026-12-13",
+    shut: ["2026-12-14", "2027-01-10"],
+  },
+]
+  .map((one) => ({ ...one, on: new Date(one.at).toISOString().slice(0, 10) }))
+  .flatMap((one) => [
+    { ...one, seal: "shut", result: null },
+    { ...one, seal: "lifted", result: "made up" },
+  ])
+
+/** Made-up markets under the name of Bitcoin's dataset, locked as the history job does it at `at`. */
+async function bitcoinAt(at: number) {
+  const id = DATASETS.find(({ series }) => series === "KXBTC15M")?.id ?? ""
+  const tools = testTools()
+  tools.clock.now = at
+  const first = Date.UTC(2026, 10, 20)
+  const lockedFrom = lockedFromAt(at)
+  const days = Math.floor((at - first) / DAY)
+  const { shards } = await publishSample(
+    tools.store,
+    marketsOn(first, days, 24),
+    lockedFrom,
+    id
+  )
+  const shut = shards.filter(({ to }) => to > lockedFrom)
+  const read = vi.spyOn(tools.store, "read")
+  const run = (input: Record<string, unknown>) =>
+    invoke(
+      "backtest_run",
+      { dataset: id, rule: RULE, ...input },
+      { viewer: OWNER, tools, via: "cli", conversation: null }
+    )
+  const loadedOf = (some: typeof shards) =>
+    read.mock.calls.filter(([name]) =>
+      some.some((one) => name.includes(one.name))
+    )
+  return {
+    ...{ tools, run, shut },
+    /** The locked days that somebody loaded. */
+    loaded: () => loadedOf(shut),
+    /** The days of the sealed weeks that somebody loaded, locked or not. */
+    loadedSealed: () => loadedOf(shards.filter(({ to }) => to > SEALED)),
+  }
+}
+
+it.each(MONDAYS)(
+  "keeps Bitcoin's newest four weeks shut both ways on $on, with the seal $seal: $open is open, $shut are not",
+  async ({ at, open: openDay, shut: shutDays, result }) => {
+    seal.result = result
+    const { tools, run, shut, loaded, loadedSealed } = await bitcoinAt(at)
+    const backtest = ofThePage(tools)
+    const isSealed = (day: string) =>
+      result === null && Date.parse(day) >= SEALED
+
+    for (const asked of shutDays.map((d) => ({ firstDay: d, lastDay: d }))) {
+      // A program.
+      const refused = (reason: string) => ({
+        ok: false,
+        status: 403,
+        refusal: { reason },
+      })
+      expect(await run(asked)).toMatchObject(
+        refused(isSealed(asked.firstDay) ? "sealed" : "locked")
+      )
+      // Without a first day it is offered the days before the sealed ones, when those are open.
+      const { lastDay } = asked
+      expect(await run({ lastDay })).toMatchObject(
+        result === null && lockedFromAt(at) >= SEALED
+          ? {
+              ok: true,
+              value: {
+                value: {
+                  lastDay: "2026-12-05",
+                  sealedDaysLeftOut: { first: "2026-12-06", last: lastDay },
+                },
+              },
+            }
+          : refused("locked")
+      )
+      // A person: the page sends no request for it.
+      const setup = await readSetup(backtest)
+      const [dataset] = setup.datasets
+      const form = dataset && settingsFor(dataset, setup.rules)
+      if (!dataset || !form) throw new Error("There is nothing to test on.")
+      expect(
+        openRequest({ ...form, draft: RULE, ...asked }, dataset)
+      ).toMatchObject({ ok: false })
+      // And a page that asks the service all the same, with a worker that was handed the day.
+      const open = openRequest({ ...form, draft: RULE }, dataset)
+      if (!open.ok) throw new Error(open.problem.text)
+      const from = Date.parse(asked.firstDay)
+      expect(
+        await startRun(backtest, { ...open.request, from, to: from + DAY })
+      ).toMatchObject({ ok: false, refusal: { reason: "no_days" } })
+      const started = await startRun(backtest, open.request)
+      if (!started.ok) throw new Error(started.refusal.error)
+      expect(started.value.days.every(({ locked }) => !locked)).toBe(true)
+      const handed = dataset.days.filter(({ to }) => to === from + DAY)
+      expect(handed).toHaveLength(1)
+      const worker = await openWorker(tools)
+      const ended = new Promise<FromWorker>((resolve) => {
+        worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+          if (data.type === "done" || data.type === "failed") resolve(data)
+        }
+      })
+      worker.postMessage({
+        origin: ORIGIN,
+        ticket: { ...started.value, days: handed },
+        account: open.account,
+      })
+      expect(await ended).toMatchObject({
+        type: "failed",
+        problem: expect.stringMatching(/locked/) as string,
+      })
+    }
+
+    // The day before the lock is a day like any other for a person, and for a program when it is not sealed.
+    const asked = { firstDay: openDay, lastDay: openDay }
+    inputs.splice(0)
+    expect(await run(asked)).toMatchObject(
+      isSealed(openDay)
+        ? { ok: false, status: 403, refusal: { reason: "sealed" } }
+        : { ok: true }
+    )
+    if (result === null) expect(loadedSealed()).toEqual([])
+    const ofTheProgram = inputs.splice(0)
+    const outcome = await onThePage(tools, asked)
+    expect(outcome.ticket.days).toHaveLength(1)
+    const tradesOf = (some: BacktestInput[]) =>
+      some.map((input) => replayRun(input).trades)
+    const ofThePerson = tradesOf(inputs)
+    expect(ofThePerson).toHaveLength(1)
+    expect(ofThePerson[0]?.length).toBeGreaterThan(0)
+    expect(tradesOf(ofTheProgram)).toEqual(isSealed(openDay) ? [] : ofThePerson)
+
+    expect(shut.length).toBeGreaterThan(20)
+    expect(loaded()).toEqual([])
   }
 )

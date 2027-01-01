@@ -41,6 +41,8 @@ import {
   type MoneySizing,
   type Order,
   type OrderStatus,
+  type LateMessagesReport,
+  type LateSpell,
   type PingReport,
   opensAccount,
   type OwnChoice,
@@ -966,6 +968,20 @@ const isPingReport = shape<PingReport>({
   slowestMs: isCount,
 })
 
+const isLateMessagesReport = shape<LateMessagesReport>({
+  longestPauseMs: isCount,
+  spell: orNull(
+    shape<LateSpell>({
+      sinceTs: isMoment,
+      lastTs: isMoment,
+      lateMs: isCount,
+      worstMs: isCount,
+      busy: isCount,
+      processor: isCount,
+    })
+  ),
+})
+
 /** The details are optional, and a bot of any age may leave them out. */
 const isReport: Check<BotStatus & BotStatusDetails> = (
   value
@@ -1049,6 +1065,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     clockGapMs,
     learnerOutOfMemoryTs,
     pings,
+    lateMessages,
     worth,
     capital,
     listed,
@@ -1076,6 +1093,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(isInteger(clockGapMs) && { clockGapMs }),
     ...(isMoment(learnerOutOfMemoryTs) && { learnerOutOfMemoryTs }),
     ...(isPingReport(pings) && { pings }),
+    ...(isLateMessagesReport(lateMessages) && { lateMessages }),
     ...(isInteger(worth) && { worth }),
     ...(isCapital(capital) && { capital }),
     ...(listed === true && { listed }),
