@@ -17,6 +17,7 @@ import {
   type CapabilityName,
   isCapabilityName,
 } from "@ktrader/capabilities/registry"
+import { whyOf } from "@ktrader/capabilities/why"
 import { type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
 import {
   STRATEGY_VERSIONS,
@@ -24,6 +25,7 @@ import {
   type CatalogVersion,
 } from "@ktrader/core/strategy/catalog"
 import {
+  type Db,
   type DocumentStore,
   ownerOfBot,
   type Page,
@@ -39,9 +41,14 @@ import { readCommands } from "../../app/api/bot/audit"
 import { type ListLogEntry, readListChanges } from "../../app/api/bots/list-log"
 import type { CommandEntry } from "../../app/bot/api"
 import { commandWords } from "../../app/bot/words"
-import { PUBLISHED } from "../../app/strategies/published"
+import { PUBLISHED, type Published } from "../../app/strategies/published"
 import { logError } from "../log"
 
+import {
+  type Changed,
+  type ChangeResult,
+  changeResults,
+} from "./change-results"
 import { givenBy } from "./given-commands"
 import { type Readers, yes } from "./handler"
 import { at } from "./plain"
@@ -65,6 +72,16 @@ export interface LoggedChange {
   state: "done" | "not_done" | "unknown"
   /** What came of it at once, in words. Null when nobody wrote it down. */
   outcome: string | null
+  /** Why it was made. Null when nobody was asked: for a person's click, and for what says it elsewhere. */
+  reason: string | null
+  /** What was expected of it, in words. Null when nobody said. */
+  expected: string | null
+  /** The growth a day that was expected after it, in percent. Null without a number. */
+  expectedPercentADay: number | null
+  /** The id of the experiment it follows from. */
+  experiment: string | null
+  /** What the bot made in the week after it. Null where nobody said what was expected, for no bot, and within a day of it. */
+  since: ChangeResult | null
 }
 
 export interface ChangeLog {
@@ -78,6 +95,22 @@ const ELSEWHERE: ReadonlySet<string> = new Set<CapabilityName>([
   "experiment_register",
   "experiment_record_result",
 ])
+
+/** For a change that was made before anybody was asked why. Never make a reason up for one. */
+export const NO_REASON = "No reason recorded."
+
+const NOT_SAID = {
+  reason: null,
+  expected: null,
+  expectedPercentADay: null,
+  experiment: null,
+  since: null,
+}
+const UNRECORDED = { ...NOT_SAID, reason: NO_REASON }
+
+/** Whether a capability asks for the reason of its change today. */
+const asksWhy = (name: string): boolean =>
+  isCapabilityName(name) && "reason" in CAPABILITIES[name].input.shape
 
 const byAgent = (
   one: Approval,
@@ -98,8 +131,14 @@ const byAgent = (
     state:
       state === "done" ? "done" : state === "running" ? "unknown" : "not_done",
     outcome: one.outcome,
+    since: null,
+    ...(whyOf(one.input) ?? (asksWhy(one.capability) ? UNRECORDED : NOT_SAID)),
   }
 }
+
+/** Nobody knows who gave a line without `by`, so it has no reason. A person gives none with a click. */
+const whyBy = (by: string | undefined) =>
+  by === undefined ? UNRECORDED : NOT_SAID
 
 const byCommand = (entry: CommandEntry, bot: ListedBot): LoggedChange => {
   const { title, detail } = commandWords(entry)
@@ -118,6 +157,7 @@ const byCommand = (entry: CommandEntry, bot: ListedBot): LoggedChange => {
           ? "not_done"
           : "unknown",
     outcome: detail,
+    ...whyBy(entry.by),
   }
 }
 
@@ -132,11 +172,12 @@ const byList = ({ id, ts, by, what, outcome }: ListLogEntry): LoggedChange => ({
   state:
     outcome === null ? "unknown" : outcome === "Done." ? "done" : "not_done",
   outcome,
+  ...whyBy(by),
 })
 
 const byPublishing = (
   version: CatalogVersion,
-  published: string
+  { at: published, ...why }: Published
 ): LoggedChange => ({
   id: `version/${version.id}`,
   ts: Date.parse(published),
@@ -147,6 +188,8 @@ const byPublishing = (
   bot: null,
   state: "done",
   outcome: null,
+  ...UNRECORDED,
+  ...why,
 })
 
 type Bots = readonly ListedBot[]
@@ -166,6 +209,8 @@ export const byPosition = (a: Position, b: Position): number =>
 /** One record has never had this many entries in the same millisecond. */
 const AT_ONE_MOMENT = 20
 
+const NO_RESULTS =
+  "The database did not answer, so what came of the changes is missing here. Load them again in a minute."
 const MISSING =
   "File storage did not answer, so some changes are missing here. Load them again in a minute."
 const damagedWords = (what: string): string =>
@@ -179,7 +224,14 @@ export async function readChangeLog(
     viewer,
     now,
     caller,
-  }: { store: DocumentStore; viewer: Viewer; now: number; caller: Caller }
+    openDb,
+  }: {
+    store: DocumentStore
+    viewer: Viewer
+    now: number
+    caller: Caller
+    openDb: () => Promise<Db | null>
+  }
 ): Promise<ChangeLog> {
   const cursor = readCursor(before)
   const problems = new Set<string>()
@@ -248,9 +300,37 @@ export async function readChangeLog(
     .flat()
     .filter(isOlder)
     .sort(byPosition)
-  return {
-    page: toPage(found.slice(0, most + 1), most, ({ ts, id }) => ({ ts, id })),
-    problems: [...problems],
+  const page = toPage(found.slice(0, most + 1), most, ({ ts, id }) => ({
+    ts,
+    id,
+  }))
+  const rows = await withResults(page.rows, async (changed) => {
+    const db = await openDb()
+    return db && changeResults(changed, { db, store, viewer, now })
+  }).catch((error: unknown) => {
+    logError("reading what came of the changes", error)
+    problems.add(NO_RESULTS)
+    return page.rows
+  })
+  return { page: { ...page, rows }, problems: [...problems] }
+
+  /** Beside every expectation of a bot what the bot then made. */
+  async function withResults(
+    changes: LoggedChange[],
+    read: (changed: Changed[]) => Promise<(ChangeResult | null)[] | null>
+  ): Promise<LoggedChange[]> {
+    const asked = changes.flatMap((one) => {
+      const bot = bots.find(({ id }) => id === one.bot?.id)
+      return bot && one.expected !== null && one.state === "done"
+        ? [{ id: one.id, ts: one.ts, bot }]
+        : []
+    })
+    if (asked.length === 0) return changes
+    const results = await read(asked)
+    return changes.map((one) => ({
+      ...one,
+      since: results?.[asked.findIndex(({ id }) => id === one.id)] ?? null,
+    }))
   }
 }
 
@@ -258,7 +338,13 @@ export const changeReaders: Pick<Readers, "changes_list"> = {
   async changes_list({ before, most }, { viewer, tools }) {
     const { page, problems } = await readChangeLog(
       { before, most },
-      { store: tools.store, viewer, now: tools.now(), caller: "agent" }
+      {
+        store: tools.store,
+        viewer,
+        now: tools.now(),
+        caller: "agent",
+        openDb: tools.openDb,
+      }
     )
     // The changes come last: a model is given the beginning of a long answer only (`forModel`).
     return yes({

@@ -1,4 +1,5 @@
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { Panel } from "@ktrader/ui/kit/panel"
 import {
   CircleCheckIcon,
@@ -6,12 +7,14 @@ import {
   ListChecksIcon,
   TriangleAlertIcon,
 } from "lucide-react"
+import Link from "next/link"
 import * as React from "react"
 
-import { changesPath } from "@/app/research/address"
+import { changesPath, experimentPath } from "@/app/research/address"
 import type { ChangesPage } from "@/app/research/load"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
+import { growthWords } from "@/app/research/words"
 import { dayAndTime } from "@/lib/records"
 import type { LoggedChange } from "@/server/capabilities/change-log"
 
@@ -38,7 +41,7 @@ export function ChangesView({
   return (
     <Panel
       title="Changes"
-      explain="Strategy versions, bots, money, limits and settings: what was changed, by whom, and whether it was made. New experiments are on their own list."
+      explain="Strategy versions, bots, money, limits and settings: what was changed, by whom, and whether it was made. Why it was made and what was expected of it stand beside it since 1 January 2027. New experiments are on their own list."
       action={
         isOlder && (
           <MoreLink href={changesPath(null, isPractice)}>Newest</MoreLink>
@@ -54,7 +57,7 @@ export function ChangesView({
         <ul className="divide-y rounded-xl border bg-card">
           {changes.map((one) => (
             <li key={one.id}>
-              <ChangeRow change={one} />
+              <ChangeRow change={one} isPractice={isPractice} />
             </li>
           ))}
         </ul>
@@ -82,7 +85,13 @@ export function ChangesView({
   )
 }
 
-function ChangeRow({ change: one }: { change: LoggedChange }) {
+function ChangeRow({
+  change: one,
+  isPractice,
+}: {
+  change: LoggedChange
+  isPractice: boolean
+}) {
   const { icon: Icon, words } = STATES[one.state]
   return (
     <article className="grid gap-1.5 px-4 py-4 md:px-5">
@@ -108,6 +117,7 @@ function ChangeRow({ change: one }: { change: LoggedChange }) {
           {one.outcome}
         </p>
       )}
+      <Why change={one} isPractice={isPractice} />
       {one.details.length > 0 && (
         <details className="text-ui">
           <summary className="w-fit cursor-pointer rounded-md text-xs text-muted-foreground underline decoration-border-strong underline-offset-4 touch-target hover:text-foreground">
@@ -124,5 +134,60 @@ function ChangeRow({ change: one }: { change: LoggedChange }) {
         </details>
       )}
     </article>
+  )
+}
+
+/** Why it was made and what was expected of it. Nothing for a click of a person, who is not asked. */
+function Why({
+  change: { reason, expected, expectedPercentADay, experiment, since },
+  isPractice,
+}: {
+  change: LoggedChange
+  isPractice: boolean
+}) {
+  const rows = [
+    { label: "Why", value: reason },
+    { label: "Expected", value: expected },
+    {
+      label: "Expected growth",
+      value: expectedPercentADay !== null && growthWords(expectedPercentADay),
+    },
+    {
+      label: "Since then",
+      value: since !== null && (
+        <>
+          {growthWords(since.percentADay)}, over {since.days}{" "}
+          {since.days === 1 ? "day" : "days"} and {since.trades}{" "}
+          {since.trades === 1 ? "trade" : "trades"}
+          <Explain about="Since then" className="ml-1">
+            How the account of the bot grew in the week after the change, or up
+            to now. Everything that the bot made in that time is in it, also
+            after another change. Few trades say little.
+          </Explain>
+        </>
+      ),
+    },
+    {
+      label: "Experiment",
+      value: experiment !== null && (
+        <Link
+          href={experimentPath(experiment, isPractice)}
+          className="rounded-md underline underline-offset-4 touch-target"
+        >
+          {experiment}
+        </Link>
+      ),
+    },
+  ].filter(({ value }) => value !== null && value !== false)
+  if (rows.length === 0) return null
+  return (
+    <dl className="grid max-w-[85ch] gap-x-3 gap-y-1 text-ui sm:grid-cols-[8rem_minmax(0,1fr)]">
+      {rows.map(({ label, value }) => (
+        <React.Fragment key={label}>
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="break-words tabular-nums">{value}</dd>
+        </React.Fragment>
+      ))}
+    </dl>
   )
 }

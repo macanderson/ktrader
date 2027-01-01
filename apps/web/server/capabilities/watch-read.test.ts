@@ -18,8 +18,9 @@ import { planOf, signAfter, steady } from "@ktrader/live/testing/gap-days"
 import { beforeEach, expect, it } from "vitest"
 
 import { OWNER, type TestTools, testTools } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
-import { type Asker, forModel, invoke } from "./invoke"
+import { type Asker, forModel } from "./invoke"
 
 /** Two made-up signs under the names of real ones: one that fills and one that watches. */
 const RECORD: GapSignsRecord = {
