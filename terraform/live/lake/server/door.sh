@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the door of the lake (apps/lake/door) with this machine's settings, and copies the log of reads to
-# the bucket. After every start of ClickHouse, because an emptied disk has no logins left, and once an
-# hour. By hand, after a new table or a new HOLD_DAYS: sudo systemctl restart ktrader-lake-door
+# the bucket. After every start of ClickHouse, because an emptied disk has no logins left, once an hour, and
+# within a minute after a new table (tables.sh). By hand, after a new HOLD_DAYS: sudo systemctl restart ktrader-lake-door
 # (`start` would only wait for a run that is already going, and that one may have missed the table).
 set -euo pipefail
 set -a
@@ -21,6 +21,9 @@ for _ in {1..60}; do
   if clickhouse-client --query 'SELECT 1' &>/dev/null; then break; fi
   sleep 1
 done
+# What the door is about to see. Also when it fails: tables.sh would else run it again every minute.
+ktrader-lake-tables list >"$STATE_DIRECTORY/tables.new"
+mv "$STATE_DIRECTORY/tables.new" "$STATE_DIRECTORY/tables"
 # The log is copied also when the door names a problem, and either one makes the unit fail.
 failed=0
 /usr/local/libexec/ktrader-lake-door/door.sh || failed=$?

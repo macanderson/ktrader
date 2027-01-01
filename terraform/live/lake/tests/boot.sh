@@ -4,9 +4,9 @@
 # ../boot.sh.tpl up to ../server/install.sh of this checkout, with the real ClickHouse, and goes on to
 # what a restart, a stop of the machine and a second install do.
 #
-#   bash terraform/live/lake/tests/boot.sh      needs docker, and root or sudo for the disk. About 5 minutes.
+#   bash terraform/live/lake/tests/boot.sh      needs docker, and root or sudo for the disk. About 6 minutes.
+# Then the real loader on made-up frames, and the checks that ../up.mjs asks the server for.
 #
-# The program `lake` is apps/lake of this checkout once that has a `health`, and stand-in/ until then.
 # Behind a proxy (a cloud session) HTTPS_PROXY and SSL_CERT_FILE are handed on.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
@@ -18,7 +18,8 @@ as_root() { if ((EUID == 0)); then "$@"; else sudo "$@"; fi; }
 tidy() {
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
   [[ -z $disk ]] || as_root losetup --detach "$disk" || true
-  rm -rf "$work"
+  # The machine wrote files of its own users into the folder of its S3.
+  as_root rm -rf "$work"
 }
 trap tidy EXIT
 inside() { docker exec "${proxy[@]}" "$name" "$@"; }
@@ -30,14 +31,7 @@ fail() {
 # What the machine fetches: this folder as it is now, also what is not committed yet, and the program.
 mkdir -p "$work/repo/terraform/live" "$work/repo/apps"
 tar --directory "$root/terraform/live" --exclude .terraform --create lake | tar --directory "$work/repo/terraform/live" --extract
-mkdir "$work/repo/apps/lake"
-if grep -qs '^package main' "$root"/apps/lake/*.go && grep -qs '"health"' "$root"/apps/lake/*.go; then
-  program="apps/lake of this checkout"
-  cp -R "$root/apps/lake/." "$work/repo/apps/lake"
-else
-  program="the stand-in for apps/lake"
-  cp -R "$lake/tests/stand-in/." "$root/apps/lake/door" "$root/apps/lake/ask" "$work/repo/apps/lake"
-fi
+cp -R "$root/apps/lake" "$work/repo/apps/lake"
 git -C "$work/repo" init --quiet
 git -C "$work/repo" add --all
 git -C "$work/repo" -c user.name=boot -c user.email=boot@invalid commit --quiet --message "What the machine installs"
@@ -70,16 +64,31 @@ network=()
       echo "RUN update-ca-trust"
     fi
   fi
-  echo "RUN dnf install -y -q systemd util-linux e2fsprogs procps-ng iproute tar gzip && dnf clean all"
+  echo "RUN dnf install -y -q systemd util-linux e2fsprogs procps-ng iproute tar gzip nodejs22 && dnf clean all"
   echo 'CMD ["/usr/sbin/init"]'
 } >"$work/Dockerfile"
 docker build --quiet "${network[@]}" --build-arg "HTTPS_PROXY=${HTTPS_PROXY:-}" --build-arg "https_proxy=${HTTPS_PROXY:-}" \
   --tag ktrader-lake-boot --file "$work/Dockerfile" "$work" >/dev/null
 
-cat >"$work/aws" <<'X'
-#!/bin/bash
-# The sign of life has a home to write to. The door has none, and says it in its log.
-if [[ -n ${HOME:-} ]]; then echo "aws $*" >>"$HOME/aws-calls"; else echo "aws $*"; fi
+# The machine's own S3 and `aws`, its keys, and a loader that reads there from yesterday on.
+s3=$work/s3
+mkdir -p "$s3/ktrader-lake-123456789012/server" "$s3/ktrader-tape-123456789012" "$work/units"
+chmod -R 0777 "$s3"
+list="$s3/ktrader-lake-123456789012/server/sealed.tsv"
+cp "$root/apps/lake/ask/made-up-sealed.tsv" "$list"
+cp "$lake/tests/made-up-aws.sh" "$work/aws"
+yesterday=$(date --utc --date yesterday +%F)
+cat >"$work/units/ktrader-made-up.service" <<'X'
+[Service]
+ExecStart=/usr/bin/node /opt/ktrader/terraform/live/lake/tests/made-up-machine.mjs /opt/ktrader/apps/lake/door/made-up-s3.mjs
+Restart=always
+X
+printf '[Service]\nEnvironment=AWS_ACCESS_KEY_ID=made-up AWS_SECRET_ACCESS_KEY=made-up\n' >"$work/units/clickhouse.conf"
+# It would ask Kalshi itself. Its own tests are in apps/lake/reference.
+printf '[Service]\nExecStart=\nExecStart=/usr/bin/sleep infinity\n' >"$work/units/reference.conf"
+printf '[Service]\nReadWritePaths=/s3\n' >"$work/units/door.conf"
+cat >"$work/units/s3.xml" <<'X'
+<clickhouse><s3><made_up><endpoint>http://127.0.0.1:9100/</endpoint><region>us-east-2</region><use_environment_credentials>true</use_environment_credentials></made_up></s3></clickhouse>
 X
 chmod 0755 "$work/aws" "$work/boot.sh"
 printf '[url "file:///repo"]\n\tinsteadOf = https://github.com/macanderson/ktrader.git\n[safe]\n\tdirectory = *\n' >"$work/gitconfig"
@@ -90,6 +99,10 @@ docker run --detach --name "$name" --privileged --cgroupns=host "${network[@]}" 
   --volume "$work/repo:/repo:ro" --volume "$work/boot.sh:/boot.sh:ro" --volume "$work/aws:/usr/local/bin/aws:ro" \
   --volume "$work/gitconfig:/etc/gitconfig:ro" \
   --volume "$work/disk.conf:/etc/systemd/system/ktrader-lake-disk.service.d/test.conf:ro" \
+  --volume "$s3:/s3" --volume "$work/units/ktrader-made-up.service:/etc/systemd/system/ktrader-made-up.service:ro" \
+  --volume "$work/units/clickhouse.conf:/etc/systemd/system/clickhouse-server.service.d/test.conf:ro" \
+  --volume "$work/units/door.conf:/etc/systemd/system/ktrader-lake-door.service.d/test.conf:ro" \
+  --volume "$work/units/reference.conf:/etc/systemd/system/ktrader-lake-reference.service.d/test.conf:ro" \
   ktrader-lake-boot >/dev/null
 for _ in {1..60}; do
   state=$(inside systemctl is-system-running 2>/dev/null || true)
@@ -184,12 +197,26 @@ door
 # session's document runs asks as the login of that document, with that login's password alone.
 purpose="a first boot on a made-up machine"
 question="SELECT currentUser(), count() FROM lake.quotes"
-# A machine that was told of no series to keep shut answers nobody. The list is a file of
-# macanderson/ktrader-data that is handed to the machine: here a made-up one stands for it.
+# A machine that was told of no series to keep shut answers nobody, and its loader does not start. The list is
+# a file of macanderson/ktrader-data that comes through the lake's bucket: here a made-up one stands for it.
+inside cmp --silent /etc/ktrader/sealed.tsv /s3/ktrader-lake-123456789012/server/sealed.tsv || fail "The first boot has to fetch the list of sealed series."
+inside rm /etc/ktrader/sealed.tsv
 said=$(inside lake ask "$question" --format TSV --purpose "$purpose" 2>&1) && fail "lake ask answered on a machine without a list of sealed series: $said"
 grep -q "no list of the series that are kept shut" <<<"$said" || fail "lake ask has to say that the machine has no list of sealed series, and said: $said"
-docker cp --quiet "$root/apps/lake/ask/made-up-sealed.tsv" "$name:/etc/ktrader/sealed.tsv"
-inside chmod 0644 /etc/ktrader/sealed.tsv
+mv "$list" "$work/list"
+said=$(inside ktrader-lake-start 2>&1) && fail "The loader was started on a machine without a list of sealed series: $said"
+grep -q "has no list of sealed series" <<<"$said" || fail "The start has to say what is missing, and said: $said"
+! inside systemctl start ktrader-lake-heartbeat.service 2>/dev/null || fail "The sign of life went out while the list could not be fetched."
+cp "$work/list" "$list"
+inside systemctl start ktrader-lake-seal || fail "The list did not come back."
+# A list with a fault is not taken, and the log names the line by its number alone.
+printf 'KXMADEUPSECRET and no tab\n' >>"$list"
+! inside systemctl start ktrader-lake-seal 2>/dev/null || fail "A list with a fault was taken."
+said=$(inside journalctl --unit ktrader-lake-seal --output cat --no-pager)
+[[ $said == *"line $(wc --lines <"$list")"* && $said != *KXMADEUPSECRET* ]] || fail "The log has to name the wrong line by its number and never its text: $said"
+cp "$work/list" "$list"
+inside systemctl start ktrader-lake-seal
+inside cmp --silent /etc/ktrader/sealed.tsv /s3/ktrader-lake-123456789012/server/sealed.tsv || fail "The list before the faulty one is gone."
 [[ $(inside lake ask "$question" --format TSV --purpose "$purpose") == $'author\t1' ]] ||
   fail "lake ask on the server has to ask as author, who gets the old row alone: $(inside lake ask "$question" --format TSV --purpose "$purpose" 2>&1)"
 for pair in author:judge author:loader judge:author judge:loader; do
@@ -274,4 +301,99 @@ door
 inside systemctl start ktrader-lake
 [[ $(started) == no ]] || fail "The loader started on an emptied disk without a word."
 
-echo "A first boot from an empty disk ends with lake health ok: ClickHouse $wanted, $program."
+# The loader for real, on a day and some minutes of made-up frames, and what ../up.mjs asks of the server then.
+inside systemctl stop ktrader-lake
+ask "DROP TABLE lake.quotes"
+inside bash -c "printf 'LAKE_S3=http://127.0.0.1:9100\nLAKE_SINCE=%s\n' $yesterday >>/etc/ktrader/lake.conf"
+docker cp --quiet "$work/units/s3.xml" "$name:/etc/clickhouse-server/config.d/made-up-s3.xml"
+inside chmod 0644 /etc/clickhouse-server/config.d/made-up-s3.xml
+inside systemctl start ktrader-made-up
+# What the reference recorder finds in its settings: everything but the wrong port that is given here.
+said=$(inside bash -c 'set -a; . /etc/ktrader/reference.conf; REFERENCE_HEALTH_PORT=none /usr/local/libexec/ktrader-lake-reference' 2>&1) && fail "The reference recorder ran with a wrong port."
+[[ $said == "REFERENCE_HEALTH_PORT must be"* && $said != *$'\n'* ]] || fail "The settings of the reference recorder are not whole: $said"
+frames() { # seconds since 1970: the made-up hour of apps/lake/testdata, moved there
+  local file to hour
+  hour=$(date --utc --date "@$1" +date=%F/hour=%H)
+  while IFS= read -r file; do
+    to=${file#"$root/apps/lake/testdata/"}
+    to=$s3/ktrader-tape-123456789012/${to/date=2030-01-01\/hour=00/$hour}
+    mkdir -p "$(dirname "$to")"
+    sed "s/1893456000/$1/g" "$file" >"${to/1893456000/$1}"
+  done < <(find "$root/apps/lake/testdata/tape" -name '*.tsv')
+}
+frames "$(date --utc --date "$yesterday" +%s)"
+frames "$(($(date +%s) - 60))"
+# One of the made-up series is kept shut, so that there is a sealed row.
+printf 'KXMADEUP2PERP\t2020-01-01T00:00:00Z\ta made-up test has run\ta made-up plan\n' >>"$list"
+verify() { inside env --unset HOME KTRADER_TEST_MINUTE=1 ktrader-lake-verify "$@"; }
+code() { local code=0; "$@" >/dev/null 2>&1 || code=$?; echo "$code"; }
+[[ $(code verify units) == 1 ]] || fail "The check of the units passed without a loader."
+[[ $(code verify backlog "$yesterday") == 3 ]] || fail "Before the first file the backlog is not done yet."
+
+# ../up.mjs sends this. Here it restarts ClickHouse for the new setting, and the loader starts from nothing.
+inside env --unset HOME bash -c 'echo "<!-- another setting -->" >>/etc/clickhouse-server/config.d/ktrader.xml; bash /opt/ktrader/terraform/live/lake/server/update.sh' >"$work/update.log" 2>&1 || {
+  tail -n 40 "$work/update.log" >&2
+  fail "update.sh failed."
+}
+[[ $(tail -n 1 "$work/update.log") == "$commit runs on the lake's server." ]] || fail "update.sh has to end with the commit: $(tail -n 1 "$work/update.log")"
+! inside test -e /var/lib/ktrader-lake-disk/new || fail "The bucket holds no Parquet, so the loader had nothing to wait for."
+loaded() {
+  for _ in {1..90}; do
+    if [[ $(code verify backlog "$yesterday") == 0 ]]; then return; fi
+    sleep 1
+  done
+  fail "The loader does not come back to $yesterday: $(verify backlog "$yesterday" 2>&1) $(inside journalctl --unit ktrader-lake --lines 20 --no-pager)"
+}
+loaded
+# Nobody runs the door by hand after the loader has made its tables.
+for _ in {1..90}; do
+  if [[ $(count author lake.trades_heard) =~ ^[1-9][0-9]*$ ]]; then break; fi
+  sleep 1
+done
+[[ $(count author lake.trades_heard) =~ ^[1-9][0-9]*$ ]] || fail "The door has to open the loader's tables within a minute. author gets: $(count author lake.trades_heard)"
+passes() { verify "$@" >"$work/said" 2>&1 || fail "ktrader-lake-verify $* failed: $(cat "$work/said") $(inside journalctl --unit ktrader-lake --lines 20 --no-pager)"; }
+all() {
+  passes units
+  passes list "$(sha256sum <"$list" | cut -d ' ' -f 1)"
+  passes second
+  passes health
+  passes fresh 2
+  passes day "$yesterday"
+  passes speed "$yesterday"
+  passes shut
+  passes sizes "$yesterday"
+}
+all
+cat "$work/said"
+[[ $(code verify list 0) == 1 ]] || fail "Another list than the one that was applied passed."
+[[ $(code verify speed 2026-01-01) == 1 ]] || fail "A day without a trade passed as a fast one."
+[[ $(code verify log "$purpose, the log")  == 1 ]] || fail "A purpose that nobody gave is not in the log."
+request=1.$(packed "SELECT count() FROM lake.trades_heard").$(packed "$purpose, the log").$(packed TSV).$(packed lake)
+[[ $(answer author) == "$(answer judge)" ]] || fail "Trades are open for both."
+passes log "$purpose, the log"
+
+# A rebuild by root stops the loader, makes every table anew and starts it again. A disk that was lost ends there too.
+rows_now() { # The views read the bucket too, and ClickHouse does that only for who says so.
+  ask "SELECT (SELECT count() FROM lake.trades_heard), (SELECT count() FROM lake.quotes), (SELECT count() FROM lake_sealed.perp_quotes)
+    SETTINGS s3_allow_server_credentials_in_user_queries = 1"
+}
+before=$(rows_now)
+[[ $before =~ ^[1-9][0-9]*[[:space:]][1-9][0-9]*[[:space:]][1-9][0-9]*$ ]] || fail "There have to be open and sealed rows: $before"
+inside env --unset HOME lake rebuild >"$work/rebuild.log" 2>&1 || fail "lake rebuild failed: $(tail -n 20 "$work/rebuild.log")"
+[[ $(rows_now) == "$before" ]] || fail "After the rebuild there are other rows: $(rows_now), and $before before."
+passes units
+# In a container a unit that runs on keeps the disk of its start. A machine that stops ends them all.
+inside systemctl stop ktrader-lake-reference
+inside systemctl stop ktrader-lake-disk
+inside umount /var/lib/clickhouse
+inside wipefs --quiet --all "$disk"
+inside systemctl start clickhouse-server
+answers
+inside systemctl start ktrader-lake
+[[ $(started) == no ]] || fail "The loader started on a lost disk before a rebuild."
+inside ktrader-lake-start >"$work/start.log" 2>&1 || fail "ktrader-lake-start failed on a lost disk: $(tail -n 20 "$work/start.log")"
+grep -q 'Every fast table is made anew' "$work/start.log" || fail "With Parquet in the bucket a lost disk needs a rebuild: $(cat "$work/start.log")"
+[[ $(rows_now) == "$before" ]] || fail "After a lost disk there are other rows: $(rows_now), and $before before."
+all
+
+echo "A first boot from an empty disk ends with lake health ok: ClickHouse $wanted. The loader fills it, a rebuild gives the same rows, and every check of the server passes."
