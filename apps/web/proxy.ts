@@ -24,6 +24,7 @@ import { deploymentLock } from "./lib/owner/deployment"
 import {
   carriesAgentToken,
   carriesJobSecret,
+  carriesWidgetToken,
   needsSecureCookie,
   SESSION_COOKIE,
   verifySession,
@@ -130,6 +131,14 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       (backend === null &&
         lock.state !== "open" &&
         (await carriesAgentToken(
+          request.headers.get("authorization"),
+          process.env
+        ))),
+    hasWidgetToken:
+      showsToBackend ||
+      (backend === null &&
+        lock.state !== "open" &&
+        (await carriesWidgetToken(
           request.headers.get("authorization"),
           process.env
         ))),

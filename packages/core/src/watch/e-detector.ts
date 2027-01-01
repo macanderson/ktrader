@@ -57,6 +57,7 @@ const isEvidence = (one: number): boolean => Number.isFinite(one) && one >= 0
  * The detector after one more round.
  *
  * @param evidence One number for each part. Null for a round whose evidence could not be worked out: it counts as refused and moves no level.
+ *   Never null because of how the round ended: the rounds that are left would then no longer be fair, and the detector rings while nothing has changed.
  */
 export function addEvidence(
   detector: EDetector,
@@ -141,18 +142,22 @@ export const runLengthFor = (lengthMs: number, years: number): number =>
  * fair. An average of fair evidence is fair, whatever its parts have to do with each
  * other. A product is not.
  *
- * @param entries One list for each order or market, with one number for each part.
+ * A round with more entries than places counts with the first ones. Which come first is
+ * known before the later ones, so the choice is fair. Refusing the round is not: a rule
+ * that buys again when its first order looks good would lose its good rounds.
+ *
+ * @param entries One list for each order or market, with one number for each part, in the order in which they were made.
  * @param places The most entries a round can have: for a rule that buys once a minute in a 15-minute market, 15.
- * @returns Null when the round has more entries than places, or one of them is no evidence.
+ * @returns Null when one of the entries that count is no evidence, or there is no place.
  */
 export function roundEvidence(
   entries: readonly (readonly number[] | null)[],
   places: number,
   parts: number
 ): number[] | null {
-  if (!(places >= 1) || entries.length > places) return null
+  if (!(places >= 1)) return null
   const sums = Array.from({ length: parts }, () => 0)
-  for (const entry of entries) {
+  for (const entry of entries.slice(0, places)) {
     if (entry === null || entry.length !== parts || !entry.every(isEvidence))
       return null
     entry.forEach((one, part) => {

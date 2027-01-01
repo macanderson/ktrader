@@ -117,7 +117,9 @@ describe("a frontend", () => {
               )
               const kind = routeClassOf(new URL(SITE + asked).pathname)
               const mayPass =
-                ["program", "health", "session", "sign_in"].includes(kind) &&
+                (["program", "health", "session", "sign_in"].includes(kind) ||
+                  // The widgets only read.
+                  (kind === "widget" && ["GET", "HEAD"].includes(method))) &&
                 !(mcpHost !== undefined && asked === "/api/mcp")
               expect(passes(response), `${method} ${asked}`).toBe(mayPass)
               expect(response.headers.get("x-middleware-rewrite")).toBeNull()
@@ -264,6 +266,21 @@ describe("the account that a page names", () => {
     const data = await ask("/api/bot", await signedIn())
     expect(data.headers.get("set-cookie")).toBeNull()
   })
+})
+
+it("lets the widgets' token through to the summary of the bots, and nowhere else", async () => {
+  const token = "a-made-up-token-for-widgets-0123456789"
+  vi.stubEnv("KTRADER_WIDGET_TOKEN", token)
+  const get = (path: string, shown: string) =>
+    proxy(
+      new NextRequest(SITE + path, {
+        headers: { authorization: `Bearer ${shown}` },
+      })
+    )
+  expect((await get("/api/bots/summary", token)).status).toBe(200)
+  expect((await get("/api/bots/summary", `${token}0`)).status).toBe(401)
+  for (const path of ["/api/bots", "/api/capabilities", "/api/bot/commands"])
+    expect((await get(path, token)).status, path).toBe(401)
 })
 
 describe("the host name for MCP", () => {

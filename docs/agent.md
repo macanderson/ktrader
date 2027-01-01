@@ -109,6 +109,62 @@ the description of a paper, never with its text.
   the day are in the same document.
 - The words of a search go to arXiv. The contract tells the model to name nothing private in them.
 
+## The experiment registry
+
+The owner decided on 31 December 2026 that experiments are tracked in Postgres, in a table of the
+owner's account alone, so that nothing is tested twice. The session that built it could reserve no
+ADR number, so this paragraph is the record. Research results are private: the table and its code
+are here, and its rows are only in the database.
+
+One row of `ktrader.experiments` is one experiment: a question about an edge that somebody set out
+to answer. It holds an id that whoever registered it chose, a title, the question, the hypothesis
+(one sentence with a number that can turn out wrong), its subject, its variation, the data it reads,
+how it stands (`planned`, `running`, `done` or `abandoned`), its verdict (`passes`, `fails` or
+`unclear`), its result, how likely luck alone does as well, and where its issue, pull requests,
+notes and runs are. `Experiment` in `packages/core/src/experiments.ts` names every field.
+
+It is neither a trial nor a candidate. A trial is one backtest of one rule on one dataset, and a
+candidate is one rule that is judged on new markets (`docs/shepherd.md`). Both hold rules. An
+experiment holds a question, and many trials can belong to one.
+
+| Capability                 | What it does                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| `experiments_list`         | Every experiment in a few words, by text, subject, status or verdict         |
+| `experiment_read`          | One experiment, whole                                                        |
+| `experiment_register`      | Writes one down as `planned`, before its study begins                        |
+| `experiment_record_result` | Changes how one stands: status, verdict, result, luck, and links that add up |
+
+**Look first.** An agent calls `experiments_list` before it plans a study, and registers the study
+before its first result. `experiment_register` holds it to that. It refuses, and changes nothing:
+
+1. **What was tested already.** An experiment with the same fingerprint is there. The refusal names
+   it with its status and verdict, and says to read it instead.
+2. **An id that is taken.**
+3. **A subject whose experiments were not all seen.** Other experiments have the same subject, and
+   their ids are not all in the input `seen`. The refusal names each one that is missing, with its
+   title, variation and verdict. The agent reads them, and sends their ids in `seen` if its own
+   differs. An id in `seen` that does not exist counts for nothing.
+
+**The fingerprint** says when two experiments are the same one: SHA-256 of the subject, the
+variation and the data (`source`, `from`, `to`) as JSON with the keys in order
+(`experimentFingerprint`). The order of the keys makes no difference, and neither do capitals or
+spaces around a text. The id, the title and the hypothesis are not part of it, so the same test
+under another name is still refused. The database holds each fingerprint once.
+
+- **The subject** is the short, stable name of the thing under test, lower case with hyphens:
+  `above-98`, `learned-odds`, `order-book`. Experiments of one kind share it, and it is what the
+  third refusal goes by. Take the one that `experiments_list` shows for them.
+- **The variation** is a flat object of what sets an experiment apart from the others on its
+  subject: `{"exit":"bid<=65","delaySeconds":1}`.
+- **Done needs a verdict and a result.** `experiment_record_result` refuses it otherwise, and so does
+  the database. What it is not sent stays as it is.
+- **A row is never removed.** An experiment that nobody will finish is `abandoned`.
+- **Before migration 0015** is in a database, all four say that the registry is not there yet, and
+  the app and the bots run as before (`CAN_WAIT` in `packages/db/src/client.ts`).
+
+`packages/db/src/experiments.ts` keeps the rows, and `experiments.ts` and `experiments-read.ts`
+beside `handlers.ts` do the work of the four.
+
 ## Which model answers
 
 One model of one provider, with one effort, answers every message. Nothing else steps in for it: when
@@ -188,25 +244,12 @@ Anthropic with medium effort.
    was not done, and the command says why, or that the connection broke before the answer: then
    it says to look first, because the command may be done.
 
-   `node scripts/agent-access.mjs`, typed in the checkout on the owner's computer, does the work
-   in Vercel for this step and the next: it makes both passwords, saves them in `.env.local` at
-   the root, sets them on the project and deploys production again. Then:
-   `node --env-file=.env.local apps/cli/bin/ktrader.mjs bot_status --bot paper`. With `--new` it
-   replaces both. It cannot save the network secrets of a cloud environment, a person does that.
-
 5. **A cloud session** (Claude Code on the web). It uses the same command and never sees the
    token: the environment keeps it, and the network of the session adds it to each request.
-   In the settings of the environment, save a network secret for `ktrader-alpha.vercel.app`, as a
+   In the settings of the environment, save a network secret for `api.ktrader.app`, as a
    bearer token with the value of `AGENT_ACCESS_TOKEN`. That also lets the session reach the
    host. Do not set `KTRADER_TOKEN` there, and save no file. A session can show the form for it by itself, with its
    tool `request_credential`. Never paste the token into a chat.
-
-   When Vercel's own login (Deployment Protection) stands before the site, the token alone does
-   not get through. In Vercel, add a secret under Settings, Deployment Protection, Protection
-   Bypass for Automation. Save it as a second network secret for the same host, in the header
-   `x-vercel-protection-bypass` and without a word before it. This is done in the settings of the
-   environment, because the form in a session cannot use that header. On your own computer, set
-   it as `VERCEL_AUTOMATION_BYPASS_SECRET`. MCP clients send the same header.
 
    The command says what is missing: "did not answer" is a host that the network does not allow,
    and "does not know this caller" is a token that is missing, wrong or shorter than 32 characters.

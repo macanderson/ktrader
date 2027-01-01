@@ -6,6 +6,12 @@
  * type checker insists), and say in `apps/web/server/capabilities/parity.test.ts` which
  * route or reader it covers. Nothing else has to change.
  */
+import {
+  EXPERIMENT_SLUG,
+  EXPERIMENT_STATUSES,
+  EXPERIMENT_VERDICTS,
+  sameVariationKeys,
+} from "@ktrader/core/experiments"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core/rule"
 import { ruleSchema } from "@ktrader/core/rules/schema"
 import {
@@ -22,6 +28,7 @@ import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
+import { DAYS_OF_A_BACKTEST } from "./backtest-days"
 import {
   capability,
   type CapabilityContract,
@@ -69,6 +76,35 @@ const newYorkDay = (what: string) =>
     .describe(
       `${what} A day in New York, as 2026-11-30. Left out, there is no end on this side.`
     )
+const experimentSlug = (what: string) =>
+  z
+    .string()
+    .regex(EXPERIMENT_SLUG)
+    .max(80)
+    .describe(
+      `${what} Lower case, with hyphens between the words: fast-exit-65.`
+    )
+const experimentText = (most: number) => z.string().trim().min(1).max(most)
+const experimentDay = (what: string) =>
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .default(null)
+    .describe(`${what} A day in UTC, as 2026-11-30. Null for an open end.`)
+const experimentAddresses = z.array(z.string().trim().min(1).max(500)).max(50)
+const experimentLinks = z
+  .strictObject({
+    issue: experimentText(500).optional().describe("The address of its issue."),
+    pullRequests: experimentAddresses.optional(),
+    notes: experimentText(500)
+      .optional()
+      .describe("The path of its notes in the private data repository."),
+    runs: experimentAddresses
+      .optional()
+      .describe("The addresses of the runs that worked it out."),
+  })
+  .describe("Where the rest about the experiment is.")
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
@@ -232,9 +268,6 @@ const followsEdge = z.strictObject({
     .optional()
     .describe("Days until a result counts half."),
 })
-
-/** How many of the newest open days `backtest_run` reads when nobody says which. */
-export const DAYS_OF_A_BACKTEST = 30
 
 const asJob = z
   .boolean()
@@ -443,7 +476,7 @@ export const CAPABILITIES = {
   }),
   watch_read: capability({
     title: "Read the watch",
-    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our own odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of each bot on each series, round by round (bot is its id in bots_list). A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} By chance they ring at most falseAlarmsAYear times a year together (settings_save). An alarm hints at a lost edge, proves nothing and stops no bot. Says for each sign its stage (idle: the strategy gave no signal there for 30 days), how far its level is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
+    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of each bot on each series, round by round (bot is its id in bots_list). A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} falseAlarmsAYear (settings_save) is the aim for all together, and those in signs can ring by chance more often. An alarm hints at a lost edge, proves nothing and stops no bot. Says of each its stage (idle: no signal there for 30 days), how far it is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
     needs: "journal",
     effect: "read",
     input: z.strictObject({
@@ -535,7 +568,7 @@ export const CAPABILITIES = {
   backtest_setup: capability({
     title: "Read what backtests can use",
     description:
-      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules.",
+      "The datasets with their open and locked days, the runs so far, how many were tried, and the saved rules. A test can cover all days from firstOpenDay to lastOpenDay. beginsWithTheSeries says whether there are older ones to come.",
     needs: "backtest",
     effect: "read",
     input: nothing,
@@ -560,7 +593,7 @@ export const CAPABILITIES = {
         .max(365)
         .optional()
         .describe(
-          `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out.`
+          `In place of firstDay: how many open days up to the last one. ${DAYS_OF_A_BACKTEST} when both are left out. For all of them give the firstOpenDay of backtest_setup as firstDay.`
         ),
       asJob,
     }),
@@ -707,6 +740,130 @@ export const CAPABILITIES = {
     }),
   }),
 
+  /* The experiment registry: docs/agent.md, "The experiment registry" */
+  experiments_list: capability({
+    title: "List experiments",
+    description:
+      'Every research experiment that was registered, the one registered last first: its id, title, subject, what set it apart from the others on its subject, the data it read, how it stands, its verdict and the first line of its result. Call it before you plan any study, with the subject or a word of the question, so that nothing is tested twice. experiment_read has one of them whole. It answers with a page and with "older" for the next one.',
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe(
+          "Only experiments with this text in their title, question, hypothesis, result or id. Capitals make no difference."
+        ),
+      subject: experimentSlug("Only experiments on this subject.").optional(),
+      status: z.enum(EXPERIMENT_STATUSES).optional(),
+      verdict: z.enum(EXPERIMENT_VERDICTS).optional(),
+      before: z
+        .string()
+        .max(2_000)
+        .nullable()
+        .default(null)
+        .describe('"older" of the answer before, for the next page.'),
+      most: z.int().min(1).max(100).default(50),
+    }),
+  }),
+  experiment_read: capability({
+    title: "Read an experiment",
+    description:
+      "One experiment, whole: its question, its hypothesis, what set it apart, the data it read, how it stands, its verdict, its result with the numbers, how likely luck alone does as well, and where its issue, pull requests, notes and runs are.",
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      id: experimentSlug("The id that experiments_list shows."),
+    }),
+  }),
+  experiment_register: capability({
+    title: "Register an experiment",
+    description:
+      "Writes an experiment down as planned, before its study begins. It is refused, and nothing changes, in three cases. The same subject, variation and data were registered already: read that experiment instead of testing it again. The id is taken. Or other experiments have the same subject and their ids are not all in seen: the refusal names them, so read each with experiment_read, and send their ids in seen if this one differs. Capitals and the order of the keys do not make two experiments different.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({
+      id: experimentSlug("A short name of your choice for this experiment."),
+      title: experimentText(200),
+      question: experimentText(2_000).describe(
+        "What is asked, in plain words."
+      ),
+      hypothesis: experimentText(1_000).describe(
+        "One sentence with a number that can turn out wrong."
+      ),
+      subject: experimentSlug(
+        "The short, stable name of the thing under test, such as above-98 or order-book. Experiments of one kind share it: use the one that experiments_list shows for them."
+      ),
+      variation: z
+        .record(
+          z.string().min(1).max(80),
+          z.union([z.string().max(400), z.number(), z.boolean()])
+        )
+        .refine((variation) => Object.keys(variation).length <= 40, {
+          error: "A variation has 40 keys at most.",
+        })
+        .refine((variation) => sameVariationKeys(variation).length === 0, {
+          error:
+            "Two keys of the variation differ only in capitals or spaces. Use one of them.",
+        })
+        .describe(
+          'What sets this experiment apart from the others on its subject, as a flat object of texts, numbers and yes or no: {"exit":"bid<=65","delaySeconds":1}.'
+        ),
+      data: z
+        .strictObject({
+          source: experimentText(200).describe(
+            "Which data it reads, by the name that the other experiments use for it."
+          ),
+          from: experimentDay("The first day it reads."),
+          to: experimentDay("The last day it reads."),
+        })
+        .describe("The data that the experiment reads."),
+      links: experimentLinks.optional(),
+      seen: z
+        .array(z.string().max(80))
+        .max(500)
+        .default([])
+        .describe(
+          "The ids of the experiments on the same subject that you have read."
+        ),
+    }),
+  }),
+  experiment_record_result: capability({
+    title: "Write down how an experiment stands",
+    description:
+      "Changes the status of an experiment, and with it its verdict, its result, how likely luck alone does as well, and its links. What is left out stays as it is, and links are added to those that are there. An experiment that is done needs a verdict and a result, or it is refused and nothing changes.",
+    needs: "backtest",
+    effect: "record",
+    input: z.strictObject({
+      id: experimentSlug("The id that experiments_list shows."),
+      status: z
+        .enum(EXPERIMENT_STATUSES)
+        .describe(
+          "running once its study has begun, done with its verdict and result, abandoned when nobody will finish it."
+        ),
+      verdict: z
+        .enum(EXPERIMENT_VERDICTS)
+        .optional()
+        .describe(
+          "What the result says about the hypothesis: passes, fails, or unclear when it cannot tell."
+        ),
+      result: experimentText(20_000)
+        .optional()
+        .describe(
+          "What came out, with its numbers. The first line is what experiments_list shows."
+        ),
+      luck: experimentText(2_000)
+        .optional()
+        .describe(
+          "How likely luck alone does as well, after all versions tried."
+        ),
+      links: experimentLinks.optional(),
+    }),
+  }),
+
   /* The bots */
   trading_overview: capability({
     title: "What the bots trade",
@@ -728,6 +885,14 @@ export const CAPABILITIES = {
     title: "List the bots",
     description:
       "Every bot: whether it is on, what it trades, its account, its share of the capital with real money, and what its newest run made: profit, trades, and both against the tests of its strategies. bot_ledger has every number of that run. Of the bots that were put away the newest are here. Any number of bots can run at the same time. Also the newest changes of this list and who made each. Every strategy version has a paper bot of its own: versionsWithoutPaperBot names those that have none, each with the call that makes its bot (toCarryOut), and versionsLeftOut says how many more there are: they come once these are made. Null there means that nobody can tell right now, or that no bot can be made: whyNoNewBot says why. One whose bot was stopped or put away is not named.",
+    needs: "practice_bot",
+    effect: "read",
+    input: nothing,
+  }),
+  bots_summary: capability({
+    title: "Read what the bots made, in short",
+    description:
+      "All bots in a few numbers, for a quick look: whether each one trades, what it made today, in 7 days and in all after fees, and what its open trades stand at if they were sold right now. With the sums for real money and for paper, which also have what bots made that were put away since. A trade without a price is counted in withoutAPrice and left out of the number, and open is null when nobody can tell what a bot holds. The widgets on the owner's phone and Mac show the same. bots_list and bot_ledger say more.",
     needs: "practice_bot",
     effect: "read",
     input: nothing,
@@ -940,6 +1105,40 @@ export const CAPABILITIES = {
         .describe("How many days, today included."),
     }),
   }),
+  bot_capture: capability({
+    title: "Read what a bot caught of a day, and why it missed the rest",
+    description:
+      "The capture ledger of one day. First the growth of the bot's own trades: the sum over the results of the day of the log of 1 + what its orders on that result made as a part of what the account was worth before, as percent a day and times a week, beside the goal. Money paid in or taken out does not change it. Then every signal of every published strategy on the open series: taken, or missed with one cause (not_watched, no_model, filtered_out, too_slow, not_filled, no_cash), what each cause cost, and the largest. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that a published strategy could price. A day is one in UTC, by the close of the markets. Of Bitcoin it has the bot's own trades alone until a test has run, and names other series that wait for a test. Series and strategies that could not be worked out are named and are in no sum. parts and signals begin with what cost most.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      bot,
+      day: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/)
+        .optional()
+        .describe(
+          "A day in UTC, as 2026-11-30. Left out, the newest that is saved."
+        ),
+      cause: z
+        .enum([
+          "not_watched",
+          "no_model",
+          "filtered_out",
+          "too_slow",
+          "not_filled",
+          "no_cash",
+        ])
+        .optional()
+        .describe("Lists the signals that were missed for this cause."),
+      most: z
+        .int()
+        .min(1)
+        .max(200)
+        .default(20)
+        .describe("The most parts and signals in the answer."),
+    }),
+  }),
   bot_activity: capability({
     title: "Read a bot's live log",
     description: "The newest lines of what a bot is doing, newest first.",
@@ -1149,7 +1348,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: the bankroll, how careful suggestions are, and how many false alarms a year the watch may give.",
+      "The settings kept in the account: the bankroll, how careful suggestions are, and how many false alarms a year the watch aims at.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1157,7 +1356,7 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together may give, or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
+      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z
@@ -1168,7 +1367,7 @@ export const CAPABILITIES = {
           .enum(FALSE_ALARM_CHOICES)
           .optional()
           .describe(
-            "How often all signs of the watch together may ring by chance."
+            "How often all signs of the watch together aim to ring by chance. An aim, no limit."
           ),
         mailWhenInDoubt: z.boolean().optional(),
       })

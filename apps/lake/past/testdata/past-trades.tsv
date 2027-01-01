@@ -1,0 +1,10 @@
+1793700000000000001	{"type":"trade","from":"/historical/trades","sent_ms":1793700001000,"msg":{"trade_id":"made-up-1","ticker":"KXMADEUP-A","count_fp":"12.00","yes_price_dollars":"0.5600","no_price_dollars":"0.4400","taker_side":"yes","taker_outcome_side":"yes","taker_book_side":"ask","created_time":"2026-11-03T10:15:30.123456Z","is_block_trade":false}}
+1793700000000000002	{"type":"trade","from":"/markets/trades","sent_ms":1793700002000,"msg":{"trade_id":"made-up-2","ticker":"KXMADEUP-B","count_fp":"0.50","yes_price_dollars":"0.0725","no_price_dollars":"0.9275","taker_outcome_side":"no","taker_book_side":"bid","created_time":"2026-11-03T10:59:59.7Z","is_block_trade":true,"field_of_tomorrow":{"a":[1,2.50],"b":"x\ty, \"msg\":"},"another":null}}
+1793700000000000003	{"type":"trade","from":"/markets/trades","sent_ms":1793700002000,"msg":{"trade_id":"made-up-3","ticker":"KXMADEUP-C","count_fp":"3.1234567","yes_price_dollars":"0.12345678","no_price_dollars":"0.88","taker_side":"no","taker_outcome_side":"no","taker_book_side":"ask","created_time":"2026-11-03T11:00:00Z","is_block_trade":"no"}}
+1793700000000000004	{"type":"trade","from":"/historical/trades","sent_ms":0,"msg":{"trade_id":"made-up-4","ticker":"KXMADEUP-A","count_fp":"7.00","yes_price_dollars":"0.9900","no_price_dollars":"0.0100","taker_side":"yes","taker_outcome_side":"yes","taker_book_side":"ask","is_block_trade":false}}
+1793700000000000005	{"type":"trade_of_tomorrow","from":"/markets/trades","sent_ms":1793700002000,"msg":{"anything":1}}
+this line is not one that the walk writes
+1793700000000000007	{"type":"trade","from":"/markets/trades","sent_ms":1793700002000,"msg":{"trade_id":"cut off
+1793700000000000008	{"type":"candle","from":"/markets/candlesticks","sent_ms":1793700002000,"ticker":"KXMADEUP-A","msg":{"end_period_ts":1793700960}}
+1793700000000000009	{"type":"trade","from":"/markets/trades","sent_ms":1793700002000,"msg":"not an object"}
+1793700000000000010	{"type":"tape","event":"window","stream":"past-trades","start":1793700000,"end":1793703600,"rows":4,"pages":1,"unreadable":1,"sources":["historical","live"],"cutoff":"2026-11-03T10:30:00Z"}

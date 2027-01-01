@@ -232,6 +232,7 @@ import {
   bidOverTs,
   hasBidBought,
   sinceTurn,
+  leavesAtLine,
   stepRule,
   withoutFuture,
 } from "@ktrader/core/sim/rule-engine"
@@ -255,6 +256,7 @@ import type {
   DocumentStore,
   LogTail,
   RunLeg,
+  RunTurn,
   SavedRun,
   WatchedSignal,
 } from "@ktrader/db"
@@ -327,6 +329,7 @@ import {
   partFill,
   partResult,
   partSale,
+  sellsAtLine,
   roleOf,
   sellable,
   together,
@@ -544,6 +547,8 @@ export interface TraderOptions {
   log?: Log
   /** Hears what the rule decides in every turn, and what becomes of every order. */
   trace?: (line: TraceLine, runId: string | null) => void
+  /** Hears once the state is saved what every turn is counted as, for the capture ledger. A turn that is taken again is told again. */
+  turns?: (turn: RunTurn) => void
   timing?: Partial<TraderTiming>
 }
 
@@ -2076,7 +2081,11 @@ export class Trader {
         set === null
           ? partSale(
               draft.parts,
-              { id: runId, every: this.everyOf(draft, runId) },
+              {
+                id: runId,
+                every: this.everyOf(draft, runId),
+                sells: sellsAtLine(draft.ledger[clientId]),
+              },
               fill,
               {
                 byBot: heldByBot(draft.shares, ticker),
@@ -3993,7 +4002,7 @@ export class Trader {
       const mayOpen = this.closingOnly === null && hindrance === null
       if (!mayOpen) {
         this.cancelOpening(look, view, rule, held)
-        // A rule that buys in turns never sells. Its turn stays open until it is too late for it.
+        // A rule that buys in turns sells at a stop line only. Its turn stays open until it is too late for it.
         if (hindrance !== null && rule.every !== undefined) {
           const missed =
             this.closingOnly === null
@@ -4008,7 +4017,9 @@ export class Trader {
               : null
           const outcome = this.tell(look, view, leg, missed)
           if (outcome !== null) this.count(look, window, leg.id, outcome)
-          continue
+          this.keepTurn(look, leg, missed, outcome)
+          // What it holds can still go at its line. Whatever else the rule asks for below is not sent.
+          if (!leavesAtLine(rule, before, view)) continue
         }
         if (view.position.qty === 0) continue
       }
@@ -4055,7 +4066,11 @@ export class Trader {
         isMinuteDue ||
         (waitsFor !== null && turn !== null && now - turn < LAST_TRY_MS)
       // Without a price the rule leaves its turn open. Decided now, the turn would be used up by an order that cannot go, or by odds without their newest minute.
-      const seen = isWaiting ? withoutPrices(view) : view
+      // The sale at a stop line waits for none of that: it goes by the bid, and decides no turn.
+      const seen =
+        isWaiting && !leavesAtLine(rule, before, view)
+          ? withoutPrices(view)
+          : view
       const step = stepRule(rule, before, seen, sizer)
       // A run that may only close buys in no turn, so there is no decision to tell.
       const told = mayOpen
@@ -4202,7 +4217,20 @@ export class Trader {
       const isAgain = this.againAt.get(memory) === turn
       if (outcome !== null && !isAgain)
         this.count(look, window, leg.id, outcome)
+      this.keepTurn(look, leg, told, outcome)
     }
+  }
+
+  private keepTurn(
+    { draft: { run }, after }: Look,
+    { id }: TradedLeg,
+    told: ToldTurn | null,
+    outcome: TurnOutcome | null
+  ): void {
+    if (told === null || outcome === null || !run) return
+    const { ticker, turn } = told.reading
+    const kept = { runId: run.id, leg: id, ticker, turn, outcome }
+    after.push(() => this.options.turns?.(kept))
   }
 
   /** Tells what became of a turn, in the live log and on the page. Gives back what it counts as. */
@@ -4695,7 +4723,7 @@ export class Trader {
   }
 
   private signalLine(
-    { draft, now }: Look,
+    { draft, now, coming }: Look,
     view: MarketView & Pick<LiveView, "nightTs">,
     request: OrderRequest,
     leg: string | null
@@ -4734,6 +4762,8 @@ export class Trader {
       ...lateness(view),
       ...(view.nightTs != null && { nightTs: view.nightTs }),
       ...(through !== undefined && { through }),
+      worth:
+        accountValue(draft.account.cash, openPositions(draft.account)) + coming,
       order: null,
       refused: null,
     }

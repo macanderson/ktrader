@@ -1,0 +1,29 @@
+// The settings that all targets share. Those of one target are in the project itself.
+
+// A person who signs with another team changes both in Team.xcconfig, which Git ignores: Apple
+// gives an id to one team only.
+KTRADER_ID = com.macanderson.ktrader
+DEVELOPMENT_TEAM =
+
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator macosx
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO
+SDKROOT = auto
+TARGETED_DEVICE_FAMILY = 1,2
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+MACOSX_DEPLOYMENT_TARGET = 14.0
+
+SWIFT_VERSION = 6.0
+MARKETING_VERSION = 1.0
+CURRENT_PROJECT_VERSION = 1
+
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = Config/iPhone.entitlements
+CODE_SIGN_ENTITLEMENTS[sdk=macosx*] = Config/Mac.entitlements
+ENABLE_HARDENED_RUNTIME = YES
+GENERATE_INFOPLIST_FILE = YES
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+ALWAYS_SEARCH_USER_PATHS = NO
+
+#include? "Team.xcconfig"

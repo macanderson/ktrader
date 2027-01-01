@@ -144,12 +144,26 @@ export interface NightsState {
    * when there is none.
    */
   standInFrom?: Record<string, number>
+  /**
+   * By coin: when its nights came, oldest first, and until when those before had held
+   * (0 without any). The last two are kept: they come once a day. Missing in what an older
+   * version wrote. Then nobody can tell, and the newest night counts as always there.
+   */
+  came?: Record<string, NightsCame[]>
+}
+
+export interface NightsCame {
+  ts: number
+  heldUntil: number
 }
 
 const isState = shape<NightsState>({
   nights: recordOf(isMoment),
   stuck: recordOf(shape({ to: isMoment, since: isMoment })),
   standInFrom: orMissing(recordOf(isMoment)),
+  came: orMissing(
+    recordOf(listOf(shape<NightsCame>({ ts: isMoment, heldUntil: isMoment })))
+  ),
 })
 const stateDocument = jsonDocument<NightsState>("jobs/nights.json", (saved) =>
   isState(saved) ? saved : null
@@ -160,10 +174,14 @@ export const readNightsState = async (
 ): Promise<NightsState> =>
   (await stateDocument.load(store)).value ?? { nights: {}, stuck: {} }
 
-/** Adds to what the state says about single coins. `isStandIn` when the bot's server has made these nights. */
+/** Adds to what the state says about single coins. `madeTs` is when these nights came. `isStandIn` when the bot's server has made them. */
 export const rememberNights = (
   store: DocumentStore,
-  { nights = {}, stuck }: Partial<Pick<NightsState, "nights" | "stuck">>,
+  {
+    nights = {},
+    stuck,
+    madeTs,
+  }: Partial<Pick<NightsState, "nights" | "stuck">> & { madeTs?: number },
   isStandIn = false
 ): Promise<void> =>
   updateDocument(store, stateDocument, (saved) => {
@@ -174,20 +192,40 @@ export const rememberNights = (
       ([coin, ts]) => [coin, known[coin] ?? saved?.nights[coin] ?? ts] as const
     )
     const standInFrom = [...others, ...(isStandIn ? mine : [])]
+    const before = saved ?? { nights: {} }
+    const came = Object.entries(nights).flatMap(([coin, newest]) => {
+      const heldUntil = nightsHoldUntil(before, coin)
+      return madeTs === undefined || newest < heldUntil
+        ? []
+        : [
+            [
+              coin,
+              [...(saved?.came?.[coin] ?? []), { ts: madeTs, heldUntil }].slice(
+                -2
+              ),
+            ] as const,
+          ]
+    })
     return {
       nights: { ...saved?.nights, ...nights },
       stuck: { ...saved?.stuck, ...stuck },
       ...(standInFrom.length > 0 && {
         standInFrom: Object.fromEntries(standInFrom),
       }),
+      ...((saved?.came ?? came.length > 0) && {
+        came: { ...saved?.came, ...Object.fromEntries(came) },
+      }),
     }
   })
 
-/** The midnight at which the newest night of a coin stops to hold. 0 when it has none. */
+/** The midnight at which the newest night of a coin that was there at `ts` stops to hold. 0 when it had none. Without `ts`: the newest there is. */
 export const nightsHoldUntil = (
-  { nights }: Pick<NightsState, "nights">,
-  coin: string
+  { nights, came }: Pick<NightsState, "nights" | "came">,
+  coin: string,
+  ts = Infinity
 ): number => {
+  const later = came?.[coin]?.find((one) => one.ts > ts)
+  if (later) return later.heldUntil
   const newest = nights[coin]
   return newest === undefined ? 0 : newest + DAY
 }

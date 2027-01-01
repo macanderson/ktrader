@@ -69,7 +69,7 @@ type Size = (typeof SIZES)[number]["value"]
 const ORDERS_SHOWN = 40
 
 /** The page never reads the clock for a window that is on the desk: the desk knows. */
-const ON_THE_DESK = { isConnected: true, isWindowOpen: true }
+const ON_THE_DESK = { isWindowOpen: true }
 
 /**
  * Who is buying what in the current window, how big their orders are, and what
@@ -166,7 +166,6 @@ function NoWindow({ isConnected }: { isConnected: boolean }) {
   const problem = useProblem()
   const notice = isConnected
     ? flowNotice(null, {
-        isConnected,
         isWindowOpen: now !== null && currentWindow(now) !== null,
       })
     : null

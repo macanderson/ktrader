@@ -64,6 +64,15 @@ export {
   readBotActivity,
   type SavedActivity,
 } from "./bot-activity"
+export {
+  hourOfTurn,
+  mergeTurns,
+  readTurns,
+  type RunTurn,
+  type SavedTurns,
+  turnHourOf,
+  turnsKeptSince,
+} from "./bot-turns"
 export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,
@@ -94,6 +103,7 @@ export {
   type WatchedSignal,
 } from "./bot-state"
 export {
+  addToEarlierDataset,
   type DatasetManifest,
   type DatasetShard,
   type EmptyDay,
@@ -102,6 +112,7 @@ export {
   jsonDocument,
   listDatasets,
   loadDataset,
+  loadEarlierDataset,
   type Loaded,
   publishDataset,
   readShard,
@@ -178,6 +189,20 @@ export {
   withoutDeleted,
   withoutRuns,
 } from "./deleted-runs"
+export {
+  type ExperimentClash,
+  type ExperimentQuery,
+  type ExperimentRecorded,
+  type ExperimentRegistered,
+  type ExperimentWish,
+  findExperimentClash,
+  listExperiments,
+  NO_EXPERIMENT_REGISTRY,
+  type NoExperimentRegistry,
+  readExperiment,
+  recordExperimentResult,
+  registerExperiment,
+} from "./experiments"
 export {
   type AccountScope,
   type Operator,

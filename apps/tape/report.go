@@ -55,6 +55,18 @@ type health struct {
 	Lines    []lineReport `json:"lines"`
 }
 
+// freeDisk says how much of the disk under `dir` is free, in percent. known: the system told. A variable,
+// so that the tests name the number (TestMain in report_test.go) and not the machine that they run on.
+var freeDisk = diskOf
+
+func diskOf(dir string) (percent float64, known bool) {
+	var disk syscall.Statfs_t
+	if err := syscall.Statfs(dir, &disk); err != nil || disk.Blocks == 0 {
+		return 0, false
+	}
+	return 100 * float64(disk.Bavail) / float64(disk.Blocks), true
+}
+
 func look(set settings, started time.Time, lines []*line, bucket *store) health {
 	h := health{Node: set.node, Started: started, Waiting: bucket.waiting.Load(),
 		Sent: bucket.sent.Load(), Stored: bucket.bytes.Load(), Problems: []string{}, Missing: []string{}}
@@ -97,9 +109,8 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 	if since := time.Since(last); h.Waiting > 0 && since > bucketWithin {
 		h.Problems = append(h.Problems, fmt.Sprintf("the bucket has taken no file for %d minutes, and %d wait", int(since.Minutes()), h.Waiting))
 	}
-	var disk syscall.Statfs_t
-	if err := syscall.Statfs(set.dir, &disk); err == nil && disk.Blocks > 0 {
-		h.FreePct = 100 * float64(disk.Bavail) / float64(disk.Blocks)
+	if free, known := freeDisk(set.dir); known {
+		h.FreePct = free
 		if h.FreePct < 15 {
 			h.Problems = append(h.Problems, fmt.Sprintf("the disk has %.0f%% left", h.FreePct))
 		}

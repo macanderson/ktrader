@@ -90,6 +90,11 @@ when the server has to ask Kalshi for them, when it last got an answer (`readAt`
 The engine turns both into the desk's `flowState`. A page can then tell a window
 in which nobody traded from one whose trades are not known.
 
+**Variables.** `packages/core/src/variables` works out numbers about a market second by second, for
+studies and for bots with the same code (its `README.md`). They hear every message through
+`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. No
+strategy reads one yet, so no bot listens.
+
 One worker in the browser owns the stream and connects to public exchanges
 directly, so public data never passes through our server. It runs the engine and
 posts a compact snapshot to the page. The page never computes a number. The Bot page
@@ -192,8 +197,9 @@ the index has not come for five seconds the bot opens nothing on the coin's
 contracts and cancels the bids that wait there. `desk.problem` says why in one
 sentence. So nothing is bought on a price that nobody vouches for. What the bot
 holds there it still sells, by the strategy's exit plan or after a stop, because the
-contract's own price comes from Kalshi's order book. A turn that passes meanwhile is
-counted as a turn without odds.
+contract's own price comes from Kalshi's order book. A rule that buys in turns sells
+there only at its stop line ("The stop line" in `docs/strategies.md`). A turn that
+passes meanwhile is counted as a turn without odds.
 
 Which indexes a key gets is Kalshi's to say. Ten seconds after its start the bot asks
 once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented action
@@ -277,7 +283,8 @@ that a look is about, and `stepRule` goes on with it (`docs/strategies.md`, "Hou
 above 98¢").
 
 **Backtests** run in a browser worker on datasets the deployment builds itself
-from Kalshi's public API and keeps in private storage. Two protections against
+from Kalshi's public API and keeps in private storage. They go back as far as each series
+does, one more day at a time ("The days from before a dataset began" in `docs/jobs.md`). Two protections against
 fooling ourselves:
 
 - The newest weeks are locked. A rule can be run on them once, after its owner commits to it.
@@ -416,6 +423,11 @@ can be compared by it.
   `/backtest?rule=version:<id>` and `/backtest?rule=saved:<id>` open the page with a rule.
 - **Practice.** `/backtest?practice` runs the whole page on made-up contracts in the
   browser, without storage and without a server's record.
+
+**How far to trust the judge.** `packages/core/src/factory/` tests whoever judges rules, and the data
+they are judged on. `planted-days.ts` copies saved days so that a rule is worth nothing in them, or earns an
+edge of a known size. `planted-batch.ts` hides both among real candidates and reads the judge's words: a
+fake that passes, or a plant that is missed too often, puts the results since the last good check in doubt.
 
 **How far to trust a result.** `runChecks` (`packages/core/src/sim/robust.ts`) asks what the
 numbers of a run do not say by themselves. It replays the same rule on the same markets, so
@@ -713,7 +725,8 @@ parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: Vercel calls them with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` and
 `/api/jobs/health` need a session or `CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
-`AGENT_ACCESS_TOKEN` (`docs/agent.md`). The sample gallery under `/kit` does
+`AGENT_ACCESS_TOKEN` (`docs/agent.md`). `/api/bots/summary` takes a session or
+`KTRADER_WIDGET_TOKEN`, which opens nothing else (`apps/widget/README.md`). The sample gallery under `/kit` does
 not exist on the production site: it answers `404` there, with a session too.
 Everywhere else it needs a session like any page. It shows made-up data, but it
 sits in the app's frame, which opens the live stream.
@@ -949,6 +962,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                                  |
 | `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`             | web      | Its model, when no key is saved in the settings                     |
 | `AGENT_ACCESS_TOKEN`                                  | web      | MCP and the command line                                            |
+| `KTRADER_WIDGET_TOKEN`                                | web      | The widgets on the owner's iPhone and Mac. At least 32 characters   |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent                          |
 | `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                            |
 | `SOURCE_CONTACT`                                      | web      | News and release dates from BLS (`docs/jobs.md`)                    |

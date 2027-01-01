@@ -48,13 +48,18 @@ describe("watchNews", () => {
     })
     expect(news?.text).toContain("Ethereum's 15-minute windows")
     expect(news?.text).toContain("it stops nothing")
+    expect(news?.text).toContain("how many a year all signs together aim at")
+    expect(news?.text).toContain("can ring by chance more often than that")
   })
 
   it("tells of a doubt only when the owner wants it", () => {
     const doubted = gaps({ doubts: [PLACE] })
     expect(watchNews(doubted, none, false)).toEqual([])
     expect(watchNews(doubted, none, true)).toMatchObject([
-      { title: "a sign of the watch is in doubt" },
+      {
+        title: "a sign of the watch is in doubt",
+        text: expect.stringContaining("more often than that") as string,
+      },
     ])
   })
 
@@ -86,6 +91,8 @@ it("tells of a sign that read a bot in the words of the sign, and names the bot,
   }
   const news = watchNews(null, { results: record, odds: record }, false)
   expect(news).toHaveLength(RESULT_SIGNS.length)
+  // These keep their number.
+  for (const { text } of news) expect(text).not.toContain("more often")
   for (const sign of RESULT_SIGNS)
     expect(news.map(({ text }) => text)).toContainEqual(
       expect.stringContaining(

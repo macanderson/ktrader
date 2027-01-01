@@ -46,6 +46,9 @@ copy `pwa/` to its public folder and add the tags in `pwa/head.html` to the page
 head. The manifest has no screenshots, because real
 ones would show Kalshi's data.
 
+The app for iPhone and Mac in `apps/widget` has its icon, logo and start screen from
+`source/apple.py`.
+
 ## Templates
 
 - `ktrader-dark.potx` and `ktrader-light.potx` have 20 layouts each. Open one to
@@ -64,7 +67,7 @@ there, then run:
 cd docs/brand/source
 python3 tokens.py && python3 icons.py && python3 images.py
 python3 powerpoint.py && python3 word.py && python3 guide.py
-python3 readme.py
+python3 readme.py && python3 apple.py
 cd ../../.. && pnpm format
 ```
 

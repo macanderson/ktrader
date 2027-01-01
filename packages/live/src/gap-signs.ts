@@ -25,7 +25,7 @@
  */
 import type { MarketBars } from "@ktrader/core"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
-import { daySignRunLength } from "@ktrader/core/watch/day-sign"
+import { daySignLine, daySignRunLength } from "@ktrader/core/watch/day-sign"
 import type { DaySign } from "@ktrader/core/watch/day-sign"
 import { isInDoubt } from "@ktrader/core/watch/e-detector"
 import type { EDetector } from "@ktrader/core/watch/e-detector"
@@ -63,6 +63,7 @@ import {
 import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import { isClosedDay } from "./bars"
+import { leanFactorOf } from "./gap-sign-lean"
 
 /**
  * Whose odds the signs read: the coin's fixed numbers. A sign keeps them from its first
@@ -148,6 +149,7 @@ export interface GapSignPlan {
  * first day fill the past.
  */
 const ruleOf = (
+  coin: string,
   seed: number,
   firstPlace: number | null,
   years: number
@@ -160,6 +162,7 @@ const ruleOf = (
     step: 0.001,
     side: "down",
     runLength: daySignRunLength(years, 1),
+    leanFactor: leanFactorOf(coin, years),
     seed,
   },
   leastGaps: 20,
@@ -189,7 +192,7 @@ export const gapSignsOf = (
     const until = waitsUntil(series)
     const firstPlace =
       until === null ? null : Math.max(FIRST_DAY / DAY, Math.ceil(until / DAY))
-    const rule = ruleOf(seed, firstPlace, years)
+    const rule = ruleOf(coin.id, seed, firstPlace, years)
     return [{ series, dataset, coin: coin.id, rule }]
   })
 
@@ -402,11 +405,11 @@ export function takeGapDay(
     share,
     alarm,
   }
-  const { runLength } = rule.sign
+  const alarmLine = daySignLine(rule.sign)
   // After an alarm the detector stands at zero, so a day that rang is no doubt as well.
   const isDoubt =
-    isInDoubt(state.sign.detector, runLength) &&
-    !isInDoubt(saved.state.sign.detector, runLength)
+    isInDoubt(state.sign.detector, alarmLine) &&
+    !isInDoubt(saved.state.sign.detector, alarmLine)
   return {
     state,
     lines: [...saved.lines, line].slice(-LINES_KEPT),

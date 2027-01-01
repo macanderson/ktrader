@@ -1,0 +1,29 @@
+[Unit]
+Description=Loads what the recorders wrote into Parquet and ClickHouse
+Wants=network-online.target
+Requires=clickhouse-server.service
+# The door makes the login that the loader uses.
+Wants=ktrader-lake-door.service
+After=network-online.target clickhouse-server.service ktrader-lake-door.service
+# A disk that was made anew holds no table. What comes first then, `lake rebuild` or a load from
+# nothing, is for whoever starts the loader: README.md, "Start the loader".
+ConditionPathExists=!/var/lib/ktrader-lake-disk/new
+StartLimitIntervalSec=0
+
+[Service]
+User=ktrader-lake
+Environment=LAKE_DIR=/var/lib/ktrader-lake
+ExecStart=/usr/local/bin/lake load
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=78
+TimeoutStopSec=90
+LimitNOFILE=65536
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ktrader-lake
+
+[Install]
+WantedBy=multi-user.target

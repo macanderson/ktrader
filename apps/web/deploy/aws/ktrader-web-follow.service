@@ -1,0 +1,13 @@
+# Moves the server to the newest version that has passed all checks. See docs/web-on-aws.md.
+
+[Unit]
+Description=ktrader web app, new versions
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ktrader-web follow
+# A download and the migrations take some minutes.
+TimeoutStartSec=20min
