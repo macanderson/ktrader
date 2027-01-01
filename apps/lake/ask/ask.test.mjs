@@ -8,9 +8,11 @@
 import assert from "node:assert/strict"
 import { execFile, execFileSync, spawn } from "node:child_process"
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -34,21 +36,30 @@ const run = promisify(execFile)
 const door = process.env.DOOR ?? join(lake, "door", "door.sh")
 
 // 1 The list of sealed series -------------------------------------------------------------------------
-// README.md, "Sealed rows", says the rule in words. These few lines are the rule as a program.
+// Which series are kept shut stands nowhere in this repository: the list is a file of
+// macanderson/ktrader-data that every program gets at run time (README.md, "Sealed rows"). This test
+// runs on a made-up list and made-up cases. LAKE_SEALED and LAKE_SEALED_CASES name others, so the real
+// list can pass the same proof with cases of its own: only where the output stays private, because a
+// failure prints tickers. README.md says the rule in words. These few lines are the rule as a program.
 
-const table = (file) =>
-  readFileSync(join(here, file), "utf8")
+const MADE_UP_LIST = join(here, "made-up-sealed.tsv")
+const MADE_UP_CASES = join(here, "made-up-sealed-cases.tsv")
+const table = (path) =>
+  readFileSync(path, "utf8")
     .split("\n")
     .filter((line) => line !== "" && !line.startsWith("#"))
     .map((line) => line.split("\t"))
 
-const [listHead, ...listLines] = table("sealed.tsv")
+const LIST = process.env.LAKE_SEALED ?? MADE_UP_LIST
+const [listHead, ...listLines] = table(LIST)
 const SEALED = listLines.map(([series, from]) => ({
   stem: series.replace(/\*$/, ""),
   begins: series.endsWith("*"),
   from: Date.parse(from),
 }))
-const [casesHead, ...caseLines] = table("sealed-examples.tsv")
+const [casesHead, ...caseLines] = table(
+  process.env.LAKE_SEALED_CASES ?? MADE_UP_CASES
+)
 const CASES = caseLines.map(([ticker, moment, sealed]) => ({
   ticker,
   moment: Date.parse(moment),
@@ -73,8 +84,8 @@ const SEALED_SQL = `arrayExists((stem, begins, from) ->
 // 2 A made-up lake --------------------------------------------------------------------------------------
 // The made-up frames of ../testdata go through the SQL of ../sql, as the loader has it. Each table gets
 // three kinds of rows: the frames as they are (1 January 2030, so held), the same four years earlier
-// (old enough for `author`), and for every case of sealed-examples.tsv the same rows under that
-// ticker at that moment. The list then sorts them into `lake` and `lake_sealed`.
+// (old enough for `author`), and for every case of the list the same rows under that ticker at that
+// moment. The list then sorts them into `lake` and `lake_sealed`.
 
 const TABLES = [
   "book_changes",
@@ -104,7 +115,7 @@ const PASSWORDS = {
   loader: "made-up-loader",
 }
 const PURPOSE = "all-data S4: the test of lake ask"
-let folder, server, s3, url, port, bin
+let folder, server, s3, url, port, bin, machineList
 
 const freePort = () =>
   new Promise((done) => {
@@ -205,7 +216,14 @@ async function makeTable(name) {
 
 before(async () => {
   folder = mkdtempSync(join(tmpdir(), "lake-ask-"))
-  for (const name of ["s3", "files", "bin", "logins/author", "logins/judge"])
+  for (const name of [
+    "s3",
+    "files",
+    "bin",
+    "etc",
+    "logins/author",
+    "logins/judge",
+  ])
     mkdirSync(join(folder, name), { recursive: true })
   convert()
   s3 = await madeUpS3(join(folder, "s3"))
@@ -283,9 +301,12 @@ before(async () => {
   })
 
   // The machine as terraform/live/lake/server/install.sh leaves it: a user for each login who reads
-  // that login's password and no other. Here a folder stands for what a user can read.
+  // that login's password and no other. Here a folder stands for what a user can read. The machine
+  // also has the list that its rows were sorted by. MADE_UP_SEALED names another file for one question.
   for (const login of ["author", "judge"])
     writeFileSync(join(folder, "logins", login, login), PASSWORDS[login])
+  machineList = join(folder, "etc", "sealed.tsv")
+  copyFileSync(LIST, machineList)
   bin = join(folder, "bin")
   const program = (name, text) =>
     writeFileSync(join(bin, name), `#!/bin/bash\n${text}\n`, { mode: 0o755 })
@@ -294,7 +315,8 @@ before(async () => {
   // runuser -u lake-<login> -- <program> <arguments>
   program(
     "runuser",
-    `[[ $1 == -u && $3 == -- ]] || exit 64\nLAKE_LOGINS=${folder}/logins/\${2#lake-} exec "\${@:4}"`
+    `[[ $1 == -u && $3 == -- ]] || exit 64
+LAKE_LOGINS=${folder}/logins/\${2#lake-} LAKE_SEALED=\${MADE_UP_SEALED-${machineList}} exec "\${@:4}"`
   )
 })
 
@@ -358,15 +380,17 @@ async function rows(may, sql, ...args) {
 
 /**
  * The program on the server with a request as it stands, past `lake`: what a role sends that starts its
- * document by hand. `logins` is the folder of the passwords that the program's user can read.
+ * document by hand. `logins` is the folder of the passwords that the program's user can read, and
+ * `sealed` the machine's list of sealed series: null for a machine that was told of none.
  */
-const answer = (logins, request, { input = "" } = {}) => {
+const answer = (logins, request, { input = "", sealed = machineList } = {}) => {
   const ran = run(join(here, "answer.sh"), [request], {
     env: {
       PATH: process.env.PATH,
       CLICKHOUSE: clickhouse,
       CLICKHOUSE_PORT: port,
       LAKE_LOGINS: logins,
+      ...(sealed === null ? {} : { LAKE_SEALED: sealed }),
     },
   })
   ran.child.stdin.end(input)
@@ -402,45 +426,125 @@ async function relations() {
 
 // 4 The tests -------------------------------------------------------------------------------------------
 
-test("every line of the list names a series, a moment, what opens it and its source, and has cases", () => {
+test("the list of sealed series stands nowhere in this package: every series that it names is made up", () => {
+  // Which series a plan keeps shut is a fact of macanderson/ktrader-data, and this repository is public.
+  // The frames of ../testdata trade KXMADEUP, and whatever is named here begins so too.
+  const files = [
+    ...readdirSync(here).map((name) => join(here, name)),
+    join(lake, "README.md"),
+  ]
+  for (const file of files)
+    for (const [series] of readFileSync(file, "utf8").matchAll(
+      /\bKX[A-Z0-9]+/g
+    ))
+      assert.ok(
+        series.startsWith("KXMADEUP"),
+        `${file} names ${series}. Name made-up series only: KXMADEUP15M.`
+      )
+  for (const [series] of table(MADE_UP_LIST).slice(1))
+    assert.match(series, /^KXMADEUP[A-Z0-9]+\*?$/, MADE_UP_LIST)
+  for (const [ticker] of table(MADE_UP_CASES).slice(1))
+    assert.match(ticker, /^KXMADEUP/, MADE_UP_CASES)
+})
+
+test("every line of the list names a series, a moment, what opens it and who says so, and has cases", () => {
   assert.deepEqual(listHead, ["series", "from", "opens_when", "source"])
   assert.deepEqual(casesHead, ["ticker", "moment", "sealed"])
-  for (const [series, from, opens, source] of listLines) {
-    assert.match(series, /^[A-Z0-9]+\*?$/, series)
-    assert.match(from, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/, series)
-    assert.ok(opens.length > 20, `${series}: what opens it`)
-    assert.match(source, /^notes\/\S+\.md/, `${series}: the plan that says so`)
+  assert.ok(listLines.length > 0, "a list names a series")
+  listLines.forEach(([series, from, opens, source, ...more], at) => {
+    // By its number: a line of the real list stands in no log.
+    const line = `line ${at + 1} of the list`
+    assert.ok(/^KX[A-Z0-9]*[A-Z0-9]\*?$/.test(series), `${line}: a series`)
+    assert.ok(
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(from),
+      `${line}: a moment`
+    )
+    assert.ok(opens && source && more.length === 0, `${line}: four columns`)
     const stem = series.replace(/\*$/, "")
     const mine = CASES.filter(({ ticker }) => ticker.startsWith(stem))
     assert.ok(
       mine.some(({ sealed }) => sealed),
-      `${series}: a sealed case in sealed-examples.tsv`
+      `${line}: a sealed case`
     )
     assert.ok(
       mine.some(({ sealed }) => !sealed),
-      `${series}: a case from before it`
+      `${line}: a case from before it`
     )
-  }
-  // The contract of the lanes names these: notes/platform/all-data/SPEC.md of ktrader-data, "Kept shut".
-  for (const series of [
-    "KXBTC15M",
-    "KXBTC5M",
-    "KXEURUSD15M",
-    "KXUSDJPY15M",
-    "KXGBPUSD15M",
-    "KXUSDCAD15M",
-    "KXAUDUSD15M",
-  ])
-    assert.ok(
-      listLines.some(([name]) => name === series),
-      series
-    )
+  })
   for (const { ticker, moment, sealed } of CASES)
     assert.equal(
       isSealed(ticker, moment),
       sealed,
       `${ticker} at ${new Date(moment).toISOString()}`
     )
+})
+
+test("the program on the server answers nobody without the list of sealed series", async () => {
+  const logins = join(folder, "logins", "author")
+  const request = requestOf("SELECT 1")
+  const head = "series\tfrom\topens_when\tsource"
+  const good =
+    "KXMADEUP15M\t2028-03-01T00:00:00Z\ta made-up test has run\ta made-up plan"
+  const list = (text) => {
+    const path = join(folder, "etc", "a-list.tsv")
+    writeFileSync(path, text)
+    return path
+  }
+  // It is a list: comments, empty lines, the line ends of another machine, no line end at the end.
+  for (const text of [
+    `${head}\n${good}\n`,
+    `# a comment\n\n${head}\r\n${good}\r\n# another\n${good.replace("15M", "B*")}`,
+  ]) {
+    const got = await answer(logins, request, { sealed: list(text) })
+    assert.deepEqual([got.code, unpacked(got.stdout)], [0, "1\n"], text)
+  }
+  // No list is never "nothing is sealed": whatever is wrong with it, nothing is asked.
+  const wrong = [
+    [null, /LAKE_SEALED|sealed\.tsv/],
+    [join(folder, "etc", "no-such-file.tsv"), /no such file/],
+    [join(folder, "etc"), /no such file/],
+    [list(""), /names no series/],
+    [list(`# only a comment\n${head}\n`), /names no series/],
+    [list(`${good}\n`), /line 1 has to name the columns/],
+    [
+      list(`${head}\n${good}\nKXMADEUPWRONG\t2028-03-01T00:00:00Z\ta test\n`),
+      /line 3 /,
+    ],
+    [
+      list(`${head}\nkxmadeupwrong\t2028-03-01T00:00:00Z\ta test\ta plan\n`),
+      /line 2 /,
+    ],
+    [
+      list(`${head}\nKXMADEUPWRONG\tthe first of March\ta test\ta plan\n`),
+      /line 2 /,
+    ],
+    [
+      list(`${head}\nKXMADEUPWRONG\t2028-03-01 00:00:00\ta test\ta plan\n`),
+      /line 2 /,
+    ],
+    [list(`${head}\n*\t2028-03-01T00:00:00Z\ta test\ta plan\n`), /line 2 /],
+    [
+      list(`${head}\n\tKXMADEUPWRONG\t2028-03-01T00:00:00Z\ta test\ta plan\n`),
+      /line 2 /,
+    ],
+  ]
+  for (const [sealed, says] of wrong) {
+    const got = await answer(logins, request, { sealed })
+    const said = unpacked(got.stdout)
+    assert.equal(got.code, 2, `${sealed}: ${said}`)
+    assert.match(said, says)
+    assert.match(said, /kept shut/)
+    // A wrong line is named by its number. Its text may be a line of the real list, and an answer is read.
+    assert.doesNotMatch(said, /KXMADEUPWRONG|kxmadeupwrong|a test|a plan/i)
+  }
+  // The asker hears of it, and gets no row.
+  const asked = await ask("author", ["SELECT 1"], {
+    env: { MADE_UP_SEALED: join(folder, "etc", "no-such-file.tsv") },
+  })
+  assert.deepEqual([asked.code, asked.text], [1, ""])
+  assert.match(asked.err, /kept shut/)
+  // Not for want of a question that works: the same one with the machine's list.
+  assert.deepEqual(await rows("author", "SELECT 1"), [["1"]])
 })
 
 test("the made-up lake holds sealed rows where the list sends them, and whoever may reads them", async () => {
@@ -918,7 +1022,10 @@ test("a question that fails says why, and an answer that is too large or cut is 
 test("on the server itself the same command asks as author, without AWS", async () => {
   // As root it goes through `runuser`, and otherwise the user's own rights decide.
   const got = await ask("", ["SELECT currentUser()", "--format", "TSV"], {
-    env: { LAKE_LOGINS: join(folder, "logins", "author") },
+    env: {
+      LAKE_LOGINS: join(folder, "logins", "author"),
+      LAKE_SEALED: machineList,
+    },
   })
   assert.deepEqual([got.code, got.text], [0, "author\n"], got.err)
   const missing = await ask("", ["SELECT 1"], {
