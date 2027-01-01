@@ -9,11 +9,12 @@
  * exist only inside the test.
  */
 import type { ChildProcess } from "node:child_process"
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
 
 import type { MarketBars } from "@ktrader/core"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
@@ -239,10 +240,24 @@ async function serveSample(
  * A Postgres database to commit rules in, for the one test that takes a rule
  * to the locked weeks. Give it a database that may be thrown away: the test
  * writes a rule and its runs into it. Without one, that test is skipped.
+ * The database may be empty: the deploy step runs on it first.
  *
  *   E2E_DATABASE_URL=postgres://postgres@127.0.0.1:5432/postgres
  */
 export const DATABASE = process.env.E2E_DATABASE_URL ?? ""
+
+const DB_PACKAGE = fileURLToPath(
+  new URL("../../../packages/db", import.meta.url)
+)
+
+/** The deploy step, as `pnpm --filter @ktrader/db migrate --new-database` runs it. */
+async function migrate(url: string): Promise<void> {
+  await promisify(execFile)(
+    process.execPath,
+    ["--import", "tsx", "scripts/migrate.ts", "--new-database"],
+    { cwd: DB_PACKAGE, env: { ...process.env, DATABASE_OWNER_URL: url } }
+  )
+}
 
 export const test = base.extend<
   {
@@ -274,6 +289,8 @@ export const test = base.extend<
   ],
   databaseApp: [
     async ({ appFolder }, provide) => {
+      // A skipped test sets this up too.
+      if (DATABASE) await migrate(DATABASE)
       const app = await serveSample(appFolder, { DATABASE_URL: DATABASE })
       await provide(app)
       await app.close()

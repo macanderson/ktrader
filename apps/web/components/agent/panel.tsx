@@ -23,7 +23,7 @@ import { Approval } from "@/components/agent/approval"
 import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
 import { readAgentSettings, sendMessage, wordsOf } from "@/lib/agent/client"
-import type { AgentSettingsShown } from "@/lib/agent/provider"
+import { type AgentSettingsShown, answering } from "@/lib/agent/provider"
 import {
   ask,
   finished,
@@ -217,8 +217,7 @@ function Conversation() {
 
 /** What has to be done before the agent can answer at all. */
 function Missing({ settings }: { settings: AgentSettingsShown }) {
-  const { state } = settings.providers[settings.used].key
-  const needsKey = state === "none" || state === "unreadable"
+  const needsKey = answering(settings) === null
   if (!needsKey && settings.lacks.length === 0) return null
   return (
     <p className="mx-3 mb-3 rounded-lg bg-warn-wash px-3 py-2 text-ui">

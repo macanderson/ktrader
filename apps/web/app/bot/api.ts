@@ -364,6 +364,8 @@ export type TradeRecord =
       every: { all: RecordSums; run: RecordSums | null }
       /** The newest runs one by one, newest first. */
       runs: RunSum[]
+      /** Every series that the plan or an order of these runs names, whatever was chosen: what can be chosen. Missing from a backend older than the pages. */
+      series?: string[]
     }
 
 /** What the trades of a bot made between two days, over all its runs. `bot_report` is made of the same. */
@@ -417,6 +419,8 @@ export interface BotHistory {
         state: "ready"
         /** The newest lines that are sound, newest first. */
         entries: SignalEntry[]
+        /** The lines about an order among the newest of every contract, newest first: what the alert of a buy reads. Only where `entries` are narrowed to some contracts. */
+        orderLines?: SignalEntry[]
         /** What each signal among them cost, by the number of its line. */
         costs: SignalCost[]
         /** The line to go on before, for older ones. Null at the start of the log. Left out where no page was asked for. */

@@ -4,22 +4,15 @@
  * How each kind of field is drawn. `FIELD_RENDERERS` has one entry for every
  * kind in `lib/settings/fields.ts`; leaving one out does not compile.
  */
-import { mostOnOneTrade } from "@ktrader/core/live/risk-profile"
 import type { Profile } from "@ktrader/db"
 import { Button } from "@ktrader/ui/components/button"
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupInput,
-} from "@ktrader/ui/components/input-group"
 import { ChoiceCards } from "@ktrader/ui/kit/choice-cards"
 import { Explain } from "@ktrader/ui/kit/explain"
-import { Field, SwitchField } from "@ktrader/ui/kit/field"
-import { dollars } from "@ktrader/ui/lib/format"
+import { SwitchField } from "@ktrader/ui/kit/field"
 import { BellIcon, LockIcon, Volume2Icon } from "lucide-react"
 import * as React from "react"
 
-import { AgentProvider } from "@/components/settings/agent-provider"
+import { AgentKeys } from "@/components/settings/agent-keys"
 import { UserAvatar } from "@/components/shell/user-avatar"
 import { ThemeChoice } from "@/components/theme-switch"
 import {
@@ -28,7 +21,6 @@ import {
   useNotificationAccess,
   useSettings,
 } from "@/lib/live"
-import { amountText, parseAmount } from "@/lib/settings/fields"
 import type { CustomField, FieldType, InfoField } from "@/lib/settings/fields"
 import type { SettingField, SettingsField } from "@/lib/settings/registry"
 import { validSettings } from "@/lib/settings/values"
@@ -45,8 +37,6 @@ type FieldOf<T extends FieldType> = Extract<SettingsField, { type: T }>
 const FIELD_RENDERERS: {
   readonly [T in FieldType]: React.ComponentType<RendererProps<FieldOf<T>>>
 } = {
-  money: AmountInput,
-  percent: AmountInput,
   choice: ChoiceInput,
   switch: SwitchInput,
   info: InfoRow,
@@ -80,63 +70,6 @@ function useSetting<F extends SettingField>(field: F) {
     (value: string | number | boolean) =>
       change(validSettings({ [field.key]: value })),
   ] as const
-}
-
-/** Counts when it is done: on Enter, or when the field is left. Half an amount never sizes anything. */
-function AmountInput({
-  field,
-  isLocked,
-}: RendererProps<FieldOf<"money"> | FieldOf<"percent">>) {
-  const [value, change] = useSetting(field)
-  const [typed, setTyped] = React.useState<string | null>(null)
-  const [problem, setProblem] = React.useState<string | null>(null)
-
-  function finish(): void {
-    if (typed === null) return
-    const parsed = parseAmount(field, typed)
-    if ("problem" in parsed) return setProblem(parsed.problem)
-    setTyped(null)
-    setProblem(null)
-    if (parsed.value !== value) change(parsed.value)
-  }
-
-  return (
-    <Field label={field.label} hint={field.help} error={problem}>
-      {(control) => (
-        <InputGroup className="max-w-56 touch-target">
-          {field.type === "money" && (
-            <InputGroupAddon aria-hidden="true">$</InputGroupAddon>
-          )}
-          <InputGroupInput
-            {...control}
-            inputMode="decimal"
-            autoComplete="off"
-            enterKeyHint="done"
-            disabled={isLocked}
-            value={typed ?? amountText(field, value)}
-            onChange={(event) => {
-              setTyped(event.target.value)
-              setProblem(null)
-            }}
-            onBlur={finish}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") finish()
-              if (event.key === "Escape") {
-                setTyped(null)
-                setProblem(null)
-              }
-            }}
-            className="tabular-nums"
-          />
-          {field.type === "percent" && (
-            <InputGroupAddon align="inline-end" aria-hidden="true">
-              %
-            </InputGroupAddon>
-          )}
-        </InputGroup>
-      )}
-    </Field>
-  )
 }
 
 function ChoiceInput({ field, isLocked }: RendererProps<FieldOf<"choice">>) {
@@ -249,23 +182,12 @@ function InfoValue({
       )
     case "name":
       return <p className="text-base font-medium">{profile.name}</p>
-    case "most_at_risk":
-      return <MostAtRisk />
   }
-}
-
-function MostAtRisk() {
-  const [settings] = useSettings()
-  return (
-    <output className="text-xl display">
-      {dollars(mostOnOneTrade(settings))}
-    </output>
-  )
 }
 
 function CustomControl({ field, isLocked }: RendererProps<CustomField>) {
   // A form of its own, with a label and a hint for each of its fields.
-  if (field.control === "agent_provider") return <AgentProvider />
+  if (field.control === "agent_keys") return <AgentKeys />
   return (
     <Row field={field}>
       {field.control === "theme" ? (
