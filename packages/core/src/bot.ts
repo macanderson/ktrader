@@ -1025,7 +1025,7 @@ export interface BotStatusDetails {
   learnerOutOfMemoryTs?: number
   /** How Kalshi answers the bot's pings. In a quiet market only the answers keep a steady price fresh. */
   pings?: PingReport
-  /** Whether Kalshi's messages come in time. All bots on paper share one thread, so they say the same. */
+  /** Whether Kalshi's messages come in time. Bots on paper that share a thread say the same. */
   lateMessages?: LateMessagesReport
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
   shares?: boolean

@@ -1,5 +1,5 @@
 /**
- * What a look costs. All bots on paper share one thread with the line to Kalshi, and each of
+ * What a look costs. Bots on paper share a thread with its line to Kalshi, and each of
  * them looks up to fifty times a second. Work that every look does again makes the messages of
  * all of them late.
  */

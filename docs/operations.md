@@ -145,7 +145,8 @@ be a wrong clock.
 
 **"The paper bot hears Kalshi late", or another bot does**
 
-All bots on paper share one thread, and each bot with real money has its own. The message says for how
+Up to ten bots on paper share a thread, and each bot with real money has its own. The mail about "the
+paper bot" speaks for the first thread of paper bots only. The message says for how
 much of the time that thread had work and for how much it had a processor. `messagesFromKalshi` in
 `ktrader bot_status` has the same numbers and the longest pause of the thread in the last hour. They are about
 every connection of the thread, one for each series that its bots trade: one that is late is enough. A line that

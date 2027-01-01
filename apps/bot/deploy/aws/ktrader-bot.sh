@@ -16,7 +16,7 @@ PARTS=(apps/bot packages/contracts packages/core packages/db packages/feeds
 PROBLEM=/run/ktrader/release-problem
 # What a second bot may take while it waits for the lease, in MB. It is the sum of
 # memory.test.mjs beside this file, for as many bots as the docs promise.
-ROOM=580
+ROOM=980
 # .github/checks/bot-releases.sh names a file of its own.
 MEMORY_INFO=${MEMORY_INFO:-/proc/meminfo}
 # What the owner was told already, and the messages that wait to be sent. systemd names

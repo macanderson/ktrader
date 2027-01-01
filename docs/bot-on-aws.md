@@ -168,14 +168,13 @@ the sign of life fit into it. More needs a larger server first ("Another size of
 then a higher limit in the same file. `apps/bot/deploy/aws/memory.test.mjs` holds the sum. A new limit comes with the next
 `ktrader-bot install` or `update`: a container that runs keeps the one that it was started with.
 
-During an update two bots run at once for a minute or two. The second one starts only while
-580 MB of memory and swap are free (`ROOM` in `ktrader-bot.sh`), which is what twelve bots with
-real money take. With less, the update ends after a minute, says so, and the bot that trades
-goes on. Then look at `free -m`: a server that the bot shares needs the swap file of "On the
-recorder's server". When memory runs out, the
-process that learns is the first to go, and no bot. The status of every bot then has
-`learnerOutOfMemoryTs`, the live log of the paper bots says "Its process ran out of
-memory", and the server sends a message, once a day at most.
+During an update two bots run at once for a minute or two. The second one starts only while 980
+MB of memory and swap are free (`ROOM` in `ktrader-bot.sh`), which is what twelve bots with real
+money and fifty paper bots take. With less, the update ends after a minute, says so, and the bot
+that trades goes on. Then look at `free -m`: a server that the bot shares needs the swap file of
+"On the recorder's server". When memory runs out, the process that learns is the first to go,
+and no bot. The status of every bot then has `learnerOutOfMemoryTs`, the live log of the paper
+bots says "Its process ran out of memory", and the server sends a message, once a day at most.
 
 ## On the recorder's server
 
@@ -363,7 +362,7 @@ messages: the Bot page shows how they are. Each message names the bot.
 | may trade for less than a day                                 | The permission to trade ends soon. One that lasts until you stop the bot has no end, and no such message                               | Start the bot again on the Bot page to let it go on                                                 |
 | may no longer trade                                           | The permission has ended                                                                                                               | Start the bot again on the Bot page                                                                 |
 | has no money where it trades                                  | All of the account's cash is on another of Kalshi's exchanges, and the bot does not move it. The message has the reason                | Move it on the page that the message names, or put the reason right. The bot goes on by itself      |
-| hears Kalshi late                                             | Kalshi's messages came too late for more than a minute in all, so the bot may miss trades. The paper bot speaks for all on paper       | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| hears Kalshi late                                             | Kalshi's messages came too late for more than a minute in all, so the bot may miss trades. The paper bot speaks for its thread only    | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | hears Kalshi in time again                                    | None came late for an hour                                                                                                             | Nothing                                                                                             |
 | the bots were started again                                   | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour    | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
 | the bot's server has started again                            | The whole server has started again, and the bots with it                                                                               | Nothing                                                                                             |

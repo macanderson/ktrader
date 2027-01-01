@@ -109,7 +109,7 @@ printf '#!/bin/bash\ncat "$STATE/recorder"\nprintf "\\n200"\n' >"$folder/bin/cur
 # The free memory: enough for a second bot, from both lines together.
 export MEMORY_INFO=$folder/meminfo
 memory() { printf 'MemTotal: 1900000 kB\nMemFree: 1 kB\nMemAvailable: %s kB\nSwapFree: %s kB\n' "$1" "$2" >"$MEMORY_INFO"; }
-memory 400000 200000
+memory 820000 200000
 # A moment between two decisions of the bot.
 # shellcheck disable=SC2016
 printf '#!/bin/bash\n[[ $1 != +%%-S ]] || { echo 20 && exit; }\nexec /usr/bin/date "$@"\n' >"$folder/bin/date"
@@ -475,7 +475,7 @@ is "$(in_use)" b
 none "systemctl (start|enable|disable) ktrader-bot@|systemctl stop ktrader-bot@b"
 
 echo "Without room for a second bot none is started, and the page says why."
-memory 400000 190000
+memory 820000 180000
 : >"$CALLS"
 if /usr/local/bin/ktrader-bot update "$fourth" 2>"$folder/said"; then
   echo "It must say that there is no room."
@@ -494,9 +494,9 @@ is "$(grep -c "too little free memory" "$STATE/told")" 1
 none "systemctl (start|enable|disable) ktrader-bot@|systemctl stop ktrader-bot@b"
 
 echo "Memory that is taken for less than a minute keeps no update away."
-memory 400000 200000
+memory 820000 200000
 mv "$MEMORY_INFO" "$STATE/meminfo-later"
-memory 400000 190000
+memory 820000 180000
 echo 50 >"$STATE/busy"
 /usr/local/bin/ktrader-bot update "$fourth"
 test ! -e "$STATE/busy"

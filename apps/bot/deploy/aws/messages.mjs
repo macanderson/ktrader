@@ -392,7 +392,7 @@ function newsOfBot(id, { status, before, startedTs, ...facts }, memory, now) {
     ])
 
   // Late ones come in spells. One message stands for all of them until an hour went well.
-  // All bots on paper share a thread, so what the bot `paper` says here holds for each of them.
+  // What the bot `paper` says here holds for each bot on paper of its thread (`PAPER_BOTS_A_THREAD`).
   const { spell } = status.lateMessages ?? { spell: null }
   const lateTs = spell?.lastTs ?? 0
   // A bot that is silent, or too old to say it, does not say that all is well.
