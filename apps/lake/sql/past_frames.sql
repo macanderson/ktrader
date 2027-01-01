@@ -3,11 +3,11 @@
 -- past_candles.sql and past_notes.sql: together they give one row for each line.
 --
 -- In: `raw_lines (src_key String, src_line UInt32, node String, line String)`, a view or a
--- table over raw files as `LineAsString`, as apps/lake/sql and apps/lake/reference read it.
+-- table over raw files as `LineAsString`, as every file of this folder reads it.
 -- `src_key` holds the file's `stream=<s>` part, `src_line` counts from 1.
 --
 -- `msg` is cut out of the line and not parsed, so it is Kalshi's object byte for byte: a JSON
--- function would write numbers and escapes anew. ../raw.go writes `msg` last for that.
+-- function would write numbers and escapes anew. ../past/raw.go writes `msg` last for that.
 CREATE OR REPLACE VIEW past_frames AS
 SELECT
     src_key,
@@ -29,7 +29,7 @@ SELECT
     recv_ns = 0 OR type = '' AS unreadable,
     -- A trade or a candle counts only with an object as `msg`, at the end of the line.
     msg_at > 0 AND isValidJSON(msg) AND JSONType(msg) = 'Object' AND JSONExtractRaw(frame, 'msg') != '' AS whole,
-    -- The stream decides first, then the type, as in apps/lake/sql/frames.sql.
+    -- The stream decides first, then the type, as in frames.sql.
     multiIf(
         unreadable, 'notes',
         stream = 'past-trades' AND type = 'trade' AND whole, 'trades',

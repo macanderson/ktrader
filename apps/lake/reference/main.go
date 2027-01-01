@@ -6,7 +6,7 @@
 // holds. pass.go a list whole, or only what changed. named.go markets by name (`cover`).
 // live.go games in play. state.go what has been asked. segment.go files on disk. store.go
 // the bucket. health.go the two pages on the local port. main.go joins them.
-// `sql/` turns the lines into the tables `ref_*`.
+// `../sql/ref_*.sql` turns the lines into the tables `ref_*`.
 package main
 
 import (

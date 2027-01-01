@@ -46,7 +46,7 @@ func exchange(t *testing.T) (*fakeKalshi, []string) {
 }
 
 // The proof of package S5: "every ticker in one day's trades has a row in ref_markets". The
-// tables are made of the lines by `sql/` (sql_test.go runs that on these very files), so here
+// tables are made of the lines by `../sql` (sql_test.go runs that on these very files), so here
 // every traded ticker must have a line that holds Kalshi's object byte for byte.
 func TestEveryTradedTickerHasItsMarket(t *testing.T) {
 	fake, traded := exchange(t)

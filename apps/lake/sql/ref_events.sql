@@ -1,14 +1,14 @@
 -- ref_events: one row for each event that Kalshi's REST API gave, as it was at that moment.
 -- A row is a line, not a version: the same event_ticker comes again whenever an answer named it again,
--- changed or not (../README.md, "Tables"). The newest is `argMax(<column>, recv_ns)` by `event_ticker`,
+-- changed or not (../reference/README.md, "Tables"). The newest is `argMax(<column>, recv_ns)` by `event_ticker`,
 -- and versions are counted as `uniqExact(event_ticker, body)`, never as `count()`.
 --
 -- Reads `raw_lines (src_key String, src_line UInt32, node String, line String)`: the lines of
--- files below `rest/v1/`, as `LineAsString`. `../lists.go` says what a line holds.
+-- files below `rest/v1/`, as `LineAsString`. `../reference/lists.go` says what a line holds.
 -- Columns carry Kalshi's own field names. `body` is the object byte for byte. `extra` is a
 -- JSON object of the fields that have no column: a field that Kalshi adds lands there. Its
 -- values are written anew by ClickHouse (`2.50` becomes `2.5`), `body` has them as sent.
--- `../sql_test.go` checks every column against the object of this kind in `../madeup_test.go`.
+-- `../reference/sql_test.go` checks every column against the object of this kind in `../reference/madeup_test.go`.
 WITH
     substring(line, position(line, '\t') + 1) AS frame,
     -- Cut out, not parsed: a JSON function would write numbers and escapes anew.

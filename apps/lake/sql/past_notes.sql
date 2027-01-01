@@ -1,6 +1,6 @@
 -- Rows of `notes` (the fixed contract of the all-data spec) from the streams `past-trades` and
 -- `past-candles`: every line that is no trade and no candle. Run past_frames.sql first.
--- Columns and names are those of apps/lake/sql/notes.sql. `event` says which it is:
+-- Columns and names are those of notes.sql. `event` says which it is:
 --   the walk's own line (`"type":"tape"`): its event. `window` stands at the end of each file
 --     with the hour, the rows and the pages, and for the first hour of a day of candles with
 --     the markets that have no candle anywhere (`without_candles`);

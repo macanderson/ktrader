@@ -2,7 +2,7 @@
 
 A Go process that walks through Kalshi's public REST API, oldest first: every trade of every
 market, hour by hour, and behind it the one-minute candles of each market that traded or
-that the day's list names, day by day. It stores each object unchanged below `rest/v1/`, and `sql/` turns the lines into rows of
+that the day's list names, day by day. It stores each object unchanged below `rest/v1/`, and `../sql/past_*.sql` turns the lines into rows of
 `trades` and `candles_1m`. It needs no key, places no order and holds no market logic.
 `walk.go` maps the files. A module of its own, so that it builds without the rest of `apps/lake`.
 
@@ -11,7 +11,7 @@ Order books of the past are not here: Kalshi does not publish them.
 
 Prove it: `go test ./...` in this folder, with `clickhouse` in PATH or named in `CLICKHOUSE`
 (the version that the job `lake-past` of `.github/workflows/ci.yml` installs). Without it the
-tests of `sql/` are skipped, and with `CI` set they fail instead.
+tests of the SQL are skipped, and with `CI` set they fail instead.
 
 ## What is asked
 
@@ -118,8 +118,9 @@ tape and as `apps/lake/reference` writes below `rest/v1/`.
 
 ## Tables
 
-Run `sql/past_frames.sql` first, over
-`raw_lines (src_key String, src_line UInt32, node String, line String)` as `apps/lake/sql`
+The first three files lie in `../sql`, where the loader takes them from, and the others in `sql/`.
+Run `../sql/past_frames.sql` first, over
+`raw_lines (src_key String, src_line UInt32, node String, line String)` as `../sql/README.md`
 describes it. Then each file is one `SELECT` without `;`, to stand in brackets.
 
 | File               | Gives rows of                                                         | From lines                          |
@@ -139,7 +140,7 @@ describes it. Then each file is one `SELECT` without `;`, to stand in brackets.
 - `candles_1m` is not in the fixed contract of the all-data spec yet. Its columns beside the
   common ones: `ticker`, `end_ts`, `bid_` and `ask_` with `open`, `low`, `high`, `close`,
   `price_` with those four and `mean`, `previous`, then `volume`, `open_interest`.
-  `sql/past_candles.sql` has their order. `ts_ms` is the start of the minute.
+  `../sql/past_candles.sql` has their order. `ts_ms` is the start of the minute.
 - The tape has the same trades from 30 December 2026 on. Join by `trade_id`.
 
 ## The check

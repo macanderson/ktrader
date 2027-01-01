@@ -2,7 +2,7 @@
 
 A Go process that asks Kalshi's public REST API for every series, event, market and
 milestone with all fields, and for the live data of games in play, and stores each object
-unchanged. Then `sql/` turns the lines into the tables `ref_*`. It needs no key, places no
+unchanged. Then `../sql/ref_*.sql` turns the lines into the tables `ref_*`: the loader runs them. It needs no key, places no
 order and holds no market logic. `main.go` maps the files. A module of its own, so that it
 builds without the rest of `apps/lake`.
 
@@ -61,7 +61,7 @@ stream that got lines. One line is `<receive time in ns>\t<JSON>`, as on the tap
 
 ## Tables
 
-One file in `sql/` for each table: a `SELECT` over
+One file `../sql/<table>.sql` for each table: a `SELECT` over
 `raw_lines (src_key String, src_line UInt32, node String, line String)`, the lines of the
 files as `LineAsString`. Empty lines are skipped, as the tape's files need it.
 
@@ -72,7 +72,7 @@ files as `LineAsString`. Empty lines are skipped, as the tape's files need it.
 | `ref_markets`    | `market`             | `ticker, recv_ns`       |
 | `ref_milestones` | `milestone`          | `id, recv_ns`           |
 | `ref_live`       | `live_data`          | `milestone_id, recv_ns` |
-| `notes`          | `tape`, four events  | `recv_ns`               |
+| `notes`          | every other          | `stream, recv_ns`       |
 
 - A row is one line: the object as one answer gave it at `recv_ns`. It is not one version.
   The same version comes in several rows: about three times from the lists of changes, which
@@ -91,10 +91,10 @@ files as `LineAsString`. Empty lines are skipped, as the tape's files need it.
 - `via` is `from` of the line. `series` of `ref_markets` is the ticker up to its first `-`.
 - `body` is the object byte for byte. `extra` is a JSON object of the fields without a
   column, written anew by ClickHouse (`2.50` becomes `2.5`). `{}` when Kalshi sent nothing new.
-- `sql/notes.sql` makes rows of the lake's table `notes` out of the events `page`, `failed`,
-  `refused` and `unknown`. `sql/notes_sealed.sql` takes every line that is left, for the sealed
-  `notes`. So each non-empty line is one row of one of these tables. Never run
-  `apps/lake/sql` over these files: it knows none of their types and sends every market to
+- `../sql/ref_notes.sql` makes rows of the lake's table `notes` out of every line that is left. The
+  events that `ref_open_note` names (`../sql/ref_frames.sql`) are open, every other row goes to the
+  sealed `notes`. So each non-empty line is one row of one of these tables. Never run
+  `../sql/notes.sql` over these files: it knows none of their types and sends every market to
   `notes`.
 
 `sql/missing_ref_markets.sql` names the tickers of one day's trades without a row in
@@ -117,7 +117,7 @@ loader sends to `v1-sealed/`:
   `ref_events` and by `ticker` of `ref_series` (its `volume_fp` adds up sealed days);
 - a row of any `ref_*` whose `body` names a sealed series in another place. A combo does, in
   `mve_selected_legs`, and `yes_settlement_value_dollars` of a leg is that market's result;
-- every row of `sql/notes_sealed.sql`, whatever it holds. What stood beside a list (`unlisted`)
+- every row of `../sql/ref_notes.sql` that `ref_open_note` does not name, whatever it holds. What stood beside a list (`unlisted`)
   may be markets with their results, and no column says so. Only `loader` reads it.
 
 This program logs counts and names of fields, and never an object.
@@ -182,6 +182,6 @@ The machine's role needs `s3:PutObject` below `rest/v1/` of the bucket and nothi
 env -i HOME="$HOME" PATH="$PATH" CI=1 go test -race ./...
 ```
 
-Every object in `madeup_test.go` and in the tests is made up. `sql_test.go` runs the files of
-`sql/` in ClickHouse: the program `clickhouse` in `PATH`, or its path in `CLICKHOUSE`. With
+Every object in `madeup_test.go` and in the tests is made up. `sql_test.go` runs
+`../sql/ref_*.sql` and `sql/` in ClickHouse: the program `clickhouse` in `PATH`, or its path in `CLICKHOUSE`. With
 `CI` set a missing ClickHouse fails the tests, without it they are skipped with a note.
