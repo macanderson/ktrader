@@ -184,6 +184,12 @@ door
 # session's document runs asks as the login of that document, with that login's password alone.
 purpose="a first boot on a made-up machine"
 question="SELECT currentUser(), count() FROM lake.quotes"
+# A machine that was told of no series to keep shut answers nobody. The list is a file of
+# macanderson/ktrader-data that is handed to the machine: here a made-up one stands for it.
+said=$(inside lake ask "$question" --format TSV --purpose "$purpose" 2>&1) && fail "lake ask answered on a machine without a list of sealed series: $said"
+grep -q "no list of the series that are kept shut" <<<"$said" || fail "lake ask has to say that the machine has no list of sealed series, and said: $said"
+docker cp --quiet "$root/apps/lake/ask/made-up-sealed.tsv" "$name:/etc/ktrader/sealed.tsv"
+inside chmod 0644 /etc/ktrader/sealed.tsv
 [[ $(inside lake ask "$question" --format TSV --purpose "$purpose") == $'author\t1' ]] ||
   fail "lake ask on the server has to ask as author, who gets the old row alone: $(inside lake ask "$question" --format TSV --purpose "$purpose" 2>&1)"
 for pair in author:judge author:loader judge:author judge:loader; do

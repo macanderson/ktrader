@@ -102,6 +102,11 @@ The role that a caller comes with decides its login, and nothing in its command 
 A policy allows a session on this machine with its one document, and the machine's id. It allows no session
 without a document, so no shell, and no login is `loader`. A role with both policies reads as `author`.
 
+`lake ask` answers nobody on a machine without the list of the series that are kept shut:
+`/etc/ktrader/sealed.tsv`, which both users read (`apps/lake/ask/README.md`, "Sealed rows"). The list is a
+file of `macanderson/ktrader-data` and no part of this repository. Nothing in this root puts it on the
+machine: `install.sh` cannot have it, and `tests/boot.sh` copies a made-up one there.
+
 This root gives neither policy to anybody. Attach `ktrader-lake-ask-author` to the role that cloud sessions
 come with, and `ktrader-lake-ask-judge` to the role of the runner that does first readings of a study and
 gives back numbers, where those roles are made: `terraform/run.sh lake output ask_policies` has both names.

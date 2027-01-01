@@ -485,8 +485,9 @@ test("the program on the server answers nobody without the list of sealed series
   const head = "series\tfrom\topens_when\tsource"
   const good =
     "KXMADEUP15M\t2028-03-01T00:00:00Z\ta made-up test has run\ta made-up plan"
+  let lists = 0
   const list = (text) => {
-    const path = join(folder, "etc", "a-list.tsv")
+    const path = join(folder, "etc", `a-list-${++lists}.tsv`)
     writeFileSync(path, text)
     return path
   }

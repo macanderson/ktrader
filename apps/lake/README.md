@@ -3,14 +3,14 @@
 Everything that the recorders keep (`apps/tape`) becomes rows: Parquet in a bucket for good, and the
 newest months on the fast disk of one ClickHouse server. This page is for whoever wants to ask it.
 
-| Folder       | Holds                                                                                |
-| ------------ | ------------------------------------------------------------------------------------ |
-| `sql/`       | Raw lines of the tape into rows: one `SELECT` a table, and what each column holds    |
-| `reference/` | Kalshi's series, events and markets over REST, and their tables `ref_*`              |
-| `past/`      | Kalshi's trades and candles from before the tape                                     |
-| `door/`      | The three logins, and which rows each may read                                       |
-| `ask/`       | `lake ask`: a question from a cloud session to the server. The list of sealed series |
-| `testdata/`  | Made-up frames of every kind. No real data lies in this repository                   |
+| Folder       | Holds                                                                             |
+| ------------ | --------------------------------------------------------------------------------- |
+| `sql/`       | Raw lines of the tape into rows: one `SELECT` a table, and what each column holds |
+| `reference/` | Kalshi's series, events and markets over REST, and their tables `ref_*`           |
+| `past/`      | Kalshi's trades and candles from before the tape                                  |
+| `door/`      | The three logins, and which rows each may read                                    |
+| `ask/`       | `lake ask`: a question from a cloud session to the server. How a row is sealed    |
+| `testdata/`  | Made-up frames of every kind. No real data lies in this repository                |
 
 The server, its bucket and its alarms: `terraform/live/lake/README.md`.
 
