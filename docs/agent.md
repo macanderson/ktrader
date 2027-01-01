@@ -186,6 +186,10 @@ of changes keeps them with it. `registry.test.ts` names every change that asks f
 has instead. A person's click gives none, and the page then shows none. A change from before says
 "No reason recorded". Never make a reason up for one.
 
+**What came of it.** Beside what an agent expected of a change to a bot stands how the bot's account
+grew in the week after it (`change-results.ts`, `packages/core/src/capture/growth-between.ts`). All that
+the bot made in that time is in it, so it is no proof that the change did it.
+
 `changes_list` (`change-log.ts`) keeps nothing of its own. It joins the changes by agents, the
 commands that a person gave a bot, what a person changed on the list of bots, and the strategy
 versions that were published. `app/strategies/published.ts` has the day

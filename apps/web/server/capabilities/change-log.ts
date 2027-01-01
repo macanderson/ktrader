@@ -25,6 +25,7 @@ import {
   type CatalogVersion,
 } from "@ktrader/core/strategy/catalog"
 import {
+  type Db,
   type DocumentStore,
   ownerOfBot,
   type Page,
@@ -43,6 +44,11 @@ import { commandWords } from "../../app/bot/words"
 import { PUBLISHED, type Published } from "../../app/strategies/published"
 import { logError } from "../log"
 
+import {
+  type Changed,
+  type ChangeResult,
+  changeResults,
+} from "./change-results"
 import { givenBy } from "./given-commands"
 import { type Readers, yes } from "./handler"
 import { at } from "./plain"
@@ -74,6 +80,8 @@ export interface LoggedChange {
   expectedPercentADay: number | null
   /** The id of the experiment it follows from. */
   experiment: string | null
+  /** What the bot made in the week after it. Null where nobody said what was expected, for no bot, and within a day of it. */
+  since: ChangeResult | null
 }
 
 export interface ChangeLog {
@@ -96,6 +104,7 @@ const NOT_SAID = {
   expected: null,
   expectedPercentADay: null,
   experiment: null,
+  since: null,
 }
 const UNRECORDED = { ...NOT_SAID, reason: NO_REASON }
 
@@ -122,6 +131,7 @@ const byAgent = (
     state:
       state === "done" ? "done" : state === "running" ? "unknown" : "not_done",
     outcome: one.outcome,
+    since: null,
     ...(whyOf(one.input) ?? (asksWhy(one.capability) ? UNRECORDED : NOT_SAID)),
   }
 }
@@ -199,6 +209,8 @@ export const byPosition = (a: Position, b: Position): number =>
 /** One record has never had this many entries in the same millisecond. */
 const AT_ONE_MOMENT = 20
 
+const NO_RESULTS =
+  "The database did not answer, so what came of the changes is missing here. Load them again in a minute."
 const MISSING =
   "File storage did not answer, so some changes are missing here. Load them again in a minute."
 const damagedWords = (what: string): string =>
@@ -212,7 +224,14 @@ export async function readChangeLog(
     viewer,
     now,
     caller,
-  }: { store: DocumentStore; viewer: Viewer; now: number; caller: Caller }
+    openDb,
+  }: {
+    store: DocumentStore
+    viewer: Viewer
+    now: number
+    caller: Caller
+    openDb: () => Promise<Db | null>
+  }
 ): Promise<ChangeLog> {
   const cursor = readCursor(before)
   const problems = new Set<string>()
@@ -281,9 +300,37 @@ export async function readChangeLog(
     .flat()
     .filter(isOlder)
     .sort(byPosition)
-  return {
-    page: toPage(found.slice(0, most + 1), most, ({ ts, id }) => ({ ts, id })),
-    problems: [...problems],
+  const page = toPage(found.slice(0, most + 1), most, ({ ts, id }) => ({
+    ts,
+    id,
+  }))
+  const rows = await withResults(page.rows, async (changed) => {
+    const db = await openDb()
+    return db && changeResults(changed, { db, store, viewer, now })
+  }).catch((error: unknown) => {
+    logError("reading what came of the changes", error)
+    problems.add(NO_RESULTS)
+    return page.rows
+  })
+  return { page: { ...page, rows }, problems: [...problems] }
+
+  /** Beside every expectation of a bot what the bot then made. */
+  async function withResults(
+    changes: LoggedChange[],
+    read: (changed: Changed[]) => Promise<(ChangeResult | null)[] | null>
+  ): Promise<LoggedChange[]> {
+    const asked = changes.flatMap((one) => {
+      const bot = bots.find(({ id }) => id === one.bot?.id)
+      return bot && one.expected !== null && one.state === "done"
+        ? [{ id: one.id, ts: one.ts, bot }]
+        : []
+    })
+    if (asked.length === 0) return changes
+    const results = await read(asked)
+    return changes.map((one) => ({
+      ...one,
+      since: results?.[asked.findIndex(({ id }) => id === one.id)] ?? null,
+    }))
   }
 }
 
@@ -291,7 +338,13 @@ export const changeReaders: Pick<Readers, "changes_list"> = {
   async changes_list({ before, most }, { viewer, tools }) {
     const { page, problems } = await readChangeLog(
       { before, most },
-      { store: tools.store, viewer, now: tools.now(), caller: "agent" }
+      {
+        store: tools.store,
+        viewer,
+        now: tools.now(),
+        caller: "agent",
+        openDb: tools.openDb,
+      }
     )
     // The changes come last: a model is given the beginning of a long answer only (`forModel`).
     return yes({

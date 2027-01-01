@@ -1,4 +1,5 @@
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
+import { Explain } from "@ktrader/ui/kit/explain"
 import { Panel } from "@ktrader/ui/kit/panel"
 import {
   CircleCheckIcon,
@@ -138,7 +139,7 @@ function ChangeRow({
 
 /** Why it was made and what was expected of it. Nothing for a click of a person, who is not asked. */
 function Why({
-  change: { reason, expected, expectedPercentADay, experiment },
+  change: { reason, expected, expectedPercentADay, experiment, since },
   isPractice,
 }: {
   change: LoggedChange
@@ -150,6 +151,21 @@ function Why({
     {
       label: "Expected growth",
       value: expectedPercentADay !== null && growthWords(expectedPercentADay),
+    },
+    {
+      label: "Since then",
+      value: since !== null && (
+        <>
+          {growthWords(since.percentADay)}, over {since.days}{" "}
+          {since.days === 1 ? "day" : "days"} and {since.trades}{" "}
+          {since.trades === 1 ? "trade" : "trades"}
+          <Explain about="Since then" className="ml-1">
+            How the account of the bot grew in the week after the change, or up
+            to now. Everything that the bot made in that time is in it, also
+            after another change. Few trades say little.
+          </Explain>
+        </>
+      ),
     },
     {
       label: "Experiment",

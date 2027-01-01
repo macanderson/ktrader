@@ -136,6 +136,7 @@ export const practiceChanges: ChangesPage = {
       expected: "Fewer rounds that fall back before the result.",
       expectedPercentADay: 0.3,
       experiment: "sample-early-exit",
+      since: { percentADay: 0.21, days: 3.5, trades: 64 },
     },
     {
       id: "version/sample@2",
@@ -151,6 +152,7 @@ export const practiceChanges: ChangesPage = {
       expected: null,
       expectedPercentADay: null,
       experiment: null,
+      since: null,
     },
     {
       id: "bot/paper/sample-2",
@@ -166,6 +168,7 @@ export const practiceChanges: ChangesPage = {
       expected: null,
       expectedPercentADay: null,
       experiment: null,
+      since: null,
     },
   ],
 }

@@ -23,6 +23,7 @@ const NOT_SAID = {
   expected: null,
   expectedPercentADay: null,
   experiment: null,
+  since: null,
 }
 
 /** After every version of the catalog was published, so that the newest changes are this test's. */
@@ -85,7 +86,13 @@ const logOf = (
 ) =>
   readChangeLog(
     { before: asked.before ?? null, most: asked.most ?? 10 },
-    { store: tools.store, viewer: OWNER, now: tools.now(), caller }
+    {
+      store: tools.store,
+      viewer: OWNER,
+      now: tools.now(),
+      caller,
+      openDb: tools.openDb,
+    }
   )
 const idsOf = async (...asked: Parameters<typeof logOf>): Promise<string[]> =>
   (await logOf(...asked)).page.rows.map(({ id }) => id)
