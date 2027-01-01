@@ -26,17 +26,21 @@ tests of `sql/` are skipped, and with `CI` set they fail instead.
 - **Trades.** An hour before Kalshi's cutoff is in the archive, one after it on the live
   endpoint. Within seven days of the cutoff both are asked and a trade counts once, by
   `trade_id`: Kalshi copies before it deletes and moves the cutoff without notice.
-- **The edges of an hour.** `min_ts` and `max_ts` are whole seconds and both count. Kalshi does
-  not say whether a trade at 12:59:59.7 is "at or before 12:59:59". So an hour is asked up to
-  and with 13:00:00, and a trade less than a second outside [12:00, 13:00) by `created_time` is
-  left for the hour next to it. The hour's note counts those as `edge`.
-- **A trade of another hour.** Kalshi does not say that `min_ts` and `max_ts` are compared with
-  `created_time`. A trade that comes for an hour and lies a second or more outside it would
-  come for no other request: it is kept in that hour's file, and the note counts it as
-  `outside`. This was not seen from Kalshi. Its row has the right time, since `ts_ms` is made
-  from `created_time`.
+- **The edges of an hour.** An hour is asked with `min_ts` 12:00:00 and `max_ts` 13:00:00, and
+  every trade that comes is kept in the hour's file. Kalshi's documents say of the two only that
+  they are seconds, "at or after" and "at or before", and not which time of a trade they are
+  compared with. Seen on 1 January 2027 on both endpoints, in the 514 trades of six requests: it is
+  `created_time` with its fraction. Asked up to second 1, trades came until 0.98 and none
+  after 1.00, and asked from second 1 on they began at 1.00. So a trade on 13:00:00 sharp comes
+  for two hours and stands in both files. What was seen is no promise, and the walk does not
+  need it: a trade that Kalshi files under another time than its `created_time` comes for one
+  hour only, and is kept there too.
+- **Count a `trade_id` once.** That follows from the line above, for the files and for `trades`.
+  The hour's note counts the trades outside [12:00, 13:00) by `created_time`: `edge` by less
+  than a second, `outside` by more. Their rows have the right time, since `ts_ms` is made from
+  `created_time`. `outside` was not seen from Kalshi.
 - **Candles.** For each UTC day that is at most `PAST_CANDLE_DAYS` old, once its 24 hours of
-  trades are stored: the markets with a trade on that day, read from those files, and the
+  trades are stored: the markets with a trade on that day by its `created_time`, and the
   markets of the day's list when the store has one ("The list of a day's markets"). Nothing in a
   trade says whether its market is archived. A day up to 40 days old asks the batch first and
   the archive for what the batch lacked; an older day the other way round. The batch was seen
@@ -76,9 +80,11 @@ lake ask "$(cat sql/day_markets.sql)" --param_day=2026-11-03 | past markets 2026
   the markets that its lists lacked. A market with a stored trade that the list lacks fails the
   day: such a list may lack others.
 - **What it costs.** A market on the list without a stored trade costs a request like any
-  other: a sixth of a batch for a young day, a request of 50 tokens for an old one. A quiet
-  market has no candle, or a few without volume. How many markets a day's list names was not
-  measured: count them before a list is stored for the whole past.
+  other. When it has a candle in the first place that is asked: a sixth of a batch, about 8
+  tokens, for a young day, and 50 for an old one. A quiet market without a candle is asked in
+  both places, whatever the age of the day: about 58 tokens, so at 100 tokens a second 1,000 of
+  them take almost ten minutes. How many markets a day's list names was not measured: count
+  them before a list is stored for the whole past.
 - A list without a ticker is a list: it says that no market could trade.
 
 ## Format
@@ -96,8 +102,9 @@ tape and as `apps/lake/reference` writes below `rest/v1/`.
   minute starts. `end_period_ts` is the end of the minute.
 - The last line of every file is the walk's own: `{"type":"tape","event":"window",...}` with
   `stream`, `start`, `end`, `rows`. For trades also `pages`, `sources`, `cutoff`, `unreadable`
-  (trades without a `trade_id` or a time, kept as they came), `edge` (left for the hour next
-  to it) and `outside` (kept, though of another hour). For the first hour of a day of candles
+  (trades without a `trade_id` or a time, kept as they came), `edge` and `outside` (of `rows`,
+  those of another hour, "What is asked"). For candles also `walk`, a name made by chance that
+  the 24 files of one day share when one walk wrote them all. For the first hour of a day of candles
   also `markets` (with a stored trade) and `without_candles` (of those, with no candle
   anywhere), and when the day had a list `listed` (markets on it) and `not_listed` (markets
   with a stored trade that it lacks).
@@ -137,21 +144,37 @@ describes it. Then each file is one `SELECT` without `;`, to stand in brackets.
 
 ## The check
 
-`past check <UTC day>` reads the 48 files of a day and compares, market by market, the
-contracts in the trades with the volume in Kalshi's candles. The differences are added up,
-whichever way they point. The day passes when all of this holds, and ends with 1 otherwise:
+`past check <UTC day>` reads the 48 files of a day, and the trades in the files of the hour
+before and the hour after when they are there. It compares, market by market, the contracts in
+the trades with the volume in Kalshi's candles. The differences are added up, whichever way
+they point. A trade counts on the day of its `created_time`, and once by market and `trade_id`.
+One without a `trade_id` cannot be told from another, so each line of it counts. The day passes
+when all of this holds, and ends with 1 otherwise:
 
 - the differences are at most 0.1% of the volume. The markets that are apart are named;
-- no hour lacks a file;
+- no hour lacks a file, and each file ends with its note;
 - the candles were asked with the list of the day's markets, and every market with a stored
   trade is on it. Otherwise a market whose trades are all missing would not be seen;
-- every trade has a count and every candle a volume that is text with two decimals, which is
-  what the columns hold, and every line is a trade, a candle or a note of the walk. The check
+- one walk wrote all 24 files of candles. A run that asks a day again replaces them one after
+  another. When it ends in between, the list may not count for the files that are still old:
+  run the day again;
+- every trade has a time, and a count that is the same wherever the trade stands;
+- every count and every volume is text with two decimals and no needless zero in front, from
+  0.00 to 4611686018427.38, and every line is a trade, a candle or a note of the walk. The check
   says how many are not. They are in no sum.
 
-`sql/check_day.sql` says the same from the tables, column for field, and a test holds the two
-together. One difference: a trade of another hour (`outside`) that lies in another day counts
-for the day of its file here and for the day of its `created_time` there.
+`sql/check_day.sql` says the same from the tables, column for field. Tests hold the two together
+for each case above. They differ where one sees what the other cannot, or reads less strictly:
+
+- The tables have the tape's trades too. One that only the tape has counts in SQL and is missing
+  in the files, and one without a `trade_id` counts in SQL for REST and again for the tape.
+- A trade that Kalshi gave for an hour far from its own day is in SQL's sum for its day. The
+  files of that day do not have it, so there the day is apart by it.
+- SQL takes a `created_time` in any form that ClickHouse reads, the files only RFC 3339. In
+  another form the trade has no time there, and the day does not pass.
+
+The check keeps a key and the count of each trade of the day in memory: 640 MB for ten million
+made-up trades. How many a real day has was not counted here.
 
 A day older than `PAST_CANDLE_DAYS` has no candles and cannot be checked this way.
 

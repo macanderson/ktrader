@@ -18,9 +18,9 @@ const nearCutoff = 7 * day
 // Every trade that Kalshi gives for the hour is kept in the hour's file, also one whose
 // `created_time` lies outside [from, to). Kalshi's documents do not say which time of a trade
 // `min_ts` and `max_ts` are compared with. On 1 January 2027 it was `created_time` with its
-// fraction, both ends included, for each of 500 trades on both endpoints (README.md, "The edges
-// of an hour"). That is no promise: a trade that is left for the hour next to it is lost when
-// that hour's request does not give it. So the file of the next hour can hold the same trade
+// fraction, for each of 514 trades on both endpoints (README.md, "The edges of an hour"). That
+// is no promise: a trade that is left for the hour next to it is lost when that hour's request
+// does not give it. So the file of the next hour can hold the same trade
 // again, and whoever counts trades counts a `trade_id` once (check.go, sql/check_day.sql).
 //
 // The note says how many lie outside: `edge` by less than a second, `outside` by more. Their
