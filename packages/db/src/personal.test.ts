@@ -117,7 +117,12 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
     personal.registerExperiment(
       db,
       who,
-      experimentWish({ title: `person ${n}`, variation: { n } }),
+      experimentWish({
+        title: `person ${n}`,
+        // A count of both people would be the same for each of them otherwise.
+        subject: `person-${n}`,
+        variation: { n },
+      }),
       NOW + n
     ),
   recordExperimentResult: (who, n) =>
@@ -165,7 +170,11 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   listEquity: (who) => personal.listEquity(db, who, "run-1"),
   listDeletedRuns: (who) => personal.listDeletedRuns(db, who),
   findExperimentClash: (who, n) =>
-    personal.findExperimentClash(db, who, experimentWish({ variation: { n } })),
+    personal.findExperimentClash(
+      db,
+      who,
+      experimentWish({ subject: `person-${n}`, variation: { n } })
+    ),
   readExperiment: (who) =>
     personal.readExperiment(db, who, experimentWish().id),
   listExperiments: (who) => personal.listExperiments(db, who),
