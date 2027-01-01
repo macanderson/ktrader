@@ -108,17 +108,21 @@ const weekOf = (
   NONE,
 ]
 
-/** Christmas and New Year, when currencies and metals close at 5 PM on the eve. */
-const YEAR_END: Timetable["days"] = {
-  "2026-12-24": UNTIL_FIVE,
-  "2026-12-25": NONE,
+/** New Year, when currencies and metals close at 5 PM on the eve. */
+const NEW_YEAR: Timetable["days"] = {
   "2026-12-31": UNTIL_FIVE,
   "2027-01-01": NONE,
 }
+/** With Christmas, which most of them keep the same way. */
+const YEAR_END: Timetable["days"] = {
+  "2026-12-24": UNTIL_FIVE,
+  "2026-12-25": NONE,
+  ...NEW_YEAR,
+}
 
 /**
- * `FX.*` of Pyth close on these days alone. In 2027 Christmas is a Saturday and both eves are
- * Fridays, so that year adds no day.
+ * The currencies of Pyth that follow New York close on these days alone. In 2027 Christmas
+ * is a Saturday and both eves are Fridays, so that year adds no day.
  */
 const CURRENCY_DAYS: Omit<PriceCalendar, "week"> = {
   days: YEAR_END,
@@ -137,6 +141,12 @@ const CURRENCIES_WITH_BREAK: PriceCalendar = {
   week: weekOf([[SIX_PM, MIDNIGHT]], WITH_BREAK, UNTIL_FIVE),
   ...CURRENCY_DAYS,
 }
+
+/** The Thai baht is made on Christmas as on any other day: `FX.USD/THB` closes for New Year alone. */
+const THAILAND: PriceCalendar = { ...CURRENCIES, days: NEW_YEAR }
+
+/** So is the Turkish lira, `FX.USD/TRY`. */
+const TURKEY: PriceCalendar = { ...CURRENCIES_WITH_BREAK, days: NEW_YEAR }
 
 /** The Brazilian real: 8 AM to 5 PM. On both eves the charts stood still all day. */
 const BRAZIL: PriceCalendar = {
@@ -226,7 +236,7 @@ const SHANGHAI: PriceCalendar = {
   ]),
   through: "2027-12-31",
   documents: [
-    "China Foreign Exchange Trade System, notice 308 of 2026, https://www.chinamoney.com.cn/chinese/rdgz/20261221/3469968.html",
+    "China Foreign Exchange Trade System, holidays of the currencies of the interbank foreign exchange market, row CNY (notice 315 of 2026), https://www.chinamoney.com.cn/chinese/mgwhjjr/",
     PYTH,
   ],
 }
@@ -335,7 +345,8 @@ const STOCKS: PriceCalendar = {
 
 /**
  * US yields: 2:30 AM to 5 PM. The holidays and the early closes at 2 PM are those of the US
- * bond market: on them the charts stood still. On a holiday in London alone they begin at 8 AM.
+ * bond market: on them the charts stood still. On a holiday in London alone they begin at 8 AM,
+ * also on the days that London takes off in place of a Christmas at the weekend.
  */
 const YIELDS_DAY: readonly Stretch[] = [[150, FIVE_PM]]
 const YIELDS_SHORT: readonly Stretch[] = [[150, 840]]
@@ -349,6 +360,7 @@ const YIELDS: PriceCalendar = {
     "2026-11-27": YIELDS_SHORT,
     "2026-12-24": YIELDS_SHORT,
     "2026-12-25": NONE,
+    "2026-12-28": YIELDS_LATE,
     "2026-12-31": YIELDS_SHORT,
     "2027-01-01": NONE,
     "2027-01-18": NONE,
@@ -370,11 +382,14 @@ const YIELDS: PriceCalendar = {
     "2027-11-26": YIELDS_SHORT,
     "2027-12-23": YIELDS_SHORT,
     "2027-12-24": NONE,
+    "2027-12-27": YIELDS_LATE,
+    "2027-12-28": YIELDS_LATE,
     "2027-12-31": YIELDS_SHORT,
   },
   through: "2027-12-31",
   documents: [
     "SIFMA, https://www.sifma.org/resources/general/holiday-schedule/",
+    "For London, https://www.gov.uk/bank-holidays.json",
     PYTH,
   ],
 }
@@ -695,14 +710,15 @@ export const UNDERLYING_CHARTS: readonly UnderlyingChart[] = [
     "USDTHB",
     "US dollar in Thai baht",
     "KXUSDTHB15M",
-    daily("KXUSDTHBAD-{yy}{MON}{dd}")
+    daily("KXUSDTHBAD-{yy}{MON}{dd}"),
+    THAILAND
   ),
   currency(
     "USDTRY",
     "US dollar in Turkish lira",
     "KXUSDTRY15M",
     daily("KXUSDTRYAD-{yy}{MON}{dd}"),
-    CURRENCIES_WITH_BREAK
+    TURKEY
   ),
   currency(
     "USDTWD",

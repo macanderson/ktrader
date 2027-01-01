@@ -197,15 +197,51 @@ describe("lateUnderlyings", () => {
 })
 
 describe("calendarNews", () => {
-  it("names prices whose holidays are not known for the next 30 days, once for each day on which they end", () => {
-    const rows = [rowOf("GOLD"), rowOf("INX"), rowOf("NDQ"), rowOf("WTI")]
-    expect(calendarNews(rows, Date.UTC(2027, 7, 5))).toEqual([])
-    const [gold, ...others] = calendarNews(rows, Date.UTC(2027, 7, 8))
-    expect(others).toEqual([])
-    expect(gold?.id).toBe("underlying-calendar-2027-09-05")
-    const both = calendarNews(rows.slice(1), Date.UTC(2027, 11, 5))
+  const rows = [rowOf("GOLD"), rowOf("INX"), rowOf("NDQ"), rowOf("WTI")]
+  const idsOn = (month: number, day: number): string[] =>
+    calendarNews(rows, Date.UTC(2027, month - 1, day, 12)).map(({ id }) => id)
+
+  it("names prices whose holidays are not known for the next two weeks, once for each day on which they end", () => {
+    // Two weeks before Labor Day, when COMEX has settled its hours.
+    expect(idsOn(8, 22)).toEqual([])
+    expect(idsOn(8, 23)).toEqual(["underlying-calendar-2027-09-05-1"])
+    const both = calendarNews(rows.slice(1), Date.UTC(2027, 11, 18))
     expect(both).toHaveLength(1)
     expect(both[0]?.text).toContain("S&P 500 (INX)")
     expect(both[0]?.text).toContain("Nasdaq 100 (NDQ)")
+  })
+
+  it("has another id each week until the dates are there, as one id is mailed once", () => {
+    expect(idsOn(8, 29)).toEqual(idsOn(8, 23))
+    expect(idsOn(8, 30)).toEqual(["underlying-calendar-2027-09-05-2"])
+    // Also after the calendar has ended.
+    expect(idsOn(9, 6)).toEqual(["underlying-calendar-2027-09-05-3"])
+  })
+})
+
+describe("lateUnderlyings on the days that London takes off alone", () => {
+  it("does not call a US yield late before its charts begin at 8 AM, and does when they stay away", () => {
+    const ids = ["US2Y", "US5Y", "US7Y", "US10Y", "US30Y"]
+    // 7:35 AM in New York, and the newest price is the last one of the trading day before.
+    const mornings: [now: number, newestTs: number][] = [
+      [Date.UTC(2026, 11, 28, 12, 35), utc(12, 24, 19)],
+      [Date.UTC(2027, 11, 27, 12, 35), Date.UTC(2027, 11, 23, 19)],
+      [Date.UTC(2027, 11, 28, 12, 35), Date.UTC(2027, 11, 27, 22)],
+    ]
+    const late = (now: number, newestTs: number): string[] =>
+      lateUnderlyings(
+        {
+          pausedUntil: 0,
+          kept: Object.fromEntries(
+            ids.map((id) => [id, keptWith({ newestTs })])
+          ),
+        },
+        ids.map(rowOf),
+        now
+      ).map(({ row }) => row.id)
+    for (const [now, newestTs] of mornings) {
+      expect(late(now, newestTs)).toEqual([])
+      expect(late(now + 12 * HOUR, newestTs)).toContain("US10Y")
+    }
   })
 })

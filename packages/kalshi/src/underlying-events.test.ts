@@ -121,6 +121,41 @@ describe("the holidays", () => {
       }
   })
 
+  it("of London have a US yield begin at 8 AM, where the US bond market is not shut as well", () => {
+    // Every one on a weekday of 2027, from https://www.gov.uk/bank-holidays.json.
+    const LONDON = {
+      "2027-01-01": "shut",
+      "2027-03-26": "shut",
+      "2027-03-29": "late",
+      "2027-05-03": "late",
+      "2027-05-31": "shut",
+      "2027-08-30": "late",
+      "2027-12-27": "late",
+      "2027-12-28": "late",
+    }
+    const { days } = rowOf("US10Y").tradingHours
+    for (const [day, how] of Object.entries(LONDON))
+      expect(days[day], day).toEqual(how === "shut" ? [] : [[480, 1_020]])
+    const late = Object.keys(days).filter((day) => days[day]?.[0]?.[0] === 480)
+    expect(late.filter((day) => day >= "2027")).toEqual(
+      Object.keys(LONDON).filter(
+        (day) => LONDON[day as keyof typeof LONDON] === "late"
+      )
+    )
+  })
+
+  it("of Christmas are none of the yuan, the baht and the lira, whose price moves on that day", () => {
+    const made = UNDERLYING_CHARTS.filter(
+      ({ source, id, tradingHours: { days } }) =>
+        source === "pyth" &&
+        id.startsWith("USD") &&
+        days["2026-12-25"]?.length !== 0
+    )
+    expect(made.map(({ id }) => id)).toEqual(["USDCNY", "USDTHB", "USDTRY"])
+    for (const id of ["USDTHB", "USDTRY"])
+      expect(rowOf(id).tradingHours.days["2027-01-01"]).toEqual([])
+  })
+
   it("of Shanghai close the evening before here, and no eve of New Year or Christmas", () => {
     const MORNING = [0, 690]
     const EVENING = [1_230, 1_440]

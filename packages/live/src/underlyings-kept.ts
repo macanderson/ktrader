@@ -3,6 +3,8 @@
  * gone through, which may still get values, and where Kalshi's charts end. The values
  * themselves: `underlying-values.ts`.
  */
+import { createHash } from "node:crypto"
+
 import { tradingMs } from "@ktrader/core/trading-hours"
 import type { DocumentStore } from "@ktrader/db"
 import { jsonDocument } from "@ktrader/db"
@@ -11,6 +13,7 @@ import {
   isId,
   isMoment,
   listOf,
+  orMissing,
   orNull,
   recordOf,
   shape,
@@ -52,6 +55,8 @@ export interface KeptUnderlying extends Record<Draws, WayBack> {
   /** When the oldest and the newest saved value became known. Null while there is none. */
   firstTs: number | null
   newestTs: number | null
+  /** The hours (`hoursNameOf`) that every saved day was compared with. Missing: none was yet. */
+  hours?: string
 }
 
 /** "jobs/underlying-values.json" */
@@ -80,6 +85,7 @@ const isKept = shape<UnderlyingsKept>({
       minutes: isWayBack,
       firstTs: orNull(isMoment),
       newestTs: orNull(isMoment),
+      hours: orMissing(isId),
     })
   ),
 })
@@ -98,6 +104,14 @@ export const saveUnderlyingsKept = (
   store: DocumentStore,
   kept: UnderlyingsKept
 ): Promise<void> => keptDocument.save(store, kept)
+
+/** Another name for every other timetable. */
+export const hoursNameOf = ({
+  tradingHours: { week, days },
+}: UnderlyingChart): string =>
+  createHash("sha256")
+    .update(JSON.stringify([week, days]))
+    .digest("hex")
 
 /** The kinds of charts that Kalshi draws of an underlying. */
 export const drawsOf = ({ seconds }: UnderlyingChart): readonly Draws[] =>
@@ -163,13 +177,20 @@ export function lateUnderlyings(
   })
 }
 
-/** An exchange names the holidays of a year at the end of the one before, and COMEX its hours later still: asked for earlier, there is nothing to add. */
-const CALENDAR_AHEAD_MS = 30 * DAY
+/**
+ * How long before a calendar ends its news begins. By then there is something to add: the
+ * yuan's holidays come out two weeks before the year ends, and COMEX settles the hours of a
+ * holiday about two weeks before it.
+ */
+const CALENDAR_AHEAD_MS = 14 * DAY
+/** The dates can come out later than the first news, and the bots' server mails one id once. So each week has its own. */
+const CALENDAR_AGAIN_MS = 7 * DAY
 
 /**
- * The underlyings whose holidays are not known for the next 30 days, one piece of news for
- * all that end on the same day. It is no fault of a job, so it is no alarm. Left alone, the
- * first holiday after that day becomes one: the price then counts as late.
+ * The underlyings whose holidays are not known for the next two weeks, one piece of news a
+ * week for all that end on the same day, until the dates are there. It is no fault of a
+ * job, so it is no alarm. Left alone, the first holiday after that day becomes one: the
+ * price then counts as late.
  */
 export function calendarNews(
   rows: readonly UnderlyingChart[],
@@ -183,10 +204,14 @@ export function calendarNews(
     if (through === null || problem === null) continue
     ending.set(through, [...(ending.get(through) ?? []), problem])
   }
-  return [...ending].map(([through, problems]) => ({
-    id: `underlying-calendar-${through}`,
-    ts: now,
-    title: `the saved prices know no holidays after ${through}`,
-    text: problems.join("\n"),
-  }))
+  return [...ending].map(([through, problems]) => {
+    const beganTs = Date.parse(through) + DAY - CALENDAR_AHEAD_MS
+    const week = Math.floor((now - beganTs) / CALENDAR_AGAIN_MS) + 1
+    return {
+      id: `underlying-calendar-${through}-${week.toString()}`,
+      ts: now,
+      title: `the saved prices know no holidays after ${through}`,
+      text: problems.join("\n"),
+    }
+  })
 }
