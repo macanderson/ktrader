@@ -104,8 +104,12 @@ async function thought(
   const provider = AT_OPENROUTER
   const made = await thinkWith({
     stella: connectStella(engine),
-    ask: askModel({ provider, key: "a-made-up-key", fetch: router.fetch }),
-    provider,
+    askers: [
+      {
+        provider,
+        ask: askModel({ provider, key: "a-made-up-key", fetch: router.fetch }),
+      },
+    ],
   })(WAKE, asker, {
     limitUsd: 2,
     clock: { ...clock.timers, now: clock.now },

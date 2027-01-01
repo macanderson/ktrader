@@ -1,10 +1,9 @@
-import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
 import { getDocuments } from "@ktrader/db"
 
 import { senderOf } from "../../../../lib/owner/sender"
 import { isTurnAsked } from "../../../../lib/agent/conversation"
-import { connectAgent } from "../../../../server/agent/provider"
+import { askersOf, connectAgent } from "../../../../server/agent/provider"
 import { agentSettings } from "../../../../server/agent/settings"
 import { turnStream } from "../../../../server/agent/stream"
 import { answerMessage } from "../../../../server/agent/turn"
@@ -52,7 +51,6 @@ export const POST = route(
     const tools = openTools(viewer)
     const connected = await connectAgent({ ...tools, viewer }, body)
     if (!connected.ok) return connected
-    const { value: connection } = connected
     const { stream, work } = turnStream((send, signal) =>
       answerMessage(
         body,
@@ -62,8 +60,7 @@ export const POST = route(
             url: settings.stellaUrl,
             token: settings.stellaToken,
           }),
-          ask: askModel(connection),
-          provider: connection.provider,
+          askers: askersOf(connected.value, { ...tools, viewer }),
           limitUsd: settings.limitUsd,
           send,
           signal,

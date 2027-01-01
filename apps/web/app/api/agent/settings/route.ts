@@ -4,10 +4,14 @@ import type { Viewer } from "@ktrader/db"
 import { isAgentSettingsAsked } from "../../../../lib/agent/provider"
 import { senderOf } from "../../../../lib/owner/sender"
 import {
+  orderCredentials,
+  removeCredential,
+  saveCredential,
+} from "../../../../server/agent/credentials"
+import {
   type ProviderTools,
-  saveProvider,
   showAgent,
-  testAgent,
+  testCredential,
 } from "../../../../server/agent/provider"
 import { no, yes } from "../../../../server/capabilities/handler"
 import { route } from "../../../../server/http"
@@ -30,13 +34,13 @@ const toolsFor = (viewer: Viewer): ProviderTools => ({
   now: () => Date.now(),
 })
 
-/** Which model answers for the agent, and which others there are. Never a key. */
+/** The keys of the agent in their order, and what goes with each. Never a key itself. */
 export const GET = route({ feature: "signed_in" }, async ({ viewer }) =>
   yes(await showAgent(toolsFor(viewer)))
 )
 
 /**
- * Saves a provider with its key, or tests the one that is saved. A key is taken on ktrader's
+ * Adds, changes, orders, removes or tests a key. One is taken on ktrader's
  * own page alone: it must not pass through the log of changes that every capability writes.
  */
 export const POST = route(
@@ -50,8 +54,13 @@ export const POST = route(
     if (senderOf(request.headers) !== "this_site")
       return no(403, "not_a_page", "A key is entered on ktrader's own page.")
     const tools = toolsFor(viewer)
-    if (body.kind === "test") return testAgent(tools)
-    const saved = await saveProvider(tools, body)
-    return saved.ok ? yes(await showAgent(tools)) : saved
+    if (body.kind === "test") return testCredential(tools, body.id)
+    const done =
+      body.kind === "save"
+        ? await saveCredential(tools, body)
+        : body.kind === "remove"
+          ? await removeCredential(tools, body.id)
+          : await orderCredentials(tools, body.ids)
+    return done.ok ? yes(await showAgent(tools)) : done
   }
 )

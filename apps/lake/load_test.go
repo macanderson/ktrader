@@ -52,8 +52,13 @@ func TestEveryLineIsOneRowOnce(t *testing.T) {
 	}
 	for table, fast := range rows {
 		table, isFast := strings.CutSuffix(table, "_fast")
-		if isFast && (rows[table+"_older"] != fast || rows[table] != fast) {
-			t.Errorf("%s: the fast table has %q, the Parquet %q and the view %q (rows, a hash of them, lines)", table, fast, rows[table+"_older"], rows[table])
+		// The view with every row: `trades` has one of its own for that.
+		view, found := rows[table+heard]
+		if !found {
+			view = rows[table]
+		}
+		if isFast && (rows[table+"_older"] != fast || view != fast) {
+			t.Errorf("%s: the fast table has %q, the Parquet %q and the view %q (rows, a hash of them, lines)", table, fast, rows[table+"_older"], view)
 		}
 	}
 	if said, err := w.check(); err != nil {
@@ -77,8 +82,9 @@ func TestRowsThatAreKeptShutGoToTheirOwnPlace(t *testing.T) {
 	for _, table := range []string{"trades", "quotes", "book_changes", "book_full", "life"} {
 		shut := fmt.Sprintf("startsWith(ticker, 'KXSHUT') AND recv_ns >= %d", from)
 		if table == "life" {
-			// A message about an event or a series names no market.
-			shut = fmt.Sprintf("series = 'KXSHUT' AND recv_ns >= %d", from)
+			// A message about an event or a series names no market, and any message can name
+			// the series somewhere else in its text.
+			shut = fmt.Sprintf("(series = 'KXSHUT' OR match(body, '\\\\bKXSHUT\\\\b')) AND recv_ns >= %d", from)
 		}
 		if n := w.number("SELECT count() FROM lake." + table + " WHERE " + shut); n != 0 {
 			t.Errorf("lake.%s holds %d rows of the market that is kept shut, from the moment on that shuts it", table, n)
@@ -161,4 +167,86 @@ func TestAFileThatChangedIsLoadedAgain(t *testing.T) {
 	w.empty()
 	w.load()
 	sameLake(t, "loaded in two steps", changed, w.picture())
+}
+
+// Both recorders hear every trade, and both files are loaded. `trades` gives one row a trade,
+// the one of the node that heard it first, and `trades_heard` every node's row.
+func TestATradeThatBothNodesHeardIsOneRow(t *testing.T) {
+	w := newWorld(t)
+	w.put("a", "trades", 0, madeUp(t, "trades", 0, 1))
+	w.put("b", "trades", 0, madeUp(t, "trades", 0, 0))
+	// Ten minutes later node a was away, and only node b heard the trades.
+	w.put("b", "trades", 10, madeUp(t, "trades", 10, 0, "KXMADEUP", "KXLATER", "-4aaa-", "-4ddd-", "-4bbb-", "-4eee-", "-4ccc-", "-4fff-", "-0000-4000-", "-1111-4000-"))
+	w.put("a", "trades", 15, madeUp(t, "trades", 15, 0, "KXMADEUP", "KXSHUT"))
+	w.put("b", "trades", 15, madeUp(t, "trades", 15, 1, "KXMADEUP", "KXSHUT"))
+	w.load()
+	for _, database := range []string{"lake", "lake_sealed"} {
+		heard := w.ask("SELECT count(), uniqExact(ticker, trade_id), sum(qty) FROM " + database + ".trades_heard WHERE trade_id != ''")
+		one := w.ask("SELECT count(), uniqExact(ticker, trade_id), sum(qty) FROM " + database + ".trades WHERE trade_id != ''")
+		want := w.ask("SELECT uniqExact(ticker, trade_id), uniqExact(ticker, trade_id), sum(qty) FROM (SELECT ticker, trade_id, any(qty) AS qty FROM " + database + ".trades_heard WHERE trade_id != '' GROUP BY ticker, trade_id)")
+		if one != want || heard == one || strings.HasPrefix(want, "0\t") {
+			t.Errorf("%s.trades gives %q (rows, trades, contracts), wanted %q, and every node's rows are %q", database, one, want, heard)
+		}
+		// Of the node that heard it first: node b, but for the trades that only node a has.
+		if got := w.ask("SELECT DISTINCT node FROM " + database + ".trades WHERE trade_id != '' AND NOT startsWith(ticker, 'KXLATER')"); got != "b" && database == "lake" {
+			t.Errorf("%s.trades has the rows of node %q, wanted those of b, which heard each trade a second before a", database, got)
+		}
+		// A trade without an id cannot be joined: every node's row of it stays.
+		if all, one := w.number("SELECT count() FROM "+database+".trades_heard WHERE trade_id = ''"), w.number("SELECT count() FROM "+database+".trades WHERE trade_id = ''"); all != one {
+			t.Errorf("%s.trades has %d rows without an id of a trade, and %d were heard", database, one, all)
+		}
+		// Both parts of the view: the same from the fast disk and from the bucket.
+		if fast, older := w.ask("SELECT count(), sum(cityHash64(*)) FROM (SELECT * FROM "+database+".trades_fast ORDER BY ticker, recv_ns, node LIMIT 1 BY ticker, trade_id, ts_ms, if(trade_id = '', (toString(src_key), src_line), ('', 0)))"),
+			w.ask("SELECT count(), sum(cityHash64(*)) FROM "+database+".trades"); fast != older {
+			t.Errorf("%s.trades gives %q (rows, a hash of them), and its fast part alone %q", database, older, fast)
+		}
+	}
+	// A question by the market or by the time of the trade reaches the fast table's index: it is
+	// answered before the nodes' rows are joined. Without that every question reads every trade.
+	plan := w.ask("EXPLAIN indexes = 1 SELECT count() FROM lake.trades WHERE ticker = 'KXMADEUP-30JAN01-T1' AND ts_ms > 5")
+	if !strings.Contains(plan, "Condition: and((ticker in ") && !strings.Contains(plan, "Condition: (ticker in ") || !strings.Contains(plan, "ts_ms > 5") || strings.Index(plan, "LimitBy") > strings.Index(plan, "ts_ms > 5") {
+		t.Errorf("a condition on ticker and ts_ms is not applied below the join of the nodes' rows:\n%s", plan)
+	}
+	// The same rows after the day has left the fast disk.
+	before := w.ask("SELECT count(), sum(cityHash64(*)) FROM lake.trades")
+	w.clock = w.clock.Add(100 * 24 * time.Hour)
+	w.load()
+	if n := w.number("SELECT count() FROM lake.trades_fast"); n != 0 {
+		t.Fatalf("%d trades are on the fast disk after 100 days", n)
+	}
+	if after := w.ask("SELECT count(), sum(cityHash64(*)) FROM lake.trades"); after != before {
+		t.Errorf("from the bucket lake.trades gives %q (rows, a hash of them), wanted %q", after, before)
+	}
+}
+
+// A message about a combo names the markets that it is made of, and what it says of a leg is
+// what that market came to. So it is kept shut by every market that it names, wherever in it.
+func TestAMessageThatNamesAShutMarketAnywhereIsKeptShut(t *testing.T) {
+	w := newWorld(t)
+	withLeg := func(minute int, series string) []string {
+		return madeUp(t, "life-combos", minute, 0, `"event_type":"created"`,
+			`"event_type":"created","made_up_legs":[{"market_ticker":"`+series+`-30JAN01-T1","made_up_result":"yes"}]`)
+	}
+	w.put("a", "life-combos", 0, withLeg(0, "KXSHUT"))
+	w.put("a", "life-combos", 10, withLeg(10, "KXSHUT"))
+	w.put("a", "life-combos", 15, withLeg(15, "KXMADEUP"))
+	w.load()
+	from := madeUpSeal[0].from.UnixNano()
+	const names = "position(body, 'KXSHUT-30JAN01-T1') > 0"
+	if n := w.number(fmt.Sprintf("SELECT count() FROM lake.life WHERE %s AND recv_ns >= %d", names, from)); n != 0 {
+		t.Errorf("lake.life holds %d messages that name a market which is kept shut, from the moment on that shuts it", n)
+	}
+	if n := w.number("SELECT count() FROM lake_sealed.life WHERE " + names); n == 0 {
+		t.Error("lake_sealed.life holds no message that names the shut market")
+	}
+	if n := w.number(fmt.Sprintf("SELECT count() FROM lake_sealed.life WHERE NOT (%s AND recv_ns >= %d)", names, from)); n != 0 {
+		t.Errorf("lake_sealed.life holds %d rows that nothing shuts", n)
+	}
+	if before, other := w.number(fmt.Sprintf("SELECT count() FROM lake.life WHERE %s AND recv_ns < %d", names, from)),
+		w.number("SELECT count() FROM lake.life WHERE position(body, 'KXMADEUP-30JAN01-T1') > 0"); before == 0 || other == 0 {
+		t.Errorf("lake.life holds %d messages that name the market before it was shut and %d that name an open one, wanted some of both", before, other)
+	}
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check: %v\n%s", err, said)
+	}
 }
