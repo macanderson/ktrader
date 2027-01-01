@@ -26,7 +26,7 @@ export interface Health {
   recording: boolean
   /** What is wrong, one sentence each. Empty when `ok`. */
   problems: string[]
-  /** What is unusual but expected, such as Kalshi's weekly maintenance. */
+  /** What is unusual but no fault here: Kalshi's weekly maintenance, or an index that it does not send. */
   notes: string[]
   kalshi: {
     connected: boolean
