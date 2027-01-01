@@ -601,6 +601,7 @@ jobs:
       - check
       - browser-tests
       - aws-templates
+      - database-restore
       - secrets
       - recorder-image
       - tape

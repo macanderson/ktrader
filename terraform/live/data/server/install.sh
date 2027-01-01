@@ -53,6 +53,7 @@ chown postgres:postgres /srv/postgres
 sed "s|BUCKET|$BUCKET|; s|REGION|$REGION|g" "$here/pgbackrest.conf" >/etc/pgbackrest.conf
 chmod 0644 /etc/pgbackrest.conf
 install -m 0755 "$here/restore.sh" /usr/local/bin/ktrader-restore
+install -m 0755 "$here/restore-from.py" /usr/local/bin/ktrader-restore-from
 # A disk without a database, and S3 has one: the disk was lost, and what S3 has comes back. An empty database
 # must never take its place. When S3 does not say, this ends here. `restoring` stays when the work is cut off.
 if [[ -e /srv/postgres/restoring || ! -e /srv/postgres/main/PG_VERSION ]]; then
@@ -61,7 +62,7 @@ if [[ -e /srv/postgres/restoring || ! -e /srv/postgres/main/PG_VERSION ]]; then
     touch /srv/postgres/restoring
     rm -rf /srv/postgres/main
     install -d -o postgres -g postgres -m 0700 /srv/postgres/main
-    runuser -u postgres -- pgbackrest --stanza=main restore
+    ktrader-restore fill
     rm /srv/postgres/restoring
   fi
 fi

@@ -21,16 +21,17 @@ the repositories and what Kalshi knows are left.
 
 ## First: the bots
 
-**While the documents do not answer**, a bot opens nothing new once its lease has less than 35
-seconds left, so 55 seconds after its last save at the latest. It sells until the lease ends, 90
-seconds after that save. Nothing is sent that is not saved. What it holds pays out at Kalshi
-whether it runs or not.
+**While the documents do not answer**, a bot buys and sells until its lease has less than 35 seconds
+left, so for 55 seconds at most after the last save that the bucket confirmed. From then on it sends no
+new order, and no sale at a stop either: each order waits until the bucket has its books. Nothing is
+sent that is not saved. What it holds pays out at Kalshi whether it runs or not.
 
 **When they answer again**, it goes on by itself with the same run and the same books. One that
 died meanwhile goes on from its disk, and without the disk it asks Kalshi for every order since the
 last copy before it takes the lease. Nobody has to do anything.
 
 **When somebody removed `state.json`** of a bot that runs, the bot writes it back with its next save.
+When its signal log went too, it begins a new one, and the books and the run go on.
 When it is overwritten with books from another process, the bot takes that process for the new holder,
 stops, and goes on from those older books once their lease is over. So never write there while it runs.
 
@@ -40,7 +41,9 @@ the history. They are saved once it is back. What is older stays in the signal l
 | What holds                                                        | The test                                                                             |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | Opens nothing without a lease, goes on with the same run          | `apps/bot/src/journal.test.ts`, "a process that runs while the shared store is away" |
-| Writes its books back when they were removed                      | The same                                                                             |
+| Sells at its stop with 35 seconds of its lease left, not later    | The same                                                                             |
+| Writes its books back when they were removed, with its log or not | The same                                                                             |
+| Goes on from books that were brought back                         | `packages/db/src/journal-store.test.ts`, "books that are brought back"               |
 | Dies with its disk or without, and no order is lost or sent twice | The same, "a process with a journal"                                                 |
 | Two processes never trade at once                                 | `apps/bot/src/handover.test.ts`, `packages/db/src/journal-store.test.ts`             |
 | Saves the history once the database is back                       | `apps/bot/src/safety.test.ts`, "the history"                                         |
@@ -96,7 +99,13 @@ sudo ktrader-restore whole '2027-01-15 12:00'      # without a time: up to the l
 ```
 
 It keeps the files from before in `/srv/postgres/main-before-<time>`, and puts them back by itself when something
-fails. Remove them once somebody has looked at the result. Then:
+fails. Remove them once somebody has looked at the result.
+
+Was it the wrong moment? Run it again with another one, or look with `beside` first. Every moment since the oldest
+backup can be asked for, also one between the first moment and the restore: it brings what the database held at that time.
+Never put `main-before-<time>` back by hand: later restores would follow the state that was left.
+
+Then:
 
 - **The tables are older than the code**, when a migration came after that moment: step 3 of "The order" applies it
   again. When it was that migration that did the damage, correct it first, and update to the commit that has the correction.
@@ -167,12 +176,22 @@ first: `docs/jobs.md`, "What is stored where", names the writer of each. Take wh
 The folders are in `docs/bot.md`, "The documents". The folder of the paper bot holds those of all others, so name
 `state.json` and `signals/` and never the folder.
 
+**Only the copy in the bucket was removed or damaged:**
+
+- A bot that wrote `state.json` back and trades on needs nothing. Do not bring back its old log: the new one has files
+  of the same names. The old lines stay among the old versions for 35 days.
+- A bot that was off, or that ended because it could not read its books: leave the disk alone. Do the steps without step 3,
+  and in step 4 name only what was damaged, as it was right before the damage. Nothing is lost, because the disk's copy
+  has what the bucket lacks.
+
+**The books themselves were wrong, or the bot went on from older ones:** do every step.
+
 1. Switch the bot off on the Bots page and keep what it holds, so that it does not trade before somebody has looked. Without the
    web app, on the bot's server: `sudo ktrader-bot run stop real hold`, or `paper`.
 2. There: `sudo ktrader-bot stop`. It ends every bot of the server. Each cancels what waits, holds its positions, and gives its
    lease up only once the bucket has its books.
-3. Only when the books themselves were wrong, and not just their copy in the bucket: put the disk's copy aside, or it can win as
-   the newer one. `sudo mv /var/lib/ktrader-bot-journal /var/lib/ktrader-bot-journal-before`. The next start makes the folder again.
+3. Put the disk's copy aside: `sudo mv /var/lib/ktrader-bot-journal /var/lib/ktrader-bot-journal-before`. Else it wins as the
+   newer one, and the log of step 4 does not fit it. The next start makes the folder again.
 4. Bring `bot/<folder>/state.json bot/<folder>/signals/` back to one moment before the damage. They have to come from the
    same moment: a log that does not end where the books say is put aside, and a new one begins.
 5. `sudo ktrader-bot start`. With real money the bot asks Kalshi for every order since those books were saved before it takes them

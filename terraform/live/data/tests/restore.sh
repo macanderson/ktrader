@@ -161,7 +161,11 @@ refused "still to come" whole "$(date -u -d '+1 hour' '+%F %T')"
 refused "Nothing before it can come back" whole "2026-01-01 00:00"
 refused "write the time like" whole "before lunch"
 sleep 2
-refused "Leave the time out" whole "$(now)"
+refused "Leave the time out" beside "$(now)"
+# One that runs writes a change before it stops, so only one that is down has nothing after that time.
+inside systemctl stop postgresql@18-main
+refused "The files from before are back" whole "$(now)"
+inside systemctl start postgresql@18-main
 expect "after a restore that failed" "$(notes)" "a b c"
 
 step "The whole database goes back to a time"
@@ -177,6 +181,35 @@ inside bash -c 'test -e /srv/postgres/main-before-*/PG_VERSION' || fail "the fil
 inside systemctl is-active --quiet ktrader-backup.timer ktrader-restore-test.timer || fail "the timers have to go on."
 sql "insert into notes values ('d')" >/dev/null
 sent
+
+step "A second time: what was written between the first moment and the restore is still there to go back to"
+whole() {
+  inside ktrader-restore whole "$1" >"$work/out" 2>&1 || { cat "$work/out" >&2; fail "whole $1 failed."; }
+  expect "the database, back to $1" "$(notes)" "$2"
+}
+beside() {
+  inside ktrader-restore beside "$1" >"$work/out" 2>&1 || { cat "$work/out" >&2; fail "beside $1 failed."; }
+  expect "the one beside, as of $1" "$("${aside[@]}" -Atc "select string_agg(note, ' ' order by note) from notes")" "$2"
+  inside ktrader-restore beside-done
+}
+sleep 2
+with_d=$(now)
+sleep 2
+sql "insert into notes values ('x')" >/dev/null
+inside systemctl start ktrader-backup # It is newer than $with_d, and holds what came after.
+sleep 2
+with_x=$(now) # Nothing is changed any more before the next stop.
+sleep 2
+inside mv /usr/local/bin/ktrader-backup /usr/local/bin/away # The disk is lost before there is a backup of the new state.
+whole "$with_d" "a b c d"
+beside "$with_x" "a b c d x"
+beside "$with_d" "a b c d"
+beside "$time" "a b c"
+inside systemctl start ktrader-restore-test || fail "the newest state has to be restored from the backup that leads to it."
+whole "$with_x" "a b c d x"
+whole "$with_d" "a b c d"
+inside mv /usr/local/bin/away /usr/local/bin/ktrader-backup
+inside bash -c 'rm -rf /srv/postgres/main-before-*'
 
 step "The machine is lost, its disk is not"
 new_machine "$first"

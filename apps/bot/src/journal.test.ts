@@ -49,6 +49,8 @@ afterEach(async () => {
 })
 
 const LEASE_MS = 90_000
+/** The one of `packages/db/src/journal-store.ts`, and the 35 seconds of docs/restore.md. */
+const ROOM_MS = 35_000
 const TIMING = {
   controlMs: 20,
   storeWaitMs: 1,
@@ -65,6 +67,9 @@ const TWO = {
 }
 
 type Desk = Awaited<ReturnType<typeof setUp>>
+
+/** `TAKE` that sells once the bid is 5 cents below what it paid. */
+const WITH_STOP = { ...TAKE, exit: { ...TAKE.exit, stop: 5 } }
 
 /** The desk with a shared store whose door for the books can be shut, and processes with a disk. */
 async function journalDesk(side: "demo" | "real") {
@@ -370,6 +375,38 @@ describe.each(["demo", "real"] as const)(
       expect(trader.state?.run?.id).toBe(run)
     })
 
+    it("sells at its stop until 35 seconds of the lease are left, and after that sends nothing until the store answers", async () => {
+      const sell = async (leftMs: number) => {
+        const { desk, start, sent, cutOff } = await journalDesk(side)
+        desk.show(A, 45, 47)
+        const { journal } = onItsOwn(start("a", String(leftMs)))
+        await desk.arm(WITH_STOP, side === "real" ? { money: TWO } : {})
+        await desk.until(() => {
+          expect(desk.held(A)).toBe(2 * CONTRACT)
+        })
+        await desk.pass(200)
+        cutOff.add("a")
+        desk.clock.jump(LEASE_MS - leftMs)
+        // The gateway alone would still let a sale through.
+        expect(journal.mayClose(desk.owner)).toBe(true)
+        desk.show(A, 38, 40)
+        return { desk, sent, cutOff }
+      }
+      const early = await sell(ROOM_MS + 10_000)
+      await early.desk.until(() => {
+        expect(early.desk.held(A)).toBe(0)
+      })
+
+      const late = await sell(ROOM_MS - 5_000)
+      await late.desk.pass(600)
+      expect(late.sent).toHaveLength(1)
+      expect(late.desk.held(A)).toBe(2 * CONTRACT)
+      late.cutOff.clear()
+      await late.desk.until(() => {
+        expect(late.desk.held(A)).toBe(0)
+      })
+    })
+
     it("knows what it holds when somebody removed its books, and writes them back", async () => {
       const { desk, start } = await journalDesk(side)
       desk.show(A, 45, 85)
@@ -392,6 +429,38 @@ describe.each(["demo", "real"] as const)(
       expect(trader.isHolding).toBe(true)
       expect(trader.state?.run?.id).toBe(run)
       expect(desk.created()).toHaveLength(1)
+    })
+
+    it("goes on with the same books and a new signal log when somebody removed both", async () => {
+      const { desk, start } = await journalDesk(side)
+      for (const ticker of [A, B]) desk.show(ticker, 45, 85)
+      const { trader } = onItsOwn(start("a", "first"))
+      await desk.arm(TAKE, side === "real" ? { money: TWO } : {})
+      desk.show(A, 45, 47)
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(2 * CONTRACT)
+      })
+      await desk.pass(200)
+      const run = trader.state?.run?.id
+      const folderOf = botFolder(desk.owner)
+      const { documents } = await desk.store.list(`${folderOf}signals/`)
+      expect(documents).not.toEqual([])
+      await desk.store.remove([
+        `${folderOf}state.json`,
+        ...documents.map(({ name }) => name),
+      ])
+      desk.show(B, 45, 47)
+      await desk.until(async () => {
+        expect(positionOf(trader, B)).toBe(2 * CONTRACT)
+        const { saved } = await readBotState(desk.store, desk.owner)
+        expect(saved?.account.positions[A]?.qty).toBe(2 * CONTRACT)
+        const head = trader.state?.signals.head
+        expect(head?.seq).toBeGreaterThan(0)
+        expect(
+          await checkSignalLog(desk.store, desk.owner, head)
+        ).toMatchObject({ ok: true })
+      })
+      expect(trader.state?.run?.id).toBe(run)
     })
   }
 )

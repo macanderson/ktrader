@@ -7,6 +7,7 @@
 #   ktrader-restore whole [<time>]   in place of the one that runs, whose files stay in a folder of their own
 #   ktrader-restore test             the newest backup into an empty folder, every table read. A timer does it
 #   ktrader-restore kept             "yes" or "no": whether S3 holds a backup. install.sh asks it
+#   ktrader-restore fill             everything that reached S3, into the empty folder of the database. For install.sh
 set -euo pipefail
 home=/srv/postgres
 data=$home/main
@@ -17,34 +18,33 @@ fail() {
   exit 1
 }
 
-# The end of the oldest backup and the size of the newest, "none" without a backup. An error when S3 did not say.
-backups() {
-  pgbackrest --stanza=main --output=json info | python3 -c '
-import json, sys
-[stanza] = json.load(sys.stdin)
-if stanza["status"]["code"] not in (0, 1, 2):
-    sys.exit("The backups cannot be read: " + stanza["status"]["message"])
-kept = [b for b in stanza["backup"] if not b.get("error")]
-print(min(b["timestamp"]["stop"] for b in kept), kept[-1]["info"]["size"]) if kept else print("none")
-'
+# Fills `target` for pgbackrest with what leads to the seconds $1, or to the last change without them. As postgres or root.
+# `put_back` is when the database was itself put back after that time, or empty: for `explain`, in the process it calls too.
+target=()
+size=0
+export put_back=${put_back:-}
+choose() {
+  local found
+  found=$(if ((EUID == 0)); then runuser -u postgres -- ktrader-restore-from "$@"; else ktrader-restore-from "$@"; fi) ||
+    fail "nothing was changed."
+  [[ $found != none ]] || fail "there is no backup in S3."
+  mapfile -t target <<<"$found"
+  size=${target[0]} put_back=${target[1]}
+  target=("${target[@]:2}")
 }
 
-# Fills `target` for pgbackrest, and looks for what would fail only after the work has begun.
-target=()
+# Looks for what would fail only after the work has begun.
 prepare() {
-  local time=${1:-} found oldest size free at
-  found=$(runuser -u postgres -- "$0" backups)
-  [[ $found != none ]] || fail "there is no backup in S3."
-  read -r oldest size <<<"$found"
+  local time=${1:-} free at=()
+  if [[ -n $time ]]; then
+    at=("$(date -u -d "$time" +%s)") || fail "write the time like '2027-01-15 12:00'. It is UTC."
+    ((at[0] <= $(date +%s))) || fail "$time UTC is still to come."
+  fi
+  choose "${at[@]}"
   free=$(df --output=avail --block-size=1 "$home" | tail -n 1)
   # A tenth more, for the changes that it replays.
   ((free > size + size / 10)) ||
     fail "the disk has $((free >> 30)) GB free, and the database needs $((size >> 30)) GB and a tenth more. \"The disk is full\" in terraform/live/data/README.md says how to make it larger."
-  [[ -n $time ]] || return 0
-  at=$(date -u -d "$time" +%s) || fail "write the time like '2027-01-15 12:00'. It is UTC."
-  ((at <= $(date +%s))) || fail "$time UTC is still to come."
-  ((at > oldest)) || fail "the oldest backup is of $(date -u -d "@$oldest" '+%F %T') UTC. Nothing before it can come back."
-  target=(--type=time "--target=$(date -u -d "@$at" '+%F %T+00')" --target-action=promote)
 }
 
 # What went wrong, from the log of a Postgres that did not come up. It is read from byte $2 on.
@@ -53,7 +53,11 @@ explain() {
   log=$(tail -c "+${2:-1}" "$1" 2>/dev/null) || return 0
   tail -n 30 <<<"$log" >&2
   if grep -q "recovery ended before configured recovery target was reached" <<<"$log"; then
-    echo "Nothing was changed after that time. Leave the time out." >&2
+    if [[ -n $put_back ]]; then
+      echo "Nothing was changed between that time and $put_back, when the database was put back. Write an earlier time." >&2
+    else
+      echo "Nothing was changed after that time. Leave the time out." >&2
+    fi
   fi
 }
 
@@ -98,7 +102,8 @@ beside() {
 try() {
   local to=$home/restore-test name
   trap 'code=$?; if ((code != 0)); then explain '"$to"'/second.log; fi; close_second '"$to" EXIT
-  open_second "$to" 5433
+  choose
+  open_second "$to" 5433 "${target[@]}"
   # pg_dump reads every row of every table, and with checksums every damaged page stops it.
   psql -h "$to" -p 5433 -d postgres -Atc 'select datname from pg_database where datallowconn' | while read -r name; do
     pg_dump -h "$to" -p 5433 -d "$name" >/dev/null
@@ -116,6 +121,9 @@ whole() {
   systemctl stop ktrader-backup.timer ktrader-restore-test.timer ktrader-backup.service ktrader-restore-test.service
   trap 'systemctl start ktrader-backup.timer ktrader-restore-test.timer' EXIT
   if systemctl is-active --quiet $unit; then ran=1; fi
+  # A change dated now. A restore to a time stops at the first change after it, so without this one
+  # no time after the last change before the stop could ever be asked for again.
+  runuser -u postgres -- psql -d postgres -Atc 'select pg_current_xact_id()' >/dev/null || true
   # A Postgres that ends cleanly sends its last changes to S3 first.
   systemctl stop $unit
   if [[ -e $data ]]; then mv "$data" "$before"; fi
@@ -166,13 +174,16 @@ whole | beside)
   open-beside) beside "$@" ;;
   beside-done) close_second "$home/beside" ;;
   test) try ;;
-  backups) backups ;;
   in-recovery) in_recovery ;;
   kept)
-    found=$(backups)
+    found=$(ktrader-restore-from)
     if [[ $found == none ]]; then echo no; else echo yes; fi
     ;;
-  *) sed -n '2,10s/^# \{0,1\}//p' "$0" ;;
+  fill)
+    choose
+    pgbackrest --stanza=main "${target[@]}" restore
+    ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "$0" ;;
   esac
   ;;
 esac
