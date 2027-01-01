@@ -4,11 +4,12 @@
  * classes. From Postgres, which changes once in a quarter of an hour.
  *
  * The sealed weeks are left out by the reader itself (`loadFlowHistory`), going
- * by the moment that is passed in. Nothing here reads a clock.
+ * by who asks and the moment that is passed in. Nothing here reads a clock.
  */
 import type { ParentOrder } from "@ktrader/core"
 import type { Db, DocumentStore, TierDay, TierTotal } from "@ktrader/db"
 import { loadFlowHistory } from "@ktrader/live/jobs/readers"
+import type { Caller } from "@ktrader/live/jobs/seal"
 
 const QUARTER = 15 * 60_000
 
@@ -44,9 +45,15 @@ export const quarterOf = (now: number): number =>
 export async function readFlowHistory(
   db: Db,
   store: DocumentStore,
-  now: number
+  now: number,
+  caller: Caller
 ): Promise<FlowHistoryData> {
-  const { from, totals, days, whales } = await loadFlowHistory(db, store, now)
+  const { from, totals, days, whales } = await loadFlowHistory(
+    db,
+    store,
+    now,
+    caller
+  )
   return {
     ts: now,
     from,

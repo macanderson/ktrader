@@ -22,6 +22,8 @@ import {
 } from "@ktrader/core/strategy/recent"
 import type { Trend, TrendWeek } from "@ktrader/core/strategy/trend"
 
+import { sealedNote } from "@ktrader/live/jobs/seal"
+
 import {
   readStrategiesPage,
   readStrategyResults,
@@ -339,6 +341,7 @@ export const strategyReaders: Pick<
     )
     const others = read.own.filter((row) => onEverySeries(row).length === 0)
     return yes({
+      ...sealedNote(),
       proposals: read.proposals.map(plainProposal),
       strategiesOfEachBot: read.strategiesOn,
       isPaperRunUnderWay: read.paperRunEnds !== null,
@@ -364,6 +367,7 @@ export const strategyReaders: Pick<
   async strategies_record({ money }, { tools }) {
     const { tracks, problem } = await readTracks(await tools.bot("paper"))
     return yes({
+      ...sealedNote(),
       strategies: (tracks ?? [])
         .filter(({ side }) => money === undefined || side === money)
         .map(plainTrack),
@@ -384,6 +388,7 @@ export const strategyReaders: Pick<
       { hash: bodyHash(rule) }
     )
     return yes({
+      ...sealedNote(),
       ref: strategy,
       name: found?.title ?? null,
       note: found?.row.note ?? null,

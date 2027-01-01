@@ -50,7 +50,7 @@ import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
 import { forgetParts, partsFolder } from "./saved-bars"
-import { isSealedDay } from "./seal"
+import { type Caller, isSealedDay } from "./seal"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -242,9 +242,10 @@ export async function readArchiveDay(
   store: DocumentStore,
   series: string,
   day: string,
-  now: number
+  now: number,
+  caller: Caller
 ): Promise<ArchiveDay | null> {
-  return isSealedDay(series, day, now)
+  return isSealedDay(series, day, now, caller)
     ? null
     : readDocument(store, nameOf(series, day))
 }

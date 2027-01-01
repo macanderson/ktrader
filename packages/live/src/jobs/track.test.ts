@@ -95,7 +95,8 @@ function deskOf(userId: string, now = NOW) {
         openDb: () => Promise.resolve(test.db),
         ...more,
       }),
-    lines: (deleted: string[] = []) => readTrack(store, viewer, deleted),
+    lines: (deleted: string[] = []) =>
+      readTrack(store, viewer, deleted, "person"),
   }
 }
 

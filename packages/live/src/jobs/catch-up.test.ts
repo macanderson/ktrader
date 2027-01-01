@@ -163,7 +163,8 @@ it("catches up with every series although Kalshi refuses seven of eight requests
   expect(Date.now() - NOW).toBeLessThan(12 * HOUR)
   for (const series of ["KXBTCD", "KXETHD"])
     expect(
-      (await readArchiveDay(store, series, "2026-11-17", Date.now()))?.markets
+      (await readArchiveDay(store, series, "2026-11-17", Date.now(), "person"))
+        ?.markets
     ).toHaveLength(48)
   // The recorder's check asks once an hour. Whoever is before it in line comes once before it.
   expect(jobs.checks.length).toBeGreaterThan(4)

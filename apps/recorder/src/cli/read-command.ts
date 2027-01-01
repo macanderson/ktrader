@@ -1,12 +1,17 @@
 /**
  * Reads recordings from a store for a person at a terminal. Everything goes
  * through the reader, so a sealed file stays shut unless a reason is given.
+ *
+ * It cannot tell a person from an agent, so it counts as an agent: the hours of a series that
+ * hold markets sealed for agents (`@ktrader/live/jobs/seal`) stay shut, whatever the reason and
+ * however old they are. The recorder's own jobs do not come through here.
  */
 import { formatPriceWire, formatQtyWire } from "@ktrader/core"
+import { SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
 
 import { HOUR, hourOf, hourStart, writeLine } from "../format"
 import type { Log } from "../log"
-import { readHour, readManifest } from "../reader"
+import { readHour, readManifest, SealedError } from "../reader"
 import type { Unseal } from "../reader"
 import { bookAt } from "../replay"
 import type { FileStore } from "../stores"
@@ -37,6 +42,14 @@ export interface ReadCommand {
   now: number
   out: (text: string) => void
   log: Log
+}
+
+/** Whether an hour of a stream holds markets that are sealed for agents. */
+const isShut = (stream: string, hour: string): boolean =>
+  hourStart(hour) + HOUR > sealedAfter(stream, "agent")
+
+const refuseShut = (stream: string, hour: string): void => {
+  if (isShut(stream, hour)) throw new SealedError(SEALED_WORDS)
 }
 
 export async function readCommand(command: ReadCommand): Promise<void> {
@@ -72,14 +85,21 @@ export async function readCommand(command: ReadCommand): Promise<void> {
       )
       for (const file of manifest.files) {
         const sealed = now < Date.parse(file.sealedUntil)
+        const shut = file.stream && file.hour && isShut(file.stream, file.hour)
+        const state = shut
+          ? "shut until the January test has run"
+          : sealed
+            ? `sealed until ${file.sealedUntil}`
+            : "open"
         const copies = [file.copies.primary, file.copies.second].filter(Boolean)
         out(
-          `${file.name}  ${file.bytes} bytes  ${file.stats?.lines ?? "-"} lines  ${file.stats?.gaps.length ?? 0} gaps  ${copies.length} copies  ${sealed ? `sealed until ${file.sealedUntil}` : "open"}\n`
+          `${file.name}  ${file.bytes} bytes  ${file.stats?.lines ?? "-"} lines  ${file.stats?.gaps.length ?? 0} gaps  ${copies.length} copies  ${state}\n`
         )
       }
       return
     }
     case "lines": {
+      refuseShut(first, second)
       const hour = await readHour(store, first, second, options)
       for await (const line of hour.lines()) out(writeLine(line))
       return
@@ -95,6 +115,7 @@ export async function readCommand(command: ReadCommand): Promise<void> {
         throw new UsageError(
           `${fourth} is not in the hour ${second}. Ask for the hour ${hourOf(at)}.`
         )
+      refuseShut(first, second)
       const hour = await readHour(store, first, second, options)
       const book = await bookAt(hour.lines(), third, at, hour.laterDoubts)
       if (!book) {
