@@ -24,27 +24,28 @@ flowchart LR
   core["@ktrader/core<br/>odds, signals, rules, simulator"] -.-> worker & cron & bot
 ```
 
-| Package                 | Owns                                                                                  | May import                    |
-| ----------------------- | ------------------------------------------------------------------------------------- | ----------------------------- |
-| `packages/core`         | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                       |
-| `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                          |
-| `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                          |
-| `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db       |
-| `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                          |
-| `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)   |
-| `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                          |
-| `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                       |
-| `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, recorder    |
-| `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db |
-| `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db |
-| `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
-| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                         |
+| Package                 | Owns                                                                                  | May import                                      |
+| ----------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `packages/core`         | Every number: odds, fees, edges, flow, learning, rules, simulator, limits             | nothing                                         |
+| `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                                            |
+| `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                                            |
+| `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db                         |
+| `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                                            |
+| `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)                     |
+| `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                                            |
+| `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                                         |
+| `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, billing, vault                |
+| `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db, contracts, vault |
+| `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db                   |
+| `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                                         |
+| `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                                           |
 
 The rows of `apps/engine`, `apps/stream`, `packages/contracts`, `packages/billing`,
-`packages/vault` and `packages/platform-tests` are in `docs/platform.md`, and `apps/web` may also
-import `billing` and `vault`. `packages/eslint-config` and `packages/typescript-config` hold the
-settings of the tools. `apps/tape`, `apps/lake` and `apps/widget` are outside the pnpm workspace.
-Lint goes by `packages/eslint-config/boundaries.js`, and its test compares it with both tables.
+`packages/vault` and `packages/platform-tests` are in `docs/platform.md`.
+`packages/eslint-config` and `packages/typescript-config` hold the settings of the tools.
+`apps/tape`, `apps/lake` and `apps/widget` are outside the pnpm workspace. Lint goes by
+`packages/eslint-config/boundaries.js`, which also lists the imports that still break these rules,
+and its test compares it with every row of both tables.
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry

@@ -1291,9 +1291,10 @@ check names the file and the line from which on it cannot be read.
 A version of the web app or the bot from before these files calls the joined lines
 missing. So the web app is updated before the bot here too.
 
-**When the log was changed under the bot.** The bot adds lines only to the chain it knows. When
-the log holds another line where one of the bot's should go, nothing more is added to it and
-nothing in it is lost (`apps/bot/src/signal-chain.ts`):
+**When the log was changed under the bot.** The bot adds lines only to the chain it knows, and
+looks at the file that a line goes into. When that file no longer ends where the bot left it (it
+holds another line, lacks one, or has one that cannot be read), nothing more is added to the log
+and nothing in it is lost (`apps/bot/src/signal-chain.ts`):
 
 1. The run ends (`too_many_errors`), with the number of the line in the note.
 2. The files of `signals/` go, as they are, into a folder beside it, `signals-<time>/`, with the
@@ -1929,8 +1930,8 @@ it (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90
 Whether a start is new is told by its own date in the books (`usedArmedTs` of the run, see
 `isNewStart` in `saved.ts`), not by whether it is later than the end of the last run.
 
-**A signal log with a line of somebody else** ends the run too. The bot puts it aside and
-begins a new one: "The signal log".
+**A signal log that no longer ends where the bot left it** ends the run too. The bot puts it
+aside and begins a new one: "The signal log".
 
 **A result from months ago.** A bot that was off for a long time can hold a position
 whose market Kalshi has moved into its archive. The event then still answers, without its

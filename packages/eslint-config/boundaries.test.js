@@ -204,16 +204,15 @@ describe("the table", () => {
             /^\| *`(?:apps|packages)\/([\w-]+)` *\|[^|]*\|([^|]*)\|/gm
           ),
         ])
-        .map(([, name, says]) => ({ name, says }))
+        .map(([, name, says]) => ({ path, name, says }))
     )
     assert.ok(rows.length > 10, "The tables were not found.")
 
-    /** @type {Map<string, Set<string>>} */
-    const documented = new Map()
     const packages = Object.keys(MAY_IMPORT).filter(
       (name) => !APPS.includes(name) && !name.endsWith("-config")
     )
-    for (const [index, { name, says }] of rows.entries()) {
+    // Every row by itself: a reader sees one table, so no row may count on the other table.
+    for (const [index, { path, name, says }] of rows.entries()) {
       if (says.includes("anything")) continue
       // Some rows have a sentence of their own behind the list.
       const words = says.match(/[\w-]+/g) ?? []
@@ -223,17 +222,12 @@ describe("the table", () => {
           ? rows.slice(0, index).map((row) => row.name)
           : []),
       ].filter((one) => packages.includes(one))
-      documented.set(name, new Set([...(documented.get(name) ?? []), ...names]))
-    }
-
-    // Decided in docs/platform.md outside its table, or not written down yet.
-    const more = { web: ["billing", "vault"] }
-    for (const [name, names] of documented)
       assert.deepEqual(
-        [...names, ...(more[name] ?? [])].sort(),
+        [...new Set(names)].sort(),
         [...(MAY_IMPORT[name] ?? [])].sort(),
-        `${name}: the documents and packages/eslint-config/boundaries.js differ.`
+        `${name}: its row in ${path} and packages/eslint-config/boundaries.js differ.`
       )
+    }
   })
 })
 
