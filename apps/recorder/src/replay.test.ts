@@ -181,6 +181,18 @@ describe("replaying line by line", () => {
     expect(replay.book(A)).toBeNull()
   })
 
+  it("counts no change twice that the whole book before it holds", () => {
+    const at = (line: Line, clock: number): Line =>
+      "msg" in line ? { ...line, msg: { ...line.msg, clock } } : line
+    const replay = replayBooks()
+    replay.apply(at(snapshot(100, A, [["0.4000", "10.00"]]), 7))
+    replay.apply(at(delta(101, A, "yes", "0.4000", "2.00"), 7))
+    replay.apply(at(delta(102, A, "yes", "0.4000", "1.00"), 8))
+    // Two changes of one action share a clock.
+    replay.apply(at(delta(103, A, "yes", "0.4000", "1.00"), 8))
+    expect(replay.book(A)?.bids).toEqual([{ price: 4_000, qty: 1_200 }])
+  })
+
   it("drops a book when a whole book or a change cannot be read", () => {
     const replay = replayBooks()
     replay.apply(snapshot(1, A, [["0.4000", "1.00"]]))

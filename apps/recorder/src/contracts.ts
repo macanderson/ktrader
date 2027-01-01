@@ -6,23 +6,26 @@
  * not fit shows that something was missed. Every new hour starts with the books
  * as they stand, so one file is enough to rebuild them. And from time to time a
  * fresh book from Kalshi is compared with ours, which catches a loss that the
- * numbering did not show.
+ * numbering did not show. The two can be from different moments. Kalshi's clock
+ * on them says so, and then they are compared only after the changes in between
+ * are counted in: see `compare` and `judge`.
  *
  * After every gap the whole order book is read again. A gap ends only when
  * every market of its family has a fresh book and its trades are flowing.
  */
 import { formatPriceWire, formatQtyWire } from "@ktrader/core"
-import { LiveBook } from "@ktrader/core/flow/orderbook"
-import {
-  asRow,
-  readLevels,
-  readPrice,
-  readQty,
-  readSide,
-  WireError,
-} from "@ktrader/kalshi/wire"
+import type { LiveBook } from "@ktrader/core/flow/orderbook"
+import { asRow } from "@ktrader/kalshi/wire"
 import type { Frame } from "@ktrader/kalshi/wire"
 
+import {
+  applyTo,
+  bookFrom,
+  changeFrom,
+  clockOf,
+  isIncluded,
+} from "./book-clock"
+import type { Change } from "./book-clock"
 import { familyOf } from "./families"
 import { HOUR, SECOND, tickerOf } from "./format"
 import type { GapCause, Line, Raw } from "./format"
@@ -75,6 +78,26 @@ interface Market extends Followed {
   changesAtAsk: number | null
   /** Kalshi's number on the last change. */
   changeSeq: number | null
+  /** Kalshi's clock on the newest change that our book holds. Null when it said none. */
+  clock: number | null
+  /** Kalshi's clock on the last whole book, until a newer change comes. Changes up to it are in that book already. */
+  wholeClock: number | null
+  /** The changes that came after we asked for the whole book. Null when none is on the way, or when they were too many. */
+  sinceAsk: Change[] | null
+}
+
+/**
+ * A whole book that differed from ours and was newer. Changes that it holds can
+ * still come: with them ours has to be the same book, or it was wrong.
+ */
+interface Pending {
+  market: Market
+  /** Our book, which goes on without the fresh one. Null once a change did not fit. */
+  ours: LiveBook | null
+  /** When Kalshi had last sent the whole book before. */
+  fromTs: number | null
+  /** What is logged if ours was wrong. */
+  mismatch: Mismatch
 }
 
 /** A book that differed from Kalshi's. Its counts are logged once the changes right after it are in. */
@@ -99,6 +122,8 @@ const RESTART_AT_MOST_EVERY = 60 * SECOND
 const RESTART_FOR_ONE_EVERY = HOUR
 /** After a book that differs, changes are counted this long. */
 const COUNT_AFTER = SECOND
+/** More changes than this are not remembered while a whole book is on the way. */
+const MOST_SINCE_ASK = 2_000
 
 const BOOK_TYPES = ["orderbook_snapshot", "orderbook_delta"]
 
@@ -111,6 +136,10 @@ export class ContractRecorder {
   /** Families whose list of markets was read since the news about them last broke off. */
   private readonly listedFamilies = new Set<string>()
   private mismatches: Mismatch[] = []
+  /** Fresh books that are newer than ours was, by market. */
+  private readonly pending = new Map<string, Pending>()
+  /** Fresh books since the last comparison that differed only because they were from another moment. */
+  private otherMoment = 0
   private paused = false
   private askedTs = -Infinity
   private missingSince: number | null = null
@@ -167,6 +196,9 @@ export class ContractRecorder {
         changesAtCheck: 0,
         changesAtAsk: null,
         changeSeq: null,
+        clock: null,
+        wholeClock: null,
+        sinceAsk: null,
       })
       const stamp = { ts: null, seenTs: now }
       this.options.write(family, {
@@ -179,6 +211,7 @@ export class ContractRecorder {
     }
     for (const [ticker, { family }] of this.markets) {
       if (tickers.has(ticker)) continue
+      this.judge(ticker, now)
       this.markets.delete(ticker)
       this.gaps.get(family)?.drop(ticker)
       this.options.write(family, {
@@ -199,7 +232,12 @@ export class ContractRecorder {
   get held(): number {
     let gaps = 0
     for (const family of this.gaps.values()) gaps += family.size
+    let changes = 0
+    for (const { sinceAsk } of this.markets.values())
+      changes += sinceAsk?.length ?? 0
     return (
+      changes +
+      this.pending.size +
       this.markets.size +
       gaps +
       this.listedFamilies.size +
@@ -231,37 +269,31 @@ export class ContractRecorder {
     seenTs: number
   ): void {
     const { family, ticker } = market
+    this.judge(ticker, seenTs)
     const gaps = this.gaps.get(family)
-    let fresh: LiveBook | null = null
-    try {
-      fresh = new LiveBook(
-        ticker,
-        readLevels(msg, "yes_dollars_fp"),
-        readLevels(msg, "no_dollars_fp"),
-        frame.sentTs ?? seenTs
-      )
-    } catch (error) {
-      if (!(error instanceof WireError)) throw error
-    }
-    // Ours was thought to be exact. If Kalshi's differs, something was lost without a trace.
-    // Not so once trading is over: Kalshi then sends an empty book as its goodbye.
-    const isWrong =
-      market.book !== null &&
-      this.matters(market, seenTs) &&
-      !sameBook(market.book, fresh)
-    if (isWrong || fresh === null)
+    const ts = frame.sentTs ?? seenTs
+    const fresh = bookFrom(ticker, msg, ts)
+    const clock = clockOf(msg)
+    const caughtUp = catchUp(market, bookFrom(ticker, msg, ts), clock)
+    const verdict = this.compare(market, fresh, caughtUp, clock, seenTs)
+    if (verdict === "wrong" || fresh === null)
       gaps?.begin(ticker, "book mismatch", market.checkedTs, seenTs)
-    if (isWrong) {
-      this.options.log(
-        "warn",
-        `The order book of ${ticker} had drifted from Kalshi's. It was read again and the time in doubt is marked as a gap.`
-      )
-      if (market.book && fresh)
-        this.mismatches.push({
+    if ((verdict === "wrong" || verdict === "too early") && market.book) {
+      const mismatch: Mismatch = {
+        market,
+        changes: market.changes,
+        untilTs: seenTs + COUNT_AFTER,
+        found: fresh
+          ? describeMismatch(market, market.book, fresh, frame.seq, clock)
+          : "",
+      }
+      if (verdict === "wrong") this.report(mismatch)
+      else
+        this.pending.set(ticker, {
           market,
-          changes: market.changes,
-          untilTs: seenTs + COUNT_AFTER,
-          found: describeMismatch(market, market.book, fresh, frame.seq),
+          ours: market.book,
+          fromTs: market.checkedTs,
+          mismatch,
         })
     }
     this.options.write(family, {
@@ -273,13 +305,78 @@ export class ContractRecorder {
       msg,
       src: "kalshi",
     })
-    market.book = fresh
+    market.book = caughtUp ?? fresh
+    market.wholeClock = caughtUp ? null : clock
+    if (!caughtUp) market.clock = clock
     market.changesAtCheck = market.changes
-    market.changesAtAsk = null
+    market.changesAtAsk = market.sinceAsk = null
+    // Kalshi's book lacks changes that stand before it in the file. Whoever rebuilds the book needs ours.
+    if (caughtUp) this.writeBook(market, caughtUp, seenTs)
     if (fresh === null) return
     market.checkedTs = seenTs
     gaps?.end(ticker, seenTs)
     this.settle(family, seenTs)
+  }
+
+  /**
+   * Holds a fresh book against ours, which was thought to be exact. If it
+   * differs, something was lost without a trace, unless the two are from
+   * different moments: an older one is compared once the changes since are in it
+   * (`caughtUp`), and for a newer one it is too early to say.
+   */
+  private compare(
+    market: Market,
+    fresh: LiveBook | null,
+    caughtUp: LiveBook | null,
+    clock: number | null,
+    seenTs: number
+  ): "same" | "wrong" | "too early" {
+    const { book } = market
+    // Once trading is over Kalshi sends an empty book as its goodbye.
+    if (!book || !this.matters(market, seenTs) || sameBook(book, fresh))
+      return "same"
+    if (caughtUp && sameBook(book, caughtUp)) {
+      this.otherMoment += 1
+      return "same"
+    }
+    const isNewer =
+      clock !== null && market.clock !== null && clock > market.clock
+    return fresh && isNewer ? "too early" : "wrong"
+  }
+
+  /**
+   * Decides about a fresh book that was newer than ours. Call it when no change
+   * that it holds can come any more, and before its market's book is given up.
+   */
+  private judge(ticker: string, now: number): void {
+    const pending = this.pending.get(ticker)
+    if (!pending) return
+    this.pending.delete(ticker)
+    const { market, ours, fromTs, mismatch } = pending
+    const { book, family } = market
+    if (ours && sameBook(ours, book)) {
+      this.otherMoment += 1
+      return
+    }
+    const gaps = this.gaps.get(family)
+    gaps?.begin(ticker, "book mismatch", fromTs, now)
+    // After the line of a gap a reader needs a whole book again, and ours is Kalshi's by now.
+    if (book) this.writeBook(market, book, now)
+    gaps?.end(ticker, now)
+    this.report(mismatch)
+  }
+
+  private judgeAll(now: number): void {
+    for (const ticker of [...this.pending.keys()]) this.judge(ticker, now)
+  }
+
+  /** Says that a book was wrong. Its counts follow. */
+  private report(mismatch: Mismatch): void {
+    this.options.log(
+      "warn",
+      `The order book of ${mismatch.market.ticker} had drifted from Kalshi's. It was read again and the time in doubt is marked as a gap.`
+    )
+    if (mismatch.found) this.mismatches.push(mismatch)
   }
 
   private onDelta(
@@ -288,8 +385,13 @@ export class ContractRecorder {
     msg: Raw,
     seenTs: number
   ): void {
+    const { family, ticker } = market
     const ts = typeof msg.ts_ms === "number" ? msg.ts_ms : frame.sentTs
-    this.options.write(market.family, {
+    const clock = clockOf(msg)
+    const isKnown = isIncluded(clock, market.wholeClock)
+    // Before this change is written, because a wrong book gets a line of its own that lacks it.
+    if (!isKnown) this.judge(ticker, seenTs)
+    this.options.write(family, {
       t: "delta",
       ts,
       seenTs,
@@ -299,25 +401,28 @@ export class ContractRecorder {
     })
     market.changes += 1
     market.changeSeq = frame.seq
-    // Without a book, its snapshot is on the way and includes this change.
-    if (!market.book) return
-    let fits = false
-    try {
-      fits = market.book.change(
-        readSide(msg, "side") === "yes" ? "bid" : "ask",
-        readPrice(msg, "price_dollars"),
-        readQty(msg, "delta_fp"),
-        ts ?? seenTs
-      )
-    } catch (error) {
-      if (!(error instanceof WireError)) throw error
+    const change = changeFrom(msg, ts ?? seenTs)
+    if (!change || (market.sinceAsk?.length ?? 0) >= MOST_SINCE_ASK)
+      market.sinceAsk = null
+    else market.sinceAsk?.push(change)
+    if (isKnown) {
+      const pending = this.pending.get(ticker)
+      if (pending?.ours && !(change && applyTo(pending.ours, change)))
+        pending.ours = null
+      return
     }
-    if (fits) return
+    market.wholeClock = null
+    market.clock = clock
+    // Without a book, its snapshot is on the way and includes this change, or `sinceAsk` has it.
+    if (!market.book) return
+    if (change && applyTo(market.book, change)) return
     market.book = null
     this.gaps
-      .get(market.family)
-      ?.begin(market.ticker, "book mismatch", market.checkedTs, seenTs)
-    if (this.options.link.isOpen()) this.options.link.refresh([market.ticker])
+      .get(family)
+      ?.begin(ticker, "book mismatch", market.checkedTs, seenTs)
+    if (!this.options.link.isOpen()) return
+    this.ask([market])
+    if (change && market.sinceAsk?.length === 0) market.sinceAsk.push(change)
   }
 
   /** A message of the trade channel. */
@@ -372,10 +477,11 @@ export class ContractRecorder {
    */
   lose(cause: GapCause, fromTs: number | null): void {
     const now = this.options.now()
+    this.judgeAll(now)
     const trusted = new Set<string>()
     for (const market of this.markets.values()) {
       if (market.book) trusted.add(market.family)
-      market.book = null
+      market.book = market.clock = market.wholeClock = market.sinceAsk = null
     }
     for (const [family, gaps] of this.gaps)
       if (!gaps.begin(WHOLE, cause, fromTs, now) && trusted.has(family))
@@ -414,10 +520,22 @@ export class ContractRecorder {
     this.askAgain(this.options.now())
   }
 
+  /** Asks Kalshi for every whole book once more, to compare them. */
+  checkBooks(): void {
+    this.ask([...this.markets.values()])
+  }
+
+  /** Nothing more will come. What is still open is decided with what is here. */
+  stop(): void {
+    this.judgeAll(this.options.now())
+  }
+
   /** Call it a few times a second: ends gaps, asks again for books that did not come, compares books. */
   tick(): void {
     const { link, verifyMs, log } = this.options
     const now = this.options.now()
+    for (const [ticker, { mismatch }] of this.pending)
+      if (now >= mismatch.untilTs) this.judge(ticker, now)
     this.reportMismatches(now)
     for (const family of this.gaps.keys()) this.settle(family, now)
     if (!link.isOpen() || this.paused) {
@@ -432,8 +550,9 @@ export class ContractRecorder {
         const exact = [...this.markets.values()].filter(
           (market) => market.book && this.matters(market, now)
         )
-        for (const market of exact) market.changesAtAsk = market.changes
-        if (exact.length > 0) link.refresh(exact.map(({ ticker }) => ticker))
+        this.reportOtherMoments()
+        for (const market of exact) market.sinceAsk = null
+        this.ask(exact)
       }
       return
     }
@@ -444,7 +563,7 @@ export class ContractRecorder {
       this.mayRestartFor(missing, now)
     ) {
       this.restartedTs = now
-      for (const ticker of missing) this.restartedFor.set(familyOf(ticker), now)
+      for (const { family } of missing) this.restartedFor.set(family, now)
       this.missingSince = null
       log(
         "warn",
@@ -460,27 +579,46 @@ export class ContractRecorder {
     this.gaps.get(family)?.carry(seenTs)
     for (const market of this.markets.values()) {
       if (market.family !== family || !market.book) continue
-      const { ticker, book } = market
-      const levels = book.read()
-      const side = (name: "bids" | "asks"): string[][] =>
-        levels[name].map(({ price, qty }) => [
-          formatPriceWire(price),
-          formatQtyWire(qty),
-        ])
-      this.options.write(family, {
-        t: "snapshot",
-        ts: book.ts,
-        seenTs,
-        sentTs: null,
-        seq: null,
-        msg: {
-          market_ticker: ticker,
-          yes_dollars_fp: side("bids"),
-          no_dollars_fp: side("asks"),
-        },
-        src: "checkpoint",
-      })
+      this.writeBook(market, market.book, seenTs)
     }
+  }
+
+  /** Writes our own copy of a book. */
+  private writeBook(
+    { ticker, family, wholeClock }: Market,
+    book: LiveBook,
+    seenTs: number
+  ): void {
+    const levels = book.read()
+    const side = (name: "bids" | "asks"): string[][] =>
+      levels[name].map(({ price, qty }) => [
+        formatPriceWire(price),
+        formatQtyWire(qty),
+      ])
+    this.options.write(family, {
+      t: "snapshot",
+      ts: book.ts,
+      seenTs,
+      sentTs: null,
+      seq: null,
+      msg: {
+        market_ticker: ticker,
+        // Changes up to this clock can still come, and the book has them.
+        ...(wholeClock !== null && { clock: wholeClock }),
+        yes_dollars_fp: side("bids"),
+        no_dollars_fp: side("asks"),
+      },
+      src: "checkpoint",
+    })
+  }
+
+  private reportOtherMoments(): void {
+    if (this.otherMoment > 0)
+      this.options.log(
+        "info",
+        `${this.otherMoment} fresh order books were from another moment than ours, and the same once the changes in between were counted. No time is in doubt.`
+      )
+    this.otherMoment = 0
   }
 
   /** Logs the counts of each book that differed, once the changes right after it are in. */
@@ -505,28 +643,24 @@ export class ContractRecorder {
   }
 
   /** Markets whose book Kalshi owes us. */
-  private missing(now: number): string[] {
+  private missing(now: number): Market[] {
     const { link } = this.options
-    return [...this.markets.values()]
-      .filter(
-        (market) =>
-          !market.book &&
-          this.matters(market, now) &&
-          link.hasBook(market.ticker)
-      )
-      .map(({ ticker }) => ticker)
+    return [...this.markets.values()].filter(
+      (market) =>
+        !market.book && this.matters(market, now) && link.hasBook(market.ticker)
+    )
   }
 
   /** Whether a new connection may bring these books. No when it just failed to, while other books arrive. */
-  private mayRestartFor(missing: readonly string[], now: number): boolean {
+  private mayRestartFor(missing: readonly Market[], now: number): boolean {
     const othersArrive = [...this.markets.values()].some(
       (market) => market.book && this.matters(market, now)
     )
     return (
       !othersArrive ||
       missing.some(
-        (ticker) =>
-          now - (this.restartedFor.get(familyOf(ticker)) ?? -Infinity) >=
+        ({ family }) =>
+          now - (this.restartedFor.get(family) ?? -Infinity) >=
           RESTART_FOR_ONE_EVERY
       )
     )
@@ -536,8 +670,16 @@ export class ContractRecorder {
     const { link } = this.options
     if (!link.isOpen() || this.paused) return
     this.askedTs = now
-    const missing = this.missing(now)
-    if (missing.length > 0) link.refresh(missing)
+    this.ask(this.missing(now))
+  }
+
+  private ask(markets: readonly Market[]): void {
+    for (const market of markets) {
+      market.changesAtAsk = market.changes
+      market.sinceAsk ??= []
+    }
+    if (markets.length > 0)
+      this.options.link.refresh(markets.map(({ ticker }) => ticker))
   }
 
   /** Ends the gap of a family once nothing is missing any more. */
@@ -552,6 +694,25 @@ export class ContractRecorder {
     }
     gaps.end(WHOLE, now)
   }
+}
+
+/**
+ * A fresh book that is older than the changes we already had, with those changes
+ * in it. Kalshi writes an answer after it got the question, so it can lack only
+ * changes that came since we asked. Null when it is not older, or when it is not
+ * known which changes it lacks.
+ */
+function catchUp(
+  { clock: ours, sinceAsk }: Market,
+  fresh: LiveBook | null,
+  clock: number | null
+): LiveBook | null {
+  if (!fresh || clock === null || ours === null || clock >= ours) return null
+  const newer = (sinceAsk ?? []).filter(
+    (change) => change.clock !== null && change.clock > clock
+  )
+  const fits = newer.every((change) => applyTo(fresh, change))
+  return newer.length > 0 && fits ? fresh : null
 }
 
 /** Whether two books hold the same contracts at the same prices. */
@@ -575,9 +736,11 @@ function describeMismatch(
   market: Market,
   ours: LiveBook,
   theirs: LiveBook,
-  bookSeq: number | null
+  bookSeq: number | null,
+  bookClock: number | null
 ): string {
-  const { ticker, changes, changesAtAsk, changesAtCheck, changeSeq } = market
+  const { ticker, changes, changesAtAsk, changesAtCheck, changeSeq, clock } =
+    market
   const { onlyOurs, onlyTheirs, otherSize } = compareLevels(ours, theirs)
   const waited = changesAtAsk === null ? "not asked" : changes - changesAtAsk
   return [
@@ -585,6 +748,7 @@ function describeMismatch(
     `Levels only in ours: ${onlyOurs}, only in Kalshi's: ${onlyTheirs}, with another size: ${otherSize}.`,
     `Changes since the last whole book: ${changes - changesAtCheck}, while waiting for this one: ${waited}.`,
     `Kalshi's number on the last change: ${changeSeq ?? "none"}, on this book: ${bookSeq ?? "none"}.`,
+    `Kalshi's clock on the last change: ${clock ?? "none"}, on this book: ${bookClock ?? "none"}.`,
   ].join(" ")
 }
 
