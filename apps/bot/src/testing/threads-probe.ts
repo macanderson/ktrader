@@ -19,13 +19,13 @@ const task = taskOfThread()
 const LINES = 2_000
 
 if (task) {
-  if (task.botId === "crashes") throw new Error("This thread is broken")
+  if (task.thread === "crashes") throw new Error("This thread is broken")
   const { crew, runs } = placeOf(task, wire)
   const left = new Promise<void>((done) => {
     // A thread lives as long as something of its own does. The channel keeps none alive.
     const timer = setInterval(() => {
       if (crew.list === null) return
-      crew.say(task.botId, { isOn: false, series: ["KXBTC15M"], account: 0 })
+      crew.say(task.thread, { isOn: false, series: ["KXBTC15M"], account: 0 })
       if (!crew.isToldToLeave) return
       clearInterval(timer)
       done()
@@ -45,8 +45,8 @@ if (task) {
 }
 
 const start = workersOf(import.meta.url)
-const taskFor = (botId: string): ThreadTask => ({
-  botId,
+const taskFor = (thread: string): ThreadTask => ({
+  thread,
   holder: "h",
   startedTs: 1,
   attempt: 1,
