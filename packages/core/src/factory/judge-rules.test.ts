@@ -23,7 +23,7 @@ import {
 } from "./reading"
 import { createRandom } from "../math/random"
 import { summarize } from "../sim/stats"
-import { mostInRound } from "./rounds"
+import { mostInRound, roundsOf } from "./rounds"
 import { sealProblem, sealedDays } from "./sealed"
 import type { Seal } from "./sealed"
 
@@ -631,7 +631,7 @@ describe("the forward judge", () => {
     }))
     return {
       ...{ id: place.toString(), key: place.toString(), place, trades },
-      ...{ admittedAt: FIRST, mostContracts: 1, line: 0 },
+      ...{ admittedAt: FIRST, mostContracts: 1, line: 0, until: END },
       markets: trades.map(({ ticker, entryTs, exitTs }) => ({
         ticker,
         openTs: entryTs - 60_000,
@@ -640,16 +640,12 @@ describe("the forward judge", () => {
     }
   }
   it("finds who earns, by rounds that opened after the admission", () => {
-    const [bad, good] = judgeForward(
-      [candidate(2, 8), candidate(1, 5)],
-      0.1,
-      END
-    )
+    const [bad, good] = judgeForward([candidate(2, 8), candidate(1, 5)], 0.1)
     expect(good).toMatchObject({ place: 2, stopped: null })
     expect(good?.earned).not.toBeNull()
     expect(bad?.earned).toBeNull()
     const late = { ...candidate(1, 8), admittedAt: FIRST + 59 * DAY }
-    const [one] = judgeForward([late], 0.1, END)
+    const [one] = judgeForward([late], 0.1)
     expect(one?.test.seen).toBe(24)
   })
 
@@ -663,9 +659,7 @@ describe("the forward judge", () => {
         pnl: trade.pnl * 3,
       })),
     }
-    expect(judgeForward([greedy], 0.1, END)[0]?.stopped?.why).toBe(
-      "more_contracts"
-    )
+    expect(judgeForward([greedy], 0.1)[0]?.stopped?.why).toBe("more_contracts")
   })
 
   it("counts contracts by the round, with all markets that overlap in it", () => {
@@ -681,19 +675,56 @@ describe("the forward judge", () => {
       ...{ ...won!, ticker, entryTs: openTs + 1 },
       exitTs: closeTs,
     }))
-    expect(mostInRound(markets, trades)).toBe(5)
-    expect(mostInRound(markets.slice(1), trades)).toBe(1)
+    expect(mostInRound(trades)).toBe(5)
+    expect(mostInRound(trades.slice(1))).toBe(1)
     const judged = (mostContracts: number) =>
       judgeForward(
         [{ ...candidate(1, 5), mostContracts, trades, markets }],
-        0.1,
-        END
+        0.1
       )[0]?.stopped
     expect(judged(4)?.why).toBe("more_contracts")
     expect(judged(5)).toBeNull()
   })
 
-  it("puts markets that overlap into one round, so that no loss falls out of it", () => {
+  it("takes the strikes of a ladder for a day as one bet, however long it was open", () => {
+    const [won] = tradesOf(1, 1, 1, 1)
+    // Each opens four days before it settles, so one is always open. Three strikes are bought in the last hour.
+    const ladders = Array.from({ length: 30 }, (_, day) =>
+      [0, 1, 2].map((strike) => ({
+        ...won!,
+        ticker: `${day.toString()}-${strike.toString()}`,
+        entryTs: FIRST + (day + 4) * DAY - 3_600_000 + strike,
+        exitTs: FIRST + (day + 4) * DAY,
+      }))
+    ).flat()
+    const markets = ladders.map(({ ticker, exitTs }) => ({
+      ticker,
+      openTs: exitTs - 4 * DAY,
+    }))
+    expect(roundsOf(ladders, END).size).toBe(30)
+    expect(mostInRound(ladders)).toBe(3)
+    const one = { ...candidate(1, 5), mostContracts: 3, trades: ladders }
+    expect(judgeForward([{ ...one, markets }], 0.1)[0]?.test.seen).toBe(30)
+    // Bought as soon as it opens, the next one is held before the last has settled: one bet without an end.
+    const held = ladders.map((trade) => ({
+      ...trade,
+      entryTs: trade.exitTs - 3 * DAY,
+    }))
+    expect(roundsOf(held, END).size).toBe(1)
+    expect(readingStats(held, 30).days).toBe(1)
+  })
+
+  it("counts one settlement that was bought on three days as one day", () => {
+    const [won] = tradesOf(1, 1, 1, 1)
+    const exitTs = FIRST + 3.5 * DAY
+    const bought = [0.5, 1.5, 2.5].map((day, n) => ({
+      ...{ ...won!, ticker: n.toString(), entryTs: FIRST + day * DAY, exitTs },
+    }))
+    expect(summarize(bought).days).toBe(3)
+    expect(readingStats(bought, 28).days).toBe(1)
+  })
+
+  it("puts bets that are held at once into one round, so that no loss falls out of it", () => {
     const at = (hours: number): number => FIRST + hours * 3_600_000
     // The short ones win and the long one beside them loses more.
     const [won] = tradesOf(1, 1, 1, 1)
@@ -713,10 +744,10 @@ describe("the forward judge", () => {
       closeTs: exitTs,
     }))
     const one = { ...candidate(1, 5), mostContracts: 4, trades: made, markets }
-    const [judged] = judgeForward([one], 0.1, END)
+    const [judged] = judgeForward([one], 0.1)
     expect(judged?.test.seen).toBe(60)
     expect(judged?.earned).toBeNull()
     // A round that may still grow is not judged.
-    expect(judgeForward([one], 0.1, at(5))[0]?.test.seen).toBe(0)
+    expect(judgeForward([{ ...one, until: at(5) }], 0.1)[0]?.test.seen).toBe(0)
   })
 })

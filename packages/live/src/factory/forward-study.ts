@@ -1,10 +1,10 @@
 /**
- * How many live days it takes to see that a first reading was wrong, and by what margin (`agreement.ts`), on
+ * How many live days it takes to see that a first reading was wrong, and how good they have to be (`agreement.ts`), on
  * made-up days. The plan and its results are in the private repository, issue 253.
  *
  *   npx tsx src/factory/forward-study.ts run <seed> <count> >> run.jsonl
  *   cat pick.jsonl | npx tsx src/factory/forward-study.ts pick
- *   cat confirm.jsonl | npx tsx src/factory/forward-study.ts confirm <days> <margin>
+ *   cat confirm.jsonl | npx tsx src/factory/forward-study.ts confirm <days> <bar>
  */
 import { readFileSync } from "node:fs"
 
@@ -27,7 +27,7 @@ import { fairMarkets } from "@ktrader/core/sim/testing"
 const MINUTE = 60_000
 const DAY = 86_400_000
 const READ = 28
-const LOOKS = [14, 21, 28, 35, 42, 56, 70, 84]
+const LOOKS = [14, 21, 28, 35, 42, 49, 56]
 const RULES = 3
 /** 0.01 cents. */
 const NOTHING = 1
@@ -37,6 +37,8 @@ interface Passed {
   kind: Kind
   /** By look. Null where too little was bought by then. */
   gaps: (number | null)[]
+  /** The live days alone, over their own error. */
+  alone: (number | null)[]
 }
 
 const early = (markets: readonly MarketBars[]): MarketBars[] =>
@@ -61,14 +63,14 @@ function lookAt(
 ): Passed | null {
   const { word, stats } = wordOf(read, tries, READ)
   if (word !== "passed") return null
-  const gaps = LOOKS.map((days) => {
+  const looks = LOOKS.map((days) => {
     const until = first + (READ + days) * DAY
     const own = live.filter(({ entryTs }) => entryTs < until)
-    return own.length < MIN_TRADES
-      ? null
-      : gapOf(stats, readingStats(own, days))
+    return own.length < MIN_TRADES ? null : readingStats(own, days)
   })
-  return { kind, gaps }
+  const gaps = looks.map((one) => one && gapOf(stats, one))
+  // `readingStats` leaves the error as it is for a loss, and a loss never agrees.
+  return { kind, gaps, alone: looks.map((one) => one && one.t) }
 }
 
 function* passedOf(seed: number): Generator<Passed> {
@@ -130,12 +132,12 @@ function* passedOf(seed: number): Generator<Passed> {
 const KINDS = ["true at 1", "true at 24", "worthless", "early lab"] as const
 const say = (text: string): void => void process.stdout.write(`${text}\n`)
 
-/** The part of each kind that is in doubt at this look. Who bought too little is not in doubt. */
-function doubted(all: readonly Passed[], look: number, margin: number) {
+/** The part of each kind whose live days alone reach `bar` at this look. Who bought too little has not shown it. */
+function agreeing(all: readonly Passed[], look: number, bar: number) {
   return KINDS.map((kind) => {
     const own = all.filter((one) => one.kind === kind)
     return (
-      own.filter(({ gaps }) => (gaps[look] ?? -Infinity) > margin).length /
+      own.filter(({ alone }) => (alone[look] ?? -Infinity) >= bar).length /
       own.length
     )
   })
@@ -163,24 +165,18 @@ if (mode === "run") {
     ).join(", ")
   )
   if (mode === "confirm") {
-    const [days = 0, margin = 0] = args.map(Number)
-    say(shares(doubted(all, LOOKS.indexOf(days), margin)))
+    const [days = 0, bar = 0] = args.map(Number)
+    say(shares(agreeing(all, LOOKS.indexOf(days), bar)))
   } else
     for (const [look, days] of LOOKS.entries()) {
-      const fits = Array.from({ length: 60 }, (_, n) => n / 10).filter(
-        (margin) => {
-          const [one = 1, two = 1, none = 0] = doubted(all, look, margin)
-          return one <= 0.04 && two <= 0.04 && none >= 0.96
-        }
-      )
-      const near = Array.from({ length: 60 }, (_, n) => n / 10).find(
-        (margin) => {
-          const [one = 1, two = 1] = doubted(all, look, margin)
-          return one <= 0.04 && two <= 0.04
-        }
-      )
+      const bars = Array.from({ length: 50 }, (_, n) => n / 10)
+      const fits = bars.filter((bar) => {
+        const [one = 0, two = 0, none = 1, early = 1] = agreeing(all, look, bar)
+        return one >= 0.96 && two >= 0.96 && none <= 0.04 && early <= 0.04
+      })
+      const low = bars.find((bar) => (agreeing(all, look, bar)[2] ?? 1) <= 0.04)
       say(
-        `${days.toString()} days: margins that fit ${fits.join(" ") || "none"}. Smallest for the true ones ${(near ?? 0).toString()}: ${shares(doubted(all, look, near ?? 0))}`
+        `${days.toString()} days: bars that fit ${fits.join(" ") || "none"}. Lowest for the worthless ${(low ?? 9).toString()}: ${shares(agreeing(all, look, low ?? 9))}`
       )
     }
 } else throw new Error("Say `run`, `pick` or `confirm`.")

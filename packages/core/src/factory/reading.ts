@@ -31,7 +31,7 @@ import { PRICE_ONE } from "../units"
 import type { Word } from "./planted-batch"
 import { ProgramError, runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
-import { mostInRound } from "./rounds"
+import { byRoundDay, mostInRound } from "./rounds"
 
 /** One item as the judge meets it: every one is a program by now, so none shows what it is. */
 export interface ReadItem extends Pick<
@@ -113,9 +113,10 @@ export function steadiness(
  * risks the same each day and holds to the result.
  */
 export function readingStats(
-  trades: readonly BacktestTrade[],
+  all: readonly BacktestTrade[],
   days: number
 ): BacktestStats {
+  const trades = byRoundDay(all)
   const stats = summarize(trades)
   const error = standardError(stats)
   if (error === null || stats.pnl <= 0) return stats
@@ -188,8 +189,7 @@ export function readItem(
       hasEnded: true,
     }
   }
-  const counted = days.trades.filter(({ openTs }) => openTs >= from)
-  if (most !== undefined && mostInRound(counted, trades) > most) {
+  if (most !== undefined && mostInRound(trades) > most) {
     const error = "It bought more contracts in one round than it said."
     return { word: "broken", numbers: { error }, trades }
   }

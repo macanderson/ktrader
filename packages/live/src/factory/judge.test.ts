@@ -291,6 +291,40 @@ describe("the first reading", () => {
     ])
   })
 
+  it("waits until the contracts of the last day have settled, when they live for days", async () => {
+    const store = memoryStore()
+    const long = markets
+      .slice(0, 24 * 48)
+      .filter((_, n) => n % 48 === 0)
+      .map((one) => ({ ...one, stepMs: 6 * 3_600_000 }))
+      .map((one) => ({
+        ...one,
+        closeTs: one.openTs + one.bid.length * one.stepMs,
+      }))
+    const shards = []
+    for (const one of long) shards.push(await saveShard(store, "long", [one]))
+    const info = { id: "long", title: "Made up", kind: "updown" } as const
+    await publishDataset(
+      store,
+      {
+        ...{ ...info, stepMs: 6 * 3_600_000, source: "Made up." },
+        lockedFrom: FIRST + 365 * DAY,
+      },
+      shards
+    )
+    const setup = {
+      ...{ ...base, datasets: { GOOD: "long" } },
+      history: backtestHistory(store, "agent"),
+    }
+    const why = async (now: number): Promise<string> => {
+      const [line] = await readNow({ ...setup, now }, ["leader"], days)
+      return line?.kind === "refused" && !line.hasRead ? line.why : ""
+    }
+    // The last day ends on day 24, and its contract lives for 3.75 days.
+    expect(await why(FIRST + 27 * DAY)).toContain("may still be open")
+    expect(await why(FIRST + 28 * DAY)).toContain("too few results")
+  })
+
   it("is broken before it began when nobody has recorded its variable", async () => {
     const lines = [...base.lines, freeze("rows", { variables: ["pace_v1"] })]
     const values = [{ ts: FIRST, ticker: "GOOD-0", values: { pace_v1: null } }]

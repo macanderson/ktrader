@@ -170,6 +170,12 @@ export async function readStarted(
   if (!first) return refused
   checkMachine(setup, first)
   const found = await daysFor(setup, first, days)
+  if (Math.max(...days) + DAY + lagOf(found) + RESULT_WAIT_MS > now) {
+    const why =
+      "Its contracts live longer than a day, and one that opened on the last of these days may still be open. Read days that ended earlier."
+    for (const { id } of taken) refuse(id, why, false)
+    return refused
+  }
   const input: Parameters<typeof readBatch>[0] = {
     ...found,
     candidates: taken.map((one) => ({
@@ -258,6 +264,18 @@ export async function readForward(
   return forwardTo(setup, day)
 }
 
+/**
+ * How long after a day the last contract that opened on it can still be open, when contracts live longer than a day.
+ * Saved days hold what has settled, so until then something is missing that nobody sees.
+ */
+const lagOf = ({ trades: markets }: Days): number => {
+  const life = markets.reduce(
+    (most, { openTs, closeTs }) => Math.max(most, closeTs - openTs),
+    0
+  )
+  return life > DAY ? life : 0
+}
+
 const openedSince = (
   { trades: markets }: Days,
   trades: readonly BacktestTrade[],
@@ -329,6 +347,8 @@ export async function forwardTo(
     }
     try {
       const { trades } = runOn(setup, frozen, found, days.length)
+      // Everything that could be bought until then has settled.
+      const until = day + DAY - lagOf(found)
       candidates.push({
         id: frozen.id,
         key: frozen.key,
@@ -338,9 +358,10 @@ export async function forwardTo(
         line: 0,
         markets: found.trades,
         trades,
+        until,
       })
       const own = openedSince(found, trades, admittedAt)
-      const span = { admittedAt, until: day + DAY }
+      const span = { admittedAt, until }
       const answer = agreementOf(first, own, span, AGREEMENT)
       if (answer !== null)
         (answer === "agrees" ? agreed : doubted).push(frozen.id)
@@ -353,7 +374,7 @@ export async function forwardTo(
   // A stop is for good, so it may not come from a machine that died on the way.
   const [broken] = stopped
   if (broken !== undefined) checkMachine(setup, frozenOf(lines, broken))
-  const judged = judgeForward(candidates, ACCEPTED_FALSE, day + DAY)
+  const judged = judgeForward(candidates, ACCEPTED_FALSE)
   const ended = judged.filter((one) => one.stopped !== null)
   return {
     at: now,
