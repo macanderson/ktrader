@@ -28,3 +28,5 @@
 
 1893456306000000001	{"book":{"timestamp":"1893456306","microtimestamp":"1893456306250000","bids":[],"asks":[["50010.00","0.50000000","9000000000000201"]]},"event":"book","pair":7,"type":"tape"}
 
+1893456308000000001	{"data":{"id":8100,"timestamp":"1893456308","amount":0.5,"amount_str":"0.50000000","price":50000.1,"price_str":"50000.10","type":0,"microtimestamp":"1893456308000000","buy_order_id":123456789012345678901234,"sell_order_id":9000000000000201},"channel":"live_trades_btcusd","event":"trade"}
+

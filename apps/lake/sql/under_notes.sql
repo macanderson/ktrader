@@ -12,6 +12,8 @@
 --     table of the contract takes it, and `body` has all of it: read it with the JSON functions;
 --   `lake: unknown type`: a kind of message that no table takes, or a known kind in a shape that no row can give back.
 --     Somebody has to look;
+--   `lake: inexact number`: a frame of a known kind with a number that its row could not give back
+--     (under_frames.sql, part 1). Nothing is lost: `body` is the frame. Somebody has to look;
 --   `lake: unreadable`: not `<time in ns>\t<JSON object>`, or an object with a name twice. `body` is then the whole
 --     line, the time included.
 -- Otherwise `body` is the message, byte for byte. `extra` is always `{}`: `body` has all of it.
@@ -25,6 +27,7 @@ SELECT
     '{}' AS extra,
     multiIf(
         unreadable, 'lake: unreadable',
+        shape = 'inexact', 'lake: inexact number',
         -- A whole book of the recorder that is here has a shape that no row of under_orders can give back.
         under_key(body, 'type') = 'tape' AND event_name NOT IN ('', 'book'), event_name,
         startsWith(event_name, 'bts:'), event_name,

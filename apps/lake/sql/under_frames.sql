@@ -1,7 +1,8 @@
 -- under_frames: every non-empty line of Kraken's and Bitstamp's streams (`live/v1/`, written by `tape coins`),
 -- parsed once and sent to exactly one table. These are prices behind Kalshi's contracts, not the prices it settles on.
--- Run this file first, then under_book.sql, under_orders.sql, under_trades.sql and under_notes.sql. The rows of
--- under_notes.sql go to the table `notes`. The Polymarket files (poly_frames.sql) use the functions of this file too.
+-- Run frames.sql first (for its functions `lake_inexact` and `lake_number_kept`), then this file, then
+-- under_book.sql, under_orders.sql, under_trades.sql and under_notes.sql. The rows of under_notes.sql go to the
+-- table `notes`. The Polymarket files (poly_frames.sql) use the functions of this file too.
 -- Prove it: `node --test apps/lake/sql/poly_under.test.mjs`. It builds each frame anew from its rows.
 --
 -- Parts: 1 what all under_* and poly_* files share, 2 getters, 3 `extra`, 4 the view.
@@ -23,12 +24,14 @@
 --   around it under `_frame`, and under `_level` what is left of the row's price level. `{}` when there are none, and
 --   that is so for every frame as the docs of the three sources describe it. Anything else is news: somebody looks.
 -- What ClickHouse writes anew goes through a float, because its JSON functions read every number as one: a number
---   in `extra`, and a `body` or `event` that is a part of a frame (poly_markets, an event out of a list in poly_life
---   and poly_notes). A number that a double holds comes back as the same number, so up to 15 digits are safe. One
---   with more digits comes back rounded, and a whole number beyond 64 bits as a text. Not so the fields of Kraken's
---   own objects in `extra`: they keep the digits that came, but a number deeper inside, in a list or an object, and
---   a price level of Kraken in an unknown form under `_level` do not. None of the three sources sends such a number
---   in a place without a column today. The raw line has every digit, and a `body` that is a whole frame is its text.
+--   in `extra`, and a `body` or `event` that is a part of a frame (poly_markets, an event out of a list). A number
+--   that a double holds comes back as the same number. One with more digits would come back rounded, and a whole
+--   number beyond 64 bits as a text. So S1's rule holds here too (frames.sql, part 4): a frame with such a number
+--   in a place that goes through a float is no row of a table. It goes to `notes` whole, as `lake: inexact number`.
+--   Which places: at Bitstamp and Polymarket every number of the frame that stands outside a text. At Kraken only
+--   numbers inside a list or an object that has no column, and a price level in an unknown form: the numbers of
+--   Kraken's own objects keep the digits that came, in a column or in `extra`. A `body` that is a whole frame is
+--   its own text and keeps everything (`notes`, and poly_life for a frame of one event).
 -- A line that no table can give back goes to `notes` whole: `lake: unreadable` when it is not `<ns>\t<JSON object>`
 --   or has a name twice, `lake: unknown type` when no table knows its kind or its shape.
 -- Sort under_* by (stream, recv_ns, src_line, part, level), poly_* by (asset_id, recv_ns, src_line, part).
@@ -103,12 +106,22 @@ CREATE OR REPLACE FUNCTION under_extra AS (own, frame, level) ->
     concat('{', arrayStringConcat(arrayFilter(x -> x != '', [
         own, if(frame = '', '', concat('"_frame":{', frame, '}')), if(level = '', '', concat('"_level":', level))]), ','), '}');
 
+-- The fields of a Kraken object that go through a float: lists and objects without a column. `q` is the same object
+-- out of `quoted`, and the result is its text, where every number stands in quotes with the digits that came.
+CREATE OR REPLACE FUNCTION under_deep AS (o, q, columns) ->
+    arrayStringConcat(arrayMap(f -> f.2, arrayFilter(f -> JSONType(o, f.1) IN ('Object', 'Array') AND NOT has(columns, f.1), JSONExtractKeysAndValuesRaw(q))), ' ');
+
+-- 1 when a text out of `quoted` holds a number that would not come back equal from a float.
+CREATE OR REPLACE FUNCTION under_inexact_quoted AS (q) ->
+    arrayExists(number -> NOT lake_number_kept(number), extractAll(q, '"(-?[0-9]+(?:\\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)"'));
+
 -- No row could give back an object with a name twice or with a field called as a part of `extra`.
 CREATE OR REPLACE FUNCTION under_plain AS (o) ->
     JSONType(o) = 'Object' AND length(arrayDistinct(JSONExtractKeys(o))) = length(JSONExtractKeys(o))
         AND NOT hasAny(JSONExtractKeys(o), ['_frame', '_level']);
 
--- 4 The view. `shape` is the only place that decides which table a line belongs to.
+-- 4 The view. `shape` is the only place that decides which table a line belongs to: `known_shape` by the kind of
+-- the frame, then `inexact` for a frame whose numbers no row could give back.
 
 CREATE OR REPLACE VIEW under_frames AS
 SELECT
@@ -118,6 +131,24 @@ SELECT
         shape IN ('kraken_book', 'bitstamp_book'), 'under_book',
         shape IN ('bitstamp_orders', 'bitstamp_whole_book'), 'under_orders',
         'notes') AS goes_to
+FROM
+(
+SELECT
+    *,
+    -- A number that no row could give back (part 1): the frame goes to `notes` whole. `lake_inexact` is the cheap
+    -- way out for nearly every frame.
+    multiIf(
+        startsWith(known_shape, 'bitstamp_') AND lake_inexact(body), 'inexact',
+        startsWith(known_shape, 'kraken_') AND lake_inexact(body) AND under_inexact_quoted(concat(
+            under_deep(body, quoted, ['data']), ' ',
+            arrayStringConcat(arrayMap(
+                (e, q) -> concat(under_deep(e, q, ['bids', 'asks']), ' ', arrayStringConcat(arrayMap(
+                    -- A level is `{"price":…,"qty":…}`. In any other form all of it goes through a float.
+                    (l, m) -> if(under_plain(l), under_deep(l, m, []), m),
+                    arrayConcat(JSONExtractArrayRaw(e, 'bids'), JSONExtractArrayRaw(e, 'asks')),
+                    arrayConcat(JSONExtractArrayRaw(q, 'bids'), JSONExtractArrayRaw(q, 'asks'))), ' ')),
+                JSONExtractArrayRaw(body, 'data'), JSONExtractArrayRaw(quoted, 'data')), ' '))), 'inexact',
+        known_shape) AS shape
 FROM
 (
     SELECT
@@ -157,7 +188,7 @@ FROM
             -- The whole book from Bitstamp's REST API, which `tape coins` writes as a line of its own.
             NOT unreadable AND under_key(body, 'type') = 'tape' AND event_name = 'book' AND under_plain(JSONExtractRaw(body, 'book'))
                 AND JSONType(body, 'book', 'bids') = 'Array' AND JSONType(body, 'book', 'asks') = 'Array', 'bitstamp_whole_book',
-            '') AS shape
+            '') AS known_shape
     FROM
     (
         -- The types of the contract, whatever the loader read the lines with.
@@ -170,4 +201,5 @@ FROM
         -- Every second line of a raw file is empty.
         WHERE line != ''
     )
+)
 );

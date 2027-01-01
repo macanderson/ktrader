@@ -253,6 +253,8 @@ function convert() {
     `${BigInt(T0 + second) * 1_000_000_000n + BigInt(n)}`
   const script = [
     rawLines(join(here, "under_testdata")),
+    // For the functions `lake_inexact` and `lake_number_kept`.
+    sql("frames.sql"),
     sql("under_frames.sql"),
     ...fill(UNDER_TABLES),
     rawLines(join(here, "poly_testdata")),
@@ -1703,6 +1705,55 @@ test("an unknown message type survives in notes, whole", () => {
   )
 })
 
+test("a number that no row could give back sends its frame to notes, whole (S1's rule: frames.sql, part 4)", () => {
+  const whole = (table, lines) =>
+    rows[table]
+      .filter((row) => row.event === "lake: inexact number")
+      .map((row) => {
+        const line = lines.find(
+          (l) => l.key === row.src_key && l.n === row.src_line
+        )
+        assert.equal(row.body, frameText(line), where(line))
+        assert.equal(row.extra, "{}", where(line))
+        return row.body
+      })
+  // Kraken: a price level in an unknown form, and a number inside an unknown field. Bitstamp: an id beyond 64 bits.
+  assert.deepEqual(
+    whole("under_notes", underLines)
+      .map(
+        (body) =>
+          /64000\.123456789012345678|"trade_id":7300|"id":8100/.exec(body)?.[0]
+      )
+      .sort(),
+    ['"id":8100', '"trade_id":7300', "64000.123456789012345678"]
+  )
+  // Polymarket: one event, a list of events (one note for the list), and a page of the list of events.
+  assert.deepEqual(
+    whole("poly_notes", polyLines)
+      .map((body) => /^\[|"event_type":"book"|"events":/.exec(body)?.[0])
+      .sort(),
+    ['"event_type":"book"', '"events":', "["]
+  )
+  // Where every digit is kept, the frame stays in its table: a Kraken number of 38 digits in its column, one in a
+  // field of Kraken's own object in `extra`, and an event of Polymarket's whose `body` is the frame's own text.
+  assert.equal(
+    only(
+      "under_trades",
+      (row) => row.trade_id === "7301",
+      "the trade with a new number"
+    ).extra,
+    '{"new_number":0.12345678901234567890123}'
+  )
+  assert.ok(rows.under_trades.some((row) => row.trade_id === "7100"))
+  assert.ok(
+    only(
+      "poly_life",
+      (row) => row.market_id === "9901",
+      "the event with a long number"
+    ).body.includes('"n":0.12345678901234567890123')
+  )
+})
+
 test("a line that cannot be read lands in notes with its text", () => {
   const unreadable = (table) =>
     rows[table].filter((row) => row.event === "lake: unreadable")
@@ -1951,7 +2002,10 @@ test("Polymarket: the life of a market, with the whole event in body", () => {
   const strange = only(
     "poly_life",
     (row) =>
-      inFile("poly-00", true)(row) && row.event_type === "market_resolved",
+      inFile("poly-00", true)(row) &&
+      row.event_type === "market_resolved" &&
+      // 9901 is the end with a long number: its own test is "a number that no row could give back".
+      row.market_id !== "9901",
     "the strange end"
   )
   assert.deepEqual(

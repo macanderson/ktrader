@@ -8,7 +8,8 @@
 --
 -- A frame of the socket is one event or a list of events: after a subscription Polymarket sends the books of all
 -- outcomes as one list. `part` is the place of the event in such a list, from 1, and 0 for a frame of one event.
--- Each event goes to exactly one table. `shape` in the view decides, by what the event says and not by the stream.
+-- Each event goes to exactly one table. `known_table` in the view decides, by what the event says and not by the
+-- stream, and then `goes_to`, which sends a frame with a number that no row could give back to `notes`.
 -- Field names are the socket's own (`market`, `asset_id`, `assets_ids`), from docs.polymarket.com, "Market Channel".
 -- condition_id is Polymarket's `market`, asset_id one outcome of it.
 --
@@ -50,6 +51,10 @@ SELECT
     toUInt32(i) AS part,
     item,
     under_key(item, 'event_type') AS event_type,
+    -- `poly_life` keeps a frame of one event as its own text in `body`, so every digit is there. Any other table
+    -- would write the number anew: the frame goes to `notes` whole.
+    inexact AND known_table != 'poly_life' AS inexact_frame,
+    if(inexact_frame, 'notes', known_table) AS goes_to,
     multiIf(
         -- No row could give back an event with a name twice.
         unreadable OR NOT under_plain(item), 'notes',
@@ -62,7 +67,7 @@ SELECT
         -- The list of events: a page `{"events":[…],"next_cursor":…}`, or one event with its `markets`.
         NOT JSONHas(item, 'event_type') AND ((JSONType(item, 'events') = 'Array' AND JSONLength(item, 'events') > 0)
             OR JSONType(item, 'markets') = 'Array'), 'poly_markets',
-        'notes') AS goes_to
+        'notes') AS known_table
 FROM
 (
     SELECT
@@ -76,7 +81,10 @@ FROM
         -- The frame's own text, byte for byte.
         if(tab > 0, substring(line, tab + 1), '') AS body,
         recv_ns = 0 OR NOT isValidJSON(body) OR JSONType(body) NOT IN ('Object', 'Array') AS unreadable,
-        NOT unreadable AND JSONType(body) = 'Array' AS in_list
+        -- A number that would not come back from a float (under_frames.sql, part 1). A list with one is not taken
+        -- apart, because an event out of a list is written anew: the whole frame is one row of `notes` then.
+        NOT unreadable AND lake_inexact(body) AS inexact,
+        NOT unreadable AND JSONType(body) = 'Array' AND NOT inexact AS in_list
     FROM
     (
         SELECT

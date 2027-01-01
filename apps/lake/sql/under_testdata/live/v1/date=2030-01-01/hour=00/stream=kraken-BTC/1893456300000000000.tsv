@@ -34,3 +34,9 @@ no time	{"channel":"heartbeat"}
 
 1893456307000000001	{"channel": "trade", "type": "update", "data": [ {"symbol": "BTC/USD", "side": "sell", "price": 50000.123456789012345678 , "qty": 0.000000000000000002, "ord_type": "limit", "trade_id": 7200, "timestamp": "2030-01-01T00:05:07.000001Z"} ]}
 
+1893456308000000001	{"channel":"book","type":"update","data":[{"symbol":"BTC/USD","bids":[],"asks":[[64000.123456789012345678,1]],"checksum":5,"timestamp":"2030-01-01T00:05:08.000001Z"}]}
+
+1893456308000000002	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","side":"buy","price":50000.1,"qty":0.5,"ord_type":"limit","trade_id":7300,"timestamp":"2030-01-01T00:05:08.000002Z","new_in_trade":{"deep":[0.12345678901234567890123]}}]}
+
+1893456308000000003	{"channel":"trade","type":"update","data":[{"symbol":"BTC/USD","side":"buy","price":50000.1,"qty":0.5,"ord_type":"limit","trade_id":7301,"timestamp":"2030-01-01T00:05:08.000003Z","new_number":0.12345678901234567890123}]}
+
