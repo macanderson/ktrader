@@ -128,6 +128,7 @@ function bench(
     clock,
     sample: null,
     viewer,
+    caller: "person",
     store,
     openDb: () => Promise.resolve(db),
     commit: "a".repeat(40),

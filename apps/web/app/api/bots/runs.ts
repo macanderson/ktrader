@@ -108,7 +108,7 @@ interface RunRecords {
   ) => ProjectedMonths | NothingProjected | null
 }
 
-type Reads = Pick<BotTools, "store" | "viewer" | "now">
+type Reads = Pick<BotTools, "store" | "viewer" | "caller" | "now">
 
 /**
  * When each run traded, also one that nobody ended. A later run of its bot began after it. The
@@ -162,7 +162,7 @@ async function recordsOf(
   runs: readonly BotRun[],
   among = runs
 ): Promise<RunRecords> {
-  const { store, viewer } = reads
+  const { store, viewer, caller } = reads
   const [fills, testOn, spanOf] = await Promise.all([
     // Without the payouts that wait outside the database, a few trades stay open for longer.
     notedPayouts(store)
@@ -171,7 +171,8 @@ async function recordsOf(
     readVersionTests(
       store,
       viewer,
-      runs.flatMap(({ plan }) => seriesOfPlan(plan, DEFAULT_SERIES))
+      runs.flatMap(({ plan }) => seriesOfPlan(plan, DEFAULT_SERIES)),
+      caller
     ).catch(without("reading the tests of the strategies", null)),
     lastSigns(reads, runs, among),
   ])
