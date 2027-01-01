@@ -1,7 +1,4 @@
-import type {
-  AgainstTest,
-  TradeRatio,
-} from "@ktrader/core/strategy/against-test"
+import type { TradeRatio } from "@ktrader/core/strategy/against-test"
 import { Badge } from "@ktrader/ui/components/badge"
 import { directionOf } from "@ktrader/ui/kit/direction"
 import { EdgeVerdict } from "@ktrader/ui/kit/edge-verdict"
@@ -22,7 +19,7 @@ import {
   PACE_WORDS,
   ratioWords,
 } from "@/app/bots/against-words"
-import type { RunTotals } from "@/app/bots/api"
+import type { RunAgainst, RunTotals } from "@/app/bots/api"
 
 const PACE_ICONS = {
   too_early: HourglassIcon,
@@ -49,22 +46,35 @@ const Under = ({ children }: { children: React.ReactNode }) => (
   <span className="grid justify-items-start gap-1.5">{children}</span>
 )
 
+const Section = ({ children }: { children: React.ReactNode }) => (
+  <section aria-label="Against the tests" className="grid gap-3.5">
+    <h3 className="eyebrow text-muted-foreground">Against the tests</h3>
+    {children}
+  </section>
+)
+
 /** What a run found and made against what the tests of its strategies had shown before it began. */
 export function AgainstTests({
   against,
   totals,
 }: {
-  /** Null when the tests could not be read. */
-  against: AgainstTest | null
+  against: RunAgainst
   totals: Pick<RunTotals, "stats" | "edge">
 }) {
+  if (against === "no_strategy")
+    return (
+      <Section>
+        <p className="max-w-[75ch] text-ui text-muted-foreground">
+          {againstNote(against, totals)}
+        </p>
+      </Section>
+    )
   const trades = against?.trades ?? null
   const money = against?.money ?? null
   const over = overOrUnder(against)
   const note = againstNote(against, totals)
   return (
-    <section aria-label="Against the tests" className="grid gap-3.5">
-      <h3 className="eyebrow text-muted-foreground">Against the tests</h3>
+    <Section>
       <dl className="grid grid-cols-2 gap-x-5 gap-y-6 lg:grid-cols-4">
         <StatTile
           label="Trades found"
@@ -125,6 +135,6 @@ export function AgainstTests({
       {note !== null && (
         <p className="max-w-[75ch] text-ui text-muted-foreground">{note}</p>
       )}
-    </section>
+    </Section>
   )
 }

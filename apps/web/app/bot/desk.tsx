@@ -3,6 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import * as React from "react"
 
+import { EVERY_CONTRACT } from "@ktrader/kalshi/contract-choice"
 import { createClock, useNow } from "@ktrader/ui/hooks/use-now"
 
 import { PeriodReportPanel } from "@/components/bot/period-report"
@@ -11,6 +12,7 @@ import { BotView } from "@/components/views/bot"
 import type { RunLedger } from "@/app/bots/api"
 import { usePicks } from "@/app/strategies/use-picks"
 import { askForChange } from "@/components/bots/change"
+import { useContractChoice } from "@/components/contract-choice"
 import { useLater } from "@/lib/fresh"
 import { ownerFetch } from "@/lib/owner/leave"
 
@@ -51,6 +53,15 @@ export function Desk({
     })
   )
   const state = React.useSyncExternalStore(desk.subscribe, desk.get, desk.get)
+  const query = useSearchParams()
+  const tab = tabOf(query.get("tab"))
+  const [choice, setChoice] = useContractChoice()
+  // The history tab alone is narrowed: what trades now, and the alert of a buy, are about every contract.
+  // Before `start`, so that a page that opens with a choice asks for it at once.
+  React.useEffect(
+    () => desk.choose(tab === "history" ? choice : EVERY_CONTRACT),
+    [desk, tab, choice]
+  )
   // A page that comes back gets a newer one with the way there.
   React.useEffect(() => desk.take(initial), [desk, initial])
   React.useEffect(() => desk.start(), [desk])
@@ -71,8 +82,6 @@ export function Desk({
   })
   const router = useRouter()
   const path = usePathname()
-  const query = useSearchParams()
-  const tab = tabOf(query.get("tab"))
   // Strategies are picked on the settings tab, and beside a new version.
   const { scores, gone } = usePicks(
     tab === "setup" || reading.release?.ready != null
@@ -108,6 +117,8 @@ export function Desk({
       onTab={showTab}
       askedRun={query.get("run")}
       onAskedRun={showRun}
+      choice={choice}
+      onChoice={setChoice}
       busy={state.busy}
       problems={problems}
       liveLog={<LiveLog bot={initial.bot} />}

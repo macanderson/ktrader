@@ -479,6 +479,22 @@ describe("what is held and what waits", () => {
   })
 })
 
+describe("the alert of a buy", () => {
+  it("hears of a buy that the history on the page is narrowed away from, also from a bot that tells no turns", () => {
+    const whole = historyWith(BOUGHT_DOWN)
+    if (whole.log.state !== "ready") throw new Error("The log was read.")
+    const narrowed: BotHistory = {
+      ...whole,
+      log: { ...whole.log, entries: [], orderLines: whole.log.entries },
+    }
+    const reading = readingWith({ turns: undefined })
+    expect(buysNow(reading, whole, NOW)).toHaveLength(1)
+    expect(buysNow(reading, narrowed, NOW)).toEqual(
+      buysNow(reading, whole, NOW)
+    )
+  })
+})
+
 /** An open page of a bot with this plan: which strategies it alerts to when the bot tells these turns. */
 function alertsOf(plan: BotPlan) {
   const newBuys = createBuyWatch()

@@ -1,5 +1,5 @@
 import { DEFAULT_LIMITS, SIGNAL_GENESIS } from "@ktrader/core"
-import { addBot } from "@ktrader/core/bots/list"
+import { addBot, putAway } from "@ktrader/core/bots/list"
 import {
   appendSignals,
   armBot,
@@ -157,6 +157,45 @@ describe("a bot of the list with real money", () => {
       },
     ])
     expect(memory.bots.b00001.endedRun).toBe("m1b00001")
+  })
+})
+
+describe("messages of Kalshi that come late to the thread of all paper bots", () => {
+  it("always reach the owner through the bot `paper`, which nobody can put away", async () => {
+    const store = theStore()
+    const viewer = await getViewer()
+    const made = (id) => ({
+      ...{ id, name: id, side: "paper", series: null, share: null },
+      ...{ version: null, createdTs: 1 },
+    })
+    await changeBotList(store, viewer, (bots) =>
+      addBot(addBot(bots, made("b00001")), made("b00002"))
+    )
+    const putPaperAway = changeBotList(store, viewer, (bots) =>
+      putAway(bots, "paper", NOW)
+    )
+    await expect(putPaperAway).rejects.toThrow("stays on the list")
+    const bots = await watchedBots(store)
+    expect(bots.map(({ id }) => id)).toEqual(["real", "paper"])
+    const spell = {
+      sinceTs: NOW - 1_020 * SECOND,
+      lastTs: NOW,
+      lateMs: 1_020 * SECOND,
+      worstMs: 35_000,
+      busy: 99,
+      processor: 48,
+    }
+    const lateMessages = { longestPauseMs: 9_000, spell }
+    const { messages } = await news(
+      store,
+      { real: status(NOW), paper: status(NOW, { lateMessages }) },
+      JSON.stringify({ memory: "", server: null }),
+      NOW,
+      bots
+    )
+    expect(messages).toMatchObject([
+      { subject: "ktrader: the paper bot hears Kalshi late" },
+    ])
   })
 })
 

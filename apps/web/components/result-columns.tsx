@@ -21,7 +21,8 @@ export const resultColumns = <Row,>(
     cell: (row) => {
       const run = of(row)
       if (run === null) return <Unknown words="No run" />
-      const { against, totals } = run
+      const { totals } = run
+      const against = run.against === "no_strategy" ? null : run.against
       return against?.trades ? (
         <>
           <span className="block">{ratioWords(against.trades)}</span>
@@ -51,6 +52,8 @@ export const resultColumns = <Row,>(
       if (run === null) return null
       return run.against === null ? (
         <Unknown words="Not known" />
+      ) : run.against === "no_strategy" ? (
+        <Unknown words="No strategy" />
       ) : (
         <EdgeVerdict kind={run.against.profit.kind} />
       )

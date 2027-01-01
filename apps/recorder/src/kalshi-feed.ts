@@ -150,6 +150,7 @@ export class KalshiFeed {
   stop(): void {
     this.running = false
     this.stopping.abort()
+    this.contracts.stop()
     this.connection.stop()
   }
 
@@ -167,7 +168,7 @@ export class KalshiFeed {
    * skipped before it.
    */
   checkBooks(): void {
-    if (this.running) this.connection.refresh(BOOKS, this.contracts.followed)
+    if (this.running) this.contracts.checkBooks()
   }
 
   /** Call it a few times a second. */

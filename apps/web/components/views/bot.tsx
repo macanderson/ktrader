@@ -1,5 +1,9 @@
 "use client"
 
+import {
+  type ContractChoice,
+  EVERY_CONTRACT,
+} from "@ktrader/kalshi/contract-choice"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Segmented } from "@ktrader/ui/kit/segmented"
@@ -14,6 +18,7 @@ import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import type { BotBusy, BotData, BotHandlers } from "@/components/bot/data"
+import { ContractChoiceBar } from "@/components/contract-choice"
 import { HistoryTab } from "@/components/bot/history"
 import { LiveViewProvider } from "@/components/bot/live-view"
 import { OpenTrades } from "@/components/bot/open-trades"
@@ -44,6 +49,8 @@ export function BotView({
   onTab,
   askedRun = null,
   onAskedRun,
+  choice = EVERY_CONTRACT,
+  onChoice,
   handlers,
   busy = NOT_BUSY,
   problems = [],
@@ -62,6 +69,9 @@ export function BotView({
   /** The run that the address names. Null for the newest. */
   askedRun?: string | null
   onAskedRun?: (run: string | null) => void
+  /** The contracts that the run and the history are narrowed to. */
+  choice?: ContractChoice
+  onChoice?: (choice: ContractChoice) => void
   handlers?: BotHandlers
   busy?: BotBusy
   /** What could not be read just now. */
@@ -97,6 +107,13 @@ export function BotView({
   const failed = history === null ? data.historyProblem : null
   const { onCommand } = handlers
   const told = { reading, now, onCommand }
+  /** What the bot has traded or is set to trade, whatever is chosen. */
+  const tickers = [
+    ...(data.ledger?.series ?? []),
+    ...(history?.record?.state === "ready"
+      ? (history.record.series ?? [])
+      : []),
+  ]
   return (
     <LiveViewProvider reading={reading} history={history} now={now}>
       <div className="grid gap-4 md:gap-6">
@@ -110,6 +127,13 @@ export function BotView({
           onChange={onTab}
           className="w-full sm:w-fit sm:min-w-96"
         />
+        {onChoice && (tab === "run" || tab === "history") && (
+          <ContractChoiceBar
+            tickers={tickers}
+            choice={choice}
+            onChange={onChoice}
+          />
+        )}
         {/* Only the open part is on the page, so nobody scrolls past the others. */}
         {tab === "run" && (
           <div className="grid gap-10">
@@ -120,6 +144,7 @@ export function BotView({
               ledger={data.ledger}
               failed={data.ledgerProblem}
               onDelete={handlers.onDeleteRun}
+              choice={choice}
             />
             {watch}
           </div>
@@ -144,6 +169,7 @@ export function BotView({
         {tab === "history" && (
           <HistoryTab
             data={data}
+            choice={choice}
             failed={failed}
             now={now}
             busy={busy}

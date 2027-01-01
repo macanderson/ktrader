@@ -6,7 +6,7 @@ import { z } from "zod"
 import { BID_FIRST_LEAD, leavesOnlyAtLine } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
 import { MOST_DOLLARS, priceFromCents } from "../units"
-import { hashOf } from "./hash"
+import { hashOf, onceForEach } from "./hash"
 
 /** Seconds from open to close. For the ladder of an hour, the last quarter that such a rule trades. */
 const LIFE: Record<RuleMarket, number> = {
@@ -396,4 +396,4 @@ export function parseRule(input: unknown): ParsedRule {
  * difference, everything else does. Whether two rules trade alike is a question
  * for `tradeHash`.
  */
-export const ruleHash = (rule: Rule): string => hashOf(rule)
+export const ruleHash = onceForEach((rule: Rule): string => hashOf(rule))

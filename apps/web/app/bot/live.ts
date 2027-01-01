@@ -313,15 +313,21 @@ function decisionsOn(
 
 const isBuy = ({ outcome }: Decision): boolean => outcome === "bought"
 
-/** Every buy on the contracts that trade now, for the alert. */
+/** Every buy on the contracts that trade now, for the alert, also where the history is narrowed to others. */
 export const buysNow = (
   reading: BotReading,
   history: BotHistory | null,
   now: number
-): Decision[] =>
-  livePartsOf(reading).flatMap((part) =>
-    decisionsOn(part, reading, history, now).filter(isBuy)
+): Decision[] => {
+  const log = history?.log
+  const every =
+    log?.state === "ready" && log.orderLines
+      ? { log: { ...log, entries: log.orderLines } }
+      : history
+  return livePartsOf(reading).flatMap((part) =>
+    decisionsOn(part, reading, every, now).filter(isBuy)
   )
+}
 
 const partsNow = (
   reading: BotReading,
