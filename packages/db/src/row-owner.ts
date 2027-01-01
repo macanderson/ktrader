@@ -1,7 +1,7 @@
 /**
- * Whose a personal row is, for the modules that write one: `personal.ts` and
- * `experiments.ts`. Both tests of ownership (`personal.test.ts`, `experiments.test.ts`)
- * hold that a write reaches its owner's rows only.
+ * Whose a row is, for the modules that write one: `personal.ts`, `experiments.ts`,
+ * `experiment-readings.ts`, `experiment-steps.ts` and `strategies.ts`.
+ * `personal.test.ts` holds that a write reaches its owner's rows only.
  */
 import type { Db } from "./client"
 import { users } from "./schema"

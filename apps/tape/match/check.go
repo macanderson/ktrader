@@ -1,8 +1,12 @@
 package match
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,6 +26,10 @@ const (
 // Drawn is one pair of the sample with the words of both markets, so that it can be checked without the lists.
 // It holds no price, and of a market that is kept shut (sealed.go) no word at all: Describe sees to that.
 type Drawn struct {
+	// List is the ListHash of the rows that the pair was drawn from, and Seed the seed of the draw: they tie the
+	// sample to its list (`Tied`). Empty in waiting.jsonl, which is no sample.
+	List              string   `json:"list,omitempty"`
+	Seed              uint64   `json:"seed,omitempty"`
 	Row               Row      `json:"row"`
 	PolyEvent         string   `json:"poly_event"`
 	PolyQuestion      string   `json:"poly_question"`
@@ -100,8 +108,54 @@ func Describe(drawn []Row, polys []Poly, kalshis []Kalshi, sealed *SealedList) [
 	return out
 }
 
+// Draw is the sample as it goes into sample.jsonl: the drawn pairs with their words, tied to the list.
+func Draw(rows []Row, n int, seed uint64, polys []Poly, kalshis []Kalshi, sealed *SealedList) ([]Drawn, error) {
+	list, err := ListHash(rows)
+	if err != nil {
+		return nil, err
+	}
+	drawn := Describe(Sample(rows, n, seed, sealed), polys, kalshis, sealed)
+	for i := range drawn {
+		drawn[i].List, drawn[i].Seed = list, seed
+	}
+	return drawn, nil
+}
+
+// ListHash names a list by its rows: two lists with the same name are the same list.
+func ListHash(rows []Row) (string, error) {
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	for _, row := range rows {
+		if err := encoder.Encode(row); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// Tied returns the drawn rows when the sample is the draw from exactly these rows. A sample of an older list, one
+// that was chosen by hand and one with a changed row prove nothing about this list.
+func Tied(sample []Drawn, all []Row, sealed *SealedList) (rows []Row, list string, err error) {
+	if list, err = ListHash(all); err != nil {
+		return nil, "", err
+	}
+	for _, d := range sample {
+		if d.List != list {
+			return nil, "", fmt.Errorf("sample.jsonl was not drawn from this match.jsonl, so it proves nothing about it. Run `match run` again and check the new sample")
+		}
+		rows = append(rows, d.Row)
+	}
+	if len(sample) > 0 && !slices.Equal(rows, Sample(all, len(rows), sample[0].Seed, sealed)) {
+		return nil, "", fmt.Errorf("sample.jsonl is not what seed %d draws from match.jsonl. Run `match run` again and check the new sample", sample[0].Seed)
+	}
+	return rows, list, nil
+}
+
 // Checked is the second agent's answer to one drawn pair.
 type Checked struct {
+	// List is copied from the drawn pair. An answer to a pair of another list does not count: the same two markets
+	// can stand there with another kind or the other side.
+	List         string `json:"list"`
 	ConditionID  string `json:"condition_id"`
 	KalshiTicker string `json:"kalshi_ticker"`
 	// Holds: the token wins exactly when the named side wins on Kalshi, and for `near` Differs names what differs.
@@ -109,7 +163,8 @@ type Checked struct {
 	// Blocked: the pair is about a topic of never.go.
 	Blocked bool   `json:"blocked"`
 	Note    string `json:"note"`
-	// By names the checker. It may not be the agent that wrote the rules.
+	// By names the checker. It may not be the agent that wrote the rules. No code can know that, so `match check`
+	// prints the names.
 	By string `json:"by"`
 }
 
@@ -117,6 +172,8 @@ type Checked struct {
 type Tally struct {
 	Pairs     int
 	Unchecked int
+	// Stale counts the answers that were given to another list.
+	Stale int
 	// Unsigned counts answers whose `by` is empty: nobody stands for them.
 	Unsigned int
 	Blocked  int
@@ -126,15 +183,21 @@ type Tally struct {
 	NearHold int
 	// Families counts the drawn pairs of each family.
 	Families map[string]int
+	// Signed counts the answers of each name in `by`.
+	Signed map[string]int
 }
 
-// Score counts what the second agent found.
-func Score(sample []Row, checks []Checked) Tally {
+// Score counts what the second agent found in the sample of the list that `list` names (`Tied`).
+func Score(sample []Row, list string, checks []Checked) Tally {
+	t := Tally{Families: map[string]int{}, Signed: map[string]int{}}
 	answer := map[string]Checked{}
 	for _, c := range checks {
+		if c.List != list {
+			t.Stale++
+			continue
+		}
 		answer[c.ConditionID+"|"+c.KalshiTicker] = c
 	}
-	t := Tally{Families: map[string]int{}}
 	for _, r := range sample {
 		t.Pairs++
 		t.Families[r.Family]++
@@ -143,8 +206,10 @@ func Score(sample []Row, checks []Checked) Tally {
 			t.Unchecked++
 			continue
 		}
-		if strings.TrimSpace(c.By) == "" {
+		if by := strings.TrimSpace(c.By); by == "" {
 			t.Unsigned++
+		} else {
+			t.Signed[by]++
 		}
 		if c.Blocked {
 			t.Blocked++
@@ -184,6 +249,9 @@ func (t Tally) Problems(want int, have []string) []string {
 	}
 	if t.Unchecked > 0 {
 		problems = append(problems, fmt.Sprintf("%d pairs have no answer from the second agent.", t.Unchecked))
+		if t.Stale > 0 {
+			problems = append(problems, fmt.Sprintf("%d answers do not carry the `list` of this sample and do not count.", t.Stale))
+		}
 	}
 	if t.Blocked > 0 {
 		problems = append(problems, fmt.Sprintf("%d pairs are about a blocked topic. Add the word or the tag to never.go.", t.Blocked))

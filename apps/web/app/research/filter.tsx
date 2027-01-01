@@ -10,6 +10,7 @@ import {
   ASKED_STATUSES,
   type AskedStatus,
   type ExperimentsAsked,
+  type ExperimentsHome,
   experimentsPath,
 } from "./address"
 import { STATUS_WORDS } from "./words"
@@ -19,10 +20,12 @@ export function ExperimentsFilter({
   asked,
   subjects,
   isPractice,
+  home,
 }: {
   asked: ExperimentsAsked
   subjects: readonly { subject: string; experiments: number }[]
   isPractice: boolean
+  home?: ExperimentsHome
 }) {
   const router = useRouter()
   const [text, setText] = React.useState(asked.text ?? "")
@@ -37,7 +40,8 @@ export function ExperimentsFilter({
             before: null,
             ...next,
           },
-          isPractice
+          isPractice,
+          home
         ),
         { scroll: false }
       )

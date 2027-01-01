@@ -40,6 +40,7 @@ import type {
   MarketBars,
   TestMarket,
 } from "../backtest"
+import type { Intent, MarketView } from "../engine"
 import type { Trust } from "../learning/trust"
 import type { FeeSchedule, PriceBand } from "../market"
 import type { Fill, Order, OrderRequest, Position } from "../orders"
@@ -87,6 +88,11 @@ export interface ReplaySettings {
    * every move had come before the order.
    */
   gone?: "by the next bar"
+  /**
+   * Decides in place of `rule`, at the same moments and with the same fills: a program that
+   * the factory judges (`factory/program.ts`). `rule` then only stands in, and has to buy without turns.
+   */
+  decide?: (view: MarketView, isBarEnd: boolean) => readonly Intent[]
 }
 
 /**
@@ -271,7 +277,9 @@ export function startReplay(
       ...(run.arriving ? [run.arriving.order] : []),
     ]
     const before = run.state
-    const step = stepRule(rule, before, view, sizeOf, delayMs)
+    const step = settings.decide
+      ? { state: before, intents: settings.decide(view, isBarEnd) }
+      : stepRule(rule, before, view, sizeOf, delayMs)
     run.state = step.state
     for (const intent of step.intents) {
       if (intent.kind === "place") send(intent.request, before)

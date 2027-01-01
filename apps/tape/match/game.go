@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Sports games: a league, a day, both teams and the kind of bet (who wins, a draw, a spread).
@@ -323,9 +324,18 @@ func sameName(a, b string) bool {
 }
 
 // teamWords are the words of a team's name. "A&M" is one word, so that otherSchool can name it.
+// Each name is split once: a run compares the few thousand names of a list with each other millions of times, and
+// splitting took half of its time. Nobody may change the slice.
 func teamWords(name string) []string {
-	return words(strings.NewReplacer("A&M", "AM", "a&m", "am").Replace(name))
+	if known, ok := splitNames.Load(name); ok {
+		return known.([]string)
+	}
+	split := words(strings.NewReplacer("A&M", "AM", "a&m", "am").Replace(name))
+	splitNames.Store(name, split)
+	return split
 }
+
+var splitNames sync.Map
 
 // fit says how well two names fit: 0 for not at all (sameName). More shared words fit better, and of two fits
 // with as many words the one in which the shorter name leads the longer: a school and then its nickname.

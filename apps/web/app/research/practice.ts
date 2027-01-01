@@ -1,4 +1,6 @@
 /** Stand-in data of the Research pages, for `?practice`. Every experiment and every change here is made up. */
+import { NO_EXPERIMENT_PLAN } from "@ktrader/core/experiments"
+
 import type {
   ExperimentsPage,
   WholeExperiment,
@@ -13,6 +15,7 @@ const experiment = (
   part: Pick<Whole, "id" | "title" | "hypothesis" | "subject" | "registered"> &
     Partial<Whole>
 ): Whole => ({
+  ...NO_EXPERIMENT_PLAN,
   question: "Does the sample rule earn more this way?",
   variation: {},
   data: { source: "Made-up books", from: "2026-11-01", to: "2026-11-30" },

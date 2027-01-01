@@ -271,6 +271,52 @@ const PLATFORM_ROWS = {
     created_ts: TS,
     updated_ts: TS,
   },
+  experiment_readings: {
+    user_id: "'a'",
+    experiment_id: "'sample-exit-65'",
+    n: "1",
+    kind: "'judge'",
+    ts: TS,
+    data_from: "'2026-11-01'",
+    data_to: "'2026-11-01'",
+    metric: "'M'",
+    unit: "'U'",
+    luck_share: "1",
+    provenance: "'lab'",
+    by: "'tester'",
+  },
+  experiment_steps: {
+    user_id: "'a'",
+    experiment_id: "'sample-exit-65'",
+    n: "1",
+    text: "'S'",
+  },
+  strategies: {
+    id: "'above-98'",
+    name: "'N'",
+    thesis: "'T'",
+    contract_type_id: "'test-15m'",
+    created_ts: TS,
+  },
+  strategy_versions: {
+    id: "'above-98@1'",
+    strategy_id: "'above-98'",
+    n: "1",
+    schema_version: "1",
+    content_hash: `'${"0".repeat(64)}'`,
+    contract_type_id: "'test-15m'",
+    min_engine_version: "1",
+    body: `'{"schemaVersion": 1, "contractTypeId": "test-15m"}'`,
+    name: "'N'",
+    note: "''",
+    by: "'tester'",
+  },
+  experiment_strategies: {
+    user_id: "'a'",
+    experiment_id: "'sample-exit-65'",
+    version_id: "'above-98@1'",
+    role: "'tests'",
+  },
 } satisfies Record<string, Row>
 type PlatformTable = keyof typeof PLATFORM_ROWS
 const PLATFORM_TABLES = Object.keys(PLATFORM_ROWS) as PlatformTable[]
@@ -379,6 +425,47 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   experiments_verdict: ["experiments", { verdict: "'wins'" }],
   // Done, and the row has neither a verdict nor a result.
   experiments_done: ["experiments", { status: "'done'" }],
+  experiments_follows_another: [
+    "experiments",
+    { follows_id: "'sample-exit-65'" },
+  ],
+  experiments_decides: [
+    "experiments",
+    {
+      decides: `'{"metric": "m", "unit": "u", "bar": 1, "direction": "up"}'`,
+    },
+  ],
+  experiment_readings_n: ["experiment_readings", { n: "0" }],
+  experiment_readings_kind: ["experiment_readings", { kind: "'guess'" }],
+  experiment_readings_provenance: [
+    "experiment_readings",
+    { provenance: "'heard'" },
+  ],
+  experiment_readings_days: [
+    "experiment_readings",
+    { data_to: "'2026-10-31'" },
+  ],
+  experiment_readings_luck_share: [
+    "experiment_readings",
+    { luck_share: "1.1" },
+  ],
+  experiment_steps_n: ["experiment_steps", { n: "0" }],
+  strategies_id: ["strategies", { id: "'Above 98'" }],
+  strategies_retired: ["strategies", { retired_ts: TS }],
+  strategy_versions_n: ["strategy_versions", { id: "'above-98@0'", n: "0" }],
+  strategy_versions_id: ["strategy_versions", { id: "'above-98@2'" }],
+  strategy_versions_content_hash: [
+    "strategy_versions",
+    { content_hash: "'F'" },
+  ],
+  strategy_versions_body: [
+    "strategy_versions",
+    {
+      body: `'{"schemaVersion": 1, "contractTypeId": "test-15m", "size": {}}'`,
+    },
+  ],
+  strategy_versions_withdrawn: ["strategy_versions", { withdrawn_ts: TS }],
+  experiment_strategies_role: ["experiment_strategies", { role: "'likes'" }],
 }
 
 let test: TestDatabase

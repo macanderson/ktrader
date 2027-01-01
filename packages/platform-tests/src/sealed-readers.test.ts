@@ -135,7 +135,7 @@ const READERS: Readonly<
   },
   "apps/web/server/capabilities/store.ts": {
     uses: ["store.list"],
-    seal: "open: the log of what agents changed. `records.ts` withholds the result of a look in it",
+    seal: "open: the log of what agents changed. `sealed-changes.ts` withholds results in it",
   },
   "apps/web/server/shepherd/store.ts": {
     uses: ["store.list"],
