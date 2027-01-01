@@ -10,6 +10,8 @@
  * - Two programs are one family when more than half of the smaller one's moments are also the other's, and
  *   a moment is a market and a side. One that buys a minute later wins and loses with the first, so its
  *   second look at a day would be the same look.
+ * - Who stops betting once it is ahead is measured against all the days that are read (`steadiness`). A
+ *   worthless program that bet large until its own result cleared the bar passed 41 of 200 times before that.
  *
  * Decided by the lead session, 1 January 2027 (no ADR number: cloud session), after readings of a known result
  * were seen, and carried by a test on made-up days (`live/src/factory/numbers-study.ts`): fakes and plants are
@@ -29,6 +31,7 @@ import { PRICE_ONE } from "../units"
 import type { Word } from "./planted-batch"
 import { ProgramError, runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
+import { mostInRound } from "./rounds"
 
 /** One item as the judge meets it: every one is a program by now, so none shows what it is. */
 export interface ReadItem extends Pick<
@@ -37,6 +40,8 @@ export interface ReadItem extends Pick<
 > {
   id: string
   start: () => Program
+  /** The most contracts that it may buy in one round. Left out for a rule of this judge's own. */
+  most?: number
   /** Trades in markets that opened before this moment do not count: a program may need days to learn from first. */
   from: number
 }
@@ -68,12 +73,45 @@ export function statedRate(tries: number, days: number): number {
 }
 
 /**
+ * How much of the days that were read the money was really out, from 0 to 1: as many days of equal risk would
+ * say as much. 1 for a program that risks the same each day. A day's risk is the variance of what it bought at
+ * a fair price, or of what it made where it sold before the result.
+ *
+ * Why it is asked. A program sees its own results, so it can bet until it is ahead and then stop, or go on with
+ * crumbs. Its result is then the best moment of a walk and no longer its end. Measured against the risk of all
+ * the days, the best moment clears the bar hardly more often than an end does, whatever the program goes by.
+ */
+export function steadiness(
+  trades: readonly BacktestTrade[],
+  days: number
+): number {
+  const risks = new Map<number, number>()
+  for (const { entryTs, entryPrice, exit, qty, pnl } of trades) {
+    const day = Math.floor(entryTs / 86_400_000)
+    const risk =
+      exit === "result"
+        ? entryPrice * (PRICE_ONE - entryPrice) * qty ** 2
+        : pnl ** 2
+    risks.set(day, (risks.get(day) ?? 0) + risk)
+  }
+  const sum = (of: (risk: number) => number): number =>
+    [...risks.values()].reduce((total, one) => total + of(one), 0)
+  const squares = sum((risk) => risk ** 2)
+  if (squares === 0) return 1
+  return Math.min(1, sum((risk) => risk) ** 2 / squares / days)
+}
+
+/**
  * `summarize`, with the losses still to come as large as the money at risk. From ten losses on `summarize`
  * takes the worst one seen, and a program can lose cents on purpose so that the dear contracts beside them
- * look safe. Here the price paid counts, weighed as the trades weigh. It never makes a result look better, and
- * it changes nothing for trades that are held to the result.
+ * look safe. Here the price paid counts, weighed as the trades weigh. And the error is that of all `days` that
+ * were read (`steadiness`). It never makes a result look better, and it changes nothing for a program that
+ * risks the same each day and holds to the result.
  */
-export function readingStats(trades: readonly BacktestTrade[]): BacktestStats {
+export function readingStats(
+  trades: readonly BacktestTrade[],
+  days: number
+): BacktestStats {
   const stats = summarize(trades)
   const error = standardError(stats)
   if (error === null || stats.pnl <= 0) return stats
@@ -89,7 +127,7 @@ export function readingStats(trades: readonly BacktestTrade[]): BacktestStats {
       : Math.max(...losses.map((one) => -one.pnl / one.qty))
   const more =
     (stats.pnl * Math.max(0, atRisk - counted) * squares) / qty / qty ** 2
-  const wider = Math.sqrt(error ** 2 + more)
+  const wider = Math.sqrt((error ** 2 + more) / steadiness(trades, days))
   return {
     ...stats,
     t: stats.net / wider,
@@ -100,16 +138,18 @@ export function readingStats(trades: readonly BacktestTrade[]): BacktestStats {
 /** The word for what a program traded. Too few trades or days show nothing, and nothing does not pass. */
 export function wordOf(
   trades: readonly BacktestTrade[],
-  tries: number
+  tries: number,
+  /** How many days were read. */
+  days: number
 ): { word: Word; stats: BacktestStats; errors: number } {
-  const stats = readingStats(trades)
+  const stats = readingStats(trades, days)
   const { errors, clears } = triesBar(stats, tries)
   const isEnough = stats.trades >= MIN_TRADES && stats.days >= MIN_DAYS
   return { word: isEnough && clears ? "passed" : "not passed", stats, errors }
 }
 
 export function readItem(
-  { start, from, ...days }: ReadItem,
+  { start, from, most, ...days }: ReadItem,
   run: Pick<ProgramRunInput, "delayMs" | "resultWaitMs" | "fees" | "bands"> & {
     tries: number
     /** The Kelly share that growth is counted at: the owner's setting. */
@@ -131,7 +171,12 @@ export function readItem(
     )
     return { word: "broken", numbers: { error: error.message }, trades: seen }
   }
-  const { word, stats, errors } = wordOf(trades, run.tries)
+  const counted = days.trades.filter(({ openTs }) => openTs >= from)
+  if (most !== undefined && mostInRound(counted, trades) > most) {
+    const error = "It bought more contracts in one round than it said."
+    return { word: "broken", numbers: { error }, trades }
+  }
+  const { word, stats, errors } = wordOf(trades, run.tries, run.days)
   const growth = growthOf(trades, run.share, stats, run.days)
   return { word, numbers: { stats, errors, growth }, trades }
 }

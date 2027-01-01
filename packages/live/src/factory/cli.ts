@@ -16,7 +16,6 @@ import { dirname, resolve } from "node:path"
 
 import { bookOf } from "@ktrader/core/factory/book"
 import type { FreezeLine, JudgeLine } from "@ktrader/core/factory/book"
-import type { ToldValues } from "@ktrader/core/factory/program"
 import type { Seal } from "@ktrader/core/factory/sealed"
 import {
   FIRST_READING_ADMITS,
@@ -28,6 +27,7 @@ import { folderStore } from "@ktrader/db"
 
 import { backtestHistory } from "../jobs/backtest-history"
 import { practice, readFirst, readForward } from "./judge"
+import { valuesIn } from "./judge-days"
 import type { JudgeSetup, Start } from "./judge-days"
 import { saveDays } from "./save-days"
 import { witness } from "./witness"
@@ -136,10 +136,10 @@ async function work(mode: string, path: string): Promise<void> {
     values:
       job.values === undefined
         ? undefined
-        : readFileSync(at(job.values), "utf8")
-            .split("\n")
-            .filter(Boolean)
-            .map((line) => JSON.parse(line) as ToldValues),
+        : valuesIn(readFileSync(at(job.values), "utf8"), {
+            seals,
+            hasRun: job.hasRun,
+          }),
     wrap: job.wrap,
     secondsPerDay: job.secondsPerDay,
     numbersKey:

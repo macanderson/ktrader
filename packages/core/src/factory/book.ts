@@ -38,7 +38,7 @@ export interface FreezeLine extends Line {
   numbers: "nightly" | null
   /** Whole days before the first counted one that it has to hear to learn from. */
   warmDays: number
-  /** The most contracts that it buys among the markets that close at one moment. */
+  /** The most contracts that it buys in one round: `rounds.ts`. */
   mostContracts: number
   /** What it did on open days: what its reading can see follows from this. */
   pace: { trades: number; days: number }
@@ -61,7 +61,7 @@ export interface StartedLine extends Line {
   days: readonly number[]
   /** Drawn by the runner, so that nobody can look for a good one. */
   seed: number
-  /** Of days that everybody knows. It admits nobody. */
+  /** Of days that everybody knows. It says how the judge does, and nothing about where a candidate stands. */
   isReplay: boolean
 }
 
@@ -183,9 +183,18 @@ export function bookOf(
     ])
   )
   const candidates = new Map<string, Standing>()
+  const replays = new Set(
+    lines.flatMap((line) =>
+      line.kind === "started" && line.isReplay ? [line.at] : []
+    )
+  )
   let places = 0
   for (const [at, line] of lines.entries()) {
-    if (line.kind === "freeze" && !candidates.has(line.id))
+    // Frozen again for a later judge it starts anew. The days that it has read stay read: `openingsOn`.
+    if (
+      line.kind === "freeze" &&
+      candidates.get(line.id)?.frozen.form !== line.form
+    )
       candidates.set(line.id, {
         frozen: line,
         state: "frozen",
@@ -194,7 +203,7 @@ export function bookOf(
         admittedAt: null,
         isForward: false,
       })
-    if (line.kind === "reading") {
+    if (line.kind === "reading" && !replays.has(line.of)) {
       const review = reviews.get(line.form)
       const isDoubted = !review || isInDoubt(review, line)
       const isOn =
@@ -275,9 +284,15 @@ function openingsOn(
   return lines.flatMap((started): Opening[] => {
     if (started.kind !== "started") return []
     if (!started.days.some((day) => asked.has(day))) return []
+    const reading = readingsIn(lines).find(({ of }) => of === started.at)
+    const hasWord = new Set(reading?.results.map(({ id }) => id))
+    // Who was refused and read after all, by a second job or when its variable was there, has read.
     const never = new Set(
       lines.flatMap((line) =>
-        line.kind === "refused" && line.of === started.at && !line.hasRead
+        line.kind === "refused" &&
+        line.of === started.at &&
+        !line.hasRead &&
+        !hasWord.has(line.id)
           ? [line.id]
           : []
       )
@@ -285,7 +300,7 @@ function openingsOn(
     return [
       {
         ids: started.ids.filter((id) => !never.has(id)),
-        reading: readingsIn(lines).find(({ of }) => of === started.at),
+        reading,
       },
     ]
   })

@@ -4,7 +4,7 @@ import type { MarketBars } from "../backtest"
 import type { Intent } from "../engine"
 import { BOT_REACTION } from "../rule"
 import { fairMarkets, requestWith, ruleWith } from "../sim/testing"
-import { readBatch } from "./batch"
+import { ThinDays, readBatch } from "./batch"
 import type { BatchCandidate, ReadBatchInput } from "./batch"
 import type { Look, News, Program } from "./program"
 import { ruleProgram } from "./rule-program"
@@ -112,6 +112,15 @@ describe("a batch of programs", () => {
     expect(words.get("honest")).toBe("broken")
     expect(check.fakesBroken).toHaveLength(4)
     expect(numbers["candidate: honest"]?.stats).toBeUndefined()
+  })
+
+  it("calls a program broken that buys more in a round than it said, and says so of thin days", () => {
+    const greedy = { ...honest, most: 0.5 }
+    const { words, numbers } = readBatch({ ...run, candidates: [greedy] })
+    expect(words.get("honest")).toBe("broken")
+    expect(numbers["candidate: honest"]?.error).toContain("than it said")
+    const thin = { ...run, trades: markets.slice(0, 40), candidates: [honest] }
+    expect(() => readBatch(thin)).toThrow(ThinDays)
   })
 
   it("counts only what opened in the days that are read", () => {

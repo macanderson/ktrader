@@ -122,6 +122,24 @@ export interface Days {
   values: ToldValues[]
 }
 
+/**
+ * The rows of variables of a JSONL text. One of a sealed market goes before anybody looks at it. The moment of a
+ * row stands for its market, and `daysFor` asks the market itself.
+ */
+export function valuesIn(
+  text: string,
+  { seals, hasRun }: Pick<JudgeSetup, "seals" | "hasRun">
+): ToldValues[] {
+  const ran = new Set(hasRun)
+  return text.split("\n").flatMap((line) => {
+    if (line === "") return []
+    const row = JSON.parse(line) as ToldValues
+    const { ticker, ts } = row
+    const market = { ticker, openTs: ts, closeTs: ts }
+    return sealProblem([market], seals, ran) === null ? [row] : []
+  })
+}
+
 /** The variable of this candidate that nobody has recorded. Null when all are there. */
 export const unrecorded = (
   { values = [] }: Pick<JudgeSetup, "values">,
@@ -131,17 +149,35 @@ export const unrecorded = (
     (name) => !values.some((row) => (row.values[name] ?? null) !== null)
   ) ?? null
 
+/** The days that it hears, its warm days first. */
+const allDays = (warmDays: number, days: readonly number[]): number[] => {
+  const first = Math.min(...days)
+  return [
+    ...Array.from({ length: warmDays }, (_, n) => first - (warmDays - n) * DAY),
+    ...days,
+  ]
+}
+
+/** Why a day that it would hear is shut, before one is opened. Null when none is. */
+export const sealedFor = (
+  { seals, hasRun }: Pick<JudgeSetup, "seals" | "hasRun">,
+  { trades, reads, warmDays }: FreezeLine,
+  days: readonly number[]
+): string | null =>
+  sealedDays(
+    [...trades, ...reads],
+    allDays(warmDays, days),
+    seals,
+    new Set(hasRun)
+  )
+
 /** Everything that the candidate hears on these days and on its warm days before them. */
 export async function daysFor(
   setup: JudgeSetup,
   { trades, reads, variables, numbers, warmDays }: FreezeLine,
   days: readonly number[]
 ): Promise<Days> {
-  const first = Math.min(...days)
-  const all = [
-    ...Array.from({ length: warmDays }, (_, n) => first - (warmDays - n) * DAY),
-    ...days,
-  ]
+  const all = allDays(warmDays, days)
   const read = async (series: readonly string[]): Promise<MarketBars[]> =>
     marketsWith(numbers ?? undefined, await readMarkets(setup, series, all))
   const found = { trades: await read(trades), reads: await read(reads) }

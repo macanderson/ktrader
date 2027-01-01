@@ -8,55 +8,27 @@
  * It starts from the admission every time and keeps nothing between two days, so a witness that is given
  * the same days comes to the same answer or there is a dispute.
  *
- * A round is everything of a program in markets whose times overlap, and it is judged when the last of them has
- * closed. So no trade is left out because a shorter one beside it closed first. Markets that never stop
- * overlapping are one round that never ends: nothing is proven by it.
+ * It judges round by round: `rounds.ts`.
  */
 import type { BacktestTrade, MarketBars } from "../backtest"
 import type { Price } from "../units"
 import { judgeMoment, startJudgedCandidate } from "../watch/candidate-judge"
 import type { CandidateRound, JudgedCandidate } from "../watch/candidate-judge"
 import { isFamily, momentsOf } from "./reading"
+import { roundsOf } from "./rounds"
 
 export interface ForwardCandidate {
   id: string
   key: string
   place: number
   admittedAt: number
+  /** In one round. */
   mostContracts: number
   /** What a contract has to make after fees, in price units. */
   line: Price
   /** The markets that it could trade since, and what it did in them. */
   markets: readonly Pick<MarketBars, "ticker" | "openTs" | "closeTs">[]
   trades: readonly BacktestTrade[]
-}
-
-/** The trades of each round, by the moment that it ends. */
-function roundsOf(
-  { markets, trades, admittedAt }: ForwardCandidate,
-  until: number
-): Map<number, BacktestTrade[]> {
-  const inOrder = markets
-    .filter(({ openTs }) => openTs >= admittedAt)
-    .sort((a, b) => a.openTs - b.openTs)
-  const made = new Map<string, BacktestTrade[]>()
-  for (const trade of trades)
-    made.set(trade.ticker, [...(made.get(trade.ticker) ?? []), trade])
-  const groups: { end: number; tickers: Set<string> }[] = []
-  for (const { ticker, openTs, closeTs } of inOrder) {
-    const last = groups.at(-1)
-    if (last && openTs < last.end) {
-      last.end = Math.max(last.end, closeTs)
-      last.tickers.add(ticker)
-    } else groups.push({ end: closeTs, tickers: new Set([ticker]) })
-  }
-  return new Map(
-    groups.flatMap(({ end, tickers }) =>
-      end <= until
-        ? [[end, [...tickers].flatMap((one) => made.get(one) ?? [])] as const]
-        : []
-    )
-  )
 }
 
 export function judgeForward(
@@ -71,7 +43,10 @@ export function judgeForward(
   )
   const books = new Map(
     inOrder.map((one) => {
-      return [one.place, { ...one, rounds: roundsOf(one, until) }] as const
+      const { markets, trades, admittedAt } = one
+      const open = markets.filter(({ openTs }) => openTs >= admittedAt)
+      const rounds = roundsOf(open, trades, until)
+      return [one.place, { ...one, rounds }] as const
     })
   )
   const ideas = new Map(

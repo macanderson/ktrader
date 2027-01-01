@@ -19,13 +19,15 @@ import type { Plant, PlantCheck, Word } from "./planted-batch"
 import { worthlessMarkets } from "./planted-days"
 import { runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
-import { momentsOf, readItem, statedRate } from "./reading"
+import { momentsOf, readItem, statedRate, steadiness } from "./reading"
 import type { ReadingNumbers } from "./reading"
 import { ruleProgram } from "./rule-program"
 
 export interface BatchCandidate {
   id: string
   orders: "take" | "wait"
+  /** `FreezeLine.mostContracts`. */
+  most?: number
   /** A new one each time: it is asked once for the candidate and once for each fake made of it. */
   start: () => Program
 }
@@ -60,6 +62,11 @@ export interface BatchReading {
   numbers: Record<string, ReadingNumbers>
   /** What each candidate bought in this very reading, until it broke if it did. Never for the ledger. */
   moments: Map<string, Set<string>>
+}
+
+/** The days say too little for a batch, whoever is read on them. No candidate has run by then. */
+export class ThinDays extends Error {
+  override name = "ThinDays"
 }
 
 /** How often a planted edge of size 1 should be found: a start value of the factory's settings. */
@@ -124,7 +131,7 @@ export function plantsFor(
   nextSeed: () => number
 ): Plant[] {
   const [first] = markets
-  if (!first) throw new Error("There are no days to plant in.")
+  if (!first) throw new ThinDays("There are no days to plant in.")
   const { delayMs } = reaction
   const away =
     plantSize *
@@ -140,13 +147,14 @@ export function plantsFor(
       ...{ trades: copy, delayMs, fees, bands, resultWaitMs },
       orders: "take",
     })
-    const error = standardError(
-      summarize(trades.filter(({ ticker }) => counted.has(ticker)))
-    )
-    const edge = error === null ? Infinity : Math.ceil(away * error)
+    const own = trades.filter(({ ticker }) => counted.has(ticker))
+    const error = standardError(summarize(own))
+    // As `readingStats` will measure it.
+    const wider = Math.sqrt(steadiness(own, days))
+    const edge = error === null ? Infinity : Math.ceil((away * error) / wider)
     // 2 cents of fee at most.
     if (edge > PRICE_ONE - (DEAREST + 2) * 100)
-      throw new Error(
+      throw new ThinDays(
         "These days hold too few results to plant an edge that the bar could find."
       )
     return {
@@ -161,7 +169,7 @@ export function plantsFor(
 export function readBatch(input: ReadBatchInput): BatchReading {
   const { candidates, trades, reads, values, reaction, from, days } = input
   const { fees, bands, resultWaitMs, fakes, earlier, share, at } = input
-  if (days < MIN_DAYS) throw new Error("These are too few days to read.")
+  if (days < MIN_DAYS) throw new ThinDays("These are too few days to read.")
   const { delayMs } = reaction
   const random = createRandom(input.seed)
   const nextSeed = (): number => Math.floor(random.uniform() * 2 ** 32)
@@ -182,7 +190,7 @@ export function readBatch(input: ReadBatchInput): BatchReading {
     plants: plantsFor(input, tries, nextSeed),
     seed: nextSeed(),
   })
-  const startOf = new Map(candidates.map(({ id, start }) => [id, start]))
+  const byId = new Map(candidates.map((one) => [one.id, one]))
   const real = new Map(
     key.flatMap(({ id, kind, name }) =>
       kind === "candidate" ? [[id, name] as const] : []
@@ -192,15 +200,17 @@ export function readBatch(input: ReadBatchInput): BatchReading {
   const numbers: BatchReading["numbers"] = {}
   const moments: BatchReading["moments"] = new Map()
   for (const item of items) {
+    const own = "rule" in item ? undefined : byId.get(item.program)
     const start =
       "rule" in item
         ? () => ruleProgram(item.rule, { delayMs, fees, bands })
-        : startOf.get(item.program)
+        : own?.start
     if (!start) throw new Error("A candidate of the batch has no program.")
     const read = readItem(
       {
         id: item.id,
         start,
+        most: own?.most,
         orders: "rule" in item ? "take" : item.orders,
         trades: item.markets,
         reads: item.reads,

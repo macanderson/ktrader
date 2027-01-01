@@ -18,9 +18,12 @@ import {
   isFamily,
   readingStats,
   statedRate,
+  steadiness,
   wordOf,
 } from "./reading"
+import { createRandom } from "../math/random"
 import { summarize } from "../sim/stats"
+import { mostInRound } from "./rounds"
 import { sealProblem, sealedDays } from "./sealed"
 import type { Seal } from "./sealed"
 
@@ -159,6 +162,56 @@ describe("the book", () => {
       state: "passed",
       place: null,
     })
+  })
+
+  it("holds who was refused and read after all to the days, and counts it", () => {
+    const [started, answer] = reading(2, daysFrom(0), { a: "passed" })
+    const no = {
+      ...head,
+      kind: "refused",
+      at: 1.7,
+      ...{ of: started.at, id: "a", why: "", hasRead: false },
+    } as const
+    const lines = [...frozen, started, no, answer]
+    expect(triesOn(lines, daysFrom(0))).toBe(1)
+    expect(readingProblem(lines, "a", daysFrom(0), settings)).toContain(
+      "has read"
+    )
+  })
+
+  it("takes no replay for a result", () => {
+    const lines: JudgeLine[] = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed" }),
+    ]
+    const [started, answer] = reading(2, daysFrom(20), {
+      a: "not passed",
+      b: "passed",
+    })
+    const after = [...lines, { ...started, isReplay: true }, answer]
+    const { candidates } = bookOf(after, settings)
+    expect(candidates.get("a")).toMatchObject({
+      state: "passed",
+      isForward: true,
+    })
+    expect(candidates.get("b")).toMatchObject({ state: "frozen", place: null })
+  })
+
+  it("starts anew with a candidate that is frozen again for a later judge, but not on its days", () => {
+    const again = freeze("a", { form: "t2", at: 5 })
+    const lines = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed" }),
+      again,
+    ]
+    const later = { ...settings, form: "t2" }
+    expect(bookOf(lines, later).candidates.get("a")).toMatchObject({
+      frozen: again,
+      state: "frozen",
+      place: null,
+    })
+    expect(readingProblem(lines, "a", daysFrom(20), later)).toBeNull()
+    expect(readingProblem(lines, "a", daysFrom(0), later)).toContain("has read")
   })
 
   it("takes the order of its lines for the order of time, whatever a check says", () => {
@@ -302,11 +355,11 @@ const tradesOf = (
 describe("the word", () => {
   it("passes what clears the bar of the tries, and never on few days or trades", () => {
     const good = tradesOf(28, 24, 7, 10)
-    expect(wordOf(good, 1).word).toBe("passed")
-    expect(wordOf(tradesOf(28, 24, 5, 10), 1).word).toBe("not passed")
-    expect(wordOf(tradesOf(19, 24, 7, 10), 1).word).toBe("not passed")
-    expect(wordOf(tradesOf(28, 3, 10, 10), 1).word).toBe("not passed")
-    expect(wordOf([], 1).word).toBe("not passed")
+    expect(wordOf(good, 1, 28).word).toBe("passed")
+    expect(wordOf(tradesOf(28, 24, 5, 10), 1, 28).word).toBe("not passed")
+    expect(wordOf(tradesOf(19, 24, 7, 10), 1, 28).word).toBe("not passed")
+    expect(wordOf(tradesOf(28, 3, 10, 10), 1, 28).word).toBe("not passed")
+    expect(wordOf([], 1, 28).word).toBe("not passed")
   })
 
   it("sees the money at risk behind losses of a cent", () => {
@@ -326,15 +379,46 @@ describe("the word", () => {
     }))
     const both = [...dear, ...cheap].sort((a, b) => a.exitTs - b.exitTs)
     expect(summarize(both).t).toBeGreaterThan(20)
-    expect(readingStats(both).t).toBeLessThan(5)
+    expect(readingStats(both, 28).t).toBeLessThan(5)
     // What is held to its result is read as everywhere else.
     const plain = tradesOf(28, 24, 7, 10)
-    expect(readingStats(plain)).toEqual(summarize(plain))
+    expect(readingStats(plain, 28)).toEqual(summarize(plain))
+  })
+
+  it("is not fooled by who stops once it is ahead", () => {
+    // Worth nothing. It bets ten contracts until its own result clears the bar, and a tenth of one from then on.
+    const worlds = 400
+    let fooled = 0
+    for (let seed = 1; seed <= worlds; seed++) {
+      const random = createRandom(seed)
+      const trades: BacktestTrade[] = []
+      let isAhead = false
+      let [sum, squares] = [0, 0]
+      for (const [n, trade] of tradesOf(28, 24, 1, 1).entries()) {
+        const qty = isAhead ? 10 : 1_000
+        const pnl = (random.uniform() < 0.5 ? 5_000 : -5_000) * qty
+        trades.push({ ...trade, qty, pnl, fees: 0 })
+        sum += pnl
+        squares += pnl ** 2
+        isAhead ||= n >= 48 && sum > 2.3 * Math.sqrt(squares)
+      }
+      if (wordOf(trades, 1, 28).word === "passed") fooled++
+    }
+    expect(fooled / worlds).toBeLessThan(statedRate(1, 28))
+  })
+
+  it("asks for the risk of every day that was read", () => {
+    const even = tradesOf(28, 24, 7, 10)
+    expect(steadiness(even, 28)).toBeCloseTo(1)
+    expect(steadiness(even, 56)).toBeCloseTo(0.5)
+    const sold = even.map((one) => ({ ...one, exit: "target" as const }))
+    expect(steadiness(sold, 56)).toBeCloseTo(0.5, 1)
+    expect(steadiness([], 28)).toBe(1)
   })
 
   it("gets harder with the tries, and says how often it errs", () => {
-    expect(wordOf(tradesOf(28, 24, 7, 10), 50).errors).toBeGreaterThan(
-      wordOf(tradesOf(28, 24, 7, 10), 1).errors
+    expect(wordOf(tradesOf(28, 24, 7, 10), 50, 28).errors).toBeGreaterThan(
+      wordOf(tradesOf(28, 24, 7, 10), 1, 28).errors
     )
     expect(statedRate(1, 28)).toBeLessThan(0.05)
     expect(statedRate(1, 28)).toBeGreaterThan(0.01)
@@ -472,6 +556,31 @@ describe("the forward judge", () => {
     expect(judgeForward([greedy], 0.1, END)[0]?.stopped?.why).toBe(
       "more_contracts"
     )
+  })
+
+  it("counts contracts by the round, with all markets that overlap in it", () => {
+    const [won] = tradesOf(1, 1, 1, 1)
+    const hour = 3_600_000
+    // An hour, and its four quarters.
+    const markets = [0, 0, 1, 2, 3].map((quarter, n) => ({
+      ticker: n.toString(),
+      openTs: FIRST + (quarter * hour) / 4,
+      closeTs: FIRST + (n === 0 ? hour : ((quarter + 1) * hour) / 4),
+    }))
+    const trades = markets.map(({ ticker, openTs, closeTs }) => ({
+      ...{ ...won!, ticker, entryTs: openTs + 1 },
+      exitTs: closeTs,
+    }))
+    expect(mostInRound(markets, trades)).toBe(5)
+    expect(mostInRound(markets.slice(1), trades)).toBe(1)
+    const judged = (mostContracts: number) =>
+      judgeForward(
+        [{ ...candidate(1, 5), mostContracts, trades, markets }],
+        0.1,
+        END
+      )[0]?.stopped
+    expect(judged(4)?.why).toBe("more_contracts")
+    expect(judged(5)).toBeNull()
   })
 
   it("puts markets that overlap into one round, so that no loss falls out of it", () => {

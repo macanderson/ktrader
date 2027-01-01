@@ -7,15 +7,9 @@
  * answer that nobody counts. The ledger and the seals are asked before a day is opened, and the numbers can be
  * locked before there are any. Whoever reads what one of its family has read is told no more than that it may not.
  */
-import { readBatch } from "@ktrader/core/factory/batch"
-import {
-  bookOf,
-  readersOn,
-  readingProblem,
-  triesOn,
-} from "@ktrader/core/factory/book"
+import { ThinDays, readBatch } from "@ktrader/core/factory/batch"
+import { bookOf, readingProblem, triesOn } from "@ktrader/core/factory/book"
 import type {
-  BookSettings,
   ForwardLine,
   FreezeLine,
   JudgeLine,
@@ -25,9 +19,10 @@ import type {
 } from "@ktrader/core/factory/book"
 import { judgeForward } from "@ktrader/core/factory/forward"
 import type { ForwardCandidate } from "@ktrader/core/factory/forward"
-import { ProgramError, runProgram } from "@ktrader/core/factory/program"
+import type { BatchReading } from "@ktrader/core/factory/batch"
+import { ProgramError } from "@ktrader/core/factory/program"
 import type { ProgramRun } from "@ktrader/core/factory/program"
-import { couldSee, isFamily, momentsOf } from "@ktrader/core/factory/reading"
+import { couldSee } from "@ktrader/core/factory/reading"
 import {
   ACCEPTED_FALSE,
   PROGRAM_BATCH,
@@ -42,13 +37,22 @@ import {
   daysFor,
   hasEnded,
   startOf,
+  sealedFor,
   unrecorded,
 } from "./judge-days"
 import type { Days, JudgeSetup } from "./judge-days"
+import {
+  BOOK,
+  during,
+  frozenOf,
+  isOfFamily,
+  movesOn,
+  runOn,
+  seenOn,
+} from "./family"
 import { sealNumbers } from "./numbers-seal"
 import { startProcess } from "./process"
 
-const BOOK: BookSettings = { form: PROGRAM_JUDGE_FORM, ...PROGRAM_BATCH }
 /** What all candidates of a batch share, because the batch has one set of days. */
 const ALIKE = ["trades", "reads", "variables", "numbers", "warmDays"] as const
 
@@ -67,31 +71,14 @@ function refuseUnsafe(
     )
 }
 
-const frozenOf = (lines: readonly JudgeLine[], id: string): FreezeLine => {
-  const one = bookOf(lines, BOOK).candidates.get(id)
-  if (!one) throw new Error(`${id} was never frozen.`)
-  return one.frozen
-}
-
-const runOn = (
-  setup: JudgeSetup,
-  frozen: FreezeLine,
-  found: Days,
-  days: number
-): ProgramRun =>
-  runProgram(startProcess(startOf(setup, frozen, days)), {
-    ...found,
-    delayMs: BOT_REACTION.delayMs,
-    resultWaitMs: RESULT_WAIT_MS,
-    orders: frozen.orders,
-  })
-
-/** What a program does on open days. Its author may see all of it. */
+/** What a program does on open days. Its author may see all of it, so no held-back day is opened. */
 export async function practice(
   setup: JudgeSetup,
   frozen: FreezeLine,
   days: readonly number[]
 ): Promise<ProgramRun> {
+  if (!days.every((day) => day + DAY <= setup.heldFrom))
+    throw new Error("One of these days is held back.")
   const from = Math.min(...days)
   const found = await daysFor(setup, frozen, days)
   const opened = new Map(found.trades.map((one) => [one.ticker, one.openTs]))
@@ -102,63 +89,6 @@ export async function practice(
       ({ ticker }) => (opened.get(ticker) ?? 0) >= from
     ),
   }
-}
-
-/** What it buys on these days. Of a program that breaks: what it had bought until then. */
-async function movesOn(
-  setup: JudgeSetup,
-  frozen: FreezeLine,
-  days: readonly number[]
-): Promise<Set<string>> {
-  try {
-    return momentsOf((await practice(setup, frozen, days)).trades)
-  } catch (error) {
-    if (error instanceof ProgramError) return momentsOf(error.trades)
-    throw error
-  }
-}
-
-interface Seen {
-  frozen: FreezeLine
-  days: readonly number[]
-}
-
-/** Whether what it bought in this reading makes it family of somebody who read one of these days. */
-async function isOfFamily(
-  setup: JudgeSetup,
-  one: FreezeLine,
-  moments: ReadonlySet<string>,
-  days: readonly number[],
-  others: readonly Seen[]
-): Promise<boolean> {
-  for (const { frozen: other, days: theirs } of others) {
-    if (other.id === one.id) continue
-    if (!other.trades.some((series) => one.trades.includes(series))) continue
-    const shared = days.filter((day) => theirs.includes(day))
-    if (shared.length === 0) continue
-    const own = {
-      key: one.key,
-      moments:
-        shared.length === days.length
-          ? moments
-          : await movesOn(setup, one, shared),
-    }
-    const its = { key: other.key, moments: await movesOn(setup, other, shared) }
-    if (isFamily(own, its)) return true
-  }
-  return false
-}
-
-/** Everybody who read one of these days, with all days that each has read. */
-function seenOn(lines: readonly JudgeLine[], days: readonly number[]): Seen[] {
-  const ids = new Set(readersOn(lines, days, BOOK).map(({ id }) => id))
-  const started = lines.flatMap((line) =>
-    line.kind === "started" ? [line] : []
-  )
-  return [...ids].map((id) => ({
-    frozen: frozenOf(lines, id),
-    days: started.flatMap((line) => (line.ids.includes(id) ? line.days : [])),
-  }))
 }
 
 const isSame = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
@@ -193,15 +123,20 @@ export async function readStarted(
   const setup = { ...whole, lines }
   const { now, judge, numbersKey, share, heldFrom, admits } = setup
   const { at: of, days, seed, isReplay } = started
+  if (started.form !== PROGRAM_JUDGE_FORM)
+    throw new Error("This reading was started for another judge.")
   if (!days.every((day) => hasEnded(day, now, RESULT_WAIT_MS)))
     throw new Error("A day is a whole UTC day that has ended.")
-  if (isReplay && !days.every((day) => day + DAY <= heldFrom))
-    throw new Error("One of these days is held back, so this is no replay.")
   const head = { at: now, form: PROGRAM_JUDGE_FORM, judge, of }
   const refused: RefusedLine[] = []
   const taken: FreezeLine[] = []
   const refuse = (id: string, why: string, hasRead: boolean): void =>
     void refused.push({ ...head, kind: "refused", id, why, hasRead })
+  if (isReplay && !days.every((day) => day + DAY <= heldFrom)) {
+    for (const id of started.ids)
+      refuse(id, "One of these days is held back, so this is no replay.", false)
+    return refused
+  }
   for (const id of new Set(started.ids)) {
     const problem = readingProblem(lines, id, days, BOOK)
     if (problem !== null) {
@@ -210,6 +145,7 @@ export async function readStarted(
     }
     const one = frozenOf(lines, id)
     const missing = unrecorded(setup, one)
+    const shut = sealedFor(setup, one, days)
     const [first = one] = taken
     const other = ALIKE.find(
       (part) => JSON.stringify(one[part]) !== JSON.stringify(first[part])
@@ -220,6 +156,7 @@ export async function readStarted(
         `Broken before it began: nobody has recorded the variable ${missing}.`,
         false
       )
+    else if (shut !== null) refuse(id, shut, false)
     else if (other !== undefined)
       refuse(id, `Its ${other} is not that of its batch. Read it alone.`, false)
     else if (taken.some(({ key }) => key === one.key))
@@ -230,11 +167,12 @@ export async function readStarted(
   if (!first) return refused
   checkMachine(setup, first)
   const found = await daysFor(setup, first, days)
-  const read = readBatch({
+  const input: Parameters<typeof readBatch>[0] = {
     ...found,
     candidates: taken.map((one) => ({
       id: one.id,
       orders: one.orders,
+      most: one.mostContracts,
       start: () => startProcess(startOf(setup, one, days.length)),
     })),
     reaction: BOT_REACTION,
@@ -246,26 +184,37 @@ export async function readStarted(
     share,
     seed,
     at: now,
-  })
+  }
+  let read: BatchReading
+  try {
+    read = readBatch(input)
+  } catch (error) {
+    if (!(error instanceof ThinDays)) throw error
+    for (const { id } of taken) refuse(id, error.message, false)
+    return refused
+  }
   const others = seenOn(lines, days)
   const results: ReadingLine["results"][number][] = []
   for (const one of taken) {
     const { id, pace } = one
     const moments = read.moments.get(id) ?? new Set()
-    if (await isOfFamily(setup, one, moments, days, others)) {
+    const word = read.words.get(id) ?? "broken"
+    // Who acts by chance or by the clock would escape the question of its family.
+    const moves = await movesOn(setup, one, days)
+    const isSteady = isSame(moments, during(moves, days))
+    if (await isOfFamily(setup, one, moves, days, others)) {
       refuse(id, "It may not read these days.", true)
       continue
     }
     others.push({ frozen: one, days })
-    // Who acts by chance or by the clock would escape the question of its family.
-    const isSteady = isSame(moments, await movesOn(setup, one, days))
-    const word = read.words.get(id) ?? "broken"
     results.push({
       id,
       word: isSteady ? word : "broken",
       sees: couldSee((pace.trades / pace.days) * days.length),
     })
   }
+  // What broke or bought nothing may have been the machine. Then nothing is said, and the same start is done again.
+  checkMachine(setup, first)
   const line: ReadingLine = {
     ...head,
     kind: "reading",
@@ -342,6 +291,9 @@ export async function forwardTo(
     }
   }
   if (candidates.length + stopped.length + missing.length === 0) return null
+  // A stop is for good, so it may not come from a machine that died on the way.
+  const [broken] = stopped
+  if (broken !== undefined) checkMachine(setup, frozenOf(lines, broken))
   const judged = judgeForward(candidates, ACCEPTED_FALSE, day + DAY)
   const ended = judged.filter((one) => one.stopped !== null)
   return {

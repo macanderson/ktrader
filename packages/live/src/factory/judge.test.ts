@@ -22,8 +22,8 @@ import { publishDataset, saveShard } from "@ktrader/db/documents"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 
 import { backtestHistory } from "../jobs/backtest-history"
-import { readFirst, readForward } from "./judge"
-import { readMarkets } from "./judge-days"
+import { practice, readFirst, readForward } from "./judge"
+import { readMarkets, valuesIn } from "./judge-days"
 import type { JudgeSetup, Start } from "./judge-days"
 import { openNumbers } from "./numbers-seal"
 import type { Sealed } from "./numbers-seal"
@@ -331,14 +331,74 @@ describe("the first reading", () => {
     await expect(
       readNow({ ...base, wrap: ["false"] }, ["leader"], days)
     ).rejects.toThrow("This machine")
+    expect(await readNow(base, ["leader"], days, { isReplay: true })).toEqual([
+      expect.objectContaining({ hasRead: false, id: "leader" }),
+    ])
     await expect(
-      readNow(base, ["leader"], days, { isReplay: true })
-    ).rejects.toThrow("held back")
+      readNow(base, ["leader"], days, { form: "p0" })
+    ).rejects.toThrow("another judge")
+    await expect(practice(base, freeze("leader"), days)).rejects.toThrow(
+      "held back"
+    )
     await expect(readFirst(base, 1)).rejects.toThrow("has started")
     const lines = [...base.lines, ...first]
     await expect(readFirst({ ...base, lines }, base.now - 1)).rejects.toThrow(
       "words already"
     )
+  })
+
+  it("says nothing when the machine dies on the way", async () => {
+    // Starts programs until `left` starts are used up.
+    const count = join(folder, "starts")
+    const dying = (left: number): string[] => {
+      writeFileSync(count, left.toString())
+      const path = join(folder, "dying.sh")
+      writeFileSync(
+        path,
+        `n=$(cat ${count}); echo $((n - 1)) > ${count}; [ "$n" -gt 0 ] && exec "$@"`
+      )
+      return ["sh", path]
+    }
+    for (const left of [1, 5])
+      await expect(
+        readNow({ ...base, wrap: dying(left) }, ["leader"], days)
+      ).rejects.toThrow("This machine")
+  })
+
+  it("finds the family of one that idles until the other's days begin", async () => {
+    // Started on the shared days alone it would do nothing at all.
+    const setup = {
+      ...base,
+      now: base.now + 2,
+      lines: [
+        ...base.lines,
+        freeze("idler"),
+        started(base.now, ["leader"], daysFrom(14, 22)),
+      ],
+      programs: {
+        ...base.programs,
+        idler: program(
+          "idler",
+          `((globalThis.first ??= decide.ts) < ${(FIRST + 3 * DAY).toString()} && decide.ts >= ${(FIRST + 14 * DAY).toString()} ? 6 : -1)`,
+          "leads"
+        ),
+      },
+    }
+    expect(await readNow(setup, ["idler"], days)).toContainEqual(
+      expect.objectContaining({ kind: "refused", id: "idler", hasRead: true })
+    )
+  })
+
+  it("burns no day that is sealed or too thin", async () => {
+    const seals = [
+      { series: ["GOOD"], from: FIRST, countsFrom: null, test: "x" },
+    ]
+    expect(await readNow({ ...base, seals }, ["leader"], days)).toEqual([
+      expect.objectContaining({
+        hasRead: false,
+        why: expect.stringContaining("sealed") as string,
+      }),
+    ])
   })
 
   it("admits nobody at all as the judge is set, and a later judge lets none of them in", async () => {
@@ -437,6 +497,20 @@ describe("the forward judge", () => {
 })
 
 describe("the seals", () => {
+  it("drop the rows of sealed markets before anybody looks at them", () => {
+    const row = (ticker: string, ts: number) =>
+      JSON.stringify({ ticker, ts, values: { pace_v1: 1 } })
+    const text = [
+      row("KXBTC15M-A", Date.UTC(2026, 11, 5)),
+      row("KXBTC15M-B", Date.UTC(2026, 11, 20)),
+      row("GOOD-1", Date.UTC(2026, 11, 20)),
+    ].join("\n")
+    expect(valuesIn(text, base).map(({ ticker }) => ticker)).toEqual([
+      "KXBTC15M-A",
+      "GOOD-1",
+    ])
+  })
+
   it("open nothing of Bitcoin's sealed weeks, without a list and whatever the dataset holds", async () => {
     let opened = 0
     const history = {
