@@ -5,11 +5,13 @@
 //
 //   - every loaded raw file is read again, and its lines are counted;
 //   - the rows of each file are counted in the Parquet of every table, open and shut;
-//   - and in the fast tables, for the tables whose fast part holds the day: each file has to
-//     have the same rows there as in Parquet;
+//   - and in the fast tables, for the tables whose fast part holds the day (window.go): each
+//     file has to have the same rows there as in Parquet;
 //   - every five minutes of a stream that a recorder has a file of have to be loaded from one
 //     node at least, and every file of a stream that is loaded from all nodes;
-//   - no table may hold rows of a file that `loaded` does not name.
+//   - no table may hold rows of a file that `loaded` does not name;
+//   - every row is sorted by the list of what is kept shut once more, and none may lie on the
+//     other side (`misplaced`).
 //
 // It prints counts and names of files, never a row: the day holds rows that are kept shut.
 package main
@@ -60,6 +62,12 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 		if unknownTable(err) {
 			return fmt.Errorf("the lake has no tables yet: `lake load` or `lake rebuild` makes them")
 		} else if err != nil {
+			return err
+		}
+		// The days that a fast table holds whole, as the loader noted them: after the window
+		// was made wider the loader fills them first, and until then the views read the bucket.
+		fastFrom, err := l.fastFrom(ctx)
+		if err != nil && !unknownTable(err) {
 			return err
 		}
 		held := map[string]bool{}
@@ -134,7 +142,7 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 					return err
 				}
 				inFast := inParquet
-				if !day.Before(l.firstFast(t)) {
+				if first, noted := fastFrom[t.name]; noted && !day.Before(first) {
 					if inFast, err = l.rowsByFile(ctx, fmt.Sprintf("%s.%s WHERE _partition_id = '%s'", k.database, name(t.name+"_fast"), partition)); err != nil {
 						return err
 					}
@@ -169,6 +177,12 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 				}
 			}
 		}
+		// Every row of the day sorted by the list once more: none on the wrong side.
+		misplaced, err := l.misplaced(ctx, s, day, fastFrom)
+		if err != nil {
+			return err
+		}
+		other = append(other, misplaced...)
 		for _, f := range again {
 			if raw[f.key] != parquet[f.key] {
 				unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("%s has %d lines that are not empty and %d rows", f.key, raw[f.key], parquet[f.key]))
@@ -208,6 +222,44 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 	}
 	fmt.Fprintf(out, "%s: %d files of %d streams and hours, %d lines that are not empty, %d rows: nothing differs\n", folder, total.files, len(names), total.raw, total.parquet)
 	return nil
+}
+
+// misplaced counts, for each table whose rows can name a market, the rows of the day that lie on the
+// other side than the list says: shut rows in `lake`, and rows in `lake_sealed` that nothing
+// shuts. So a lake that was loaded with another list, or by a loader with another rule, is seen
+// before anybody reads it.
+func (l *loader) misplaced(ctx context.Context, s *source, day time.Time, fastFrom map[string]time.Time) (found []string, err error) {
+	for _, t := range s.tables {
+		if len(t.series) == 0 {
+			continue
+		}
+		rule := sealedRow(l.seal, t, s)
+		for _, k := range kinds {
+			wrong, what := rule, "that the list keeps shut"
+			if k == sealed {
+				wrong, what = "NOT ("+rule+")", "that the list does not shut"
+			}
+			parts := []string{fmt.Sprintf("%s.%s WHERE %s = %s AND startsWith(src_key, %s)",
+				k.database, name(t.name+"_older"), dayOfPath, text(day.Format(time.DateOnly)), text(s.prefix))}
+			if first, noted := fastFrom[t.name]; noted && !day.Before(first) {
+				parts = append(parts, fmt.Sprintf("%s.%s WHERE _partition_id = %s AND startsWith(src_key, %s)",
+					k.database, name(t.name+"_fast"), text(day.Format("20060102")), text(s.prefix)))
+			}
+			for _, part := range parts {
+				var counted []struct {
+					N uint64 `json:"n"`
+				}
+				if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT count() AS n FROM %s AND (%s)", part, wrong), &counted); err != nil {
+					return nil, err
+				}
+				if counted[0].N > 0 {
+					table, _, _ := strings.Cut(part, " ")
+					found = append(found, fmt.Sprintf("%s holds %d rows of %s %s", table, counted[0].N, day.Format(time.DateOnly), what))
+				}
+			}
+		}
+	}
+	return found, nil
 }
 
 // rowsByFile counts the rows of each raw file in one part of a table.

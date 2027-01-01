@@ -6,6 +6,8 @@
  * allowance each, and reading the past in bulk takes what Kalshi shows that it can spare
  * (`learnedPace`): it gives way at the first refusal, whichever job is refused.
  */
+import { AsyncLocalStorage } from "node:async_hooks"
+
 import { createBudget } from "@ktrader/kalshi/budget"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 
@@ -91,40 +93,53 @@ const bulkPace = learnedPace(BULK_PACE.perSecond, BULK_MOST)
 /** Tokens a second that bulk reading asks for now. */
 export const bulkPaceNow = bulkPace.now
 
-/** Requests at one of the paces above. */
+/** Requests of one kind. */
 interface Answers {
   /** Every request that went out, the ones that were sent again too. */
   asked: number
   /** How many Kalshi refused with "too many requests". */
   refused: number
 }
-const answers = {
+/**
+ * What Kalshi answered one run: at the two paces above, at the one of the shifts, to the
+ * signed requests for the owner's account (`books-account.ts`), and to the capabilities that
+ * the shepherd uses (`apps/web/server/capabilities/tools.ts`).
+ */
+export type KalshiAnswers = Record<
+  "bulk" | "quick" | "shift" | "account" | "capabilities",
+  Answers
+>
+
+export const noAnswers = (): KalshiAnswers => ({
   bulk: { asked: 0, refused: 0 },
   quick: { asked: 0, refused: 0 },
-} satisfies Record<string, Answers>
+  shift: { asked: 0, refused: 0 },
+  account: { asked: 0, refused: 0 },
+  capabilities: { asked: 0, refused: 0 },
+})
+
+/** Vercel runs several jobs in one process, and they share clients. This tells whose request it is. */
+const asking = new AsyncLocalStorage<KalshiAnswers>()
+
+/** Counts in `answers` what Kalshi answers to `run`, and to nothing else that runs at the same time. */
+export const countAnswers = <T>(answers: KalshiAnswers, run: () => T): T =>
+  asking.run(answers, run)
 
 /**
- * What Kalshi has answered to this process from now on. Jobs that run in it at the same
- * time count together, but only one of them reads in bulk (`KALSHI_LEASE`).
+ * The `fetch` of a client whose requests are counted while `countAnswers` runs. Every answer
+ * teaches `bulkPaceNow`, counted or not.
  */
-export function countAnswers(): () => typeof answers {
-  const before = structuredClone(answers)
-  const since = (pace: keyof typeof answers): Answers => ({
-    asked: answers[pace].asked - before[pace].asked,
-    refused: answers[pace].refused - before[pace].refused,
-  })
-  return () => ({ bulk: since("bulk"), quick: since("quick") })
-}
-
-const counted =
-  (count: Answers): typeof fetch =>
+export const countedFetch =
+  (kind: keyof KalshiAnswers): typeof fetch =>
   async (...request) => {
-    count.asked += 1
+    const count = asking.getStore()?.[kind]
+    if (count) count.asked += 1
     const response = await fetch(...request)
     if (response.status === 429) {
-      count.refused += 1
-      bulkPace.refused()
-    } else if (response.ok && count === answers.bulk) bulkPace.answered()
+      if (count) count.refused += 1
+      // Signed requests come out of the account's allowance, not out of the address's.
+      if (kind !== "account") bulkPace.refused()
+    } else if (response.ok && kind === "bulk") bulkPace.answered()
     return response
   }
 
@@ -135,7 +150,7 @@ const inBulk = (
   new KalshiRest({
     budget: createBudget(budget),
     patience: BULK_PATIENCE,
-    fetch: counted(answers.bulk),
+    fetch: countedFetch("bulk"),
     signal,
   })
 
@@ -155,5 +170,5 @@ export const steadyBulkRest = (signal?: AbortSignal): KalshiRest =>
 export const quickRest = (): KalshiRest =>
   new KalshiRest({
     budget: createBudget(QUICK_PACE),
-    fetch: counted(answers.quick),
+    fetch: countedFetch("quick"),
   })

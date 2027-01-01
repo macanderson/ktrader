@@ -1,7 +1,6 @@
 // `tape poly` records what Polymarket says in public about the markets that have a twin on Kalshi,
-// and about no other market (the owner's decision 3 of 31 December 2026). No key, reads only:
-// the recordings are for studies, and no order ever goes to Polymarket. It shares the files and
-// the bucket code with the recorder of Kalshi and runs on a machine of its own.
+// and about no other market (README.md, "Polymarket": the owner's decision). No key, reads only.
+// It shares the files and the bucket code with the recorder of Kalshi and runs on a machine of its own.
 //
 // Map: poly_match.go which markets, from the match list. poly_line.go one connection to the
 // market channel. poly_events.go Polymarket's description of each followed market. poly.go
@@ -34,9 +33,13 @@
 //     `assets` asked for, the `books` that came and the assets `missing`: a market that is over
 //     has no book. A book that did not come is asked for three times, and a connection that
 //     fails or is refused is tried again for half an hour, with a problem on the health page.
-//   - A market leaves when its row leaves the match list, five minutes after `market_resolved`,
-//     or a day after its `to_ts` when no `market_resolved` came. After a restart the recorder
-//     asks again for markets that were resolved less than a day after their `to_ts`.
+//   - A market leaves five minutes after `market_resolved`, or a day after its last `to_ts` when no
+//     `market_resolved` came, or when a row says that it is no twin. It stays when its row leaves the
+//     match list, which happens at Kalshi's close. What is followed stands in
+//     `TAPE_DIR/poly-followed.jsonl`, so a restart goes on with it. After a restart the recorder asks
+//     again for resolved markets that the list still names, until a day after their `to_ts`.
+//   - The assets of one market are on one connection, unless the match list named one later and that
+//     connection was full. Then a frame that names both, such as `market_resolved`, is on both.
 //   - `poly-events`: see poly_events.go.
 //
 // Settings: TAPE_BUCKET, AWS_REGION, TAPE_DIR as for Kalshi. TAPE_POLY_MATCH is the file with
@@ -58,6 +61,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,6 +77,8 @@ type polySettings struct {
 	// The file with the match list.
 	match         string
 	perLine, port int
+	// Polymarket's addresses. Not from the environment: only a test has others.
+	channel, events string
 }
 
 func readPolySettings(env func(string) string) (polySettings, error) {
@@ -96,12 +102,20 @@ func readPolySettings(env func(string) string) (polySettings, error) {
 		return n
 	}
 	s := polySettings{bucket: need("TAPE_BUCKET"), region: need("AWS_REGION"), dir: need("TAPE_DIR"), match: need("TAPE_POLY_MATCH"),
-		perLine: number("TAPE_POLY_ASSETS", 200, 1, 100_000), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535)}
+		perLine: number("TAPE_POLY_ASSETS", 200, 1, 100_000), port: number("TAPE_HEALTH_PORT", 8788, 1, 65535),
+		channel: polyURL, events: polyEventsURL}
 	return s, errors.Join(problems...)
 }
 
 func recordPoly(set polySettings) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	return recordPolyUntil(ctx, set)
+}
+
+// recordPolyUntil records until ctx ends, and then sends what it has.
+func recordPolyUntil(ctx context.Context, set polySettings) error {
+	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	aws, err := config.LoadDefaultConfig(ctx, config.WithRegion(set.region))
 	if err != nil {
@@ -139,11 +153,13 @@ func recordPoly(set polySettings) error {
 	}
 	// A connection is opened by `keep`, which `running` counts already: so it never grows from zero.
 	hub := newPolyHub(set.perLine, func(l *polyLine) {
+		l.url = set.channel
 		running.Go(func() { l.run(ctx) })
 		running.Go(func() { write(l.name, l.frames) })
 		running.Go(func() { write(l.wholeName, l.whole) })
 	})
-	events := newPolyLister(polyEventsURL, hub.followed)
+	hub.memory = filepath.Join(set.dir, "poly-followed.jsonl")
+	events := newPolyLister(set.events, hub.followed)
 	running.Go(func() { events.run(ctx, polyListEvery) })
 	running.Go(func() { write(polyEvents, events.frames) })
 	running.Go(func() { hub.keep(ctx, set.match, matchEvery) })

@@ -9,7 +9,7 @@ One guard binds it: it cannot send money to anybody else.
 flowchart LR
   panel["Panel in the web app"] -->|message| turn["/api/agent/turn"]
   turn <-->|"loop: what to do next"| stella["Stella server"]
-  turn -->|"one model, one effort"| provider["Anthropic, OpenRouter<br/>or another provider"]
+  turn -->|"the first key that answers, with its model and effort"| provider["Anthropic, OpenRouter<br/>or another provider"]
   turn --> invoke
   mcp["/api/mcp"] --> invoke
   http["/api/capabilities"] --> invoke
@@ -79,9 +79,43 @@ How a change is made:
   share grows.
 - What the database refuses, it refuses for everybody: a change to a part of a run, and deleting a run
   on an exchange (`packages/db/src/deleted-runs.ts`).
-- MCP and the CLI use `AGENT_ACCESS_TOKEN`. **Whoever holds it can start and stop the bot with real
-  money**, set its size, and delete a run on paper. Keep it like the key of the bot. The route of the
+- MCP and the CLI use `AGENT_ACCESS_TOKEN`, or MCP its own `KTRADER_MCP_TOKEN`. **Whoever holds either can start and
+  stop the bot with real money**, set its size, and delete a run on paper. Keep them like the key of the bot. The route of the
   panel refuses it, and refuses a request from another site.
+
+## The doors for programs
+
+Both do what `invoke()` does and add no rule of their own.
+
+| Address                         | What it does                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /api/capabilities`         | Lists what the caller may use, with the JSON Schema of each input                                       |
+| `GET /api/capabilities/openapi` | The same list as an OpenAPI document. It is made from the list (`packages/capabilities/src/openapi.ts`) |
+| `POST /api/capabilities/<name>` | Uses one. The body is the input. The answer is `{"kind":"done","value":…}`                              |
+| `POST /api/mcp`                 | The Model Context Protocol, one tool for each capability (`mcp.ts` beside `invoke.ts`)                  |
+
+- **The address stays as it is**, without a version in it. Something new is added beside it.
+- **A refusal** is `{"reason":"person_required","error":"Only a signed-in person …"}` with a status of 400 or more.
+  `reason` is the code for a program and never changes its meaning, `error` the sentence for a person. MCP answers
+  with the same object, as the text and as `structuredContent` of a result with `isError`.
+- **Every use leaves a line** in the server's log, a read and a refusal too: `event` is `capability_called`, with the
+  name, the way in, the account and the outcome. A request that is stopped before it reaches a capability leaves one as
+  well, a list that is asked for too often included: `too_many`, `too_large` or `bad_request`. The name is null when the
+  request named none that there is. Who is not let in at all (401, or a page of another site) leaves none, and neither
+  does a list that was sent. A line never holds what was sent. "Errors in the log" in
+  `docs/architecture.md` says where to read it. A change also has its entry in the log of changes.
+- **How often.** The account and the network address may each ask 120 times a minute, counted apart for using
+  capabilities over HTTP, for the two lists, and for MCP (`often.ts`). After that the answer is 429 `too_many`, with
+  the wait in `Retry-After`.
+- **The app's own pages do not come in here.** Their routes, such as `/api/settings` and `/api/bot/commands`, call the same
+  services as the capabilities (`saveAccount`, `sendCommand`), so both do the same thing. They do not go through
+  `invoke()`: its guard and its log of changes are about agents, a signed-in person may do everything, and no token
+  opens such a route. `parity.test.ts` holds the list of the routes that a token opens.
+- **The revisions of MCP** that the server speaks are in `mcp.ts`: 2026-07-28, where every request stands for itself,
+  and 2025-11-25, 2025-06-18 and 2025-03-26, which begin with `initialize`. `initialize` and `ping` are only in the
+  older ones, `server/discover` only in the newest.
+- **The sign-in that MCP describes** (OAuth) is optional there and not built: a program sends its token in the header
+  `Authorization`.
 
 ## Coding sessions
 
@@ -168,9 +202,13 @@ beside `handlers.ts` do the work of the four.
 
 ## Which model answers
 
-One model of one provider, with one effort, answers every message. Nothing else steps in for it: when
-it cannot answer, the panel says why. Until somebody changes it, that is the newest Opus at
-Anthropic with medium effort.
+The owner keeps a list of keys. Each has a provider, a model and an effort of its own, and a provider can
+have several. The first key that can be opened answers. When its provider refuses it (credit used up, key
+withdrawn) or stays down after a second try, the next one answers the rest of the turn
+(`packages/agent/src/turn.ts`). A request that the provider calls wrong moves nothing on: the next one
+would get the same request. The next turn starts with the first key again, so one with new credit is back
+in use by itself. A refusal is kept in `agent/<account>/refusals.json` and shown beside the key until it
+answers again. A new key starts with the newest Opus at medium effort.
 
 | Provider   | API                                  | Model                                                                  | Effort               |
 | ---------- | ------------------------------------ | ---------------------------------------------------------------------- | -------------------- |
@@ -179,12 +217,14 @@ Anthropic with medium effort.
 | Another    | Either one, at an `https://` address | One name, as the provider writes it                                    | One, or none is sent |
 
 - **Where it is chosen.** Settings, Agent (`/settings/agent`), or the capability `agent_settings_save`.
-  `server/agent/provider.ts` keeps it in `agent/<account>/provider.json`.
+  `server/agent/credentials.ts` keeps the list in `agent/<account>/credentials.json`, and reads the older
+  `provider.json` until the first change. The capability changes model, effort and order, and no key.
 - **For each message.** At Anthropic, and only there, two lists below the message pick another model and
   effort. They belong to the conversation. A new one starts with the settings.
 - **The newest version.** The list of models comes from Anthropic and is kept for an hour, so a new
   version answers without a change here. `KNOWN_CLAUDES` in `claude.ts` stands in while there is no key.
-- **The key.** One saved in the app goes before one in the environment. It is locked with
+- **The key.** Those in the environment stand in the list too. They can be moved and get a model, and they
+  leave the list with their variable. One saved in the app is locked with
   `OWNER_ACCESS_KEY` before it is stored (`server/agent/key.ts`), and opens for one account and one
   server only: another address needs the key again. When `OWNER_ACCESS_KEY` changes, enter it again. Only
   the page of the owner can save one. It is no input of a capability, because the log of changes
@@ -192,7 +232,7 @@ Anthropic with medium effort.
 - **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
   `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, where an answer without a
   known cost counts as its tokens at the dearest price that is known (`purse.ts`).
-- **The shepherd** asks the same model with the same effort. What one of its wakes may cost is a
+- **The shepherd** asks the same keys in the same order, with the same models and efforts. What one of its wakes may cost is a
   setting of its own (`docs/jobs.md`, "The shepherd's job").
 - OpenRouter is told not to use a provider that keeps or trains on what it is sent.
 - **What providers do differently** is in `fieldsFor` in `openai.ts`, and nowhere else.
@@ -208,19 +248,21 @@ Anthropic with medium effort.
    | ------------------------- | ------------------------------------------------------------------------------- |
    | `STELLA_URL`              | The address of Stella's server, with `https://`                                 |
    | `STELLA_TOKEN`            | Its password. `apps/stella/README.md` says how to read it                       |
-   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, when none is saved in the settings                |
+   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, in the list beside those saved in the settings    |
    | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                               |
    | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
+   | `KTRADER_MCP_TOKEN`       | Optional. The same for MCP alone, so that it can be replaced alone              |
    | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                      |
    | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2` |
    | `SHEPHERD_RESEARCH_HOURS` | Optional. Hours between two turns of its research, like `4`. None without it    |
 
-   Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
+   Then open Settings, Agent, press Add a key, enter it and press Save. It asks the model for one
    word and says whether that worked.
 
 3. **Another agent, over MCP.** The address is `https://<your ktrader>/api/mcp`, or
    `https://mcp.<your domain>` where the backend runs on servers of its own, with the header
-   `Authorization: Bearer <AGENT_ACCESS_TOKEN>`.
+   `Authorization: Bearer <KTRADER_MCP_TOKEN>`. `AGENT_ACCESS_TOKEN` works there too. `node scripts/agent-access.mjs --mcp`
+   makes the token, gives it to the backend and says how to copy it.
 
 4. **The command line.** It runs with Node alone, nothing has to be installed. Save the value of
    `AGENT_ACCESS_TOKEN` in a file that only you can read. Paste it after this command, then press

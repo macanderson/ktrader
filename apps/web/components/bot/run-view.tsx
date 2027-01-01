@@ -1,5 +1,12 @@
 "use client"
 
+import {
+  choiceKey,
+  choiceWords,
+  type ContractChoice,
+  EVERY_CONTRACT,
+  isEveryContract,
+} from "@ktrader/kalshi/contract-choice"
 import { directionOf } from "@ktrader/ui/kit/direction"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { EquityChart } from "@ktrader/ui/kit/equity-chart"
@@ -21,6 +28,7 @@ import { momentWords } from "@/app/bot/words"
 import type { RunLedger, RunPart, RunTotals } from "@/app/bots/api"
 import { versionPath } from "@/app/strategies/version-path"
 import { AgainstTests } from "@/components/against-tests"
+import { ChoiceSums } from "@/components/choice-sums"
 import { DataTable } from "@/components/data-table"
 import { Problems } from "@/components/held-back"
 import { MonthsAgainstTests } from "@/components/projected-months"
@@ -35,6 +43,12 @@ import { RunTrades } from "./run-trades"
 type Run = NonNullable<RunLedger["run"]>
 
 const count = (n: number): string => n.toLocaleString("en-US")
+/** The trades of a run are those that are over and those still open, wherever they are counted. */
+const sumsOf = ({ stats: { settled, net, fees }, open }: RunTotals) => ({
+  trades: settled + open.trades,
+  net,
+  fees,
+})
 /** A number that is not known shows as a dash. */
 const known = <T,>(value: T | null, words: (value: T) => string) =>
   value === null ? null : words(value)
@@ -45,15 +59,7 @@ const RunSkeleton = () => (
   </div>
 )
 
-/** What the bot made: its newest run, or an older one that was chosen below, against what the tests of its strategies had shown. */
-export function RunTab({
-  bot,
-  asked,
-  onAsked,
-  ledger,
-  failed,
-  onDelete,
-}: {
+type RunTabProps = {
   bot: string
   /** The run that the address names. Null for the newest. */
   asked: string | null
@@ -63,6 +69,67 @@ export function RunTab({
   /** Why it could not be read. */
   failed: string | null
   onDelete: DeleteRunHandler
+}
+
+/** What the bot made: its newest run, or an older one that was chosen below, against what the tests of its strategies had shown. */
+export function RunTab({
+  choice = EVERY_CONTRACT,
+  ...props
+}: RunTabProps & {
+  /** The contracts that the run, its trades and the list of runs are narrowed to. */
+  choice?: ContractChoice
+}) {
+  if (isEveryContract(choice)) return <Runs {...props} />
+  const query = new URLSearchParams(choiceKey(choice))
+  if (props.asked !== null) query.set("run", props.asked)
+  const path = `${withBot("/api/bots/run", props.bot)}&${query.toString()}`
+  // It asks one address for as long as it lives.
+  return <ChosenRuns key={path} {...props} path={path} choice={choice} />
+}
+
+/** The same of some contracts: the server narrows the run, as it counts everything of it. */
+function ChosenRuns({
+  path,
+  choice,
+  onDelete,
+  ...props
+}: RunTabProps & { path: string; choice: ContractChoice }) {
+  const { value, problem, again } = useLater<RunLedger>(path)
+  // A backend older than the pages narrows nothing, and must not pass for having done it.
+  if (value?.run && value.run.every === undefined)
+    return (
+      <EmptyState
+        size="small"
+        title="The runs cannot be narrowed yet"
+        description="The server is older than this page. Show all contracts, or load the page again in a few minutes."
+      />
+    )
+  return (
+    <Runs
+      {...props}
+      ledger={value}
+      failed={problem}
+      words={choiceWords(choice)}
+      onDelete={async (id) => {
+        const deleted = await onDelete(id)
+        if (deleted.ok) again()
+        return deleted
+      }}
+    />
+  )
+}
+
+function Runs({
+  bot,
+  asked,
+  onAsked,
+  ledger,
+  failed,
+  onDelete,
+  words = null,
+}: RunTabProps & {
+  /** What is chosen, in words. Null for every contract. */
+  words?: string | null
 }) {
   if (ledger === null)
     return failed === null ? (
@@ -89,8 +156,23 @@ export function RunTab({
     endedTs !== null || (mode === "paper" && id !== newest.id)
   return (
     <div className="grid gap-10">
-      {shown === newest.id ? (
-        <OneRun run={ledger.run} now={ledger.now} />
+      {shown === ledger.run.id ? (
+        <OneRun
+          run={ledger.run}
+          now={ledger.now}
+          words={words}
+          back={
+            shown === newest.id ? undefined : (
+              <Button
+                variant="outline"
+                onClick={() => onAsked(null)}
+                className="touch-target"
+              >
+                Newest run
+              </Button>
+            )
+          }
+        />
       ) : (
         <OlderRun
           key={shown}
@@ -171,8 +253,11 @@ function OneRun({
   run,
   now,
   back,
+  words = null,
 }: {
   run: Run
+  /** What the run is narrowed to, in words. Null for every contract. */
+  words?: string | null
   now: number
   /** Leads back to the newest run, when this is an older one. */
   back?: React.ReactNode
@@ -188,6 +273,13 @@ function OneRun({
         action={back}
       >
         <div className="grid gap-7 rounded-xl border bg-card p-4 md:p-6">
+          {words !== null && run.every && (
+            <ChoiceSums
+              words={words}
+              chosen={sumsOf(totals)}
+              every={sumsOf(run.every)}
+            />
+          )}
           <StatRow className="grid-cols-2 sm:grid-cols-4">
             <StatTile
               size="large"
@@ -199,7 +291,7 @@ function OneRun({
             <StatTile
               size="large"
               label="Trades"
-              value={count(stats.settled + open.trades)}
+              value={count(sumsOf(totals).trades)}
               note={
                 open.trades === 0
                   ? "None open"

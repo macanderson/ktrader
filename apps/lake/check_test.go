@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // settingsOf hands the world's settings to the program as the server's launcher does, with a
@@ -19,6 +21,19 @@ func (w *world) settingsOf(t *testing.T) {
 	} {
 		t.Setenv(name, value)
 	}
+}
+
+// listOf writes lines as a list of what is kept shut, in the form of the real one.
+func listOf(lines []sealLine) string {
+	text := "series\tfrom\topens_when\tsource\n"
+	for _, line := range lines {
+		series := line.series
+		if line.begins {
+			series += "*"
+		}
+		text += series + "\t" + line.from.UTC().Format("2006-01-02T15:04:05Z") + "\ta made-up test has run\ta made-up plan\n"
+	}
+	return text
 }
 
 func (w *world) rebuild() {
@@ -40,6 +55,8 @@ func TestCheckEndsWithOneWhenLinesAndRowsDiffer(t *testing.T) {
 	w.first()
 	w.load()
 	w.settingsOf(t)
+	// The list that the world's loader had: the check sorts every row by its list once more.
+	t.Setenv("LAKE_SEALED", listFile(t, listOf(w.seal)))
 	// The program itself, as `lake check 2030-01-01` runs it.
 	program := func() (code int, said string) {
 		var out bytes.Buffer
@@ -123,5 +140,35 @@ func TestCheckEndsWithOneWhenLinesAndRowsDiffer(t *testing.T) {
 	err := command(context.Background(), []string{"check", "2030-01-01"}, &bytes.Buffer{})
 	if code, said := exit(context.Background(), err); code != 78 || !errors.As(err, &setting) || !strings.Contains(said, "REGION") {
 		t.Errorf("a missing setting ended with %d and %q, wanted 78 and its name", code, said)
+	}
+}
+
+// The check sorts every row of the day by the list once more and counts what lies on the wrong
+// side: a lake that was loaded with another list, or by a loader with another rule.
+func TestCheckCountsRowsOnTheWrongSideOfTheList(t *testing.T) {
+	w := newWorld(t)
+	w.corpus()
+	w.load()
+	if said, err := w.check(); err != nil {
+		t.Fatalf("the check of a lake that is loaded with its list: %v\n%s", err, said)
+	}
+	loadedWith := w.seal
+	// A list with one more line, before the loader has moved the rows.
+	w.seal = append([]sealLine{{series: "KXMADEUP", from: time.Unix(0, int64(testdataStart))}}, loadedWith...)
+	said, err := w.check()
+	if !errors.Is(err, differs) || !strings.Contains(said, "lake.`trades_older` holds ") || !strings.Contains(said, "lake.`trades_fast` holds ") || !strings.Contains(said, "that the list keeps shut") {
+		t.Errorf("the check with a list that shuts more than the lake was loaded with: %v\n%s", err, said)
+	}
+	// Counts and names of tables, and never a row.
+	for _, line := range strings.Split(strings.TrimSpace(said), "\n") {
+		if !regexp.MustCompile("^(lake|lake_sealed)\\.`[a-z_0-9]+` holds [0-9]+ rows of 2030-01-01 that the list (keeps shut|does not shut)$|^2030-01-01: 0 of 10 streams and hours differ$").MatchString(line) {
+			t.Errorf("the check prints a line of another form: %q", line)
+		}
+	}
+	// A list that shuts another series: the rows of the shut side are there for nothing.
+	w.seal = []sealLine{{series: "KXELSE", from: loadedWith[0].from}}
+	said, err = w.check()
+	if !errors.Is(err, differs) || !strings.Contains(said, "lake_sealed.`trades_older` holds ") || !strings.Contains(said, "that the list does not shut") {
+		t.Errorf("the check with a list that shuts less than the lake was loaded with: %v\n%s", err, said)
 	}
 }
