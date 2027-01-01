@@ -43,12 +43,14 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest"
 
 import type { Clock } from "../clock"
 import { runBooks } from "./books"
 import { openAccount } from "./books-account"
 import type { BooksRequest } from "./books-days"
+import { countAnswers, noAnswers } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { blobLike } from "./testing/market"
 
@@ -1662,6 +1664,28 @@ describe("the account that the web app reads", () => {
     expect(
       openAccount(key(), { KALSHI_TRADE_SUBACCOUNT: " 3 " })
     ).toMatchObject({ subaccount: 3 })
+  })
+
+  it("counts its requests and refusals for the run that reads it", async () => {
+    const account = openAccount(key(), {})
+    if ("problem" in account) throw new Error(account.problem)
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response("{}", { status: 429, headers: { "retry-after": "3600" } })
+      )
+    )
+    const answers = noAnswers()
+    try {
+      await expect(
+        countAnswers(answers, () => account.rest.read("/portfolio/fills"))
+      ).rejects.toMatchObject({ status: 429 })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(answers).toEqual({
+      ...noAnswers(),
+      account: { asked: 1, refused: 1 },
+    })
   })
 
   it("is nothing but a sentence without a key or with a wrong number", () => {

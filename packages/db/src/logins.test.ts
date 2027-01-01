@@ -108,3 +108,32 @@ it("keeps the login of today working until the app has changed over", async () =
   ).toBe(null)
   expect(await answer("alter table ktrader.settings add mine int")).toBe(null)
 })
+
+it("keeps the login of today working when it is done as README.md says, by a superuser", async () => {
+  const [grant] =
+    /GRANT ktrader_migrator TO <today's login>.*;/.exec(
+      readFileSync(new URL("../scripts/README.md", import.meta.url), "utf8")
+    ) ?? []
+  expect(grant).toBeDefined()
+  const own = await openTestDatabase()
+  try {
+    const { postgres, db } = own
+    await postgres.exec(`
+      create role today login createrole;
+      do $$ begin
+        execute format('alter database %I owner to today', current_database());
+      end $$;
+      set session authorization today;`)
+    await ensureSchema(db)
+    await postgres.exec("set session authorization postgres")
+    await postgres.exec(String(grant).replace("<today's login>", "today"))
+    await postgres.exec(LOGINS)
+    await postgres.exec("set session authorization today")
+    await checkSchema(db)
+    await postgres.exec(
+      "insert into ktrader.settings select id, 'key', '1', now() from ktrader.users"
+    )
+  } finally {
+    await own.close()
+  }
+})

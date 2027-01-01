@@ -140,7 +140,8 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         lock.state !== "open" &&
         (await carriesAgentToken(
           request.headers.get("authorization"),
-          process.env
+          process.env,
+          pathname === MCP_PATH ? "mcp" : "http"
         ))),
     hasWidgetToken:
       showsToBackend ||

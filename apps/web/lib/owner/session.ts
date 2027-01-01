@@ -157,17 +157,35 @@ export async function carriesJobSecret(
 /** A shorter one could be guessed. It then counts as none. */
 export const SHORTEST_TOKEN = 32
 
+const carries = async (
+  token: string | undefined,
+  authorization: string | null
+): Promise<boolean> => {
+  const known = token?.trim() ?? ""
+  return (
+    known.length >= SHORTEST_TOKEN &&
+    (await sameText(authorization ?? "", `Bearer ${known}`))
+  )
+}
+
+/** Where the owner's own programs come in: MCP, or the capabilities by HTTP. */
+export type ProgramDoor = "mcp" | "http"
+
 /**
- * Whether a request carries the token of the owner's own programs: the CLI, and other
- * agents over MCP. It opens the capabilities and nothing else.
+ * Whether a request carries a token that opens this door. `AGENT_ACCESS_TOKEN` opens both,
+ * and nothing else. `KTRADER_MCP_TOKEN` opens MCP alone, so an MCP client can have one that
+ * is replaced without touching the CLI.
  */
 export async function carriesAgentToken(
   authorization: string | null,
-  settings: Readonly<Record<string, string | undefined>>
+  settings: Readonly<Record<string, string | undefined>>,
+  door: ProgramDoor
 ): Promise<boolean> {
-  const token = settings.AGENT_ACCESS_TOKEN?.trim() ?? ""
-  if (token.length < SHORTEST_TOKEN) return false
-  return sameText(authorization ?? "", `Bearer ${token}`)
+  return (
+    (await carries(settings.AGENT_ACCESS_TOKEN, authorization)) ||
+    (door === "mcp" &&
+      (await carries(settings.KTRADER_MCP_TOKEN, authorization)))
+  )
 }
 
 /**
@@ -178,7 +196,5 @@ export async function carriesWidgetToken(
   authorization: string | null,
   settings: Readonly<Record<string, string | undefined>>
 ): Promise<boolean> {
-  const token = settings.KTRADER_WIDGET_TOKEN?.trim() ?? ""
-  if (token.length < SHORTEST_TOKEN) return false
-  return sameText(authorization ?? "", `Bearer ${token}`)
+  return carries(settings.KTRADER_WIDGET_TOKEN, authorization)
 }

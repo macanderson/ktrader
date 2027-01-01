@@ -7,6 +7,8 @@
  * own: it opens the summary of the bots and nothing else, and can be replaced alone. It then
  * puts the setup code, which holds it, on the clipboard of a Mac.
  *
+ * With `--mcp` it does the same for agents that come over MCP: that password opens MCP alone.
+ *
  * It makes a random password, saves it in `.env.local` at the root of the checkout, puts it into
  * Parameter Store, restarts the backend's machines one after the other and asks ktrader whether
  * it works. Run again, it keeps the password it finds and does only what is missing. `--new`
@@ -40,24 +42,32 @@ const PARAMETERS = "/ktrader/web"
 const MACHINES = "ktrader-backend-a,ktrader-backend-b"
 
 const IS_WIDGET = process.argv.includes("--widget")
+const IS_MCP = process.argv.includes("--mcp")
 
 /**
  * `token` is the name in `.env.local`, for agents the one that apps/cli reads. `setting` is what
- * the web app calls it, and `path` an address that it opens.
+ * the web app calls it, and `address` one that it opens. `body` is what is sent there, if anything.
  */
 const {
   token: TOKEN,
   setting: SETTING,
-  path: PATH,
+  address: ADDRESS,
+  body: BODY,
 } = IS_WIDGET
   ? {
       ...{ token: "KTRADER_WIDGET_TOKEN", setting: "KTRADER_WIDGET_TOKEN" },
-      path: "/api/bots/summary",
+      address: `${SITE}/api/bots/summary`,
     }
-  : {
-      ...{ token: "KTRADER_TOKEN", setting: "AGENT_ACCESS_TOKEN" },
-      path: "/api/capabilities",
-    }
+  : IS_MCP
+    ? {
+        ...{ token: "KTRADER_MCP_TOKEN", setting: "KTRADER_MCP_TOKEN" },
+        address: "https://mcp.ktrader.app/mcp",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }
+    : {
+        ...{ token: "KTRADER_TOKEN", setting: "AGENT_ACCESS_TOKEN" },
+        address: `${SITE}/api/capabilities`,
+      }
 
 /** ktrader takes a token from 32 characters on. */
 const SHAPE = /^\S{32,}$/
@@ -158,16 +168,18 @@ function aws(args, input) {
 async function problemOf(password) {
   for (let asked = 0; asked < 4; asked += 1)
     try {
-      const { ok, status } = await fetch(`${SITE}${PATH}`, {
+      const { ok, status } = await fetch(ADDRESS, {
+        ...(BODY && { method: "POST", body: BODY }),
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${password}`,
+          ...(BODY && { "Content-Type": "application/json" }),
         },
         redirect: "error",
       })
       if (!ok) return `ktrader answered with ${status}.`
     } catch {
-      return `${SITE} did not answer.`
+      return `${new URL(ADDRESS).host} did not answer.`
     }
   return null
 }
@@ -207,8 +219,13 @@ async function restartBackend() {
 }
 
 async function main(args) {
-  if (args.some((one) => !["--new", "--widget"].includes(one)))
-    throw new Problem("Usage: node scripts/agent-access.mjs [--widget] [--new]")
+  if (
+    args.some((one) => !["--new", "--widget", "--mcp"].includes(one)) ||
+    (IS_WIDGET && IS_MCP)
+  )
+    throw new Problem(
+      "Usage: node scripts/agent-access.mjs [--widget | --mcp] [--new]"
+    )
   const root = findRoot()
   // Before anything is written: this fails when nobody is signed in.
   aws(["sts", "get-caller-identity"])
@@ -239,7 +256,11 @@ async function main(args) {
 const PAUSE_MS = Number(process.env.KTRADER_TEST_PAUSE_MS ?? 5000)
 
 const finish = (path, password) =>
-  IS_WIDGET ? handSetupCode(password) : tellAgents(path)
+  IS_WIDGET
+    ? handSetupCode(password)
+    : IS_MCP
+      ? tellMcp(path)
+      : tellAgents(path)
 
 /** What the app of `apps/widget` takes: `Access.init(setupCode:)` in Access.swift there reads it. */
 function handSetupCode(token) {
@@ -258,6 +279,18 @@ Paste. What you copy on a Mac can be pasted on an iPhone with the same Apple Acc
 It shows how your bots do and can change nothing. Never paste it into a chat.`)
 }
 
+const copies = (path) =>
+  `grep '^${TOKEN}=' ${path} | cut -d= -f2- | tr -d '\\n' | pbcopy`
+
+const tellMcp = (path) =>
+  say(`
+Give your agent the address ${ADDRESS} and the header
+  Authorization: Bearer <password>
+On a Mac, this copies the password:
+  ${copies(path)}
+
+Whoever has it can start and stop the bot, with real money too. Never paste it into a chat.`)
+
 const tellAgents = (path) =>
   say(`
 On this computer:
@@ -265,7 +298,7 @@ On this computer:
 
 For cloud sessions, save a network secret for ${new URL(SITE).host} in the settings of the
 cloud environment, as a bearer token. On a Mac, this copies the value:
-  grep '^${TOKEN}=' ${path} | cut -d= -f2- | tr -d '\\n' | pbcopy
+  ${copies(path)}
 
 Whoever has it can start and stop the bot, with real money too. Never paste it into a chat.`)
 
