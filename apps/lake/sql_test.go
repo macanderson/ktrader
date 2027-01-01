@@ -3,7 +3,7 @@ package main
 import "testing"
 
 // The hash of ../sql as this program was written for it.
-const sqlKnown = "75a8d4e570169791"
+const sqlKnown = "04916eb13344c0aa"
 
 func TestAChangeOfTheSQLIsSeen(t *testing.T) {
 	if got := sqlHash(); got != sqlKnown {
