@@ -15,10 +15,14 @@ import type {
 } from "@ktrader/core"
 import { DEFAULT_LIMITS } from "@ktrader/core"
 import { predictionId } from "@ktrader/core/records/prediction"
+import { toBody } from "@ktrader/core/strategy/body"
+import type { VersionWish } from "@ktrader/core/strategy/record"
 
+import type { ReadingWish } from "../experiment-readings"
 import type { ExperimentWish } from "../experiments"
 import type { BotRun } from "../personal"
 import type { predictions } from "../schema"
+import type { StrategyWish } from "../strategies"
 
 const MINUTE = 60_000
 /** A quarter past eight in the morning in New York, on a winter Monday. */
@@ -284,5 +288,58 @@ export const experimentWish = (
   data: { source: "made-up books", from: "2026-11-01", to: "2026-11-30" },
   links: {},
   seen: [],
+  ...changes,
+})
+
+export const readingWish = (
+  changes: Partial<ReadingWish> = {}
+): ReadingWish => ({
+  experimentId: experimentWish().id,
+  kind: "judge",
+  dataFrom: "2026-11-01",
+  dataTo: "2026-11-30",
+  metric: "net per contract",
+  unit: "cents",
+  value: 0.1 + 0.2,
+  margin: 0.5,
+  baselineValue: -1.25,
+  sampleCount: 40,
+  sampleDays: 30,
+  versionsTried: 3,
+  luckShare: 0.04,
+  passed: true,
+  provenance: "lab",
+  program: "sample.py",
+  commit: "0123abc",
+  runUrl: "https://example.com/run/1",
+  outputSha256: "ab".repeat(32),
+  note: null,
+  by: "tester",
+  corrects: null,
+  ...changes,
+})
+
+export const strategyWish = (
+  changes: Partial<StrategyWish> = {}
+): StrategyWish => ({
+  id: "sample-strategy",
+  name: "A sample strategy",
+  thesis: "Made-up markets are kind.",
+  payer: null,
+  contractTypeId: "test-15m",
+  originExperimentId: null,
+  ...changes,
+})
+
+/** Another `cooldown` is another body, and so another version. */
+export const versionWish = (
+  cooldown: number,
+  changes: Partial<VersionWish> = {}
+): VersionWish => ({
+  body: toBody({ ...RULE, cooldown }, "test-15m"),
+  name: `Waits ${cooldown}`,
+  note: "",
+  parentVersionId: null,
+  by: "tester",
   ...changes,
 })

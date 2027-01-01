@@ -194,6 +194,7 @@ export {
   type ExperimentQuery,
   type ExperimentRecorded,
   type ExperimentRegistered,
+  type ExperimentRevised,
   type ExperimentWish,
   findExperimentClash,
   listExperiments,
@@ -202,7 +203,42 @@ export {
   readExperiment,
   recordExperimentResult,
   registerExperiment,
+  reviseExperimentPlan,
 } from "./experiments"
+export {
+  addReading,
+  listReadings,
+  type ReadingAdded,
+  type ReadingWish,
+} from "./experiment-readings"
+export {
+  finishStep,
+  listSteps,
+  setSteps,
+  type StepFinished,
+  type StepsSet,
+  type StepWish,
+} from "./experiment-steps"
+export {
+  addStrategyVersion,
+  type ExperimentLinked,
+  linkExperimentStrategy,
+  listExperimentStrategies,
+  listStrategies,
+  NO_STRATEGY_STORE,
+  type NoStrategyStore,
+  publishStrategyVersion,
+  readStrategyRecord,
+  registerStrategy,
+  retireStrategy,
+  type StrategyRegistered,
+  type StrategyRetired,
+  type StrategyWish,
+  type VersionAdded,
+  type VersionPublished,
+  type VersionWithdrawn,
+  withdrawStrategyVersion,
+} from "./strategies"
 export {
   type AccountScope,
   type Operator,

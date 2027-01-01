@@ -232,6 +232,9 @@ const hashOf = ({ sql: text }: Migration): string =>
  * 0014 lets a run on an exchange that has ended be deleted. Until it is there the database refuses it.
  * 0015 makes the experiment registry. Until it is there, the experiment capabilities say that
  * the registry is not there yet (`experiments.ts`).
+ * 0016 makes the Lab's store: plans, readings and steps of experiments, and strategies with
+ * their versions. Until it is there, experiments are registered, read and judged as before
+ * without a plan, and what needs the new tables says so and throws nothing.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -244,6 +247,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0013_packed_days",
   "0014_delete_ended_exchange_runs",
   "0015_experiments",
+  "0016_lab_store",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

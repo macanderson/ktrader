@@ -1,0 +1,296 @@
+/**
+ * The plan of an experiment and its readings. What the database itself refuses is in
+ * `lab-guards.test.ts`, and that each function reaches its owner's rows only is in
+ * `personal.test.ts`.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+import { type Db, ensureSchema } from "./client"
+import { addReading, listReadings } from "./experiment-readings"
+import {
+  readExperiment,
+  recordExperimentResult,
+  registerExperiment,
+  reviseExperimentPlan,
+} from "./experiments"
+import {
+  openTestDatabase,
+  startOver,
+  type TestDatabase,
+} from "./testing/database"
+import { experimentWish, NOW, readingWish } from "./testing/samples"
+import type { Viewer } from "./viewer"
+
+const owner: Viewer = { userId: "owner", role: "owner" }
+const { id } = experimentWish()
+const PLAN = {
+  mechanism: "Made-up sellers are in a hurry.",
+  killIf: "It loses on both halves.",
+  seenBefore: "Nothing.",
+  knownInputs: "The bid, 1 second old.",
+  testPlan: "One look at 30 days.",
+  luckPlan: "Shuffled days, 3 versions.",
+  worth: "A cent a contract.",
+  decides: {
+    metric: "net per contract",
+    unit: "cents",
+    bar: 0.5,
+    direction: "at_least",
+    baseline: "the same rule without the exit",
+  },
+  followsId: null,
+  notBefore: "2026-12-01",
+  waitsFor: "The books of November.",
+  origin: "https://example.com/issues/1",
+} as const
+
+let test: TestDatabase
+let db: Db
+beforeAll(async () => {
+  test = await openTestDatabase()
+  db = test.db
+  await ensureSchema(db)
+})
+afterAll(() => test.close())
+beforeEach(() => startOver(test))
+
+const register = (changes: Parameters<typeof experimentWish>[0] = {}) =>
+  registerExperiment(db, owner, experimentWish(changes), NOW)
+const add = (changes: Parameters<typeof readingWish>[0] = {}, now = NOW) =>
+  addReading(db, owner, readingWish(changes), now)
+const revise = (changes: Parameters<typeof reviseExperimentPlan>[3]) =>
+  reviseExperimentPlan(db, owner, id, changes, NOW + 5)
+
+describe("the plan", () => {
+  it("is registered with the experiment and read back whole", async () => {
+    const answer = await register(PLAN)
+    expect(answer).toMatchObject({ registered: true, experiment: PLAN })
+    expect(await readExperiment(db, owner, id)).toEqual(
+      typeof answer === "object" && answer.registered && answer.experiment
+    )
+  })
+
+  it("names an experiment that is there when it continues one", async () => {
+    expect(await register({ followsId: "none" })).toEqual({
+      registered: false,
+      clash: { kind: "follows_nothing", followsId: "none" },
+    })
+    await register()
+    const next = {
+      id: "sample-exit-65-december",
+      data: { source: "made-up books", from: "2026-12-01", to: null },
+      seen: [id],
+      followsId: id,
+    }
+    expect(await register(next)).toMatchObject({
+      registered: true,
+      experiment: { followsId: id },
+    })
+  })
+
+  it("changes where something is sent while there is no reading", async () => {
+    await register(PLAN)
+    expect(await revise({ worth: null, killIf: "It loses." })).toMatchObject({
+      revised: true,
+      experiment: {
+        ...PLAN,
+        worth: null,
+        killIf: "It loses.",
+        updatedTs: NOW + 5,
+      },
+    })
+    expect(await readExperiment(db, owner, id)).toMatchObject({
+      ...PLAN,
+      worth: null,
+      killIf: "It loses.",
+      createdTs: NOW,
+      updatedTs: NOW + 5,
+    })
+  })
+
+  it("continues neither itself nor one that is not there", async () => {
+    await register()
+    for (const followsId of [id, "none"])
+      expect(await revise({ followsId })).toEqual({
+        revised: false,
+        problem: "follows_nothing",
+        followsId,
+      })
+    expect(
+      await reviseExperimentPlan(db, owner, "none", { worth: "x" }, NOW)
+    ).toEqual({ revised: false, problem: "no_experiment" })
+  })
+
+  it("is fixed by the first reading, of whatever kind", async () => {
+    await register(PLAN)
+    await add({ kind: "learn" })
+    const before = await readExperiment(db, owner, id)
+    expect(await revise({ killIf: "Never." })).toEqual({
+      revised: false,
+      problem: "has_reading",
+    })
+    // What is there already is no change.
+    expect(
+      await revise({
+        killIf: PLAN.killIf,
+        decides: {
+          ...PLAN.decides,
+        },
+      })
+    ).toEqual({ revised: true, experiment: before })
+    expect(await readExperiment(db, owner, id)).toEqual(before)
+  })
+})
+
+describe("addReading", () => {
+  beforeEach(async () => {
+    await register()
+  })
+
+  it("numbers the readings from 1 and reads them back whole, also without one number", async () => {
+    const bare = {
+      kind: "learn",
+      dataFrom: null,
+      dataTo: null,
+      value: null,
+      margin: null,
+      baselineValue: null,
+      sampleCount: null,
+      sampleDays: null,
+      versionsTried: null,
+      luckShare: null,
+      passed: null,
+      provenance: "seen",
+      program: null,
+      commit: null,
+      runUrl: null,
+      outputSha256: null,
+    } as const
+    expect(await add(bare)).toEqual({
+      added: true,
+      reading: { ...readingWish(bare), n: 1, ts: NOW },
+    })
+    await add({}, NOW + 1)
+    expect(await listReadings(db, owner, id)).toEqual([
+      { ...readingWish(bare), n: 1, ts: NOW },
+      { ...readingWish(), n: 2, ts: NOW + 1 },
+    ])
+    expect(await listReadings(db, owner, "none")).toEqual([])
+  })
+
+  it("adds the same reading of one run once, and another metric or kind of it as well", async () => {
+    await add()
+    expect(await add({ value: 9 }, NOW + 1)).toMatchObject({
+      added: false,
+      problem: "repeated",
+      reading: { n: 1, value: 0.1 + 0.2 },
+    })
+    expect(await add({ kind: "repeat" })).toMatchObject({ added: true })
+    expect(await add({ kind: "repeat", metric: "hit rate" })).toMatchObject({
+      added: true,
+    })
+    // Two readings by hand have no run that tells them apart.
+    for (const n of [4, 5])
+      expect(await add({ kind: "learn", runUrl: null })).toMatchObject({
+        added: true,
+        reading: { n },
+      })
+  })
+
+  it("refuses a second judge reading that does not name the first one", async () => {
+    await add()
+    const second = { runUrl: "https://example.com/run/2" }
+    expect(await add(second)).toMatchObject({
+      added: false,
+      problem: "judged_already",
+      reading: { n: 1 },
+    })
+    expect(await add({ ...second, corrects: 1 })).toMatchObject({
+      added: true,
+      reading: { n: 2, corrects: 1 },
+    })
+    // The next one corrects the one that counts now.
+    const third = { runUrl: "https://example.com/run/3" }
+    expect(await add(third)).toMatchObject({
+      problem: "judged_already",
+      reading: { n: 2 },
+    })
+    expect(await add({ ...third, corrects: 1 })).toEqual({
+      added: false,
+      problem: "corrects_nothing",
+    })
+    expect(await add({ ...third, corrects: 2 })).toMatchObject({ added: true })
+  })
+
+  it("corrects only a reading of the same kind that is there", async () => {
+    await add({ kind: "learn" })
+    for (const corrects of [1, 9])
+      expect(await add({ corrects })).toEqual({
+        added: false,
+        problem: "corrects_nothing",
+      })
+  })
+
+  it("says so when there is no such experiment", async () => {
+    expect(await add({ experimentId: "none" })).toEqual({
+      added: false,
+      problem: "no_experiment",
+    })
+  })
+})
+
+describe("a verdict and the judge reading", () => {
+  const done = (verdict: "passes" | "fails" | "unclear") =>
+    recordExperimentResult(
+      db,
+      owner,
+      id,
+      { status: "done", verdict, result: "Made up." },
+      NOW + 9
+    )
+  beforeEach(async () => {
+    await register()
+  })
+
+  it.each([
+    [true, "fails", "passes"],
+    [false, "passes", "fails"],
+  ] as const)(
+    "with passed %s the experiment cannot be done as %s",
+    async (passed, wrong, right) => {
+      await add({ passed })
+      const before = await readExperiment(db, owner, id)
+      expect(await done(wrong)).toEqual({
+        recorded: false,
+        problem: "contradicts_judge",
+      })
+      expect(await readExperiment(db, owner, id)).toEqual(before)
+      expect(await done("unclear")).toMatchObject({ recorded: true })
+      expect(await done(right)).toMatchObject({ recorded: true })
+    }
+  )
+
+  it("only the reading that no other corrects counts", async () => {
+    await add({ passed: true })
+    await add({ passed: false, corrects: 1 })
+    expect(await done("passes")).toMatchObject({ problem: "contradicts_judge" })
+    expect(await done("fails")).toMatchObject({ recorded: true })
+  })
+
+  it("readings of other kinds and one without an answer stand in nobody's way", async () => {
+    await add({ kind: "learn", passed: false })
+    await add({ passed: null })
+    expect(await done("passes")).toMatchObject({ recorded: true })
+  })
+
+  it("refuses a judge reading against an experiment that is done", async () => {
+    await done("passes")
+    expect(await add({ passed: false })).toEqual({
+      added: false,
+      problem: "contradicts_verdict",
+      verdict: "passes",
+    })
+    await recordExperimentResult(db, owner, id, { status: "running" }, NOW + 10)
+    expect(await add({ passed: false })).toMatchObject({ added: true })
+  })
+})
