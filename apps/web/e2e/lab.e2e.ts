@@ -97,24 +97,24 @@ test("the icon of a heading stays beside its last word when the heading wraps", 
   const main = await open(page, "/lab?show=unused&practice")
   const heading = main.getByRole("heading", { level: 2 })
   await expect(heading).toHaveText(["Held up and not used yet"])
-  const button = main.getByRole("button", {
-    name: "About Held up and not used yet",
-  })
+  const icon = await main
+    .getByRole("button", { name: "About Held up and not used yet" })
+    .elementHandle()
   // Both at one moment: what loads above them still moves the page.
-  const at = await heading.evaluate((element, icon) => {
+  const at = await heading.evaluate((element, button) => {
     const words = document.createRange()
     words.selectNodeContents(element)
     // A heading that wraps has one box for each line.
     const lines = [...words.getClientRects()]
     const last = lines.at(-1)
-    const beside = icon?.getBoundingClientRect()
+    const beside = button?.getBoundingClientRect()
     if (!last || !beside) throw new Error("The heading or its icon is gone.")
     return {
       lines: lines.length,
       gap: beside.left - last.right,
       isOnLastLine: beside.top < last.bottom && beside.bottom > last.top,
     }
-  }, await button.elementHandle())
+  }, icon)
   expect(at.lines).toBeGreaterThan(1)
   expect(at.gap).toBeGreaterThanOrEqual(0)
   expect(at.gap).toBeLessThan(8)
