@@ -306,7 +306,8 @@ that is still open.
 
 ## Packages
 
-`AGENTS.md` has one row for every app and package. This table says what the new ones may import. Lint enforces it.
+`AGENTS.md` has one row for every app and package. This table says what the new ones may import. Lint enforces it from
+`packages/eslint-config/boundaries.js`.
 
 | Package                      | Owns                                                                                  | May import                                                                                                         |
 | ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |

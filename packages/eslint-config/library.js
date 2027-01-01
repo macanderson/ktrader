@@ -3,7 +3,7 @@ import { builtinModules } from "node:module"
 import tseslint from "typescript-eslint"
 
 import { config as baseConfig } from "./base.js"
-import { importsLater } from "./boundaries.js"
+import { PARTS } from "./boundaries.js"
 
 /**
  * ESLint configuration for the isomorphic TypeScript packages (no React, no DOM).
@@ -103,12 +103,7 @@ export const deterministic = [
           })
         ),
       ],
-      "no-restricted-syntax": [
-        "error",
-        ...importsLater(),
-        READS_THE_CLOCK,
-        IMPORTS_NODE,
-      ],
+      "no-restricted-syntax": ["error", PARTS, READS_THE_CLOCK, IMPORTS_NODE],
     },
   },
 ]
@@ -125,6 +120,6 @@ export const deterministicApp = deterministic.map((block) => ({
   rules: {
     ...block.rules,
     "no-restricted-globals": "off",
-    "no-restricted-syntax": ["error", ...importsLater(), READS_THE_CLOCK],
+    "no-restricted-syntax": ["error", PARTS, READS_THE_CLOCK],
   },
 }))

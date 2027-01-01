@@ -40,6 +40,10 @@ flowchart LR
 | `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                       |
 | `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                         |
 
+Lint and the tests of `packages/eslint-config` enforce this table from
+`packages/eslint-config/boundaries.js`. The web app may import the recorder only in the files that
+`EXCEPTIONS` there names.
+
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
 under `exports` is `null` for the `browser` condition. A build that imports one in a client component

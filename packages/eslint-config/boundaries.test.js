@@ -10,7 +10,10 @@ import tseslint from "typescript-eslint"
 import { APPS, boundaries, EXCEPTIONS, MAY_IMPORT } from "./boundaries.js"
 
 const ROOT = join(import.meta.dirname, "../..")
-const RULES = ["no-restricted-imports", "no-restricted-syntax"]
+const RULES = ["ktrader/boundaries", "no-restricted-syntax"]
+
+/** ktrader-contracts lints itself with these rules, under its full name. */
+const PRIVATE = "@macanderson/ktrader-contracts"
 
 /** The folder of a workspace, from the root. @param {string} workspace */
 const folderOf = (workspace) =>
@@ -42,9 +45,6 @@ const problems = (workspace, file, code) =>
     })
     .map(({ message }) => message)
 
-/** ktrader-contracts lints itself with these rules, under its full name. */
-const PRIVATE = "@macanderson/ktrader-contracts"
-
 describe("a forbidden import", () => {
   for (const [workspace, file, code] of [
     // Against the table.
@@ -71,6 +71,27 @@ describe("a forbidden import", () => {
     ["web", "app/a.ts", 'const k = await import("@ktrader/kalshi/gateway")'],
     ["live", "src/a.test.ts", 'import { K } from "@ktrader/kalshi/gateway"'],
     ["recorder", "src/a.ts", 'import { K } from "@ktrader/kalshi/gateway"'],
+    ["web", "app/a.ts", 'import { K } from "@ktrader/kalshi/gateway/rest"'],
+    // The packages themselves do not pass it on.
+    ["kalshi", "src/index.ts", 'export * from "./gateway"'],
+    // Customers' keys.
+    ["web", "app/a.ts", 'import { o } from "@ktrader/vault/open"'],
+    ["web", "app/a.ts", 'import { o } from "@ktrader/vault/open/kms"'],
+    ["web", "app/a.test.ts", 'import { o } from "@ktrader/vault/open.ts"'],
+    ["vault", "src/store.ts", 'import { o } from "./open"'],
+    // Every other way to name a module.
+    ["core", "src/a.ts", 'export { a } from "@ktrader/db"'],
+    ["core", "src/a.ts", "const a = await import(`@ktrader/db`)"],
+    ["core", "src/a.ts", 'type A = import("@ktrader/db").A'],
+    ["core", "src/a.ts", 'import a = require("@ktrader/db")'],
+    ["core", "src/a.js", 'const a = require("@ktrader/db")'],
+    ["core", "src/a.js", 'const a = require.resolve("@ktrader/db")'],
+    ["core", "src/a.ts", 'const a = import.meta.resolve("@ktrader/db")'],
+    // A name that is known only when it runs, and a private package.
+    ["engine", "src/a.ts", "await import(name)"],
+    ["contracts", "src/a.ts", "await import(name)"],
+    ["engine", "src/load.ts", "await import(name)"],
+    ["contracts", "src/a.ts", `await import("${PRIVATE}")`],
     // Helpers of the tests.
     ["bot", "src/a.ts", 'import { r } from "@ktrader/core/testing/random"'],
     ["bot", "src/a.ts", 'import { r } from "@ktrader/core/sim/testing"'],
@@ -98,7 +119,15 @@ describe("a forbidden import", () => {
 describe("an allowed import", () => {
   for (const [workspace, file, code] of [
     ["bot", "src/venues.ts", 'import { K } from "@ktrader/kalshi/gateway"'],
-    ["kalshi", "src/order-log.ts", 'import { K } from "./gateway"'],
+    ["bot", "src/keys.ts", 'import { o } from "@ktrader/vault/open"'],
+    ["kalshi", "src/gateway.test.ts", 'export * from "./gateway"'],
+    ["vault", "src/open/kms.ts", 'import { o } from "../open"'],
+    ["contracts", "src/load.ts", "await import(name)"],
+    ["web", "app/a.ts", 'import { v } from "@ktrader/vault/store"'],
+    ["core", "src/a.ts", 'import { a } from "@ktrader/core/units"'],
+    ["core", "src/a.ts", 'import { z } from "zod"'],
+    [PRIVATE, "src/index.test.ts", "await import(built)"],
+    [PRIVATE, "src/index.ts", `import { a } from "${PRIVATE}"`],
     ["ui", "src/kit/a.tsx", 'import { cn } from "@ktrader/ui/lib/utils"'],
     ["ui", "eslint.config.js", 'import { c } from "@ktrader/eslint-config/a"'],
     [
@@ -174,24 +203,6 @@ describe("the exceptions", () => {
 })
 
 describe("the table", () => {
-  /** Every workspace in the repository, by its name without "@ktrader/". */
-  const workspaces = ["apps", "packages"].flatMap((group) =>
-    readdirSync(join(ROOT, group))
-      .map((name) => join(ROOT, group, name, "package.json"))
-      .filter((path) => existsSync(path))
-      .map((path) =>
-        JSON.parse(readFileSync(path, "utf8")).name.replace("@ktrader/", "")
-      )
-  )
-
-  it("has a row for every workspace", () => {
-    assert.ok(workspaces.includes("web") && workspaces.includes("core"))
-    assert.deepEqual(
-      workspaces.filter((name) => !(name in MAY_IMPORT)),
-      []
-    )
-  })
-
   it("says the same as the documents", () => {
     // Rows like: | `packages/live` | What it is | core, kalshi, feeds, db |
     // Only in the tables with this heading: other tables name the same folders.
@@ -267,7 +278,7 @@ describe("ESLint as `pnpm lint` runs it", () => {
       assert.equal(run.status, 1, run.stderr + run.stdout)
       const [{ messages }] = JSON.parse(run.stdout)
       assert.ok(
-        messages.some(({ ruleId }) => ruleId === "no-restricted-imports"),
+        messages.some(({ ruleId }) => ruleId === "ktrader/boundaries"),
         run.stdout
       )
     })

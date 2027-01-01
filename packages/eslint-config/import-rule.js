@@ -1,89 +1,112 @@
-import { posix, relative, sep } from "node:path"
-
-import {
-  BOT_ONLY,
-  LOADER,
-  MAY_IMPORT,
-  OUTSIDE,
-  PRIVATE_SCOPE,
-  TOOLS,
-} from "./table.js"
+/**
+ * The lint rule that refuses what `boundaries.js` does not allow. It holds no list of its
+ * own: `importRule` gets them from there. It reads every way to name a module, which
+ * `no-restricted-imports` does not: `require`, `import()`, the type `import("a").B`.
+ */
+import { posix, relative, resolve, sep } from "node:path"
 
 const SCOPE = "@ktrader/"
-
-/** @param {string} path */
-const workspaceOf = (path) => path.split("/").slice(0, 2).join("/")
+const TABLE = "packages/eslint-config/boundaries.js"
 
 /**
- * The folder behind the name of a package: `@ktrader/core` is `packages/core`. The
- * recorder is the one app that others import.
+ * @typedef {object} Lists What `boundaries.js` says. It explains each of them.
+ * @property {Readonly<Record<string, readonly string[]>>} mayImport
+ * @property {readonly string[]} apps
+ * @property {readonly string[]} tools
+ * @property {readonly { workspace: string, module: string, why: string }[]} botOnly
+ * @property {{ workspace: string, file: string }} loader
+ * @property {string} privateScope
+ */
+
+/**
+ * @typedef {object} Where The options of the rule, for one group of files.
+ * @property {string} workspace Its name without "@ktrader/".
+ * @property {boolean} isTest May use the helpers of the tests.
+ * @property {readonly string[]} [except] Imports that pass as they are written.
+ */
+
+/**
+ * The module that only the bot may import, when this is one and this file may not.
  *
- * @param {string} name
+ * @param {Lists} lists
+ * @param {string} file The importing file, from the folder of its workspace.
+ * @param {string} workspace Of the importing file.
+ * @param {string} owner The workspace of the imported module.
+ * @param {string} path The imported module inside it.
  */
-const folderOf = (name) =>
-  name === "recorder" ? "apps/recorder" : `packages/${name}`
-
-/**
- * What is wrong with one import, as a sentence. Null when it is allowed.
- *
- * @param {string} file The importing file, from the root of the repository.
- * @param {string} specifier What it imports.
- * @returns {string | null}
- */
-export function importProblem(file, specifier) {
-  const home = workspaceOf(file)
-  const allowed = MAY_IMPORT[home] ?? (OUTSIDE.includes(home) ? [] : undefined)
-  if (!allowed)
-    return `${home} is not in packages/platform-tests/boundaries/table.js. Say there, and in packages/eslint-config/boundaries.js, what it may import. A folder without a package.json goes into OUTSIDE there.`
-
-  if (specifier.startsWith(PRIVATE_SCOPE))
-    return "Private packages are never imported by name. The loader finds them through the setting CONTRACT_PACKAGES."
-
-  if (specifier.startsWith(".")) {
-    const target = posix.join(posix.dirname(file), specifier)
-    if (!target.startsWith(`${home}/`))
-      return `This path leaves ${home}. Import the other package by its name.`
-    return botOnlyProblem(file, home, target.slice(home.length + 1))
-  }
-
-  const [name, ...path] = specifier.startsWith(SCOPE)
-    ? specifier.slice(SCOPE.length).split("/")
-    : specifier.split("/")
-  const isOurs = specifier.startsWith(SCOPE) || name === "recorder"
-  if (!isOurs || name === undefined) return null
-  const target = folderOf(name)
-  if (target !== home && !allowed.includes(name) && !TOOLS.includes(name))
-    return `${home} may not import ${specifier.startsWith(SCOPE) ? SCOPE : ""}${name}. The list is in packages/platform-tests/boundaries/table.js, and again in packages/eslint-config/boundaries.js.`
-  return botOnlyProblem(file, target, `src/${path.join("/")}`)
-}
-
-/**
- * @param {string} file
- * @param {string} workspace The workspace of the imported file.
- * @param {string} path The imported file inside it.
- */
-function botOnlyProblem(file, workspace, path) {
+function botOnlyProblem({ botOnly }, file, workspace, owner, path) {
   const module = path
     .replace(/^src\//, "")
     .replace(/\.[cm]?[jt]sx?$/, "")
     .replace(/\/index$/, "")
-  const secret = BOT_ONLY.find(
+  const secret = botOnly.find(
     (one) =>
-      one.workspace === workspace &&
+      one.workspace === owner &&
       (module === one.module || module.startsWith(`${one.module}/`))
   )
-  if (!secret || workspaceOf(file) === "apps/bot") return null
-  // The module itself, its parts and the tests next to it.
-  const inside = file.slice(workspace.length + 1)
+  if (!secret || workspace === "bot") return null
+  // The module itself, its parts and the tests of its own package.
   const isOwn =
-    workspaceOf(file) === workspace &&
-    (inside.startsWith(`src/${secret.module}/`) ||
-      inside.startsWith(`src/${secret.module}.`) ||
-      inside.startsWith("src/testing/") ||
-      /\.test\.tsx?$/.test(inside))
+    workspace === owner &&
+    (file.startsWith(`src/${secret.module}/`) ||
+      file.startsWith(`src/${secret.module}.`) ||
+      file.startsWith("src/testing/") ||
+      /\.test\.tsx?$/.test(file))
   return isOwn
     ? null
-    : `Only apps/bot may import ${secret.module} of ${workspace}. ${secret.why}`
+    : `Only apps/bot may import ${secret.module} of ${owner}. ${secret.why} Do this work in apps/bot. The list is BOT_ONLY in ${TABLE}.`
+}
+
+/**
+ * What is wrong with one import, as a sentence. Null when it is allowed.
+ *
+ * @param {Lists} lists
+ * @param {Where} where
+ * @param {string} file The importing file, from the folder of its workspace.
+ * @param {string} specifier What it imports.
+ * @returns {string | null}
+ */
+function importProblem(lists, { workspace, isTest, except }, file, specifier) {
+  if (except?.includes(specifier)) return null
+  const { mayImport, apps, tools, privateScope } = lists
+  const helper = /^(?:.*\/)?(?:testing|e2e)(?:[/.]|$)/.test(specifier)
+    ? `Only a test may import the helpers of the tests. Move what is needed out of the folder, or see EXCEPTIONS in ${TABLE}.`
+    : null
+
+  if (specifier.startsWith(".")) {
+    const target = posix.join(posix.dirname(file), specifier)
+    if (target === ".." || target.startsWith("../"))
+      return `This path leaves the workspace. Import the other package by its name, if ${TABLE} allows it.`
+    return (
+      botOnlyProblem(lists, file, workspace, workspace, target) ??
+      (isTest ? null : helper)
+    )
+  }
+
+  const ours = specifier.startsWith(SCOPE)
+  const [name = "", ...path] = (
+    ours ? specifier.slice(SCOPE.length) : specifier
+  ).split("/")
+
+  // The private package may name itself.
+  if (specifier.startsWith(privateScope) && !specifier.startsWith(workspace))
+    return `Private packages are never imported by name: the loader finds them through the setting CONTRACT_PACKAGES. See PRIVATE_SCOPE in ${TABLE}.`
+
+  if (ours && name !== workspace && !tools.includes(name)) {
+    const row = mayImport[workspace]
+    if (!row)
+      return `${workspace} has no row in ${TABLE}. Say there what it may import.`
+    if (!row.includes(name))
+      return `${workspace} may not import ${SCOPE}${name}, only ${row.join(", ") || "nothing"}. Use one of those, or change its row in ${TABLE} and in the tables of docs/.`
+  }
+  if (!ours && apps.includes(name))
+    return `Nobody imports an app. Move what two of them need into a package. What passes today is in EXCEPTIONS in ${TABLE}.`
+
+  return (
+    (ours
+      ? botOnlyProblem(lists, file, workspace, name, `src/${path.join("/")}`)
+      : null) ?? (isTest ? null : helper)
+  )
 }
 
 /**
@@ -115,25 +138,35 @@ function isRequire(callee) {
   )
 }
 
-/** @type {import("eslint").Rule.RuleModule} */
-export const boundaries = {
+/**
+ * @param {Lists} lists
+ * @returns {import("eslint").Rule.RuleModule}
+ */
+export const importRule = (lists) => ({
   meta: {
     type: "problem",
     docs: { description: "Keeps every part to the packages it may import" },
-    schema: [],
+    schema: [{ type: "object" }],
   },
   create(context) {
-    const file = relative(context.cwd, context.filename).split(sep).join("/")
+    const where = /** @type {Where} */ (context.options[0])
+    const file = relative(context.cwd, resolve(context.cwd, context.filename))
+      .split(sep)
+      .join("/")
+    // The private package is no workspace of this repository: its test loads what it built.
+    const mayComputeNames =
+      where.workspace.startsWith(lists.privateScope) ||
+      (where.workspace === lists.loader.workspace && file === lists.loader.file)
 
     /** @param {any} source */
     const check = (source) => {
       const specifier = textOf(source)
       const message =
         specifier !== null
-          ? importProblem(file, specifier)
-          : file === LOADER
+          ? importProblem(lists, where, file, specifier)
+          : mayComputeNames
             ? null
-            : `Write out the name of what is imported. Only ${LOADER} may import something whose name is known only when it runs.`
+            : `Write out the name of what is imported. Only packages/${lists.loader.workspace}/${lists.loader.file} may import something whose name is known only when it runs (LOADER in ${TABLE}).`
       if (message !== null) context.report({ node: source, message })
     }
 
@@ -155,4 +188,4 @@ export const boundaries = {
     }
     return visitors
   },
-}
+})
