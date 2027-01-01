@@ -17,6 +17,7 @@ variables {
   commit = "0123456789abcdef0123456789abcdef01234567"
   # Made up, like the commit.
   hold_days = 3
+  sealed    = "../../../apps/lake/ask/made-up-sealed.tsv"
 }
 
 run "the_lake_is_private_and_keeps_what_was_overwritten" {
@@ -97,9 +98,10 @@ run "the_role_reads_the_recordings_and_writes_the_lake_only" {
   assert {
     condition = alltrue([
       for right in local.allowed : contains(["s3:GetObject", "s3:ListBucket"], split(" ", right)[0])
-      if startswith(right, "s3:") && !strcontains(right, " arn:aws:s3:::ktrader-lake-123456789012")
+      if startswith(right, "s3:") && !strcontains(right, " arn:aws:s3:::ktrader-lake-123456789012") &&
+      right != "s3:PutObject arn:aws:s3:::ktrader-tape-123456789012/rest/v1/*"
     ])
-    error_message = "Raw files stay unchanged for good: outside the lake the role may only list and read."
+    error_message = "Raw files stay unchanged for good: outside the lake the role may only list and read, and add the files of the reference recorder."
   }
   assert {
     condition = alltrue([
@@ -184,27 +186,48 @@ run "a_role_asks_as_the_login_of_its_policy_and_gets_no_shell" {
   assert {
     condition = (
       toset(keys(aws_iam_policy.ask)) == toset(["author", "judge"]) &&
-      length(regexall("aws_iam_(role|user|group)_policy_attachment\\W+\"ask", file("${path.module}/ask.tf"))) == 0
+      alltrue([for login in ["author", "judge"] : aws_iam_role_policy_attachment.ask[login].role == "ktrader-lake-${login}"]) &&
+      length(regexall("resource \"aws_iam_[a-z_]*(attachment|role_policy|user|group)\"", file("${path.module}/ask.tf"))) == 1
     )
-    error_message = "There is a policy for each login, and this root gives neither to anybody: who reads as judge is decided where that role is made."
+    error_message = "There is a role for each login with the policy of that login alone, and nobody else gets either."
+  }
+  # A statement without a condition would let in whoever the account lets take roles: right for `author` alone.
+  assert {
+    condition = (
+      length(data.aws_iam_policy_document.ask_trust["author"].statement) == 1 &&
+      length(data.aws_iam_policy_document.ask_trust["judge"].statement) == 2 &&
+      alltrue([
+        for s in data.aws_iam_policy_document.ask_trust["judge"].statement : (
+          s.actions == toset(["sts:AssumeRoleWithWebIdentity"])
+          ? { for c in s.condition : c.variable => "${c.test} ${join(",", c.values)}" } == {
+            "token.actions.githubusercontent.com:aud" = "StringEquals sts.amazonaws.com"
+            "token.actions.githubusercontent.com:sub" = "StringEquals repo:macanderson@542881/ktrader-data@1514730454:ref:refs/heads/main"
+          }
+          : s.actions == toset(["sts:AssumeRole"]) && { for c in s.condition : c.variable => "${c.test} ${join(",", c.values)}" } == {
+            "sts:RoleSessionName" = "StringEquals ktrader-lake-check"
+          }
+        )
+      ])
+    )
+    error_message = "Only a workflow of ktrader-data on its branch main reads as judge, and the check of up.mjs under its own name. No session does."
   }
   assert {
     condition = alltrue([
-      for text in ["useradd --system --user-group --no-create-home --home-dir / --shell /sbin/nologin \"lake-$login\"", "chown \"root:lake-$login\" \"/etc/ktrader/login/$login\"", "apps/lake/ask/{lake,answer.sh} /usr/local/libexec/ktrader-lake-ask/"] :
+      for text in ["useradd --system --user-group --no-create-home --home-dir / --shell /sbin/nologin \"lake-$login\"", "chown \"root:lake-$login\" \"/etc/ktrader/login/$login\"", "apps/lake/ask/{lake,answer.sh,sealed-list.sh} /usr/local/libexec/ktrader-lake-ask/"] :
       strcontains(file("${path.module}/server/install.sh"), text)
     ])
     error_message = "server/install.sh makes the users that the documents name, gives each its own password alone, and puts the program where the documents look for it. tests/boot.sh runs it."
   }
 }
 
-run "the_owner_hears_of_all_four" {
+run "the_owner_hears_of_all_five" {
   command = plan
   variables {
     alarm_topic = "arn:aws:sns:us-east-2:123456789012:alarms"
   }
   assert {
-    condition     = toset(keys(aws_cloudwatch_metric_alarm.lake)) == toset(["behind", "disk", "unknown-fields"]) && length(aws_cloudwatch_metric_alarm.silent) == 1
-    error_message = "The spec names four alarms: silent, behind, disk, unknown fields."
+    condition     = toset(keys(aws_cloudwatch_metric_alarm.lake)) == toset(["behind", "disk", "reference", "unknown-fields"]) && length(aws_cloudwatch_metric_alarm.silent) == 1
+    error_message = "The spec names four alarms: silent, behind, disk, unknown fields. The fifth is for the reference recorder on the same machine."
   }
   assert {
     condition = (
@@ -234,14 +257,16 @@ run "the_owner_hears_of_all_four" {
       aws_cloudwatch_metric_alarm.lake["disk"].comparison_operator == "GreaterThanThreshold" &&
       aws_cloudwatch_metric_alarm.lake["unknown-fields"].metric_name == "UnknownFields" &&
       aws_cloudwatch_metric_alarm.lake["unknown-fields"].threshold == 0 &&
-      aws_cloudwatch_metric_alarm.lake["unknown-fields"].comparison_operator == "GreaterThanThreshold"
+      aws_cloudwatch_metric_alarm.lake["unknown-fields"].comparison_operator == "GreaterThanThreshold" &&
+      aws_cloudwatch_metric_alarm.lake["reference"].metric_name == "ReferenceUnwell" &&
+      aws_cloudwatch_metric_alarm.lake["reference"].threshold == 0
     )
     error_message = "Behind by more than 30 minutes, disk above 80%, and any field that no table has a column for."
   }
   # The names that the alarms wait for are the names that the machine sends.
   assert {
     condition = alltrue([
-      for name in ["Heartbeat", "BehindMinutes", "DiskUsedPercent", "UnknownFields"] :
+      for name in ["Heartbeat", "BehindMinutes", "DiskUsedPercent", "UnknownFields", "ReferenceUnwell"] :
       strcontains(file("${path.module}/server/heartbeat.sh"), "MetricName=${name},")
     ])
     error_message = "server/heartbeat.sh has to send each number under the name that its alarm reads."
@@ -277,6 +302,41 @@ run "the_first_boot_installs_this_commit_with_the_names_of_the_buckets" {
     ])
     error_message = "The machine learns the buckets and the hold from /etc/ktrader/lake.conf. The repository is public and never names the account."
   }
+}
+
+# The list: by name and hash, so that no line of it stands in a plan, which a log may show.
+run "the_list_of_sealed_series_lies_in_the_bucket_and_in_no_plan" {
+  command = plan
+  override_resource {
+    target          = aws_s3_bucket.lake
+    override_during = plan
+    values          = { id = "ktrader-lake-123456789012" }
+  }
+  assert {
+    condition = (
+      aws_s3_object.sealed.bucket == "ktrader-lake-123456789012" && aws_s3_object.sealed.key == "server/sealed.tsv" &&
+      aws_s3_object.sealed.source == var.sealed && aws_s3_object.sealed.source_hash == filemd5(var.sealed) &&
+      aws_s3_object.sealed.content == null && aws_s3_object.sealed.content_base64 == null &&
+      strcontains(file("${path.module}/server/seal.sh"), "s3://$LAKE_BUCKET/server/sealed.tsv")
+    )
+    error_message = "server/seal.sh fetches the list from where it is put, and the plan names the file and never its lines."
+  }
+  assert {
+    condition     = strcontains(file("${path.module}/server.tf"), "aws_s3_object.sealed]")
+    error_message = "The first boot asks for the list, so it has to lie there before the machine is made."
+  }
+  assert {
+    condition     = can(regex("(?m)^hold_days = 28$", file("${path.module}/hold.auto.tfvars")))
+    error_message = "28 whole days: the owner's setting."
+  }
+}
+
+run "without_a_list_nothing_is_planned" {
+  command = plan
+  variables {
+    sealed = "no-such-file.tsv"
+  }
+  expect_failures = [var.sealed]
 }
 
 run "a_commit_is_a_whole_commit" {
