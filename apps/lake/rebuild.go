@@ -43,6 +43,28 @@ func (l *loader) rebuild(ctx context.Context) error {
 	if err := l.mine(ctx); err != nil {
 		return err
 	}
+	l.day = l.today()
+	// A table that is made anew holds the window of today's settings. When that begins later than
+	// the day that its note names, the note says so before the table changes places: a rebuild
+	// that is killed would otherwise leave a note of days that no fast table holds any more.
+	from, err := l.fastFrom(ctx)
+	if err != nil {
+		return err
+	}
+	var all, later []table
+	for _, s := range l.sources {
+		for _, t := range s.tables {
+			all = append(all, t)
+			if noted, known := from[t.name]; known && noted.Before(l.firstFast(t)) {
+				later = append(later, t)
+			}
+		}
+	}
+	if len(later) > 0 {
+		if err := l.noteFastFrom(ctx, later); err != nil {
+			return err
+		}
+	}
 	fresh := func(statement string) string {
 		return strings.Replace(statement, "CREATE TABLE IF NOT EXISTS", "CREATE OR REPLACE TABLE", 1)
 	}
@@ -68,6 +90,10 @@ func (l *loader) rebuild(ctx context.Context) error {
 				}
 			}
 		}
+	}
+	// Every fast table holds its window whole now, and the start below has nothing to fill.
+	if err := l.noteFastFrom(ctx, all); err != nil {
+		return err
 	}
 	if err := l.ensure(ctx); err != nil {
 		return err

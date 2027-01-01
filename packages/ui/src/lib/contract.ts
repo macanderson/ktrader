@@ -200,6 +200,8 @@ export interface FeedHealth {
   state: FeedState
   lastTs: number | null
   delayMs: number | null
+  /** When the last message came that says how late it is. */
+  delayTs?: number
   clockGapMs?: number
   note: string | null
 }

@@ -1,9 +1,16 @@
-import { DEFAULT_LIMITS, type BotStatus } from "@ktrader/core"
+import {
+  type BotStatus,
+  DEFAULT_LIMITS,
+  type SignalEntry,
+  type SignalLine,
+} from "@ktrader/core"
 import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
 import {
   activityOf,
+  appendSignals,
+  chainSignal,
   memoryStore,
   NO_SIGNALS,
   writeBotStatus,
@@ -61,6 +68,20 @@ const HOUR = 3_600_000
 
 const owner: Viewer = { userId: "owner", role: "owner" }
 const member: Viewer = { userId: "someone", role: "member" }
+
+const signalOf = (
+  ticker: string,
+  order: Extract<SignalLine, { kind: "signal" }>["order"]
+): SignalLine => ({
+  ...{ kind: "signal", ts: Date.UTC(2026, 11, 28, 19), runId: "run-1" },
+  ...{ ticker, side: "yes", closeTs: Date.UTC(2026, 11, 28, 19, 30) },
+  ...{ reason: "Cheap", book: null, model: 0.6, blended: 0.6, index: null },
+  quote: {
+    ...{ ts: Date.UTC(2026, 11, 28, 19), bid: 5_200, bidQty: 100 },
+    ...{ ask: 5_400, askQty: 100 },
+  },
+  ...{ order, refused: order ? null : "Held back." },
+})
 
 const STATUS: BotStatus = {
   runId: null,
@@ -356,6 +377,38 @@ describe("GET /api/bot/history", () => {
     const response = await history("?asset=<b>")
     expect(response.status).toBe(400)
     expect(((await response.json()) as Refusal).error).toMatch(/no asset "<b>"/)
+  })
+
+  it("sends the lines about orders of every contract beside a narrowed log, for the alert of a buy", async () => {
+    const order = {
+      ...{ clientId: "a", book: "bid" as const, price: 5_400, qty: 100 },
+      expiresTs: null,
+    }
+    await appendSignals(
+      store,
+      { ...owner, side: "paper" },
+      [
+        signalOf("KXBTC15M-26DEC281430-30", order),
+        signalOf("KXBTC15M-26DEC281445-45", null),
+      ].reduce<SignalEntry[]>(
+        (entries, line) => [
+          ...entries,
+          chainSignal(entries.at(-1) ?? NO_SIGNALS, line),
+        ],
+        []
+      )
+    )
+    const logOf = async (query: string) => {
+      const { log } = (await (await history(query)).json()) as BotHistory
+      if (log.state !== "ready") throw new Error("The log was read.")
+      return log
+    }
+    const euro = await logOf("?bot=paper&asset=EURUSD")
+    expect(euro.entries).toEqual([])
+    expect(euro.orderLines?.map(({ seq }) => seq)).toEqual([1])
+    const whole = await logOf("?bot=paper")
+    expect(whole.entries).toHaveLength(2)
+    expect(whole).not.toHaveProperty("orderLines")
   })
 
   it("refuses somebody who may not use the bot", async () => {

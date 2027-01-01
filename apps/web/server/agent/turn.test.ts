@@ -8,6 +8,7 @@ import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
 
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
+import { withWhy } from "../testing/invoke"
 
 import type { Said, TurnSent } from "../../lib/agent/conversation"
 import { answerMessage } from "./turn"
@@ -37,12 +38,16 @@ async function say(message: string, answers: Answer[], history: Said[] = []) {
     { viewer: OWNER, tools },
     {
       stella: connectStella(engine),
-      ask: askModel({
-        provider: AT_OPENROUTER,
-        key: "key",
-        fetch: router.fetch,
-      }),
-      provider: AT_OPENROUTER,
+      askers: [
+        {
+          provider: AT_OPENROUTER,
+          ask: askModel({
+            provider: AT_OPENROUTER,
+            key: "key",
+            fetch: router.fetch,
+          }),
+        },
+      ],
       limitUsd: 1,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
@@ -54,7 +59,12 @@ async function say(message: string, answers: Answer[], history: Said[] = []) {
   return { sent, cards, asked: router.asked, end: sent.at(-1) }
 }
 const START: Answer = {
-  calls: [{ name: "bot_start", input: { bot: "real", minutes: null } }],
+  calls: [
+    {
+      name: "bot_start",
+      input: withWhy("bot_start", { bot: "real", minutes: null }),
+    },
+  ],
 }
 const ORDER = "Turn on the live money trade bot"
 
@@ -93,7 +103,10 @@ it("gives the bot with real money any strategy, at once", async () => {
       calls: [
         {
           name: "bot_assign_strategy",
-          input: { bot: "real", strategy: "version:learned-odds@1" },
+          input: withWhy("bot_assign_strategy", {
+            bot: "real",
+            strategy: "version:learned-odds@1",
+          }),
         },
       ],
     },
@@ -144,8 +157,12 @@ it("says why when the agent's server cannot be reached", async () => {
     { viewer: OWNER, tools },
     {
       stella: connectStella({ url: "http://127.0.0.1:1", token: "x" }),
-      ask: askModel({ provider: AT_OPENROUTER, key: "key" }),
-      provider: AT_OPENROUTER,
+      askers: [
+        {
+          provider: AT_OPENROUTER,
+          ask: askModel({ provider: AT_OPENROUTER, key: "key" }),
+        },
+      ],
       limitUsd: 1,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,

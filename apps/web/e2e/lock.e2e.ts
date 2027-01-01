@@ -128,7 +128,7 @@ test.describe("locked with a key", () => {
       "/kit",
       "/kit/up-down",
       "/settings",
-      "/settings/position-size",
+      "/settings/alerts",
       "/a-page-nobody-wrote",
     ]) {
       await page.goto(path)

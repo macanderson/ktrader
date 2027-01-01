@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"sort"
@@ -156,5 +157,106 @@ func TestSealedFromItsHourOn(t *testing.T) {
 	}
 	if sealVersion(lines, inHour) == sealVersion(append(lines, sealLine{series: "KXOTHER", from: lines[0].from}), inHour) {
 		t.Error("another list has to give another version, or what is loaded stays where it is")
+	}
+}
+
+// Two healthy recorders put their files up at the same moment, and a list sees one of them
+// first. The hour keeps its node all the same, and no file is loaded only to be taken out again.
+func TestTheHoursNodeStaysWhileTheNewestFileIsOnItsWay(t *testing.T) {
+	tape := sources(settings{tapeBucket: "raw", nodes: []string{"a", "b"}})[0]
+	state := unitState{done: map[string]bool{}, held: map[string]bool{}, breaks: map[string]uint64{}}
+	var listed []rawFile
+	loads, unloads := 0, 0
+	look := func() {
+		plan := planUnit(listed, false, state)
+		if len(plan.count) != 0 {
+			t.Fatalf("files to count: %v", keysOf(plan.count))
+		}
+		for _, key := range plan.unload {
+			delete(state.held, key)
+			delete(state.done, key)
+			unloads++
+		}
+		for _, f := range plan.load {
+			state.held[f.key], state.done[f.key] = true, true
+			loads++
+		}
+	}
+	for slot := range 12 {
+		a, b := madeUpFile(tape, "a", "ticker", slot*5), madeUpFile(tape, "b", "ticker", slot*5)
+		state.breaks[a.key], state.breaks[b.key] = 0, 0
+		// The slot has just ended: its files may still be on their way.
+		state.young = a.slot()
+		first, second := a, b
+		if slot%2 == 0 {
+			first, second = b, a
+		}
+		listed = append(listed, first)
+		look()
+		listed = append(listed, second)
+		look()
+	}
+	if loads != 12 || unloads != 0 {
+		t.Errorf("an hour of 12 files from each of two healthy nodes: %d files were loaded and %d taken out, wanted 12 and 0", loads, unloads)
+	}
+	// The node whose file was seen first in the hour: it had the only file then.
+	for key := range state.held {
+		if f, _ := tape.parse(key); f.node != "b" {
+			t.Errorf("%s is loaded: the hour's node was to stay b", key)
+		}
+	}
+	// A node that stays away: once its five minutes are old enough, the other node's file is taken.
+	// Node a lost its connection twice in the hour, so b stays the better node with a file missing.
+	late := madeUpFile(tape, "a", "ticker", 60)
+	state.breaks[late.key] = 2
+	listed = append(listed, late)
+	state.young = late.slot()
+	look()
+	if state.held[late.key] {
+		t.Error("the other node's file was taken while the hour's node may still bring its own")
+	}
+	state.young = late.slot() + 1
+	look()
+	if !state.held[late.key] || unloads != 0 {
+		t.Errorf("the other node's file for five minutes that the hour's node has no file of: loaded %v, and %d files were taken out", state.held[late.key], unloads)
+	}
+}
+
+// A recorder that crashed leaves a file without an end, and one that was stopped says so in its
+// last line. Both were away, and the other node's hour is the better one.
+func TestARecorderThatCrashedOrWasStoppedHasABreak(t *testing.T) {
+	tape := sources(settings{tapeBucket: "raw", nodes: []string{"a", "b"}})[0]
+	cut, after, whole := madeUpFile(tape, "a", "ticker", 0, ".cut.tsv.zst"), madeUpFile(tape, "a", "ticker", 3), madeUpFile(tape, "b", "ticker", 0)
+	plan := planUnit([]rawFile{cut, after, whole}, false, unitState{breaks: map[string]uint64{cut.key: 0, after.key: 0, whole.key: 0}})
+	if got := keysOf(plan.load); !reflect.DeepEqual(got, []string{"b0"}) {
+		t.Errorf("node a crashed and came back in the same five minutes, node b has them whole: to load %v, wanted b0", got)
+	}
+	lines := [][]byte{
+		[]byte("1893456000001000003\t{\"type\":\"tape\",\"event\":\"connected\"}"),
+		[]byte("1893456000002000003\t{\"type\":\"tape\",\"event\":\"stopped\"}"),
+	}
+	if count := countLines(lines); count.Breaks != 1 {
+		t.Errorf("a file with `stopped` counts %d breaks, wanted 1", count.Breaks)
+	}
+}
+
+// The same through ClickHouse: a recorder that is stopped closes its file, so the file is counted
+// there (`countSQL`) and not as a cut one.
+func TestAClosedFileWithStoppedHasABreak(t *testing.T) {
+	w := newWorld(t)
+	for event, want := range map[string]uint64{"stopped": 1, "gap": 1, "disconnected": 1, "connected": 0} {
+		f := w.put("a", "ticker", 0, append(madeUp(t, "ticker", 0, 0), "", note(1, 0, event)))
+		without := w.put("a", "ticker", 5, madeUp(t, "ticker", 5, 0))
+		count, err := w.loader().countRaw(context.Background(), f)
+		if err != nil {
+			t.Fatal(explain(err))
+		}
+		plain, err := w.loader().countRaw(context.Background(), without)
+		if err != nil {
+			t.Fatal(explain(err))
+		}
+		if count.Breaks != plain.Breaks+want {
+			t.Errorf("a closed file with %q counts %d breaks, wanted %d", event, count.Breaks, plain.Breaks+want)
+		}
 	}
 }

@@ -542,6 +542,35 @@ describe("what an agent gets of the sealed weeks", () => {
   })
 })
 
+describe("the experiment that a change follows from", () => {
+  const stop = (experiment: string) =>
+    invoke(
+      "strategy_restore",
+      {
+        strategies: ["version:above-98@1"],
+        ...{ reason: "A test.", expected: "Nothing.", experiment },
+      },
+      asker
+    )
+
+  it("has to be in the registry", async () => {
+    expect(await stop("nobody-knows")).toMatchObject({
+      status: 404,
+      refusal: { reason: "no_experiment" },
+    })
+    expect(await readApprovals(tools.store, OWNER)).toEqual([])
+    await done("experiment_register", SAMPLE)
+    const answer = await stop(SAMPLE.id)
+    expect(answer.ok || answer.refusal.reason).not.toBe("no_experiment")
+  })
+
+  it("holds up no change when the registry does not answer", async () => {
+    tools.openDb = () => Promise.reject(new Error("down"))
+    const answer = await stop("nobody-knows")
+    expect(answer.ok || answer.refusal.reason).not.toBe("no_experiment")
+  })
+})
+
 const EVERY: [string, object][] = [
   ["experiments_list", {}],
   ["experiment_read", { id: SAMPLE.id }],

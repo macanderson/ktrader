@@ -20,10 +20,11 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
 import { huesOf, unitOf } from "./charts"
 import { CHANGES as CHANGERS } from "./handlers"
-import { type Asker, forModel, invoke } from "./invoke"
+import { type Asker, forModel, invoke as sendAsIs } from "./invoke"
 import { readApprovals } from "./store"
 
 const REAL = { ...OWNER, side: "real" } as const
@@ -370,7 +371,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { ticker: "KXBTC15M-26DEC281430-30", contract: "yes", cents: 40 },
     null,
   ],
-  settings_save: [{ bankrollDollars: 500 }, null],
+  settings_save: [{ mailWhenInDoubt: true }, null],
   // No provider has a key here.
   agent_settings_save: [{ effort: "high" }, /has no key/],
   job_run: [{ job: "news" }, null],
@@ -700,4 +701,13 @@ describe("the colours and units of a pane", () => {
       ])
     ).toBeNull()
   })
+})
+
+it("makes no change for an agent that does not say why", async () => {
+  const answer = await sendAsIs("bot_start", { bot: "paper" }, asker)
+  expect(answer).toMatchObject({ refusal: { reason: "bad_input" } })
+  expect(!answer.ok && answer.refusal.error).toMatch(
+    /^reason: Say why you make this change.*\nexpected: Say what you expect/
+  )
+  expect(await readApprovals(tools.store, OWNER)).toEqual([])
 })

@@ -72,7 +72,7 @@ function closure(start: readonly string[]): string[] {
 
 /** What hands out history and does not ask for whom. */
 const RAW =
-  /(?<!function )\b(loadDataset|loadEarlierDataset|listDatasets|readDatasets|loadWholeDatasets?|readShard|listPredictions|listTierDays|listTierTotals|listWhaleOrders|listTrials|readOffers|readCandidatesStanding|scoresDocument|setScoresDocument|trackDocument)\(|(?:\brest|\btools\.rest)\.(markets|books|trades|candles|event)\(|\b(?:tools\.|backtest\.)?store\.(read|list)\(|\bdb\b[\s.]*\.(select|execute)\(/g
+  /(?<!function )\b(loadDataset|loadEarlierDataset|listDatasets|readDatasets|loadWholeDatasets?|readShard|readCandidateSeriesDay|listPredictions|listTierDays|listTierTotals|listWhaleOrders|listTrials|readOffers|readCandidatesStanding|scoresDocument|setScoresDocument|trackDocument)\(|(?:\brest|\btools\.rest)\.(markets|books|trades|candles|event)\(|\b(?:tools\.|backtest\.)?store\.(read|list)\(|\bdb\b[\s.]*\.(select|execute)\(/g
 
 const rawIn = (path: string): string[] => [
   ...new Set(
@@ -149,6 +149,10 @@ const READERS: Readonly<
     uses: ["loadDataset"],
     seal: "open: which days are saved, no market of them",
   },
+  "packages/live/src/capture/day.ts": {
+    uses: ["readCandidateSeriesDay"],
+    seal: "sealed",
+  },
   "packages/live/src/index-days.ts": {
     uses: ["store.list"],
     seal: "open: the coin's index, no contract",
@@ -215,7 +219,7 @@ describe("what a capability can read", () => {
     for (const [path, { seal }] of Object.entries(READERS))
       if (seal === "sealed")
         expect(codeOf(path), path).toMatch(
-          /\b(sealedFor|sealedAfter|sealedAfterIn|sealedSeries|isSealedMarket|isSealedTicker|backtestHistory)\(/
+          /\b(sealedFor|sealedAfter|sealedAfterIn|sealedSeries|isSealedMarket|isSealedTicker|isSealedDay|backtestHistory)\(/
         )
   })
 

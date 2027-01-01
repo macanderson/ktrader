@@ -13,6 +13,7 @@ import { getViewer } from "@ktrader/db/viewer"
 import { NextResponse } from "next/server"
 import type { NextRequest } from "next/server"
 
+import { tellsToLeave } from "./lib/leaving"
 import { MCP_PATH, mcpDoor } from "./lib/mcp-host"
 import {
   backendAddress,
@@ -44,6 +45,11 @@ const NO_JOBS: Refusal = {
   reason: "no_jobs",
   error:
     "This deployment is a frontend. The scheduled jobs run at its backend.",
+}
+
+const LEAVING: Refusal = {
+  reason: "leaving",
+  error: "This server is about to stop. The other one answers.",
 }
 
 const refuse = (status: number, refusal: Refusal): NextResponse =>
@@ -79,6 +85,8 @@ async function pass(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
+  if (tellsToLeave(request.headers.get("user-agent")))
+    return refuse(503, LEAVING)
   // Read when the request arrives, not when the app was built.
   const lock = deploymentLock()
   const { search } = request.nextUrl
@@ -132,7 +140,8 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         lock.state !== "open" &&
         (await carriesAgentToken(
           request.headers.get("authorization"),
-          process.env
+          process.env,
+          pathname === MCP_PATH ? "mcp" : "http"
         ))),
     hasWidgetToken:
       showsToBackend ||

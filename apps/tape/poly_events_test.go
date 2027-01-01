@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -183,6 +185,64 @@ func TestAnEventIsWrittenAgainWhenItChangedAndOnceInEveryHour(t *testing.T) {
 	if got := written(at.Add(time.Hour)); len(got) != 2 {
 		t.Fatalf("the first list of an hour wrote %d events", len(got))
 	}
+}
+
+func TestAnEventThatLeftTheListAndCameBackIsWrittenAgain(t *testing.T) {
+	list := []string{gammaEvent("1", conditionA, ""), gammaEvent("3", conditionB, "")}
+	address, _ := gamma(t, func() [][]string { return [][]string{list} })
+	l := testLister(address, conditionA, conditionB)
+	at := time.Date(2027, 1, 20, 10, 5, 0, 0, time.UTC)
+	pass := func() []string {
+		t.Helper()
+		if err := l.pass(context.Background(), at); err != nil {
+			t.Fatal(err)
+		}
+		return drainNow(l.frames)
+	}
+	all := list
+	pass()
+	list = all[:1]
+	pass()
+	list = all
+	// Unchanged and in the same hour: only its absence makes it new.
+	if tape := pass(); !slices.Contains(tape, all[1]) || slices.Contains(tape, all[0]) {
+		t.Fatalf("the tape says %v", tape)
+	}
+}
+
+// pages answers every request of the list of events at once, `left` times with a next page.
+type pages struct {
+	left  int
+	asked []time.Time
+}
+
+func (p *pages) RoundTrip(*http.Request) (*http.Response, error) {
+	p.asked = append(p.asked, time.Now())
+	body := `{"events":[]}`
+	if p.left--; p.left > 0 {
+		body = `{"events":[],"next_cursor":"more"}`
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestTheListOfEventsKeepsPolymarketsLimit(t *testing.T) {
+	// The clock of the bubble is not the real one: it moves only while everything waits.
+	synctest.Test(t, func(t *testing.T) {
+		list := &pages{left: 1200}
+		l := newPolyLister("http://made.up", func() map[string]bool { return map[string]bool{conditionA: true} })
+		l.client = &http.Client{Transport: list}
+		if err := l.pass(t.Context(), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if len(list.asked) != 1200 {
+			t.Fatalf("%d requests", len(list.asked))
+		}
+		for i, at := range list.asked[500:] {
+			if span := at.Sub(list.asked[i]); span <= 10*time.Second {
+				t.Fatalf("501 requests in %s, and Polymarket allows 500 in 10 seconds", span)
+			}
+		}
+	})
 }
 
 func TestAListThatFailsIsOnTheTapeAndIsAskedForAgain(t *testing.T) {

@@ -39,8 +39,9 @@ import {
   vi,
 } from "vitest"
 
-import { type Asker, invoke } from "../../../server/capabilities/invoke"
+import type { Asker } from "../../../server/capabilities/invoke"
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
+import { invokeWithWhy as invoke } from "../../../server/testing/invoke"
 import {
   type BotTools,
   deleteRun,

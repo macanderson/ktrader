@@ -15,7 +15,7 @@ import { saveWatchChoice } from "@ktrader/live/watch-state"
 
 import { lockedSettings, mayUse } from "../../../lib/settings/access"
 import type { AccountReading, SettingsRefusal } from "../../../lib/settings/api"
-import { readValue } from "../../../lib/settings/fields"
+import { isValid } from "../../../lib/settings/fields"
 import {
   ACCOUNT_KEYS,
   fieldsIn,
@@ -104,14 +104,13 @@ export async function saveAccount(
         `Your plan does not include ${field.label}.`
       )
     }
-    const value = readValue(field, given)
-    if (value === null)
+    if (!isValid(field, given))
       return refuse(
         400,
         "bad_request",
         `${field.label} cannot have that value.`
       )
-    known.push([key, value])
+    known.push([key, given])
   }
   const db = await tools.openDb()
   if (!db)

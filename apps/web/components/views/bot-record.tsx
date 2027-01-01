@@ -2,6 +2,11 @@
 
 import type { RunMode } from "@ktrader/core"
 import { contractsText } from "@ktrader/core/orders"
+import {
+  type ContractChoice,
+  choiceWords,
+  EVERY_CONTRACT,
+} from "@ktrader/kalshi/contract-choice"
 import type {
   BotTrade,
   PriceRange,
@@ -30,6 +35,8 @@ import type { OwnTradeList, RecordView, TradeRecord } from "@/app/bot/api"
 import { comparedWords } from "@/app/bot/live-words"
 import { paidDollars, signedPaidDollars } from "@/app/bot/small-money"
 import { resultWords } from "@/app/bot/turn-words"
+import { ChoiceSums } from "@/components/choice-sums"
+import { StrategyContracts } from "@/components/strategy-contracts"
 import { DataTable } from "@/components/data-table"
 import { Money } from "@/components/money"
 import { sideOn, tickerName } from "@/lib/records"
@@ -413,6 +420,7 @@ export function BotRecord({
   record,
   own,
   failed,
+  choice = EVERY_CONTRACT,
 }: {
   /** Null until it has been read. */
   record: TradeRecord | null
@@ -420,10 +428,16 @@ export function BotRecord({
   own: OwnTradeList | null
   /** Why it could not be read. */
   failed: string | null
+  /** The contracts that the record is about. */
+  choice?: ContractChoice
 }) {
   const [scope, setScope] = React.useState<Scope>("all")
   const ready = record?.state === "ready" ? record : null
   const view = ready && (scope === "run" ? (ready.run ?? ready.all) : ready.all)
+  const every =
+    ready &&
+    (scope === "run" ? (ready.every.run ?? ready.every.all) : ready.every.all)
+  const chosen = choiceWords(choice)
   return (
     <Panel
       title="Trade record"
@@ -454,17 +468,34 @@ export function BotRecord({
       }
     >
       {view ? (
-        view.orders.sent === 0 && view.recent.length === 0 ? (
-          <EmptyState
-            size="small"
-            title="No trade yet"
-            description="The record starts with the first order."
-          />
-        ) : (
-          <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
-            <Stats view={view} own={own?.state === "ready" ? own.trades : []} />
-          </div>
-        )
+        <div className="grid gap-4">
+          {chosen !== null && every && (
+            <ChoiceSums
+              words={chosen}
+              chosen={{ ...view.trades, trades: view.trades.settled }}
+              every={{ ...every.trades, trades: every.trades.settled }}
+            />
+          )}
+          {view.orders.sent === 0 && view.recent.length === 0 ? (
+            <EmptyState
+              size="small"
+              title={chosen === null ? "No trade yet" : "No trade of these"}
+              description={
+                chosen === null
+                  ? "The record starts with the first order."
+                  : "The bot sent no order for these contracts. Choose others, or show all."
+              }
+            />
+          ) : (
+            <div className="grid gap-4 rounded-xl border bg-card p-5 md:p-7">
+              <Stats
+                view={view}
+                own={own?.state === "ready" ? own.trades : []}
+              />
+            </div>
+          )}
+          <StrategyContracts parts={view.parts} />
+        </div>
       ) : record?.state === "no_database" ? (
         <EmptyState
           size="small"

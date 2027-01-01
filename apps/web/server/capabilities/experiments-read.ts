@@ -20,6 +20,7 @@ import {
 import type { Caller } from "@ktrader/live/jobs/seal"
 
 import type { Answer } from "../http"
+import { logError } from "../log"
 import { type Context, no, type Readers, yes } from "./handler"
 import { at } from "./plain"
 import { isSealedExperiment, SEALED_RESULT } from "./sealed-experiments"
@@ -150,6 +151,26 @@ export async function experimentsPage(
     subjects,
     experiments: page.rows.map((one) => short(shownTo(context.caller, one))),
   })
+}
+
+/**
+ * Why a change cannot name this experiment as the one it follows from: there is none. Null
+ * when there is, and also when the registry does not answer: a bot can be stopped without it.
+ */
+export async function experimentProblem(
+  id: string | null | undefined,
+  { viewer, tools }: Pick<RegistryContext, "viewer" | "tools">
+): Promise<Answer<never> | null> {
+  if (id === null || id === undefined) return null
+  try {
+    const db = await tools.openDb()
+    return db && (await readExperiment(db, viewer, id)) === null
+      ? noExperiment(id)
+      : null
+  } catch (error) {
+    logError("looking up the experiment of a change", error)
+    return null
+  }
 }
 
 /** What `experiment_read` answers, and the page of one experiment shows. */

@@ -4,6 +4,8 @@
  * name what is secret.
  */
 
+import { accountsInName, hideArnAccounts } from "@ktrader/core/aws-account"
+
 /**
  * Settings whose values nobody may see. A key, a token, a secret and a password are known
  * by the end of the name, so a new one is hidden although nobody adds it here. By the
@@ -33,11 +35,17 @@ export function withoutSecrets(
   for (const [name, value] of Object.entries(env)) {
     if (!value || !SECRET_NAMES.test(name)) continue
     // A key that spans lines can turn up one line at a time.
-    for (const part of [value, ...value.split(/\r?\n/), ...passwordsIn(value)])
+    for (const part of [
+      value,
+      ...value.split(/\r?\n/),
+      ...passwordsIn(value),
+      // The number alone too: S3 quotes it in an ARN next to the bucket.
+      ...(name === "DOCUMENTS_BUCKET" ? accountsInName(value) : []),
+    ])
       if (part.trim().length >= SHORTEST_SECRET)
         clean = clean.split(part).join("[hidden]")
   }
-  return clean
+  return hideArnAccounts(clean, "[hidden]")
 }
 
 /** JSON without a secret in any of its texts. */
