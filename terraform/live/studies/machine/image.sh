@@ -10,5 +10,5 @@ fi
 get() { curl -fsSL --retry 5 "$@"; }
 runner=$(get -o /dev/null -w '%{url_effective}' https://github.com/actions/runner/releases/latest)
 node=$(get https://nodejs.org/dist/index.json | jq -r '[.[] | select(.version | startswith("v24."))][0].version')
-docker build --pull --no-cache --build-arg "RUNNER=${runner##*/v}" --build-arg "NODE=$node" -t studies .
+docker build --no-cache --build-arg "RUNNER=${runner##*/v}" --build-arg "NODE=$node" -t studies .
 docker image prune -f >/dev/null

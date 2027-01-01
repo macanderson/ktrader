@@ -1,6 +1,7 @@
 # What a study finds: the tools of GitHub's ubuntu-latest that the workflow Study and the programs under notes/ use.
-FROM ubuntu:24.04
-RUN apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends \
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+# The upgrade, because the base is pinned and image.sh builds each week for the fixes of Ubuntu.
+RUN apt-get -qq update && apt-get -qq upgrade -y && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends \
     build-essential ca-certificates curl git jq libicu74 pipx procps python3 python3-venv sudo time tzdata unzip xz-utils zstd \
   && rm -rf /var/lib/apt/lists/*
 ARG NODE RUNNER
