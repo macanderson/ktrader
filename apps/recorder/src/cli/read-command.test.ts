@@ -12,7 +12,7 @@ afterEach(cleanFolders)
 
 const HOUR_15 = "2027-01-05T15"
 const T = hourStart(HOUR_15)
-const A = "KXBTC15M-27JAN051515-15"
+const A = "KXETH15M-27JAN051515-15"
 const OPEN_AT = T + HOUR + 28 * DAY
 
 const kalshi = (seenTs: number) => ({
@@ -23,7 +23,7 @@ const kalshi = (seenTs: number) => ({
 })
 const LINES: [string, Line][] = [
   [
-    "KXBTC15M",
+    "KXETH15M",
     {
       t: "snapshot",
       ...kalshi(T + 60_000),
@@ -39,7 +39,7 @@ const LINES: [string, Line][] = [
     },
   ],
   [
-    "KXBTC15M",
+    "KXETH15M",
     {
       t: "gap",
       ts: null,
@@ -71,7 +71,7 @@ async function run(
 }
 
 const stored = async (): Promise<Recording> => {
-  const test = await recording(["KXBTC15M"], HOUR_15)
+  const test = await recording(["KXETH15M"], HOUR_15)
   await test.record(LINES, "2027-01-05T16")
   return test
 }
@@ -85,7 +85,7 @@ describe("reading recordings at a terminal", () => {
       "2027-01-05: 1 files. A file is sealed until 28 days after its hour ended. Do not read, plot or summarise a sealed file. The reader refuses one unless it is given a written reason, and logs that reason."
     )
     expect(file).toMatch(
-      /^recordings\/2027-01-05\/2027-01-05T15\.KXBTC15M\.ndjson\.gz {2}\d+ bytes {2}4 lines {2}1 gaps {2}2 copies {2}sealed until 2027-02-02T16:00:00\.000Z$/
+      /^recordings\/2027-01-05\/2027-01-05T15\.KXETH15M\.ndjson\.gz {2}\d+ bytes {2}4 lines {2}1 gaps {2}2 copies {2}sealed until 2027-02-02T16:00:00\.000Z$/
     )
     expect(rest).toEqual([])
     expect((await run(test, ["list", "2027-01-05"])).out).toContain("  open\n")
@@ -93,7 +93,7 @@ describe("reading recordings at a terminal", () => {
 
   it("prints every line of an hour", async () => {
     const test = await stored()
-    const { out } = await run(test, ["lines", "KXBTC15M", HOUR_15])
+    const { out } = await run(test, ["lines", "KXETH15M", HOUR_15])
     const kinds = out
       .trimEnd()
       .split("\n")
@@ -105,7 +105,7 @@ describe("reading recordings at a terminal", () => {
     const test = await stored()
     const { out } = await run(test, [
       "book",
-      "KXBTC15M",
+      "KXETH15M",
       HOUR_15,
       A,
       "2027-01-05T15:01:30Z",
@@ -119,7 +119,7 @@ describe("reading recordings at a terminal", () => {
     const test = await stored()
     const { out } = await run(test, [
       "book",
-      "KXBTC15M",
+      "KXETH15M",
       HOUR_15,
       A,
       "2027-01-05T15:01:55Z",
@@ -137,7 +137,7 @@ describe("reading recordings at a terminal", () => {
       ["2027-01-05T14:59:59.999Z", "2027-01-05T14"],
     ] as const)
       await expect(
-        run(test, ["book", "KXBTC15M", HOUR_15, A, time])
+        run(test, ["book", "KXETH15M", HOUR_15, A, time])
       ).rejects.toThrow(
         `${time} is not in the hour ${HOUR_15}. Ask for the hour ${hour}.`
       )
@@ -146,7 +146,7 @@ describe("reading recordings at a terminal", () => {
   it("keeps a sealed hour shut", async () => {
     const test = await stored()
     await expect(
-      run(test, ["lines", "KXBTC15M", HOUR_15], T + 2 * HOUR)
+      run(test, ["lines", "KXETH15M", HOUR_15], T + 2 * HOUR)
     ).rejects.toThrow(SealedError)
   })
 
@@ -156,7 +156,7 @@ describe("reading recordings at a terminal", () => {
       test,
       [
         "lines",
-        "KXBTC15M",
+        "KXETH15M",
         HOUR_15,
         "--unseal",
         "Looking for the cause of a gap at 15:02.",
@@ -169,7 +169,7 @@ describe("reading recordings at a terminal", () => {
     )
     expect(out.split("\n")).toHaveLength(5)
     expect(logs).toEqual([
-      "The sealed file recordings/2027-01-05/2027-01-05T15.KXBTC15M.ndjson.gz was opened by the owner. Reason: Looking for the cause of a gap at 15:02.",
+      "The sealed file recordings/2027-01-05/2027-01-05T15.KXETH15M.ndjson.gz was opened by the owner. Reason: Looking for the cause of a gap at 15:02.",
     ])
     // The note is kept in the store that was read.
     expect(await test.second.list("recordings/unsealed/")).toHaveLength(1)
@@ -186,7 +186,7 @@ describe("reading recordings at a terminal", () => {
       'Nothing is stored for "yesterday" in the primary store. Write the day like 2026-11-20.'
     )
     await expect(
-      run(test, ["book", "KXBTC15M", HOUR_15, A, "noon"])
+      run(test, ["book", "KXETH15M", HOUR_15, A, "noon"])
     ).rejects.toThrow(
       '"noon" is not a time. Write it like 2026-11-20T15:07:30Z.'
     )
@@ -195,5 +195,27 @@ describe("reading recordings at a terminal", () => {
     ).rejects.toThrow(
       "There is no second copy. RECORDER_SECOND_COPY is set to none."
     )
+  })
+
+  it("keeps Bitcoin's 15-minute hours shut, whatever the reason and the date", async () => {
+    const test = await recording(["KXBTC15M"], HOUR_15)
+    await test.record([], "2027-01-05T16")
+    const later = OPEN_AT + 365 * DAY
+    const reason = ["--unseal", "A reason that is long enough to be kept."]
+    for (const args of [
+      ["lines", "KXBTC15M", HOUR_15],
+      ["book", "KXBTC15M", HOUR_15, A, "2027-01-05T15:07:30Z"],
+    ])
+      for (const more of [[], reason])
+        await expect(run(test, [...args, ...more], later)).rejects.toThrow(
+          /kept unseen for agents/
+        )
+    expect((await run(test, ["list", "2027-01-05"], later)).out).toContain(
+      "shut until the January test has run"
+    )
+    // The hour before the seal is a file like any other, and there is none here.
+    await expect(
+      run(test, ["lines", "KXBTC15M", "2026-12-05T23"], later)
+    ).rejects.toThrow(/is not in the/)
   })
 })

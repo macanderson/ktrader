@@ -362,9 +362,10 @@ How a new rule earns its place:
    a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then any bot can
    trade it.
 
-Data that is held back for a test stays held back for research as well. The app's lock on Bitcoin's 15-minute
-days lets go before the January test has run, so the shepherd's instructions name the last day it may use. The owner's rule names the test and
-the date.
+Data that is held back for a test stays held back for research as well. Bitcoin's 15-minute days from 6 December
+2026 on are sealed for every agent until the result of the January test is recorded, and the code holds to it
+("The sealed weeks" in `docs/jobs.md`). The shepherd's instructions name the last day it may use, so that it
+asks for no other.
 
 ## 4. The shepherd
 

@@ -35,7 +35,11 @@ export async function readTracks({
   store,
   viewer,
   openDb,
-}: Pick<BotTools, "store" | "viewer" | "openDb">): Promise<TracksRead> {
+  caller,
+}: Pick<
+  BotTools,
+  "store" | "viewer" | "openDb" | "caller"
+>): Promise<TracksRead> {
   try {
     const db = await openDb()
     // Without a database nobody knows which runs were deleted, and there are none.
@@ -52,7 +56,8 @@ export async function readTracks({
     const lines = await readTrack(
       store,
       viewer,
-      deleted.map(({ runId }) => runId)
+      deleted.map(({ runId }) => runId),
+      caller
     )
     return {
       tracks: tracksOf(lines).map((track) => ({

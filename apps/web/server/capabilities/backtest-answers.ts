@@ -20,6 +20,8 @@ import {
   shape,
 } from "@ktrader/db/check"
 import { jsonDocument } from "@ktrader/db/documents"
+import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
+import { type Caller, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import type { RunEnd, RunView } from "../../lib/backtest/api"
 import { triesWords } from "../../lib/backtest/results"
@@ -141,12 +143,14 @@ const fromRecord = (
  * The answer of a run: what `backtest_run` answered or would have, or how it stands. A run
  * that was cut off during its checks has the answer without them. Without a kept answer the
  * record of runs decides, so a run that has a result never passes for one that broke off.
+ * An agent gets no answer of a run that read sealed days.
  */
 export async function readAnswer(
   store: DocumentStore,
   viewer: Viewer,
   run: string,
-  now: number
+  now: number,
+  caller: Caller
 ): Promise<Answer<object>> {
   const { value } = await documentOf(viewer, run).load(store)
   if (value === null)
@@ -155,12 +159,15 @@ export async function readAnswer(
       "no_run",
       "The server has no answer of a run with this id. It keeps those of backtest_run and backtest_look. What a run on the Backtest page came to is under newestRuns in backtest_setup."
     )
-  const isOver = now >= value.cutOffTs
-  if (value.answer)
-    return value.isChecking && !isOver ? atWork(value) : value.answer
   const record = await readRecord(store, viewer, value.datasetId)
   const recorded =
     record === "damaged" ? undefined : record.runs.find(({ id }) => id === run)
+  // The record alone says which days it read. Without it nobody knows that they were open.
+  if ((recorded?.to ?? Infinity) > sealedAfterIn(value.datasetId, caller))
+    return no(403, "sealed", SEALED_WORDS)
+  const isOver = now >= value.cutOffTs
+  if (value.answer)
+    return value.isChecking && !isOver ? atWork(value) : value.answer
   const end = recorded?.end ?? null
   if (!isOver && (end === null || now < end.ts + KEEPING_MS))
     return atWork(value)

@@ -23,7 +23,12 @@ export function rulesBeforeOf(
 /** For the request at hand. Null when the account does not include what `candidates_list` asks for. */
 export async function requestCandidates(): Promise<CandidatesContext | null> {
   const viewer = await requireViewerPage("backtest")
-  return viewer && { tools: { store: getDocuments(), now: () => Date.now() } }
+  return (
+    viewer && {
+      tools: { store: getDocuments(), now: () => Date.now() },
+      caller: "person",
+    }
+  )
 }
 
 export const readCandidates = (
