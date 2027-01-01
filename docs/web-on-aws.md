@@ -124,10 +124,11 @@ With two servers behind the load balancer only one gets `on`. The other keeps `o
 
 ## When it stops
 
-SIGTERM ends it cleanly. Next.js takes no new request. Streams end at once, and the page connects
+First `ktrader-web leave` makes the load balancer's check fail for 45 seconds while the app still
+answers, so new requests go to the other server (`apps/web/lib/leaving.ts`). Then SIGTERM ends it cleanly. Next.js takes no new request. Streams end at once, and the page connects
 again. A job stops at its next step and still saves its run. What goes on after an answer
 (`waitUntil` in `apps/web/server/running.ts`) is finished. An update means some seconds without an
-answer, because one container takes the place of the other.
+answer from this server, because one container takes the place of the other. The other server answers then.
 
 ## A frontend on Vercel in front of it
 

@@ -89,6 +89,7 @@
         "!$TURBO_ROOT$/packages/*/node_modules/**",
         "!$TURBO_ROOT$/packages/*/.turbo/**",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs",
+        "$TURBO_ROOT$/terraform/live/backend/door.tf",
         "$TURBO_ROOT$/terraform/live/backend/main.tf"
       ]
     },
