@@ -12,11 +12,7 @@
  * than the first record, so none of them is in both.
  */
 import { type Approval, stateAt } from "@ktrader/capabilities/approval"
-import {
-  CAPABILITIES,
-  type CapabilityName,
-  isCapabilityName,
-} from "@ktrader/capabilities/registry"
+import { CAPABILITIES, isCapabilityName } from "@ktrader/capabilities/registry"
 import { whyOf } from "@ktrader/capabilities/why"
 import { type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
 import {
@@ -52,7 +48,7 @@ import {
 import { agentIdOf, givenBy } from "./given-commands"
 import { type Readers, yes } from "./handler"
 import { at } from "./plain"
-import { withoutSealedLook } from "./sealed-changes"
+import { changesForAgent, withoutSealedLook } from "./sealed-changes"
 import { newestChanges } from "./store"
 
 export interface LoggedChange {
@@ -91,11 +87,8 @@ export interface ChangeLog {
 }
 
 /** They are on the list of experiments already, which says more about each. */
-const ELSEWHERE: ReadonlySet<string> = new Set<CapabilityName>([
-  "experiment_register",
-  "experiment_record_result",
-  "experiment_import",
-])
+const isOnExperimentsList = (capability: string): boolean =>
+  capability.startsWith("experiment_")
 
 /** For a change that was made before anybody was asked why. Never make a reason up for one. */
 export const NO_REASON = "No reason recorded."
@@ -266,14 +259,17 @@ export async function readChangeLog(
   const agents = newestChanges(store, viewer, {
     until,
     most: room,
-    keep: ({ capability }) => !ELSEWHERE.has(capability),
-  }).then(
-    (found) =>
-      found.map((one) =>
-        byAgent(withoutSealedLook(one, caller), { now, bots })
-      ),
-    orProblem("reading the changes by agents")
-  )
+    keep: ({ capability }) => !isOnExperimentsList(capability),
+  })
+    .then((found) =>
+      caller === "agent"
+        ? changesForAgent(found, { viewer, tools: { openDb } })
+        : found.map((one) => withoutSealedLook(one, caller))
+    )
+    .then(
+      (found) => found.map((one) => byAgent(one, { now, bots })),
+      orProblem("reading the changes by agents")
+    )
   const commands = bots.map(async (bot) => {
     const read = await readCommands(store, ownerOfBot(viewer, bot), room, {
       until,

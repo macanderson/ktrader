@@ -752,10 +752,11 @@ describe("an agent that asks about the sealed weeks in another way", () => {
         record({ status: "done", verdict: "passes", result })
       )
     ).toMatchObject({
-      // `invoke` gives this reason to whatever `run` refuses, with its sentence.
-      ...{ status: 409, reason: "not_done" },
+      ...{ status: 409, reason: "contradicts_judge" },
       error: expect.stringContaining("says the opposite") as unknown,
     })
+    // And nothing was written down that did not happen.
+    expect(await readApprovals(tools.store, OWNER)).toHaveLength(2)
   })
 })
 
@@ -793,6 +794,16 @@ const EVERY: [string, object][] = [
   ["experiment_read", { id: SAMPLE.id }],
   ["experiment_register", SAMPLE],
   ["experiment_record_result", { id: SAMPLE.id, status: "running" }],
+  ["experiment_plan_revise", { id: SAMPLE.id, killIf: "It earns less." }],
+  [
+    "experiment_reading_add",
+    {
+      ...{ id: SAMPLE.id, kind: "learn", metric: "net", unit: "cents" },
+      ...{ value: 1, runUrl: "run-1" },
+    },
+  ],
+  ["experiment_steps_set", { id: SAMPLE.id, done: [1] }],
+  ["experiment_run_start", { id: SAMPLE.id, program: "notes/sample/run.py" }],
 ]
 
 describe("without the registry", () => {

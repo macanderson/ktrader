@@ -147,6 +147,12 @@ export interface ExperimentPlan {
   origin: string | null
 }
 
+/** Whether a value reaches the bar. The bar itself does. */
+export const reachesBar = (
+  { bar, direction }: Pick<DecidingNumber, "bar" | "direction">,
+  value: number
+): boolean => (direction === "at_least" ? value >= bar : value <= bar)
+
 /** The plan of an experiment that has none, such as each one from before there were plans. */
 export const NO_EXPERIMENT_PLAN: Readonly<ExperimentPlan> = {
   mechanism: null,

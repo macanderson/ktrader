@@ -23,7 +23,7 @@ import { type Caller, SEALED_WORDS, sealedFor } from "@ktrader/live/jobs/seal"
 
 const DAY = 24 * 60 * 60_000
 
-export const SEALED_RESULT = `Not shown to an agent. ${SEALED_WORDS} The owner sees the result on the Research page.`
+export const SEALED_RESULT = `Not shown to an agent. ${SEALED_WORDS} The owner sees the result in the Lab.`
 /** In place of any other text that can hold a number from those weeks. */
 export const SEALED_TEXT = `Not shown to an agent. ${SEALED_WORDS}`
 
@@ -177,22 +177,24 @@ const isShown = (seal: object, field: string): boolean =>
 /** A text says that it is withheld only where there is one. A field that `seal` does not know is withheld. */
 const withhold = <T extends object>(
   row: T,
-  seal: Readonly<Record<keyof T, Seal>>
+  seal: Readonly<Record<string, Seal>>
 ): T =>
   Object.fromEntries(
-    (Object.entries(row) as [keyof T & string, unknown][]).map(
-      ([field, value]) => [
-        field,
-        value === null || isShown(seal, field) ? value : (seal[field] ?? null),
-      ]
-    )
+    Object.entries(row).map(([field, value]: [string, unknown]) => [
+      field,
+      value === null || isShown(seal, field) ? value : (seal[field] ?? null),
+    ])
   ) as unknown as T
 
 const withheldIn = (seal: object): string[] =>
   Object.keys(seal).filter((field) => !isShown(seal, field))
 
-export interface ExperimentParts {
-  experiment: Experiment
+/** What the seal goes by. Whatever shows a part of an experiment has to read these two with it. */
+type Sealable = Pick<Experiment, "data" | "imported">
+
+export interface ExperimentParts<E extends Sealable = Experiment> {
+  /** Whole, or the fields of it that a list reads. */
+  experiment: E
   readings: ExperimentReading[]
   steps: ExperimentStep[]
 }
@@ -204,14 +206,15 @@ export interface ExperimentParts {
  * `withheldReadings` has the `n` of every reading whose numbers are kept back, and a reading
  * can be one of them when the experiment is shown.
  */
-export function partsShownTo(
+export function partsShownTo<E extends Sealable>(
   caller: Caller,
   {
     experiment,
     readings = [],
     steps = [],
-  }: Pick<ExperimentParts, "experiment"> & Partial<ExperimentParts>
-): ExperimentParts & { withheld: string[]; withheldReadings: number[] } {
+  }: Pick<ExperimentParts<E>, "experiment"> &
+    Partial<Pick<ExperimentParts, "readings" | "steps">>
+): ExperimentParts<E> & { withheld: string[]; withheldReadings: number[] } {
   const isSealed = (one: ExperimentReading): boolean =>
     isSealedReading(experiment, one, caller)
   const told = {

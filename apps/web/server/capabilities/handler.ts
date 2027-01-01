@@ -50,6 +50,11 @@ export interface Change<Name extends CapabilityName> {
   prepare(input: InputOf<Name>, context: ChangeContext): Promise<Answer<Plan>>
   /** Answers with one sentence that says what came of it. */
   run(input: InputOf<Name>, context: ChangeContext): Promise<Answer<string>>
+  /**
+   * The call that usually comes next, for an agent that knows nothing of ktrader. With it
+   * the answer is that and what came of the change, and not what the caller has just sent.
+   */
+  next?(input: InputOf<Name>): string
 }
 
 export type Changes = {

@@ -88,6 +88,7 @@ export function testTools(
     },
     startJob: () => Promise.resolve({ ok: true, value: "Ran the job." }),
     coding: null,
+    startStudy: null,
     waitUntil: (work) => void goingOn.push(work),
     cutOffTs: () => clock.now + 800_000,
   }
