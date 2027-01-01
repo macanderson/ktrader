@@ -607,6 +607,18 @@ export function plainReading(
             connectionsOpened: status.pings.opened,
           }
         : null,
+      messagesFromKalshi: status.lateMessages
+        ? {
+            longestPauseOfTheLastHourMs: status.lateMessages.longestPauseMs,
+            lastLate: status.lateMessages.spell && {
+              from: at(status.lateMessages.spell.sinceTs),
+              to: at(status.lateMessages.spell.lastTs),
+              worstMs: status.lateMessages.spell.worstMs,
+              threadBusyPercent: status.lateMessages.spell.busy,
+              threadHadProcessorPercent: status.lateMessages.spell.processor,
+            },
+          }
+        : null,
       serverHadNoMemoryToLearn: at(status.learnerOutOfMemoryTs ?? null),
       measuredEdge: status.edge?.sentence ?? null,
       nightlyNumbers: nightFacts(status, reading.now),

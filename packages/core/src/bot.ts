@@ -958,6 +958,26 @@ export interface PingReport {
   slowestMs: number
 }
 
+/** A time in which Kalshi's messages reached the bot late, on and off: never a minute on time in between. */
+export interface LateSpell {
+  sinceTs: number
+  /** When they were last late, or the line was still away over it. */
+  lastTs: number
+  worstMs: number
+  /** How much of that time the bot's thread had work, in percent. */
+  busy: number
+  /** How much of it the thread had a processor. Far below `busy`, something else on the server had it. */
+  processor: number
+}
+
+/** Whether Kalshi's messages reach the thread of the bot in time, and whether it keeps up with them (`apps/bot/src/late-messages.ts`). Nothing is decided by it. */
+export interface LateMessagesReport {
+  /** The longest that the thread stood still in the last hour. */
+  longestPauseMs: number
+  /** The newest one since the process started. */
+  spell: LateSpell | null
+}
+
 /**
  * What the bot adds to the status it writes. A field may be missing: an older bot
  * does not know it, and a reader that does not know it leaves it out.
@@ -1003,6 +1023,8 @@ export interface BotStatusDetails {
   learnerOutOfMemoryTs?: number
   /** How Kalshi answers the bot's pings. In a quiet market only the answers keep a steady price fresh. */
   pings?: PingReport
+  /** Whether Kalshi's messages come in time. All bots on paper share one thread, so they say the same. */
+  lateMessages?: LateMessagesReport
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
   shares?: boolean
   /** What the account is worth right now: its cash, what is open at what it cost, and the cash that the bot is bringing from `cashElsewhere`. Stakes and shares of the account are worked out from it. */

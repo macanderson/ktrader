@@ -741,6 +741,22 @@ describe("the clock of the bot's computer", () => {
     })
   })
 
+  it("tells that the thread stood still and that messages came late, and saves nothing more for it", async () => {
+    const bot = wrongFrom({})
+    await start(bot)
+    await bot.run(1_000)
+    const before = await status(bot)
+    expect(before?.lateMessages).toEqual({ longestPauseMs: 0, spell: null })
+    bot.tellDelay(35_000)
+    await bot.run(5_000)
+    expect(await status(bot)).toEqual(before)
+    await bot.run(60_000)
+    const after = await status(bot)
+    expect(after?.lateMessages?.spell).toMatchObject({ worstMs: 35_000 })
+    // The run goes on as it was, and only the prices say when it may trade.
+    expect(after).toMatchObject({ runId: before?.runId, state: before?.state })
+  })
+
   it("does not take a lease that still runs: the first look waits for Kalshi's time", async () => {
     const other = processWith({})
     await other.run(1_000)

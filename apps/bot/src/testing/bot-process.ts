@@ -5,7 +5,13 @@
  */
 import { EventEmitter } from "node:events"
 
-import type { BotControl, LiveEvent, MarketSpec, Rule } from "@ktrader/core"
+import type {
+  BotControl,
+  FeedHealth,
+  LiveEvent,
+  MarketSpec,
+  Rule,
+} from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore, readBotState } from "@ktrader/db"
@@ -227,6 +233,21 @@ export function processWith(
     ...changes,
   }
 
+  /** What every hub says about its line to Kalshi. */
+  function tellHealth(feed: Pick<FeedHealth, "state" | "delayMs">): void {
+    const kalshi: FeedHealth = {
+      id: "kalshi",
+      label: "Kalshi",
+      lastTs: null,
+      clockGapMs: 0,
+      note: null,
+      ...feed,
+    }
+    for (const { listeners } of bySeries.values())
+      for (const listener of [...listeners])
+        listener({ type: "health", feeds: [kalshi] })
+  }
+
   let code: number | null = null
   const ended = runProcess(env, clients).then((answer) => (code = answer))
   return {
@@ -248,18 +269,11 @@ export function processWith(
     /** The connections compare the clocks, and the hubs say how they are. */
     compareClocks(): void {
       hubs.forEach(compare)
-      const kalshi = {
-        id: "kalshi",
-        label: "Kalshi",
-        state: "live",
-        lastTs: null,
-        delayMs: null,
-        clockGapMs: 0,
-        note: null,
-      } as const
-      for (const { listeners } of bySeries.values())
-        for (const listener of [...listeners])
-          listener({ type: "health", feeds: [kalshi] })
+      tellHealth({ state: "live", delayMs: null })
+    },
+    /** The hubs say that the messages of Kalshi come this late. */
+    tellDelay(delayMs: number): void {
+      tellHealth({ state: "connecting", delayMs })
     },
     shown,
     /** The prices come in now, and no time passes. */

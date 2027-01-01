@@ -61,7 +61,8 @@ const PING_AFTER = SECOND / 2
 const MOST_SLACK = SECOND / 10
 /** Kalshi pings after 10 quiet seconds. */
 const QUIET = 12 * SECOND
-const LATE = 1.5 * SECOND
+/** Messages that are this much later than they were sent make the feed call itself late. */
+export const LATE_MESSAGE_MS = 1.5 * SECOND
 /** The index comes once a second. */
 const INDEX_QUIET = 5 * SECOND
 /** The clock of the index may be this far ahead of the one that dates Kalshi's messages. A reading from further ahead has a wrong date. */
@@ -679,7 +680,7 @@ export class KalshiSocket {
     if (!isOpen) return connection.problem ?? "Connecting to Kalshi."
     if (heardTs !== null && now - heardTs > QUIET)
       return "Kalshi has gone quiet."
-    if (delayMs !== null && delayMs > LATE)
+    if (delayMs !== null && delayMs > LATE_MESSAGE_MS)
       return `Kalshi's messages arrive ${(delayMs / SECOND).toFixed(1)} seconds late.`
     const isWaiting =
       (this.booked.size > 0 && !connection.has(BOOKS)) ||

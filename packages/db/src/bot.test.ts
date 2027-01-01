@@ -705,6 +705,37 @@ describe("the bot's status", () => {
     }
   })
 
+  it("keeps whether Kalshi's messages come in time, and does without it when it is damaged", async () => {
+    const store = memoryStore()
+    const spell = {
+      sinceTs: Date.UTC(2026, 11, 31),
+      lastTs: Date.UTC(2026, 11, 31, 0, 17),
+      worstMs: 35_000,
+      busy: 99,
+      processor: 48,
+    }
+    for (const lateMessages of [
+      { longestPauseMs: 12, spell: null },
+      { longestPauseMs: 9_000, spell },
+    ]) {
+      await writeBotStatus(store, owner, { ...status, lateMessages })
+      expect(await readBotStatus(store, owner)).toEqual({
+        ...status,
+        lateMessages,
+      })
+    }
+    for (const broken of [
+      9_000,
+      null,
+      { longestPauseMs: 9_000 },
+      { longestPauseMs: 9_000, spell: { ...spell, busy: "all" } },
+    ]) {
+      const saved = { ...status, lateMessages: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("keeps how Kalshi answers the pings, and does without it when it is damaged", async () => {
     const store = memoryStore()
     const pings = {

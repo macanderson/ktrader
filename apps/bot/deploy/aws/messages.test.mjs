@@ -988,3 +988,70 @@ it("keeps every subject short and plain, because AWS refuses others", () => {
     expect(id).toMatch(/^[\w.-]+$/)
   }
 })
+
+describe("Kalshi's messages that come late", () => {
+  const late = (sinceMin, lastMin, heartbeatMin = lastMin) => ({
+    heartbeatTs: NOW + heartbeatMin * MINUTE,
+    lateMessages: {
+      longestPauseMs: 9_000,
+      spell: {
+        sinceTs: NOW + sinceMin * MINUTE,
+        lastTs: NOW + lastMin * MINUTE,
+        worstMs: 35_000,
+        busy: 99,
+        processor: 48,
+      },
+    },
+  })
+
+  it("are told once after more than a minute, and once when an hour went well", () => {
+    const { paper } = owner()
+    expect(paper(late(0, 0))).toEqual([])
+    expect(paper(late(0, 1))).toEqual([])
+    const [message, ...rest] = paper(late(0, 2))
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe("ktrader: the paper bot hears Kalshi late")
+    expect(message?.text).toContain("up to 35.0 seconds")
+    expect(message?.text).toContain("work for 99%")
+    expect(message?.text).toContain("a processor for 48%")
+    expect(paper(late(0, 17))).toEqual([])
+    // Short ones belong to the same trouble, and so does another long one.
+    expect(paper(late(40, 40))).toEqual([])
+    expect(paper(late(60, 65))).toEqual([])
+    expect(paper(late(60, 65, 124))).toEqual([])
+    expect(subjects(paper(late(60, 65, 125)))).toEqual([
+      "ktrader: the paper bot hears Kalshi in time again",
+    ])
+    expect(paper(late(60, 65, 126))).toEqual([])
+    expect(subjects(paper(late(130, 132)))).toEqual([
+      "ktrader: the paper bot hears Kalshi late",
+    ])
+  })
+
+  it("are told for each bot, because one with real money has a thread of its own", () => {
+    const { look } = owner()
+    const one = (changes) => ({
+      status: status(changes),
+      before: null,
+      startedTs: 0,
+    })
+    const fine = { lateMessages: { longestPauseMs: 3, spell: null } }
+    expect(
+      subjects(look({ bots: { real: one(fine), paper: one(late(0, 5)) } }))
+    ).toEqual(["ktrader: the paper bot hears Kalshi late"])
+  })
+
+  it("are never called over by a bot that is silent or too old to say it", () => {
+    const { paper } = owner()
+    expect(paper(late(0, 5))).toHaveLength(1)
+    // Its last status stands still while the hours pass.
+    expect(paper(late(0, 5), {}, 3 * HOUR)).toEqual([])
+    expect(paper({ heartbeatTs: NOW + 5 * HOUR }, {}, HOUR)).toEqual([])
+  })
+
+  it("are no news from a version that does not measure it", () => {
+    const { paper } = owner()
+    expect(paper()).toEqual([])
+    expect(paper({ heartbeatTs: NOW + 2 * HOUR }, {}, 2 * HOUR)).toEqual([])
+  })
+})
