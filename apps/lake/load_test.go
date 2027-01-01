@@ -294,9 +294,9 @@ func TestAMessageOfAnUnknownTypeThatNamesAShutMarketIsKeptShut(t *testing.T) {
 	}
 }
 
-// README.md's questions about trades, through the loader's own views: a trade that a second node
-// heard as well changes no answer but the newest row's. ask/ask.test.mjs runs all ten as `author`.
-func TestTheQuestionsAboutTradesCountEachTradeOnce(t *testing.T) {
+// questionsOf gives the questions of README.md by their numbers, each about a made-up market and day.
+func questionsOf(t *testing.T) map[string]string {
+	t.Helper()
 	readme, err := os.ReadFile("README.md")
 	if err != nil {
 		t.Fatal(err)
@@ -305,6 +305,13 @@ func TestTheQuestionsAboutTradesCountEachTradeOnce(t *testing.T) {
 	for _, found := range regexp.MustCompile("(?s)\n### (\\d+)\\. [^\n]+\n.*?```sql\n(.*?)```").FindAllStringSubmatch(string(readme), -1) {
 		questions[found[1]] = strings.NewReplacer("{day:Date}", "toDate('2030-01-01')", "{ticker:String}", "'KXMADEUP-30JAN01-T1'").Replace(found[2])
 	}
+	return questions
+}
+
+// README.md's questions about trades, through the loader's own views: a trade that a second node
+// heard as well changes no answer but the newest row's. ask/ask.test.mjs runs all ten as `author`.
+func TestTheQuestionsAboutTradesCountEachTradeOnce(t *testing.T) {
+	questions := questionsOf(t)
 	w := newWorld(t)
 	w.put("a", "trades", 0, madeUp(t, "trades", 0, 0))
 	w.load()

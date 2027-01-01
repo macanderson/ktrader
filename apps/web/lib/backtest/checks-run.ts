@@ -2,10 +2,11 @@
  * The checks of a finished run, as its worker works them out: after the result,
  * on the same days, so no number of the result waits for them.
  */
-import type { BacktestInput } from "@ktrader/core/sim/backtest"
-import { runChecks } from "@ktrader/core/sim/robust"
+import type { BacktestSetup } from "@ktrader/core/sim/backtest"
+import { startChecks } from "@ktrader/core/sim/robust"
 import type { Checks } from "@ktrader/core/sim/robust"
 
+import type { HeldDays } from "./held-days"
 import type { FromWorker } from "./messages"
 
 /**
@@ -15,7 +16,8 @@ import type { FromWorker } from "./messages"
  */
 export async function postChecks(
   runId: string,
-  input: BacktestInput,
+  input: BacktestSetup,
+  days: Pick<HeldDays, "about" | "giveTo">,
   post: (message: FromWorker) => void
 ): Promise<void> {
   // One turn first. A page that runs this on its own thread, as the practice
@@ -23,7 +25,9 @@ export async function postChecks(
   await new Promise((resolve) => setTimeout(resolve))
   let checks: Checks | null = null
   try {
-    checks = runChecks(input)
+    const running = startChecks(input, days.about().facts)
+    await days.giveTo(running)
+    checks = running.end()
   } catch {
     // Nothing to add: null says that they are missing.
   }

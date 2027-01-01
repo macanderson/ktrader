@@ -2,7 +2,10 @@
  * The experiment registry. That each function reaches its owner's rows only is in
  * `personal.test.ts`, with every other personal table.
  */
-import { experimentFingerprint } from "@ktrader/core/experiments"
+import {
+  experimentFingerprint,
+  NO_EXPERIMENT_PLAN,
+} from "@ktrader/core/experiments"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { checkSchema, type Db, ensureSchema, sqlState } from "./client"
@@ -10,6 +13,7 @@ import {
   findExperimentClash,
   listExperiments,
   NO_EXPERIMENT_REGISTRY,
+  noteExperimentRepeat,
   readExperiment,
   recordExperimentResult,
   registerExperiment,
@@ -52,11 +56,16 @@ describe("registerExperiment", () => {
     const { seen: _, ...told } = wish
     const experiment = {
       ...told,
+      ...NO_EXPERIMENT_PLAN,
       fingerprint: experimentFingerprint(wish),
       status: "planned",
       verdict: null,
       result: null,
       luck: null,
+      percentADay: null,
+      followed: null,
+      imported: null,
+      repeats: null,
       createdTs: NOW,
       updatedTs: NOW,
     }
@@ -367,11 +376,51 @@ describe("listExperiments", () => {
   })
 })
 
-describe("in a database from before migration 0015", () => {
+describe("who asked again", () => {
+  it("is noted once for each wish, and found by it", async () => {
+    await registerExperiment(db, owner, experimentWish(), NOW)
+    expect(await idsOf({ isRepeated: true })).toEqual([])
+    const repeat = { ts: NOW + 1, by: "cli", id: "again", title: "Again" }
+    await noteExperimentRepeat(db, owner, experimentWish().id, repeat)
+    await noteExperimentRepeat(db, owner, experimentWish().id, {
+      ...repeat,
+      ts: NOW + 2,
+    })
+    await noteExperimentRepeat(db, owner, "nobody", repeat)
+    expect(await readExperiment(db, owner, experimentWish().id)).toMatchObject({
+      repeats: [repeat],
+      updatedTs: NOW,
+    })
+    expect(await idsOf({ isRepeated: true })).toEqual([experimentWish().id])
+  })
+})
+
+it("keeps the growth and what followed, and a later change of the status leaves them", async () => {
+  await registerExperiment(db, owner, experimentWish(), NOW)
+  const told = { percentADay: 0.4, followed: { kind: "nothing" } } as const
+  const record = (standing: object) =>
+    recordExperimentResult(
+      db,
+      owner,
+      experimentWish().id,
+      { status: "running", ...standing },
+      NOW + 1
+    )
+  await record(told)
+  await record({})
+  expect(await readExperiment(db, owner, experimentWish().id)).toMatchObject(
+    told
+  )
+})
+
+describe.each([
+  ["0015_experiments", "the table"],
+  ["0016_experiment_origin", "its newer columns"],
+])("in a database from before %s, without %s", (tagOfMigration) => {
   let old: TestDatabase
   beforeAll(async () => {
     old = await openTestDatabase()
-    const at = MIGRATIONS.findIndex(({ tag }) => tag === "0015_experiments")
+    const at = MIGRATIONS.findIndex(({ tag }) => tag === tagOfMigration)
     expect(at).toBeGreaterThan(0)
     await ensureSchema(old.db, MIGRATIONS.slice(0, at))
   })

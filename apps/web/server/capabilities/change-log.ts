@@ -52,7 +52,7 @@ import {
 import { givenBy } from "./given-commands"
 import { type Readers, yes } from "./handler"
 import { at } from "./plain"
-import { withoutSealedLook } from "./records"
+import { withoutSealedLook } from "./sealed-changes"
 import { newestChanges } from "./store"
 
 export interface LoggedChange {
@@ -94,6 +94,7 @@ export interface ChangeLog {
 const ELSEWHERE: ReadonlySet<string> = new Set<CapabilityName>([
   "experiment_register",
   "experiment_record_result",
+  "experiment_import",
 ])
 
 /** For a change that was made before anybody was asked why. Never make a reason up for one. */

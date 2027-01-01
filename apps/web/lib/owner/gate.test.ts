@@ -41,7 +41,6 @@ const ADDRESSES: Record<RouteClass, string[]> = {
   cron: [
     "/api/cron/minute",
     "/api/cron/news",
-    "/api/cron/scan",
     "/api/cron/history",
     "/api/cron/archive",
     "/api/cron/record",
@@ -85,6 +84,10 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/news",
     "/journal",
     "/lab",
+    "/lab/experiments/sample-exit-65",
+    "/lab/strategies",
+    "/lab/strategies/learned-odds",
+    "/lab/odds",
     "/research",
     "/research/changes",
     "/research/experiments/sample-exit-65",

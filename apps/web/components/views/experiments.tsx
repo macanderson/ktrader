@@ -18,10 +18,17 @@ import Link from "next/link"
 import {
   experimentPath,
   type ExperimentsAsked,
+  type ExperimentsHome,
   experimentsPath,
 } from "@/app/research/address"
 import { ExperimentsFilter } from "@/app/research/filter"
-import { STATUS_WORDS, VERDICT_WORDS } from "@/app/research/words"
+import {
+  followedWords,
+  growthWords,
+  STATUS_WORDS,
+  timesWords,
+  VERDICT_WORDS,
+} from "@/app/research/words"
 import { MoreLink } from "@/components/more-link"
 import { dayAndTime } from "@/lib/records"
 import type {
@@ -67,15 +74,20 @@ export function ExperimentsView({
   page,
   asked,
   isPractice = false,
+  home,
 }: {
   page: ExperimentsPage
   asked: ExperimentsAsked
   isPractice?: boolean
+  home?: ExperimentsHome
 }) {
   const { experiments, subjects, older } = page
   const all = subjects.reduce((sum, one) => sum + one.experiments, 0)
   const isFiltered =
-    asked.text !== null || asked.subject !== null || asked.status !== null
+    asked.text !== null ||
+    asked.subject !== null ||
+    asked.status !== null ||
+    asked.partOf !== null
   const isOlder = asked.before !== null
   return (
     <Panel
@@ -88,25 +100,42 @@ export function ExperimentsView({
       action={
         isOlder && (
           <MoreLink
-            href={experimentsPath({ ...asked, before: null }, isPractice)}
+            href={experimentsPath({ ...asked, before: null }, isPractice, home)}
           >
             Newest
           </MoreLink>
         )
       }
     >
+      {asked.partOf !== null && (
+        <p className="mb-4 text-ui text-muted-foreground">
+          Lines of the old record that belong to{" "}
+          <Link
+            href={experimentPath(asked.partOf, isPractice, home)}
+            className="rounded-md break-all underline underline-offset-4 touch-target hover:text-foreground"
+          >
+            {asked.partOf}
+          </Link>
+          .
+        </p>
+      )}
       <ExperimentsFilter
         // What was typed begins anew with each address.
         key={JSON.stringify(asked)}
         asked={asked}
         subjects={subjects}
         isPractice={isPractice}
+        home={home}
       />
       {experiments.length > 0 ? (
         <ul className="divide-y rounded-xl border bg-card">
           {experiments.map((one) => (
             <li key={one.id}>
-              <ExperimentRow experiment={one} isPractice={isPractice} />
+              <ExperimentRow
+                experiment={one}
+                isPractice={isPractice}
+                home={home}
+              />
             </li>
           ))}
         </ul>
@@ -132,7 +161,11 @@ export function ExperimentsView({
       {older !== null && (
         <nav aria-label="More experiments" className="mt-4 flex justify-end">
           <MoreLink
-            href={experimentsPath({ ...asked, before: older }, isPractice)}
+            href={experimentsPath(
+              { ...asked, before: older },
+              isPractice,
+              home
+            )}
           >
             Older experiments
           </MoreLink>
@@ -145,9 +178,11 @@ export function ExperimentsView({
 function ExperimentRow({
   experiment: one,
   isPractice,
+  home,
 }: {
   experiment: ShortExperiment
   isPractice: boolean
+  home?: ExperimentsHome
 }) {
   return (
     <article className="relative grid gap-2 px-4 py-4 hover:bg-muted/50 md:px-5">
@@ -155,7 +190,7 @@ function ExperimentRow({
         <h3 className="min-w-0 font-semibold break-words">
           {/* The whole row leads to the experiment, and the title is what the link is called. */}
           <Link
-            href={experimentPath(one.id, isPractice)}
+            href={experimentPath(one.id, isPractice, home)}
             className="rounded-md after:absolute after:inset-0"
           >
             {one.title}
@@ -166,7 +201,12 @@ function ExperimentRow({
       <p className="text-ui text-muted-foreground tabular-nums">
         {one.subject}
         {one.registered !== null &&
-          `, ${dayAndTime(Date.parse(one.registered))}`}
+          (one.imported === null
+            ? `, ${dayAndTime(Date.parse(one.registered))}`
+            : `, ${one.imported.date}, from the old record`)}
+        {one.by !== null && `, by ${one.by}`}
+        {one.repeats > 0 &&
+          `. Asked for again ${timesWords(one.repeats)} and refused`}
       </p>
       <dl className="grid max-w-[85ch] gap-x-4 gap-y-1 text-ui sm:grid-cols-[6.5rem_minmax(0,1fr)]">
         <dt className="text-muted-foreground">Hypothesis</dt>
@@ -175,6 +215,18 @@ function ExperimentRow({
           <>
             <dt className="text-muted-foreground">Result</dt>
             <dd className="break-words tabular-nums">{one.result}</dd>
+          </>
+        )}
+        {one.percentADay !== null && (
+          <>
+            <dt className="text-muted-foreground">Growth</dt>
+            <dd className="tabular-nums">{growthWords(one.percentADay)}</dd>
+          </>
+        )}
+        {one.followed !== null && (
+          <>
+            <dt className="text-muted-foreground">What followed</dt>
+            <dd className="break-words">{followedWords(one.followed)}</dd>
           </>
         )}
         {one.luck !== null && (

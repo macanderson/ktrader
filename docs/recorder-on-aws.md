@@ -184,7 +184,8 @@ After the day has started, and not before:
 
 - its line in `apps/web/jobs.json` and the one under `functions` in `apps/web/vercel.json`,
 - its folder `apps/web/app/api/cron/<job>`, and the files of that folder in `EXCEPTIONS` in
-  `packages/eslint-config/boundaries.js`,
+  `packages/eslint-config/boundaries.js` (with the last of them that imports `recorder`, also `recorder` in
+  `apps/web/package.json`),
 - its name in `JOBS` (`packages/live/src/jobs/runs.ts`), in `LATE_AFTER_MS`
   (`packages/live/src/jobs/health.ts`) and in the `job` list of `job_run`
   (`packages/capabilities/src/registry.ts`),

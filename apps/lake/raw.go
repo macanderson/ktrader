@@ -53,7 +53,7 @@ func asRows(f rawFile, lines [][]byte) []byte {
 	for i, line := range lines {
 		text([]byte(f.key))
 		_ = binary.Write(&out, binary.LittleEndian, uint32(i+1))
-		text([]byte(f.node))
+		text([]byte(f.label()))
 		text(line)
 	}
 	return out.Bytes()

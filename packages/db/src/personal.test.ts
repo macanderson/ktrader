@@ -12,11 +12,19 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { type Db, ensureSchema } from "./client"
 import type { Page } from "./paging"
 import { deleteWholeRun, listDeletedRuns } from "./deleted-runs"
+import * as inReadings from "./experiment-readings"
+import * as inSteps from "./experiment-steps"
 import * as inExperiments from "./experiments"
 import * as inPersonal from "./personal"
 import { listRunFills } from "./run-record"
 import { omit } from "./rows"
 import * as schema from "./schema"
+import {
+  addStrategyVersion,
+  linkExperimentStrategy,
+  listExperimentStrategies,
+  registerStrategy,
+} from "./strategies"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
   experimentWish,
@@ -25,16 +33,24 @@ import {
   NOW,
   order,
   outcome,
+  readingWish,
   RULE,
   run,
+  strategyWish,
   trial,
+  versionWish,
 } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
-/** Every function that reads or writes the rows of one person. */
+/** Every function that reads or writes the rows of one person. `experiments-import.test.ts` has those of the old record. */
 const personal = {
   ...inPersonal,
-  ...omit(inExperiments, "NO_EXPERIMENT_REGISTRY"),
+  ...omit(inExperiments, "NO_EXPERIMENT_REGISTRY", "orNoRegistry"),
+  ...inReadings,
+  ...inSteps,
+  // The rest of `strategies.ts` is about an account and not a person: `strategies.test.ts`.
+  linkExperimentStrategy,
+  listExperimentStrategies,
   deleteWholeRun,
   listDeletedRuns,
   listRunFills,
@@ -54,9 +70,15 @@ beforeAll(async () => {
 afterAll(() => test.close())
 // Everything personal hangs off its owner. What was traded has to go first, by hand.
 // The database refuses to take out a part of a run, so its triggers rest meanwhile.
-beforeEach(() =>
-  test.postgres.exec(`
+// Both people are of the owner's account, so they share its strategies.
+beforeEach(async () => {
+  await test.postgres.exec(`
     set session_replication_role = replica;
+    delete from ktrader.experiment_readings;
+    delete from ktrader.experiment_steps;
+    delete from ktrader.experiment_strategies;
+    delete from ktrader.strategy_versions;
+    delete from ktrader.strategies;
     delete from ktrader.bot_equity;
     delete from ktrader.bot_fills;
     delete from ktrader.bot_orders;
@@ -64,7 +86,9 @@ beforeEach(() =>
     delete from ktrader.deleted_runs;
     set session_replication_role = origin;
     delete from ktrader.users;`)
-)
+  await registerStrategy(db, first, strategyWish(), NOW)
+  await addStrategyVersion(db, first, "sample-strategy", versionWish(1))
+})
 
 const alert = (id: string, ts: number, title: string): Alert => ({
   id,
@@ -125,6 +149,31 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
       }),
       NOW + n
     ),
+  // Before the reading, which fixes the plan.
+  reviseExperimentPlan: (who, n) =>
+    personal.reviseExperimentPlan(
+      db,
+      who,
+      experimentWish().id,
+      { mechanism: `person ${n}` },
+      NOW + n
+    ),
+  addReading: (who, n) =>
+    personal.addReading(db, who, readingWish({ note: `person ${n}` }), NOW + n),
+  setSteps: (who, n) =>
+    personal.setSteps(db, who, experimentWish().id, [{ text: `person ${n}` }]),
+  finishStep: (who, n) =>
+    personal.finishStep(db, who, experimentWish().id, 1, NOW + n),
+  linkExperimentStrategy: (who, n) =>
+    personal.linkExperimentStrategy(db, who, {
+      experimentId: experimentWish().id,
+      versionId: "sample-strategy@1",
+      role: n === 1 ? "tests" : "produced",
+    }),
+  noteExperimentRepeat: (who, n) =>
+    personal.noteExperimentRepeat(db, who, experimentWish().id, {
+      ...{ ts: NOW + n, by: "cli", id: "again", title: `person ${n}` },
+    }),
   recordExperimentResult: (who, n) =>
     personal.recordExperimentResult(
       db,
@@ -149,6 +198,12 @@ const deletions: typeof writes = {
   saveSetting: (who) => personal.saveSetting(db, who, "theme", null, NOW),
   deleteRule: (who) => personal.deleteRule(db, who, "rule"),
 }
+
+/** Makes the experiment of each person a line of a study of its own, so that the two differ. */
+const nameStudies = () =>
+  test.postgres.exec(
+    `update ktrader.experiments set imported = jsonb_build_object('partOf', 'study-' || right(title, 1))`
+  )
 
 const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   readSettings: (who) => personal.readSettings(db, who),
@@ -178,6 +233,24 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   readExperiment: (who) =>
     personal.readExperiment(db, who, experimentWish().id),
   listExperiments: (who) => personal.listExperiments(db, who),
+  listReadings: (who) => personal.listReadings(db, who, experimentWish().id),
+  listSteps: (who) => personal.listSteps(db, who, experimentWish().id),
+  listExperimentStrategies: (who) =>
+    personal.listExperimentStrategies(db, who, {
+      strategyId: "sample-strategy",
+    }),
+  countExperimentLines: async (who) => {
+    await nameStudies()
+    const linesOf = (study: string) =>
+      personal.countExperimentLines(db, who, study)
+    return (
+      Number(await linesOf("study-1")) + 10 * Number(await linesOf("study-2"))
+    )
+  },
+  listExperimentSources: async (who) => {
+    await nameStudies()
+    return personal.listExperimentSources(db, who)
+  },
   countExperiments: (who) => personal.countExperiments(db, who),
 }
 
@@ -206,7 +279,7 @@ describe("every function", () => {
     expect(Object.keys({ ...writes, ...deletions, ...reads }).sort()).toEqual(
       Object.keys(personal).sort()
     )
-    expect(personalTables).toHaveLength(11)
+    expect(personalTables).toHaveLength(14)
   })
 
   it.each([

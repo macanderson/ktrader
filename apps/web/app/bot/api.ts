@@ -88,6 +88,21 @@ export interface Accounts {
 /** The size of the trades and, on paper, the account. The server adds when an account was opened. */
 export type MoneySettings = Omit<BotMoney, "openedTs">
 
+/**
+ * A command with the `revision` of the commands that it was made for (`onRevision`). It is
+ * refused when they have changed since. A stop is never refused for it. Without one it is
+ * carried out on whatever there is.
+ *
+ * Limits and money replace settings as a whole, so whoever sends one has to say which ones it
+ * saw: undefined only when they could not be read.
+ */
+export type SentCommand =
+  | (Extract<BotCommand, { kind: ReplacesSettings }> & {
+      onRevision: number | undefined
+    })
+  | (Exclude<BotCommand, { kind: ReplacesSettings }> & { onRevision?: number })
+type ReplacesSettings = "limits" | "money"
+
 /** What the owner can tell the bot from the page. */
 export type BotCommand =
   /**
@@ -174,6 +189,12 @@ export type CommandOutcome =
   /** File storage did not take it. Whether it arrived is not known. */
   | { kind: "failed"; ts: number }
 
+/** `Caller` of `@ktrader/core/platform/capability` as the record keeps it. The account is the one that the record belongs to. */
+export type GivenBy =
+  | { kind: "person"; userId: string }
+  /** `change` is the id of its entry in the log of changes (`approvals_list`), when it has one. */
+  | { kind: "agent"; agentId: string; change: string | null }
+
 /** One line of the list of commands. Written before the command is carried out. */
 export interface CommandEntry {
   id: string
@@ -187,6 +208,8 @@ export interface CommandEntry {
    * read what a newer one wrote. `givenBy` has the words.
    */
   by?: string
+  /** The person or the agent, with the agent's entry in the log of changes. An older entry has none. */
+  caller?: GivenBy
   command: PastCommand
   /** Null when the answer was never written down: the command may or may not have been carried out. */
   outcome: CommandOutcome | null
@@ -455,6 +478,7 @@ export type RefusalReason =
   | "not_written_down"
   | "bad_plan"
   | "plan_changed"
+  | "settings_changed"
   | "bad_limits"
   | "bad_money"
   | "bad_account"

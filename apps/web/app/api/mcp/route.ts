@@ -1,3 +1,4 @@
+import { agentOfRequest } from "../../../server/capabilities/agent-name"
 import { answerMcp, logMcpStop } from "../../../server/capabilities/mcp"
 import { mcpOften } from "../../../server/capabilities/often"
 import { openTools } from "../../../server/capabilities/tools"
@@ -21,5 +22,6 @@ export const POST = route(
       tools: openTools(viewer),
       via: "mcp",
       conversation: null,
+      ...agentOfRequest(request),
     })
 )

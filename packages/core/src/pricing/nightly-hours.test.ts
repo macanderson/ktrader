@@ -146,4 +146,26 @@ describe("the nights of a price that closes", () => {
     expect(expected / (15 * USUAL)).toBeGreaterThan(0.85)
     expect(expected / (15 * USUAL)).toBeLessThan(1.15)
   })
+
+  it("come out wrong when a holiday is missing in the hours, as its still price counts as a quiet one", () => {
+    const { from, moved } = moves(0, 0)
+    // Presidents' Day, four weeks before the first night. Nothing was traded.
+    const holiday = "2027-02-15"
+    const begins = Date.parse(`${holiday}T00:00:00-05:00`)
+    const still = moved.map((size, i) => {
+      const ts = from + i * MINUTE
+      return ts > begins && ts <= begins + DAY ? 0 : size
+    })
+    const knows: Timetable = {
+      ...CLOSES_AT_NIGHT,
+      days: { ...CLOSES_AT_NIGHT.days, [holiday]: [] },
+    }
+    const on = (minutes: MinuteMoves, hours: Timetable | "always") =>
+      learnNights(BITCOIN_MODEL, minutes, FIRST, FIRST, hours)
+    const known = on({ from, moved: still }, knows)
+    expect(known).toHaveLength(1)
+    // With the holiday, whatever its price did is not read.
+    expect(on({ from, moved }, knows)).toEqual(known)
+    expect(on({ from, moved: still }, CLOSES_AT_NIGHT)).not.toEqual(known)
+  })
 })

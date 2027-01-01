@@ -1,0 +1,8 @@
+[Unit]
+Description=Runs the door of the lake when there is a table that it has not seen
+After=clickhouse-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ktrader-lake-tables
+TimeoutStartSec=660

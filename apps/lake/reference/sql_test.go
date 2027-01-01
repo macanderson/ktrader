@@ -1,4 +1,5 @@
-// The files of `sql/`, run by a real ClickHouse on lines that this recorder wrote.
+// The files `ref_*.sql` of ../sql and the questions of `sql/`, run by a real ClickHouse on lines
+// that this recorder wrote.
 // It needs the `clickhouse` program: in PATH, or named by CLICKHOUSE. CI installs it.
 package main
 
@@ -35,7 +36,11 @@ func clickhouse(t *testing.T) string {
 
 func readSQL(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("sql", name+".sql"))
+	// The tables lie beside those of the tape, where the loader takes them from. A question is this folder's.
+	data, err := os.ReadFile(filepath.Join("..", "sql", name+".sql"))
+	if os.IsNotExist(err) {
+		data, err = os.ReadFile(filepath.Join("sql", name+".sql"))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +387,8 @@ func TestWhatMayHoldAMarketNeverReachesTheOpenNotes(t *testing.T) {
 		half)
 	lines := len(readLines(t, dir))
 
-	open := query(t, dir, readSQL(t, "notes"))
+	frames := strings.TrimSuffix(strings.TrimSpace(readSQL(t, "ref_frames")), ";")
+	open := query(t, dir, frames, "SELECT * FROM ("+readSQL(t, "ref_notes")+") WHERE ref_open_note(event)")
 	events := map[string]bool{}
 	for _, row := range open {
 		events[row["event"].(string)] = true
@@ -395,7 +401,7 @@ func TestWhatMayHoldAMarketNeverReachesTheOpenNotes(t *testing.T) {
 	}
 	sealed := map[string]int{}
 	streams := map[string]bool{}
-	for _, row := range query(t, dir, readSQL(t, "notes_sealed")) {
+	for _, row := range query(t, dir, frames, "SELECT * FROM ("+readSQL(t, "ref_notes")+") WHERE NOT ref_open_note(event)") {
 		event := row["event"].(string)
 		sealed[event]++
 		if event == "unlisted" {

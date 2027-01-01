@@ -195,17 +195,17 @@ test.describe("Journal", () => {
   })
 })
 
-test.describe("Lab", () => {
+test.describe("Lab, Odds", () => {
   test("shows the learner's weights and the scores, without the sealed weeks", async ({
     page,
     context,
     request,
   }) => {
     await ask(context, "sealed")
-    expect(await (await request.get("/lab")).text()).toContain(
+    expect(await (await request.get("/lab/odds")).text()).toContain(
       'aria-label="Loading"'
     )
-    const main = await open(page, "/lab")
+    const main = await open(page, "/lab/odds")
     await expect(main).toContainText(MADE_UP)
     await expect(main).toContainText(HELD)
     expect(await explained(main, "the days that are held back")).toContain(
@@ -236,7 +236,7 @@ test.describe("Lab", () => {
     context,
   }) => {
     await ask(context, "opened")
-    const main = await open(page, "/lab")
+    const main = await open(page, "/lab/odds")
     await expect(main).not.toContainText(/held back/i)
     for (const name of ["15-minute windows", "Hourly levels"])
       await expect(main.getByRole("region", { name })).toContainText(
@@ -246,7 +246,7 @@ test.describe("Lab", () => {
   })
 
   test("says what is missing when nothing is stored", async ({ page }) => {
-    const main = await open(page, "/lab")
+    const main = await open(page, "/lab/odds")
     await expect(main).toContainText("Nothing learned yet")
     await expect(main).toContainText("Connect file storage")
     await expect(main).toContainText("No results yet")
@@ -258,7 +258,7 @@ test.describe("Lab", () => {
     context,
   }) => {
     await ask(context, "failed")
-    const main = await open(page, "/lab")
+    const main = await open(page, "/lab/odds")
     const alert = main.getByRole("alert")
     await expect(alert).toContainText("so the scores are missing")
     await expect(alert).toContainText("what ktrader has learned is missing")

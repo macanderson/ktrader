@@ -19,7 +19,7 @@ export const MIN_TRADES = 100
 export const MIN_DAYS = 20
 const MIN_DAYS_PER_HALF = 5
 /** With fewer losing trades than this, nobody knows how bad a loss can get. */
-const MIN_LOSSES = 10
+export const MIN_LOSSES = 10
 
 /** The trades of one New York day, added up so that they can be kept and joined with other days. */
 export interface DayTally {

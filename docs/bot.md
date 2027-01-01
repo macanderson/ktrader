@@ -72,6 +72,9 @@ start without a store that it shares with the web app or without a Kalshi key.
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
 | `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
 
+`DATABASE_URL` holds the login of the app, `ktrader_runtime`, and not that of the owner of the
+tables: the bot cannot make or change a table (`packages/db/scripts/README.md`).
+
 What a bot trades, how much and within which limits is not set here. The owner sets
 all of it on the Bot page and the Strategies page, and nothing in the code or the
 environment overrules that.
@@ -173,7 +176,7 @@ run it.
 **What can be done to the list**: make a bot, rename it, share out the capital, put a bot
 away. `changeBots` in `apps/web/app/api/bots/changes.ts` does each, for `POST /api/bots` and
 for the capabilities `bot_create`, `bot_rename`, `bot_shares_set` and `bot_put_away`. Every
-change is a line of `bot/<user id>/list-changes/<year>-<month>.json` before it is made, with
+change is a line of the record `bot/<user id>/list-record/` before it is made, with
 who made it (`list-log.ts` there), and `bots_list` tells the newest ones. What a bot then
 trades goes through its own commands, as for the two old ones, and they name the same giver.
 Every address about one bot takes `?bot=<id>`.
@@ -240,9 +243,12 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/checkpoints.json`     | a check       | How far the signal log was checked                                   |
 | `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
 | `turns/<hour>.json`            | the bot       | What every turn was counted as, for the capture ledger               |
-| `commands/<year>-<month>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
+| `command-record/<number>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
+| `commands/<year>-<month>.json` | nobody        | The same from before January 2027. Read, and never written again     |
+| `account-record/<number>.json` | the web app   | What else was changed on a page or by an agent. One for the account  |
 | `bots.json`                    | the Bot page  | The list of bots, and which commands are new. One for all of them    |
-| `list-changes/<month>.json`    | the Bot page  | What was done to the list, and the outcome. One for all of them      |
+| `list-record/<number>.json`    | the web app   | What was done to the list, and the outcome. One for all of them      |
+| `list-changes/<month>.json`    | nobody        | The same from before January 2027. Read, and never written again     |
 | `own-trades.json`              | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
 | `books-check.json`             | the books job | What the comparison with Kalshi found. No bot ever reads it          |
 
@@ -254,6 +260,15 @@ line without an outcome means the answer got lost, so the command may or may
 not have arrived. A stop is carried out even when it cannot be written down, and the
 page then says that it is missing from the list. Every other command is not carried out
 without its line.
+
+The list of commands is a record that only grows, like the record of the list of bots and that of the account (`apps/web/server/record/record.ts`): an outcome is a line of its own,
+100 lines make a page, and a full page is never written again. Each line carries the checksum of the one before it, and
+`head.json` beside the pages says where the record ended. So `checkRecord` finds a line that was changed, taken out or put
+in, and `record_read` tells it. It is no signature: whoever can write to the store can write the whole record anew.
+
+A command can name the `revision` of `control.json` that it was made for (`onRevision`). When that has changed since,
+it is refused and nothing changes. The forms for the trading settings and the limits name the one that they were
+opened on, because they replace what they show as a whole: `SentCommand` does not take one without it. A stop is never refused for it.
 
 A missing or damaged `control.json` reads as off. A bot that is running obeys that only when
 the file is missing. When it is damaged, the bot goes by the last commands it could read until
@@ -1229,7 +1244,8 @@ ended: a run that found the work done ends as well as one that did it.
 The process (`self-learning-process.ts`) is given the file store's token and no other
 secret. It is last in line for the processor and the first to go when the container's memory
 runs out. The status says so then (`learnerOutOfMemoryTs`), and the server sends a message. What the datasets hold it takes from there. The rest it reads from Kalshi's public API,
-from the bot's address and at the pace of the jobs, a tenth of what Kalshi allows an address.
+from the bot's address and always at 20 tokens a second, a tenth of what Kalshi allows an address
+(`steadyBulkRest`). The jobs of the web app can be faster, the process beside the bot never is.
 It keeps the parts of a day that it has read (`jobs/parts/`), and the history job uses them. Orders are counted by account, so it takes no room from
 them. The bot ends it when a turn takes too long, and it ends with the bot. Whatever happens
 to it, the bot trades on with what was learned last and says so in its log, once an hour at
@@ -1314,9 +1330,23 @@ check names the file and the line from which on it cannot be read.
 A version of the web app or the bot from before these files calls the joined lines
 missing. So the web app is updated before the bot here too.
 
-**When the log was changed under the bot.** The bot adds lines only to the
-chain it knows. A log that no longer ends where the bot left it ends the run
-(`too_many_errors`), with the number of the line in the note.
+**When the log was changed under the bot.** The bot adds lines only to the chain it knows, and
+looks at the file that a line goes into. When that file no longer ends where the bot left it (it
+holds another line, lacks one, or has one that cannot be read), nothing more is added to the log
+and nothing in it is lost (`apps/bot/src/signal-chain.ts`):
+
+1. The run ends (`too_many_errors`), with the number of the line in the note.
+2. The files of `signals/` go, as they are, into a folder beside it, `signals-<time>/`, with the
+   time in epoch milliseconds. A file goes only once a copy with its bytes is there, a copy is
+   never written over, and the work stops at the next file when the process no longer holds the
+   lease. After years there are many files, and moving them takes minutes. The bot does it beside
+   its looks: it goes on reading its commands, renewing its lease and writing its status, which
+   says `Before that it puts the old signal log aside, which can take some minutes.`
+3. A new log begins at line 1 with the lines that waited. The first of them names the end of the
+   old log, as the bot had written it, in `previous`. A line about a signal of the old log has
+   `signal: 0` and the old number in `oldSignal`, and that signal is not followed any further. The
+   live log says `signal_log_restarted` and names the folder.
+4. The next run starts by itself ("After an error").
 
 **What the chain does not prove.** Somebody who can write to the store can
 replace the whole log and `state.json` with a new chain that fits. To rule
@@ -1949,14 +1979,8 @@ it (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90
 Whether a start is new is told by its own date in the books (`usedArmedTs` of the run, see
 `isNewStart` in `saved.ts`), not by whether it is later than the end of the last run.
 
-**A signal log with a line of somebody else.** Nothing may be added to such a log, so the
-run ends and the old files go into a folder of their own, `signals-<time>/`. After years
-there are many files, and moving them takes minutes. The bot does it beside its looks: it
-goes on reading its commands, renewing its lease and writing its status, and the status says
-`Before that it puts the old signal log aside, which can take some minutes.` Each file goes
-only once a copy with its bytes is there, a copy is never written over, and the work stops
-at the next file when the process no longer holds the lease. Then the new log begins and the
-next run starts by itself.
+**A signal log that no longer ends where the bot left it** ends the run too. The bot puts it
+aside and begins a new one: "The signal log".
 
 **A result from months ago.** A bot that was off for a long time can hold a position
 whose market Kalshi has moved into its archive. The event then still answers, without its

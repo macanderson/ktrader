@@ -36,10 +36,15 @@ flowchart LR
    `CapabilityEffect` in `packages/core/src/platform/capability.ts`. One that sends money to
    anybody but the account's owner, or lets anybody else take it, has the effect `money`.
 2. Bind it in `apps/web/server/capabilities/handlers.ts`. The types name what is missing. One that is about one bot names it
-   `bot`: `invoke()` finds it on the list then, and refuses one that is not there.
+   `bot`: `invoke()` finds it on the list then, and refuses one that is not there. One that acts on the old
+   bot on paper or on several says so with `actsOn` (`botOf` in `packages/capabilities/src/capability.ts`).
 
-The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app,
-a command of a bot, a change of the list of bots or a scheduled job has no capability.
+The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app with one of
+its methods, a command of a bot, a change of the list of bots or a scheduled job has no capability.
+`pages-parity.test.ts` does the same for each setting and for what a page reads on the server. The message
+names the file and the fix. `effects.test.ts` gives each command to a bot that trades and holds the declared
+effect against what changed: a command that does several things has the strictest of their effects, in the
+order of `CAPABILITY_EFFECTS`. So every command that can end a run is a `power`.
 
 ## The one guard, and nothing else
 
@@ -70,8 +75,15 @@ How a change is made:
 - **A change that has begun comes to its end,** also when nobody waits for the answer any more: the owner
   closed the page, or the agent's time was up. One that has not begun by then is not made.
 - Each command to a bot is in the list of commands of that bot as well, with who gave it: the owner on
-  the Bot page, or which agent (`CommandEntry.by`). `bot_status` and `bot_history` tell it. A change of
-  the list of bots is written down the same way (`list-log.ts`), and `bots_list` tells the newest.
+  the Bot page, or which agent, with its entry in the log of changes (`CommandEntry.caller`). `bot_status`
+  and `bot_history` tell it. A change of the list of bots is in the record of the list (`list-log.ts`), and
+  `bots_list` tells the newest. Every other change by an agent, and what a page changes of settings, own prices, saved
+  rules, strategies and runs, is in the record of the account (`apps/web/server/record/account.ts`).
+  All three are the same kind of record: it only grows, and `record_read` reads each and says whether it is whole.
+- **Which agent it was is its own word.** Programs share their tokens, so the name proves nothing and decides
+  nothing. A program sends it in `X-Ktrader-Agent`. Without that it is the first word of its `User-Agent`, such as
+  `curl`, and without both the way in, such as `http`. The command line takes it from `KTRADER_AGENT`, or else from the
+  id of the cloud session. An MCP client can send the header when it lets you set one (`agent-name.ts`).
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
   new version can end the paper run for good, and the card says it with the sentence of the Bot page.
   `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.
@@ -162,12 +174,13 @@ It is neither a trial nor a candidate. A trial is one backtest of one rule on on
 candidate is one rule that is judged on new markets (`docs/shepherd.md`). Both hold rules. An
 experiment holds a question, and many trials can belong to one.
 
-| Capability                 | What it does                                                                 |
-| -------------------------- | ---------------------------------------------------------------------------- |
-| `experiments_list`         | Every experiment in a few words, by text, subject, status or verdict         |
-| `experiment_read`          | One experiment, whole                                                        |
-| `experiment_register`      | Writes one down as `planned`, before its study begins                        |
-| `experiment_record_result` | Changes how one stands: status, verdict, result, luck, and links that add up |
+| Capability                 | What it does                                                                        |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `experiments_list`         | Every experiment in a few words, by text, subject, status or verdict                |
+| `experiment_read`          | One experiment, whole                                                               |
+| `experiment_register`      | Writes one down as `planned`, before its study begins                               |
+| `experiment_record_result` | Changes how one stands: status, verdict, result, growth, luck, what followed, links |
+| `experiment_import`        | Brings experiments of the old record in, with their file, line and day              |
 
 **Look first.** An agent calls `experiments_list` before it plans a study, and registers the study
 before its first result. `experiment_register` holds it to that. It refuses, and changes nothing:
@@ -194,14 +207,61 @@ under another name is still refused. The database holds each fingerprint once.
 - **Done needs a verdict and a result.** `experiment_record_result` refuses it otherwise, and so does
   the database. What it is not sent stays as it is.
 - **A row is never removed.** An experiment that nobody will finish is `abandoned`.
-- **Before migration 0015** is in a database, all four say that the registry is not there yet, and
+- **A repeat that was refused** is noted on the experiment that stood in its way (`repeats`), so the owner
+  sees what was asked for again.
+- **Before migrations 0015 and 0016** are in a database, all of them say that the registry is not there yet, and
   the app and the bots run as before (`CAN_WAIT` in `packages/db/src/client.ts`).
 
+- **The plan** is what was fixed before the first number: why it should pay, what proves it wrong, what was
+  seen before, the inputs, the test, how luck is told apart, what it is worth, and the one number that
+  decides (`ExperimentPlan`). `experiment_read` shows it. No capability writes it yet. It changes, and so do the
+  question and the hypothesis, until the first reading. From then on the database refuses a change. The same test on
+  new days is a new experiment with `followsId`.
+- **A reading** is one measurement (`ExperimentReading`), and is only ever added. One that was wrong
+  gets another one that names it in `corrects`. The judge reading that no other corrects is the one that counts.
+  A judge reading ends within the days of its experiment (`outside_data`). Any other one may go on after
+  them or not name its days. No capability adds or shows one yet.
+- **`contradicts_judge`:** `experiment_record_result` refuses to call an experiment done with the opposite of
+  what its judge reading says. The caller gets the reason `not_done` with that sentence. Send the verdict that the reading supports, or `unclear`.
+- **Before migration 0017** there is no plan and no reading, and the registry works as before
+  (`docs/adr/0014-lab-records-in-postgres.md`).
+
+**The old record.** Studies from before the registry stand in files of the private data repository. The
+program that reads them is there too, and sends them with `experiment_import` (the owner's decision of
+1 January 2027, no ADR number: cloud session). Each keeps its words, its day, its file and its line
+(`imported`), and the page says that nobody registered it. A line that is one variant of a study names
+the study (`partOf`), and `experiment_register` asks for the study in `seen` and not for its lines.
+`experiments_list` with `partOf` has the lines of one study, and `lines` of `experiment_read` counts them. An
+experiment that the registry has already gets the mark and keeps its words. The import takes nothing
+from after 1 January 2027, and passes over what it has (`packages/db/src/experiments-import.ts`).
+
 `packages/db/src/experiments.ts` keeps the rows, and `experiments.ts` and `experiments-read.ts`
-beside `handlers.ts` do the work of the four.
+beside `handlers.ts` do the work, with `experiments-import.ts` for the old record.
 
 **Sealed weeks.** An agent is told of an experiment on them that it has a result, and not which
-(`sealed-experiments.ts`, by the seal of `packages/live/src/jobs/seal.ts`).
+(`sealed-experiments.ts`, by the seal of `packages/live/src/jobs/seal.ts`). The owner sees all of it.
+
+- **Not shown:** the verdict, the result, luck, growth, what followed, the texts of the plan and the number that
+  decides. `withheld` of `experiment_read` names these fields, so that an empty one is not taken for one that
+  nobody filled in. Of a reading the numbers, its answer, its note and its run are kept back, and of a step its text.
+- **Not found:** `experiments_list` does not find such an experiment by its verdict or by words of its result.
+- **Not told by a refusal:** once it has a judge reading, `experiment_record_result` refuses to change its status,
+  verdict, result, luck or growth, with the same words whatever was sent (`judged_on_sealed_weeks`). Otherwise an
+  agent could send both verdicts and see which one is taken. Links and what followed can still be added.
+- **Not told by the log of changes:** `approvals_list`, the brief of the shepherd and `shepherd_read` leave the
+  results out (`changesForAgent` in `sealed-changes.ts`). When the registry cannot be asked, they leave them out for
+  every experiment. The log itself keeps them.
+- **A reading can be sealed on its own** (`isSealedReading`): the experiment reads a sealed market, and the reading ends
+  in the sealed weeks or does not name its last day, such as a live one. `partsShownTo` withholds its numbers and
+  names it in `withheldReadings`. The experiment itself stays shown, because a judge reading cannot be such a one.
+- **For whoever builds the capability that adds readings:** of a sealed experiment, and of a reading that is sealed on
+  its own in any experiment, `addReading` tells the result in
+  three ways, and an agent gets none of them. `repeated` and `differs` say whether a guessed value is the stored one:
+  answer both alike. `repeated`, `differs` and `judged_already` come with the stored `reading`: show it through
+  `partsShownTo` or not at all. `contradicts_verdict` comes with the `verdict`, and that it is refused says the same:
+  answer a judge reading alike whatever its `passed` is.
+- A new capability that shows an experiment, a reading or a step takes it from `partsShownTo`. A new field fails
+  `sealed-experiments.test.ts` until somebody decides whether it is shown.
 
 ## The Research page
 
@@ -257,7 +317,8 @@ answers again. A new key starts with the newest Opus at medium effort.
   `OWNER_ACCESS_KEY` before it is stored (`server/agent/key.ts`), and opens for one account and one
   server only: another address needs the key again. When `OWNER_ACCESS_KEY` changes, enter it again. Only
   the page of the owner can save one. It is no input of a capability, because the log of changes
-  writes inputs down, and no answer has it.
+  writes inputs down, and no answer has it. The record of the account says of each change which address
+  the key goes to and whether a new one was sent, and never the key (`server/agent/written-down.ts`).
 - **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
   `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, where an answer without a
   known cost counts as its tokens at the dearest price that is known (`purse.ts`).

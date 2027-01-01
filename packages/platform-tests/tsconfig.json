@@ -2,9 +2,8 @@
   "extends": "@ktrader/typescript-config/library.json",
   "compilerOptions": {
     "lib": ["ES2023", "DOM"],
-    "types": ["node"],
-    "allowJs": true
+    "types": ["node"]
   },
-  "include": ["src", "boundaries"],
+  "include": ["src"],
   "exclude": ["node_modules"]
 }

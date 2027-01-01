@@ -1,9 +1,5 @@
 "use client"
 
-import {
-  EXPERIMENT_STATUSES,
-  type ExperimentStatus,
-} from "@ktrader/core/experiments"
 import { Button } from "@ktrader/ui/components/button"
 import { SelectField, TextField } from "@ktrader/ui/kit/field"
 import { useRouter } from "next/navigation"
@@ -11,7 +7,10 @@ import * as React from "react"
 
 import {
   ALL_EXPERIMENTS,
+  ASKED_STATUSES,
+  type AskedStatus,
   type ExperimentsAsked,
+  type ExperimentsHome,
   experimentsPath,
 } from "./address"
 import { STATUS_WORDS } from "./words"
@@ -21,10 +20,12 @@ export function ExperimentsFilter({
   asked,
   subjects,
   isPractice,
+  home,
 }: {
   asked: ExperimentsAsked
   subjects: readonly { subject: string; experiments: number }[]
   isPractice: boolean
+  home?: ExperimentsHome
 }) {
   const router = useRouter()
   const [text, setText] = React.useState(asked.text ?? "")
@@ -39,13 +40,17 @@ export function ExperimentsFilter({
             before: null,
             ...next,
           },
-          isPractice
+          isPractice,
+          home
         ),
         { scroll: false }
       )
     )
   const isFiltered =
-    asked.text !== null || asked.subject !== null || asked.status !== null
+    asked.text !== null ||
+    asked.subject !== null ||
+    asked.status !== null ||
+    asked.partOf !== null
   return (
     <form
       role="search"
@@ -76,13 +81,13 @@ export function ExperimentsFilter({
           })),
         ]}
       />
-      <SelectField<ExperimentStatus | "">
+      <SelectField<AskedStatus | "">
         label="State"
         value={asked.status ?? ""}
         onChange={(status) => show({ status: status || null })}
         choices={[
           { value: "", label: "Every state" },
-          ...EXPERIMENT_STATUSES.map((value) => ({
+          ...ASKED_STATUSES.map((value) => ({
             value,
             label: STATUS_WORDS[value],
           })),

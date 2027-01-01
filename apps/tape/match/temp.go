@@ -87,7 +87,7 @@ var temp = rule{
 		return yesNo, fmt.Sprintf("%s temperature in %s, %s°F", m[1], city(m[2]), want)
 	},
 	differs: func(Poly, Kalshi) string {
-		return "Polymarket reads the hourly reports of an airport's station, Kalshi the climate report of the city's own station, so the two can end a degree apart."
+		return "Polymarket reads the hourly reports of an airport's station, Kalshi the city's climate report of the day, often of another station, so the two can end a degree apart."
 	},
 }
 

@@ -69,12 +69,12 @@ aws sts get-caller-identity --profile ktrader --query Account --output text
 In the AWS console, region **us-east-2**: Systems Manager, Parameter Store,
 Create parameter. Type **SecureString**, the key `alias/aws/ssm`. Make these:
 
-| Name                                 | Value                                                                              |
-| ------------------------------------ | ---------------------------------------------------------------------------------- |
-| `/ktrader/bot/KALSHI_API_KEY_ID`     | The ID of the Kalshi key. Real money needs one that may trade                      |
-| `/ktrader/bot/KALSHI_PRIVATE_KEY`    | The whole content of that key's file                                               |
-| `/ktrader/bot/BLOB_READ_WRITE_TOKEN` | The read-write token of the web app's Blob store, `ktrader-state`                  |
-| `/ktrader/bot/DATABASE_URL`          | The connection string of the web app's database, `ktrader-journal`, without quotes |
+| Name                                 | Value                                                                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/ktrader/bot/KALSHI_API_KEY_ID`     | The ID of the Kalshi key. Real money needs one that may trade                                                                                     |
+| `/ktrader/bot/KALSHI_PRIVATE_KEY`    | The whole content of that key's file                                                                                                              |
+| `/ktrader/bot/BLOB_READ_WRITE_TOKEN` | The read-write token of the web app's Blob store, `ktrader-state`                                                                                 |
+| `/ktrader/bot/DATABASE_URL`          | The address of the app's Postgres with the login `ktrader_runtime`, which cannot change a table (`packages/db/scripts/README.md`), without quotes |
 
 Use the console and not a command, so that no key ends up in a shell's history.
 

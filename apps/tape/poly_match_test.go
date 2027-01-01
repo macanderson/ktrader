@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -366,5 +368,74 @@ func TestAMarketIsOnTheTapeWithinHalfAMinuteOfItsRow(t *testing.T) {
 				all.Wait()
 			})
 		})
+	}
+}
+
+// The lake learns from the tape whose twin a market is: every row when the recorder starts and on
+// each new UTC day, and in between what is new or says something else now.
+func TestTheMatchListGoesOnTheTape(t *testing.T) {
+	hub := newPolyHub(200, func(*polyLine) {})
+	hub.rows = make(chan frame, 100)
+	now := time.Date(2030, 1, 1, 23, 50, 0, 0, time.UTC)
+	tell := func(text string) (said []string) {
+		hub.tell([]byte(text), now)
+		for len(hub.rows) > 0 {
+			f := <-hub.rows
+			if f.at != now.UnixNano() {
+				t.Errorf("a row was told at %d, wanted the time of the list %d", f.at, now.UnixNano())
+			}
+			said = append(said, string(f.data))
+		}
+		return said
+	}
+	row := func(asset, ticker, kind string) string {
+		return fmt.Sprintf(`{"condition_id":"0xmadeup","asset_id":%q,"kalshi_ticker":%q,"kind":%q}`, asset, ticker, kind)
+	}
+	same := func(when string, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: told %q, wanted %q", when, got, want)
+		}
+	}
+	a, b := row("1", "KXMADEUP-1", "same"), row("2", "KXMADEUP-1", "same")
+	same("the first read", tell(a+"\n\nno JSON\n"+b+"\n"), a, b)
+	same("the same list", tell(a+"\n"+b+"\n"))
+	same("a second twin of an asset", tell(a+"\n"+b+"\n"+row("1", "KXMADEUP-2", "near")), row("1", "KXMADEUP-2", "near"))
+	same("a pair that never was one", tell(row("1", "KXMADEUP-1", "no")+"\n"+b), row("1", "KXMADEUP-1", "no"))
+	// The newest row is a pair's word, so an old word that holds again has to be told again.
+	same("and is one again", tell(a+"\n"+b), a)
+	twice := row("1", "KXMADEUP-1", "near")
+	same("two rows of one pair", tell(a+"\n"+twice+"\n"+b), a, twice)
+	same("both again", tell(b+"\n"+a+"\n"+twice))
+	now = now.Add(10 * time.Minute)
+	same("a new UTC day", tell(a+"\n"+b), a, b)
+}
+
+// A list that `keep` reads is on the tape before the market's first frame can be.
+func TestKeepTellsTheListAndClosesTheStream(t *testing.T) {
+	var hub *polyHub
+	told := -1
+	hub = newPolyHub(200, func(*polyLine) { told = len(hub.rows) })
+	hub.rows = make(chan frame, 100)
+	list := filepath.Join(t.TempDir(), "match.jsonl")
+	writeList(t, list, matched(conditionA, assetA1, time.Now().Add(time.Hour)))
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	hub.keep(ctx, list, time.Millisecond)
+	if told != 1 {
+		t.Errorf("%d rows were told when the connection was opened, wanted 1", told)
+	}
+	f, open := <-hub.rows
+	var row match.Row
+	if err := json.Unmarshal(f.data, &row); !open || err != nil || row.KalshiTicker != "KXMADEUP-1" {
+		t.Errorf("told %s: %v", f.data, err)
+	}
+	select {
+	case _, open := <-hub.rows:
+		if open {
+			t.Error("a second row was told")
+		}
+	default:
+		t.Error("the stream is still open after the end")
 	}
 }

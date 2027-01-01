@@ -8,9 +8,17 @@ import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { type Caller, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { commandsName, recordCommand } from "../../app/api/bot/audit"
-import { writeListLog } from "../../app/api/bots/list-log"
+import {
+  commandRecord,
+  recordCommand,
+  recordOutcome,
+} from "../../app/api/bot/audit"
+import {
+  recordListChange,
+  recordListOutcome,
+} from "../../app/api/bots/list-log"
 import { PUBLISHED } from "../../app/strategies/published"
+import { LINES_ON_A_PAGE } from "../record/record"
 import { OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { NO_REASON, readChangeLog } from "./change-log"
@@ -63,22 +71,38 @@ const agentMade = (
     return isOver ? settle(taken, id, { claim: id, ok: true, outcome }) : taken
   })
 
-/** A command in the bot's own list. */
-const commanded = (id: string, ts: number, by?: string) =>
-  recordCommand(tools.store, PAPER, {
+/** A command in the bot's own record, with what came of it. */
+const commanded = async (id: string, ts: number, by?: string) => {
+  await recordCommand(tools.store, PAPER, {
     id,
     ts,
     userId: "owner",
     ...(by !== undefined && { by }),
     command: { kind: "stop" },
-    outcome: { kind: "done", ts, revision: 1 },
+    outcome: null,
   })
+  await recordOutcome(
+    tools.store,
+    PAPER,
+    { id },
+    { kind: "done", ts, revision: 1 }
+  )
+}
 
-const listed = (id: string, ts: number, outcome: string | null, by = "page") =>
-  writeListLog(tools.store, OWNER, {
-    ...{ id, ts, userId: "owner", by, outcome },
+/** A change in the record of the list of bots. `outcome` null: nothing came of it yet. */
+const listed = async (
+  id: string,
+  ts: number,
+  outcome: string | null,
+  by = "page"
+) => {
+  await recordListChange(tools.store, OWNER, {
+    ...{ id, ts, userId: "owner", by, outcome: null },
     what: `List change ${id}`,
   })
+  if (outcome !== null)
+    await recordListOutcome(tools.store, OWNER, { id, ts, outcome })
+}
 
 const logOf = (
   asked: { before?: string | null; most?: number } = {},
@@ -251,9 +275,40 @@ describe("the log of changes", () => {
     expect(all).toEqual(await idsOf({ most: 500 }))
   })
 
+  // Two lines each, so a whole page of the record lies above the one with the change that is asked
+  // for. With fewer, the newest page is too short to end the search, and the test proves nothing.
+  const MANY = LINES_ON_A_PAGE
+  const FIRST = ["bot/paper/first", "list/first"]
+
+  it("finds the owner's change below a page of an agent's, in both records", async () => {
+    await commanded("first", START + 1, "page")
+    await listed("first", START, "Done.")
+    for (let n = 0; n < MANY; n++) {
+      await commanded(`c${String(n)}`, START + MINUTE + n, "cli")
+      await listed(`l${String(n)}`, START + MINUTE + n, "Done.", "cli")
+    }
+    const { page, problems } = await logOf({ most: 2 })
+    expect(problems).toEqual([])
+    expect(page.rows.map(({ id }) => id)).toEqual(FIRST)
+  })
+
+  it("finds what is older than the cursor below a page of newer changes, in both records", async () => {
+    await commanded("first", START + 1, "page")
+    await listed("first", START, "Done.")
+    for (let n = 0; n < MANY; n++) {
+      await commanded(`c${String(n)}`, START + MINUTE + n, "page")
+      await listed(`l${String(n)}`, START + MINUTE + n, "Done.")
+    }
+    const { page } = await logOf({ most: 2 * MANY })
+    expect(page.rows).toHaveLength(2 * MANY)
+    expect(await idsOf({ before: page.next, most: 2 })).toEqual(FIRST)
+  })
+
   it("says which record cannot be read, and shows the others", async () => {
     await agentMade("a", START)
-    await tools.store.write(commandsName(PAPER, START), "no list")
+    // A month from before the record: those are still read, beside the record.
+    const months = commandRecord(PAPER).replace("command-record/", "commands/")
+    await tools.store.write(`${months}2027-06.json`, "no list")
     const { page, problems } = await logOf()
     expect(page.rows[0]?.id).toBe("agent/a")
     expect(problems).toEqual([

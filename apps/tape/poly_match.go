@@ -7,6 +7,12 @@
 //
 // A row that leaves the list ends nothing either: see heldAsset. So a pair that was wrong has to
 // come with the kind `no`, or its market is recorded until its result.
+//
+// What the list says goes on the tape too, as the stream `poly-match`: the lake needs to know which
+// market of Kalshi each market here is a twin of, above all to keep shut what has to stay shut
+// (apps/lake/twins.go). Each line is a row of the list byte for byte: every row when the recorder
+// starts and with the first read of each UTC day, and in between the rows of a pair whenever they are
+// new or others. They are written before the market is asked for.
 package main
 
 import (
@@ -19,6 +25,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +33,7 @@ import (
 )
 
 const (
+	polyMatch = "poly-match"
 	// How often the list is read. A market that the matcher adds is asked for this soon.
 	matchEvery = 5 * time.Second
 	// How long a market is still followed after Polymarket said that it is resolved.
@@ -99,6 +107,11 @@ type polyHub struct {
 	open func(*polyLine)
 	// The file that holds what is followed over a restart (save). Empty: none.
 	memory string
+	// Where the rows of the list go (tell). nil: nowhere. `keep` closes it.
+	rows chan frame
+	// What was last told of each pair, and on which UTC day all were told.
+	told    map[matchPair]string
+	toldDay string
 
 	mu    sync.Mutex
 	lines []*polyLine
@@ -320,10 +333,54 @@ func (h *polyHub) remember(now time.Time) {
 	h.apply(rows, false, now)
 }
 
+// matchPair is what a row of the list is about. Two rows can name one pair, with other times.
+type matchPair struct {
+	Condition string `json:"condition_id"`
+	Asset     string `json:"asset_id"`
+	Ticker    string `json:"kalshi_ticker"`
+}
+
+// tell writes the rows of the list on the tape that were not told today or that say something else now.
+func (h *polyHub) tell(text []byte, now time.Time) {
+	if h.rows == nil {
+		return
+	}
+	if day := now.UTC().Format(time.DateOnly); day != h.toldDay {
+		h.told, h.toldDay = map[matchPair]string{}, day
+	}
+	said := map[matchPair][]string{}
+	var order []matchPair
+	for _, line := range bytes.Split(text, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		var pair matchPair
+		// A line that cannot be read is a problem on the health page (parseMatch), and no row.
+		if len(line) == 0 || json.Unmarshal(line, &pair) != nil {
+			continue
+		}
+		if said[pair] == nil {
+			order = append(order, pair)
+		}
+		said[pair] = append(said[pair], string(line))
+	}
+	for _, pair := range order {
+		all := strings.Join(said[pair], "\n")
+		if h.told[pair] == all {
+			continue
+		}
+		h.told[pair] = all
+		for _, line := range said[pair] {
+			h.rows <- frame{now.UnixNano(), []byte(line)}
+		}
+	}
+}
+
 // keep reads the list again and again until ctx ends. It reads the whole file each time: a
 // change of it must not be missed, and the file is small.
 func (h *polyHub) keep(ctx context.Context, path string, every time.Duration) {
 	h.remember(time.Now())
+	if h.rows != nil {
+		defer close(h.rows)
+	}
 	var rows []matchRow
 	for {
 		whole, problem := false, ""
@@ -331,6 +388,7 @@ func (h *polyHub) keep(ctx context.Context, path string, every time.Duration) {
 			problem = "the match list cannot be read: " + err.Error()
 		} else {
 			rows, whole, problem = parseMatch(text)
+			h.tell(text, time.Now())
 		}
 		now := time.Now()
 		h.apply(rows, whole, now)

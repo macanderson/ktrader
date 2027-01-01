@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  contradictsReading,
   type Experiment,
   experimentAfter,
   experimentFingerprint,
   type ExperimentIdentity,
+  type ExperimentPlan,
+  type ExperimentReading,
   mergeExperimentLinks,
+  NO_EXPERIMENT_PLAN,
+  planAfter,
+  samePlan,
   sameVariationKeys,
+  standingJudge,
 } from "./experiments"
 import { sha256 } from "./strategy/sha256"
 
@@ -110,6 +117,8 @@ describe("mergeExperimentLinks", () => {
 describe("experimentAfter", () => {
   const PLANNED: Experiment = {
     ...IDENTITY,
+    ...NO_EXPERIMENT_PLAN,
+    worth: "A cent a contract.",
     id: "sample-exit-65",
     title: "A sample",
     question: "Does it earn?",
@@ -119,7 +128,12 @@ describe("experimentAfter", () => {
     verdict: null,
     result: null,
     luck: null,
+    percentADay: null,
+    followed: null,
     links: { issue: "issue-1" },
+    registeredBy: "cli",
+    imported: null,
+    repeats: null,
     createdTs: 1_000,
     updatedTs: 1_000,
   }
@@ -174,5 +188,111 @@ describe("experimentAfter", () => {
     expect(experimentAfter(PLANNED, { status: "abandoned" }, 2_000).ok).toBe(
       true
     )
+  })
+})
+
+describe("the plan of an experiment", () => {
+  const PLAN: ExperimentPlan = {
+    ...NO_EXPERIMENT_PLAN,
+    killIf: "It loses on both halves.",
+    decides: {
+      metric: "net per contract",
+      unit: "cents",
+      bar: 0,
+      direction: "at_least",
+      baseline: "the same rule without the exit",
+    },
+  }
+
+  it("changes where something is sent, and null clears a field", () => {
+    expect(
+      planAfter(PLAN, { killIf: null, worth: "A cent.", followsId: undefined })
+    ).toEqual({ ...PLAN, killIf: null, worth: "A cent." })
+    expect(planAfter(PLAN, {})).toEqual(PLAN)
+  })
+
+  it("takes nothing from an object that is not part of a plan", () => {
+    const more = { ...IDENTITY, status: "done", worth: "A cent." }
+    expect(planAfter(NO_EXPERIMENT_PLAN, more)).toEqual({
+      ...NO_EXPERIMENT_PLAN,
+      worth: "A cent.",
+    })
+  })
+
+  it("is the same plan whatever the order of the keys, and another one for any other value", () => {
+    const { decides } = PLAN
+    if (!decides) throw new Error("no deciding number")
+    const { bar, ...rest } = decides
+    expect(samePlan(PLAN, { ...PLAN, decides: { bar, ...rest } })).toBe(true)
+    expect(samePlan(PLAN, { ...PLAN, worth: "A cent." })).toBe(false)
+    expect(samePlan(PLAN, { ...PLAN, decides: null })).toBe(false)
+    for (const change of [
+      { metric: "hit rate" },
+      { unit: "dollars" },
+      { bar: 1 },
+      { direction: "at_most" },
+      { baseline: null },
+    ] as const)
+      expect(
+        samePlan(PLAN, { ...PLAN, decides: { ...decides, ...change } })
+      ).toBe(false)
+  })
+})
+
+describe("the judge reading that counts", () => {
+  const reading = (
+    n: number,
+    changes: Partial<ExperimentReading> = {}
+  ): ExperimentReading => ({
+    experimentId: "sample-exit-65",
+    n,
+    kind: "judge",
+    ts: 1_000 + n,
+    addedTs: 1_000 + n,
+    dataFrom: null,
+    dataTo: null,
+    metric: "net per contract",
+    unit: "cents",
+    value: 1,
+    margin: null,
+    baselineValue: null,
+    sampleCount: null,
+    sampleDays: null,
+    versionsTried: null,
+    luckShare: null,
+    passed: true,
+    provenance: "lab",
+    program: null,
+    commit: null,
+    runUrl: null,
+    outputSha256: null,
+    note: null,
+    by: "tester",
+    corrects: null,
+    ...changes,
+  })
+
+  it("is the one that no other corrects, and none while there is no judge reading", () => {
+    const learn = reading(1, { kind: "learn" })
+    expect(standingJudge([])).toBeNull()
+    expect(standingJudge([learn])).toBeNull()
+    const chain = [learn, reading(2), reading(3, { corrects: 2 })]
+    expect(standingJudge(chain)?.n).toBe(3)
+    expect(standingJudge([...chain, reading(4, { kind: "repeat" })])?.n).toBe(3)
+  })
+
+  it("contradicts a verdict only when one says yes and the other no", () => {
+    expect(contradictsReading("passes", false)).toBe(true)
+    expect(contradictsReading("fails", true)).toBe(true)
+    for (const [verdict, passed] of [
+      ["passes", true],
+      ["fails", false],
+      ["passes", null],
+      ["fails", null],
+      ["unclear", true],
+      ["unclear", false],
+      [null, true],
+    ] as const)
+      expect(contradictsReading(verdict, passed)).toBe(false)
   })
 })

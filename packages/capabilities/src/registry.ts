@@ -7,6 +7,7 @@
  * route or reader it covers. Nothing else has to change.
  */
 import {
+  EXPERIMENT_FOLLOWED,
   EXPERIMENT_SLUG,
   EXPERIMENT_STATUSES,
   EXPERIMENT_VERDICTS,
@@ -77,6 +78,8 @@ const newYorkDay = (what: string) =>
     .describe(
       `${what} A day in New York, as 2026-11-30. Left out, there is no end on this side.`
     )
+/** The registry began on the last day of 2026, and the files before it got no line after this day (the owner's decision of 1 January 2027). */
+const LAST_OLD_DAY = "2027-01-01"
 const experimentSlug = (what: string) =>
   z
     .string()
@@ -106,6 +109,51 @@ const experimentLinks = z
       .describe("The addresses of the runs that worked it out."),
   })
   .describe("Where the rest about the experiment is.")
+const experimentVariation = z
+  .record(
+    z.string().min(1).max(80),
+    z.union([z.string().max(400), z.number(), z.boolean()])
+  )
+  .refine((variation) => Object.keys(variation).length <= 40, {
+    error: "A variation has 40 keys at most.",
+  })
+  .refine((variation) => sameVariationKeys(variation).length === 0, {
+    error:
+      "Two keys of the variation differ only in capitals or spaces. Use one of them.",
+  })
+  .describe(
+    'What sets this experiment apart from the others on its subject, as a flat object of texts, numbers and yes or no: {"exit":"bid<=65","delaySeconds":1}.'
+  )
+const experimentData = z
+  .strictObject({
+    source: experimentText(200).describe(
+      "Which data it reads, by the name that the other experiments use for it."
+    ),
+    from: experimentDay("The first day it reads."),
+    to: experimentDay("The last day it reads."),
+  })
+  .describe("The data that the experiment reads.")
+const experimentImport = z
+  .strictObject({
+    file: experimentText(300).describe(
+      "The path in the private data repository."
+    ),
+    line: z.int().min(1).max(100_000),
+    date: z.iso
+      .date()
+      .refine((day) => day <= LAST_OLD_DAY, {
+        error: `The old record ends on ${LAST_OLD_DAY}. Register what began later with experiment_register.`,
+      })
+      .describe("The day of the record in UTC, as 2026-12-30."),
+    partOf: experimentSlug(
+      "The id of the study that this line is one variant of."
+    ).optional(),
+    fromSealedWeeks: z
+      .boolean()
+      .optional()
+      .describe("Its result rests on the weeks that are shut for agents."),
+  })
+  .describe("Where it stands in the old record.")
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
@@ -468,9 +516,9 @@ export const CAPABILITIES = {
     }),
   }),
   lab_read: capability({
-    title: "Read the lab",
+    title: "Read the odds of the Lab",
     description:
-      "The score of every source of odds and how much weight past results give to ktrader's own.",
+      "What the Odds tab of the Lab shows: the score of every source of odds and how much weight past results give to ktrader's own.",
     needs: "journal",
     effect: "read",
     input: nothing,
@@ -556,6 +604,21 @@ export const CAPABILITIES = {
         .enum(["paper", "real"])
         .optional()
         .describe("Paper or real money alone. Left out: both."),
+    }),
+  }),
+  strategy_catalog: capability({
+    title: "List the catalog's strategies",
+    description:
+      "What the Strategies tab of the Lab shows: the strategies of the code catalog, with every version, its rule in words and whether the owner deleted it, and no result. strategies_list ranks them by results, and strategy_read has those of one version.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      id: z
+        .string()
+        .regex(/^[a-z0-9-]{1,60}$/)
+        .nullable()
+        .default(null)
+        .describe("One strategy, as learned-odds. Null for all."),
     }),
   }),
   strategy_read: capability({
@@ -743,7 +806,7 @@ export const CAPABILITIES = {
   experiments_list: capability({
     title: "List experiments",
     description:
-      'Every research experiment that was registered, the one registered last first: its id, title, subject, hypothesis, what set it apart from the others on its subject, the data it read, how it stands, its verdict, the first lines of its result and of how likely luck alone does as well, and when it was registered. "subjects" counts the experiments on each subject, whatever you ask for. Call it before you plan any study, with the subject or a word of the question, so that nothing is tested twice. experiment_read has one of them whole. It answers with a page and with "older" for the next one.',
+      'Every research experiment that was registered, the one registered last first: its id, title, subject, hypothesis, what set it apart from the others on its subject, the data it read, how it stands, its verdict, the first lines of its result and of how likely luck alone does as well, its growth in percent a day, what followed from it, and when it was registered and how. "imported" says that one comes from the record before the registry, with its file and line: its words were not written down before its result. "subjects" counts the experiments on each subject, whatever you ask for. Call it before you plan any study, with the subject or a word of the question, so that nothing is tested twice. experiment_read has one of them whole. It answers with a page and with "older" for the next one.',
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -759,6 +822,15 @@ export const CAPABILITIES = {
       subject: experimentSlug("Only experiments on this subject.").optional(),
       status: z.enum(EXPERIMENT_STATUSES).optional(),
       verdict: z.enum(EXPERIMENT_VERDICTS).optional(),
+      repeated: z
+        .boolean()
+        .optional()
+        .describe(
+          "true for those only that somebody asked to register again and was refused."
+        ),
+      partOf: experimentSlug(
+        "Only the lines of this study of the old record."
+      ).optional(),
       before: z
         .string()
         .max(2_000)
@@ -796,30 +868,8 @@ export const CAPABILITIES = {
       subject: experimentSlug(
         "The short, stable name of the thing under test, such as above-98 or order-book. Experiments of one kind share it: use the one that experiments_list shows for them."
       ),
-      variation: z
-        .record(
-          z.string().min(1).max(80),
-          z.union([z.string().max(400), z.number(), z.boolean()])
-        )
-        .refine((variation) => Object.keys(variation).length <= 40, {
-          error: "A variation has 40 keys at most.",
-        })
-        .refine((variation) => sameVariationKeys(variation).length === 0, {
-          error:
-            "Two keys of the variation differ only in capitals or spaces. Use one of them.",
-        })
-        .describe(
-          'What sets this experiment apart from the others on its subject, as a flat object of texts, numbers and yes or no: {"exit":"bid<=65","delaySeconds":1}.'
-        ),
-      data: z
-        .strictObject({
-          source: experimentText(200).describe(
-            "Which data it reads, by the name that the other experiments use for it."
-          ),
-          from: experimentDay("The first day it reads."),
-          to: experimentDay("The last day it reads."),
-        })
-        .describe("The data that the experiment reads."),
+      variation: experimentVariation,
+      data: experimentData,
       links: experimentLinks.optional(),
       seen: z
         .array(z.string().max(80))
@@ -833,7 +883,7 @@ export const CAPABILITIES = {
   experiment_record_result: capability({
     title: "Write down how an experiment stands",
     description:
-      "Changes the status of an experiment, and with it its verdict, its result, how likely luck alone does as well, and its links. What is left out stays as it is, and links are added to those that are there. An experiment that is done needs a verdict and a result, or it is refused and nothing changes.",
+      "Changes the status of an experiment, and with it its verdict, its result, its growth in percent a day, how likely luck alone does as well, what followed from it, and its links. What is left out stays as it is, and links are added to those that are there. An experiment that is done needs a verdict and a result, or it is refused and nothing changes.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -859,8 +909,81 @@ export const CAPABILITIES = {
         .describe(
           "How likely luck alone does as well, after all versions tried."
         ),
+      percentADay: z
+        .number()
+        .min(-100)
+        .max(100_000)
+        .optional()
+        .describe(
+          "The result as growth of an account, in percent a day: 0.5 is half a percent. Leave it out when it was not measured so. Never a balance."
+        ),
+      followed: z
+        .strictObject({
+          kind: z.enum(EXPERIMENT_FOLLOWED),
+          what: experimentText(200)
+            .optional()
+            .describe("The id of the candidate, the version or the change."),
+        })
+        .optional()
+        .describe(
+          "What came of it: a candidate, a version of a strategy, another change, or nothing."
+        ),
       links: experimentLinks.optional(),
     }),
+  }),
+  experiment_import: capability({
+    title: "Bring in the old record of experiments",
+    description:
+      "Brings experiments from before the registry into it, each with the file, the line and the day it was written down. It is for that old record only, which ends on 1 January 2027: register everything else with experiment_register. experiments adds what the registry does not have, and marks gives the file and line to one that it has already, whose words stay. All of it is brought in, or nothing when one of them stands in the way. What is there with the same file and line is passed over, so sending it twice adds nothing.",
+    needs: "backtest",
+    effect: "record",
+    input: z
+      .strictObject({
+        experiments: z
+          .array(
+            z
+              .strictObject({
+                id: experimentSlug("A short name for it."),
+                title: experimentText(200),
+                question: experimentText(2_000),
+                hypothesis: experimentText(1_000).describe(
+                  "As it was written. Where none was, the question."
+                ),
+                subject: experimentSlug("The subject of its study."),
+                variation: experimentVariation,
+                data: experimentData,
+                status: z.enum(EXPERIMENT_STATUSES),
+                verdict: z.enum(EXPERIMENT_VERDICTS).nullable(),
+                result: experimentText(20_000).nullable(),
+                luck: experimentText(2_000).nullable(),
+                links: experimentLinks.default({}),
+                imported: experimentImport,
+              })
+              .refine(
+                ({ status, verdict, result }) =>
+                  status !== "done" || (verdict !== null && result !== null),
+                {
+                  error:
+                    "An experiment that is done needs a verdict and a result.",
+                }
+              )
+          )
+          .max(50)
+          .default([]),
+        marks: z
+          .array(
+            z.strictObject({
+              id: experimentSlug("The id of an experiment that is there."),
+              imported: experimentImport,
+            })
+          )
+          .max(100)
+          .default([]),
+      })
+      .refine(
+        ({ experiments, marks }) => experiments.length + marks.length > 0,
+        { error: "Send experiments, marks or both." }
+      ),
   }),
 
   /* The bots */
@@ -993,6 +1116,7 @@ export const CAPABILITIES = {
       "Sets how much of the capital each bot with real money uses. All shares make up 100 percent. A bot that is left out keeps its proportion in what is left. The capital is shared among the bots in the same account at Kalshi, in the proportions of their shares: one that is off, or in another account, leaves its share to those that are on there.",
     needs: "practice_bot",
     effect: "setting",
+    actsOn: "several",
     input: z.strictObject({
       ...why,
       shares: z
@@ -1211,7 +1335,7 @@ export const CAPABILITIES = {
     description:
       "Changes how much a bot puts into each trade and, on paper, opens a new account. What is left out stays.",
     needs: "practice_bot",
-    effect: "setting",
+    effect: "power",
     input: z.strictObject({
       ...why,
       bot,
@@ -1251,7 +1375,7 @@ export const CAPABILITIES = {
     description:
       "Tells a bot with real money in which account at Kalshi it trades. bot_status lists them under kalshiAccounts: balanceDollars is all predictions cash there. Of that, cashDollars is on the exchange where the bot trades, and cashElsewhereDollars on Kalshi's other exchanges, where no order of the bot can use it yet. A bot that is on ends its run and goes on there in a new one. Refused while it has orders, or contracts without a result, in the account that it is in.",
     needs: "practice_bot",
-    effect: "setting",
+    effect: "power",
     input: z.strictObject({
       ...why,
       bot,
@@ -1268,6 +1392,7 @@ export const CAPABILITIES = {
       "Starts the bot on paper on the fixed paper run, which judges the strategy. One that is under way goes on.",
     needs: "practice_bot",
     effect: "power",
+    actsOn: "paper",
     input: z.strictObject({ ...why }),
   }),
   bot_assign_strategy: capability({
@@ -1275,7 +1400,7 @@ export const CAPABILITIES = {
     description:
       "Puts a strategy on duty for a bot. strategies_list has the K Profit Score and the K Safety Score of each. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
-    effect: "strategy",
+    effect: "power",
     input: z.strictObject({ ...why, bot, strategy, onPlan }),
   }),
   bot_assign_strategies: capability({
@@ -1283,7 +1408,7 @@ export const CAPABILITIES = {
     description:
       "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
-    effect: "strategy",
+    effect: "power",
     input: z.strictObject({ ...why, bot, strategies, onPlan }),
   }),
   bot_start_over: capability({
@@ -1327,6 +1452,7 @@ export const CAPABILITIES = {
       "Moves both bots to a version that is ready on their server. bot_status lists the ready ones.",
     needs: "practice_bot",
     effect: "power",
+    actsOn: "several",
     input: z.strictObject({
       ...why,
       commit: z.string().regex(/^[0-9a-f]{40}$/),
@@ -1374,7 +1500,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: how many false alarms a year the watch aims at, and whether a sign in doubt sends a mail.",
+      "The settings kept in the account: how many false alarms a year the watch aims at, and whether a sign in doubt sends a mail. defaults has what goes for one that is not saved.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1577,6 +1703,20 @@ export const CAPABILITIES = {
         "shepherd",
         "underlying-values",
       ]),
+    }),
+  }),
+  record_read: capability({
+    title: "Read who changed what",
+    description:
+      "The record of changes, newest first: when, whether a person or an agent, what was asked for and what came of it. The record of the account has settings, own prices, saved rules, deleted strategies, deleted runs and what agents changed besides. The record of a bot has its commands, and the record bots what was done to the list of bots, both from January 2027 on: bot_history and bots_list have the older ones too. An agent goes by the name that it gave itself. It only grows, and isWhole says whether a line was changed or taken out.",
+    needs: "signed_in",
+    effect: "read",
+    input: z.strictObject({
+      of: z
+        .union([z.enum(["account", "bots"]), bot])
+        .default("account")
+        .describe("account, bots for the list of bots, or the id of a bot."),
+      most: z.int().min(1).max(200).default(40),
     }),
   }),
   changes_list: capability({

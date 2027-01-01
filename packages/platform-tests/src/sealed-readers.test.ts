@@ -135,7 +135,11 @@ const READERS: Readonly<
   },
   "apps/web/server/capabilities/store.ts": {
     uses: ["store.list"],
-    seal: "open: the log of what agents changed. `records.ts` withholds the result of a look in it",
+    seal: "open: the log of what agents changed. `sealed-changes.ts` withholds results in it",
+  },
+  "apps/web/server/record/record.ts": {
+    uses: ["store.list"],
+    seal: "open: who changed what, no market data and no result of a test",
   },
   "apps/web/server/shepherd/store.ts": {
     uses: ["store.list"],
@@ -233,11 +237,22 @@ describe("what a capability can read", () => {
     expect(
       filesIn("apps/web/app")
         .concat(filesIn("apps/web/lib"), filesIn("apps/web/server"))
-        .filter((path) => /(?<!=== |\| )"person"/.test(codeOf(path)))
+        .filter((path) =>
+          (WHO_CHANGED.includes(path)
+            ? /(?<!=== |\| |kind: )"person"/
+            : /(?<!=== |\| )"person"/
+          ).test(codeOf(path))
+        )
     ).toEqual(PERSONS)
     expect(files).not.toContain("apps/web/app/flow/kept.ts")
   })
 })
+
+/** Here `kind: "person"` says in the record of changes who made one, which is another thing than who reads history. */
+const WHO_CHANGED = [
+  "apps/web/app/bot/api.ts",
+  "apps/web/server/record/giver.ts",
+]
 
 /** Who makes a person of the one who asks: routes and pages that let in the signed-in owner and nobody else. */
 const PERSONS = [

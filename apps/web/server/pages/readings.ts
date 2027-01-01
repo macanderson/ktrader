@@ -60,6 +60,7 @@ import { readContract, readTrading } from "@/app/trading/load"
 import { readSetup } from "@/lib/backtest/server/service"
 import { lockedFields } from "@/lib/settings/access"
 import { fieldsOf, findPage } from "@/lib/settings/registry"
+import { readLabStrategies, readLabStrategy } from "@/lib/lab/strategies/load"
 import { missingSettings, type SettingId } from "@/lib/setup"
 
 import type { MissingSetting } from "@ktrader/ui/kit/setup-notice"
@@ -265,6 +266,7 @@ export const READINGS = {
       text: orNull(isId),
       subject: orNull(isId),
       status: orNull(isStatus),
+      partOf: orNull(isId),
       before: orNull(isId),
     }),
     async (asked) => {
@@ -320,6 +322,20 @@ export const READINGS = {
       cachedScores(sample, quarter)
     )
     return { sample, read }
+  }),
+
+  /** The strategies of the catalog for the Lab. Null for an account without bots. */
+  labStrategies: reading(isNothing, async () => {
+    const tools = await botTools("paper")
+    if (!can(tools.viewer, "practice_bot")) return null
+    return { sample: tools.sample, ...(await readLabStrategies(tools)) }
+  }),
+
+  /** One of them. `found` is null when the catalog has none with this id. */
+  labStrategy: reading(isId, async (id) => {
+    const tools = await botTools("paper")
+    if (!can(tools.viewer, "practice_bot")) return null
+    return { sample: tools.sample, ...(await readLabStrategy(id, tools)) }
   }),
 
   news: reading(isNothing, async () => {

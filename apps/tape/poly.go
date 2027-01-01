@@ -41,6 +41,7 @@
 //   - The assets of one market are on one connection, unless the match list named one later and that
 //     connection was full. Then a frame that names both, such as `market_resolved`, is on both.
 //   - `poly-events`: see poly_events.go.
+//   - `poly-match`: the rows of the match list, as the matcher wrote them. See poly_match.go.
 //
 // Settings: TAPE_BUCKET, AWS_REGION, TAPE_DIR as for Kalshi. TAPE_POLY_MATCH is the file with
 // the match list (poly_match.go). TAPE_POLY_ASSETS is the number of assets on one connection,
@@ -158,6 +159,8 @@ func recordPolyUntil(ctx context.Context, set polySettings) error {
 		running.Go(func() { write(l.name, l.frames) })
 		running.Go(func() { write(l.wholeName, l.whole) })
 	})
+	hub.rows = make(chan frame, queueLength)
+	running.Go(func() { write(polyMatch, hub.rows) })
 	hub.memory = filepath.Join(set.dir, "poly-followed.jsonl")
 	events := newPolyLister(set.events, hub.followed)
 	running.Go(func() { events.run(ctx, polyListEvery) })

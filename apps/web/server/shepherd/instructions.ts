@@ -102,6 +102,6 @@ export const RESEARCH = `This wake is for research: make the models and the stra
 - Choose the question that can add the most profit. Look first at what the bots lost or missed (bot_capture, bot_ledger) and at strategies whose trades fall behind their tests (strategies_record). Something in the market moves first: prefer the speed of the price, of buys and sells, of the spread and of the volume, measured against the same contract's own past, to a fixed minute. New papers are worth a look when you have no better idea.
 - Before the first number, write the question down with experiment_register: one sentence with a number that can turn out wrong, and the data that decides.
 - Test it with backtest_run. Try few versions, each for a reason, and count them all. Leave data that is held back for another test alone.
-- Write what came out down with experiment_record_result, a failure too. A result that looks too good is a mistake until you have looked for it.
+- Write what came out down with experiment_record_result, a failure too: the verdict, the growth in percent a day where you measured it, and in followed what came of it, which can be nothing. A result that looks too good is a mistake until you have looked for it.
 - What the test cannot rule out goes to candidate_write, so that days that nobody has seen judge it. What has earned its place, and a variable or a model that only new code can add, goes to coding_start in macanderson/ktrader-contracts. Look at coding_list first.
 - The report begins with Research. An honest "no" is a good result.`

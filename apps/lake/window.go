@@ -31,8 +31,12 @@ import (
 const fastFromTable = `CREATE TABLE IF NOT EXISTS lake_load.fast_from (name String, first Date, at DateTime64(9, 'UTC')) ENGINE = MergeTree ORDER BY (name, at)`
 
 // firstFast is the first day whose files lie in a table's fast part: the newest `days` days,
-// the window's own day included. With 0 days it is the day after, and nothing lies there.
+// the window's own day included. With 0 days it is the day after, and nothing lies there. A table
+// that is `whole` holds every day.
 func (l *loader) firstFast(t table) time.Time {
+	if t.whole {
+		return time.Unix(0, 0).UTC()
+	}
 	days := l.set.fastDays
 	if t.book {
 		days = l.set.fastBookDays
@@ -73,22 +77,20 @@ func (l *loader) window(ctx context.Context) error {
 		return err
 	}
 	changed := false
-	for _, s := range l.sources {
-		for _, t := range s.tables {
-			noted, known := from[t.name]
-			changed = changed || !known || !noted.Equal(l.firstFast(t))
-			if known && !noted.After(l.firstFast(t)) {
-				continue
-			}
-			days, err := l.fill(ctx, t, noted, known)
-			if err != nil {
-				return fmt.Errorf("filling the fast table of %s: %w", t.name, err)
-			}
-			// A table that took long is not filled again by the next start.
-			if days > 0 {
-				if err := l.noteFastFrom(ctx, []table{t}); err != nil {
-					return err
-				}
+	for _, t := range l.tables() {
+		noted, known := from[t.name]
+		changed = changed || !known || !noted.Equal(l.firstFast(t))
+		if known && !noted.After(l.firstFast(t)) {
+			continue
+		}
+		days, err := l.fill(ctx, t, noted, known)
+		if err != nil {
+			return fmt.Errorf("filling the fast table of %s: %w", t.name, err)
+		}
+		// A table that took long is not filled again by the next start.
+		if days > 0 {
+			if err := l.noteFastFrom(ctx, []table{t}); err != nil {
+				return err
 			}
 		}
 	}
@@ -98,11 +100,7 @@ func (l *loader) window(ctx context.Context) error {
 	// Before `trim`: a note that still named a day which is off the fast disk would keep a later
 	// start with a wider window from filling it.
 	if changed {
-		var all []table
-		for _, s := range l.sources {
-			all = append(all, s.tables...)
-		}
-		if err := l.noteFastFrom(ctx, all); err != nil {
+		if err := l.noteFastFrom(ctx, l.tables()); err != nil {
 			return err
 		}
 	}
@@ -176,14 +174,12 @@ func (l *loader) trim(ctx context.Context) error {
 		return err
 	}
 	for _, part := range old {
-		for _, s := range l.sources {
-			for _, t := range s.tables {
-				if part.Table != t.name+"_fast" || part.ID >= l.firstFast(t).Format("20060102") {
-					continue
-				}
-				if err := l.db.run(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION ID %s", part.Database, name(part.Table), text(part.ID))); err != nil {
-					return err
-				}
+		for _, t := range l.tables() {
+			if part.Table != t.name+"_fast" || part.ID >= l.firstFast(t).Format("20060102") {
+				continue
+			}
+			if err := l.db.run(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION ID %s", part.Database, name(part.Table), text(part.ID))); err != nil {
+				return err
 			}
 		}
 	}

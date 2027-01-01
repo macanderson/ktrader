@@ -1,4 +1,4 @@
-/** `strategies_list` and `strategy_read` as the agent, MCP, the command line and HTTP get them. */
+/** `strategies_list`, `strategy_read` and `strategy_catalog` as the agent, MCP, the command line and HTTP get them. */
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { KScores } from "@ktrader/core/account"
 import { SCORING } from "@ktrader/core/sim/scoring"
@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { BotSide } from "../../app/bot/side"
 import { publishSample, sampleDays } from "../../lib/backtest/testing"
+import { readLabStrategies } from "../../lib/lab/strategies/load"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 import { invokeWithWhy as invoke } from "../testing/invoke"
 
@@ -84,7 +85,7 @@ beforeEach(() => {
   asker = { viewer: OWNER, tools, via: "mcp", conversation: null }
 })
 async function outcomeOf(
-  name: "strategies_list" | "strategy_read",
+  name: "strategies_list" | "strategy_read" | "strategy_catalog",
   input: object
 ) {
   const answer = await invoke(name, input, asker)
@@ -529,4 +530,18 @@ it("says of a strategy whether it improves, and week by week what it made", asyn
   expect(shut?.bestFirst.find((one) => one.ref === ref)?.trend).toBe(
     "too early to say"
   )
+})
+
+describe("strategy_catalog", () => {
+  it("tells what the Strategies tab of the Lab shows, all or one", async () => {
+    const all = await readLabStrategies(await tools.bot("paper"))
+    expect((await outcomeOf("strategy_catalog", {})).value).toEqual(all)
+    const [first] = all.strategies
+    expect(
+      (await outcomeOf("strategy_catalog", { id: first?.id })).value
+    ).toEqual({ found: first, problems: [] })
+    expect(await invoke("strategy_catalog", { id: "no-such" }, asker)).toEqual(
+      expect.objectContaining({ status: 404 })
+    )
+  })
 })

@@ -795,7 +795,7 @@ describe("a turn of learning by the bot's server", () => {
     expect(await textsIn(store)).toEqual(before)
   })
 
-  it("never asks Kalshi faster than the jobs do", async () => {
+  it("never asks Kalshi faster than the first pace of the jobs, however well Kalshi answers", async () => {
     vi.useFakeTimers({ now: NOW })
     const kalshi = kalshiAnswers()
     vi.stubGlobal("fetch", kalshi.fetch)
