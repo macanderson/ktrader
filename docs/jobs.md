@@ -1219,7 +1219,7 @@ Notes for whoever wires a page:
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
   by dollars. `loadFlowHistory` covers 30 New York trading days, today included,
   so its totals and its days are about the same markets.
-- **The sealed weeks.** Bitcoin's 15-minute markets that closed after 6 December 2026,
+- **The sealed weeks.** Markets on Bitcoin's price that run 15 minutes or less, also those with Bitcoin among several coins (`jobs/seal-series.ts`), that closed after 6 December 2026,
   00:00 UTC, are kept for one test of the strategy. The owner's decision of 1 January 2027:
   "Keep Bitcoin 15-minute data from 6 December sealed for all agents until the January test has
   run and its result is recorded." (No ADR number: cloud session.) `jobs/seal.ts` is the one
@@ -1241,6 +1241,11 @@ Notes for whoever wires a page:
     and made, the coin's index, and Bitcoin's hourly contracts.
   - **To lift it,** a pull request writes the result of the January test into
     `packages/live/src/jobs/seal-lifted.ts`. No date does it.
+  - Which series that is, a row of `series-rows.ts` says, and the name of the series where there is
+    none. A name that leaves it open counts as sealed. One that says neither a price nor a length is
+    looked up by `market_read` and `chart_draw`: a market that ran 15 minutes or less is refused.
+  - Beside a sum of money that lacks the sizes of order books, the Backtest page and the capabilities
+    say that it is too large (`apps/web/lib/backtest/left-out-sizes.ts`).
   - A new capability that reads history fails `packages/platform-tests/src/sealed-readers.test.ts`
     until it goes through the seal.
 - **How the readers leave them out.** `loadJournal`, `loadScores`, `loadRecentJournal`,

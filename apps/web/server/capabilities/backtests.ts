@@ -122,7 +122,7 @@ const plainDataset = (one: DatasetView) => ({
               )
                 ? SEALED_WORDS
                 : run.end.account
-                  ? plainMoney(run.end.account)
+                  ? plainMoney(run.end.account, one.info.id)
                   : null,
             }
           : (run.end?.problem ??
@@ -253,8 +253,8 @@ export const accountOf = ({
       : qtyToContracts(qtyFromContracts(mostContracts)),
 })
 
-const plainAccount = (made: AccountResult) => ({
-  ...plainMoney(runMoneyOf(made)),
+const plainAccount = (made: AccountResult, datasetId: string) => ({
+  ...plainMoney(runMoneyOf(made), datasetId),
   size: sizingSentence(made.settings.money.sizing),
   bounds: boundsSentence(made.settings.money),
   followsItsEdge: followsSentence(made.settings.money) || null,
@@ -331,7 +331,7 @@ export function plainResult(
       month,
       ...plainStats(stats),
     })),
-    account: made ? plainAccount(made) : (noMoney ?? null),
+    account: made ? plainAccount(made, dataset.id) : (noMoney ?? null),
     checks:
       checks === undefined
         ? null

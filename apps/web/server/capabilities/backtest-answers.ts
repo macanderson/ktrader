@@ -32,7 +32,14 @@ import { readRecord } from "../../lib/backtest/server/record"
 import { type Answer, isObject, type Refusal } from "../http"
 
 import { no, yes } from "./handler"
-import { at, inCents, plainMoney, plainRule, plainStats } from "./plain"
+import {
+  at,
+  inCents,
+  plainMoney,
+  plainRule,
+  plainStats,
+  sizesField,
+} from "./plain"
 
 /** How long after its end a run may still be putting its answer away. More than a slow write takes. */
 const KEEPING_MS = 60_000
@@ -126,7 +133,8 @@ const brokeOff = (isLockedLook: boolean): Answer<never> =>
 const fromRecord = (
   { id, rule, locked }: RunView,
   { stats, verdict, account }: Extract<RunEnd, { kind: "result" }>,
-  tried: number
+  tried: number,
+  datasetId: string
 ): Answer<object> =>
   yes({
     state: "done",
@@ -136,11 +144,26 @@ const fromRecord = (
     verdict,
     ...plainTries(stats, triesBar(stats, tried), verdict),
     all: plainStats(stats),
-    account: account ? plainMoney(account) : null,
+    account: account ? plainMoney(account, datasetId) : null,
     isSaved: true,
     leftOut:
       "The whole answer could not be kept, and this is what the record of runs has. Which days were tested, the halves, the months, the checks and the rest of the account are missing.",
   })
+
+/** A kept answer from before 1 January 2027, 12:00 UTC does not say that its sums are too large. */
+const withSizesField = (
+  answer: Answer<object>,
+  datasetId: string
+): Answer<object> =>
+  answer.ok &&
+  "account" in answer.value &&
+  typeof answer.value.account === "object" &&
+  answer.value.account !== null
+    ? yes({
+        ...answer.value,
+        account: { ...sizesField(datasetId), ...answer.value.account },
+      })
+    : answer
 
 /** The answer of a run whose sums of money rest on sealed order books. What a contract made does not. */
 const withoutMoney = (answer: Answer<object> | null): Answer<object> =>
@@ -184,11 +207,13 @@ export async function readAnswer(
     return withoutMoney(value.answer)
   const isOver = now >= value.cutOffTs
   if (value.answer)
-    return value.isChecking && !isOver ? atWork(value) : value.answer
+    return value.isChecking && !isOver
+      ? atWork(value)
+      : withSizesField(value.answer, value.datasetId)
   if (!isOver && (end === null || now < end.ts + KEEPING_MS))
     return atWork(value)
   if (recorded && end?.kind === "result")
-    return fromRecord(recorded, end, value.tried)
+    return fromRecord(recorded, end, value.tried, value.datasetId)
   if (end?.kind === "problem") return no(422, "no_result", end.problem)
   return brokeOff(recorded?.locked ?? false)
 }
