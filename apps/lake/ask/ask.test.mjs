@@ -356,6 +356,37 @@ async function rows(may, sql, ...args) {
         .map((line) => line.split("\t"))
 }
 
+/**
+ * The program on the server with a request as it stands, past `lake`: what a role sends that starts its
+ * document by hand. `logins` is the folder of the passwords that the program's user can read.
+ */
+const answer = (logins, request) =>
+  run(join(here, "answer.sh"), [request], {
+    env: {
+      PATH: process.env.PATH,
+      CLICKHOUSE: clickhouse,
+      CLICKHOUSE_PORT: port,
+      LAKE_LOGINS: logins,
+    },
+  }).then(
+    ({ stdout }) => ({ code: 0, stdout }),
+    ({ code, stdout }) => ({ code, stdout })
+  )
+const packed = (text) => Buffer.from(text).toString("base64")
+/** A request in the form that `lake` sends. `values` are `<name>=<value>` for `{<name>:<type>}`. */
+const requestOf = (
+  sql,
+  { purpose = PURPOSE, format = "TSV", values = [] } = {}
+) =>
+  ["1", sql, purpose, format, "lake", ...values]
+    .map((part, at) => (at === 0 ? part : packed(part)))
+    .join(".")
+/** What lies between the two marks of an answer. */
+const unpacked = (stdout) =>
+  execFileSync("gzip", ["--decompress"], {
+    input: Buffer.from(stdout.split("\n").slice(2, -2).join(""), "base64"),
+  }).toString()
+
 /** Every table and view of the server that names a market, whatever it is called. */
 async function relations() {
   const text = await boss(
@@ -545,24 +576,7 @@ test("the role on AWS decides the login, and no word of the command does", async
 })
 
 test("the program on the server never asks as loader, and refuses a user without a login", async () => {
-  const answer = (logins, request) =>
-    run(join(here, "answer.sh"), [request], {
-      env: {
-        PATH: process.env.PATH,
-        CLICKHOUSE: clickhouse,
-        CLICKHOUSE_PORT: port,
-        LAKE_LOGINS: logins,
-      },
-    }).then(
-      ({ stdout }) => ({ code: 0, stdout }),
-      ({ code, stdout }) => ({ code, stdout })
-    )
-  const packed = (text) => Buffer.from(text).toString("base64")
-  const request = `1.${packed("SELECT currentUser()")}.${packed(PURPOSE)}.${packed("TSV")}.${packed("lake")}`
-  const unpacked = (stdout) =>
-    execFileSync("gzip", ["--decompress"], {
-      input: Buffer.from(stdout.split("\n").slice(2, -2).join(""), "base64"),
-    }).toString()
+  const request = requestOf("SELECT currentUser()")
 
   const onlyLoader = join(folder, "logins", "loader")
   mkdirSync(onlyLoader)
@@ -669,6 +683,100 @@ test("a question arrives as it was written, with its parameters, and writes no f
     !existsSync(file) || readFileSync(file).length === 0,
     "INTO OUTFILE wrote a file on the server"
   )
+})
+
+test("no purpose, question or value is taken as an option of ClickHouse's own program", async () => {
+  // ClickHouse's client reads a word that begins with a dash as an option of its own, also where the
+  // value of another option is due. `--pager` runs a command as the user of the machine, `-h<host>` sends
+  // the login's password to another machine, `--queries-file` reads a file of that user.
+  const mark = join(folder, "option-ran")
+  const file = join(folder, "option.sql")
+  writeFileSync(file, "SELECT 'the file was read'")
+  const hostile = [
+    `--pager=sh -c 'touch ${mark}; cat'`,
+    `--pager=touch ${mark}`,
+    "-hmade-up-host.invalid",
+    "--host=made-up-host.invalid",
+    "--user=loader",
+    `--queries-file=${file}`,
+    "--config-file=/dev/null",
+    "--format=Null",
+    "--",
+    "-",
+  ]
+  const logins = join(folder, "logins", "author")
+  for (const word of hostile) {
+    // As the purpose it is the purpose, and the server says so.
+    const asPurpose = await answer(
+      logins,
+      requestOf("SELECT getSetting('log_comment') AS purpose", {
+        purpose: word,
+        format: "JSONEachRow",
+      })
+    )
+    assert.ok(
+      !existsSync(mark),
+      `the purpose ${word} ran as a command on the server`
+    )
+    assert.equal(
+      asPurpose.code,
+      0,
+      `purpose ${word}: ${unpacked(asPurpose.stdout)}`
+    )
+    assert.deepEqual(JSON.parse(unpacked(asPurpose.stdout)), { purpose: word })
+    // As a value it is the value.
+    const asValue = await answer(
+      logins,
+      requestOf("SELECT {v:String} AS v", {
+        format: "JSONEachRow",
+        values: [`v=${word}`],
+      })
+    )
+    assert.equal(asValue.code, 0, `value ${word}: ${unpacked(asValue.stdout)}`)
+    assert.deepEqual(JSON.parse(unpacked(asValue.stdout)), { v: word })
+    // As the head of a question it is SQL: a comment after two dashes, and otherwise a mistake.
+    const asQuestion = await answer(logins, requestOf(`${word}\nSELECT 1`))
+    assert.deepEqual(
+      [
+        asQuestion.code,
+        unpacked(asQuestion.stdout).replace(/^Code: 62\b[^]*/, "SYNTAX_ERROR"),
+      ],
+      word.startsWith("--") ? [0, "1\n"] : [1, "SYNTAX_ERROR"],
+      `question ${word}`
+    )
+    // Alone it is a question without a statement. Whatever the server says to that, no file is read.
+    const alone = await answer(logins, requestOf(word))
+    assert.notEqual(alone.code, 2, `question ${word} alone`)
+    assert.doesNotMatch(unpacked(alone.stdout), /the file was read/)
+  }
+  // The same through the whole way, as both logins: `lake`, the session's document and the program.
+  for (const may of ["author", "judge"]) {
+    const purpose = hostile[0]
+    const got = await ask(
+      may,
+      [
+        "SELECT currentUser() AS login, getSetting('log_comment') AS purpose",
+        "--format",
+        "JSONEachRow",
+      ],
+      { purpose }
+    )
+    assert.equal(got.code, 0, got.err)
+    assert.deepEqual(JSON.parse(got.text), { login: may, purpose })
+  }
+  assert.ok(
+    !existsSync(mark),
+    "a word of a request ran as a command on the server"
+  )
+  // A question may begin with a comment, as the files of ../reference/sql do.
+  const commented = await ask("author", [
+    "-- why this is asked\nSELECT 1",
+    "--format",
+    "TSV",
+  ])
+  assert.deepEqual([commented.code, commented.text], [0, "1\n"], commented.err)
+  const option = await ask("author", ["SELECT 1", "--pager=cat"])
+  assert.equal(option.code, 64)
 })
 
 test("the answer is a table with its names, another format, or a Parquet file with the same rows", async () => {
