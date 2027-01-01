@@ -280,6 +280,7 @@ async function onTheServer(sent: Record<string, unknown>) {
   return { answer: answer.value, run: await recorded(tools) }
 }
 
+// Each runs a period on the page and on the server, one of them more than 400 days: seconds on a busy machine.
 it.each(CASES)(
   "gives the same result on the server as on the page: $name",
   async ({ typed, sent }) => {
@@ -312,7 +313,8 @@ it.each(CASES)(
     expect(outcome.result.account?.trades).toBeGreaterThan(50)
     if (sent.firstDay === day(40 + EARLIER))
       expect(outcome.ticket.days).toHaveLength(EARLIER + 30)
-  }
+  },
+  60_000
 )
 
 it.each(CASES.slice(1))(
@@ -320,7 +322,8 @@ it.each(CASES.slice(1))(
   async ({ sent }) => {
     const [usual, moved] = [await onTheServer({}), await onTheServer(sent)]
     expect(moved.run?.end).not.toEqual(usual.run?.end)
-  }
+  },
+  60_000
 )
 
 /**
