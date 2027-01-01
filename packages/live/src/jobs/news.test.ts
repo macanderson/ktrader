@@ -8,8 +8,8 @@ import { describe, expect, it } from "vitest"
 
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
-import { newsDayDocument, readQuietTimes } from "../news-days"
-import { readNewsDocument, runNews } from "./news"
+import { keepNewsDays, newsDayDocument, readQuietTimes } from "../news-days"
+import { keepDayFromCopy, readNewsDocument, runNews } from "./news"
 import type { NewsRequest } from "./news"
 import { blobLike } from "./testing/market"
 
@@ -183,6 +183,129 @@ describe("runNews", () => {
       [NOW + 6 * HOUR, []],
     ])
     expect(await readQuietTimes(store, today + 1)).not.toBeNull()
+  })
+
+  it("knows a day that began before the offices were asked again, by the reading that held at its midnight", async () => {
+    const DAY = 24 * HOUR
+    const midnight = Date.UTC(2026, 11, 31)
+    const [eve, asksAgain] = [midnight - 5 * HOUR, midnight + HOUR]
+    const early = event("early", midnight + 30 * MINUTE)
+    const { request } = sources(
+      () => [],
+      () => [early]
+    )
+    const isKnown = async (store: DocumentStore, ts: number) =>
+      (await readQuietTimes(store, ts / DAY)) !== null
+
+    // As on 30 December 2026: what the job remembered was read before anybody kept the days.
+    const store = blobLike()
+    await runNews({ store, ...at(eve), ...request })
+    for (const day of ["2026-12-30", "2026-12-31"])
+      await store.remove([`news/days/${day}.json`])
+    await runNews({ store, ...at(asksAgain), ...request })
+    const isQuiet = await readQuietTimes(store, midnight / DAY)
+    expect(isQuiet?.(early.ts)).toBe(true)
+    expect(isQuiet?.(midnight)).toBe(false)
+
+    // The job stood still over two midnights, and the bots went by its last reading.
+    const still = blobLike()
+    await runNews({ store: still, ...at(eve), ...request })
+    await runNews({ store: still, ...at(asksAgain + DAY), ...request })
+    expect(await isKnown(still, midnight + DAY)).toBe(true)
+
+    // A reading says nothing of days that it does not reach.
+    const long = blobLike()
+    await runNews({ store: long, ...at(eve), ...request })
+    await runNews({ store: long, ...at(asksAgain + 20 * DAY), ...request })
+    expect(await isKnown(long, midnight + 5 * DAY)).toBe(true)
+    expect(await isKnown(long, midnight + 20 * DAY)).toBe(false)
+  })
+
+  it("takes the calendar of a past day from a copy only when that says what held at its midnight", async () => {
+    const DAY = 24 * HOUR
+    const midnight = Date.UTC(2026, 11, 31)
+    const place = midnight / DAY
+    const early = event("early", midnight + 30 * MINUTE)
+    const { request } = sources(
+      () => [],
+      () => [early]
+    )
+    const copyAt = async (...moments: number[]) => {
+      const source = blobLike()
+      for (const ts of moments)
+        await runNews({
+          store: source,
+          ...at(ts),
+          ...request,
+          pollNews: () =>
+            Promise.resolve({
+              items: [],
+              statuses: [ok("fed", ts)],
+              state: {
+                fed: {
+                  items: [],
+                  okTs: ts,
+                  error: null,
+                  failures: 0,
+                  nextTs: ts,
+                  etag: null,
+                  lastModified: null,
+                },
+              },
+            }),
+        })
+      const saved = await source.read("jobs/news.json")
+      return JSON.parse(new TextDecoder().decode(saved?.body)) as unknown
+    }
+    const good = await copyAt(midnight - 5 * HOUR, midnight + 30 * MINUTE)
+    const store = blobLike()
+    expect(await keepDayFromCopy(store, place, good)).not.toBeNull()
+    await keepNewsDays(store, midnight + HOUR, [])
+    for (const bad of [
+      {},
+      await copyAt(midnight - 5 * HOUR),
+      await copyAt(midnight + MINUTE),
+    ])
+      expect(await keepDayFromCopy(store, place, bad)).not.toBeNull()
+    expect(await readQuietTimes(store, place)).toBeNull()
+
+    expect(await keepDayFromCopy(store, place, good)).toBeNull()
+    const isQuiet = await readQuietTimes(store, place)
+    expect(isQuiet?.(early.ts)).toBe(true)
+    const { value } = await newsDayDocument(place).load(store)
+    expect(value?.readings.map(({ ts }) => ts)).toEqual([
+      midnight - 5 * HOUR,
+      midnight + HOUR,
+    ])
+  })
+
+  it("never files a reading under the moment of another when a day could not be kept", async () => {
+    const plain = blobLike()
+    let due = [event("cpi", NOW + 9 * HOUR)]
+    const { request } = sources(
+      () => [],
+      () => due
+    )
+    const refusing: DocumentStore = {
+      ...plain,
+      compareAndSwap: (name, ...rest) =>
+        name.startsWith("news/days/")
+          ? Promise.reject(new Error("The store refused."))
+          : plain.compareAndSwap(name, ...rest),
+    }
+    await runNews({ store: plain, ...at(NOW), ...request })
+    due = []
+    const second = NOW + 6 * HOUR
+    await runNews({ store: refusing, ...at(second), ...request })
+    await runNews({ store: plain, ...at(second + MINUTE), ...request })
+    const tomorrow = Math.floor(NOW / (24 * HOUR)) + 1
+    const { value } = await newsDayDocument(tomorrow).load(plain)
+    expect(
+      value?.readings.map(({ ts, events }) => [ts, events.length])
+    ).toEqual([
+      [NOW, 1],
+      [second + MINUTE, 0],
+    ])
   })
 
   it("saves the news that a bot goes by also when it could not keep the days, says so, and asks the offices again", async () => {

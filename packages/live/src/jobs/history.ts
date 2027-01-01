@@ -14,11 +14,12 @@
  * With the day goes the scheduled news that touches it, as the bots' calendar had it
  * (`news-days.ts`), unless nobody kept that for the whole day.
  *
- * Two things a day can get later. They stand beside everything else in it.
+ * Three things a day can get later. They stand beside everything else in it.
  * - The odds of the nightly numbers, when its coin had no night for it yet
  *   (`nightly-days.ts`). The trust in them begins with these days.
  * - For the hourly levels the strike of the 15-minute window that closes with each hour,
  *   when that window was not saved yet (`window-strikes.ts`).
+ * - The scheduled news, when the calendar of the day became known only after it was saved.
  *
  * "jobs/history.json" remembers how far each dataset has come.
  */
@@ -32,7 +33,7 @@ import {
   saveShard,
   updateDocument,
 } from "@ktrader/db"
-import { isMoment, orMissing, recordOf, shape } from "@ktrader/db/check"
+import { isMoment, isText, orMissing, recordOf, shape } from "@ktrader/db/check"
 import {
   BITCOIN,
   BITCOIN_15M,
@@ -50,7 +51,7 @@ import {
   RESULT_WAIT_MS,
   startFor,
 } from "../bars"
-import { readKnownEvents } from "../news-days"
+import { listNewsDays, readKnownEvents } from "../news-days"
 import { readNightsState } from "../nights"
 import { beginNightlyTrust } from "../trust"
 import { KALSHI_LEASE, takeTurns, TurnLost } from "./lease"
@@ -143,6 +144,8 @@ export interface HistoryState {
   nightly?: Record<string, number>
   /** The same for the strikes of the 15-minute windows, by dataset of hourly levels. */
   strikes?: Record<string, number>
+  /** `NewsDaysListed.version` of the finished days when the saved days last got their news from them. */
+  news?: string
 }
 
 const isState = shape<HistoryState>({
@@ -150,6 +153,7 @@ const isState = shape<HistoryState>({
   lockedFrom: recordOf(isMoment),
   nightly: orMissing(recordOf(isMoment)),
   strikes: orMissing(recordOf(isMoment)),
+  news: orMissing(isText),
 })
 const document = jsonDocument<HistoryState>("jobs/history.json", (saved) =>
   isState(saved) ? saved : null
@@ -234,6 +238,8 @@ export interface HistoryDid {
   nightly: Record<string, number>
   /** Saved days that got the strikes of the 15-minute windows, by dataset. */
   strikes: Record<string, number>
+  /** Saved days that got their scheduled news after they were saved, by dataset. */
+  news: Record<string, number>
   /** Datasets that could not be read in this run. `earlier-datasets.ts` leaves them alone. */
   unread: string[]
   /**
@@ -258,6 +264,7 @@ export async function runHistory(
     relocked: [],
     nightly: {},
     strikes: {},
+    news: {},
     unread: [],
     problem: null,
   }
@@ -329,7 +336,10 @@ export async function runHistory(
       isStale(plan) ||
       lacksNightly(plan) ||
       lacksStrikes(plan)
-    if (!DATASETS.some(hasWork)) return done()
+    // Listed before any day is saved: a calendar that changes after this is seen by the next run.
+    const newsDays = await listNewsDays(store, dayStart(startedTs) / DAY)
+    const lacksNews = (): boolean => (state.news ?? "") !== newsDays.version
+    if (!DATASETS.some(hasWork) && !lacksNews()) return done()
 
     const held = await takeTurns({
       store,
@@ -536,6 +546,32 @@ export async function runHistory(
       await addLater(plan, "strikes", until, (saved, from) =>
         addWindowStrikes(store, saved, windows, from, until, isOver)
       )
+    }
+    if (lacksNews()) {
+      for (const plan of DATASETS) {
+        if (isOver()) break
+        const saved = await loadDataset(store, plan.id)
+        let added = 0
+        const shards: DatasetManifest["shards"] = []
+        for (const shard of saved?.shards ?? []) {
+          const place = dayOfClose(shard.to)
+          const events =
+            shard.events === undefined && newsDays.places.has(place)
+              ? await readKnownEvents(store, place)
+              : null
+          if (events) added++
+          shards.push(events ? { ...shard, events } : shard)
+        }
+        if (!saved || added === 0) continue
+        await publish(plan, shards, saved.emptyDays ?? [])
+        did.news[plan.id] = added
+      }
+      if (isOver()) did.state = "behind"
+      else
+        await updateDocument(store, document, (before) => ({
+          ...(before ?? { through: {}, lockedFrom: {} }),
+          news: newsDays.version,
+        }))
     }
   } catch (error) {
     did.state = "behind"

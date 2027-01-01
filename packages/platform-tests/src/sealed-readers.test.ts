@@ -178,6 +178,10 @@ const READERS: Readonly<
     uses: ["rest.event"],
     seal: "open: the contracts that are on sale now",
   },
+  "packages/live/src/news-days.ts": {
+    uses: ["store.list"],
+    seal: "open: which days have a calendar of scheduled news, no market",
+  },
   "packages/live/src/poll.ts": {
     uses: ["rest.books"],
     seal: "open: the order books of this moment",
