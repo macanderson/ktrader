@@ -12,7 +12,9 @@ import {
   changeFrom,
   clockOf,
   isIncluded,
+  momentOf,
 } from "./book-clock"
+import type { WholeMoment } from "./book-clock"
 import { FORMAT, tickerOf } from "./format"
 import type { Line } from "./format"
 import type { GapStat } from "./pack"
@@ -26,12 +28,17 @@ export interface BookReplay {
   tickers(): string[]
   /** Whether a market's book is known exactly right now. */
   knows(ticker: string): boolean
+  /**
+   * The moment of a market's last whole book, until a change came that it lacks.
+   * Who writes the book down meanwhile has to write this clock with it: changes
+   * that it holds can still follow.
+   */
+  whole(ticker: string): WholeMoment | null
 }
 
 export function replayBooks(): BookReplay {
   const books = new Map<string, LiveBook>()
-  /** Kalshi's clock on each whole book, until a newer change comes. */
-  const wholeClocks = new Map<string, number | null>()
+  const wholes = new Map<string, WholeMoment | null>()
   return {
     apply(line) {
       switch (line.t) {
@@ -44,20 +51,22 @@ export function replayBooks(): BookReplay {
         case "snapshot": {
           const ticker = tickerOf(line.msg)
           if (ticker === null) return
-          wholeClocks.set(ticker, clockOf(line.msg))
-          const book = bookFrom(ticker, line.msg, line.ts ?? line.seenTs)
+          const ts = line.ts ?? line.seenTs
+          wholes.set(ticker, momentOf(line.msg, ts))
+          const book = bookFrom(ticker, line.msg, ts)
           if (book) books.set(ticker, book)
           else books.delete(ticker)
           return
         }
         case "delta": {
           const ticker = tickerOf(line.msg) ?? ""
+          const ts = line.ts ?? line.seenTs
           // The whole book before this line has the change already.
-          if (isIncluded(clockOf(line.msg), wholeClocks.get(ticker) ?? null))
+          if (isIncluded(clockOf(line.msg), ts, wholes.get(ticker) ?? null))
             return
-          wholeClocks.delete(ticker)
+          wholes.delete(ticker)
           const book = books.get(ticker)
-          const change = changeFrom(line.msg, line.ts ?? line.seenTs)
+          const change = changeFrom(line.msg, ts)
           // A change that does not fit means something was missed: the book is in doubt.
           if (book && !(change && applyTo(book, change))) books.delete(ticker)
           return
@@ -68,7 +77,7 @@ export function replayBooks(): BookReplay {
           return
         case "unfollow":
           books.delete(line.ticker)
-          wholeClocks.delete(line.ticker)
+          wholes.delete(line.ticker)
           return
         case "trade":
         case "market":
@@ -84,6 +93,7 @@ export function replayBooks(): BookReplay {
     book: (ticker) => books.get(ticker)?.read() ?? null,
     tickers: () => [...books.keys()],
     knows: (ticker) => books.has(ticker),
+    whole: (ticker) => wholes.get(ticker) ?? null,
   }
 }
 

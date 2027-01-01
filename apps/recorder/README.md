@@ -154,11 +154,14 @@ confirmed. A manifest holds counts, never a price.
   compared with ours. This catches a loss that Kalshi's numbering did not show.
 - The two books can be from different moments. Kalshi's `clock` on them says so.
   An older one is compared with the changes since in it, and our own copy follows
-  it in the file as a `checkpoint`. A newer one is compared once the changes that
-  it holds have come, at most a second later. Only a book that still differs is
+  it in the file as a `checkpoint`. A newer one, or one with the same clock, is
+  compared once the changes that it holds have come, at most a second later: one
+  action can make several changes with one clock. Only a book that still differs is
   marked. Without a `clock` any difference is marked at once.
 - Whoever rebuilds a book skips a `delta` whose `clock` is not above the one of
   the `snapshot` before it: that book has the change already (`src/replay.ts`).
+  Unless its `ts` is more than a second after the one of the `snapshot`: Kalshi's
+  clock can go down during maintenance, and the change is a new one then.
 - What was marked stays marked. Nothing in a file can show later that the book
   was right.
 
@@ -580,8 +583,8 @@ price or a size:
 Counts for the order book of <market>. Levels only in ours: 1, only in Kalshi's: 0, with another size: 2. Changes since the last whole book: 5210, while waiting for this one: 3. Kalshi's number on the last change: 88120, on this book: 88121. Kalshi's clock on the last change: 4182057, on this book: 4182061. Changes in the 1 s after it: 4.
 ```
 
-- **Both clocks the same:** the two books are from the same moment. Ours was
-  wrong, so a change was lost or counted wrongly.
+- **Both clocks the same:** ours was still another book a second later. A change
+  was lost or counted wrongly, maybe one of several with this clock.
 - **The clock on the book is higher:** it holds changes that never came one by
   one. Either Kalshi put them into the book instead of sending them, or they were
   lost.

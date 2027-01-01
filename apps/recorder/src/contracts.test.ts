@@ -916,12 +916,68 @@ describe("a fresh book from another moment than ours", () => {
     })
   })
 
-  it("marks the time at once when both are from the same moment", () => {
+  it("marks the time a second later when both have the same clock and no other change with it comes", () => {
     const test = asked()
     test.tick(20)
     test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 100)
-    expect(test.lines.map(({ t }) => t)).toEqual(["gap", "snapshot", "resume"])
-    expect(test.lines[0]).toMatchObject({ cause: "book mismatch", fromTs: T })
+    expect(gapsOf(test.lines)).toEqual([])
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(test.lines.map(({ t }) => t)).toEqual([
+      "snapshot",
+      "gap",
+      "snapshot",
+      "resume",
+    ])
+    expect(test.lines[1]).toMatchObject({ cause: "book mismatch", fromTs: T })
+  })
+
+  it("marks nothing when the book comes between two changes with the same clock", () => {
+    const test = asked()
+    test.delta(A, "yes", "0.4000", "1.00", 101)
+    test.snapshot(
+      A,
+      [
+        ["0.4000", "11.00"],
+        ["0.4100", "2.00"],
+      ],
+      [["0.6000", "5.00"]],
+      101
+    )
+    test.delta(A, "yes", "0.4100", "2.00", 101)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toEqual([])
+    test.lines.splice(0, 1)
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [
+        [4_100, 200],
+        [4_000, 1_100],
+      ],
+      asks: [[6_000, 500]],
+    })
+  })
+
+  it("counts every change after Kalshi's clock went down while the connection stayed open", () => {
+    const test = setup(5 * MINUTE)
+    test.whole(A)
+    test.snapshot(A, [["0.4000", "10.00"]], [["0.6000", "5.00"]], 5_000)
+    test.tick(2 * MINUTE)
+    test.delta(A, "yes", "0.4000", "5.00", 10)
+    const now = { bids: [[4_000, 1_500]], asks: [[6_000, 500]] }
+    expect(rebuilt(test.lines)).toEqual(now)
+    const before = test.lines.length
+    test.recorder.startHour("KXBTC15M")
+    expect(rebuilt(test.lines.slice(before))).toEqual(now)
+    // The next comparison goes by the new clock.
+    test.tick(3 * MINUTE)
+    test.recorder.tick()
+    expect(test.link.refreshed).toEqual([[A]])
+    test.snapshot(A, [["0.4000", "15.00"]], [["0.6000", "5.00"]], 10)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines.slice(before))).toEqual([])
+    expect(test.logs).toEqual([])
   })
 
   it("marks the time when an older one differs in more than the changes since", () => {

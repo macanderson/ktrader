@@ -193,6 +193,18 @@ describe("replaying line by line", () => {
     expect(replay.book(A)?.bids).toEqual([{ price: 4_000, qty: 1_200 }])
   })
 
+  it("counts a change with a lower clock that was made after the whole book was sent", () => {
+    const at = (line: Line, clock: number): Line =>
+      "msg" in line ? { ...line, msg: { ...line.msg, clock } } : line
+    const replay = replayBooks()
+    replay.apply(at(snapshot(100, A, [["0.4000", "10.00"]]), 5_000))
+    expect(replay.whole(A)?.clock).toBe(5_000)
+    replay.apply(at(delta(60_100, A, "yes", "0.4000", "5.00"), 10))
+    replay.apply(at(delta(60_200, A, "yes", "0.4000", "1.00"), 11))
+    expect(replay.book(A)?.bids).toEqual([{ price: 4_000, qty: 1_600 }])
+    expect(replay.whole(A)).toBeNull()
+  })
+
   it("drops a book when a whole book or a change cannot be read", () => {
     const replay = replayBooks()
     replay.apply(snapshot(1, A, [["0.4000", "1.00"]]))

@@ -3,7 +3,9 @@
  * which of two messages about the same market is newer: a whole book holds every
  * change with a clock at or below its own, and none above it
  * (docs.kalshi.com/websockets/orderbook-updates). Several changes can share one.
- * Clocks of two markets do not compare.
+ * Clocks of two markets do not compare. Nor do clocks from before and after the
+ * exchange's maintenance, when a market's clock can go down. The connection may
+ * stay open through it, so `isIncluded` asks for the time of the change as well.
  */
 import type { BookSide, Price, Qty } from "@ktrader/core"
 import { LiveBook } from "@ktrader/core/flow/orderbook"
@@ -15,6 +17,7 @@ import {
   WireError,
 } from "@ktrader/kalshi/wire"
 
+import { SECOND } from "./format"
 import type { Raw } from "./format"
 
 /** One change to a book. */
@@ -26,6 +29,19 @@ export interface Change {
   /** Null when Kalshi left it out, as in recordings from before it existed. */
   clock: number | null
 }
+
+/** What a whole book says about its own moment. */
+export interface WholeMoment {
+  clock: number
+  /** When Kalshi sent it. */
+  ts: number
+}
+
+/**
+ * Kalshi stamps a change when it is recorded and a book when it is sent, perhaps
+ * by two computers. So far a change can seem newer than the book that holds it.
+ */
+const STAMPS_APART = SECOND
 
 export function clockOf({ clock }: Raw): number | null {
   return typeof clock === "number" && Number.isSafeInteger(clock) && clock >= 0
@@ -67,11 +83,26 @@ export const applyTo = (
   { side, price, delta, ts }: Change
 ): boolean => book.change(side, price, delta, ts)
 
-/** Whether a change with this clock is already in a whole book with that one. */
+/** Null when the book has no clock: then nothing says which changes it holds. */
+export function momentOf(msg: Raw, ts: number): WholeMoment | null {
+  const clock = clockOf(msg)
+  return clock === null ? null : { clock, ts }
+}
+
+/**
+ * Whether a change is already in a whole book that came before it. One that was
+ * made after the book was sent never is, however low its clock: the clock went
+ * down in between.
+ */
 export const isIncluded = (
-  change: number | null,
-  whole: number | null
-): boolean => change !== null && whole !== null && change <= whole
+  clock: number | null,
+  ts: number,
+  whole: WholeMoment | null
+): boolean =>
+  clock !== null &&
+  whole !== null &&
+  clock <= whole.clock &&
+  ts <= whole.ts + STAMPS_APART
 
 function readable<T>(read: () => T): T | null {
   try {
