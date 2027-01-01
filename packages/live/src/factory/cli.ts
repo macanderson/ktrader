@@ -5,6 +5,7 @@
  *   pnpm --silent --filter @ktrader/live judge practice job.json   what the programs do on open days, in full
  *   pnpm --silent --filter @ktrader/live judge read job.json       one batch of first readings
  *   pnpm --silent --filter @ktrader/live judge forward job.json    the forward judge up to the last of `days`
+ *   pnpm --silent --filter @ktrader/live judge save job.json       puts markets from files into the store (`save-days.ts`)
  *   pnpm --silent --filter @ktrader/live judge list < ledger.jsonl who stands where
  *
  * `read` and `forward` write their lines to `out` and print words only, never a number of a reading.
@@ -26,6 +27,7 @@ import { folderStore } from "@ktrader/db"
 import { backtestHistory } from "../jobs/backtest-history"
 import { practice, readFirst, readForward } from "./judge"
 import type { JudgeSetup, Start } from "./judge"
+import { saveDays } from "./save-days"
 
 /** Paths are seen from the folder of the job. */
 interface Job {
@@ -35,6 +37,14 @@ interface Job {
   /** `ledger.jsonl`. Lines of other kinds are passed over. */
   ledger: string
   programs: Record<string, Start>
+  /** For `save`. */
+  files?: {
+    id: string
+    markets: string
+    minutes?: string
+    spot?: string
+    source: string
+  }[]
   candidates: string[]
   /** UTC days as "2026-01-31". */
   days: string[]
@@ -79,17 +89,33 @@ const say = (text: string): void => void process.stdout.write(`${text}\n`)
 async function work(mode: string, path: string): Promise<void> {
   const job = JSON.parse(readFileSync(path, "utf8")) as Job
   const at = (file: string): string => resolve(dirname(path), file)
+  const store = folderStore(at(job.store))
+  const seals = job.seals.map((seal): Seal => ({
+    ...seal,
+    from: moment(seal.from),
+    countsFrom: seal.countsFrom === null ? null : moment(seal.countsFrom),
+  }))
+  if (mode === "save") {
+    for (const { markets, minutes, spot, ...about } of job.files ?? []) {
+      const saved = await saveDays(store, {
+        ...about,
+        markets: at(markets),
+        ...(minutes !== undefined && { minutes: at(minutes) }),
+        ...(spot !== undefined && { spot: at(spot) }),
+        seals,
+        hasRun: job.hasRun,
+      })
+      say(`${about.id}: ${saved.toString()} markets`)
+    }
+    return
+  }
   const setup: JudgeSetup = {
-    history: backtestHistory(folderStore(at(job.store))),
+    history: backtestHistory(store),
     datasets: job.datasets,
     lines: existsSync(at(job.ledger))
       ? linesOf(readFileSync(at(job.ledger), "utf8"))
       : [],
-    seals: job.seals.map((seal): Seal => ({
-      ...seal,
-      from: moment(seal.from),
-      countsFrom: seal.countsFrom === null ? null : moment(seal.countsFrom),
-    })),
+    seals,
     hasRun: job.hasRun,
     programs: Object.fromEntries(
       Object.entries(job.programs).map(([id, { command, cwd }]) => [
@@ -167,9 +193,10 @@ function list(): void {
 const [mode = "", path] = process.argv.slice(2)
 async function main(): Promise<void> {
   if (mode === "list") list()
-  else if (["practice", "read", "forward"].includes(mode) && path)
+  else if (["save", "practice", "read", "forward"].includes(mode) && path)
     await work(mode, path)
-  else throw new Error("Say practice, read or forward with a job, or list.")
+  else
+    throw new Error("Say save, practice, read or forward with a job, or list.")
 }
 main().catch((error: unknown) => {
   process.stderr.write(

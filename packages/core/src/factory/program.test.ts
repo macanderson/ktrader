@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { MarketBars } from "../backtest"
 import type { Intent } from "../engine"
 import { BOT_REACTION } from "../rule"
+import { FAVORITES_PAY_MORE } from "../rules/favorites"
 import { replayRun } from "../sim/backtest"
 import { fairMarkets, requestWith, ruleWith } from "../sim/testing"
 import { ProgramError, runProgram } from "./program"
@@ -65,6 +66,7 @@ describe("a rule as a program", () => {
         maxEntries: 2,
       }),
     ],
+    ["buys in turns", FAVORITES_PAY_MORE],
   ])("makes the trades of the backtest when it %s", (_, rule) => {
     const expected = replayRun({
       rule,

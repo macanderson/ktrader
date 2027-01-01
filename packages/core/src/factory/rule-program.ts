@@ -4,7 +4,7 @@
  * let a worthless program pass and never a fake.
  *
  * It builds the past of each market from what it is told, and learns how far our odds can be trusted from
- * the results as they come. `rule-program.test.ts` holds its trades against those of `replayRun`.
+ * the results as they come. `program.test.ts` holds its trades against those of `replayRun`.
  */
 import type { MarketBars } from "../backtest"
 import type { Intent, MarketView } from "../engine"
@@ -34,7 +34,12 @@ interface Known {
 /** Why this rule cannot run as a program. Null when it can. */
 export function ruleProgramProblem(rule: Rule): string | null {
   if (isLadder(rule)) return "It trades the hour as one market."
-  if (rule.every !== undefined) return "It buys in turns."
+  // `startReplay` gives the bid that a turn begins with a clock of its own.
+  if (
+    rule.every !== undefined &&
+    (rule.order.kind !== "take" || rule.order.bidFirst !== undefined)
+  )
+    return "It buys in turns and waits with a bid."
   return null
 }
 
