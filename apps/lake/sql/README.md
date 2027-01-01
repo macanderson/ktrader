@@ -61,7 +61,13 @@ minus empty ones equals the rows of the stream's tables together, for any file.
 - `extra` is a JSON object: the fields of `msg` that no column holds by their names, and
   the fields around `msg` under `_frame`. `{}` when there are none.
 - `life`, `index_1s`, `index_5hz` and `notes` have `body`: the message byte for byte.
-  Their columns are for asking, and their `extra` names only fields that are new.
+  Their columns are for asking. Their `extra` holds only what raises the alarm: a field
+  that is new, and a field that its column cannot hold. A field that Kalshi documents and
+  that has no column is in `body` alone.
+- The numbers of the two index tables (`value`, `avg_60s`, `avg_60s_15min`) are the one
+  place where a column need not give the text back: an index comes with as many decimals
+  as its source likes. The column holds the number when it is equal to the text's, with
+  at most eight decimals, and is NULL otherwise. It is never a cut or rounded number.
 - Prices and sizes are `Decimal`, never a float. The one float is `funding_rate`, which
   is a double at Kalshi.
 
@@ -69,13 +75,16 @@ minus empty ones equals the rows of the stream's tables together, for any file.
 
 `lake_unknown('<table>', extra)` gives the names in `extra` that nobody expects there.
 Not empty means: Kalshi added a field, or sends one in a form that its column cannot
-hold. Count them for each file. A row of `notes` with `event = 'lake: unknown type'` is a
-new message type, and `'lake: unreadable'` a line that is no frame. Nothing is lost in
-any of these cases. Somebody has to look, add the column or the type, and convert again.
+hold. Count them for each file. This holds for every table but `notes`, the ones with
+`body` included. A row of `notes` with `event = 'lake: unknown type'` is a new message
+type, `'lake: unreadable'` a line that is no frame, and `'lake: inexact number'` a frame
+with a number that its row could not give back (see "Traps"). Nothing is lost in any of
+these cases. Somebody has to look, add the column or the type, and convert again.
 
 Add a field: give it a column in its `.sql` file and name the column in the `map` of
-`lake_extra` there, or name the field in `lake_unknown` when it stays in `extra`. The
-test fails until `BACK` and `COLUMNS` in `convert.test.mjs` say the same.
+`lake_extra` there, or name the field in `lake_unknown` when it stays in `extra` (in
+`in_body` of `life.sql` when it stays in `body`). The test fails until `BACK` and
+`COLUMNS` in `convert.test.mjs` say the same.
 
 ## Traps
 
@@ -84,9 +93,16 @@ test fails until `BACK` and `COLUMNS` in `convert.test.mjs` say the same.
   `raw_lines`. Give each run a path of its own.
 - Kalshi's field forms are taken from its documents (`docs.kalshi.com/asyncapi.yaml`,
   `/perps_asyncapi.yaml`), not from recorded files. Where they differ, the field is in
-  `extra` and `lake_unknown` names it. Run it over the first real hour before anything
-  else.
+  `extra` and `lake_unknown` names it, in every table but `notes`. Run it over the first
+  real hour before anything else.
 - `JSONExtractKeysAndValuesRaw` writes values anew: `1.50` comes back as `1.5`. So the
   values in `extra` are equal to the frame's and not always the same text. `body` is.
+- It also reads a JSON number as Int64, UInt64 or a double. A number with more digits
+  than a double holds, one below the smallest double, an integer past 64 bits and a zero
+  with a minus would come back as another value. A frame with such a number, outside its
+  texts, goes to `notes` as `lake: inexact number` when its table has no `body`
+  (`frames.sql`, part 4). Kalshi sends prices and sizes as text, so none is expected.
+- `lake_float` and the number check use `JSONExtractFloat`, which rounds correctly
+  whatever `precise_float_parsing` says. The test runs with that setting off.
 - A line with a name twice in one object, or with a field `_frame` in `msg`, goes to
   `notes` as `lake: unreadable`: no row could give it back.

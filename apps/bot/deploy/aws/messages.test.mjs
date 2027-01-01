@@ -259,12 +259,144 @@ describe("the health of the jobs and the recorder", () => {
     expect(round({ jobs: late("news", "archive") })).toEqual([])
   })
 
+  it("is told again when a job is late again while another one never got well", () => {
+    const round = rounds()
+    const stuck = late("shepherd")
+    const both = late("shepherd", "news")
+    round({ jobs: stuck })
+    expect(round({ jobs: stuck })).toHaveLength(1)
+    round({ jobs: both })
+    expect(round({ jobs: both })).toHaveLength(1)
+    // One good round, or a web app that does not answer, forgets nothing.
+    for (const between of [stuck, quiet, quiet]) round({ jobs: between })
+    expect(round({ jobs: both })).toEqual([])
+    expect(round({ jobs: both })).toEqual([])
+    round({ jobs: stuck })
+    round({ jobs: stuck })
+    expect(round({ jobs: both })).toEqual([])
+    expect(round({ jobs: both })[0]?.text).toContain("The news job is late.")
+  })
+
+  const full = {
+    status: 503,
+    body: { ok: false, late: [], problems: ["The database is 80% full."] },
+  }
+  /** As `apps/web/app/api/jobs/health/health.ts` answers when it cannot read, and without file storage. */
+  const unread = {
+    status: 503,
+    body: { ok: false, problems: ["The jobs' records could not be read."] },
+  }
+  const unstored = {
+    status: 503,
+    body: {
+      ...{ ok: false, late: [], missing: ["file_storage"] },
+      problems: ["File storage is not connected."],
+    },
+  }
+
+  /** How many messages came in all, with each answer in two rounds. */
+  const sent = (...answers) => {
+    const round = rounds()
+    return answers.flatMap((jobs) => [...round({ jobs }), ...round({ jobs })])
+      .length
+  }
+
+  it("keeps a trouble without a job's name while a job is late as well", () => {
+    const news = late("news")
+    // The database, then the news job, which got well once and is late anew.
+    expect(sent(full, news, full, news, full)).toBe(3)
+  })
+
+  it("forgets no job over an answer that cannot read the jobs' records", () => {
+    const stuck = late("shepherd")
+    for (const blind of [unread, unstored])
+      expect(sent(stuck, blind, stuck)).toBe(2)
+  })
+
+  it.each([
+    ["away", quiet],
+    ["unread", unread],
+  ])("needs two good rounds after one that is %s", (_name, blind) => {
+    const round = rounds()
+    const both = late("shepherd", "news")
+    round({ jobs: both })
+    expect(round({ jobs: both })).toHaveLength(1)
+    round({ jobs: blind })
+    round({ jobs: late("shepherd") })
+    expect(round({ jobs: both })).toEqual([])
+    expect(round({ jobs: both })).toEqual([])
+  })
+
+  it("calls all well also when every job that was told of is forgotten by then", () => {
+    const round = rounds()
+    round({ jobs: late("news") })
+    round({ jobs: late("news") })
+    // Each of the other two is late for one round, so neither is told.
+    expect(round({ jobs: late("archive") })).toEqual([])
+    expect(round({ jobs: late("scores") })).toEqual([])
+    expect(subjects(round())).toEqual([
+      "ktrader: the scheduled jobs are well again",
+    ])
+    expect(round()).toEqual([])
+  })
+
+  it("says nothing of the minute job in any week's maintenance while another job stays late", () => {
+    const week = 7 * 24 * HOUR
+    // Thursdays, 3:00 AM in New York.
+    for (const first of [Date.UTC(2026, 11, 31, 8), Date.UTC(2027, 0, 7, 8)]) {
+      const round = rounds(first - week)
+      const stuck = late("shepherd")
+      round({ jobs: stuck })
+      expect(round({ jobs: stuck })).toHaveLength(1)
+      const next = rounds(first)
+      next({ jobs: stuck })
+      next({ jobs: stuck })
+      for (let count = 0; count < 4; count++)
+        expect(next({ jobs: late("shepherd", "minute") })).toEqual([])
+    }
+    let memory = readMemory("")
+    const told = []
+    for (let count = 0; count < 3; count++)
+      for (const [after, jobs] of [
+        [0, late("shepherd")],
+        [5, late("shepherd")],
+        [10, late("shepherd", "minute")],
+        [15, late("shepherd", "minute")],
+        [150, late("shepherd")],
+      ]) {
+        const ts = Date.UTC(2026, 11, 31, 8) + count * week + after * MINUTE
+        const health = { ts, jobs, recorder: null }
+        const facts = { bots: {}, server: null, release: null, health }
+        const news = newsFor(memory, { now: ts, ...facts })
+        memory = readMemory(JSON.stringify(news.memory))
+        told.push(...news.messages)
+      }
+    expect(told.map(({ text }) => text.split("\n")[0])).toEqual([
+      "The shepherd job is late.",
+    ])
+  })
+
+  it("does not count Kalshi's maintenance as a good round of the minute job", () => {
+    // Thursday, 2:40 AM in New York.
+    let memory = readMemory("")
+    const look = (hour, minute, ...names) => {
+      const ts = Date.UTC(2026, 11, 31, hour, minute)
+      const health = { ts, jobs: late(...names), recorder: null }
+      const facts = { bots: {}, server: null, release: null, health }
+      const news = newsFor(memory, { now: ts, ...facts })
+      memory = readMemory(JSON.stringify(news.memory))
+      return news.messages.length
+    }
+    look(7, 40, "shepherd", "minute")
+    expect(look(7, 45, "shepherd", "minute")).toBe(1)
+    look(10, 15, "shepherd", "minute")
+    look(10, 25, "shepherd")
+    expect(look(10, 30, "shepherd", "minute")).toBe(0)
+    expect(look(10, 35, "shepherd", "minute")).toBe(0)
+  })
+
   it("is told when nothing is late and the jobs are not well all the same", () => {
     const round = rounds()
-    const full = {
-      status: 503,
-      body: { ok: false, late: [], problems: ["The database is 80% full."] },
-    }
     round({ jobs: full })
     expect(round({ jobs: full })[0]?.text).toContain("80% full")
   })

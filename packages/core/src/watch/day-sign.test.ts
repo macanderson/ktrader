@@ -9,13 +9,15 @@
  *  6. on made-up days that can change places: even places, and why the promise is only counted
  *  7. when the level falls: a break and a slide, with a gap and without
  *  8. when the kinds of day come in runs: more days refused, more breaks missed
- *  9. a sign that was stored: JSON and back
+ *  9. when days lean on the day before: the broken promise, the factor that keeps it, and the moving level for which that one is not enough
+ * 10. a sign that was stored: JSON and back
  */
 import { describe, expect, it } from "vitest"
 
 import { createRandom } from "../testing/random"
 import {
   addSignDay,
+  daySignLine,
   daySignRuleProblem,
   daySignRunLength,
   startDaySign,
@@ -305,6 +307,9 @@ describe("a rule", () => {
       [{ step: Number.POSITIVE_INFINITY }, "step"],
       [{ runLength: 1 }, "runLength"],
       [{ runLength: Number.NaN }, "runLength"],
+      [{ leanFactor: 0.5 }, "leanFactor"],
+      [{ leanFactor: Number.NaN }, "leanFactor"],
+      [{ leanFactor: Number.POSITIVE_INFINITY }, "leanFactor"],
       [{ seed: 0.5 }, "seed"],
     ]
     for (const [change, part] of wrong)
@@ -580,6 +585,93 @@ describe("when the kinds of day come in runs", () => {
     expect(
       rang({ ...GAP, runLength: sixYears }, 40, 500, halved, STAY)
     ).toBeGreaterThanOrEqual(34)
+  })
+})
+
+/** Made-up days of one kind on which nothing changes. Each is `lean` times the day before plus fresh noise. */
+function leaning(seed: number, days: number, lean: number): SignDay[] {
+  const random = createRandom(seed)
+  let rest = random.normal()
+  return Array.from({ length: days }, (_, at) => {
+    if (at > 0) rest = lean * rest + Math.sqrt(1 - lean ** 2) * random.normal()
+    return day(at + 1, 0.4 * Math.exp(0.15 * rest))
+  })
+}
+
+describe("when days lean on the day before", () => {
+  const SERIES = 12
+  const DAYS = 1_500
+  /** For the two long counts, as in the package's `test` script, so that a run of this file alone has it too. */
+  const TIME = { timeout: 60_000 }
+  const rule = { ...WEEKS, runLength: 300 }
+  /** Days of evidence for each false alarm, over all made-up series. */
+  const daysToFalse = (
+    daysOf: (seed: number) => SignDay[],
+    {
+      series = SERIES,
+      ...changes
+    }: { series?: number; runLength?: number; leanFactor?: number } = {}
+  ): number => {
+    let counted = 0
+    let alarms = 0
+    for (let seed = 1; seed <= series; seed++) {
+      const sign = after(feed({ ...rule, ...changes, seed }, daysOf(seed)))
+      counted += sign.counted
+      alarms += sign.alarms
+    }
+    return counted / alarms
+  }
+
+  it(
+    "rings too often at its plain run length, and keeps its promise with a factor",
+    TIME,
+    () => {
+      const leansBy = (lean: number) => (seed: number) =>
+        leaning(seed, DAYS, lean)
+      expect(daysToFalse(leansBy(0))).toBeGreaterThan(rule.runLength)
+      expect(daysToFalse(leansBy(0.8))).toBeLessThan(rule.runLength / 2)
+      expect(daysToFalse(leansBy(0.8), { leanFactor: 16 })).toBeGreaterThan(
+        rule.runLength
+      )
+    }
+  )
+
+  it(
+    "needs more than the factor for the day before where the level moves over weeks by itself",
+    TIME,
+    () => {
+      // In both a day goes with the day before by 0.7. In the second that is mostly a level
+      // which leans on its own day before by 0.99, with fresh noise on top. Round numbers
+      // that stand for no market. The same factor is enough for the first and not for the second.
+      const NEAR = 0.7
+      const drifting = (seed: number): SignDay[] => {
+        const random = createRandom(seed)
+        const share = NEAR / 0.99
+        let level = random.normal()
+        return Array.from({ length: DAYS }, (_, at) => {
+          if (at > 0)
+            level = 0.99 * level + Math.sqrt(1 - 0.99 ** 2) * random.normal()
+          const rest =
+            Math.sqrt(share) * level + Math.sqrt(1 - share) * random.normal()
+          return day(at + 1, 0.4 * Math.exp(0.15 * rest))
+        })
+      }
+      const long = { runLength: 1_000, leanFactor: 16, series: 20 }
+      expect(
+        daysToFalse((seed) => leaning(seed, DAYS, NEAR), long)
+      ).toBeGreaterThan(long.runLength)
+      expect(daysToFalse(drifting, long)).toBeLessThan(long.runLength)
+    }
+  )
+
+  it("rings at the run length times the factor, and tells its way to that line", () => {
+    const days = madeUp(5, 200, (at) => (at >= 150 ? 0.5 : 1))
+    const plain = feed({ ...WEEKS, runLength: 800 }, days)
+    const split = feed({ ...WEEKS, runLength: 50, leanFactor: 16 }, days)
+    expect(daySignLine({ runLength: 50, leanFactor: 16 })).toBe(800)
+    expect(daySignLine({ runLength: 50 })).toBe(50)
+    expect(split).toEqual(plain)
+    expect(after(plain).alarms).toBeGreaterThan(0)
   })
 })
 

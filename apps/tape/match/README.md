@@ -27,11 +27,23 @@ A market that a rule's family claims never goes to the model, with or without a 
 | `model`  | the model says so                                                                       | what the model says                                         |
 
 No rule names a Kalshi series: they read titles, rules, strikes and the event's `product_metadata`.
+`sealed.go` is the one file that names series: those a plan keeps shut (below).
+
+A game's teams fit by the same short name, or by a name: Polymarket writes "Northfield Owls" where Kalshi writes
+"Northfield". A name ties nothing when the longer one adds a word that makes another school (`otherSchool` in
+`game.go`: "Northfield State Bears"), or when it has a rival (`noRival`): a second team that the other venue
+lists in that league, on whatever day, and that fits as well.
+
+Of Kalshi's list only markets that can still trade are read (`kalshiOver` in `lists.go`): an open event nests
+its decided markets too.
 
 ## The row
 
 `Row` in `match.go`, in the order of the table `match` of the all-data contract: `condition_id`, `asset_id`,
-`kalshi_ticker`, `kind`, `differs`, `why`, `checked_by`, `from_ts`, `to_ts` (milliseconds). Three more fields
+`kalshi_ticker`, `kind`, `differs`, `why`, `checked_by`, `from_ts`, `to_ts` (milliseconds). `from_ts` is the
+later open of the two markets, `to_ts` Kalshi's planned close (`span` in `match.go`): the time in which both
+can be open, never less. Polymarket's `endDate` ends no row: for a game it is the planned start, and both venues
+trade through the game. Either market can end before `to_ts`, by its result. Three more fields
 land in the table's `extra`: `kalshi_side` (`yes` or `no`: the side of the Kalshi market that this token
 equals), `family` and `outcome`. A two-way market gives two rows, a winner market with three outcomes one for each team.
 
@@ -53,9 +65,21 @@ go run ./match/cmd/match check -dir <folder>    # counts the second agent's answ
 | `waiting.jsonl` | candidates that no model has seen yet                                                                        |
 | `sample.jsonl`  | 300 pairs drawn over all families (`-sample`, `-seed`), with the words of both markets                       |
 
+`match.jsonl` is whole also when the run ends with an error: a judge that is down or a stop signal ends the
+asking and nothing else, and every stored answer keeps its rows. A line of `answers.jsonl` that cannot be read
+is skipped and its pair asked again, and half a line at its end, left by a write that broke off, is cut off.
+
 Flags: `-poly-events` and `-kalshi-events` read saved lists (one event of the API on each line) and ask
-nobody. `-leave-out` names Kalshi series whose volume the summary does not count: those a plan keeps shut.
-Their rows stay in the list, because a row holds no price.
+nobody. `-leave-out` names more Kalshi series whose volume the summary does not count.
+
+## Series that are kept shut
+
+`sealed.go` lists the Kalshi series whose numbers a plan keeps unseen until its test has run. Kalshi writes the
+level that a short window has to beat into the event's title, so the words of such a market are numbers too.
+Their rows stay in the list, because a row holds names and times and the recorder needs the tokens. Nothing else
+of them leaves: no pair of them is drawn for the sample, `Describe` gives them no word, no judge is asked about
+them, they are in no `waiting.jsonl`, and their volume is in no sum, with or without a flag. Whoever stores the
+Polymarket rows of these twins has to keep them shut by `kalshi_ticker`.
 
 The model is asked only when `MATCH_MODEL_KEY` is set. `MATCH_MODEL` (default in `model/model.go`),
 `MATCH_MODEL_ENDPOINT` and `MATCH_MODEL_EFFORT` mirror `Provider` of `packages/agent/src/provider.ts`.
@@ -67,9 +91,11 @@ Kalshi's short windows are open for minutes, so a list holds their twins only wh
 
 `check.go`. A second agent that did not write the rules reads `sample.jsonl` and writes `checked.jsonl`, one
 line for each pair: `{"condition_id", "kalshi_ticker", "holds", "blocked", "note", "by"}`. `match check`
-fails unless all 300 are answered, every family of the list was drawn, at least 98% of the `same` pairs hold
-and none is a blocked topic. `run` prints the share of Kalshi's traded volume with a twin, in contracts. The
-lists, the sample and the share are data of the venues: they stay out of this repository.
+fails unless all 300 are answered and signed in `by`, every family of the list was drawn, at least 98% of the
+`same` pairs hold, at least 98% of the `near` pairs hold (the spec names `same`; a `near` row with the sides the
+wrong way round is as wrong) and none is a blocked topic. `run` prints the share of Kalshi's traded volume with
+a twin, in contracts with their hundredths, and says how many volumes it could not read. The lists, the sample
+and the share are data of the venues: they stay out of this repository.
 
 ## Limits it lives with
 
@@ -77,4 +103,7 @@ lists, the sample and the share are data of the venues: they stay out of this re
 - Totals (over and under) are not paired: no rule reads Kalshi's wording of them yet.
 - Price ranges of coins, hourly windows and leagues outside `leagues` in `game.go` go to the candidates.
 - A level pairs only when both venues settle at the same moment. Daily levels settle hours apart and are no twins.
-- The never list errs to the side of keeping out: a film with a war in its name stays out too.
+- The never list errs to the side of keeping out: a film with a war in its name stays out too. It is a list of
+  words and cannot know every one: among the candidates the model's own `blocked` is the last guard.
+- A team's name that fits two teams of the other venue ties nothing, and neither does a name that one venue
+  writes without its "State". Such a game is paired only by the same short names.

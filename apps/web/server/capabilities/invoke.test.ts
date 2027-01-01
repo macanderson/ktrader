@@ -110,6 +110,7 @@ describe("a change", () => {
   })
 
   it("is not open to another account", async () => {
+    const warned = vi.spyOn(console, "warn").mockReturnValue()
     const viewer = { userId: "someone", role: "member" as const }
     const answer = await invoke(
       "bot_start",
@@ -118,6 +119,18 @@ describe("a change", () => {
     )
     expect(answer.ok).toBe(false)
     expect(await isOn()).toBe(false)
+    // A refused change leaves its line, and a refused read none.
+    await invoke("bot_status", { bot: "real" }, { ...asker, viewer })
+    expect(warned.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
+      [
+        expect.objectContaining({
+          event: "request_refused",
+          reason: "not_allowed",
+          account: "someone",
+        }),
+      ]
+    )
+    warned.mockRestore()
   })
 })
 
@@ -377,6 +390,23 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     null,
   ],
+  // `experiments.test.ts` has a database for them.
+  experiment_register: [
+    {
+      id: "sample-exit-65",
+      title: "A sample exit",
+      question: "Does it earn?",
+      hypothesis: "It earns 1 cent a contract.",
+      subject: "sample-rule",
+      variation: { exit: 65 },
+      data: { source: "made-up books" },
+    },
+    /No database/,
+  ],
+  experiment_record_result: [
+    { id: "sample-exit-65", status: "running" },
+    /No database/,
+  ],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
@@ -424,6 +454,7 @@ describe("every capability", () => {
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
     backtest_result: { run: "gone" },
     coding_read: { id: "abcd1234" },
+    experiment_read: { id: "sample-exit-65" },
     arxiv_search: { search: "all:odds" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(

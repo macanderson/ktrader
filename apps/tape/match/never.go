@@ -1,6 +1,9 @@
 package match
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // Never: war and attacks, killing and death, assassination, terror, hostages, sexual content, suicide, slurs.
 // The owner's words of 31 December 2026: "I don't want to track offensive or violent things". This check runs
@@ -16,7 +19,7 @@ import "strings"
 var neverStems = []string{
 	"assassin", "murder", "massacre", "genocid", "terror", "hostage", "kidnap", "abduct", "behead", "tortur",
 	"suicid", "porn", "onlyfans", "airstrike", "missile", "nuke", "warhead", "invad", "invasion",
-	"ceasefire", "stabb",
+	"ceasefire", "stabb", "homicid", "manslaughter", "fatalit", "gunshot",
 }
 
 // neverWords block the exact word.
@@ -26,7 +29,9 @@ var neverWords = map[string]bool{
 	// Whole words, not stems: Gunma and Bombay are places.
 	"gunman": true, "gunmen": true, "bomb": true, "bombs": true, "bombed": true, "bombing": true, "bombings": true,
 	"dead": true, "death": true, "deaths": true, "die": true, "dies": true, "died": true, "dying": true,
-	"executed": true, "execution": true, "executions": true, "casualties": true,
+	// Whole words, not a stem: an executive and an executor are neither.
+	"execute": true, "executes": true, "executing": true, "executed": true, "execution": true, "executions": true,
+	"casualty": true, "casualties": true, "slain": true, "corpse": true, "corpses": true,
 	"sex": true, "sexual": true, "sexually": true, "sexy": true, "nude": true, "nudes": true, "naked": true,
 	"rape": true, "raped": true, "rapist": true, "molest": true, "pedophile": true,
 	"capture": true, "captures": true, "captured": true, "annex": true, "annexes": true, "annexed": true,
@@ -37,18 +42,25 @@ var neverWords = map[string]bool{
 
 // sportWords block a market only outside sports: inside they are the game itself.
 var sportWords = map[string]bool{
-	"kill": true, "kills": true, "killed": true, "killing": true, "killer": true,
+	"kill": true, "kills": true, "killed": true, "killing": true, "killings": true, "killer": true, "killers": true,
 	"attack": true, "attacks": true, "attacked": true, "attacking": true,
 	"strike": true, "strikes": true, "struck": true,
 	"shoot": true, "shoots": true, "shooting": true, "shootings": true, "shot": true, "shots": true,
+	"shooter": true, "shooters": true,
+	// A player can be called Slay or Slaughter, and a game Fatal.
+	"slay": true, "slays": true, "slaughter": true, "slaughtered": true, "fatal": true, "fatally": true,
 	"offensive": true, "fight": true, "fights": true, "fighting": true, "stab": true,
 	"bomber": true, "bombers": true,
 }
 
-// neverPhrases block a text that holds them, written with single spaces and in lower case.
+// neverPhrases block a text that holds them, written with single spaces and in lower case. The plural with an
+// "s" is blocked too. They hold in sports as well: the last lines are violence among people, not the game.
 var neverPhrases = []string{
 	"air strike", "nuclear weapon", "nuclear test", "nuclear detonation", "military action",
 	"military strike", "military operation", "martial law", "cease fire", "mass shooting",
+	"pass away", "passes away", "passed away", "passing away",
+	"school shooting", "school shooter", "active shooter", "shooting attack", "gun attack", "knife attack",
+	"shot dead", "shot and killed", "shot or killed", "killed or shot", "shot to death", "stabbed to death", "beaten to death",
 }
 
 // harmless phrases are taken out before the words are looked at.
@@ -67,14 +79,17 @@ var neverTags = map[string]bool{
 // sportTags mark a market as sports on Polymarket.
 var sportTags = map[string]bool{"sports": true, "esports": true, "combat-sports": true}
 
+// possessive is the "'s" of "Hamas's": `words` drops an apostrophe, which would make the word "hamass".
+var possessive = regexp.MustCompile(`['’][sS]\b`)
+
 // Blocked says whether a text names a topic that is never tracked, and the word that says so.
 func Blocked(sports bool, texts ...string) (word string, blocked bool) {
-	text := " " + strings.Join(words(strings.Join(texts, " . ")), " ") + " "
+	text := " " + strings.Join(words(possessive.ReplaceAllString(strings.Join(texts, " . "), "")), " ") + " "
 	for _, phrase := range harmless {
 		text = strings.ReplaceAll(text, " "+phrase+" ", " ")
 	}
 	for _, phrase := range neverPhrases {
-		if strings.Contains(text, " "+phrase+" ") {
+		if strings.Contains(text, " "+phrase+" ") || strings.Contains(text, " "+phrase+"s ") {
 			return phrase, true
 		}
 	}

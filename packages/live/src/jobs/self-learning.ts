@@ -273,6 +273,7 @@ async function beginMissing(
         store,
         series,
         daysOf(store, series, isOver),
+        clock.now(),
         true
       )
     return "done"

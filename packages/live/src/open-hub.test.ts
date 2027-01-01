@@ -225,6 +225,24 @@ describe("openHub", SLOW, () => {
     })
   })
 
+  it("passes on what the variables hear, before the hub thins it out", async () => {
+    const { now } = testClock(NOON + 5 * MINUTE)
+    const exchange = await MockExchange.start({ now })
+    cleanups.push(() => exchange.stop())
+    exchange.floor.addMarket(windowSpec(NOON, { floorStrike: 60_000 }))
+    const heard = new Set<string>()
+    const hub = openHub({
+      credentials: exchange.credentials,
+      hosts: exchange.hosts,
+      clock: { ...systemClock, now },
+      onMarketEvent: ({ type }) => heard.add(type),
+    })
+    cleanups.push(() => hub.stop())
+    hub.start()
+    await eventually(() => expect([...heard]).toContain("book"))
+    await eventually(() => expect([...heard]).toContain("complete"))
+  })
+
   it("lets several hubs spend from one allowance of requests", async () => {
     const { now } = testClock(NOON + 5 * MINUTE)
     const exchange = await MockExchange.start({ now })

@@ -362,9 +362,9 @@ can cover all of it.
 - **Two sources.** Learning goes back through the same archive (below), so it keeps the markets
   of each day (`keepEarlierDay`). This job leaves those series to it, and reads the days that it
   went through without keeping them, the coins that learning leaves out, and the hourly levels.
-- **The order.** The 15-minute series first, the newest day of any of them first. A day of
-  hourly levels costs about ten times as much, so they come last, and each one after the
-  windows of its date, whose strikes it gets.
+- **The order.** The newest missing day of all datasets, so the one that reaches back least
+  catches up first. On the same day the hourly levels come after the 15-minute windows of
+  their coin, whose strikes they get.
 - **Its place in the line** is the last one: it takes the lease only while nobody has it or
   waits, for two minutes at a time, and leaves it alone for a minute after that. It reads
   nothing in a run in which the history job lacks the time for the newest days. A dataset
@@ -657,8 +657,8 @@ the web app because the shepherd works through the capabilities, and those live 
   a wake cost, null when nobody knows, and what counted.
 - **The model, its effort and its key are those of the agent in the app** (`docs/agent.md`, "Which
   model answers").
-- **A reason to wake it** is a day, from noon UTC on, or an alarm of a gap sign, for a week after the
-  day that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
+- **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
+  day or the round that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
   the next try of another reason.
 - **Without `STELLA_URL` and `STELLA_TOKEN` no wake begins.** The run fails and says so, and the reasons stay: the
   first run that has the settings wakes the shepherd.
@@ -976,6 +976,13 @@ interface JobsHealth {
   something and how far the learning has come (`isUntaught` in `trust.ts`). The learning
   also moves on past markets that are not to be had, so nothing else says that the weights
   grow old.
+- The odds of the nightly numbers have a trust of their own, so the six hours count for it as
+  well, up to the end of the newest night. They run from when the minute job could learn: from
+  when a late night came (`freshness.came`) or the trust began (`freshness.nightlyBegun`).
+  `freshness.nightly` has how far it has come. Null
+  is a series whose trust has not begun, and no alarm. `freshness.earlierDays` has how far back
+  "The days before learning began" have come: `from` is the oldest day that is done, `empty` 7
+  the end, and `failures` counts the runs in which the next day could not be read.
 - What the bot's server learns in place of a job hides nothing: the minute job is late when it
   has learned nothing by itself for six hours, and the nights job when the server has made two
   nights in a row (`standInFrom`). One night proves nothing, because the job cannot make it
@@ -1058,7 +1065,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `jobs/history.json`                         | history                  | `HistoryState`: `{ through, lockedFrom, nightly, strikes }` by dataset                                                                           |
 | `index/<coin>/<yyyy-mm-dd>.json`            | nights                   | `IndexDay`: `{ to, moved, closes }`, by the minute. Kept 80 days, and what the next earlier day needs                                            |
 | `model/nights/<coin>.json`                  | nights                   | `CoinNights`: `{ through, nights }`. A night never changes                                                                                       |
-| `jobs/nights.json`                          | nights                   | `NightsState`: `{ nights, stuck, standInFrom }` by coin. The last one names the coins whose night the bot's server made                          |
+| `jobs/nights.json`                          | nights                   | `NightsState`: `{ nights, stuck, standInFrom, came }` by coin. `standInFrom`: the bot's server made the night. `came`: when                      |
 | `jobs/earlier-days.json`                    | nights                   | `EarlierDays` by series: `{ from, empty, failures }`, how far back it has come                                                                   |
 | `archive/<series>/<day>.json.gz`            | archive                  | `ArchiveDay`, gzip: `{ series, day, savedTs, markets }`. Never changes                                                                           |
 | `jobs/archive.json`                         | archive                  | `ArchiveState`: `{ through, days, cleanedTs, waiting }`                                                                                          |
@@ -1116,6 +1123,11 @@ each kind for later (`MOST_UNSAVED` in `apps/bot/src/trader.ts`), and what is ol
 history. Learning and trading do not read these tables: they go on. "The repair job" says how
 to make room.
 
+900 is for Neon. Our own Postgres (`terraform/live/data`) has a disk that holds far more, and an alarm
+when that disk is 80% full (`server/health.sh`). A backend that writes there needs `JOURNAL_LIMIT_MB`
+set, or the journal stops at 900 MB with almost all of the disk free. `50000` leaves the warning, at 70%
+of it, well before the disk's alarm.
+
 ## Readers for the pages
 
 All in `packages/live/src/jobs/readers.ts` (`@ktrader/live/jobs/readers`). They are
@@ -1146,7 +1158,7 @@ Neon still has, so while that is down only old days are missing.
 | `backtestHistory(store)`                  | Backtest      | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
 | `loadArchive(store)`                      | no page yet   | Blob  | `ArchiveState`                                                                         |
 | `loadArchiveDay(store, series, day, now)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
-| `loadFreshness(store)`                    | jobs' health  | Blob  | `{ news, learned, nights, datasets, archive, standInFrom }`: how far each job has come |
+| `loadFreshness(store)`                    | jobs' health  | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
 
 Readers that existed before and that the jobs keep fresh:
 

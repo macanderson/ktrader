@@ -26,3 +26,9 @@
 
 1893456000014000042	{"type":"perp_weather","sending_ts_ms":1893456000140,"sid":28,"seq":1,"msg":{"sky":"clear"}}
 
+1893456000015000045	{"type":"corporate_actions_delta","sending_ts_ms":1893456000142,"sid":27,"seq":2,"msg":{"corporate_action":{"id":"made-up-action-2","market_ticker":5,"type":"stock_split","ts_ms":"soon"}}}
+
+1893456000016000048	{"type":"corporate_actions_delta","sending_ts_ms":1893456000143,"sid":27,"seq":3,"msg":{"market_ticker":"KXMADEUPPERP","corporate_action":{"id":"made-up-action-3","type":"stock_split"}}}
+
+1893456000017000051	{"type":"ticker","sid":23,"msg":{"market_ticker":"KXMADEUPPERP","funding_rate":{"rate":0.0001077681221604662,"next_funding_time_ms":1893459600000,"ts_ms":1893456000119},"ts_ms":1893456000127}}
+

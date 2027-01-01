@@ -49,7 +49,7 @@ func run(ctx context.Context, args []string) error {
 	dir := flags.String("dir", "", "folder for the list, the stored answers and the sample")
 	polyFile := flags.String("poly-events", "", "read Polymarket's events from this file, one on each line, not from the API")
 	kalshiFile := flags.String("kalshi-events", "", "read Kalshi's events from this file, one on each line, not from the API")
-	leaveOut := flags.String("leave-out", "", "Kalshi series, separated by commas, whose volume is not counted: those a plan keeps shut")
+	leaveOut := flags.String("leave-out", "", "more Kalshi series, separated by commas, whose volume is not counted. The series of match/sealed.go never are")
 	sample := flags.Int("sample", match.SampleSize, "how many pairs to draw for the second agent. 0 draws none")
 	seed := flags.Uint64("seed", 1, "the seed of the draw")
 	if err := flags.Parse(args); err != nil {
@@ -84,9 +84,13 @@ func run(ctx context.Context, args []string) error {
 		}
 		input.Judge = judge
 	}
+	if answers.Unread > 0 {
+		fmt.Printf("answers.jsonl: %d lines were no answer. Their pairs are asked again\n", answers.Unread)
+	}
 	started := time.Now()
+	// With an error the rows are still the whole list: every row of a rule and of every stored answer. Only the
+	// asking ended early (match.Run), so the list is written, and the next run asks who is still waiting.
 	result, runErr := match.Run(ctx, input)
-	// What was found before a judge failed is still written: the answers so far are stored, and the next run goes on.
 	if err := match.WriteJSONL(filepath.Join(*dir, "match.jsonl"), result.Rows); err != nil {
 		return err
 	}
@@ -115,7 +119,7 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 
-	fmt.Printf("read: %d markets of Polymarket, %d of Kalshi without combos\n", len(polys), len(kalshis))
+	fmt.Printf("read: %d markets of Polymarket, %d of Kalshi that can still trade, without combos\n", len(polys), len(kalshis))
 	fmt.Printf("kept out by the never list: %d markets of Polymarket\n", result.Blocked)
 	pairs := map[string]map[string]bool{}
 	for _, row := range result.Rows {
@@ -136,6 +140,7 @@ func run(ctx context.Context, args []string) error {
 	fmt.Printf("rows: %d, tokens to record: %d\n", len(result.Rows), len(match.AssetIDs(result.Rows)))
 	fmt.Printf("candidates: %d asked now, %d wait for a judge (waiting.jsonl), of them %d that the judge could not answer\n", result.Asked, len(result.Waiting), result.Failed)
 
+	// The series of match/sealed.go are left out by VolumeShare itself. The flag names more.
 	shut := map[string]bool{}
 	for _, series := range strings.Split(*leaveOut, ",") {
 		if series = strings.TrimSpace(series); series != "" {
@@ -154,8 +159,7 @@ func run(ctx context.Context, args []string) error {
 		{"the whole life of the open markets", func(k match.Kalshi) string { return k.Volume }},
 	} {
 		share := match.VolumeShare(kalshis, result.Rows, span.volume, leftOut)
-		fmt.Printf("volume with a twin, %s: %d.%02d%% (%d of %d contracts, %d of %d markets, combos and %d series left out)\n",
-			span.name, share.BasisPoints()/100, share.BasisPoints()%100, share.Twin/100, share.All/100, share.TwinMarkets, share.Markets, len(shut))
+		fmt.Printf("volume with a twin, %s: %s. Combos and %d series are left out\n", span.name, share, match.SealedSeries()+len(shut))
 	}
 	return runErr
 }
@@ -188,9 +192,12 @@ func check(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A family counts as there when it has a pair that can be drawn: Sample draws none of a market that is kept shut.
 	have := map[string]bool{}
 	for _, row := range all {
-		have[row.Family] = true
+		if !match.Sealed(row.KalshiTicker) {
+			have[row.Family] = true
+		}
 	}
 	var families []string
 	for family := range have {
@@ -201,7 +208,7 @@ func check(args []string) error {
 		sample = append(sample, d.Row)
 	}
 	tally := match.Score(sample, checks)
-	fmt.Printf("pairs %d, unchecked %d, blocked %d, same %d of %d hold, near %d of %d hold\n", tally.Pairs, tally.Unchecked, tally.Blocked, tally.SameHold, tally.Same, tally.NearHold, tally.Near)
+	fmt.Printf("pairs %d, unchecked %d, unsigned %d, blocked %d, same %d of %d hold, near %d of %d hold\n", tally.Pairs, tally.Unchecked, tally.Unsigned, tally.Blocked, tally.SameHold, tally.Same, tally.NearHold, tally.Near)
 	if problems := tally.Problems(match.SampleSize, families); len(problems) > 0 {
 		return fmt.Errorf("%s", strings.Join(problems, "\n"))
 	}

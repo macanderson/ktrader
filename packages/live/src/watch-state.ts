@@ -131,13 +131,16 @@ type State = "faded" | "doubt"
 const WORDS: Readonly<Record<State, { title: string; sure: string }>> = {
   faded: {
     title: "an edge may have faded",
-    sure: "The sign has reached its line, so this is an alarm. Some alarms come by chance: how many a year is your choice in the settings.",
+    sure: "The sign has reached its line, so this is an alarm. Some alarms come by chance: how many a year all signs together aim at is your choice in the settings.",
   },
   doubt: {
     title: "a sign of the watch is in doubt",
     sure: "The sign has come close to its line and has not reached it. By chance that happens about ten times as often as an alarm.",
   },
 }
+/** Added for a gap sign, whose number is an aim: `gap-sign-lean.ts` says why. */
+const GAP_MOVES =
+  "This sign can ring by chance more often than that, because the distance between our odds and the price also moves over weeks by itself."
 const NOTHING_STOPS =
   "This sign is still in its test, and it stops nothing: the bot trades on. To see all signs, ask the agent in ktrader how the watch stands."
 
@@ -165,7 +168,8 @@ export function watchNews(
     state: State,
     times: readonly number[],
     name: readonly string[],
-    seen: string
+    seen: string,
+    sure: readonly string[] = []
   ): void => {
     if (state === "doubt" && !tellsDoubt) return
     for (const ts of times)
@@ -173,7 +177,11 @@ export function watchNews(
         id: idOf(state, ...name, ts),
         ts,
         title: WORDS[state].title,
-        text: [seen, WORDS[state].sure, NOTHING_STOPS].join("\n\n"),
+        text: [
+          seen,
+          [WORDS[state].sure, ...sure].join(" "),
+          NOTHING_STOPS,
+        ].join("\n\n"),
       })
   }
   for (const [dataset, { alarms, doubts = [] }] of Object.entries(
@@ -181,8 +189,8 @@ export function watchNews(
   )) {
     const seen = `Our odds lie closer to Kalshi's price than on days of the same kind in the weeks before. (${gapSignWords(dataset)})`
     const endOf = (place: number): number => (place + 1) * DAY
-    add("faded", alarms.map(endOf), ["gap", dataset], seen)
-    add("doubt", doubts.map(endOf), ["gap", dataset], seen)
+    add("faded", alarms.map(endOf), ["gap", dataset], seen, [GAP_MOVES])
+    add("doubt", doubts.map(endOf), ["gap", dataset], seen, [GAP_MOVES])
   }
   for (const sign of RESULT_SIGNS)
     for (const stream of Object.values(streams[sign]?.streams ?? {})) {

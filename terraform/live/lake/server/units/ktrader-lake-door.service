@@ -1,0 +1,17 @@
+[Unit]
+Description=Makes the logins of the lake and what each may read, and copies the log of reads to the bucket
+Requires=clickhouse-server.service
+After=clickhouse-server.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/ktrader-lake-door
+TimeoutStartSec=600
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=clickhouse-server.service

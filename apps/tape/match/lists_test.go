@@ -24,7 +24,7 @@ func noWait(waits *[]time.Duration) func(context.Context, time.Duration) error {
 func TestPolymarketsListFollowsTheCursorAndTakesGzip(t *testing.T) {
 	pages := map[string]string{
 		"": `{"events":[{"slug":"eth-updown-15m-1798752600","title":"Ethereum Up or Down","tags":[{"slug":"crypto"},{"slug":"up-or-down"}],"markets":[
-			{"conditionId":"0xe","slug":"eth-updown-15m-1798752600","question":"Ethereum Up or Down","outcomes":"[\"Up\", \"Down\"]","clobTokenIds":"[\"111\", \"222\"]","eventStartTime":"2026-12-31T21:30:00Z","endDate":"2026-12-31T21:45:00Z","outcomePrices":"[\"0.4\", \"0.6\"]","lastTradePrice":0.4},
+			{"conditionId":"0xe","slug":"eth-updown-15m-1798752600","question":"Ethereum Up or Down","outcomes":"[\"Up\", \"Down\"]","clobTokenIds":"[\"111\", \"222\"]","startDate":"2026-12-30T21:31:16.5Z","eventStartTime":"2026-12-31T21:30:00Z","endDate":"2026-12-31T21:45:00Z","outcomePrices":"[\"0.4\", \"0.6\"]","lastTradePrice":0.4},
 			{"conditionId":"0xclosed","slug":"old","question":"Old","outcomes":"[\"Yes\", \"No\"]","clobTokenIds":"[\"1\", \"2\"]","endDate":"2026-01-01T00:00:00Z","closed":true},
 			{"conditionId":"0xnotokens","slug":"new","question":"New","outcomes":"[\"Yes\", \"No\"]","endDate":"2027-01-01T00:00:00Z"}]}],"next_cursor":"two"}`,
 		"two": `{"events":[{"slug":"nba-nor-eas-2027-01-04","title":"Owls vs. Tigers","tags":[{"slug":"sports"}],"markets":[
@@ -56,7 +56,7 @@ func TestPolymarketsListFollowsTheCursorAndTakesGzip(t *testing.T) {
 		t.Fatalf("asked %v, %d markets: closed markets and markets without tokens are left out", asked, len(polys))
 	}
 	first, second := polys[0], polys[1]
-	if first.ConditionID != "0xe" || !equal(first.Outcomes, []string{"Up", "Down"}) || !equal(first.Assets, []string{"111", "222"}) || !equal(first.Tags, []string{"crypto", "up-or-down"}) || first.Start.Unix() != 1798752600 || first.End.Unix() != 1798753500 {
+	if first.ConditionID != "0xe" || !equal(first.Outcomes, []string{"Up", "Down"}) || !equal(first.Assets, []string{"111", "222"}) || !equal(first.Tags, []string{"crypto", "up-or-down"}) || first.Start.Unix() != 1798752600 || first.End.Unix() != 1798753500 || first.Opened.Unix() != 1798752600-86324 {
 		t.Fatalf("%+v", first)
 	}
 	if second.Line != "-4.5" || second.SportsType != "spreads" || second.EventTitle != "Owls vs. Tigers" {
@@ -178,5 +178,37 @@ func TestSavedListsAreReadLikeTheLiveOnes(t *testing.T) {
 	}
 	if _, err := ReadPolyFile(polyPath); err == nil || !strings.Contains(err.Error(), "line 1") {
 		t.Fatalf("a broken line has to be named: %v", err)
+	}
+}
+
+// `GET /events?status=open` nests the markets of an open event that are over beside the open ones. A market that
+// is decided is no twin to record, and its volume is no volume of the open markets.
+func TestKalshisMarketsThatAreOverAreLeftOut(t *testing.T) {
+	market := func(status string) string {
+		return fmt.Sprintf(`{"ticker":"KXQ-%s","status":%q,"title":"Will Quillco IPO before July 2027?","open_time":"2026-06-01T00:00:00Z","close_time":"2027-07-01T03:59:00Z","volume_fp":"10.00"}`, strings.ToUpper(status), status)
+	}
+	statuses := []string{"initialized", "inactive", "active", "closed", "determined", "disputed", "amended", "finalized", "a-new-word"}
+	var markets []string
+	for _, status := range statuses {
+		markets = append(markets, market(status))
+	}
+	// A saved list from before the status was read has none.
+	markets = append(markets, `{"ticker":"KXQ-NONE","title":"Will Quillco IPO before July 2027?","open_time":"2026-06-01T00:00:00Z","close_time":"2027-07-01T03:59:00Z"}`)
+	path := filepath.Join(t.TempDir(), "kalshi.jsonl")
+	event := `{"event_ticker":"KXQ","category":"Financials","title":"Quillco IPO","markets":[` + strings.Join(markets, ",") + `]}`
+	if err := os.WriteFile(path, []byte(event+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kalshis, err := ReadKalshiFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, k := range kalshis {
+		kept = append(kept, k.Ticker)
+	}
+	// A paused market opens again, one that is not open yet will, and a word that Kalshi adds must not empty the list.
+	if want := []string{"KXQ-INITIALIZED", "KXQ-INACTIVE", "KXQ-ACTIVE", "KXQ-A-NEW-WORD", "KXQ-NONE"}; !equal(kept, want) {
+		t.Fatalf("kept %v, want %v", kept, want)
 	}
 }

@@ -53,6 +53,34 @@ install -d /usr/local/libexec
 )
 mv /usr/local/libexec/ktrader-lake.new /usr/local/libexec/ktrader-lake
 
+# A password for each login, made here once and known to nobody else. `default` is ClickHouse's own login
+# with every right, and only root gets it. The loader's is for its user too.
+install -d -m 0755 /etc/ktrader /etc/ktrader/login
+for login in default author judge loader; do
+  file=/etc/ktrader/login/$login
+  [[ -s $file ]] || (umask 077 && head -c 32 /dev/urandom | sha256sum | cut -d ' ' -f 1 >"$file.new" && mv "$file.new" "$file")
+done
+chown root:ktrader-lake /etc/ktrader/login/loader
+chmod 0640 /etc/ktrader/login/loader
+export CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD
+CLICKHOUSE_PASSWORD=$(</etc/ktrader/login/default)
+# ClickHouse reads this file again by itself when it changes.
+install -d /etc/clickhouse-server/users.d
+cat >/etc/clickhouse-server/users.d/ktrader.xml <<X
+<clickhouse><users><default>
+    <password remove="1"/>
+    <password_sha256_hex>$(printf %s "$CLICKHOUSE_PASSWORD" | sha256sum | cut -d ' ' -f 1)</password_sha256_hex>
+    <access_management>1</access_management>
+</default></users></clickhouse>
+X
+# So that `sudo clickhouse-client` works.
+install -d -m 0700 /root/.clickhouse-client
+(umask 077 && echo "<config><user>default</user><password>$CLICKHOUSE_PASSWORD</password></config>" >/root/.clickhouse-client/config.xml)
+
+install -d /usr/local/libexec/ktrader-lake-door
+install -m 0755 "$checkout"/apps/lake/door/{door,log}.sh /usr/local/libexec/ktrader-lake-door/
+install -m 0644 "$checkout/apps/lake/door/door.sql" /usr/local/libexec/ktrader-lake-door/
+install -m 0755 "$here/door.sh" /usr/local/bin/ktrader-lake-door
 install -m 0755 "$here/lake.sh" /usr/local/bin/lake
 install -m 0755 "$here/disk.sh" /usr/local/bin/ktrader-lake-disk
 install -m 0755 "$here/heartbeat.sh" /usr/local/bin/ktrader-lake-heartbeat
@@ -69,7 +97,7 @@ mv "$settings.new" "$settings"
 chmod 0644 "$settings"
 
 systemctl daemon-reload
-systemctl enable --quiet ktrader-lake-disk clickhouse-server
+systemctl enable --quiet ktrader-lake-disk clickhouse-server ktrader-lake-door
 systemctl start ktrader-lake-disk
 if systemctl is-active --quiet clickhouse-server; then
   # Never a restart: a question that runs would end.
@@ -86,7 +114,13 @@ done
 [[ $answers == "$clickhouse" ]] ||
   echo "ClickHouse $answers runs, and $clickhouse is installed: sudo systemctl restart clickhouse-server"
 
-systemctl enable --quiet --now ktrader-lake-heartbeat.timer
+# The door before the rest: without it there is no login for the program.
+systemctl restart ktrader-lake-door || {
+  journalctl --unit ktrader-lake-door --lines 20 --no-pager >&2
+  echo "The door failed: see above." >&2
+  exit 1
+}
+systemctl enable --quiet --now ktrader-lake-door.timer ktrader-lake-heartbeat.timer
 # As the user of the units, so that what the sign of life asks every minute is what was tried here.
 runuser -u ktrader-lake -- lake health || {
   echo "lake health is not ok: see above. The loader is not started by this file: README.md has the command." >&2

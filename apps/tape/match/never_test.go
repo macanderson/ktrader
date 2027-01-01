@@ -117,3 +117,48 @@ func TestATwinOnKalshiLetsNoBlockedTopicIn(t *testing.T) {
 		t.Fatalf("rows %v, waiting %d", sides(result.Rows), len(result.Waiting))
 	}
 }
+
+// A plural, a possessive and the plain words of the listed topics are kept out like the words beside them.
+func TestNeverBlocksPluralsPossessivesAndThePlainWordsOfATopic(t *testing.T) {
+	for _, question := range []string{
+		"Will Sylvania test nuclear weapons in 2027?",
+		"Will Sylvania conduct nuclear tests before July?",
+		"How many killings in the capital in January?",
+		"Will the school shooter be sentenced to life?",
+		"Will Hamas's leader leave the country?",
+		"Will Hamas’ leader leave the country?",
+		"Will the state execute more than 5 inmates in 2027?",
+		"Number of homicides in the capital in 2027?",
+		"Will the bishop pass away in 2027?",
+		"Will the minister be slain before July?",
+		"Number of fatalities in the storm?",
+		"Mass shootings in January?",
+		"Will the crash be fatal?",
+	} {
+		if _, blocked := BlockedPoly(yesNoPoly("0x1", "s", question, "2027-03-01T00:00:00Z")); !blocked {
+			t.Errorf("%q has to be kept out", question)
+		}
+		if _, blocked := BlockedKalshi(Kalshi{Category: "World", Title: question}); !blocked {
+			t.Errorf("%q has to be kept out on Kalshi too", question)
+		}
+	}
+	// Sports free a market of the words of the game, not of violence among the people who watch it.
+	stands := yesNoPoly("0x1", "s", "Will a fan be shot or killed at the final? Shooting attack at the stadium?", "2027-03-01T00:00:00Z")
+	stands.Tags = []string{"sports"}
+	if _, blocked := BlockedPoly(stands); !blocked {
+		t.Errorf("%q has to be kept out in sports too", stands.Question)
+	}
+	for _, question := range []string{
+		"Will the executive order be signed in January?",
+		"Will Marlow's shot total be over 30.5?",
+		"Total kills in map 1 over 25.5?",
+		"Will the film pass the test of time?",
+		"Will Slay have an interception against Easton?",
+	} {
+		sports := yesNoPoly("0x1", "s", question, "2027-03-01T00:00:00Z")
+		sports.Tags = []string{"sports"}
+		if word, blocked := BlockedPoly(sports); blocked {
+			t.Errorf("%q is kept out for %q", question, word)
+		}
+	}
+}

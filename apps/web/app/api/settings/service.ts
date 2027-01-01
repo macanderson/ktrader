@@ -22,7 +22,7 @@ import {
   findSetting,
   validSettings,
 } from "../../../lib/settings/values"
-import { logError } from "../../../server/log"
+import { logError, logRefusal } from "../../../server/log"
 
 export interface SettingsTools {
   viewer: Viewer
@@ -95,12 +95,15 @@ export async function saveAccount(
         "bad_request",
         `${field.label} stays in the browser and is not saved in an account.`
       )
-    if (!mayUse(tools.viewer, field))
+    if (!mayUse(tools.viewer, field)) {
+      // The route asks for `signed_in` only, so the line of this refusal is written here.
+      logRefusal("not_allowed", tools.viewer.userId)
       return refuse(
         403,
         "not_allowed",
         `Your plan does not include ${field.label}.`
       )
+    }
     const value = readValue(field, given)
     if (value === null)
       return refuse(
