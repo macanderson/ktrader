@@ -64,11 +64,11 @@ trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
 ((${#trimmed} >= 20)) ||
   wrong "Say what this read is for: --purpose \"<an issue, plan or run and why>\", 20 characters or more, or LAKE_PURPOSE. Every read is logged with it."
 [[ -z $parquet || -z $format ]] || wrong "--parquet is a format already: leave --format out."
-# ClickHouse's own client lets the format that it was started with win, and it is always started with one here.
+# An answer has one format, and --format names it. One in the question would win over --parquet.
 ends_with_format='[[:space:]]FORMAT[[:space:]]+[A-Za-z0-9]+[[:space:];]*$'
 shopt -s nocasematch
 [[ ! $sql =~ $ends_with_format ]] ||
-  wrong "A FORMAT at the end of the question does nothing here: leave it out and say --format <name>."
+  wrong "No FORMAT at the end of the question: leave it out and say --format <name>."
 shopt -u nocasematch
 [[ -z $parquet ]] || format=Parquet
 format=${format:-TSVWithNames}

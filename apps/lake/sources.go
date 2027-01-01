@@ -85,15 +85,9 @@ func (s *source) everyNode(stream string) bool {
 	return stream == "trades"
 }
 
-// carriesMarkets says whether a stream can hold a line of a market that is kept shut. The index
-// and the perpetual futures cannot. A stream that nobody knows can.
-func carriesMarkets(stream string) bool {
-	switch stream {
-	case "index", "index-5hz", "perps", "perps-books":
-		return false
-	}
-	return true
-}
+// withoutMarkets are the streams that can hold no line of a market that is kept shut: the index
+// and the perpetual futures. A stream that nobody knows can.
+var withoutMarkets = []string{"index", "index-5hz", "perps", "perps-books"}
 
 func (s *source) table(name string) table {
 	for _, one := range s.tables {
@@ -105,6 +99,9 @@ func (s *source) table(name string) table {
 }
 
 var byTicker = []string{"splitByChar('-', ticker)[1]"}
+
+// For `named`: every series that the whole message of a row names.
+const inBody = `arrayDistinct(extractAll(body, '\\bKX[A-Z0-9]+'))`
 
 func tapeTables() []table {
 	return []table{
@@ -120,15 +117,18 @@ func tapeTables() []table {
 		// it says of one is what that market came to.
 		{name: "life", order: "ticker, recv_ns", series: []string{
 			"ifNull(series, '')", "splitByChar('-', ticker)[1]", "splitByChar('-', ifNull(event_ticker, ''))[1]"},
-			named: `arrayDistinct(extractAll(body, '\\bKX[A-Z0-9]+'))`},
+			named: inBody},
 		{name: "index_1s", order: "index_id, recv_ns"},
 		{name: "index_5hz", order: "index_id, recv_ns"},
 		{name: "perp_changes", order: "ticker, recv_ns", book: true, series: byTicker},
 		{name: "perp_full", order: "ticker, recv_ns", book: true, series: byTicker},
 		{name: "perp_trades", order: "ticker, recv_ns", series: byTicker},
 		{name: "perp_quotes", order: "ticker, recv_ns", series: byTicker},
-		// seal.go has the rule of `notes`: it is the one table whose rows name no market by a column.
-		{name: "notes", order: "stream, recv_ns"},
+		// `body` is the whole line, the recorder's own or a message of Kalshi. seal.go, `sealedRow`,
+		// has the rest of the rule.
+		{name: "notes", order: "stream, recv_ns",
+			series: []string{"splitByChar('-', JSONExtractString(body, 'msg', 'market_ticker'))[1]"},
+			named:  "if(JSONExtractString(body, 'type') = 'tape', [], " + inBody + ")"},
 	}
 }
 
