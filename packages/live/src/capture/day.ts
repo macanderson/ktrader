@@ -5,7 +5,10 @@
  * Only reads, and works everything out again each time it is asked. What it could not read
  * is named, and then left out of every sum: `SeriesCapture.why` and `leftOut`.
  *
- * What it shows of a series is decided by `open-series.ts` before anything is read.
+ * What is sealed is decided by `jobs/seal.ts` alone, for the one who asks, before anything is
+ * read. Of a sealed day it shows the bot's own trades and nothing else. What the bot traded on
+ * a series of no coin that ktrader follows is in no number, only the name of the series: the
+ * currencies among them are under a running test, and nobody keeps their days.
  */
 import { captureLedger } from "@ktrader/core/capture/ledger"
 import type { CaptureLedger, CapturedRun } from "@ktrader/core/capture/ledger"
@@ -19,10 +22,11 @@ import type {
 import type { MarketBars, Micros, Price } from "@ktrader/core"
 import type { Ending, Side } from "@ktrader/core/market"
 import { BOT_REACTION } from "@ktrader/core/rule"
+import { isLadder } from "@ktrader/core/rules/ladder"
 import { savedDaysProblem } from "@ktrader/core/sim/backtest"
 import { isLeftOutFor, needsOf } from "@ktrader/core/watch/candidate-day"
 import type { DocumentStore } from "@ktrader/db"
-import { seriesOf } from "@ktrader/kalshi/coins"
+import { coinOfTicker, seriesOf } from "@ktrader/kalshi/coins"
 
 import type { CandidateGapReason } from "../candidate-gaps"
 import { readCandidateSeriesDay } from "../jobs/candidate-series-day"
@@ -30,9 +34,10 @@ import type { CandidateSeriesRead } from "../jobs/candidate-series-day"
 import { DATASETS, readHistoryState } from "../jobs/history"
 import type { HistoryState } from "../jobs/history"
 import { dayOfClose } from "../jobs/saved-days"
+import { isSealedDay } from "../jobs/seal"
+import type { Caller } from "../jobs/seal"
 import { readQuietTimes } from "../news-days"
 import { seriesOfMarket } from "../strategies"
-import { OPEN_SERIES, opennessOf } from "./open-series"
 
 const DAY = 86_400_000
 
@@ -50,6 +55,9 @@ export interface CaptureRequest {
   store: DocumentStore
   /** `dayOfClose`. */
   place: number
+  /** Who asks, and when: that decides what is sealed (`jobs/seal.ts`). */
+  caller: Caller
+  now: number
   versions: readonly CapturedVersion[]
   /** The runs of the bot that touch the day, without the deleted ones. */
   runs: readonly (CapturedRun & Pick<GrownRun, "legName">)[]
@@ -66,18 +74,21 @@ export interface Coverage {
   priced: number
 }
 
+/** `no_strikes`: the saved hours do not say yet which levels a ladder rule looks at (`jobs/window-strikes.ts`). */
+export type LeftOutReason = CandidateGapReason | "no_strikes"
+
 export interface SeriesCapture extends Coverage {
   series: string
   /** Why nothing of the series could be read for the day. Null when it was. */
   why: CandidateGapReason | null
   /** By hash: published strategies that could not be replayed on it, because the store lacks something that they go by. */
-  leftOut: { version: string; why: CandidateGapReason }[]
+  leftOut: { version: string; why: LeftOutReason }[]
 }
 
 /** What the bot traded itself on a series that is in no other number of the ledger. */
 export interface OwnTrades {
   series: string
-  /** `sealed`: `open-series.ts`. `not_read`: `SeriesCapture.why`. */
+  /** `sealed`: `jobs/seal.ts`. `not_read`: nobody keeps its days, or `SeriesCapture.why`. */
   why: "sealed" | "not_read"
   trades: number
   /** Trades whose result is not known yet. They are not in `pnl`. */
@@ -88,7 +99,7 @@ export interface OwnTrades {
 export interface CaptureDay {
   /** The UTC day in which the markets closed, "2026-12-30". */
   day: string
-  /** Of the bot's own trades, on every series that is not shut. */
+  /** Of the bot's own trades, on every series of a coin. */
   growth: GrowthReport
   coverage: Coverage & {
     /** `priced` as a part of `traded`. Null when nobody traded. */
@@ -97,9 +108,11 @@ export interface CaptureDay {
   ledger: CaptureLedger
   series: SeriesCapture[]
   ownTrades: OwnTrades[]
-  /** Series that the bot trades and of which nothing is shown. */
+  /** Series that are sealed on that day for the one who asks. */
+  sealed: string[]
+  /** Series of no coin, which the bot trades and of which nothing is shown. */
   shut: string[]
-  /** Published strategies that no bar a minute can answer, or that trade only what is not open. By hash. */
+  /** Published strategies that no bar a minute can answer, or that trade only what is sealed or not kept. By hash. */
   notReplayed: string[]
   /** How many signals have the price that the recorder wrote down. The others have that of the minute bars. */
   atRecordedPrice: number
@@ -107,19 +120,19 @@ export interface CaptureDay {
 
 const hasTraded = ({ high }: MarketBars): boolean =>
   high.some((price) => price > 0)
+const hasStrike = ({ windowStrike }: MarketBars): boolean =>
+  windowStrike !== undefined
 const hasOdds = ({ odds }: MarketBars): boolean =>
   odds.some((chance) => chance > 0)
 
 /**
- * The newest day that at least half of the open series have in the store. One series whose
+ * The newest day that at least half of the saved series have in the store. One series whose
  * days no longer come does not stop the ledger: it is named with `why`. Null without any day.
  */
 export function newestCaptureDay({
   through,
 }: Pick<HistoryState, "through">): number | null {
-  const ends = DATASETS.filter(({ series }) => opennessOf(series) === "open")
-    .map(({ id }) => through[id] ?? 0)
-    .sort((a, b) => b - a)
+  const ends = DATASETS.map(({ id }) => through[id] ?? 0).sort((a, b) => b - a)
   const end = ends[Math.ceil(ends.length / 2) - 1] ?? 0
   return end === 0 ? null : end / DAY - 1
 }
@@ -144,6 +157,10 @@ function replay(
     const lack = lacking.find(({ who }) => isLeftOutFor([who], needs))
     if (lack && isLeftOutFor(missing, needs)) {
       seen.leftOut.push({ version: version.hash, why: lack.why })
+      continue
+    }
+    if (isLadder(rule) && markets.length > 0 && !markets.some(hasStrike)) {
+      seen.leftOut.push({ version: version.hash, why: "no_strikes" })
       continue
     }
     isReplayed = true
@@ -183,15 +200,22 @@ async function atRecordedPrices(
 export async function readCaptureDay({
   store,
   place,
+  caller,
+  now,
   versions: published,
   runs: all,
   results: known,
   offerAt,
 }: CaptureRequest): Promise<CaptureDay> {
+  const day = new Date(place * DAY).toISOString().slice(0, 10)
+  const isSealed = (name: string): boolean =>
+    isSealedDay(name, day, now, caller)
+  const kept = DATASETS.map((one) => one.series)
+  const open = kept.filter((name) => !isSealed(name))
   const versions = published.filter(
     ({ rule }) =>
       savedDaysProblem(rule) === null &&
-      seriesOfMarket(rule.market).some((one) => opennessOf(one) === "open")
+      seriesOfMarket(rule.market).some((one) => open.includes(one))
   )
   const needs = versions.map(({ rule }) => needsOf(rule))
   const [history, quietTimes] = await Promise.all([
@@ -208,11 +232,11 @@ export async function readCaptureDay({
   const series: SeriesCapture[] = []
   const replayed: PossibleSignal[] = []
   // One after the other: a day of one series fills some megabytes.
-  for (const name of OPEN_SERIES) {
-    // The second lock: whatever the list says, a series that is not open has no day that counts.
+  for (const name of open) {
+    // The second lock: a day that is sealed does not count, and is then not read.
     const read = await readCandidateSeriesDay(
       ...([store, history, name, place, wants] as const),
-      (one) => (opennessOf(one) === "open" ? 0 : Infinity)
+      (one) => (isSealed(one) ? Infinity : 0)
     )
     for (const { ticker, result } of read.day.markets)
       results.set(ticker, result)
@@ -226,8 +250,7 @@ export async function readCaptureDay({
 
   const isRead = (ticker: string): boolean =>
     series.some((one) => one.series === seriesOf(ticker) && one.why === null)
-  const isShown = (ticker: string): boolean =>
-    opennessOf(seriesOf(ticker)) !== "shut"
+  const isShown = (ticker: string): boolean => coinOfTicker(ticker) !== null
   const isOfDay = ({ closeTs }: { closeTs: number }): boolean =>
     dayOfClose(closeTs) === place
   const runs = all.map((run) => ({
@@ -276,7 +299,7 @@ export async function readCaptureDay({
   const traded = series.reduce((sum, one) => sum + one.traded, 0)
   const priced = series.reduce((sum, one) => sum + one.priced, 0)
   return {
-    day: new Date(place * DAY).toISOString().slice(0, 10),
+    day,
     growth: growthOf(shown),
     coverage: { traded, priced, share: traded === 0 ? null : priced / traded },
     ledger,
@@ -287,12 +310,13 @@ export async function readCaptureDay({
         const own = apart.filter(({ ticker }) => seriesOf(ticker) === name)
         return {
           series: name,
-          why: opennessOf(name) === "open" ? "not_read" : "sealed",
+          why: isSealed(name) ? "sealed" : "not_read",
           trades: own.length,
           unsettled: own.filter(({ pnl }) => pnl === null).length,
           pnl: own.reduce((sum, { pnl }) => sum + (pnl ?? 0), 0),
         }
       }),
+    sealed: kept.filter(isSealed),
     shut: [
       ...new Set([...ofDay].filter((one) => !isShown(one)).map(seriesOf)),
     ].sort(),

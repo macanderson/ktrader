@@ -88,6 +88,7 @@
         "!$TURBO_ROOT$/packages/*/node_modules/**",
         "!$TURBO_ROOT$/packages/*/.turbo/**",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs",
+        "$TURBO_ROOT$/terraform/live/backend/door.tf",
         "$TURBO_ROOT$/terraform/live/backend/main.tf"
       ]
     },
@@ -113,6 +114,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
       ]
     }

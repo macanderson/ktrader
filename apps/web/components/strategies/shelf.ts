@@ -2,12 +2,13 @@
  * The strategies of the catalog sorted into asset classes: which contracts each one is
  * tested on, how it did there, and in which order they stand. Pure: `shelf-list.tsx` shows it.
  */
-import { byKProfit, type KScores } from "@ktrader/core/account"
+import type { KScores } from "@ktrader/core/account"
 import {
   type Average,
   COMPARE_DAYS,
   COMPARE_TRADES,
 } from "@ktrader/core/strategy/compare"
+import { byRank } from "@ktrader/core/strategy/rank"
 import { type ContractChoice, isChosen } from "@ktrader/kalshi/contract-choice"
 import {
   factsOf,
@@ -20,7 +21,7 @@ import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { type BotSide, SIDES } from "@/app/bot/side"
 import type { Followed, NightlyTest, StrategyRow } from "@/app/strategies/load"
 import { byClass } from "@/app/trading/contracts"
-import { lacks } from "@/components/strategy-results/words"
+import { nightLacks } from "@/components/strategy-results/words"
 
 /** A strategy on one contract type. */
 export interface ShelfLine {
@@ -56,15 +57,11 @@ export const ORDERS = [
 ] as const
 export type Order = (typeof ORDERS)[number]["value"]
 
-/** Its test of the last weeks can still be there: only the nights with a real account give scores. */
-const NO_SCORES = "No scores yet"
-
 function lineOf(
   series: string,
   line: NightlyTest["line"],
   { coins }: Pick<StrategyRow, "coins">
 ): ShelfLine {
-  const problem = line !== null && "problem" in line ? line.problem : null
   const account = line !== null && "account" in line ? line.account : null
   const followed = coins.find((one) => one.series === series)?.followed ?? null
   const stats =
@@ -72,7 +69,7 @@ function lineOf(
   return {
     facts: factsOf(series),
     scores: account?.kScores ?? null,
-    unscored: problem ?? (account === null ? NO_SCORES : lacks(account)),
+    unscored: nightLacks(line),
     each: stats !== null && stats.trades > 0 ? stats : null,
     trend: followed,
   }
@@ -95,12 +92,9 @@ function linesOf(row: StrategyRow): ShelfLine[] {
   return series === undefined ? [] : [lineOf(series, null, row)]
 }
 
-/** The higher K Profit Score first. What nothing scored stands at the end, in the order of the list of contracts. */
-function byScore(a: ShelfLine, b: ShelfLine): number {
-  if (a.scores && b.scores) return byKProfit(a.scores, b.scores)
-  if (a.scores || b.scores) return a.scores ? -1 : 1
-  return placeOf(a.facts.series) - placeOf(b.facts.series)
-}
+/** `byRank`, and equals in the order of the list of contracts. */
+const byScore = (a: ShelfLine, b: ShelfLine): number =>
+  byRank(a, b) || placeOf(a.facts.series) - placeOf(b.facts.series)
 
 /** The larger number first, and what has none after all that do. */
 const byNumber =
@@ -166,13 +160,11 @@ export function shelvesOf(
           lines: lines.sort(compare),
           bots: botsOf(row, lines),
         }))
-        // Two without a score stay in the order of the catalog, whatever they trade.
+        // Two that `byRank` gives no place stay in the order of the catalog, whatever they trade.
         .sort((a, b) => {
           const [one, other] = [a.lines[0], b.lines[0]]
           if (!one || !other) return 0
-          return order === "score" && !one.scores && !other.scores
-            ? 0
-            : compare(one, other)
+          return order === "score" ? byRank(one, other) : compare(one, other)
         }),
     }
   })

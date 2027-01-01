@@ -276,10 +276,10 @@ describe("GET /api/cron/record", () => {
   it("records nothing while a setting names an exchange it may never use", async () => {
     withKey()
     connect(blobLike())
-    vi.stubEnv("RECORDER_FAMILIES", "KXBTC15M,COINBASE")
+    vi.stubEnv("RECORDER_FAMILIES", "KXBTC15M,GEMINI")
     const { report } = await call()
     expect(report.left).toBe(
-      "Nothing is recorded. RECORDER_FAMILIES names coinbase, which must never be recorded. Remove it."
+      "Nothing is recorded. RECORDER_FAMILIES names gemini, which must never be recorded. Remove it."
     )
     expect(opened).toEqual([])
   })

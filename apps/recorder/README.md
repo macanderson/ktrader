@@ -80,7 +80,7 @@ Every line has two times: `ts`, the time the sender stamped, and `seenTs`, the
 time the line arrived here. Lines from Kalshi also have `sentTs`, the time
 Kalshi sent the message, and `seq`, its number on the channel.
 
-Prices from Coinbase, Gemini, Crypto.com and Bullish are never recorded. Their
+Prices from Gemini, Crypto.com and Bullish are never recorded. Their
 terms do not allow what this project does with prices. The code refuses them in
 five places: when the settings are read, when a feed is set up, when a line is
 written, when a file is read and before the nightly line is sent. Tests cover
@@ -194,6 +194,12 @@ has looked at. Recording sealed data is fine. Reading it is not.
 - Manifests and the nightly report hold counts only and are never sealed. What
   the nightly check fetched (minute prices, results, trades) is sealed like the
   hours.
+
+One series stays shut for longer. The hours of Bitcoin's 15-minute contracts (KXBTC15M) from
+6 December 2026 on belong to one test of the strategy, and no agent reads them until its result is
+recorded. A command cannot tell an agent from a person, so `lines` and `book` refuse them to
+everybody, with a reason as well. `packages/live/src/jobs/seal.ts` decides it, and `docs/jobs.md`,
+"The sealed weeks", says how it is lifted.
 
 Do not unseal a file to look at prices. Fixing a damaged file is a good reason.
 Curiosity is not.
@@ -441,7 +447,7 @@ pnpm --filter recorder read -- book KXBTC15M 2026-11-20T15 KXBTC15M-26NOV201515-
 pnpm --filter recorder read -- list 2026-11-20 --from second
 
 # A sealed file, with a reason that is kept for good
-pnpm --filter recorder read -- lines KXBTC15M 2026-12-28T15 \
+pnpm --filter recorder read -- lines KXETH15M 2026-12-28T15 \
   --unseal "The checksum of this hour differs between the two copies." --who "<your name>"
 ```
 

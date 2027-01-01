@@ -9,8 +9,12 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@ktrader/ui/components/sheet"
-import { LoadingMark, LoadingSteps } from "@ktrader/ui/kit/brand"
-import { StellaIcon, StellaLockup } from "@ktrader/ui/kit/stella"
+import {
+  KaiMark,
+  KaiName,
+  LoadingMark,
+  LoadingSteps,
+} from "@ktrader/ui/kit/brand"
 import { CheckIcon, SquarePenIcon, XIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
@@ -19,7 +23,7 @@ import { Approval } from "@/components/agent/approval"
 import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
 import { readAgentSettings, sendMessage, wordsOf } from "@/lib/agent/client"
-import type { AgentSettingsShown } from "@/lib/agent/provider"
+import { type AgentSettingsShown, answering } from "@/lib/agent/provider"
 import {
   ask,
   finished,
@@ -59,8 +63,12 @@ export function AgentPanel() {
           />
         }
       >
-        <StellaIcon />
-        <span className="max-sm:sr-only">Agent</span>
+        {/* The button makes an svg without a `size-` class 16 by 16. */}
+        <KaiMark className="size-5 sm:hidden" />
+        <span aria-hidden="true" className="max-sm:hidden">
+          <KaiName className="size-auto h-4" />
+        </span>
+        <span className="sr-only">{"kAI, the agent"}</span>
       </SheetTrigger>
       <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
         <Conversation />
@@ -136,7 +144,7 @@ function Conversation() {
     <>
       <SheetHeader className="border-b pr-24">
         <SheetTitle>
-          <StellaLockup className="mb-1.5" />
+          <KaiName className="mb-1.5" />
           <span className="sr-only">, the agent of ktrader</span>
         </SheetTitle>
         <SheetDescription>
@@ -209,8 +217,7 @@ function Conversation() {
 
 /** What has to be done before the agent can answer at all. */
 function Missing({ settings }: { settings: AgentSettingsShown }) {
-  const { state } = settings.providers[settings.used].key
-  const needsKey = state === "none" || state === "unreadable"
+  const needsKey = answering(settings) === null
   if (!needsKey && settings.lacks.length === 0) return null
   return (
     <p className="mx-3 mb-3 rounded-lg bg-warn-wash px-3 py-2 text-ui">

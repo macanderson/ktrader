@@ -24,6 +24,7 @@ Those without a secret stand in `/etc/ktrader/web.env`, one `NAME=value` a line,
 | `KTRADER_BALANCER`   | `on` when every request comes through AWS's load balancer. The last `x-forwarded-for` is then the caller. Without it all callers count as one, and one who guesses keys locks out everybody |
 | `KTRADER_MCP_HOST`   | The one host for MCP, such as `mcp.ktrader.app`. It has to begin with `mcp.`. It answers at `/`, `/mcp` and `/api/mcp`, everything else there is 404, and so is `/api/mcp` on other hosts   |
 | `DATABASE_POOL_SIZE` | How many connections to keep to a Postgres of our own, 1 to 50. 10 is plenty. Not set: Neon's limits                                                                                        |
+| `JOURNAL_LIMIT_MB`   | How far our own Postgres may fill before the journal is no longer copied: 50000. Not set: 900, for Neon (`docs/jobs.md`)                                                                    |
 | `KTRADER_ADDRESS`    | The server that runs the jobs, for a second one with `KTRADER_JOBS=off`: a job that somebody starts by hand is started there. Not set: itself                                               |
 | `PORT`               | 3000 when not set                                                                                                                                                                           |
 | `AWS_REGION`         | The region of `DOCUMENTS_BUCKET`. Named by the Kalshi check on the settings page too                                                                                                        |
@@ -100,10 +101,11 @@ pause. To go back, do the same the other way round, and delete the setting on Ve
 
 ## When it stops
 
-SIGTERM ends it cleanly. Next.js takes no new request. Streams end at once, and the page connects
+First `ktrader-web leave` makes the load balancer's check fail for 45 seconds while the app still
+answers, so new requests go to the other server (`apps/web/lib/leaving.ts`). Then SIGTERM ends it cleanly. Next.js takes no new request. Streams end at once, and the page connects
 again. A job stops at its next step and still saves its run. What goes on after an answer
 (`waitUntil` in `apps/web/server/running.ts`) is finished. An update means some seconds without an
-answer, because one container takes the place of the other.
+answer from this server, because one container takes the place of the other. The other server answers then.
 
 ## A frontend on Vercel in front of it
 

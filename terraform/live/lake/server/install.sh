@@ -62,6 +62,15 @@ for login in default author judge loader; do
 done
 chown root:ktrader-lake /etc/ktrader/login/loader
 chmod 0640 /etc/ktrader/login/loader
+# `lake ask` (apps/lake/ask): a user of this machine for each login that a session may ask as. It reads
+# that login's password and no other, so the program it runs cannot ask as anybody else. ../ask.tf says
+# which role on AWS starts the program as which user.
+for login in author judge; do
+  id "lake-$login" &>/dev/null ||
+    useradd --system --user-group --no-create-home --home-dir / --shell /sbin/nologin "lake-$login"
+  chown "root:lake-$login" "/etc/ktrader/login/$login"
+  chmod 0640 "/etc/ktrader/login/$login"
+done
 export CLICKHOUSE_USER=default CLICKHOUSE_PASSWORD
 CLICKHOUSE_PASSWORD=$(</etc/ktrader/login/default)
 # ClickHouse reads this file again by itself when it changes.
@@ -80,6 +89,8 @@ install -d -m 0700 /root/.clickhouse-client
 install -d /usr/local/libexec/ktrader-lake-door
 install -m 0755 "$checkout"/apps/lake/door/{door,log}.sh /usr/local/libexec/ktrader-lake-door/
 install -m 0644 "$checkout/apps/lake/door/door.sql" /usr/local/libexec/ktrader-lake-door/
+install -d /usr/local/libexec/ktrader-lake-ask
+install -m 0755 "$checkout"/apps/lake/ask/{lake,answer.sh} /usr/local/libexec/ktrader-lake-ask/
 install -m 0755 "$here/door.sh" /usr/local/bin/ktrader-lake-door
 install -m 0755 "$here/lake.sh" /usr/local/bin/lake
 install -m 0755 "$here/disk.sh" /usr/local/bin/ktrader-lake-disk

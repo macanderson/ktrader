@@ -18,9 +18,12 @@ const KalshiURL = "https://external-api-read.kalshi.com/trade-api/v2"
 
 // What a request costs in Kalshi's tokens until an answer names another number in
 // `X-RateLimit-Cost` (docs.kalshi.com/getting_started/rate_limits). Archived candles were
-// seen to cost 50 (research/README.md).
+// seen to cost 50 (research/README.md), and so was a batch of candles with one market, on
+// 31 December 2026. Whether a batch with more markets costs more was not seen.
+// README.md, "What is asked", names the same numbers, and a test holds the batch's together.
 const (
 	usualCost   = 10
+	batchCost   = 50
 	archiveCost = 50
 )
 

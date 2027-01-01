@@ -9,16 +9,18 @@ import { URL } from "node:url"
 
 import { expect, it } from "vitest"
 
-/** The first thread with all paper bots. */
-const FIRST_THREAD = 100
+/** A thread of `PAPER_BOTS_A_THREAD` paper bots (src/crew.ts), and how many of these threads the docs promise room for. */
+const [PAPER_THREAD, PAPER_THREADS] = [100, 5]
 /** Every bot with real money has a thread of its own. */
 const THREAD = 40
 /** `HEAP_MB` in src/self-learning-process.ts says what is in it. */
 const LEARNER = 330
 /** For so many bots with real money the docs promise that it is enough. */
 const BOTS = 12
-/** What a `t4g.small` has for programs, and what its system and Docker take of that. */
-const [SERVER, SYSTEM] = [1_850, 300]
+/** What a `c8g.xlarge` has for programs, and what its system and Docker take of that. */
+const [SERVER, SYSTEM] = [7_700, 300]
+/** An update runs the old bot and the new one side by side for a minute or two. */
+const BOTS_IN_UPDATE = 2
 
 /** @param {string} path */
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8")
@@ -28,15 +30,24 @@ const limitsIn = (text) =>
     ([, size, unit]) => Number(size) * (unit === "g" ? 1_024 : 1)
   )
 
-it("has room for a dozen bots with real money beside the process that learns", async () => {
+it("has room for a dozen bots with real money and fifty paper bots beside the process that learns", async () => {
   const [limit, ...more] = limitsIn(await read("ktrader-bot@.service"))
   expect(more).toEqual([])
-  expect(limit).toBeGreaterThanOrEqual(FIRST_THREAD + BOTS * THREAD + LEARNER)
+  expect(limit).toBeGreaterThanOrEqual(
+    PAPER_THREADS * PAPER_THREAD + BOTS * THREAD + LEARNER
+  )
 
-  // Once a minute the sign of life runs beside it, and all of it fits into the server.
+  // The recorder may share the server, the sign of life runs once a minute, and all of it fits.
   const [heartbeat = NaN] = limitsIn(await read("ktrader-bot.sh"))
-  expect(await read("stack.yaml")).toContain("InstanceType: t4g.small")
-  expect(SYSTEM + limit + heartbeat).toBeLessThanOrEqual(SERVER)
+  const aws = "../../../recorder/deploy/aws"
+  const [recorder = NaN] = limitsIn(
+    await read(`${aws}/ktrader-recorder.service`)
+  )
+  for (const stack of ["stack.yaml", `${aws}/stack.yaml`])
+    expect(await read(stack)).toContain("InstanceType: c8g.xlarge")
+  expect(
+    SYSTEM + BOTS_IN_UPDATE * limit + recorder + heartbeat
+  ).toBeLessThanOrEqual(SERVER)
 })
 
 it("starts in CI with as much as on the server", async () => {

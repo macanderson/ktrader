@@ -286,7 +286,7 @@ func TestARowStartsAtTheLaterOpenAndNeverAfterItsEnd(t *testing.T) {
 	poly := yesNoPoly("0xi", "quillco-ipo", "Will Quillco IPO before July 2027?", "2027-01-05T00:00:00Z")
 	poly.Opened = at("2027-01-01T00:00:00Z")
 	judged := Kalshi{Ticker: "KXQ-27", EventTitle: "Quillco IPO", Title: "Will Quillco IPO before July 2027?", Open: at("2027-01-06T00:00:00Z"), Close: at("2027-01-07T00:00:00Z")}
-	result, err := Run(context.Background(), Input{Polys: []Poly{poly}, Kalshis: []Kalshi{judged}, Judge: &fixedJudge{verdict: Verdict{Kind: "same", YesOutcome: 0, By: "model:stand-in"}}})
+	result, err := Run(context.Background(), Input{Polys: []Poly{poly}, Kalshis: []Kalshi{judged}, Sealed: madeUpSealed(t), Judge: &fixedJudge{verdict: Verdict{Kind: "same", YesOutcome: 0, By: "model:stand-in"}}})
 	if err != nil || len(result.Rows) != 2 {
 		t.Fatalf("%d rows, error %v", len(result.Rows), err)
 	}

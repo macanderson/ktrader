@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { LEAVING_FILE } from "../lib/leaving"
 import { VERCEL_SIGNS } from "../lib/owner/lock"
 import { RECORDERS_JOBS } from "../server/job-switch"
 
@@ -297,6 +298,42 @@ describe("ktrader-web", () => {
     })
   })
 
+  describe("before it stops", () => {
+    const unit = read("aws/ktrader-web.service")
+
+    it("leaves the load balancer first, for longer than that needs to see it", () => {
+      const stops = unit.match(/^ExecStop=.*$/gm)
+      expect(stops).toEqual([
+        "ExecStop=-/usr/local/bin/ktrader-web leave",
+        expect.stringContaining("docker stop"),
+      ])
+      const door = read("../../../terraform/live/backend/door.tf")
+      const number = (name: string): number =>
+        Number(new RegExp(`^ +${name} += (\\d+)$`, "m").exec(door)?.[1])
+      const seen = number("unhealthy_threshold") * number("interval")
+      expect(seen).toBeGreaterThan(0)
+      writeFileSync(at("etc/web.env"), "KTRADER_BALANCER=on\n")
+      fake("docker", "")
+      expect(run("leave")).toEqual({ status: 0, said: "" })
+      expect(calls()).toContain(
+        `docker exec ktrader-web touch ${LEAVING_FILE}\n`
+      )
+      const waited = Number(/^sleep (\d+)$/m.exec(calls())?.[1])
+      expect(waited).toBeGreaterThan(seen)
+      expect(waited).toBeLessThan(
+        Number(/^TimeoutStopSec=(\d+)$/m.exec(unit)?.[1])
+      )
+    })
+
+    it("does not wait without a load balancer, or when the app is down", () => {
+      fake("docker", "exit 1")
+      expect(run("leave").status).toBe(0)
+      writeFileSync(at("etc/web.env"), "KTRADER_BALANCER=on\n")
+      expect(run("leave").status).toBe(0)
+      expect(calls()).not.toContain("sleep")
+    })
+  })
+
   describe("a new version", () => {
     /** `migrates`: the deploy step ends well. `label`: the commit that the image says it is of. */
     const docker = (migrates: boolean, label = COMMIT): void =>
@@ -365,7 +402,10 @@ describe("ktrader-web", () => {
         fake("date", "echo 08")
         fake(
           "git",
-          `[[ $* == *rev-list* ]] && printf '%s\\n' ${NEWEST} ${MIDDLE} ${OLDEST}; exit 0`
+          // As long as the real list: git dies of a reader that stops at the first match.
+          `[[ $* == *rev-list* ]] || exit 0
+          printf '%s\\n' ${NEWEST} ${MIDDLE} ${OLDEST}
+          exec seq -f '%040.0f' 1 5000`
         )
         fake(
           "docker",
@@ -409,6 +449,21 @@ describe("ktrader-web", () => {
         expect(run("follow").status).toBe(0)
         expect(steps()).toEqual([])
         writeFileSync(at("etc/web.env"), "PORT=3123\nKTRADER_JOBS=off\n")
+        expect(run("follow").status).toBe(0)
+        expect(steps()).toContain("restart")
+      })
+
+      it("waits while the shepherd is awake, and comes once it sleeps", () => {
+        world(OLDEST, [NEWEST])
+        fake(
+          "systemctl",
+          '[[ $* == *list-units*ktrader-web-run-shepherd-* ]] && echo "ktrader-web-run-shepherd-1.service loaded active running" || true'
+        )
+        const { status, said } = run("follow")
+        expect(status).toBe(0)
+        expect(said).toContain("The shepherd is awake")
+        expect(steps()).toEqual([])
+        fake("systemctl", "")
         expect(run("follow").status).toBe(0)
         expect(steps()).toContain("restart")
       })

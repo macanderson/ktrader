@@ -101,7 +101,9 @@ of `@ktrader/db`). Without that document there are the two bots from before the 
 the ids `real` and `paper`. They stay on it. Every other bot has an id like `b0a9z1`.
 
 **Paper bots.** Each has an account of its own, and any of them may trade the same
-markets. They share the first thread of the process.
+markets. Ten of them share a thread (`PAPER_BOTS_A_THREAD` in `apps/bot/src/crew.ts`). The first
+thread of the process runs the first ten and reads the list of bots for all threads. A paper bot
+keeps its thread until the process ends.
 
 **Every strategy version has a paper bot of its own**, so that its trades on prices of the day can
 be held against its tests (the owner's decision of 30 December 2026). `versionBots` in
@@ -200,7 +202,23 @@ Every address about one bot takes `?bot=<id>`.
 - **Profit against the tests**: what one contract made beside what it made in the tests,
   with the same words as everywhere (`compareWithTest`).
 
-Both are worked out from the nightly tests (`readVersionTests` in
+- **Month by month against the projection** (`projectedMonths` in
+  `packages/core/src/strategy/projected-months.ts`, `months` of the run): what each New York month
+  of the run made, split into its three causes. `markets` has how many it found beside how many the
+  tests from before the run had projected, without a range, because the pace drifts and the tests
+  cannot say how far. `projected` is the range in dollars at the markets found and at the bot's own sizes,
+  from the low end with no edge left to the high end with all the edge, as `projectionWords` does. It is a
+  description: a stake that follows the account makes the losses after a good start weigh more, so
+  such a month ends low in dollars more often than its edge deserves, and a test of small orders leaves out what a
+  large one costs. `edge` is the same for one contract, every market weighing the same, and `verdict` goes by it
+  alone. Below the low end with all the edge it says so, above the high end with no edge too, each with the
+  rate at which luck alone does it (5 of 100 months), and between the two it cannot tell. A month that goes on has no
+  verdict. Months are looked at one after another, so a low one within a year is no surprise.
+  `made` and `trades` are of the same strategies as the range. One that never traded in its test has no projection,
+  so its trades stand apart in `rest`. A run with a strategy that has no test from before it has no months, nor has one
+  whose strategies never traded in their tests: `months` is then the reason (`NothingProjected`).
+
+All are worked out from the nightly tests (`readVersionTests` in
 `packages/live/src/version-tests.ts`), for each strategy of the run and for all of it.
 
 ## The documents
@@ -910,19 +928,19 @@ no limit and no gate.
 - _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
   when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
   on each series by itself, so the parts add up to more than the totals.
-- _Coverage_ is of the open series. A market counts as priced when it has our own odds and a published
+- _Coverage_ is of the saved series that are not sealed. A market counts as priced when it has our own odds and a published
   strategy could be replayed on it. A series or a strategy that lacks its data is named and is in no sum.
-- _Seals_: `open-series.ts` lists what is open, and everything else is shut. Bitcoin shows the bot's own
-  trades alone, hourly levels as well, because they are on the same price in the same minutes. Of any
-  other series only the name is told. A series is opened by a pull request that names the result of its
-  test, never by a date.
+- _Seals_: the ledger asks the app's seal (`packages/live/src/jobs/seal.ts`) for the one who asks, and has
+  no list of its own. Of a sealed day it shows the bot's own trades alone and reads nothing. Bitcoin's hourly
+  levels are open. Of a series of no coin that ktrader follows, such as the currencies under a running
+  test, only the name is told.
 - _Prices_ are those of the bars. `apps/recorder/src/offers.ts` gives the best offer in the recorded book at the moment an
   order arrives (`CaptureRequest.offerAt`). Nothing calls it yet: a recorded hour is sealed for 28
   days, and the web app may not import an app.
 
-Decided on 31 December 2026 by the agent that built it, no ADR number: cloud session. The seal goes by a
-list of open series and includes Bitcoin's hourly levels. Totals count a signal once. The bot keeps every turn, and the
-worth of the account on every signal.
+Decided on 31 December 2026 by the agent that built it, no ADR number: cloud session. Totals count a signal once. The bot keeps every turn, and the
+worth of the account on every signal. Decided on 1 January 2027 by the session that leads the program, no
+ADR number: cloud session: the seal on Bitcoin is on its 15-minute and 5-minute windows, and its hourly levels are open.
 
 **A look at some days** (`bot_review`, `bot-look.ts`, `bot-pairs.ts` and `luck.ts` in `packages/core/src/records`,
 `apps/web/app/api/bot/look.ts`) holds what a bot traded against the prices it saw, its tests and luck.

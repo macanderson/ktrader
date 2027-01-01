@@ -21,6 +21,9 @@ SOURCE=https://github.com/macanderson/ktrader.git
 REFUSED=$ETC/web.refused
 # As long as the longest job may take (800 s), and a little more.
 LONGEST_JOB=830
+# Longer than the load balancer needs to see it: unhealthy_threshold x interval in
+# terraform/live/backend/door.tf, and one check more.
+LEAVE_SECONDS=45
 
 say() { echo "ktrader-web: $*"; }
 fail() {
@@ -147,6 +150,16 @@ healthy() {
   return 1
 }
 
+# systemd calls it before it stops the app. The load balancer's check fails from now on while the app
+# still answers, so new requests go to the other server and none meets a closed port (502).
+# When the other one is down too, the load balancer sends requests to both, so nothing is lost by it.
+leave() {
+  [[ $(setting KTRADER_BALANCER) == on ]] || return 0
+  # An app that is down has nothing to leave. apps/web/lib/leaving.ts looks for the file.
+  docker exec ktrader-web touch /tmp/ktrader-leaving 2>/dev/null || return 0
+  sleep "$LEAVE_SECONDS"
+}
+
 # Changes to the image that CI made of a commit. The tables come first, as on Vercel: a
 # version whose migrations fail does not go live. One that does not answer is taken back.
 update() {
@@ -187,13 +200,19 @@ follow() {
   running=$(docker image inspect --format '{{index .Config.Labels "commit"}}' ktrader-web:latest 2>/dev/null) || return 0
   git -C "$CODE" fetch --quiet --depth 200 "$SOURCE" main || fail "GitHub does not answer. It is asked again in ten minutes."
   # A list without the version that runs could lead back to an older one.
-  git -C "$CODE" rev-list --first-parent FETCH_HEAD | grep -qx "$running" ||
+  # Not `grep -q`: it stops at the match, git dies of the closed pipe, and pipefail calls that "not found".
+  git -C "$CODE" rev-list --first-parent FETCH_HEAD | grep -x "$running" >/dev/null ||
     fail "$running runs, and it is not among the last commits of main. Move once by hand: ktrader-web update <commit>"
   for commit in $(git -C "$CODE" rev-list --first-parent FETCH_HEAD); do
     if [[ $commit == "$running" ]]; then return 0; fi
     if [[ -s $REFUSED && $commit == "$(<"$REFUSED")" ]]; then continue; fi
     # CI needs some minutes for each commit, and one that failed never gets an image.
     docker manifest inspect "$IMAGES:$commit" >/dev/null 2>&1 || continue
+    # A wake of the shepherd takes up to 13 minutes, and a restart would end it before its report.
+    if [[ -n $(systemctl list-units --plain --no-legend --state=active 'ktrader-web-run-shepherd-*') ]]; then
+      say "The shepherd is awake. $commit waits for the next turn."
+      return 0
+    fi
     update "$commit"
     # The timers and this script belong to the version.
     git -C "$CODE" checkout --quiet --force --detach "$commit"
@@ -225,6 +244,7 @@ ktrader-web setup            Put the script, the units and the timers in place
 ktrader-web update <commit>  Migrate, change to that version, and go back when it does not answer
 ktrader-web follow           Move to the newest commit of main that passed all checks. A timer does it
 ktrader-web migrate          Apply the migrations of the version that runs
+ktrader-web leave            Send new requests to the other server. systemd does it before every stop
 ktrader-web call <job>       Run a scheduled job now and wait for it
 ktrader-web job <job>        The same without waiting. The timers use it
 ktrader-web secrets          Fetch the secrets again. systemd does it before every start
@@ -232,6 +252,6 @@ HELP
 }
 
 case ${1:-help} in
-setup | update | follow | migrate | call | job | secrets | help) "$@" ;;
+setup | update | follow | migrate | leave | call | job | secrets | help) "$@" ;;
 *) fail "there is no command \"$1\". See: ktrader-web help" ;;
 esac

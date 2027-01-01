@@ -7,7 +7,8 @@
 -- `extra`, like every field that has no column. `created_time` is always in `extra`: `ts_ms`
 -- cuts it to milliseconds. The path that gave the trade is `extra._frame.from`.
 -- REST has no `sid` and no `seq`. `sent_ms` is the `Date` header of Kalshi's answer.
--- The tape records the same trades from 30 December 2026 on: join by `trade_id`.
+-- The tape records the same trades from 30 December 2026 on, and a trade on the edge of an hour
+-- can stand in the files of two hours (../trades.go): count by `trade_id`.
 -- A number that is not text in a field without a column passes ClickHouse's JSON functions as
 -- a 64-bit float: 2.50 is 2.5 in `extra`. The raw file keeps every letter.
 -- This SELECT does not know which rows are sealed: whoever runs it sorts them, as for every

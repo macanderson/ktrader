@@ -4,6 +4,7 @@ import { GROWTH_GOAL } from "@ktrader/core/capture/growth"
 import type { Growth } from "@ktrader/core/capture/growth"
 import type { CaptureSums } from "@ktrader/core/capture/ledger"
 import type { CaptureDay } from "@ktrader/live/capture/day"
+import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import { strategyName } from "../../app/bot/words"
 
@@ -103,6 +104,7 @@ export function plainCapture(
       ...one,
       madeDollars: inDollars(pnl),
     })),
+    ...(rest.sealed.length > 0 && { sealed: SEALED_WORDS }),
     seriesNotShown: rest.shut,
     strategiesNotReplayed: rest.notReplayed.map(strategyName),
     signalsAtRecordedPrices: rest.atRecordedPrice,

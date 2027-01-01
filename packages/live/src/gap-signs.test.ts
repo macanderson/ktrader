@@ -1,4 +1,10 @@
-import { daySignRunLength } from "@ktrader/core/watch/day-sign"
+import { madeUpSignDays } from "@ktrader/core/testing/sign-days"
+import {
+  addSignDay,
+  daySignRunLength,
+  startDaySign,
+} from "@ktrader/core/watch/day-sign"
+import type { DaySignRule } from "@ktrader/core/watch/day-sign"
 import {
   FALSE_ALARM_CHOICES,
   FALSE_ALARMS_KEY,
@@ -222,6 +228,65 @@ describe("the lean factor of a gap sign", () => {
     expect(told({ runLength: 40 }).saved.alarms.length).toBeGreaterThan(
       plain.saved.alarms.length
     )
+  })
+})
+
+describe("what the Bot page says of a gap that halves at once", () => {
+  // `WatchDetails` in apps/web/components/bot/watch.tsx says these things without a number. Made-up
+  // days that stand for no market: the days of a real series lean on each other and ring less.
+  const SERIES = 30
+  const FROM = 300
+
+  /** In how many series the sign rang within so many days of the fall. */
+  function rangWithin(rule: DaySignRule, days: number): number {
+    let count = 0
+    for (let seed = 1; seed <= SERIES; seed++) {
+      let sign = startDaySign()
+      for (const day of madeUpSignDays(seed, FROM + days, (at) =>
+        at >= FROM ? 0.5 : 1
+      )) {
+        const step = addSignDay({ ...rule, seed }, sign, day)
+        sign = step.sign
+        if (step.alarm && day.place > FROM) {
+          count++
+          break
+        }
+      }
+    }
+    return count
+  }
+  /** By coin, the signs as the owner's choice sets them. */
+  const signsAt = (choice: string) => {
+    const goesBy = watchChoiceOf({ [FALSE_ALARMS_KEY]: choice })
+    const years = watchYears({ ...goesBy, resultDetectors: 0 }, "gaps")
+    return gapSignsOf(() => 0, years).map(({ coin, rule }) => ({
+      coin,
+      rule: rule.sign,
+    }))
+  }
+
+  it("cannot name three weeks: at the usual choice no sign keeps them, Bitcoin's least", () => {
+    const soon = GAP_SIGNS.map(({ rule }) => rangWithin(rule.sign, 21))
+    // 28 of 30 is what day-sign.test.ts asks of a run length of one year.
+    for (const count of soon) expect(count).toBeLessThan(28)
+    const [bitcoin = SERIES, ...others] = soon
+    expect(bitcoin).toBeLessThan(Math.min(...others))
+  })
+
+  it("misses more with fewer false alarms, and Bitcoin's sign misses the most", () => {
+    // From the fewest false alarms to the most.
+    const byChoice = FALSE_ALARM_CHOICES.map((choice) =>
+      signsAt(choice).map(({ rule }) => rangWithin(rule, 90))
+    )
+    for (const [bitcoin = SERIES, ...others] of byChoice)
+      expect(bitcoin).toBeLessThanOrEqual(Math.min(...others))
+    for (const at of signsAt("yearly").keys()) {
+      const counts = byChoice.map((signs) => signs[at] ?? 0)
+      expect(counts).toEqual(counts.toSorted((a, b) => a - b))
+      expect(counts[0]).toBeLessThan(counts.at(-1) ?? 0)
+    }
+    const usual = byChoice[FALSE_ALARM_CHOICES.indexOf("yearly")] ?? []
+    expect(usual[0]).toBeLessThan(Math.min(...usual.slice(1)))
   })
 })
 

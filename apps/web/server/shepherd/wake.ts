@@ -1,10 +1,11 @@
 /**
- * When the shepherd wakes: once a day, and at every alarm of the watch. Pure: the time, the
- * alarms and what is stored come from outside. `job.ts` asks `dueWake` at each of its runs,
+ * When the shepherd wakes: once a day, at every alarm of the watch, and for research around
+ * the clock. Pure: the time, the alarms and what is stored come from outside. `job.ts` asks `dueWake` at each of its runs,
  * and `store.ts` keeps the state.
  *
- * A reason is what a wake is for: a day or an alarm. One wake takes every reason that there
- * is. A reason is over once a wake for it ended well, or once `MOST_TRIES` of them did not:
+ * A reason is what a wake is for: a day, an alarm or a turn of research. One wake takes the day
+ * and every alarm that there is. Research has a wake of its own, and only when neither of them
+ * waits: money first, and a whole wake for one question. A reason is over once a wake for it ended well, or once `MOST_TRIES` of them did not:
  * then nothing wakes the shepherd for it again, and its job counts as failed until a later
  * wake ends well.
  */
@@ -21,6 +22,8 @@ export const WAKES_AT_MS = 12 * HOUR
 /** A wake that did not end well is tried again this long after it began. A provider that was down has had time to come back. */
 export const TRY_AGAIN_MS = HOUR
 export const MOST_TRIES = 3
+/** The turns of research begin this long after midnight UTC, so that none begins at `WAKES_AT_MS`. */
+const RESEARCH_FROM_MS = HOUR / 2
 /** For how long an alarm wakes the shepherd, counted from the day that brought it. One switched on later does not work off old ones. */
 export const ALARM_LASTS_MS = 7 * DAY
 /** For how long it is known that a reason is over. Longer than an alarm lasts, so that none comes back. */
@@ -42,6 +45,8 @@ export interface WhyAwake {
   /** The day that began, as "2026-12-31". Null when only alarms woke it. */
   day: string | null
   alarms: WatchAlarm[]
+  /** When the turn of research began, as "2026-12-31T04:30". Missing in a wake for anything else. */
+  research?: string
 }
 
 export interface ShepherdState {
@@ -73,16 +78,28 @@ export const dayOf = (now: number): string =>
 export const nextDayTs = (now: number): number =>
   (Math.floor((now - WAKES_AT_MS) / DAY) + 1) * DAY + WAKES_AT_MS
 
-const reasonsOf = ({ day, alarms }: WhyAwake): string[] => [
+/** The turn of research that `now` belongs to. */
+export function researchTurn(now: number, everyHours: number): string {
+  const every = everyHours * HOUR
+  const midnight = Math.floor((now - RESEARCH_FROM_MS) / DAY) * DAY
+  const into = now - RESEARCH_FROM_MS - midnight
+  const began = midnight + RESEARCH_FROM_MS + Math.floor(into / every) * every
+  return new Date(began).toISOString().slice(0, 16)
+}
+
+const reasonsOf = ({ day, alarms, research }: WhyAwake): string[] => [
   ...(day === null ? [] : [`day-${day}`]),
   ...alarms.map(({ id }) => id),
+  ...(research === undefined ? [] : [`research-${research}`]),
 ]
 
 /** The wake that has to begin now. Null when there is nothing to wake it for, or it is too early to try again. */
 export function dueWake(
   { over, open }: ShepherdState,
   alarms: readonly WatchAlarm[],
-  now: number
+  now: number,
+  /** Null when research is switched off. */
+  researchEveryHours: number | null = null
 ): DueWake | null {
   const isOver = new Set(over.map(({ reason }) => reason))
   const day = dayOf(now)
@@ -91,6 +108,10 @@ export function dueWake(
     alarms: alarms.filter(
       ({ id, ts }) => !isOver.has(id) && now - ts < ALARM_LASTS_MS
     ),
+  }
+  if (reasonsOf(why).length === 0 && researchEveryHours !== null) {
+    const turn = researchTurn(now, researchEveryHours)
+    if (!isOver.has(`research-${turn}`)) why.research = turn
   }
   const reasons = reasonsOf(why)
   if (reasons.length === 0) return null

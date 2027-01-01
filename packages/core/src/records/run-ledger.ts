@@ -326,7 +326,7 @@ export interface LedgerTotals {
 }
 
 /** When a trade was over: with its last sale, or with its market. */
-const overTs = ({ end, sold, closeTs, bought }: LedgerTrade): number =>
+export const overTs = ({ end, sold, closeTs, bought }: LedgerTrade): number =>
   end === "sold" && sold ? sold.toTs : (closeTs ?? bought.toTs)
 
 const asBotTrade = ({

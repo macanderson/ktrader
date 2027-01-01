@@ -103,7 +103,7 @@ here.
 
 A setting that cannot be read never stops a job. The usual value is used and
 the job's answer and the health answer say what to fix. There is one exception:
-a setting that names Coinbase, Gemini, Crypto.com or Bullish. Then nothing is
+a setting that names Gemini, Crypto.com or Bullish. Then nothing is
 recorded until it is removed.
 
 **Without the second token** everything works with one copy. The record job,
@@ -152,12 +152,13 @@ export RECORDER_PRIMARY=blob RECORDER_SECOND_COPY=none
 export BLOB_READ_WRITE_TOKEN=...   # the first store's token, or the second's to read that copy
 
 pnpm --filter recorder read -- list 2026-12-28
-pnpm --filter recorder read -- book KXBTC15M 2026-12-28T15 KXBTC15M-26DEC281515-15 2026-12-28T15:07:30Z \
+pnpm --filter recorder read -- book KXETH15M 2026-12-28T15 KXETH15M-26DEC281515-15 2026-12-28T15:07:30Z \
   --unseal "First deployment: checking that a packed hour rebuilds a book." --who "<your name>"
 ```
 
 The newest four weeks are sealed, here as on a server. `list` works without a
-reason. Everything else needs one, and the reason is kept.
+reason. Everything else needs one, and the reason is kept. Bitcoin's 15-minute hours stay shut
+for longer: "The seal" in `apps/recorder/README.md`.
 
 ## Limits
 

@@ -27,7 +27,7 @@ customers' bots.
 | `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. `tape coins`: Kraken and Bitstamp. `tape poly`: Polymarket's twins. Only reads. Outside the pnpm workspace      |
 | `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |
 | `apps/stella`                   | Stella's server on AWS: many coding sessions at once, each with its own checkout, branch and pull request. The door to the engine of the in-app agent                            |
-| `apps/widget`                   | Swift. The app and the widgets that show the owner how the bots do, on iPhone and Mac. Only reads. Outside the pnpm workspace                                                    |
+| `apps/widget`                   | Swift. The app and the widgets that show the owner how the bots do, on iPhone and Mac. The app opens the site too. Outside the pnpm workspace                                    |
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
 | `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The log of changes. `docs/agent.md`                                                            |
@@ -187,8 +187,9 @@ cannot show it, do not merge.
   operator opens each gate with its evidence. The server checks the gate. Never
   open one in a migration, a default, a script or a test against real storage.
 - **Price sources.** Use Kraken, Bitstamp and the official index that Kalshi relays,
-  within their source rights.
-  Never use market data from Coinbase, Gemini, Crypto.com or Bullish: their terms
+  within their source rights. Coinbase is free to use as well (ADR 0013).
+  `research/fetch/coinbase.py` loads its history. The app and the recorder have no feed of it yet.
+  Never use market data from Gemini, Crypto.com or Bullish: their terms
   rule out indexes, fair values, derived works or trading algorithms built on it.
   Deribit's public options data may be used for research only (the owner's decision
   of 28 December 2026). It is never an input to a trading rule or a page.

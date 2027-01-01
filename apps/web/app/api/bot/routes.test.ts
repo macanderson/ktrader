@@ -8,6 +8,14 @@ import {
   NO_SIGNALS,
   writeBotStatus,
 } from "@ktrader/db"
+import { startResultSign } from "@ktrader/core/watch/result-sign"
+import type { WatchStanding } from "@ktrader/live/gap-sign-standing"
+import {
+  NO_RESULT_SIGNS,
+  resultSignDocuments,
+  streamKey,
+} from "@ktrader/live/result-signs"
+import type { SavedResultStream } from "@ktrader/live/result-signs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
@@ -30,6 +38,7 @@ import { GET as getHistory } from "./history/route"
 import { POST as postOwnPrice } from "./own-trades/route"
 import { GET as getReport } from "./report/route"
 import { GET as getReading } from "./route"
+import { GET as getWatch } from "./watch/route"
 
 const { getViewer, getDocuments, getDb } = vi.hoisted(() => ({
   getViewer: vi.fn<typeof Db.getViewer>(),
@@ -376,6 +385,58 @@ describe("GET /api/bot/report", () => {
     const response = await report("?from=2026-12-01&to=2026-12-30")
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ state: "no_database" })
+  })
+})
+
+describe("GET /api/bot/watch", () => {
+  const watch = (query = "") =>
+    getWatch(new Request(ORIGIN + PATHS.watch + query))
+  const streamOf = (
+    side: "paper" | "real",
+    changes: Partial<SavedResultStream> = {}
+  ): SavedResultStream => ({
+    side,
+    series: "KXETH15M",
+    hash: "a".repeat(64),
+    version: null,
+    has: true,
+    seenTs: Date.now(),
+    state: startResultSign(),
+    rounds: [],
+    rang: [],
+    doubted: [],
+    runs: ["run-1"],
+    ...changes,
+  })
+
+  it("tells of the signs that the bot has now, and of no other bot's", async () => {
+    const streams = [
+      streamOf("paper"),
+      streamOf("real"),
+      streamOf("paper", { series: "KXSOL15M", has: false }),
+      streamOf("paper", { series: "KXXRP15M", seenTs: 1 }),
+    ]
+    await resultSignDocuments.results.save(store, {
+      ...NO_RESULT_SIGNS,
+      streams: Object.fromEntries(streams.map((one) => [streamKey(one), one])),
+    })
+    for (const [query, bot] of [
+      ["", "paper"],
+      ["?bot=real", "real"],
+    ] as const) {
+      const response = await watch(query)
+      expect(response.status).toBe(200)
+      const { signs, resultSigns } = (await response.json()) as WatchStanding
+      expect(signs).toHaveLength(4)
+      expect(resultSigns.map((one) => [one.bot, one.series])).toEqual([
+        [bot, "KXETH15M"],
+      ])
+    }
+  })
+
+  it("refuses somebody who may not read the journal", async () => {
+    getViewer.mockResolvedValue(member)
+    expect((await watch()).status).toBe(403)
   })
 })
 

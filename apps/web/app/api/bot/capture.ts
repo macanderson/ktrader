@@ -28,7 +28,7 @@ export async function readCapture(
   tools: BotTools,
   day: string | null
 ): Promise<Answer<CaptureDay>> {
-  const { store, viewer } = tools
+  const { store, viewer, caller } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const asked = day === null ? null : Date.parse(`${day}T00:00:00Z`)
   // 31 February is read as a day in March.
@@ -80,7 +80,8 @@ export async function readCapture(
       }
       return yes(
         await readCaptureDay({
-          ...{ store, place, versions: STRATEGY_VERSIONS },
+          ...{ store, place, caller, versions: STRATEGY_VERSIONS },
+          now: tools.now(),
           runs: runs.map(withTurns),
           results,
         })

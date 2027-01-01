@@ -24,13 +24,13 @@ ExecStartPre=-/usr/bin/docker rm -f ktrader-bot-%i
 # The bot runs as user 1000 in its container.
 ExecStartPre=/usr/bin/install -d -m 700 -o 1000 -g 1000 /var/lib/ktrader-bot-journal
 # The memory is enough for a dozen bots with real money and the process that learns in place of
-# the web app. The server has no room for more: see memory.test.mjs beside this file.
+# the web app. During an update two of these fit beside the recorder: see memory.test.mjs beside this file.
 # Node reads the keys itself. Given to Docker as settings, they would be written
 # into Docker's own files on the disk.
 ExecStart=/usr/bin/docker run --rm --name ktrader-bot-%i \
   --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges \
-  --memory 1g --ulimit nofile=65536 --log-driver none \
+  --memory 2560m --ulimit nofile=65536 --log-driver none \
   --volume /run/ktrader/bot-%i.env:/run/ktrader/bot.env:ro \
   --volume /var/lib/ktrader-bot-journal:/journal \
   --env BOT_JOURNAL_DIR=/journal \

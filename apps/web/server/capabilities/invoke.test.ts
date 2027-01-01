@@ -370,7 +370,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { ticker: "KXBTC15M-26DEC281430-30", contract: "yes", cents: 40 },
     null,
   ],
-  settings_save: [{ bankrollDollars: 500 }, null],
+  settings_save: [{ mailWhenInDoubt: true }, null],
   // No provider has a key here.
   agent_settings_save: [{ effort: "high" }, /has no key/],
   job_run: [{ job: "news" }, null],
@@ -641,7 +641,7 @@ describe("a chart", () => {
       await draw({
         title: "Contract",
         minutes: 60,
-        panes: [{ series: [{ data: "contract_price", ticker: "KXBTC15M-X" }] }],
+        panes: [{ series: [{ data: "contract_price", ticker: "KXETH15M-X" }] }],
       })
     ).toMatch(/nothing to draw/)
   })

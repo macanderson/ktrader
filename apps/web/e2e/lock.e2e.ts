@@ -122,7 +122,7 @@ test.describe("locked with a key", () => {
       "/kit",
       "/kit/up-down",
       "/settings",
-      "/settings/position-size",
+      "/settings/alerts",
       "/a-page-nobody-wrote",
     ]) {
       await page.goto(path)
@@ -180,6 +180,7 @@ test.describe("locked with a key", () => {
       "/api/bot/history",
       "/api/bot/activity",
       "/api/bot/report",
+      "/api/bot/watch",
       "/api/backtest",
       "/api/backtest/shards/set/part",
       "/api/kalshi/check",

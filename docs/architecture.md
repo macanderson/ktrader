@@ -208,9 +208,10 @@ once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented
 traded on its official index alone. It is news and nothing else: the bot goes by the
 readings that arrive, and when Kalshi does not say, nothing changes.
 
-**Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
-are left out of the app and the research: their terms rule out using their prices
-for an index, a fair value, a derived work or a trading algorithm without consent.
+**Which exchanges.** The app uses Kraken and Bitstamp. Research may use Coinbase too
+(`research/fetch/coinbase.py`). Gemini, Crypto.com and Bullish are left out of both:
+their terms rule out using their prices for an index, a fair value, a derived work or a
+trading algorithm without consent.
 
 **The recorder.** Kalshi does not publish past order books, so the recorder writes them down as they
 happen, with the trades and the index of the same second. It only reads. It runs in one of two ways and
@@ -305,7 +306,8 @@ and compares the results, so an input that is added to the page has to be added 
 
 - **The days.** The answer names the first and the last day that were tested, and every day of
   the period that had no data. A request that reaches into the locked weeks is refused before it
-  counts. `backtest_look` reads those, once for each rule.
+  counts. `backtest_look` reads those, once for each rule. Days that are sealed for agents are left
+  out and named, and a look that would reach one is refused ("The sealed weeks" in `docs/jobs.md`).
 - **The tries.** There is no limit on the runs. The answer says how many came before, what
   that many ask of a result, and what a first run would have had to make.
 - **A run that takes long.** With `asJob` the answer comes at once, with the id of the run, and the
@@ -410,9 +412,12 @@ can be compared by it.
   where a contract makes half of what it made, or loses its fee.
 - **The range comes first in the words.** `projectionWords`
   (`apps/web/components/strategy-results/projection-words.ts`) says a projection: from the low
-  end with no edge to the high end with all of it, then the three middles, then the source. The
-  agent gets it as `inWords` of the K scores (`plainMoney`), and a page that shows the range
-  takes its words from there too. What a test itself ended with is one order of days.
+  end with no edge to the high end with all of it at the count of trades that it takes, then the three middles, then the source. The
+  agent gets it as `inWords` of the K scores (`plainMoney`), and `KScoresView` shows it on the Backtest
+  and Strategies pages with its `mark`: a few words of the source that are always in view. What a test
+  itself ended with is one order of days, so no page leads with it where there is a range, and the list of runs has the range
+  below it. Whether a projection came true stands on the Bot page, month by month
+  (`packages/core/src/strategy/projected-months.ts`).
 - **Other money is no new try.** It changes no trade of the rule. The page replays the last
   run's days with the new sum in a new worker, and the server hears nothing of it. A look
   at the locked weeks cannot be replayed: its days are handed out once.
@@ -508,7 +513,7 @@ page says so and the result stands. The sentences are in
   be a result.
 
 **The bot** is a separate process that runs the bots of its owner's list: any number on
-paper, which share one thread, and each one with real money in a thread of its own. The capital
+paper, ten to a thread, and each one with real money in a thread of its own. The capital
 is shared among the bots in the same account at Kalshi, each with a part of it and one contract
 type (`docs/bot.md`, "Many bots"). For each bot, the web app writes a `BotControl` document; the bot
 reads it every few seconds and writes `BotStatus`.
@@ -856,23 +861,23 @@ the sections of a page and its fields. Everything else follows from that list:
 the sidebar, the addresses (`/settings/<slug>`), the titles, the forms, the
 types, the defaults, what is read from storage and what the server accepts.
 
-| File                             | What it does                                                                           |
-| -------------------------------- | -------------------------------------------------------------------------------------- |
-| `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                                   |
-| `lib/settings/fields.ts`         | The kinds of field and what each accepts: money, percent, choice, switch, info, custom |
-| `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                                 |
-| `lib/settings/access.ts`         | What somebody's plan includes. Asked on the server                                     |
-| `lib/settings/who.ts`            | Whose settings this browser keeps, and when they are cleared                           |
-| `lib/settings/account.ts`        | Keeps the browser and the account in step                                              |
-| `components/settings/fields.tsx` | One renderer for each kind of field                                                    |
-| `app/api/settings/`              | Reads and saves what belongs to the account                                            |
+| File                             | What it does                                                           |
+| -------------------------------- | ---------------------------------------------------------------------- |
+| `lib/settings/registry.ts`       | The list, and the `Settings` type worked out from it                   |
+| `lib/settings/fields.ts`         | The kinds of field and what each accepts: choice, switch, info, custom |
+| `lib/settings/values.ts`         | Defaults, and what is let in from storage or a request                 |
+| `lib/settings/access.ts`         | What somebody's plan includes. Asked on the server                     |
+| `lib/settings/who.ts`            | Whose settings this browser keeps, and when they are cleared           |
+| `lib/settings/account.ts`        | Keeps the browser and the account in step                              |
+| `components/settings/fields.tsx` | One renderer for each kind of field                                    |
+| `app/api/settings/`              | Reads and saves what belongs to the account                            |
 
-The page Agent is the exception: one `custom` field with a form and a Save button of its
-own (`components/settings/agent-provider.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
+The page Agent is the exception: one `custom` field with a list of keys and a form of its
+own (`components/settings/agent-keys.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
 
 **Where a choice is kept.** Every field has a `scope`. `device` stays in this
-browser: sound, notifications. `account` follows the person: the bankroll and
-the size. Both are in the browser's storage, under the id of the
+browser: sound, notifications. `account` follows the person: how the watch counts
+false alarms. Both are in the browser's storage, under the id of the
 account (`ktrader.account.<id>.settings`), because the
 page and the worker go by that copy. A change there counts at once and without
 a network. Account settings are then saved through `POST /api/settings` in the
@@ -904,8 +909,8 @@ locked state only shows in the gallery (`/kit`). There are no plans yet.
 3. A new page is one more entry in a domain. A new kind of field needs an
    interface and a check in `fields.ts` and a renderer in
    `components/settings/fields.tsx`. The compiler names what is missing.
-4. A number shown beside it is computed in `packages/core`, like
-   `mostOnOneTrade` in `live/risk-profile.ts`.
+4. A number shown beside it is computed in `packages/core`, never in the
+   component.
 
 The limits of the bot are not settings of this kind. They stay on the Bot page.
 
@@ -965,6 +970,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KTRADER_WIDGET_TOKEN`                                | web      | The widgets on the owner's iPhone and Mac. At least 32 characters   |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent                          |
 | `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                            |
+| `SHEPHERD_RESEARCH_HOURS`                             | web      | How often the shepherd does research                                |
 | `SOURCE_CONTACT`                                      | web      | News and release dates from BLS (`docs/jobs.md`)                    |
 | `JOURNAL_LIMIT_MB`                                    | web      | How far the database may fill (`docs/jobs.md`)                      |
 | `RECORDER_*`                                          | web      | The record and pack jobs (`docs/recorder-on-vercel.md`)             |
