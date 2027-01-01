@@ -34,8 +34,9 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
-import { type Asker, forModel, invoke } from "./invoke"
+import { type Asker, forModel } from "./invoke"
 
 const HOUR = 3_600_000
 

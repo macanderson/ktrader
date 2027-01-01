@@ -1,4 +1,5 @@
 /** What the Research pages call the states of an experiment and of a change. */
+import { timesAWeekOf } from "@ktrader/core/capture/growth"
 import type {
   ExperimentStatus,
   ExperimentVariation,
@@ -39,3 +40,16 @@ export const variationParts = (
     label,
     value: typeof value === "boolean" ? (value ? "yes" : "no") : String(value),
   }))
+
+const PERCENT = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 2,
+  signDisplay: "exceptZero",
+})
+const TIMES = new Intl.NumberFormat("en-US", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+/** A growth of an account: "+10% a day, 1.95 times a week". Never a balance. */
+export const growthWords = (percentADay: number): string =>
+  `${PERCENT.format(percentADay)}% a day, ${TIMES.format(timesAWeekOf(percentADay / 100))} times a week`

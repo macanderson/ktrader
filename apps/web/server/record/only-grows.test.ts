@@ -12,8 +12,10 @@ import { sendCommand } from "../../app/api/bot/service"
 import { changeBots } from "../../app/api/bots/changes"
 import { listRecord } from "../../app/api/bots/list-log"
 import { commit } from "../../lib/backtest/server/service"
-import { type Asker, invoke } from "../capabilities/invoke"
+import type { Asker } from "../capabilities/invoke"
 import { readApprovals } from "../capabilities/store"
+// An agent says why with every change. These tests are about the record, so one is given for them.
+import { invokeWithWhy as invoke } from "../testing/invoke"
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import {

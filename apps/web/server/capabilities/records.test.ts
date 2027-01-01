@@ -19,9 +19,11 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
 import { saveAccount } from "../../app/api/settings/service"
 import { DEFAULT_SETTINGS } from "../../lib/settings/values"
+// An agent says why with every change. These tests are about what is saved, so one is given for them.
+import { invokeWithWhy as invoke } from "../testing/invoke"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { type Asker, invoke } from "./invoke"
+import type { Asker } from "./invoke"
 
 const HOUR = 3_600_000
 

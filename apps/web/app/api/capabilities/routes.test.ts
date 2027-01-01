@@ -77,7 +77,9 @@ function post(body: unknown, headers: Record<string, string> = {}): Request {
 }
 const BEARER = { Authorization: `Bearer ${TOKEN}` }
 const named = (name: string) => ({ params: Promise.resolve({ name }) })
-const START = { bot: "real", minutes: null }
+/** An agent says why it makes a change and what it expects. */
+const WHY = { reason: "A test of the way in.", expected: "The bot is on." }
+const START = { bot: "real", minutes: null, ...WHY }
 
 it("answers nobody without a session or the token", async () => {
   const WRONG: Record<string, string>[] = [
@@ -461,7 +463,10 @@ it("starts and stops a bot at once for the token, by MCP as by HTTP", async () =
   })
   expect(JSON.stringify(started)).toContain("Started the bot with real money.")
   expect(await isOn()).toBe(true)
-  const stopped = await use(post({ bot: "real" }, BEARER), named("bot_stop"))
+  const stopped = await use(
+    post({ bot: "real", ...WHY }, BEARER),
+    named("bot_stop")
+  )
   expect(await stopped.json()).toMatchObject({ kind: "done" })
   expect(await isOn()).toBe(false)
 })
@@ -488,7 +493,7 @@ it("changes what is saved at once too, by MCP as by HTTP", async () => {
 
 it("writes down which program it was, by HTTP as by MCP", async () => {
   const real = { ...owner, side: "real" } as const
-  const stop = { bot: "real" }
+  const stop = { bot: "real", ...WHY }
   const agents: [Record<string, string>, string][] = [
     [{ "X-Ktrader-Agent": "night watch" }, "night watch"],
     [{ "User-Agent": "python-requests/2.32.3" }, "python-requests"],

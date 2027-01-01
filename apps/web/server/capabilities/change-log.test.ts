@@ -20,9 +20,18 @@ import {
 import { PUBLISHED } from "../../app/strategies/published"
 import { OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { readChangeLog } from "./change-log"
+import { NO_REASON, readChangeLog } from "./change-log"
 import { invoke } from "./invoke"
 import { changeApprovals, fileOld, readApprovals } from "./store"
+
+/** As a person's click stands in the log. */
+const NOT_SAID = {
+  reason: null,
+  expected: null,
+  expectedPercentADay: null,
+  experiment: null,
+  since: null,
+}
 
 /** After every version of the catalog was published, so that the newest changes are this test's. */
 const START = Date.UTC(2027, 5, 5)
@@ -100,7 +109,13 @@ const logOf = (
 ) =>
   readChangeLog(
     { before: asked.before ?? null, most: asked.most ?? 10 },
-    { store: tools.store, viewer: OWNER, now: tools.now(), caller }
+    {
+      store: tools.store,
+      viewer: OWNER,
+      now: tools.now(),
+      caller,
+      openDb: tools.openDb,
+    }
   )
 const idsOf = async (...asked: Parameters<typeof logOf>): Promise<string[]> =>
   (await logOf(...asked)).page.rows.map(({ id }) => id)
@@ -123,6 +138,8 @@ describe("the log of changes", () => {
         bot: { id: "paper", name: "Paper" },
         state: "done",
         outcome: "Stopped.",
+        ...NOT_SAID,
+        reason: NO_REASON,
       },
       {
         id: "bot/paper/c",
@@ -134,6 +151,7 @@ describe("the log of changes", () => {
         bot: { id: "paper", name: "Paper" },
         state: "done",
         outcome: "Written to the bot's commands.",
+        ...NOT_SAID,
       },
       {
         id: "list/l",
@@ -145,6 +163,7 @@ describe("the log of changes", () => {
         bot: null,
         state: "done",
         outcome: "Done.",
+        ...NOT_SAID,
       },
       expect.objectContaining({
         id: expect.stringMatching(/^version\//) as unknown,
@@ -161,7 +180,7 @@ describe("the log of changes", () => {
       STRATEGY_VERSIONS.map(({ id }) => `version/${id}`).sort()
     )
     const one = versions.find(({ id }) => id === "version/above-98@3")
-    expect(one?.ts).toBe(Date.parse(PUBLISHED["above-98@3"] ?? ""))
+    expect(one?.ts).toBe(Date.parse(PUBLISHED["above-98@3"]?.at ?? ""))
     expect(one?.what).toMatch(/^Publish .+ 3: /)
   })
 
@@ -179,6 +198,36 @@ describe("the log of changes", () => {
     await commanded("old", START)
     const [one] = (await logOf()).page.rows
     expect(one?.by).toMatch(/^not written down/)
+  })
+
+  it("has the reason and the expected result that an agent gave", async () => {
+    const why = {
+      reason: "It lost on 9 of 10 days.",
+      expected: "No more loss.",
+      expectedPercentADay: 0.5,
+      experiment: "sample-exit",
+    }
+    await agentMade("a", START, { input: { bot: "paper", ...why } })
+    expect((await logOf()).page.rows[0]).toMatchObject(why)
+  })
+
+  it("makes no reason up where none was recorded", async () => {
+    await agentMade("asked", START + 4)
+    await agentMade("never", START + 3, {
+      capability: "own_price_save",
+      input: {},
+    })
+    await commanded("who", START + 2)
+    await commanded("click", START + 1, "page")
+    const { page } = await logOf({ most: 5 })
+    expect(page.rows.map(({ id, reason }) => [id, reason])).toEqual([
+      ["agent/asked", NO_REASON],
+      // Nobody is asked for the reason of a note.
+      ["agent/never", null],
+      ["bot/paper/who", NO_REASON],
+      ["bot/paper/click", null],
+      [expect.stringMatching(/^version\//), NO_REASON],
+    ])
   })
 
   it("leaves the experiments to their own list", async () => {
