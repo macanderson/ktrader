@@ -393,7 +393,8 @@ export const experimentChanges: Pick<
           return `experiment_record_result {"id":"${id}","status":"running"} takes it up again.`
         case undefined:
           return `experiment_read {"id":"${id}"} shows how it stands.`
-        default:
+        case "planned":
+        case "running":
           return `experiment_reading_add {"id":"${id}"} adds the numbers that came out.`
       }
     },
