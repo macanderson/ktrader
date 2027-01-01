@@ -111,7 +111,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git diff --name-only --diff-filter=d -z HEAD^1 HEAD > changed.txt
-          xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt
+          xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt && exit 0
+          # The check names a file alone. Print the change that it asks for: `git apply` takes it.
+          xargs -0 -r pnpm exec prettier --write --log-level error --ignore-unknown < changed.txt
+          git --no-pager diff
+          exit 1
       - run: pnpm exec turbo run build --ui=stream
 
   research:
