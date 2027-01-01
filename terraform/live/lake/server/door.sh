@@ -14,8 +14,6 @@ AUTHOR_PASSWORD=$(</etc/ktrader/login/author)
 JUDGE_PASSWORD=$(</etc/ktrader/login/judge)
 LOADER_PASSWORD=$(</etc/ktrader/login/loader)
 set +a
-# Named once more, because shellcheck does not see that `set -a` exports them and calls each unused (SC2034).
-export AWS_REGION CLICKHOUSE_USER CLICKHOUSE_PASSWORD AUTHOR_PASSWORD JUDGE_PASSWORD LOADER_PASSWORD
 for _ in {1..60}; do
   if clickhouse-client --query 'SELECT 1' &>/dev/null; then break; fi
   sleep 1
