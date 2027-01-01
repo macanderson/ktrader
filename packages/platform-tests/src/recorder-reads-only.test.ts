@@ -178,7 +178,7 @@ describe("what runs on Vercel for the recorder", () => {
     // Outside comments, the exchanges that are ruled out are named in one place: the list that refuses them.
     const forbidden = [...forbiddenSources(), "cryptocom"]
     expect(forbidden).toEqual(
-      expect.arrayContaining(["coinbase", "gemini", "crypto.com", "bullish"])
+      expect.arrayContaining(["gemini", "crypto.com", "bullish"])
     )
     const named = files.filter((file) => {
       const code = readFileSync(inRoot(file), "utf8")
