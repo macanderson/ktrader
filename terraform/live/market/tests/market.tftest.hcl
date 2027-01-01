@@ -52,26 +52,40 @@ run "the_owner_hears_when_a_pair_is_not_recorded" {
     )
     error_message = "A pair that an exchange refuses has to mail the owner: the machine sends Incomplete with Node=coins."
   }
+  assert {
+    # Incomplete is sent only while something is missing. Were silence a breach, the alarm would ring for good.
+    condition     = aws_cloudwatch_metric_alarm.coins_incomplete[0].treat_missing_data == "notBreaching"
+    error_message = "No Incomplete means that every pair is recorded, so missing data must not ring coins_incomplete."
+  }
+  assert {
+    # apps/tape/coins.go (`tokenList.wait`) counts on this: a list of tokens that fails for a minute mails nobody.
+    condition = (
+      aws_cloudwatch_metric_alarm.coins_incomplete[0].period == 60 &&
+      aws_cloudwatch_metric_alarm.coins_incomplete[0].evaluation_periods == 10 &&
+      aws_cloudwatch_metric_alarm.coins_incomplete[0].datapoints_to_alarm == 5
+    )
+    error_message = "coins_incomplete has to ring when a pair is missing for five of ten minutes, neither sooner nor later."
+  }
 }
 
 # The spec of 31 December 2026: every price that is free, on both exchanges, and all of Kraken's tokens.
 # Read from the unit that coins.sh.tpl writes for the machine, which is all that the recorder gets.
+# The lists are compared whole, so a pair that is added to coins.tf has to be added here, and none can leave unseen.
 run "the_recorder_is_given_every_pair" {
   command = plan
   assert {
-    condition = alltrue([
-      for pair in ["BTC/USD", "ETH/USD", "SOL/USD", "XRP/USD", "DOGE/USD", "HYPE/USD", "BNB/USD", "ZEC/USD", "NEAR/USD",
-      "PAXG/USD", "XAUT/USD", "EUR/USD", "GBP/USD", "AUD/USD", "USD/JPY", "USD/CHF", "USD/CAD", "EUR/GBP"] :
-      contains(split(",", try(regex("\nEnvironment=TAPE_KRAKEN_PAIRS=([^\n]*)\n", aws_instance.coins.user_data)[0], "")), pair)
+    condition = toset(split(",", try(regex("\nEnvironment=TAPE_KRAKEN_PAIRS=([^\n]*)\n", aws_instance.coins.user_data)[0], ""))) == toset([
+      "BTC/USD", "ETH/USD", "SOL/USD", "XRP/USD", "DOGE/USD", "HYPE/USD", "BNB/USD", "ZEC/USD", "NEAR/USD",
+      "PAXG/USD", "XAUT/USD", "EUR/USD", "GBP/USD", "AUD/USD", "USD/JPY", "USD/CHF", "USD/CAD",
+      "EUR/GBP", "EUR/JPY", "EUR/CHF", "EUR/CAD", "EUR/AUD", "AUD/JPY",
     ])
-    error_message = "The recorder's unit lacks a pair of Kraken: the list in coins.tf, or TAPE_KRAKEN_PAIRS in coins.sh.tpl."
+    error_message = "The recorder's unit has other pairs of Kraken than this test: the list in coins.tf, or TAPE_KRAKEN_PAIRS in coins.sh.tpl."
   }
   assert {
-    condition = alltrue([
-      for pair in ["btcusd", "ethusd", "solusd", "xrpusd", "dogeusd", "hypeusd", "bnbusd", "zecusd", "nearusd", "paxgusd", "eurusd", "gbpusd"] :
-      contains(split(",", try(regex("\nEnvironment=TAPE_BITSTAMP_PAIRS=([^\n]*)\n", aws_instance.coins.user_data)[0], "")), pair)
+    condition = toset(split(",", try(regex("\nEnvironment=TAPE_BITSTAMP_PAIRS=([^\n]*)\n", aws_instance.coins.user_data)[0], ""))) == toset([
+      "btcusd", "ethusd", "solusd", "xrpusd", "dogeusd", "hypeusd", "bnbusd", "zecusd", "nearusd", "paxgusd", "eurusd", "gbpusd",
     ])
-    error_message = "The recorder's unit lacks a pair of Bitstamp: the list in coins.tf, or TAPE_BITSTAMP_PAIRS in coins.sh.tpl."
+    error_message = "The recorder's unit has other pairs of Bitstamp than this test: the list in coins.tf, or TAPE_BITSTAMP_PAIRS in coins.sh.tpl."
   }
   assert {
     # Kraken's socket refuses the names of its REST API for these two.

@@ -360,6 +360,8 @@ jobs:
       - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh .github/checks/tape-*.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
+      - name: The recorder of the coins that the machine builds knows its settings
+        run: bash .github/checks/tape-coins-commit.sh
 
   lake-server:
     name: The lake's server boots from an empty disk
