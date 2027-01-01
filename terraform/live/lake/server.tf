@@ -41,6 +41,12 @@ data "aws_iam_policy_document" "lake" {
     actions   = ["s3:GetObject"]
     resources = [for bucket in values(local.raw) : "arn:aws:s3:::${bucket}/*"]
   }
+  # The recorder of reference data (server/units/ktrader-lake-reference.service) adds files of its own to the
+  # tape's bucket, and only below this folder.
+  statement {
+    actions   = ["s3:PutObject"]
+    resources = ["arn:aws:s3:::${local.raw.tape}/rest/v1/*"]
+  }
   # No right to delete a version: a removed or overwritten file comes back for 30 days (main.tf).
   statement {
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
@@ -126,7 +132,8 @@ resource "aws_instance" "lake" {
     # a new machine would have to fill its disk again.
     ignore_changes = [ami, user_data]
   }
-  depends_on = [aws_iam_role_policy.lake, aws_iam_role_policy_attachment.sessions]
+  # The list lies in the bucket before the first boot asks for it.
+  depends_on = [aws_iam_role_policy.lake, aws_iam_role_policy_attachment.sessions, aws_s3_object.sealed]
 }
 
 # Silence is the alarm, so it also goes off when the whole machine is gone. Made like the tape's:
@@ -172,6 +179,11 @@ locals {
     disk = {
       metric = "DiskUsedPercent", above = 80, minutes = 10
       says   = "The fast disk of the lake's server is more than 80% full. When it is full, ClickHouse takes no new row."
+    }
+    # Kalshi's weekly work on its systems takes two hours, so four before anybody is woken.
+    reference = {
+      metric = "ReferenceUnwell", above = 0, minutes = 240
+      says   = "For four hours the recorder of Kalshi's series, events and markets over REST was not well. It runs on the lake's server. New markets have no title and no rules in the lake until it is."
     }
     unknown-fields = {
       metric = "UnknownFields", above = 0, minutes = 1

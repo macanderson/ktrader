@@ -43,6 +43,9 @@ import type {
 } from "@ktrader/core"
 import { EXPERIMENT_SLUG } from "@ktrader/core/experiments"
 import type {
+  ExperimentFollowed,
+  ExperimentImport,
+  ExperimentRepeat,
   ExperimentData,
   ExperimentLinks,
   ExperimentStatus,
@@ -439,7 +442,12 @@ export const experiments = ktrader.table(
     verdict: text("verdict").$type<ExperimentVerdict>(),
     result: text("result"),
     luck: text("luck"),
+    percentADay: doublePrecision("percent_a_day"),
+    followed: jsonb("followed").$type<ExperimentFollowed>(),
     links: jsonb("links").$type<ExperimentLinks>().notNull(),
+    registeredBy: text("registered_by"),
+    imported: jsonb("imported").$type<ExperimentImport>(),
+    repeats: jsonb("repeats").$type<ExperimentRepeat[]>(),
     createdTs: moment("created_ts").notNull(),
     updatedTs: moment("updated_ts").notNull(),
   },

@@ -60,40 +60,11 @@ done
 # (README.md, "Sealed rows"). This program sorts no row by it: the loader did, and the door holds the
 # sealed database shut. But a machine without the list was told of nothing to keep shut, so nobody is
 # answered there: no list is never "nothing is sealed".
-#
-# list_problem <file>: what is wrong with it, and nothing when it is a list. A wrong line is named by its
-# number and never by its text, which may be a line of the real list: an answer is read and kept.
-list_problem() {
-  local LC_ALL=C line tabs number=0 head=no series=0
-  local a_series='^KX[A-Z0-9]*[A-Z0-9][*]?$' a_moment='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
-  if [[ ! -f $1 || ! -r $1 ]]; then
-    echo "there is no such file that $(id -un) can read"
-    return
-  fi
-  while IFS= read -r line || [[ -n $line ]]; do
-    number=$((number + 1))
-    line=${line%$'\r'}
-    [[ $line =~ [^[:space:]] && $line != \#* ]] || continue
-    if [[ $head == no ]]; then
-      if [[ $line != $'series\tfrom\topens_when\tsource' ]]; then
-        echo "line $number has to name the columns: series, from, opens_when, source, with tabs between"
-        return
-      fi
-      head=yes
-      continue
-    fi
-    tabs=${line//[^$'\t']/}
-    if [[ ${#tabs} != 3 || ! ${line%%$'\t'*} =~ $a_series || ! $(cut -f 2 <<<"$line") =~ $a_moment ]]; then
-      echo "line $number is no series (with * at its end for all that begin so), its first moment as 2027-01-01T00:00:00Z, what opens it and who says so"
-      return
-    fi
-    series=$((series + 1))
-  done <"$1"
-  ((series > 0)) || echo "it names no series"
-}
+# shellcheck source=apps/lake/ask/sealed-list.sh
+. "$(dirname "$0")/sealed-list.sh"
 problem=$(list_problem "$list")
 [[ -z $problem ]] ||
-  refuse "This machine has no list of the series that are kept shut, so nothing is answered: $list, $problem. The list is notes/platform/all-data/sealed.tsv of macanderson/ktrader-data: terraform/live/lake/README.md, \"Who may ask\"."
+  refuse "This machine has no list of the series that are kept shut, so nothing is answered: $list, $problem. The list is notes/platform/all-data/sealed.tsv of macanderson/ktrader-data: terraform/live/lake/README.md, \"The list of sealed series\"."
 
 login=
 for name in author judge; do
