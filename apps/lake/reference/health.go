@@ -15,6 +15,8 @@ import (
 type report struct {
 	r      *recorder
 	bucket *store
+	// Nil when live data is off.
+	games *live
 	// After this long without a finished round of changes, or with a file that waits for the
 	// bucket, `/health` answers 503.
 	behind time.Duration
@@ -38,10 +40,19 @@ func (h *report) problems(now time.Time) []string {
 	if since := h.bucket.waitingSince.Load(); since != 0 && now.Sub(time.Unix(0, since)) > h.behind {
 		out = append(out, fmt.Sprintf("%d files wait for the bucket", h.bucket.waiting.Load()))
 	}
+	if n := h.r.out.stuckFiles(); n > 0 {
+		out = append(out, fmt.Sprintf("%d files with lines in them cannot be renamed, so the bucket does not get them", n))
+	}
 	for _, l := range wholeLists {
 		if p := h.r.state.read(l.name); p.Failing != 0 && now.Sub(time.Unix(p.Failing, 0)) > h.behind {
 			out = append(out, fmt.Sprintf("the whole list %s has failed %d times in a row, for %s. Its notes of the event `failed` say why",
 				l.name, p.Failures, now.Sub(time.Unix(p.Failing, 0)).Round(time.Second)))
+		}
+	}
+	if h.games != nil {
+		if p := h.games.filling(); p.Failing != 0 && now.Sub(time.Unix(p.Failing, 0)) > h.behind {
+			out = append(out, fmt.Sprintf("the list %s, which names the games in play, has failed %d times in a row, for %s. Its notes of the event `failed` say why",
+				nearMilestones.name, p.Failures, now.Sub(time.Unix(p.Failing, 0)).Round(time.Second)))
 		}
 	}
 	if path, since := h.r.kalshi.longest(); !since.IsZero() && now.Sub(since) > h.behind {
@@ -58,6 +69,9 @@ func (h *report) pages(ctx context.Context) http.Handler {
 		lists := map[string]progress{}
 		for _, l := range append(append([]list{}, wholeLists...), changeLists...) {
 			lists[l.name] = h.r.state.read(l.name)
+		}
+		if h.games != nil {
+			lists[nearMilestones.name] = h.games.filling()
 		}
 		body := map[string]any{
 			"ok": len(problems) == 0, "problems": problems, "lists": lists, "unlisted": h.r.unlisted(),

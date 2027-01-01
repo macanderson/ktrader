@@ -49,6 +49,17 @@ of each table broken once, each type in each stream, and odd numbers.
 | `perps`                             | `perp_trades`, `perp_quotes`, `life`, `notes` |
 | any other                           | `notes`                                       |
 
+Kraken, Bitstamp and Polymarket have frames files of their own: `frames.sql` gives them
+its functions and no rows. `under_frames.sql` has their contract, where it differs: one
+line can be many rows.
+
+| Stream                               | Run first                                           | Tables                                                                                                                      |
+| ------------------------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `kraken-*`, `bitstamp-*` (`live/v1`) | `frames.sql`, `under_frames.sql`                    | `under_book`, `under_orders`, `under_trades`, `under_notes` into `notes`                                                    |
+| Polymarket's (`poly/v1`)             | `frames.sql`, `under_frames.sql`, `poly_frames.sql` | `poly_book_changes`, `poly_book_full`, `poly_trades`, `poly_quotes`, `poly_life`, `poly_markets`, `poly_notes` into `notes` |
+
+`poly_both.sql` makes the view `both` and belongs to no stream: run it once.
+
 **Every non-empty line is one row of one table.** `goes_to` in `frames.sql` decides, by
 the stream and then by the type, and `notes` takes what no other table does. So lines
 minus empty ones equals the rows of the stream's tables together, for any file.
