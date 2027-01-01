@@ -50,16 +50,34 @@ fi
 ln -sfn "/opt/aws-$aws/dist/aws" /usr/local/bin/aws
 
 chown postgres:postgres /srv/postgres
-if [[ ! -e /etc/postgresql/$version/main/postgresql.conf ]]; then
-  if [[ -e /srv/postgres/main/PG_VERSION ]]; then
-    # A new machine with the disk of the old one. Its settings come below.
-    pg_createcluster $version main -d /srv/postgres/main
-  else
-    # The same order of letters as at Neon.
-    pg_createcluster $version main -d /srv/postgres/main -- --encoding=UTF8 \
-      --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C.UTF-8 --data-checksums
+sed "s|BUCKET|$BUCKET|; s|REGION|$REGION|g" "$here/pgbackrest.conf" >/etc/pgbackrest.conf
+chmod 0644 /etc/pgbackrest.conf
+install -m 0755 "$here/restore.sh" /usr/local/bin/ktrader-restore
+install -m 0755 "$here/restore-from.py" /usr/local/bin/ktrader-restore-from
+# A disk without a database, and S3 has one: the disk was lost, and what S3 has comes back. An empty database
+# must never take its place. When S3 does not say, this ends here. `restoring` stays when the work is cut off.
+if [[ -e /srv/postgres/restoring || ! -e /srv/postgres/main/PG_VERSION ]]; then
+  kept=$(ktrader-restore kept)
+  if [[ $kept == yes ]]; then
+    touch /srv/postgres/restoring
+    rm -rf /srv/postgres/main
+    install -d -o postgres -g postgres -m 0700 /srv/postgres/main
+    ktrader-restore fill
+    rm /srv/postgres/restoring
   fi
 fi
+if [[ ! -e /etc/postgresql/$version/main/postgresql.conf ]]; then
+  # Ubuntu keeps the settings on the machine's small disk, and this command makes them only together with a database.
+  # The disk of an older machine, or what came back from S3, has one: this one is then made aside and removed.
+  new=/srv/postgres/main
+  if [[ -e $new/PG_VERSION ]]; then new=/var/lib/postgresql/aside; fi
+  rm -rf /var/lib/postgresql/aside
+  # The same order of letters as at Neon.
+  pg_createcluster $version main -d "$new" -- --encoding=UTF8 \
+    --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C.UTF-8 --data-checksums
+fi
+pg_conftool $version main set data_directory /srv/postgres/main
+rm -rf /var/lib/postgresql/aside
 
 # A certificate of our own small authority: clients check the server's name (withStrictTls in
 # packages/db/src/client.ts). The authority's key never leaves this disk.
@@ -80,11 +98,9 @@ aws ssm put-parameter --region "$REGION" --overwrite --type String --name /ktrad
 
 install -m 0644 "$here/postgresql.conf" /etc/postgresql/$version/main/conf.d/ktrader.conf
 install -m 0640 -o postgres -g postgres "$here/pg_hba.conf" /etc/postgresql/$version/main/pg_hba.conf
-sed "s|BUCKET|$BUCKET|; s|REGION|$REGION|g" "$here/pgbackrest.conf" >/etc/pgbackrest.conf
-chmod 0644 /etc/pgbackrest.conf
 install -d -o postgres -g postgres /var/lib/ktrader-database
 install -m 0755 "$here/backup.sh" /usr/local/bin/ktrader-backup
-install -m 0755 "$here/restore-test.sh" /usr/local/bin/ktrader-restore-test
+rm -f /usr/local/bin/ktrader-restore-test # Its name before ktrader-restore.
 install -m 0755 "$here/health.sh" /usr/local/bin/ktrader-database-health
 install -m 0755 "$here/copy-neon.py" /usr/local/bin/ktrader-copy-neon
 install -m 0644 "$here"/units/* /etc/systemd/system/
@@ -109,6 +125,11 @@ if systemctl is-active --quiet postgresql@$version-main; then
 else
   systemctl start postgresql@$version-main
 fi
+# What came back from S3 takes no writes before it has replayed every change.
+while [[ $(ktrader-restore in-recovery) != f ]]; do
+  systemctl is-active --quiet postgresql@$version-main || { echo "Postgres ended: see /var/log/postgresql." >&2; exit 1; }
+  sleep 2
+done
 runuser -u postgres -- pgbackrest --stanza=main stanza-create
 runuser -u postgres -- pgbackrest --stanza=main check
 [[ -e /var/lib/ktrader-database/backup ]] || systemctl start ktrader-backup

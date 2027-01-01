@@ -9,6 +9,7 @@ import {
 } from "../bot"
 import type { Side } from "../market"
 import type { SetPlan } from "../plan-legs"
+import type { Entry } from "../rule"
 import { LEARNED_ODDS } from "../rules/learned-odds"
 import { onYesScale } from "../rules/side"
 import { CENT, CONTRACT } from "../units"
@@ -288,6 +289,38 @@ describe("the edge at the trade", () => {
     expect(second?.edge).toBeCloseTo(3 * CENT, 6)
     expect(second?.odds).toBeCloseTo(0.34, 9)
     expect(first?.closeTs).toBe(900_000)
+  })
+
+  it("goes by the odds that the strategy bought by, and not by the others in the line", () => {
+    const [one, two, three] = ["a", "b", "c"].map((leg) =>
+      fill("yes", 1, 60, { leg })
+    ) as [LedgerFill, LedgerFill, LedgerFill]
+    const { entry } = LEARNED_ODDS
+    if (entry.kind !== "edge") throw new Error("The rule goes by its odds.")
+    const entries: Entry[] = [
+      { ...entry, odds: "blended" },
+      { ...entry, odds: "model" },
+      { kind: "leader", pick: "leader" },
+    ]
+    const plan: SetPlan = {
+      kind: "set",
+      legs: entries.map((one, at) => ({
+        id: ["a", "b", "c"][at] ?? "",
+        rule: { ...LEARNED_ODDS, entry: one },
+        markets: [],
+      })),
+    }
+    const lines = [one, two, three].map((bought) => ({
+      ...signal(bought, "yes", 0.9),
+      blended: 0.62,
+    })) as SignalLine[]
+    const byLeg = Object.fromEntries(
+      ledger([one, two, three], { plan, lines }).map((trade) => [
+        String(trade.leg),
+        trade.odds,
+      ])
+    )
+    expect(byLeg).toEqual({ a: 0.62, b: 0.9, c: null })
   })
 
   it("is the average by contracts when a trade has several orders", () => {
