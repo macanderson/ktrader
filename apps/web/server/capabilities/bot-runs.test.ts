@@ -374,6 +374,7 @@ describe("several strategies", () => {
         spell: {
           sinceTs: Date.UTC(2026, 11, 30, 12),
           lastTs: Date.UTC(2026, 11, 30, 12, 17),
+          lateMs: 700_000,
           worstMs: 35_000,
           busy: 99,
           processor: 48,
@@ -385,6 +386,7 @@ describe("several strategies", () => {
       lastLate: {
         from: "2026-12-30T12:00:00.000Z",
         to: "2026-12-30T12:17:00.000Z",
+        lateForMs: 700_000,
         worstMs: 35_000,
         threadBusyPercent: 99,
         threadHadProcessorPercent: 48,

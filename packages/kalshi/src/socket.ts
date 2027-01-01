@@ -146,6 +146,8 @@ export interface SocketStatus {
   lastTs: number | null
   /** How long messages take to get here. */
   delayMs: number | null
+  /** When the last message came that says so. See `Connection.delayTs`. */
+  delayTs?: number | null
   /** How far Kalshi's clock is ahead of ours, at least. See `Connection.clockGapMs`. */
   clockGapMs: number | null
   /** What is wrong, as one sentence. */
@@ -266,7 +268,7 @@ export class KalshiSocket {
   }
 
   status(): SocketStatus {
-    const { isRefused, heardTs, delayMs, clockGapMs } = this.connection
+    const { isRefused, heardTs, delayMs, delayTs, clockGapMs } = this.connection
     const now = this.now()
     const problem = this.problem(now)
     return {
@@ -274,6 +276,7 @@ export class KalshiSocket {
       isRefused,
       lastTs: heardTs,
       delayMs,
+      delayTs,
       clockGapMs,
       problem,
       index: {

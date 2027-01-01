@@ -710,6 +710,7 @@ describe("the bot's status", () => {
     const spell = {
       sinceTs: Date.UTC(2026, 11, 31),
       lastTs: Date.UTC(2026, 11, 31, 0, 17),
+      lateMs: 700_000,
       worstMs: 35_000,
       busy: 99,
       processor: 48,

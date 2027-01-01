@@ -61,7 +61,9 @@ const LINES = 200
 
 /**
  * The bots that the owner hears of: the two that are always there, and every other one
- * with real money. The many paper bots of the list show on their pages how they are.
+ * with real money. The many paper bots of the list show on their pages how they are. What
+ * is late for all of them, the bot `paper` says: they share its thread, and nobody can put it
+ * away (`putAway`).
  *
  * @param {DocumentStore} store
  * @returns {Promise<ListedBot[]>}

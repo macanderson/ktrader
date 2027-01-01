@@ -1227,6 +1227,16 @@ describe("Connection, message by message", () => {
             say(4_000)
           }
         }
+        waiting(25)
+        // Only Kalshi's pings and answers come now. What was said of the delay grows old.
+        const { delayMs, delayTs, heardTs } = connection
+        line.ping()
+        wait(1_000)
+        line.ping()
+        expect(connection.heardTs).toBeGreaterThan(heardTs ?? Infinity)
+        expect(connection).toMatchObject({ delayMs, delayTs })
+        second()
+        expect(connection.delayTs).toBeGreaterThan(delayTs ?? Infinity)
         for (let n = 0; n < 5; n++) {
           waiting(25)
           expect(connection.delayMs).toBeGreaterThan(3_500)

@@ -990,13 +990,15 @@ it("keeps every subject short and plain, because AWS refuses others", () => {
 })
 
 describe("Kalshi's messages that come late", () => {
-  const late = (sinceMin, lastMin, heartbeatMin = lastMin) => ({
+  /** Late from one minute to another, all of that time unless told otherwise. */
+  const late = (sinceMin, lastMin, heartbeatMin = lastMin, lateMs) => ({
     heartbeatTs: NOW + heartbeatMin * MINUTE,
     lateMessages: {
       longestPauseMs: 9_000,
       spell: {
         sinceTs: NOW + sinceMin * MINUTE,
         lastTs: NOW + lastMin * MINUTE,
+        lateMs: lateMs ?? (lastMin - sinceMin) * MINUTE,
         worstMs: 35_000,
         busy: 99,
         processor: 48,
@@ -1011,7 +1013,9 @@ describe("Kalshi's messages that come late", () => {
     const [message, ...rest] = paper(late(0, 2))
     expect(rest).toEqual([])
     expect(message?.subject).toBe("ktrader: the paper bot hears Kalshi late")
-    expect(message?.text).toContain("up to 35.0 seconds")
+    expect(message?.text).toContain(
+      "late for 120 seconds in all, by up to 35.0 seconds"
+    )
     expect(message?.text).toContain("work for 99%")
     expect(message?.text).toContain("a processor for 48%")
     expect(paper(late(0, 17))).toEqual([])
@@ -1024,6 +1028,14 @@ describe("Kalshi's messages that come late", () => {
     ])
     expect(paper(late(60, 65, 126))).toEqual([])
     expect(subjects(paper(late(130, 132)))).toEqual([
+      "ktrader: the paper bot hears Kalshi late",
+    ])
+  })
+
+  it("are no news when they were late for less than a minute in all, however long it went on and off", () => {
+    const { paper } = owner()
+    expect(paper(late(0, 20, 20, 60_000))).toEqual([])
+    expect(subjects(paper(late(0, 21, 21, 61_000)))).toEqual([
       "ktrader: the paper bot hears Kalshi late",
     ])
   })

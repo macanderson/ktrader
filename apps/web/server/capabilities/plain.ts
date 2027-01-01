@@ -613,6 +613,7 @@ export function plainReading(
             lastLate: status.lateMessages.spell && {
               from: at(status.lateMessages.spell.sinceTs),
               to: at(status.lateMessages.spell.lastTs),
+              lateForMs: status.lateMessages.spell.lateMs,
               worstMs: status.lateMessages.spell.worstMs,
               threadBusyPercent: status.lateMessages.spell.busy,
               threadHadProcessorPercent: status.lateMessages.spell.processor,

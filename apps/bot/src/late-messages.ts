@@ -7,11 +7,14 @@
  * `busy` is how much of the time the loop had work, and `processor` how much of it the thread
  * had a processor. Both near 100: our code has too much to do. Only `busy`: something else on
  * the server took the processor. Neither: the messages were late before they came here.
+ *
+ * It hears every connection of the thread, one for each series that is followed. Only messages
+ * that came late count as late. A line that is away is another trouble, and its own words say so.
  */
 import { performance } from "node:perf_hooks"
 
 import type { LateSpell, LateMessagesReport } from "@ktrader/core/bot"
-import type { LiveEvent } from "@ktrader/core"
+import type { FeedHealth } from "@ktrader/core"
 import { LATE_MESSAGE_MS } from "@ktrader/kalshi/socket"
 
 import type { Log } from "./log"
@@ -20,7 +23,7 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 /** How often the thread says that it still runs. */
 export const BEAT_MS = 1_000
-/** Messages that are on time for this long end a spell. */
+/** This long without a late message ends a spell. */
 const ON_TIME_MS = MINUTE
 /** A shorter pause or spell gets no line in the log. */
 const WORTH_A_LINE_MS = 5_000
@@ -44,6 +47,13 @@ interface Beat extends ThreadUse {
   steadyTs: number
 }
 
+/** The last word of one connection, and what the thread had used by then. */
+interface Told {
+  ts: number
+  use: Beat
+  isLate: boolean
+}
+
 const shareOf = (part: number, whole: number): number =>
   whole <= 0 ? 0 : Math.min(100, Math.round((100 * part) / whole))
 
@@ -65,10 +75,14 @@ export class LateMessages {
   private readonly options: LateMessagesOptions
   private readonly use: () => ThreadUse
   private last: Beat
+  /** What each connection said last, by the series of its hub. */
+  private readonly told = new Map<string, Told>()
   /** Before the first late message of the newest spell. */
   private before: Beat
   private spell: LateSpell | null = null
   private isOver = true
+  /** Up to when the newest spell has counted, by the clock that nobody can set. */
+  private lateUntil = 0
   /** The pauses of the last hour, without any that a later one was as long as. So the first is the longest. */
   private pauses: { ts: number; ms: number }[] = []
 
@@ -85,6 +99,8 @@ export class LateMessages {
   /** Once in `BEAT_MS`. One that comes later than that says how long the thread stood still. */
   beat(): void {
     const next = this.beatNow()
+    // Up to the beat before: what waited while the thread stood still has not been read yet.
+    this.endSpell(this.last.steadyTs)
     const ms = Math.max(0, next.steadyTs - this.last.steadyTs - BEAT_MS)
     this.last = next
     const ts = next.steadyTs
@@ -96,44 +112,74 @@ export class LateMessages {
         `The bot's thread stood still for ${seconds(ms)} seconds. No message of Kalshi was read in that time.`,
         { event: "thread_paused" }
       )
-    this.endSpell()
   }
 
-  /** The word of the feed on itself, about once a second. */
-  hear(event: LiveEvent): void {
-    if (event.type !== "health") return
-    const kalshi = event.feeds.find(({ id }) => id === "kalshi")
-    if (!kalshi || kalshi.state === "live") return
-    this.endSpell()
-    const delayMs = Math.round(kalshi.delayMs ?? 0)
-    // A line that is lost over it, and the polling until there is another one, belong to the spell. Alone they are none.
-    if (this.isOver && delayMs <= LATE_MESSAGE_MS) return
+  /** What the connection of one series says about itself: at every change, and every few seconds. */
+  hear(series: string, feeds: readonly FeedHealth[]): void {
+    const kalshi = feeds.find(({ id }) => id === "kalshi")
+    if (!kalshi) return
     const now = this.options.now()
-    if (this.isOver) this.before = this.last
-    const { sinceTs, worstMs } =
-      this.isOver || !this.spell ? { sinceTs: now, worstMs: 0 } : this.spell
-    this.isOver = false
-    const { steadyTs, busyMs, processorMs } = this.beatNow()
-    const took = steadyTs - this.before.steadyTs
-    this.spell = {
-      sinceTs,
-      lastTs: now,
-      worstMs: Math.max(worstMs, delayMs),
-      busy: shareOf(busyMs - this.before.busyMs, took),
-      processor: shareOf(processorMs - this.before.processorMs, took),
-    }
+    const use = this.beatNow()
+    const delayMs = Math.round(kalshi.delayMs ?? 0)
+    const before = this.told.get(series)
+    // The delay is that of the last messages, and it stays when none come any more: on a line that was lost, and in a quiet market.
+    const isNew = (kalshi.delayTs ?? -Infinity) > (before?.ts ?? -Infinity)
+    const isLate = isNew && delayMs > LATE_MESSAGE_MS
+    this.told.set(series, { ts: now, use, isLate })
+    if (!isLate) return
+    const from = before?.use ?? use
+    const passed = use.steadyTs - from.steadyTs
+    // A message that is late now was on its way for `delayMs`, and nobody said that one was late before then.
+    const ms = before?.isLate ? passed : Math.min(passed, delayMs)
+    this.noteLate(now, use, from, ms, delayMs)
   }
 
-  private endSpell(): void {
+  /** One connection was late for the last `ms`. Several at once count once. */
+  private noteLate(
+    now: number,
+    use: Beat,
+    from: Beat,
+    ms: number,
+    delayMs: number
+  ): void {
+    const { steadyTs } = use
+    this.endSpell(steadyTs - ms)
+    if (this.isOver || !this.spell) {
+      this.isOver = false
+      this.before = from
+      this.spell = {
+        sinceTs: now - ms,
+        lastTs: now,
+        lateMs: 0,
+        worstMs: 0,
+        busy: 0,
+        processor: 0,
+      }
+      this.lateUntil = steadyTs - ms
+    }
+    const { before, spell } = this
+    const took = steadyTs - before.steadyTs
+    this.spell = {
+      sinceTs: spell.sinceTs,
+      lastTs: now,
+      lateMs: spell.lateMs + Math.min(ms, steadyTs - this.lateUntil),
+      worstMs: Math.max(spell.worstMs, delayMs),
+      busy: shareOf(use.busyMs - before.busyMs, took),
+      processor: shareOf(use.processorMs - before.processorMs, took),
+    }
+    this.lateUntil = steadyTs
+  }
+
+  /** @param inTimeUntil Up to when it is known that no message was late, by the clock that nobody can set. */
+  private endSpell(inTimeUntil: number): void {
     const { spell } = this
     if (this.isOver || !spell) return
-    if (this.options.now() - spell.lastTs < ON_TIME_MS) return
+    if (inTimeUntil - this.lateUntil < ON_TIME_MS) return
     this.isOver = true
-    const ms = spell.lastTs - spell.sinceTs
-    if (ms < WORTH_A_LINE_MS) return
+    if (spell.lateMs < WORTH_A_LINE_MS) return
     this.options.log(
       "warn",
-      `For ${Math.round(ms / 1_000)} seconds Kalshi's messages came up to ${seconds(spell.worstMs)} seconds late. ${usedWords(spell)}`,
+      `Kalshi's messages came late for ${Math.round(spell.lateMs / 1_000)} seconds in all, by up to ${seconds(spell.worstMs)} seconds. ${usedWords(spell)}`,
       { event: "messages_late" }
     )
   }

@@ -147,13 +147,16 @@ be a wrong clock.
 
 All bots on paper share one thread, and each bot with real money has its own. The message says for how
 much of the time that thread had work and for how much it had a processor. `messagesFromKalshi` in
-`ktrader bot_status` has the same numbers and the longest pause of the thread in the last hour.
+`ktrader bot_status` has the same numbers and the longest pause of the thread in the last hour. They are about
+every connection of the thread, one for each series that its bots trade: one that is late is enough. A line that
+is away or silent does not count as late.
 
 1. Both near 100%: the thread has more to do than it can. Take bots on paper off the list, or
    give them a faster server.
 2. Work near 100% and far less of a processor: something else on the server takes it, such as
    the recorder. `docker stats` and `top` on the server name it.
-3. Both far below 100%: the messages were late before they reached the server. Look at Kalshi's status page.
+3. Both far below 100%: the messages were late before they reached the server, on one connection or on all. Look
+   at Kalshi's status page.
    A bot in another thread that hears everything in time rules that out.
 
 **"The books with real money differ from Kalshi's", or those on paper, or the cash of a bot does**

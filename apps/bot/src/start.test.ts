@@ -741,7 +741,40 @@ describe("the clock of the bot's computer", () => {
     })
   })
 
-  it("tells that the thread stood still and that messages came late, and saves nothing more for it", async () => {
+  it("tells how long the thread stood still", async () => {
+    const bot = wrongFrom({})
+    await start(bot)
+    await bot.run(5_000)
+    bot.stall(9_000)
+    await bot.run(70_000)
+    const pauseMs = (await status(bot))?.lateMessages?.longestPauseMs
+    // The pause began somewhere between two beats.
+    expect(pauseMs).toBeGreaterThanOrEqual(8_000)
+    expect(pauseMs).toBeLessThanOrEqual(9_000)
+    expect(bot.lines).toContainEqual(
+      expect.objectContaining({ level: "warn", event: "thread_paused" })
+    )
+  })
+
+  it("tells that messages came late on the connection of another coin alone", async () => {
+    const bot = wrongFrom({})
+    await bot.arm({ plan: onEther(ruleWith()) })
+    await bot.run(5_000)
+    expect(bot.followed()).toContain(ETHER)
+    for (let i = 0; i < 70; i++) {
+      bot.tellDelay(0, BITCOIN)
+      bot.tellDelay(20_000, ETHER)
+      await bot.run(1_000)
+    }
+    expect((await status(bot))?.lateMessages?.spell).toMatchObject({
+      worstMs: 20_000,
+    })
+    // It ends by the beat alone, when no connection says anything any more.
+    await bot.run(65_000)
+    expect(bot.events()).toContain("messages_late")
+  })
+
+  it("tells that messages came late, and saves nothing more for it", async () => {
     const bot = wrongFrom({})
     await start(bot)
     await bot.run(1_000)

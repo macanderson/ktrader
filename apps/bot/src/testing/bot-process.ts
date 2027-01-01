@@ -233,19 +233,24 @@ export function processWith(
     ...changes,
   }
 
-  /** What every hub says about its line to Kalshi. */
-  function tellHealth(feed: Pick<FeedHealth, "state" | "delayMs">): void {
+  /** What every hub says about its line to Kalshi, or the hub of one series. */
+  function tellHealth(
+    feed: Pick<FeedHealth, "state" | "delayMs">,
+    only?: string
+  ): void {
     const kalshi: FeedHealth = {
       id: "kalshi",
       label: "Kalshi",
       lastTs: null,
+      delayTs: hubNow(),
       clockGapMs: 0,
       note: null,
       ...feed,
     }
-    for (const { listeners } of bySeries.values())
-      for (const listener of [...listeners])
-        listener({ type: "health", feeds: [kalshi] })
+    for (const [series, { listeners }] of bySeries)
+      if (only === undefined || series === only)
+        for (const listener of [...listeners])
+          listener({ type: "health", feeds: [kalshi] })
   }
 
   let code: number | null = null
@@ -271,9 +276,13 @@ export function processWith(
       hubs.forEach(compare)
       tellHealth({ state: "live", delayMs: null })
     },
-    /** The hubs say that the messages of Kalshi come this late. */
-    tellDelay(delayMs: number): void {
-      tellHealth({ state: "connecting", delayMs })
+    /** The hubs say that the messages of Kalshi come this late, or the hub of one series does. */
+    tellDelay(delayMs: number, series?: string): void {
+      tellHealth({ state: "connecting", delayMs }, series)
+    },
+    /** The thread stands still: time passes, and no timer runs until the next step. */
+    stall(ms: number): void {
+      step.stall(ms)
     },
     shown,
     /** The prices come in now, and no time passes. */

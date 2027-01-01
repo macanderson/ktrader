@@ -958,11 +958,13 @@ export interface PingReport {
   slowestMs: number
 }
 
-/** A time in which Kalshi's messages reached the bot late, on and off: never a minute on time in between. */
+/** A time in which Kalshi's messages reached the bot late on one of its connections or more, on and off: never a minute without a late one in between. */
 export interface LateSpell {
   sinceTs: number
-  /** When they were last late, or the line was still away over it. */
+  /** When one last came late. */
   lastTs: number
+  /** For how long of it they were late. A line that is away, or that says nothing, does not count. */
+  lateMs: number
   worstMs: number
   /** How much of that time the bot's thread had work, in percent. */
   busy: number
@@ -972,7 +974,7 @@ export interface LateSpell {
 
 /** Whether Kalshi's messages reach the thread of the bot in time, and whether it keeps up with them (`apps/bot/src/late-messages.ts`). Nothing is decided by it. */
 export interface LateMessagesReport {
-  /** The longest that the thread stood still in the last hour. */
+  /** The longest that the thread stood still in the last hour. Every connection waits then. */
   longestPauseMs: number
   /** The newest one since the process started. */
   spell: LateSpell | null

@@ -897,6 +897,7 @@ const isLateMessagesReport = shape<LateMessagesReport>({
     shape<LateSpell>({
       sinceTs: isMoment,
       lastTs: isMoment,
+      lateMs: isCount,
       worstMs: isCount,
       busy: isCount,
       processor: isCount,

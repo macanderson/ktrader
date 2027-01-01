@@ -470,6 +470,11 @@ export async function runBot(
       () => clock.now(),
       place === undefined ? 1 : 1 + withRealMoney(crew.bots).length
     )
+    const lateMessages = new LateMessages({
+      now: () => clock.now(),
+      steady: () => clock.measure.base(),
+      log,
+    })
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -483,6 +488,10 @@ export async function runBot(
         }),
       onIndex: (event) => {
         orderTimes.hear(event, clock.now())
+      },
+      // Every connection, not only the home coin's that the listeners hear of.
+      onHealth: (series, feeds) => {
+        lateMessages.hear(series, feeds)
       },
       inputs: {
         learned: {},
@@ -726,11 +735,6 @@ export async function runBot(
 
     const tellOfPrices = priceNews(log)
     const tellOfClock = clockNews(log, () => clock.gapMs())
-    const lateMessages = new LateMessages({
-      now: () => clock.now(),
-      steady: () => clock.measure.base(),
-      log,
-    })
     const stopBeating = clock.every(BEAT_MS, () => {
       lateMessages.beat()
     })
@@ -830,7 +834,6 @@ export async function runBot(
       const now = clock.now()
       tellOfPrices(event)
       tellOfClock(event)
-      lateMessages.hear(event)
       followed.hear(event)
       orderTimes.hear(event, now)
       for (const { trader, wake, isAbout } of bots.values()) {

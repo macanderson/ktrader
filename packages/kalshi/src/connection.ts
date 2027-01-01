@@ -373,6 +373,8 @@ export class Connection {
   setBacks = 0
   /** Between Kalshi's clock when it sent a message and ours when it came, for the latest ones. Below zero when our clock is behind. */
   private delays: number[] = []
+  /** When the last of them came, by our own clock. */
+  private delayedTs: number | null = null
   private stopTicking: (() => void) | undefined
   private stopRetrying: (() => void) | undefined
 
@@ -433,6 +435,14 @@ export class Connection {
     const sorted = [...this.delays].sort((a, b) => a - b)
     const middle = sorted[Math.floor(sorted.length / 2)]
     return middle === undefined ? null : Math.max(0, middle + this.ahead)
+  }
+
+  /**
+   * When the last message came that says how late it is. `delayMs` stays as it was after
+   * that, also while the line is quiet and only pings and answers come, or is gone.
+   */
+  get delayTs(): number | null {
+    return this.delayedTs === null ? null : this.delayedTs + this.shift
   }
 
   /**
@@ -851,7 +861,7 @@ export class Connection {
     if (late > ODD_MS && (isSure || late <= OVERTAKEN_MS)) {
       // It waited at Kalshi while the answer went past it, and it is as late as the limits say.
       this.odd = 0
-      this.noteDelay(-least)
+      this.noteDelay(-least, heardTs)
       this.prove(sentTs, heardTs)
       return true
     }
@@ -871,7 +881,7 @@ export class Connection {
       least >= this.leastAhead.ms - drift(this.leastAhead)
     )
       this.leastAhead = { ms: least, ts: heardTs }
-    this.noteDelay(-least)
+    this.noteDelay(-least, heardTs)
 
     if (answeredTs !== null) {
       const most = sentTs - answeredTs
@@ -907,7 +917,8 @@ export class Connection {
     this.proven = isOvertaken ? ts : Math.max(ts, this.proven ?? -Infinity)
   }
 
-  private noteDelay(ms: number): void {
+  private noteDelay(ms: number, heardTs: number): void {
+    this.delayedTs = heardTs
     this.delays.push(ms)
     if (this.delays.length > DELAYS_KEPT) this.delays.shift()
   }
@@ -923,6 +934,7 @@ export class Connection {
   private forgetGap(): void {
     this.leastAhead = this.mostAhead = null
     this.delays = []
+    this.delayedTs = null
     this.agreed = this.odd = this.waitedMs = 0
     this.lateSince = null
   }
