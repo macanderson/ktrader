@@ -39,6 +39,7 @@ async function run(
     clock: systemClock,
     deadline: at + 300 * SECOND,
     openHub: market.openHub,
+    watchExchanges: market.watchExchanges,
     rest: market.rest,
     load: fakePast({ ours: 0.7, since: START - 2 * DAY }).load,
     history: market.history,
@@ -134,7 +135,10 @@ describe("runMinute", { timeout: 60_000 }, () => {
       floorStrike: 3_000,
       index: 3_010,
       indexSource: "estimate",
+      // Kraken's own middle, and not the estimate of the index.
+      spot: { venue: "kraken" },
     })
+    expect(predictions[0]?.spot?.price).toBeCloseTo(3_009.699, 3)
     expect(predictions[0]?.model).toBeGreaterThan(0.5)
   })
 

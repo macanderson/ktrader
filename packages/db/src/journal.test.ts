@@ -135,10 +135,26 @@ describe("recordMinute", () => {
     expect(predictions.map((row) => row.index)).toEqual([null, 50_987.65])
   })
 
+  it("reads a minute from before spot prices were saved as one without, never as zero", async () => {
+    const { spot: _spot, ...old } = prediction()
+    const later = prediction({ ticker: "TEST-B" })
+    const saved = { ...EMPTY, predictions: [old, later] }
+    await store.write("journal/2026-12-28/13-15.json", JSON.stringify(saved))
+    const { predictions } = await readMinutes(store, NOW, NOW)
+    expect(predictions).toEqual([prediction({ spot: null }), later])
+  })
+
+  it("keeps a prediction of a series that ktrader has no odds for", async () => {
+    const row = prediction({ model: null, blended: null, pick: null })
+    await recordMinute(store, NOW, { predictions: [row] })
+    expect((await readMinutes(store, NOW, NOW)).predictions).toEqual([row])
+  })
+
   it("leaves out broken rows and saves the rest", async () => {
     const broken: Partial<Prediction>[] = [
       { model: NaN },
       { model: 1.2 },
+      { spot: { price: NaN, venue: "kraken", ts: NOW } },
       { features: [1, Infinity] },
       { features: [NaN] },
       { bid: 56.5 },

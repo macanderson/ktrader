@@ -119,6 +119,15 @@ describe("scoreboard", () => {
     expect(scoreboard(extra)).toEqual([])
   })
 
+  it("leaves out contracts that ktrader had no odds for, so all three answer the same questions", () => {
+    const extra = board([{ window: 2, won: 1, said: { market: 0.9 } }])
+    const without = extra.map((row) => ({
+      ...row,
+      prediction: { ...row.prediction, model: null, blended: null },
+    }))
+    expect(scoreboard([...TWO_DAYS, ...without])).toEqual(scoreboard(TWO_DAYS))
+  })
+
   it("holds the truth about 95 times out of 100 when whole days go one way", () => {
     // On half of the days the model is right about every window, on the others Kalshi is.
     const random = createRandom(11)

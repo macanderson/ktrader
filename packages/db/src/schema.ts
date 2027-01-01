@@ -140,9 +140,10 @@ export const predictions = ktrader.table(
     capStrike: doublePrecision("cap_strike"),
     /** Empty when the reading was the licensed index, which may be used but not stored. */
     indexValue: doublePrecision("index_value"),
-    model: doublePrecision("model").notNull(),
+    // Both are empty for a series that ktrader has no odds for, in rows from after 0018.
+    model: doublePrecision("model"),
     market: doublePrecision("market"),
-    blended: doublePrecision("blended").notNull(),
+    blended: doublePrecision("blended"),
     // `verdict` says "trade" or why not. These four and `side` are only filled for a trade.
     edge: doublePrecision("edge"),
     contracts: doublePrecision("contracts"),
@@ -170,6 +171,10 @@ export const predictions = ktrader.table(
     pickFinish: text("pick_finish").$type<Side>(),
     pickSide: text("pick_side").$type<Side>(),
     pickConfidence: text("pick_confidence").$type<Confidence>(),
+    // The coin on an exchange, for rows from after 0018. All three or none.
+    spotPrice: doublePrecision("spot_price"),
+    spotVenue: text("spot_venue"),
+    spotTs: moment("spot_ts"),
   },
   (t) => [
     primaryKey({ columns: [t.ticker, t.minute] }),

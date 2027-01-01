@@ -101,6 +101,9 @@ describe("listPredictions", () => {
       ...(i % 5 === 0 ? { verdict: trade } : {}),
       ...(i % 4 === 0 ? { pick } : i % 4 === 1 ? { pick: null } : {}),
       ...(i % 7 === 0 ? { index: null, indexSource: "official" } : {}),
+      // As of a series without odds of our own, and as from before the spot price was saved.
+      ...(i % 5 === 0 ? { model: null, blended: null } : {}),
+      ...(i % 3 === 0 ? { spot: null } : {}),
     })
   })
   const newest = rows.toSorted(

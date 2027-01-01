@@ -26,6 +26,7 @@ import type {
   ParentOrder,
   Prediction,
   SavedPick,
+  SavedSpot,
   Side,
   SizeTier,
   TierResult,
@@ -38,6 +39,7 @@ import type { DocumentStore } from "./blob"
 import {
   byKind,
   type Check,
+  isAmount,
   isBoolean,
   isCount,
   isId,
@@ -106,6 +108,12 @@ const isPick = shape<SavedPick>({
   }),
 })
 
+const isSpot = shape<SavedSpot>({
+  price: isAmount,
+  venue: isId,
+  ts: isMoment,
+})
+
 const hasPredictionFields = shape<Prediction>({
   id: isId,
   ticker: isId,
@@ -118,11 +126,12 @@ const hasPredictionFields = shape<Prediction>({
   capStrike: orNull(isNumber),
   index: orNull(isNumber),
   indexSource: oneOf({ official: true, estimate: true }),
+  spot: orNull(isSpot),
   bid: orNull(isPrice),
   ask: orNull(isPrice),
-  model: isOdds,
+  model: orNull(isOdds),
   market: orNull(isOdds),
-  blended: isOdds,
+  blended: orNull(isOdds),
   verdict: byKind<Verdict>({
     trade: {
       side: isSide,
@@ -234,11 +243,11 @@ const isMinute: Check<Minute> = shape<Minute>({
 })
 
 /**
- * Says of every prediction from before picks were saved that it has none.
- * Without that, the minutes that wait while a new version starts would count as
- * damaged, and never reach Postgres.
+ * Says of every prediction from before picks or spot prices were saved that it has
+ * none. Without that, the minutes that wait while a new version starts would count
+ * as damaged, and never reach Postgres.
  */
-function withPicks(saved: unknown): unknown {
+function withLaterFields(saved: unknown): unknown {
   if (
     typeof saved !== "object" ||
     saved === null ||
@@ -247,15 +256,15 @@ function withPicks(saved: unknown): unknown {
   )
     return saved
   const predictions = saved.predictions.map((row: unknown) =>
-    typeof row === "object" && row !== null && !("pick" in row)
-      ? { ...row, pick: null }
+    typeof row === "object" && row !== null
+      ? { pick: null, spot: null, ...row }
       : row
   )
   return { ...saved, predictions }
 }
 
 function parseMinute(saved: unknown): Minute | null {
-  const minute = withPicks(saved)
+  const minute = withLaterFields(saved)
   return isMinute(minute) ? minute : null
 }
 
@@ -879,12 +888,16 @@ function toRow({
   index,
   verdict,
   pick,
+  spot,
   ...row
 }: Prediction): typeof predictions.$inferInsert {
   return {
     ...row,
     minute: Math.floor(row.ts / MINUTE_MS),
     indexValue: index,
+    spotPrice: spot?.price,
+    spotVenue: spot?.venue,
+    spotTs: spot?.ts,
     pickFinish: pick?.finish,
     pickSide: pick?.side,
     pickBuyUpTo: pick?.buyUpTo,

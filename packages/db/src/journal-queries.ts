@@ -272,6 +272,8 @@ export async function listSettledPicks(
       pickSellFrom,
       pickConfidence,
       quotes,
+      model: own,
+      blended: combined,
       ...row
     }) => {
       const pick = toPick({
@@ -281,10 +283,12 @@ export async function listSettledPicks(
         pickSellFrom,
         pickConfidence,
       })
-      return pick
+      return pick && own !== null && combined !== null
         ? [
             {
               ...row,
+              model: own,
+              blended: combined,
               pick,
               quotes: quotes.map(([at, bid, ask]) => ({ ts: at, bid, ask })),
             },
@@ -308,12 +312,19 @@ function toPrediction({
   pickBuyUpTo,
   pickSellFrom,
   pickConfidence,
+  spotPrice,
+  spotVenue,
+  spotTs,
   ...row
 }: typeof predictions.$inferSelect): Prediction {
   const made = {
     ...row,
     id: predictionId(row.ticker, row.ts),
     index: indexValue,
+    spot:
+      spotPrice === null || spotVenue === null || spotTs === null
+        ? null
+        : { price: spotPrice, venue: spotVenue, ts: spotTs },
     pick: toPick({
       pickFinish,
       pickSide,
