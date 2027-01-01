@@ -403,6 +403,23 @@ describe("ktrader-web", () => {
       expect(steps()).toEqual(["migrate", "ktrader-web:next", "restart"])
     })
 
+    it("gives up the name of its commit before the old images are removed, or every version stays and fills the disk", () => {
+      docker(true)
+      fake("curl", "")
+      expect(run("update", COMMIT).status).toBe(0)
+      const image = `ghcr.io/macanderson/ktrader-web:${COMMIT}`
+      const order = calls()
+        .split("\n")
+        .filter((call) => /^docker (tag|rmi|image prune) /.test(call))
+      expect(order).toEqual([
+        `docker tag ${image} ktrader-web:next`,
+        `docker rmi ${image}`,
+        "docker tag ktrader-web:latest ktrader-web:before",
+        "docker tag ktrader-web:next ktrader-web:latest",
+        "docker image prune -f",
+      ])
+    })
+
     it("is told of a new database by the word alone, and by nothing else", () => {
       docker(true)
       fake("curl", "")

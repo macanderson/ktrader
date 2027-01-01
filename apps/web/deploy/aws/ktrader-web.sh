@@ -206,6 +206,9 @@ update() {
   [[ $(docker image inspect --format '{{index .Config.Labels "commit"}}' "$image") == "$commit" ]] ||
     fail "the image was made from another commit. Nothing was changed."
   docker tag "$image" ktrader-web:next
+  # Only this name goes. The image itself is "next" now. With the name left, `image prune` below keeps
+  # every version for ever: 1.5 GB each, and a full disk takes no new version.
+  docker rmi "$image" >/dev/null
   files=$(mktemp -d)
   # shellcheck disable=SC2064
   trap "rm -rf '$files'" EXIT
