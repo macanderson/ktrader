@@ -5,12 +5,12 @@ import {
   experimentsAsked,
   isPractice,
   type Params,
-} from "@/app/research/address"
-import { practiceExperiments } from "@/app/research/practice"
+} from "@/lib/lab/experiments/address"
+import { practiceExperiments } from "@/lib/lab/experiments/practice"
 import { Problems } from "@/components/held-back"
 import { NoAnswer } from "@/components/no-answer"
-import { ExperimentsView } from "@/components/views/experiments"
-import { ResearchLocked, ResearchSkeleton } from "@/components/views/research"
+import { ExperimentsView } from "@/components/lab/experiments/list-view"
+import { ResearchLocked, ResearchSkeleton } from "@/components/lab/states"
 import { pageReading } from "@/server/pages/ask"
 
 /** The experiments as `/research` shows them, with links that stay in the Lab. */

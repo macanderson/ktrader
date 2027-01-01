@@ -6,7 +6,7 @@ import { expectNoSidewaysScroll } from "./news-flow.support"
 import { accessibilityProblems, seen, test } from "./support"
 
 /**
- * The tabs of the Lab. The experiments are the stand-in data of `app/research/practice.ts`,
+ * The tabs of the Lab. The experiments are the stand-in data of `lib/lab/experiments/practice.ts`,
  * and the strategies are those of the catalog. The odds are in `journal-lab.e2e.ts`.
  */
 async function settled(page: Page): Promise<Locator> {

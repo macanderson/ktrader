@@ -138,7 +138,7 @@ const whole = (one: Experiment, lines: number, withheld: string[]) => {
 }
 export type WholeExperiment = ReturnType<typeof whole>
 
-/** What the registry is read with. The Research page brings the same (`app/research/load.ts`). */
+/** What the registry is read with. The Research page brings the same (`lib/lab/experiments/load.ts`). */
 export interface RegistryContext {
   viewer: Viewer
   tools: Pick<Context["tools"], "openDb">

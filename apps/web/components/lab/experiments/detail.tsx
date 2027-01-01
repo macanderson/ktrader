@@ -2,12 +2,12 @@ import { notFound } from "next/navigation"
 import { connection } from "next/server"
 
 import { SampleNote } from "@/app/journal/sample-note"
-import { isPractice, type Params } from "@/app/research/address"
-import { practiceExperiment } from "@/app/research/practice"
+import { isPractice, type Params } from "@/lib/lab/experiments/address"
+import { practiceExperiment } from "@/lib/lab/experiments/practice"
 import { Problems } from "@/components/held-back"
 import { NoAnswer } from "@/components/no-answer"
-import { ExperimentView } from "@/components/views/experiment"
-import { ResearchLocked, ResearchSkeleton } from "@/components/views/research"
+import { ExperimentView } from "@/components/lab/experiments/experiment-view"
+import { ResearchLocked, ResearchSkeleton } from "@/components/lab/states"
 import { pageReading } from "@/server/pages/ask"
 
 /** One experiment as `/research/experiments/<id>` shows it, with links that stay in the Lab. */

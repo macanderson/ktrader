@@ -3,15 +3,15 @@ import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { SampleNote } from "@/app/journal/sample-note"
-import { beforeIn, isPractice } from "@/app/research/address"
-import { practiceChanges } from "@/app/research/practice"
+import { beforeIn, isPractice } from "@/lib/lab/experiments/address"
+import { practiceChanges } from "@/lib/lab/experiments/practice"
 import { NoAnswer } from "@/components/no-answer"
-import { ChangesView } from "@/components/views/change-list"
+import { ChangesView } from "@/components/lab/changes/list-view"
 import {
   ResearchHeader,
   ResearchLocked,
   ResearchSkeleton,
-} from "@/components/views/research"
+} from "@/components/lab/states"
 import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Changes" }

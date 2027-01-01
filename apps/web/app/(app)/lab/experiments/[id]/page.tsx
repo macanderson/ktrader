@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
 
-import { PRACTICE_IDS } from "@/app/research/practice"
+import { PRACTICE_IDS } from "@/lib/lab/experiments/practice"
 import {
   LabExperiment,
   LabExperimentSkeleton,

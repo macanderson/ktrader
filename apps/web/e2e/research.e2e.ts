@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test"
 
 import { accessibilityProblems, seen, test } from "./support"
 
-/** The Research pages with their stand-in data: `app/research/practice.ts`. */
+/** The Research pages with their stand-in data: `lib/lab/experiments/practice.ts`. */
 async function open(page: Page, path: string, heading: string) {
   await page.goto(path)
   const main = seen(page.getByRole("main"))

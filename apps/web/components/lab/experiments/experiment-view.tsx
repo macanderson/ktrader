@@ -7,15 +7,15 @@ import {
   experimentPath,
   type ExperimentsHome,
   experimentsPath,
-} from "@/app/research/address"
+} from "@/lib/lab/experiments/address"
 import {
   daysWords,
   followedWords,
   growthWords,
   placeWords,
   variationParts,
-} from "@/app/research/words"
-import { ExperimentState } from "@/components/views/experiments"
+} from "@/lib/lab/experiments/words"
+import { ExperimentState } from "@/components/lab/experiments/list-view"
 import { dayAndTime } from "@/lib/records"
 import type { WholeExperiment } from "@/server/capabilities/experiments-read"
 

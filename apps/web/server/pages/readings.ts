@@ -47,8 +47,8 @@ import {
   readResearchExperiment,
   readResearchExperiments,
   requestResearch,
-} from "@/app/research/load"
-import type { ExperimentsAsked } from "@/app/research/address"
+} from "@/lib/lab/experiments/load"
+import type { ExperimentsAsked } from "@/lib/lab/experiments/address"
 import { readCandidates, requestCandidates } from "@/app/shepherd/candidates"
 import { beforeOf, readShepherdPage, requestWakes } from "@/app/shepherd/load"
 import { readDeletedStrategies } from "@/app/strategies/deleted"

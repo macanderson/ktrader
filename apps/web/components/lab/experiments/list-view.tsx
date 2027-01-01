@@ -20,15 +20,15 @@ import {
   type ExperimentsAsked,
   type ExperimentsHome,
   experimentsPath,
-} from "@/app/research/address"
-import { ExperimentsFilter } from "@/app/research/filter"
+} from "@/lib/lab/experiments/address"
+import { ExperimentsFilter } from "@/components/lab/experiments/filter"
 import {
   followedWords,
   growthWords,
   STATUS_WORDS,
   timesWords,
   VERDICT_WORDS,
-} from "@/app/research/words"
+} from "@/lib/lab/experiments/words"
 import { MoreLink } from "@/components/more-link"
 import { dayAndTime } from "@/lib/records"
 import type {

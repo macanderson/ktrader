@@ -269,9 +269,9 @@ beside `handlers.ts` do the work, with `experiments-import.ts` for the old recor
 `/research` shows the owner every experiment, `/research/experiments/<id>` one of them whole, and
 `/research/changes` the log of everything that was changed about the trading. The owner asked on
 1 January 2027 to see all the research, with the tweaks that came of it and the reasons for them
-(no ADR number: cloud session). `app/research/load.ts` reads through the same functions as
+(no ADR number: cloud session). `lib/lab/experiments/load.ts` reads through the same functions as
 `experiments_list`, `experiment_read` and `changes_list`, so an agent sees the same, except what rests
-on the sealed weeks. `?practice` shows made-up data (`app/research/practice.ts`).
+on the sealed weeks. `?practice` shows made-up data (`lib/lab/experiments/practice.ts`).
 
 **Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a
 strategy or a setting, and where it can `expectedPercentADay` and the `experiment` it follows from

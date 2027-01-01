@@ -5,7 +5,7 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { LockIcon } from "lucide-react"
 import Link from "next/link"
 
-import { changesPath, experimentsPath } from "@/app/research/address"
+import { changesPath, experimentsPath } from "@/lib/lab/experiments/address"
 import { PageHeader } from "@/components/page-header"
 
 export type ResearchPart = "experiments" | "changes"

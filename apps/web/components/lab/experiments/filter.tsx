@@ -12,8 +12,8 @@ import {
   type ExperimentsAsked,
   type ExperimentsHome,
   experimentsPath,
-} from "./address"
-import { STATUS_WORDS } from "./words"
+} from "@/lib/lab/experiments/address"
+import { STATUS_WORDS } from "@/lib/lab/experiments/words"
 
 /** Which experiments the list shows. Every choice goes into the address, so that it can be kept and sent. */
 export function ExperimentsFilter({

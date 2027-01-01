@@ -3,16 +3,16 @@ import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { SampleNote } from "@/app/journal/sample-note"
-import { experimentsAsked, isPractice } from "@/app/research/address"
-import { practiceExperiments } from "@/app/research/practice"
+import { experimentsAsked, isPractice } from "@/lib/lab/experiments/address"
+import { practiceExperiments } from "@/lib/lab/experiments/practice"
 import { Problems } from "@/components/held-back"
 import { NoAnswer } from "@/components/no-answer"
-import { ExperimentsView } from "@/components/views/experiments"
+import { ExperimentsView } from "@/components/lab/experiments/list-view"
 import {
   ResearchHeader,
   ResearchLocked,
   ResearchSkeleton,
-} from "@/components/views/research"
+} from "@/components/lab/states"
 import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Research" }

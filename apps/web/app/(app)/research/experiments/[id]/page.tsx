@@ -4,16 +4,16 @@ import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { SampleNote } from "@/app/journal/sample-note"
-import { isPractice } from "@/app/research/address"
-import { PRACTICE_IDS, practiceExperiment } from "@/app/research/practice"
+import { isPractice } from "@/lib/lab/experiments/address"
+import { PRACTICE_IDS, practiceExperiment } from "@/lib/lab/experiments/practice"
 import { Problems } from "@/components/held-back"
 import { NoAnswer } from "@/components/no-answer"
-import { ExperimentView } from "@/components/views/experiment"
+import { ExperimentView } from "@/components/lab/experiments/experiment-view"
 import {
   ResearchHeader,
   ResearchLocked,
   ResearchSkeleton,
-} from "@/components/views/research"
+} from "@/components/lab/states"
 import { pageReading } from "@/server/pages/ask"
 
 type Props = PageProps<"/research/experiments/[id]">

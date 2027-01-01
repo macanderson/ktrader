@@ -1,7 +1,7 @@
-/** The addresses of the Lab. Those of its experiments come from `app/research/address.ts`, with "/lab" as their home. */
+/** The addresses of the Lab. Those of its experiments come from `lib/lab/experiments/address.ts`, with "/lab" as their home. */
 import type { Route } from "next"
 
-import { experimentsPath } from "@/app/research/address"
+import { experimentsPath } from "@/lib/lab/experiments/address"
 
 export type LabTab = "experiments" | "strategies" | "odds"
 

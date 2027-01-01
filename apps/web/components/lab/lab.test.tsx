@@ -4,11 +4,11 @@ import { memoryStore, type Viewer } from "@ktrader/db"
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { ALL_EXPERIMENTS } from "@/app/research/address"
+import { ALL_EXPERIMENTS } from "@/lib/lab/experiments/address"
 import {
   practiceExperiment,
   practiceExperiments,
-} from "@/app/research/practice"
+} from "@/lib/lab/experiments/practice"
 import {
   type LabStrategy,
   readLabStrategies,

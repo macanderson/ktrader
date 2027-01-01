@@ -1,20 +1,20 @@
 /** What the Research pages show: what `experiments_list`, `experiment_read` and `changes_list` answer, for the owner as a person. */
 import { type DocumentStore, getDb, getDocuments } from "@ktrader/db"
 
+import { requireViewerPage } from "@/app/owner"
 import {
   type LoggedChange,
   readChangeLog,
-} from "../../server/capabilities/change-log"
+} from "@/server/capabilities/change-log"
 import {
   type ExperimentsPage,
   experimentsPage,
   experimentWith,
   type RegistryContext,
   type WholeExperiment,
-} from "../../server/capabilities/experiments-read"
-import type { Answer } from "../../server/http"
-import { logError } from "../../server/log"
-import { requireViewerPage } from "../owner"
+} from "@/server/capabilities/experiments-read"
+import type { Answer } from "@/server/http"
+import { logError } from "@/server/log"
 
 import { type ExperimentsAsked, REPEATED } from "./address"
 
