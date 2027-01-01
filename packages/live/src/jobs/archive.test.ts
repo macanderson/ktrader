@@ -353,7 +353,7 @@ describe("runArchive", () => {
 
   it("asks again for a part that came without a market, and saves the day as it is after six hours", async () => {
     const { rest, asked } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
-    const hole = utc(11, 19, 9)
+    const hole = utc(11, 19, 12)
     let isAway = true
     const forgetful: ArchiveRest = {
       ...rest,
@@ -399,6 +399,21 @@ describe("runArchive", () => {
       days: { KXBTCD: 1 },
     })
     expect(await saved(other)).toBe(74 - 9)
+  })
+
+  it("does not wait for the part of a Thursday in which the weekly maintenance lets nothing close", async () => {
+    // 2, 3 and 4 AM in New York. In summer it is 3, 4 and 5 AM.
+    const { rest } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
+    const paused: ArchiveRest = {
+      ...rest,
+      markets: async (filter, signal) =>
+        filter.closesTo === utc(11, 19, 9) ? [] : rest.markets(filter, signal),
+    }
+    const store = blobLike()
+    const { did } = await run(store, paused, clockAt(NOW), 800, ["KXBTCD"])
+    expect(did).toMatchObject({ state: "up_to_date", days: { KXBTCD: 1 } })
+    const day = await readArchiveDay(store, "KXBTCD", "2026-11-19", NOW)
+    expect(day?.markets).toHaveLength(74 - 9)
   })
 
   it("removes the parts of a day that a run left behind", async () => {

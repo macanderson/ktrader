@@ -45,9 +45,11 @@ import { NIGHTLY_COINS } from "./nights"
 import { loadFreshness } from "./readers"
 import type { Freshness } from "./readers"
 import type { Missing } from "./report"
-import { readResultsState } from "./results"
-import { JOBS, readRuns } from "./runs"
-import type { JobName, JobRun } from "./runs"
+import { sumOfDay } from "./last-day"
+import { NONE_GIVEN_UP, readResultsState } from "./results"
+import type { GivenUp } from "./results"
+import { JOBS, NO_REQUESTS, readRuns } from "./runs"
+import type { JobName, JobRun, KalshiCounts } from "./runs"
 import { gapDaysLeft } from "./watch"
 
 const MINUTE = 60_000
@@ -114,7 +116,9 @@ const RESULTS_LATE_MS = 2 * HOUR
 /** A day of hourly contracts takes a run of its own, and the bulk readers take turns. */
 const DAYS_LATE_MS = 12 * HOUR
 
-export interface JobHealth extends JobRun {
+export interface JobHealth extends Omit<JobRun, "kalshi"> {
+  /** Its requests to Kalshi in the last day. */
+  kalshi: KalshiCounts
   lateAfterMs: number
   isLate: boolean
 }
@@ -146,6 +150,8 @@ export interface JobsHealth {
   jobs: Record<JobName, JobHealth | null>
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /** What the minute job gave up in the last day. A contract without its trades never gets order sizes, and the repair job does not ask again. */
+  givenUp: GivenUp
   /**
    * What the owner has to hear of once, and what is no fault of a job: books that differ from
    * Kalshi's, and signs of the watch that an edge may have faded. It leaves `ok` as it is. The bots' server asks here and sends each one by its id.
@@ -317,6 +323,7 @@ export async function jobsHealth({
       >,
       journal: null,
       freshness: null,
+      givenUp: NONE_GIVEN_UP,
       news: [],
     }
 
@@ -352,7 +359,11 @@ export async function jobsHealth({
                 : `Its last good run ended at ${when(run.goodTs)}.`
           }${run?.failed ? ` The last one failed: ${run.failed}` : ""}`
         )
-      return [job, run && { ...run, lateAfterMs, isLate: isOld }] as const
+      const kalshi = sumOfDay(run?.kalshi ?? [], now, NO_REQUESTS)
+      return [
+        job,
+        run && { ...run, kalshi, lateAfterMs, isLate: isOld },
+      ] as const
     })
   ) as Record<JobName, JobHealth | null>
 
@@ -516,6 +527,7 @@ export async function jobsHealth({
     jobs,
     journal,
     freshness,
+    givenUp: sumOfDay(results.givenUp ?? [], now, NONE_GIVEN_UP),
     news: [
       ...booksNews(await readBooksFound(store, viewer), now),
       ...(await readWatchNews(store, now)),

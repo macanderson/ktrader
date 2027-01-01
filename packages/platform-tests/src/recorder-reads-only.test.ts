@@ -151,7 +151,10 @@ describe("what runs on Vercel for the recorder", () => {
       "utf8"
     )
     expect(route).toContain(
-      "new KalshiRest({ budget: createBudget(SHIFT_PACE) })"
+      `new KalshiRest({
+  budget: createBudget(SHIFT_PACE),
+  fetch: countedFetch("shift"),
+})`
     )
     expect(route).not.toMatch(/sign\s*:/)
   })
