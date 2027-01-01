@@ -76,7 +76,9 @@ function post(body: unknown, headers: Record<string, string> = {}): Request {
 }
 const BEARER = { Authorization: `Bearer ${TOKEN}` }
 const named = (name: string) => ({ params: Promise.resolve({ name }) })
-const START = { bot: "real", minutes: null }
+/** An agent says why it makes a change and what it expects. */
+const WHY = { reason: "A test of the way in.", expected: "The bot is on." }
+const START = { bot: "real", minutes: null, ...WHY }
 
 it("answers nobody without a session or the token", async () => {
   const WRONG: Record<string, string>[] = [
@@ -460,7 +462,10 @@ it("starts and stops a bot at once for the token, by MCP as by HTTP", async () =
   })
   expect(JSON.stringify(started)).toContain("Started the bot with real money.")
   expect(await isOn()).toBe(true)
-  const stopped = await use(post({ bot: "real" }, BEARER), named("bot_stop"))
+  const stopped = await use(
+    post({ bot: "real", ...WHY }, BEARER),
+    named("bot_stop")
+  )
   expect(await stopped.json()).toMatchObject({ kind: "done" })
   expect(await isOn()).toBe(false)
 })

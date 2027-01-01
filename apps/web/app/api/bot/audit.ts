@@ -40,7 +40,7 @@ import type {
 } from "../../bot/api"
 import { isSetLegs } from "../../bot/plan-set"
 import type { BotOwner } from "../../bot/side"
-import { newestEntries } from "./newest-entries"
+import { type EntriesAsked, newestEntries } from "./newest-entries"
 
 interface CommandFile {
   /** Oldest first. */
@@ -194,6 +194,7 @@ export const recordOutcome = (
 export const readCommands = (
   store: DocumentStore,
   owner: BotOwner,
-  most: number
+  most: number,
+  only?: EntriesAsked<CommandEntry>
 ): Promise<Exclude<CommandList, { state: "unreachable" }>> =>
-  newestEntries(store, folderOf(owner), fileOf, most)
+  newestEntries(store, folderOf(owner), fileOf, most, only)

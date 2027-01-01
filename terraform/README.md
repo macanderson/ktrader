@@ -12,11 +12,12 @@ profile `ktrader`, or keys in the environment. Each folder of `live/` has a stat
   `terraform/run.sh backend plan`, and `live/backend/README.md`.
 - `live/frontend`: the project at Vercel that shows the pages. `terraform/run.sh frontend plan`.
 - `live/lake`: every recorded row as Parquet, and the ClickHouse server that asks it.
-  `terraform/run.sh lake plan`, and `live/lake/README.md`.
+  `node terraform/live/lake/up.mjs`, and `live/lake/README.md`.
 
-State lives in a bucket of the account, with S3's own lock. GitHub has
-no access to AWS: CI checks the format and the schema, and plans the files against a
-made-up AWS (`tests/` in each of these folders).
+State lives in a bucket of the account, with S3's own lock. The workflows of this repository
+have no access to AWS: CI checks the format and the schema, and plans the files against a
+made-up AWS (`tests/` in each of these folders). One workflow of another repository has one right:
+`live/lake/README.md`, "Who may ask".
 
 The files of `live/platform`:
 

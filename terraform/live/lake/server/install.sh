@@ -1,6 +1,7 @@
 #!/bin/bash
 # Makes this machine the lake's server, or brings it up to this checkout. As root, on Amazon Linux 2023.
-# It can run again at any time: tables that are there stay, and ClickHouse is never restarted by it.
+# It can run again at any time: tables that are there stay. It restarts ClickHouse only when update.sh allows
+# it with KTRADER_MAY_RESTART=yes, and otherwise says that ClickHouse needs one. It starts no loader: start.sh.
 # ../tests/boot.sh runs it on a made-up machine. ../README.md says what the program `lake` finds here.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +13,7 @@ checkout=$(cd "$here/../../../.." && pwd)
 clickhouse=26.12.13.5
 
 compgen -G "$checkout/apps/lake/*.go" >/dev/null || {
-  echo "This commit has no program in apps/lake, so nothing can load anything. Put a commit of main that has it into terraform/live/lake/commit.auto.tfvars." >&2
+  echo "This commit has no program in apps/lake, so nothing can load anything. Take a commit of main that has it: terraform/live/lake/up.mjs." >&2
   exit 1
 }
 
@@ -36,6 +37,9 @@ X
 dnf install -y -q awscli-2 diffutils golang jq \
   "clickhouse-common-static-$clickhouse" "clickhouse-server-$clickhouse" "clickhouse-client-$clickhouse"
 
+# The recorder of reference data has a user of its own (units/ktrader-lake-reference.service).
+id ktrader-reference &>/dev/null ||
+  useradd --system --user-group --home-dir /var/lib/ktrader-reference --shell /sbin/nologin ktrader-reference
 # The loader and the sign of life run as this user, ClickHouse as its own.
 id ktrader-lake &>/dev/null ||
   useradd --system --user-group --home-dir /var/lib/ktrader-lake --shell /sbin/nologin ktrader-lake
@@ -50,8 +54,12 @@ install -d /usr/local/libexec
   export GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
   cd "$checkout/apps/lake"
   go build -trimpath -o /usr/local/libexec/ktrader-lake.new .
+  cd reference
+  go build -trimpath -o /usr/local/libexec/ktrader-lake-reference.new .
 )
-mv /usr/local/libexec/ktrader-lake.new /usr/local/libexec/ktrader-lake
+for program in ktrader-lake ktrader-lake-reference; do
+  mv "/usr/local/libexec/$program.new" "/usr/local/libexec/$program"
+done
 
 # A password for each login, made here once and known to nobody else. `default` is ClickHouse's own login
 # with every right, and only root gets it. The loader's is for its user too.
@@ -90,11 +98,15 @@ install -d /usr/local/libexec/ktrader-lake-door
 install -m 0755 "$checkout"/apps/lake/door/{door,log}.sh /usr/local/libexec/ktrader-lake-door/
 install -m 0644 "$checkout/apps/lake/door/door.sql" /usr/local/libexec/ktrader-lake-door/
 install -d /usr/local/libexec/ktrader-lake-ask
-install -m 0755 "$checkout"/apps/lake/ask/{lake,answer.sh} /usr/local/libexec/ktrader-lake-ask/
-install -m 0755 "$here/door.sh" /usr/local/bin/ktrader-lake-door
+install -m 0755 "$checkout"/apps/lake/ask/{lake,answer.sh,sealed-list.sh} /usr/local/libexec/ktrader-lake-ask/
 install -m 0755 "$here/lake.sh" /usr/local/bin/lake
-install -m 0755 "$here/disk.sh" /usr/local/bin/ktrader-lake-disk
-install -m 0755 "$here/heartbeat.sh" /usr/local/bin/ktrader-lake-heartbeat
+for name in disk door heartbeat rebuild seal start tables verify; do
+  install -m 0755 "$here/$name.sh" "/usr/local/bin/ktrader-lake-$name"
+done
+install -m 0644 "$here/fast-days.conf" /etc/ktrader/fast-days.conf
+# 700 ms between two requests: apps/lake/reference/README.md, "Limits it lives with".
+printf 'REFERENCE_BUCKET=%s\nAWS_REGION=%s\nREFERENCE_DIR=/var/lib/ktrader-reference\nREFERENCE_SPACING_MS=700\n' \
+  "$TAPE_BUCKET" "$REGION" >/etc/ktrader/reference.conf
 install -m 0644 "$here"/units/ktrader-lake* /etc/systemd/system/
 install -d /etc/systemd/system/clickhouse-server.service.d
 install -m 0644 "$here/units/clickhouse-server.conf" /etc/systemd/system/clickhouse-server.service.d/ktrader.conf
@@ -110,20 +122,33 @@ chmod 0644 "$settings"
 systemctl daemon-reload
 systemctl enable --quiet ktrader-lake-disk clickhouse-server ktrader-lake-door
 systemctl start ktrader-lake-disk
+# A restart ends the questions that run, so only when whoever runs this allows it. The loader starts again
+# with ClickHouse when it ran.
+restart() {
+  if [[ ${KTRADER_MAY_RESTART:-} == yes ]]; then
+    systemctl restart clickhouse-server
+  else
+    echo "$1: sudo systemctl restart clickhouse-server"
+  fi
+}
+wait_for_it() {
+  answers=
+  for _ in {1..60}; do
+    if answers=$(clickhouse-client --query 'SELECT version()' 2>/dev/null); then break; fi
+    sleep 1
+  done
+}
 if systemctl is-active --quiet clickhouse-server; then
-  # Never a restart: a question that runs would end.
-  [[ $changed == no ]] || echo "Needs a restart for the new settings: sudo systemctl restart clickhouse-server"
+  [[ $changed == no ]] || restart "Needs a restart for the new settings"
 else
   systemctl start clickhouse-server
 fi
-answers=
-for _ in {1..60}; do
-  if answers=$(clickhouse-client --query 'SELECT version()' 2>/dev/null); then break; fi
-  sleep 1
-done
+wait_for_it
 [[ -n $answers ]] || { echo "ClickHouse does not answer. journalctl -u clickhouse-server -n 50 says why." >&2; exit 1; }
-[[ $answers == "$clickhouse" ]] ||
-  echo "ClickHouse $answers runs, and $clickhouse is installed: sudo systemctl restart clickhouse-server"
+[[ $answers == "$clickhouse" ]] || {
+  restart "ClickHouse $answers runs, and $clickhouse is installed"
+  wait_for_it
+}
 
 # The door before the rest: without it there is no login for the program.
 systemctl restart ktrader-lake-door || {
@@ -131,10 +156,16 @@ systemctl restart ktrader-lake-door || {
   echo "The door failed: see above." >&2
   exit 1
 }
-systemctl enable --quiet --now ktrader-lake-door.timer ktrader-lake-heartbeat.timer
+# The list of sealed series, before anything can start that needs it.
+systemctl start ktrader-lake-seal || {
+  journalctl --unit ktrader-lake-seal --lines 20 --no-pager >&2
+  echo "The list of sealed series did not come from the lake's bucket: see above. README.md, \"The list of sealed series\"." >&2
+  exit 1
+}
+systemctl enable --quiet --now ktrader-lake-door.timer ktrader-lake-heartbeat.timer ktrader-lake-seal.timer ktrader-lake-tables.timer
 # As the user of the units, so that what the sign of life asks every minute is what was tried here.
 runuser -u ktrader-lake -- lake health || {
-  echo "lake health is not ok: see above. The loader is not started by this file: README.md has the command." >&2
+  echo "lake health is not ok: see above. The loader is not started by this file: start.sh does that." >&2
   exit 1
 }
 echo "The lake's server is ready: lake health is ok."

@@ -12,9 +12,10 @@ newest months on the fast disk of one ClickHouse server. This page is for whoeve
 | `ask/`       | `lake ask`: a question from a cloud session to the server. How a row is sealed    |
 | `testdata/`  | Made-up frames of every kind. No real data lies in this repository                |
 
-The server, its bucket and its alarms: `terraform/live/lake/README.md`. The loader is the Go program of this
-folder: `main.go` maps its files, and `sources.go` says where raw files lie, which tables they fill by which
-SQL, and what of each table is kept shut. A new source is one more entry there and its SQL in `sql/`.
+The server, its bucket and its alarms: `terraform/live/lake/README.md`. One command switches it on and checks it:
+"Switch it on" there. The loader is the Go program of this folder: `main.go` maps its files, and `sources.go` says
+where raw files lie, which tables they fill by which SQL, and what of each table is kept shut. A new source is one
+more entry there and its SQL in `sql/`.
 
 ## Ask
 
@@ -55,6 +56,8 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
     lake has: never ask `trades` without one on `ticker` or `ts_ms`.
   - `trades_heard` has every recorder's row, with its `node`: for the newest row, and for whole days or
     weeks of all markets. Count each trade once with `GROUP BY ticker, trade_id, ts_ms`, as question 3.
+  - Trades from before the tape came over REST (`node = 'rest'`): their `recv_ns` is when they were fetched,
+    and says nothing of when they happened.
   - A trade without a `trade_id` cannot be joined: both views have every node's row of it, and the questions
     below leave it out.
 
@@ -93,7 +96,7 @@ ORDER BY table, position
 
 ```sql
 SELECT
-    fromUnixTimestamp64Nano(max(recv_ns), 'UTC') AS newest,
+    fromUnixTimestamp64Milli(max(ts_ms), 'UTC') AS newest,
     dateDiff('minute', newest, now('UTC')) AS minutes_old
 FROM lake.trades_heard
 ```

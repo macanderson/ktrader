@@ -7,8 +7,11 @@
  * changes nothing, in the three cases of `ExperimentClash`, and each refusal names the
  * experiments to read first.
  *
+ * `experiment_import` is in `experiments-import.ts`.
+ *
  * Nothing here runs a study, and nothing here reaches a bot, a strategy or a candidate.
  */
+import type { WayIn } from "@ktrader/capabilities/approval"
 import type { InputOf } from "@ktrader/capabilities/registry"
 import {
   type Experiment,
@@ -22,12 +25,14 @@ import {
   type ExperimentWish,
   findExperimentClash,
   NO_EXPERIMENT_REGISTRY,
+  noteExperimentRepeat,
   readExperiment,
   recordExperimentResult,
   registerExperiment,
 } from "@ktrader/db"
 
 import type { Answer } from "../http"
+import { logError } from "../log"
 import { detail, plan } from "./change-words"
 import {
   clipped,
@@ -40,12 +45,13 @@ import {
 } from "./experiments-read"
 import { type Changes, no } from "./handler"
 
-const wishOf = ({
-  links,
-  ...told
-}: InputOf<"experiment_register">): ExperimentWish => ({
+const wishOf = (
+  { links, ...told }: InputOf<"experiment_register">,
+  via: WayIn
+): ExperimentWish => ({
   ...told,
   links: links ?? {},
+  registeredBy: via,
 })
 
 const standingWords = ({
@@ -125,10 +131,23 @@ export const experimentChanges: Pick<
     async prepare(input, context) {
       const db = await registryDb(context)
       if (!db.ok) return db
-      const wish = wishOf(input)
+      const wish = wishOf(input, context.via)
       // Refused here and not only by `run`: the log of changes then has no entry that failed.
       const clash = await findExperimentClash(db.value, context.viewer, wish)
       if (clash === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+      if (clash?.kind === "tested_already")
+        // The owner sees which tests were asked for again. The refusal holds without the note.
+        await noteExperimentRepeat(
+          db.value,
+          context.viewer,
+          clash.experiment.id,
+          {
+            ...{ ts: context.tools.now(), by: context.via },
+            ...{ id: wish.id, title: wish.title },
+          }
+        ).catch((error: unknown) => {
+          logError("noting that an experiment was asked for again", error)
+        })
       if (clash) return clashRefusal(clash, wish)
       const { from, to, source } = wish.data
       return plan(
@@ -149,7 +168,7 @@ export const experimentChanges: Pick<
     async run(input, context) {
       const db = await registryDb(context)
       if (!db.ok) return db
-      const wish = wishOf(input)
+      const wish = wishOf(input, context.via)
       const answer = await registerExperiment(
         db.value,
         context.viewer,
@@ -190,6 +209,18 @@ export const experimentChanges: Pick<
         // Their first lines. The entry in the log of changes has all that was sent.
         detail("Result", firstLine(next.result) ?? "None yet"),
         detail("Luck", firstLine(next.luck) ?? "Not said yet"),
+        detail(
+          "Growth",
+          next.percentADay === null
+            ? "Not said"
+            : `${String(next.percentADay)}% a day`
+        ),
+        detail(
+          "What followed",
+          next.followed === null
+            ? "Not said yet"
+            : [next.followed.kind, next.followed.what].filter(Boolean).join(" ")
+        ),
         detail("Links", linkWords(next.links))
       )
     },
