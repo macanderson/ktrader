@@ -200,11 +200,19 @@ describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
     ).toEqual({ code: "23503", rule: "experiment_readings_experiment" })
   })
 
-  it("a reading ends within the days of its experiment", async () => {
-    for (const day of ["'2026-12-01'", "null"])
-      expect(await run(judge(4, true, 3).replace("'2026-11-30'", day))).toEqual(
-        { code: REFUSED, rule: "experiment_readings_within_data" }
-      )
+  it("a judge reading ends within the days of its experiment, and any other one need not", async () => {
+    for (const day of ["'2026-12-01'", "'infinity'", "null"]) {
+      const late = judge(4, true, 3).replace("'2026-11-30'", day)
+      expect(await run(late)).toEqual({
+        code: REFUSED,
+        rule: "experiment_readings_within_data",
+      })
+      // Past this rule: what stops it is that a live reading corrects no judge.
+      expect(await run(late.replace("'judge'", "'live'"))).toEqual({
+        code: REFUSED,
+        rule: "experiment_readings_corrects",
+      })
+    }
   })
 
   it("an experiment is not done against its judge reading, from either side", async () => {

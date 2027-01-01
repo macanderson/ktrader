@@ -76,8 +76,8 @@ export type ReadingAdded =
   /** `dataTo` is before `dataFrom`, or `luckShare` is not from 0 to 1. */
   | { added: false; problem: "days_reversed" | "bad_luck_share" }
   /**
-   * The experiment names the last day of its data, and `dataTo` is later or null. A test on
-   * other days is a new experiment with `followsId`.
+   * A judge reading, the experiment names the last day of its data, and `dataTo` is later or
+   * null. A test on other days is a new experiment with `followsId`.
    */
   | { added: false; problem: "outside_data" }
   /** There is a judge reading. Another one has to name it in `corrects`. */

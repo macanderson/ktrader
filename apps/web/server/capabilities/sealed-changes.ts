@@ -3,7 +3,8 @@
  * keeps what was asked for and what came of it, results too, and it stays as it is: they are
  * withheld when an agent reads it, so entries from before this file are covered.
  *
- * Whatever shows entries of the log to an agent takes them from `changesForAgent`.
+ * Whatever shows entries of the log to an agent takes them from `changesForAgent`, and
+ * whatever shows what was sent to a capability takes that from `callsForAgent`.
  */
 import type { Approval } from "@ktrader/capabilities/approval"
 import { listExperimentSources, NO_EXPERIMENT_REGISTRY } from "@ktrader/db"
@@ -11,6 +12,7 @@ import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
 import { type Caller, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import { logError } from "../log"
+import type { AskedTool } from "../shepherd/store"
 import type { Context } from "./handler"
 import {
   canBeSealed,
@@ -47,6 +49,14 @@ const withoutResult = (one: Approval): Approval => ({
   outcome: one.outcome && SEALED_TEXT,
 })
 
+/** The fields of `experiment_record_result` that say nothing of a result. Any other one is withheld. */
+const SHOWN_FIELDS: ReadonlySet<string> = new Set(["id", "status", "links"])
+
+const fieldsOf = (input: unknown): Record<string, unknown> =>
+  typeof input === "object" && input !== null
+    ? (input as Record<string, unknown>)
+    : {}
+
 /** The experiments that are not sealed. None when the registry cannot be read: every result is then withheld. */
 async function openExperiments({
   viewer,
@@ -66,6 +76,37 @@ async function openExperiments({
     logError("looking up the experiments in the log of changes", error)
     return new Set()
   }
+}
+
+/** These calls of a wake as an agent may read them: the input of two of them holds results. */
+export async function callsForAgent(
+  calls: readonly AskedTool[],
+  context: LogContext
+): Promise<AskedTool[]> {
+  if (!canBeSealed("agent")) return [...calls]
+  const open = calls.some(
+    ({ capability }) => capability === "experiment_record_result"
+  )
+    ? await openExperiments(context)
+    : new Set<string>()
+  return calls.map((one) => {
+    // Results of the old record, some of them from the sealed weeks.
+    if (one.capability === "experiment_import")
+      return { ...one, input: SEALED_TEXT }
+    if (one.capability !== "experiment_record_result") return one
+    const sent = fieldsOf(one.input)
+    return open.has(String(sent.id))
+      ? one
+      : {
+          ...one,
+          input: Object.fromEntries(
+            Object.entries(sent).map(([field, value]) => [
+              field,
+              SHOWN_FIELDS.has(field) ? value : "Not shown to an agent",
+            ])
+          ),
+        }
+  })
 }
 
 /**

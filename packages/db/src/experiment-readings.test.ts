@@ -190,7 +190,7 @@ describe("addReading", () => {
     const bare = {
       kind: "learn",
       dataFrom: null,
-      dataTo: "2026-11-30",
+      dataTo: null,
       value: null,
       margin: null,
       baselineValue: null,
@@ -256,27 +256,34 @@ describe("addReading", () => {
       })
   })
 
-  it("refuses days after the last day of the experiment, and days that nobody names", async () => {
-    for (const dataTo of ["2026-12-01", "2026-12-07", null])
+  it("refuses a judge reading of days after the last day of the experiment, and of days that nobody names", async () => {
+    for (const dataTo of ["2026-12-01", "2026-12-07", "infinity", null])
       expect(await add({ dataTo })).toEqual({
         added: false,
         problem: "outside_data",
       })
     expect(await listReadings(db, owner, id)).toEqual([])
-    // One whose data has no last day goes on, and a reading of it need not name its days.
+    // Where the data has no last day, neither has the judge.
     const open = {
       id: "open-end",
       data: { source: "made-up books", from: "2026-11-01", to: null },
       seen: [id],
     }
     await register(open)
+    expect(await add({ experimentId: open.id, dataTo: null })).toMatchObject({
+      added: true,
+    })
+  })
+
+  it("takes any other reading of later days, and of days that nobody names", async () => {
     for (const [kind, dataTo] of [
+      ["live", "2026-12-07"],
       ["learn", "2026-12-07"],
       ["repeat", null],
     ] as const)
-      expect(await add({ experimentId: open.id, kind, dataTo })).toMatchObject({
+      expect(await add({ kind, dataTo })).toMatchObject({
         added: true,
-        reading: { dataTo },
+        reading: { kind, dataTo },
       })
   })
 

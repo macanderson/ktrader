@@ -1535,7 +1535,7 @@ ALTER TABLE "ktrader"."experiments" ADD COLUMN "repeats" jsonb;`,
   },
   {
     tag: "0017_lab_store",
-    when: 1798788449711,
+    when: 1798788697842,
     sql: `-- The Lab's store (src/schema-lab.ts): the plan, the readings and the steps of an experiment,
 -- and strategies with their versions. It only adds. The app runs without it: CAN_WAIT in
 -- src/client.ts. The fingerprint of an experiment is as it was, so no row gets another one.
@@ -1755,12 +1755,12 @@ BEGIN
 	NEW.account_id := about.account_id;
 	-- An import says when a reading was taken. This says when it came in.
 	NEW.added_ts := now();
-	-- Other days are another experiment, with follows_id. What an agent may see goes by the days
-	-- of the experiment (sealed-experiments.ts), so a reading of later or unnamed days would pass it.
-	IF about.last_day IS NOT NULL
-		AND (NEW.data_to IS NULL OR to_char(NEW.data_to, 'YYYY-MM-DD') COLLATE "C" > about.last_day)
+	-- A verdict on other days is another experiment, with follows_id. A live reading goes on after
+	-- the last day, and an old one may not name its days: sealed-experiments.ts looks at those.
+	IF NEW.kind = 'judge' AND about.last_day IS NOT NULL
+		AND (NEW.data_to IS NULL OR NEW.data_to > about.last_day::date)
 	THEN
-		RAISE EXCEPTION 'experiment % reads data up to %, and this reading does not say that it ends by then', NEW.experiment_id, about.last_day USING ERRCODE = 'restrict_violation', CONSTRAINT = 'experiment_readings_within_data';
+		RAISE EXCEPTION 'experiment % reads data up to %, and this judge reading does not say that it ends by then', NEW.experiment_id, about.last_day USING ERRCODE = 'restrict_violation', CONSTRAINT = 'experiment_readings_within_data';
 	END IF;
 	IF NEW.corrects IS NOT NULL AND NOT EXISTS (
 		SELECT FROM ktrader.experiment_readings r

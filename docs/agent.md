@@ -207,7 +207,8 @@ under another name is still refused. The database holds each fingerprint once.
   new days is a new experiment with `followsId`.
 - **A reading** is one measurement (`ExperimentReading`), and is only ever added. One that was wrong
   gets another one that names it in `corrects`. The judge reading that no other corrects is the one that counts.
-  It ends within the days of its experiment (`outside_data`). No capability adds or shows one yet.
+  A judge reading ends within the days of its experiment (`outside_data`). Any other one may go on after
+  them or not name its days. No capability adds or shows one yet.
 - **`contradicts_judge`:** `experiment_record_result` refuses to call an experiment done with the opposite of
   what its judge reading says. The caller gets the reason `not_done` with that sentence. Send the verdict that the reading supports, or `unclear`.
 - **Before migration 0017** there is no plan and no reading, and the registry works as before
@@ -238,9 +239,11 @@ beside `handlers.ts` do the work, with `experiments-import.ts` for the old recor
 - **Not told by the log of changes:** `approvals_list`, the brief of the shepherd and `shepherd_read` leave the
   results out (`changesForAgent` in `sealed-changes.ts`). When the registry cannot be asked, they leave them out for
   every experiment. The log itself keeps them.
-- **A reading of later days cannot get past this:** the database refuses a reading that ends after the last day of its
-  experiment, or that does not name its last day when the experiment does.
-- **For whoever builds the capability that adds readings:** of a sealed experiment, `addReading` tells the result in
+- **A reading can be sealed on its own** (`isSealedReading`): the experiment reads a sealed market, and the reading ends
+  in the sealed weeks or does not name its last day, such as a live one. `partsShownTo` withholds its numbers and
+  names it in `withheldReadings`. The experiment itself stays shown, because a judge reading cannot be such a one.
+- **For whoever builds the capability that adds readings:** of a sealed experiment, and of a reading that is sealed on
+  its own in any experiment, `addReading` tells the result in
   three ways, and an agent gets none of them. `repeated` and `differs` say whether a guessed value is the stored one:
   answer both alike. `repeated`, `differs` and `judged_already` come with the stored `reading`: show it through
   `partsShownTo` or not at all. `contradicts_verdict` comes with the `verdict`, and that it is refused says the same:

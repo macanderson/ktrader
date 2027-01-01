@@ -27,8 +27,10 @@ no second one. Migration 0017 and `packages/db/src/schema-lab.ts` hold the schem
   plan never makes the same test a new one. A test on new days is a new experiment with `follows_id`.
 - `experiment_readings`: one row for each measurement, only ever added. The first one fixes the
   plan, the question and the hypothesis. One judge reading begins, and each later one names the one that it corrects.
-  A reading ends within the days of its experiment, or the database refuses it: what an agent may see goes
-  by those days, so a reading cannot bring in later ones.
+  A judge reading ends within the days of its experiment, or the database refuses it: a verdict on other days
+  is another experiment. A live reading goes on after those days, and a reading from before this store may not
+  name its own. So a reading can be from the weeks that no agent may see when its experiment is not, and
+  `partsShownTo` withholds it on its own.
 - `experiment_steps`: what is done on the way, a list that is written again.
 - `strategies` and `strategy_versions`: a version holds its body without a size, as `StrategyBody`
   with its schema version and `contentHash`. An account has each body once. Nothing of a version

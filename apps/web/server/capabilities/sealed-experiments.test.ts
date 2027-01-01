@@ -26,6 +26,7 @@ it.each([
   ["Kalshi KXBTC15M minute bars", "2026-12-06", true],
   ["Kalshi KXBTC15M minute bars", "2026-12-05", false],
   ["Kalshi KXBTC15M minute bars", null, true],
+  ["Kalshi KXBTC15M minute bars", "infinity", true],
   ["15-minute minute bars of BTC, ETH and SOL", "2026-12-29", true],
   ["15-minute minute bars of ETH and SOL", "2026-12-29", false],
   ["Kalshi KXBTCD hourly ladder", "2026-12-29", false],
@@ -42,6 +43,37 @@ it("goes by the mark of the old record, whatever its data", () => {
   expect(isSealedExperiment({ data, imported }, "agent")).toBe(false)
   expect(isSealedExperiment({ data, imported: marked }, "agent")).toBe(true)
   expect(isSealedExperiment({ data, imported: marked }, "person")).toBe(false)
+})
+
+it("a live reading that the database took after the last day is withheld from an agent and shown to the owner", async () => {
+  const test = await openTestDatabase()
+  try {
+    await ensureSchema(test.db)
+    const wish = experimentWish({
+      data: { source: "KXBTC15M bars", from: "2026-11-01", to: "2026-11-30" },
+    })
+    const made = await registerExperiment(test.db, OWNER, wish, NOW)
+    const added = await addReading(
+      test.db,
+      OWNER,
+      readingWish({ kind: "live", dataTo: "2026-12-20" }),
+      NOW
+    )
+    if (
+      typeof made === "string" ||
+      typeof added === "string" ||
+      !made.registered ||
+      !added.added
+    )
+      throw new Error("nothing was stored")
+    const parts = { experiment: made.experiment, readings: [added.reading] }
+    expect(partsShownTo("agent", parts).readings).toMatchObject([
+      { kind: "live", dataTo: "2026-12-20", value: null, passed: null },
+    ])
+    expect(partsShownTo("person", parts).readings).toEqual([added.reading])
+  } finally {
+    await test.close()
+  }
 })
 
 it("every field that the database gives back is shown or withheld on purpose", async () => {
@@ -146,10 +178,56 @@ it("an agent gets no number of its readings and no text of its steps", () => {
   expect(shown.steps).toEqual([{ ...step, text: SEALED_TEXT }])
 })
 
+it("a reading of the sealed weeks is withheld on its own, in an experiment that is not sealed", () => {
+  const experiment: Experiment = {
+    ...planned,
+    data: { ...planned.data, from: "2026-11-01", to: "2026-11-30" },
+  }
+  const readings = (
+    [
+      ["judge", "2026-11-30"],
+      ["live", "2026-12-05"],
+      ["live", "2026-12-06"],
+      ["repeat", null],
+      ["live", "infinity"],
+    ] as const
+  ).map(([kind, dataTo], index) => ({
+    ...reading,
+    ...{ kind, dataTo, n: index + 1 },
+  }))
+  const parts = { experiment, readings, steps: [step] }
+  const shown = partsShownTo("agent", parts)
+  expect(shown).toMatchObject({
+    ...{ experiment, steps: [step], withheld: [], withheldReadings: [3, 4, 5] },
+  })
+  expect(shown.readings.slice(0, 2)).toEqual(readings.slice(0, 2))
+  for (const one of shown.readings.slice(2))
+    expect(one).toMatchObject({
+      ...{ value: null, passed: null, luckShare: null, note: SEALED_TEXT },
+    })
+  expect(partsShownTo("person", parts)).toMatchObject({
+    ...{ readings, withheldReadings: [] },
+  })
+  // The same days of another market are open.
+  const other = {
+    ...experiment,
+    data: { ...experiment.data, source: "KXETH15M" },
+  }
+  expect(
+    partsShownTo("agent", { ...parts, experiment: other }).readings
+  ).toEqual(readings)
+})
+
 it("the owner gets all of it, and so does an agent of one that is not sealed", () => {
   const parts = { experiment: planned, readings: [reading], steps: [step] }
-  expect(partsShownTo("person", parts)).toEqual({ ...parts, withheld: [] })
+  expect(partsShownTo("person", parts)).toEqual({
+    ...parts,
+    ...{ withheld: [], withheldReadings: [] },
+  })
   const data = { source: "made-up books", from: null, to: null }
   const open = { ...parts, experiment: { ...planned, data } }
-  expect(partsShownTo("agent", open)).toEqual({ ...open, withheld: [] })
+  expect(partsShownTo("agent", open)).toEqual({
+    ...open,
+    ...{ withheld: [], withheldReadings: [] },
+  })
 })

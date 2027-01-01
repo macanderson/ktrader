@@ -10,7 +10,7 @@ import { systemClock } from "@ktrader/live/clock"
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { readBrief } from "../shepherd/brief"
-import { saveWake, type ShepherdWake } from "../shepherd/store"
+import { readWake, saveWake, type ShepherdWake } from "../shepherd/store"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { experimentWith } from "./experiments-read"
@@ -72,7 +72,25 @@ async function record(id: string, source: string, asker: Asker) {
 const wakeOf = (brief: ShepherdWake["brief"]): ShepherdWake => ({
   ...{ id: WAKE, startedTs: NOW - 1_000, endedTs: NOW, tries: 1 },
   why: { day: "2026-12-28", alarms: [] },
-  ...{ brief, asked: [], report: "Done.", problem: null },
+  ...{ brief, report: "Done.", problem: null },
+  asked: [
+    {
+      capability: "experiment_record_result",
+      input: { id: "sealed-one", ...TOLD },
+      ok: true,
+    },
+    {
+      capability: "experiment_import",
+      input: { experiments: [{ id: "old-1", ...TOLD }] },
+      ok: true,
+    },
+    {
+      capability: "experiment_record_result",
+      input: { id: "open-one", status: "done", result: "Shown." },
+      ok: true,
+    },
+    { capability: "experiment_record_result", input: "passes", ok: false },
+  ],
   ...{ costUsd: 0, countedUsd: 0, models: [] },
 })
 
@@ -151,6 +169,15 @@ it("is withheld for every experiment when the registry cannot be asked", async (
 it("is withheld from entries of before, whose outcome and refusals named a verdict", async () => {
   const { tools, writer, reader } = await bench()
   await record("sealed-one", "KXBTC15M minute bars", writer)
+  await answer(
+    "experiment_register",
+    {
+      ...{ id: "open-one", title: "O", question: "Q?", hypothesis: "It pays." },
+      ...{ subject: "open-one", variation: {} },
+      data: { source: "made-up books", from: "2026-11-01" },
+    },
+    writer
+  )
   const old = async (
     id: string,
     capability: string,
@@ -197,5 +224,11 @@ it("is withheld from entries of before, whose outcome and refusals named a verdi
   expect(await textOf("shepherd_read", {}, reader)).not.toMatch(SECRET)
   const whole = await textOf("shepherd_read", { wake: wake?.wake }, reader)
   expect(whole).toContain("Accounts.")
+  // What was sent is withheld too, and of an experiment that is not sealed it is there.
+  expect(whole).toContain('"id":"sealed-one","status":"done"')
+  expect(whole).toContain("Shown.")
+  expect(
+    JSON.stringify(await readWake(tools.store, OWNER, wake?.wake ?? ""))
+  ).toMatch(SECRET)
   expect(whole).not.toMatch(SECRET)
 })

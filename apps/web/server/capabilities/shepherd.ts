@@ -18,7 +18,7 @@ import { logError } from "../log"
 
 import { no, type Reader, yes } from "./handler"
 import { at } from "./plain"
-import { changesForAgent } from "./sealed-changes"
+import { callsForAgent, changesForAgent } from "./sealed-changes"
 import { canBeSealed, SEALED_TEXT } from "./sealed-experiments"
 import { changesBetween } from "./store"
 import type { Tools } from "./tools"
@@ -182,7 +182,7 @@ export const readShepherd: Reader<"shepherd_read"> = async (
     return yes({
       ...plainWake(name, wake, changes, now),
       changesProblem,
-      asked: wake.asked,
+      asked: await callsForAgent(wake.asked, context),
       brief: briefForAgent(wake.brief),
     })
   }
