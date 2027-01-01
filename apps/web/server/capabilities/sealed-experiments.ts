@@ -91,13 +91,11 @@ export const isSealedReading = (
   isSealedExperiment(experiment, caller) ||
   reachesSealed(experiment.data.source, dataTo, caller)
 
-/** What takes the place of a field: nothing does ("shown"), a text that says so, or null. A list names the parts of it that are left out. */
-type Seal =
-  | "shown"
-  | typeof SEALED_RESULT
-  | typeof SEALED_TEXT
-  | readonly string[]
-  | null
+/** The names of the parts of a field that are left out. The others are shown. */
+type Parts = readonly string[]
+
+/** What takes the place of a field: nothing does ("shown"), a text that says so, or null. */
+type Seal = "shown" | typeof SEALED_RESULT | typeof SEALED_TEXT | Parts | null
 
 /** The parts of `decides` that are left out. */
 const DECIDES_KEPT: readonly (keyof DecidingNumber)[] = ["bar", "baseline"]
