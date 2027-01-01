@@ -182,6 +182,17 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   readExperiment: (who) =>
     personal.readExperiment(db, who, experimentWish().id),
   listExperiments: (who) => personal.listExperiments(db, who),
+  countExperimentLines: async (who) => {
+    // Each person's experiment is a line of a study of its own.
+    await test.postgres.exec(
+      `update ktrader.experiments set imported = jsonb_build_object('partOf', 'study-' || right(title, 1))`
+    )
+    const linesOf = (study: string) =>
+      personal.countExperimentLines(db, who, study)
+    return (
+      Number(await linesOf("study-1")) + 10 * Number(await linesOf("study-2"))
+    )
+  },
   countExperiments: (who) => personal.countExperiments(db, who),
 }
 

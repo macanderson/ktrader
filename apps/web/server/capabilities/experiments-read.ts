@@ -11,6 +11,7 @@ import type {
 } from "@ktrader/core/experiments"
 import type { Db, SubjectCount, Viewer } from "@ktrader/db"
 import {
+  countExperimentLines,
   countExperiments,
   type ExperimentQuery,
   listExperiments,
@@ -126,12 +127,14 @@ const short = (one: Experiment) => ({
 })
 export type ShortExperiment = ReturnType<typeof short>
 
-const whole = (one: Experiment) => {
+const whole = (one: Experiment, lines: number) => {
   const { createdTs, updatedTs, registeredBy: _, repeats, ...told } = one
   return {
     ...told,
     registered: at(createdTs),
     by: registrar(one),
+    /** How many lines of the old record are variants of it: `experiments_list` with `partOf` has them. */
+    lines,
     changed: at(updatedTs),
     repeats: (repeats ?? []).map(({ ts, by, id, title }) => ({
       ...{ time: at(ts), by: givenBy(by) },
@@ -203,9 +206,15 @@ export async function experimentWith(
 ): Promise<Answer<WholeExperiment>> {
   const db = await registryDb(context)
   if (!db.ok) return db
-  const found = await readExperiment(db.value, context.viewer, id)
-  if (found === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
-  return found ? yes(whole(shownTo(context.caller, found))) : noExperiment(id)
+  const [found, lines] = await Promise.all([
+    readExperiment(db.value, context.viewer, id),
+    countExperimentLines(db.value, context.viewer, id),
+  ])
+  if (found === NO_EXPERIMENT_REGISTRY || lines === NO_EXPERIMENT_REGISTRY)
+    return NO_REGISTRY
+  return found
+    ? yes(whole(shownTo(context.caller, found), lines))
+    : noExperiment(id)
 }
 
 export const experimentReaders: Pick<

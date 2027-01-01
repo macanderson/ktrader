@@ -73,7 +73,7 @@ async function told<T>(work: Promise<Answer<T>>): Promise<Told<T>> {
 }
 
 export const readResearchExperiments = (
-  { text, subject, status, before }: ExperimentsAsked,
+  { text, subject, status, partOf, before }: ExperimentsAsked,
   context: ResearchContext
 ): Promise<Told<ExperimentsPage>> =>
   told(
@@ -81,6 +81,7 @@ export const readResearchExperiments = (
       {
         ...(text !== null && { text }),
         ...(subject !== null && { subject }),
+        ...(partOf !== null && { partOf }),
         ...(status === REPEATED
           ? { isRepeated: true }
           : status !== null && { status }),

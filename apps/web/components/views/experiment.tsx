@@ -145,6 +145,19 @@ export function ExperimentView({
             </dl>
           </section>
         )}
+        {one.lines > 0 && (
+          <section>
+            <h3 className="font-semibold">In the old record</h3>
+            <Link
+              href={experimentsPath({ partOf: one.id }, isPractice)}
+              className="mt-1 inline-flex min-h-6 items-center rounded-md text-ui underline underline-offset-4 touch-target"
+            >
+              {one.lines === 1
+                ? "1 line of this study"
+                : `${one.lines} lines of this study`}
+            </Link>
+          </section>
+        )}
         {one.repeats.length > 0 && (
           <section>
             <div className="flex items-center gap-1">

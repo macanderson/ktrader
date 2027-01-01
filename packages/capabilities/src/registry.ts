@@ -813,6 +813,9 @@ export const CAPABILITIES = {
         .describe(
           "true for those only that somebody asked to register again and was refused."
         ),
+      partOf: experimentSlug(
+        "Only the lines of this study of the old record."
+      ).optional(),
       before: z
         .string()
         .max(2_000)

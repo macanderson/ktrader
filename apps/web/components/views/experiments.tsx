@@ -81,7 +81,10 @@ export function ExperimentsView({
   const { experiments, subjects, older } = page
   const all = subjects.reduce((sum, one) => sum + one.experiments, 0)
   const isFiltered =
-    asked.text !== null || asked.subject !== null || asked.status !== null
+    asked.text !== null ||
+    asked.subject !== null ||
+    asked.status !== null ||
+    asked.partOf !== null
   const isOlder = asked.before !== null
   return (
     <Panel
@@ -101,6 +104,18 @@ export function ExperimentsView({
         )
       }
     >
+      {asked.partOf !== null && (
+        <p className="mb-4 text-ui text-muted-foreground">
+          Lines of the old record that belong to{" "}
+          <Link
+            href={experimentPath(asked.partOf, isPractice)}
+            className="rounded-md break-all underline underline-offset-4 touch-target hover:text-foreground"
+          >
+            {asked.partOf}
+          </Link>
+          .
+        </p>
+      )}
       <ExperimentsFilter
         // What was typed begins anew with each address.
         key={JSON.stringify(asked)}

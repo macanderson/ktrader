@@ -162,6 +162,7 @@ describe("an experiment", () => {
       by: "another agent, over MCP",
       imported: null,
       repeats: [],
+      lines: 0,
       registered: new Date(NOW).toISOString(),
       changed: new Date(NOW).toISOString(),
     })

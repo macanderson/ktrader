@@ -40,7 +40,9 @@ test("the experiments are listed, filtered and opened", async ({ page }) => {
 
   await main.getByRole("link", { name: "Sell the sample rule early" }).click()
   const one = seen(page.getByRole("main"))
-  await expect(one.getByText("1 in 50, after 4 versions.")).toBeVisible()
+  await expect(page).toHaveURL(/experiments\/sample-/)
+  // The list stays in the document, hidden, and has the same text.
+  await expect(seen(one.getByText("1 in 50, after 4 versions."))).toBeVisible()
   await expect(one).toContainText("The half with quiet days did as well")
   await expect(one).toContainText("Held up")
   await expect(one).toContainText("+0.4% a day, 1.03 times a week")
@@ -64,6 +66,13 @@ test("an experiment of the old record says where it stood and leads to its study
   await expect(
     seen(page.getByRole("main")).getByRole("heading", { name: "Round prices" })
   ).toBeVisible()
+  await seen(page.getByRole("main"))
+    .getByRole("link", { name: "1 line of this study" })
+    .click()
+  await expect(page).toHaveURL(/study=sample-round-prices/)
+  const lines = seen(page.getByRole("main"))
+  await expect(lines.getByRole("article")).toHaveCount(1)
+  await expect(lines).toContainText("Lines of the old record that belong to")
 })
 
 test("a filter that nothing fits says so", async ({ page }) => {

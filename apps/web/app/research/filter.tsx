@@ -43,7 +43,10 @@ export function ExperimentsFilter({
       )
     )
   const isFiltered =
-    asked.text !== null || asked.subject !== null || asked.status !== null
+    asked.text !== null ||
+    asked.subject !== null ||
+    asked.status !== null ||
+    asked.partOf !== null
   return (
     <form
       role="search"

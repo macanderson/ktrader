@@ -201,6 +201,7 @@ export {
   type ExperimentRecorded,
   type ExperimentRegistered,
   type ExperimentWish,
+  countExperimentLines,
   countExperiments,
   findExperimentClash,
   listExperiments,

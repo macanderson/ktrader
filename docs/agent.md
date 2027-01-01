@@ -170,7 +170,8 @@ under another name is still refused. The database holds each fingerprint once.
 program that reads them is there too, and sends them with `experiment_import` (the owner's decision of
 1 January 2027, no ADR number: cloud session). Each keeps its words, its day, its file and its line
 (`imported`), and the page says that nobody registered it. A line that is one variant of a study names
-the study (`partOf`), and `experiment_register` asks for the study in `seen` and not for its lines. An
+the study (`partOf`), and `experiment_register` asks for the study in `seen` and not for its lines.
+`experiments_list` with `partOf` has the lines of one study, and `lines` of `experiment_read` counts them. An
 experiment that the registry has already gets the mark and keeps its words. The import takes nothing
 from after 1 January 2027, and passes over what it has (`packages/db/src/experiments-import.ts`).
 

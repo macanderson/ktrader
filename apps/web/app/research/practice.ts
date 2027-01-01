@@ -27,6 +27,7 @@ const experiment = (
   by: "the owner or another agent, with the command line",
   imported: null,
   repeats: [],
+  lines: 0,
   changed: part.registered,
   ...part,
 })
@@ -88,6 +89,7 @@ const EXPERIMENTS: readonly Whole[] = [
     result: "They lost 0.2 cents a trade.",
     luck: "1 in 2.",
     followed: { kind: "nothing" },
+    lines: 1,
   }),
   experiment({
     id: "sample-old-round-prices-cents",
@@ -114,6 +116,7 @@ export function practiceExperiments({
   text,
   subject,
   status,
+  partOf,
 }: ExperimentsAsked): ExperimentsPage {
   const wanted = text?.toLowerCase()
   const count = (name: string): number =>
@@ -126,6 +129,7 @@ export function practiceExperiments({
     experiments: EXPERIMENTS.filter(
       (one) =>
         (subject === null || one.subject === subject) &&
+        (partOf === null || one.imported?.partOf === partOf) &&
         (status === null ||
           (status === REPEATED
             ? one.repeats.length > 0

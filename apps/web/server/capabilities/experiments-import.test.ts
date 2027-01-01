@@ -60,6 +60,12 @@ it("says how many it added, and how many were there", async () => {
       { id: "old-1", registered: "2026-12-30T00:00:00.000Z" },
     ],
   })
+  expect(await ask("experiment_read", { id: "old-1" })).toMatchObject({
+    lines: 1,
+  })
+  expect(await ask("experiments_list", { partOf: "old-1" })).toMatchObject({
+    experiments: [{ id: "old-2" }],
+  })
 })
 
 it("takes nothing from after the old record, and nothing that is done without a result", async () => {

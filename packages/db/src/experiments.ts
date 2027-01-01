@@ -71,6 +71,10 @@ const COLUMNS = omit(getTableColumns(experiments), "userId", "accountId")
 const mine = ({ userId }: Viewer, ...more: (SQL | undefined)[]) =>
   and(eq(experiments.userId, userId), ...more)
 
+/** The lines of the old record that are one variant each of the study `id`. */
+const isLineOf = (id: string): SQL =>
+  sql`${experiments.imported} ->> 'partOf' = ${id}`
+
 /** An experiment that somebody wants to register. */
 export interface ExperimentWish extends ExperimentIdentity {
   id: string
@@ -281,6 +285,8 @@ export interface ExperimentQuery extends PageRequest {
   verdict?: ExperimentVerdict
   /** Only those that somebody asked for again and was refused. */
   isRepeated?: boolean
+  /** Only the lines of this study of the old record (`ExperimentImport.partOf`). */
+  partOf?: string
 }
 
 /** `text` as a pattern that stands for itself: `%`, `_` and `\` mean something to LIKE. */
@@ -297,6 +303,7 @@ export const listExperiments = (
     status,
     verdict,
     isRepeated = false,
+    partOf,
     cursor,
     limit,
   }: ExperimentQuery = {}
@@ -323,6 +330,7 @@ export const listExperiments = (
           status === undefined ? undefined : eq(experiments.status, status),
           verdict === undefined ? undefined : eq(experiments.verdict, verdict),
           isRepeated ? isNotNull(experiments.repeats) : undefined,
+          partOf === undefined ? undefined : isLineOf(partOf),
           olderThan(experiments.createdTs, experiments.id, cursor)
         )
       )
@@ -333,6 +341,20 @@ export const listExperiments = (
       )
   )
 }
+
+/** How many lines of the old record belong to the study `id`. */
+export const countExperimentLines = (
+  db: Db,
+  viewer: Viewer,
+  id: string
+): Promise<number | NoExperimentRegistry> =>
+  orNoRegistry(
+    db
+      .select({ lines: count() })
+      .from(experiments)
+      .where(mine(viewer, isLineOf(id)))
+      .then(([found]) => found?.lines ?? 0)
+  )
 
 export interface SubjectCount {
   subject: string
