@@ -79,3 +79,10 @@ func TestEveryListIsWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestALineBreakInWhatStandsBesideAListIsTakenOut(t *testing.T) {
+	got := string(besideLine(wholeLists[0], "", map[string]json.RawMessage{"new": json.RawMessage("{\n  \"n\": 2.50,\r\n  \"text\": \"two\\nlines\"\n}")}))
+	if want := `"fields":{"new":{"n":2.50,"text":"two\nlines"}}}`; strings.ContainsAny(got, "\n\r") || !strings.HasSuffix(got, want) {
+		t.Fatalf("line is %q, want it in one piece, ending with %s", got, want)
+	}
+}

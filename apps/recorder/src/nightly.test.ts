@@ -5,7 +5,7 @@ import { gunzipSync } from "node:zlib"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { Manifest } from "./archive"
-import { FAMILIES, MORE_FAMILIES, rests } from "./families"
+import { FAMILIES, INDEX_COINS, MORE_FAMILIES, rests } from "./families"
 import { DAY, dayStart, HOUR, MINUTE, nightlyName } from "./format"
 import type { Line } from "./format"
 import { gapFindings, runNightly, span } from "./nightly"
@@ -885,6 +885,74 @@ describe("what the line says is missing", () => {
       }),
     })
     expect(nearly.report.complete).toBe(true)
+  })
+
+  describe("the index of a coin that Kalshi may not send", () => {
+    /** Open all day, said again at the top of every hour. */
+    const never = (coin: string): GapStat =>
+      gap(`never-${coin}`, T - HOUR, null, "restart", coin)
+
+    it("is expected to be missing, and the day is complete", async () => {
+      const { report } = await check({
+        options: { coins: ["BTC", "HYPE", "NEAR"] },
+        manifest: entriesOf("INDEX", (entry) => {
+          if (entry.stats) entry.stats.gaps = [never("HYPE"), never("NEAR")]
+        }),
+      })
+      expect(report.line).toBe(
+        "ktrader recorder 2027-01-05: complete. 72 files for 3 streams, two copies each. Expected: INDEX: no official index for HYPE and NEAR."
+      )
+      expect(report).toMatchObject({ complete: true, findings: [] })
+    })
+
+    it("hides no gap of the others", async () => {
+      const { report } = await check({
+        options: { coins: ["BTC", "NEAR"] },
+        manifest: entriesOf("INDEX", (entry) => {
+          if (!entry.stats) return
+          entry.stats.gaps = [never("NEAR")]
+          if (entry.hour === hourOfDay(9))
+            entry.stats.gaps.push(
+              gap("b", T + 9 * HOUR, T + 9 * HOUR + 10 * MINUTE, "quiet", "BTC")
+            )
+        }),
+      })
+      expect(report.line).toBe(
+        "ktrader recorder 2027-01-05: missing. INDEX: 1 gap, 10 min (quiet). Expected: INDEX: no official index for NEAR."
+      )
+    })
+
+    it("is missing when it came for a part of the day only", async () => {
+      const { report } = await check({
+        options: { coins: ["BTC", "NEAR"] },
+        manifest: entriesOf("INDEX", (entry) => {
+          if (entry.stats && entry.hour === hourOfDay(9))
+            entry.stats.indexSeconds.NEAR = 3_600
+        }),
+      })
+      expect(report.line).toBe(
+        "ktrader recorder 2027-01-05: missing. INDEX: NEAR has 4.1% of the day's seconds."
+      )
+    })
+  })
+
+  it("keeps in the report every index that the line has no room for", async () => {
+    const { report } = await check({
+      options: { coins: INDEX_COINS },
+      manifest: entriesOf("INDEX", ({ stats, hour }) => {
+        if (stats)
+          stats.indexSeconds =
+            hour === hourOfDay(9)
+              ? Object.fromEntries(INDEX_COINS.map((coin) => [coin, 3_600]))
+              : {}
+      }),
+    })
+    expect(report.findings).toEqual([
+      expect.objectContaining({
+        text: "BTC has 4.1%, ETH has 4.1%, SOL has 4.1% and 6 more of the day's seconds",
+        details: INDEX_COINS.map((coin) => `${coin} has 4.1%`),
+      }),
+    ])
   })
 
   it("says which exchange sent no prices, and which was quiet for long", async () => {

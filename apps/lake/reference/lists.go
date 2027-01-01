@@ -129,6 +129,10 @@ func readPage(body []byte, field string) (page, error) {
 // Kalshi adds to an answer tomorrow, or one that it sends only when asked (`milestones` of
 // `GET /events`). The values stand as sent, the names in the order of the alphabet. Nil
 // when there is nothing to keep.
+//
+// Nobody knows what such a field holds. It may be markets, sealed ones too, so this line goes
+// to no open table: `sql/notes_sealed.sql` takes it, and `/health` and the log give names of
+// fields alone.
 func besideLine(l list, query string, beside map[string]json.RawMessage) []byte {
 	if len(beside) == 0 {
 		return nil

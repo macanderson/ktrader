@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -275,5 +276,96 @@ func TestWhatLiveDataHoldsBesideItsListIsKeptWhenItChanges(t *testing.T) {
 	}
 	if got := kept(); len(got) != 2 || !strings.Contains(got[1], `"field_of_tomorrow":2`) {
 		t.Fatalf("the field changed: %q", got)
+	}
+	// Gone for one answer and back with the same value: that is a change too.
+	for _, next := range []string{`"cursor":""`, `"field_of_tomorrow":2`} {
+		fake.mu.Lock()
+		beside = next
+		fake.mu.Unlock()
+		c.pass(11 * time.Second)
+		if err := games.round(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := kept(); len(got) != 3 || got[2] != got[1] {
+		t.Fatalf("the field went and came back: %q", got)
+	}
+	if got := r.unlisted(); !reflect.DeepEqual(got, map[string][]string{"live": {"field_of_tomorrow"}}) {
+		t.Fatalf("/health would name %v", got)
+	}
+}
+
+// The list that starts live data, with a page that Kalshi refuses every time: tried ever more
+// seldom, named by `/health`, and no reason to leave the games unasked that are known.
+func TestTheListOfGamesThatKalshiRefusesIsTriedEverMoreSeldomAndHealthSaysSo(t *testing.T) {
+	fake, _ := exchange(t)
+	c := newClock()
+	now := c.now()
+	for i := range 4 {
+		id := fmt.Sprintf("game-%d", i)
+		fake.stones = append(fake.stones, stone(t, id, now.Add(-time.Hour), now.Add(48*time.Hour)))
+		fake.live[id] = madeUp(t, "live_data", "milestone_id", id)
+	}
+	refuses := true
+	fake.before = func(_ int, req *http.Request) (int, http.Header) {
+		if refuses && req.URL.Path == "/milestones" && req.URL.Query().Has("cursor") {
+			return http.StatusBadRequest, nil
+		}
+		return 0, nil
+	}
+	dir := t.TempDir()
+	r := start(t, fake, dir, c)
+	games := &live{r: r, fast: 10 * time.Second, slow: 5 * time.Minute, games: map[string]*game{}}
+	r.seen = games.see
+	h := &report{r: r, bucket: &store{}, games: games, behind: 30 * time.Minute, started: c.now()}
+	firstPages := func() int {
+		n := 0
+		for _, asked := range fake.requests("/milestones") {
+			if !strings.Contains(asked, "cursor=") {
+				n++
+			}
+		}
+		return n
+	}
+	// A round a minute, as main.go runs them, for a day.
+	for minute := range 24 * 60 {
+		_ = games.fillRound(t.Context())
+		if minute == 0 {
+			if err := games.round(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := len(liveLines(t, dir)); got != 3 {
+				t.Fatalf("live data of %d games, want the 3 of the page that came", got)
+			}
+			if got := h.problems(c.now()); len(got) != 0 {
+				t.Fatalf("one refusal is no alarm yet: %v", got)
+			}
+		}
+		c.pass(time.Minute)
+		h.caughtUp.Store(c.now().UnixNano())
+	}
+	if got := firstPages(); got < 10 || got > 14 {
+		t.Fatalf("the first page was asked %d times in a day, want each try to wait twice as long as the one before, up to 6 hours", got)
+	}
+	if got := h.problems(c.now()); len(got) != 1 || !strings.Contains(got[0], "milestones-near") {
+		t.Fatalf("no game of the refused page for a day: /health says %v", got)
+	}
+	fake.mu.Lock()
+	refuses = false
+	fake.mu.Unlock()
+	c.pass(6 * time.Hour)
+	h.caughtUp.Store(c.now().UnixNano())
+	before := firstPages()
+	for range 3 {
+		if err := games.fillRound(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		c.pass(time.Minute)
+	}
+	if got := firstPages(); got != before+1 || games.games["game-3"] == nil {
+		t.Fatalf("Kalshi answers again: asked %d times, want once. Games: %d", got-before, len(games.games))
+	}
+	if got := h.problems(c.now()); len(got) != 0 {
+		t.Fatalf("all is well again and /health says %v", got)
 	}
 }
