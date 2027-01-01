@@ -1,8 +1,10 @@
+import { inputProblems } from "./capability"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { expect, it } from "vitest"
 
 import { chartSummary } from "./chart"
 import { CAPABILITIES, isChange, listAll, NAMES } from "./registry"
+import { whyOf } from "./why"
 
 const CHANGES = [
   "bot_start",
@@ -46,6 +48,66 @@ it("knows what changes something", () => {
   for (const name of NAMES)
     if (name.split("_").some((word) => VERBS.test(word)))
       expect(isChange(name), name).toBe(name !== "backtest_run")
+})
+
+/** The changes that ask for no reason and no expected result (`why.ts`), each with what has it instead. */
+const WITHOUT_WHY: Readonly<Record<string, string>> = {
+  bot_rename: "a name changes nothing else",
+  own_price_save: "a note of what the owner paid",
+  job_run: "a job runs on its schedule anyway",
+  rule_commit: "saves a rule for a test, and the test is the reason",
+  backtest_look: "a test, which changes nothing that trades",
+  candidate_write: "has a claim of its own",
+  experiment_register: "has a hypothesis of its own",
+  experiment_record_result: "is what came of a hypothesis",
+  coding_start: "has a task of its own",
+  coding_send: "belongs to a task",
+  coding_stop: "belongs to a task",
+}
+
+it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {
+  for (const name of NAMES) {
+    const { required = [] } = listAll().find((one) => one.name === name)
+      ?.input as { required?: string[] }
+    const asks = ["reason", "expected"].filter((key) => required.includes(key))
+    expect(asks, `${name}: put \`...why\` into its input.`).toEqual(
+      isChange(name) && !Object.hasOwn(WITHOUT_WHY, name)
+        ? ["reason", "expected"]
+        : []
+    )
+  }
+})
+
+it("says in plain words that a reason is missing", () => {
+  const { input } = CAPABILITIES.bot_stop
+  const problems = (given: object): string => {
+    const read = input.safeParse({ bot: "paper", ...given })
+    return read.success ? "" : inputProblems(read.error)
+  }
+  expect(problems({ expected: "Nothing." })).toBe(
+    "reason: Say why you make this change. The owner reads it on the Research page."
+  )
+  expect(problems({ reason: "It loses.", expected: "  " })).toMatch(
+    /^expected: Say what you expect of this change/
+  )
+  expect(problems({ reason: "It loses.", expected: "No more loss." })).toBe("")
+})
+
+it("reads back from a written input why a change was made", () => {
+  const all = {
+    reason: "It loses.",
+    expected: "It earns.",
+    expectedPercentADay: 1.5,
+    experiment: "sample-exit",
+  }
+  expect(whyOf({ bot: "paper", ...all })).toEqual(all)
+  expect(whyOf({ reason: "It loses.", expected: "It earns." })).toEqual({
+    ...all,
+    expectedPercentADay: null,
+    experiment: null,
+  })
+  // From before anybody was asked.
+  expect(whyOf({ bot: "paper" })).toBeNull()
 })
 
 it("leaves the name output to the command line", () => {

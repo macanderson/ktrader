@@ -212,10 +212,22 @@ beside `handlers.ts` do the work of the four.
 `experiments_list`, `experiment_read` and `changes_list`, so an agent sees the same, except what rests
 on the sealed weeks. `?practice` shows made-up data (`app/research/practice.ts`).
 
+**Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a
+strategy or a setting, and where it can `expectedPercentADay` and the `experiment` it follows from
+(`packages/capabilities/src/why.ts`, the owner's decision of 1 January 2027, no ADR number: cloud
+session). Without them the call is refused. They are fields of the capability's own input, so the log
+of changes keeps them with it. `registry.test.ts` names every change that asks for neither, with what it
+has instead. A person's click gives none, and the page then shows none. A change from before says
+"No reason recorded". Never make a reason up for one.
+
+**What came of it.** Beside what an agent expected of a change to a bot stands how the bot's account
+grew in the week after it (`change-results.ts`, `packages/core/src/capture/growth-between.ts`). All that
+the bot made in that time is in it, so it is no proof that the change did it.
+
 `changes_list` (`change-log.ts`) keeps nothing of its own. It joins the changes by agents, the
 commands that a person gave a bot, what a person changed on the list of bots, and the strategy
-versions that were published. The day of each version stands in `app/strategies/published.ts`, and a
-new version needs its line there.
+versions that were published. `app/strategies/published.ts` has the day
+of each version, and a new one needs its line there, with its reason and what is expected of it.
 
 ## Which model answers
 

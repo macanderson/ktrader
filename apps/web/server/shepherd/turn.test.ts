@@ -31,6 +31,7 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { withWhy } from "../testing/invoke"
 
 import { INSTRUCTIONS, isReport, RESEARCH } from "./instructions"
 import type { ShepherdWake } from "./store"
@@ -119,7 +120,12 @@ async function thought(
   return { ...made, router }
 }
 const START_PAPER: Said = {
-  calls: [{ name: "bot_start", input: { bot: "paper", minutes: null } }],
+  calls: [
+    {
+      name: "bot_start",
+      input: withWhy("bot_start", { bot: "paper", minutes: null }),
+    },
+  ],
 }
 const LOOK: Said = { calls: [{ name: "watch_read", input: {} }] }
 /** A model that always wants to see more, and writes its report only when a tool says that it is due. */
@@ -246,7 +252,10 @@ describe("what a model makes of a wake", () => {
         calls: [
           {
             name: "bot_assign_strategy",
-            input: { bot: "real", strategy: "version:learned-odds@1" },
+            input: withWhy("bot_assign_strategy", {
+              bot: "real",
+              strategy: "version:learned-odds@1",
+            }),
           },
         ],
       },
