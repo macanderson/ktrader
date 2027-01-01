@@ -1139,10 +1139,10 @@ export const CAPABILITIES = {
         .describe("The most parts and signals in the answer."),
     }),
   }),
-  bot_look: capability({
+  bot_review: capability({
     title: "Look whether a bot trades as its tests and its prices said",
     description:
-      "What a bot traded in some days, by the close of the contracts, over all its runs. growth of its own trades, as percent a day and times a week: money paid in or taken out does not change it. luckDoesAsWellPercent: how likely the same contracts grow the account as much when none is worth more than it cost. It is about this bot alone, so the best of several bots is as good by luck more often. Then averages for one contract with what they can be off by 95%: paidOverTheOfferSeen, the price paid above the best offer at the signal; gainAfter3Minutes, the price three minutes later minus the cost with the fee; madeAfterFees. Each for all orders, for those on a side that cost 70 cents or more, and for each strategy. againstTheTests: the trades and the profit of each run beside what the tests from before had found. takenAtOnce: how much of what orders took at once the book had on offer at the signal. days: signals, orders, those that bought and those refused. With against, the same trades of another bot side by side: what this one paid more for a contract without the fee. Real money against paper is within the gate when isWithin is true, and null means that nobody can tell yet. Series in noPriceAfterASignalOf wait for a test, so their price after a signal is not told.",
+      "What a bot traded in some days, over all its runs. growth of its own trades: money paid in or out does not change it. luckDoesAsWellPercent: how likely luck alone grows the account as much, for this bot alone: the best of several is as good by luck more often. Then averages for one contract with their 95% margin, for all orders, for sides from 70 cents up, and for each strategy: paidOverTheOfferSeen, above the best offer at the signal; gainAfter3Minutes, the price then minus the cost with the fee; madeAfterFees. againstTheTests: each run beside the tests from before it. takenAtOnce: how much of what orders took at once the book had on offer. With against, the same trades of another bot side by side: what this one paid more without the fee. isWithin true is within the gate for real money, and null means that nobody can tell yet. Series in noPriceAfterASignalOf wait for a test.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({

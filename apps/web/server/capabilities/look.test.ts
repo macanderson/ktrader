@@ -108,7 +108,7 @@ async function trade(side: "paper" | "real", cents: number): Promise<string> {
 
 const ask = (input: object = {}) =>
   invoke(
-    "bot_look",
+    "bot_review",
     { bot: "paper", ...input },
     { viewer: OWNER, tools, via: "app", conversation: "talk" }
   )

@@ -1,5 +1,5 @@
 /**
- * The look at what a bot traded in some days: what `bot_look` answers with. Joins the runs,
+ * The look at what a bot traded in some days: what `bot_review` answers with. Joins the runs,
  * fills and signals of the bot (`runs-in.ts`) with the tests of its strategies. Only reads,
  * and keeps nothing, so a day can be looked at again while its runs are there.
  */

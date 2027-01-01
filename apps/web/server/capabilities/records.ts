@@ -124,7 +124,7 @@ export const recordReaders: Pick<
   | "bot_report"
   | "bot_delays"
   | "bot_capture"
-  | "bot_look"
+  | "bot_review"
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
@@ -398,7 +398,7 @@ export const recordReaders: Pick<
     })
   },
 
-  async bot_look({ bot, from = null, to = null, against }, { tools }) {
+  async bot_review({ bot, from = null, to = null, against }, { tools }) {
     const listed = await tools.listedBot(bot)
     if (!listed.ok) return listed
     const other = against === undefined ? null : await tools.listedBot(against)

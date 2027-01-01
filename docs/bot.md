@@ -924,7 +924,7 @@ Decided on 31 December 2026 by the agent that built it, no ADR number: cloud ses
 list of open series and includes Bitcoin's hourly levels. Totals count a signal once. The bot keeps every turn, and the
 worth of the account on every signal.
 
-**A look at some days** (`bot_look`, `bot-look.ts`, `bot-pairs.ts` and `luck.ts` in `packages/core/src/records`,
+**A look at some days** (`bot_review`, `bot-look.ts`, `bot-pairs.ts` and `luck.ts` in `packages/core/src/records`,
 `apps/web/app/api/bot/look.ts`) holds what a bot traded against the prices it saw, its tests and luck.
 The days are in UTC, by the close of the contracts: a week unless asked otherwise. It only reads, and it
 is no gate and stops nothing. The signs of the watch ring (`docs/shepherd.md`), this tells the size.

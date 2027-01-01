@@ -1,4 +1,4 @@
-/** The look at some days of a bot in plain numbers, for `bot_look`. */
+/** The look at some days of a bot in plain numbers, for `bot_review`. */
 import type { LookAverage, LookPart } from "@ktrader/core/records/bot-look"
 import { REAL_OVER_PAPER } from "@ktrader/core/records/bot-pairs"
 
