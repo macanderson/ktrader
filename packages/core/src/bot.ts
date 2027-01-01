@@ -1419,6 +1419,18 @@ export const signalText = (
   line: SignalLine
 ): string => `${seq}\n${prev}\n${canonicalJson(line)}`
 
+/**
+ * Where the price 3 minutes after a signal comes from: a quote with both sides, one whose empty
+ * side was filled in (`middleOf`), or nowhere, because a side was empty at another price, the
+ * market had closed by then, or the bot did not see it.
+ */
+export type PriceAfter =
+  | "both_sides"
+  | "empty_side_filled_in"
+  | "empty_side_left_out"
+  | "market_closed"
+  | "not_seen"
+
 /** What one signal cost and what it was worth afterwards, all in price units of the side it bought. */
 export interface SignalCost {
   seq: number
@@ -1439,14 +1451,33 @@ export interface SignalCost {
    * a market that charges such orders seems up to that fee cheaper. Null when nothing filled.
    */
   rounding: number | null
-  /** The middle of the spread for that side 1, 3 and 5 minutes after the decision. Null where it was not seen. */
+  /** The middle of the spread for that side (`middleOf`) 1, 3 and 5 minutes after the decision. Null where it was not seen. */
   after: Record<QuoteAfterMs, number | null>
+  /** What `after[180000]` rests on, or why it is null. */
+  after3m: PriceAfter
   /**
    * Gate 4: the price 3 minutes later minus the price paid, fee included. Above
    * zero the signal was worth more than it cost. Null when nothing filled or
    * there was no price to see 3 minutes later.
    */
   gain3m: number | null
+}
+
+/** Within so much of 0 or $1 the market has decided, and the side that nobody quotes any more stands at the end of its range. */
+const NEAR_THE_END = CENT
+
+/**
+ * The middle of a quote, in the price of YES. A side that is as good as won has no offer, and
+ * one that is as good as lost has no bid. Such a quote counts with $1 or nothing in the empty
+ * place: left out, the average of favorites would lack those that went best. That is off by half
+ * a cent at most. Null where one side is missing at any other price: a contract at 90¢ still
+ * loses one time in ten, so that is a thin book and says nothing.
+ */
+function middleOf({ bid, ask }: Pick<SeenQuote, "bid" | "ask">): number | null {
+  const low = bid ?? (ask !== null && ask <= NEAR_THE_END ? 0 : null)
+  const high =
+    ask ?? (bid !== null && bid >= PRICE_ONE - NEAR_THE_END ? PRICE_ONE : null)
+  return low === null || high === null ? null : (low + high) / 2
 }
 
 /** Reads from the log what every signal cost. Lines of other kinds, and signals that the limits refused, are left out. */
@@ -1473,6 +1504,8 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
         paidWithFee: null,
         rounding: null,
         after: { 60000: null, 180000: null, 300000: null },
+        after3m:
+          line.ts + 180_000 >= line.closeTs ? "market_closed" : "not_seen",
         gain3m: null,
       })
       totals.set(seq, { value: 0, fees: 0, rounding: 0 })
@@ -1491,9 +1524,17 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
     }
     if (line.kind === "quote" && line.quote) {
       const cost = costs.get(line.signal)
+      const middle = middleOf(line.quote)
+      if (!cost) continue
+      if (middle !== null) cost.after[line.afterMs] = forSide(cost.side, middle)
       const { bid, ask } = line.quote
-      if (cost && bid !== null && ask !== null)
-        cost.after[line.afterMs] = forSide(cost.side, (bid + ask) / 2)
+      if (line.afterMs === 180_000 && (bid !== null || ask !== null))
+        cost.after3m =
+          bid !== null && ask !== null
+            ? "both_sides"
+            : middle === null
+              ? "empty_side_left_out"
+              : "empty_side_filled_in"
     }
   }
   return [...costs.values()].map((cost) => {
