@@ -44,7 +44,8 @@ export const PROGRAM_BATCH = {
 /**
  * How many live days a candidate gets for 28 that were read, and how many errors they have to lie above nothing.
  * Decided 1 January 2027 by the agent that built it (no ADR number: cloud session), by a test on made-up days whose
- * lines were written down before. Of 1,500 each: 97% of the true ones get there that the first bar just asks for, 2% of the
- * worthless ones, and 4% of those that stop at their best moment. With 56 days 94% of the true ones did.
+ * rule was written down before (`forward-study.ts`). On fresh seeds 97.6% of the true ones get there that the first bar
+ * just asks for, 1.8% of the worthless ones, and 3.4% of those that stop at their best moment: 1,500 of each, limits
+ * 95% and 5%. 56 days were too few: 93.6% of the true ones.
  */
 export const AGREEMENT = { days: 70, bar: 2.2 } as const
