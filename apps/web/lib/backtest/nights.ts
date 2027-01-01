@@ -38,6 +38,19 @@ function readyDays(
   return { ready: daysOf(tradable.filter(isReady)), all: daysOf(tradable) }
 }
 
+/** The days of several parts of a run that share no day. Null when the rule needs nothing. */
+export const addDays = (
+  parts: readonly (ReadyDays | null)[]
+): ReadyDays | null =>
+  parts.reduce(
+    (sum, part) =>
+      part && {
+        ready: (sum?.ready ?? 0) + part.ready,
+        all: (sum?.all ?? 0) + part.all,
+      },
+    null
+  )
+
 /** Null for a rule that does not go by the nightly numbers: it can use every day. */
 export const nightlyDaysOf = (
   rule: Rule,
