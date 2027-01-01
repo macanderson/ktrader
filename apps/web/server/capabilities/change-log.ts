@@ -49,7 +49,7 @@ import {
   type ChangeResult,
   changeResults,
 } from "./change-results"
-import { givenBy } from "./given-commands"
+import { agentIdOf, givenBy } from "./given-commands"
 import { type Readers, yes } from "./handler"
 import { at } from "./plain"
 import { withoutSealedLook } from "./sealed-changes"
@@ -149,7 +149,7 @@ const byCommand = (entry: CommandEntry, bot: ListedBot): LoggedChange => {
     what: title,
     about: null,
     details: [],
-    by: givenBy(entry.by),
+    by: givenBy(entry.by, agentIdOf(entry)),
     bot: { id: bot.id, name: bot.name },
     state:
       entry.outcome?.kind === "done"
@@ -162,13 +162,20 @@ const byCommand = (entry: CommandEntry, bot: ListedBot): LoggedChange => {
   }
 }
 
-const byList = ({ id, ts, by, what, outcome }: ListLogEntry): LoggedChange => ({
+const byList = ({
+  id,
+  ts,
+  by,
+  caller,
+  what,
+  outcome,
+}: ListLogEntry): LoggedChange => ({
   id: `list/${id}`,
   ts,
   what,
   about: null,
   details: [],
-  by: givenBy(by),
+  by: givenBy(by, agentIdOf({ caller })),
   bot: null,
   state:
     outcome === null ? "unknown" : outcome === "Done." ? "done" : "not_done",
