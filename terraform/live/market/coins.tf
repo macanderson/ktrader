@@ -2,8 +2,8 @@
 # Any change of a list below, or of the commit, replaces the machine: a gap of a few minutes.
 locals {
   region = "us-east-2"
-  # The version of apps/tape that the machine builds.
-  commit = "e11545c6e4115848efed4e9fd4e3c6ba618796fa"
+  # The version of apps/tape that the machine builds. .github/checks/tape-coins-commit.sh tries it against coins.sh.tpl.
+  commit = "38df1f67790d113bcd4266d24afc2b63d11bc4a3"
 }
 
 # Every price that is free: one connection and one stream for each pair, spelled as the exchange spells it.

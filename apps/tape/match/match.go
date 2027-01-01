@@ -8,7 +8,7 @@
 //     Each answer is stored (answers.go) and never asked for twice.
 //
 // The package reads names, rules and times of markets and nothing else: no price is decoded,
-// so no row here can hold a price of a sealed market. It places no order.
+// so no row here can hold a price of a market that is kept shut (sealed.go). It places no order.
 package match
 
 import (
@@ -140,6 +140,8 @@ func rulesFor(polys []Poly, kalshis []Kalshi) []rule {
 type Input struct {
 	Polys   []Poly
 	Kalshis []Kalshi
+	// Sealed are the series that are kept shut. Run refuses to work without the list.
+	Sealed *SealedList
 	// Answers holds what a judge said before. Nil keeps nothing.
 	Answers *Answers
 	// Judge is asked about candidates that have no answer yet. Nil asks nobody: they come back in Result.Waiting.
@@ -167,11 +169,14 @@ const judgeGivesUpAfter = 5
 
 // Run finds every twin. The same input gives the same rows in the same order.
 //
-// An error means that not every candidate could be asked: the judge failed judgeGivesUpAfter times in a row, the
+// Without the list of the series that are kept shut it finds nothing and says so. Any other error means that not every candidate could be asked: the judge failed judgeGivesUpAfter times in a row, the
 // run was told to stop, or an answer could not be stored. The asking ends there and nothing else does: the
 // candidates behind that point still get the rows of their stored answers, and the others wait.
 func Run(ctx context.Context, in Input) (Result, error) {
 	var out Result
+	if in.Sealed.empty() {
+		return out, fmt.Errorf("the list of the series that are kept shut is missing (ReadSealed)")
+	}
 	polys := make([]Poly, 0, len(in.Polys))
 	for _, p := range in.Polys {
 		if _, blocked := BlockedPoly(p); blocked {
@@ -181,14 +186,14 @@ func Run(ctx context.Context, in Input) (Result, error) {
 		polys = append(polys, p)
 	}
 	kalshis := make([]Kalshi, 0, len(in.Kalshis))
-	// asked are the Kalshi markets that a judge may be asked about: the texts of a sealed one go to nobody (sealed.go).
+	// asked are the Kalshi markets that a judge may be asked about: the words of one that is kept shut go to nobody (sealed.go).
 	asked := make([]Kalshi, 0, len(in.Kalshis))
 	for _, k := range in.Kalshis {
 		if _, blocked := BlockedKalshi(k); blocked {
 			continue
 		}
 		kalshis = append(kalshis, k)
-		if !Sealed(k.Ticker) {
+		if !in.Sealed.Has(k.Ticker) {
 			asked = append(asked, k)
 		}
 	}

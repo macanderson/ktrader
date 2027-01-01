@@ -2,13 +2,13 @@
 
 How the bots do, on the Home Screen of an iPhone and the desktop of a Mac: whether they run, what
 they made today, in 7 days and in all, and what the open trades stand at, for real money and for
-paper. Swift and WidgetKit, one code for both. It only reads. ADR 0008 says why it is native and has
-a key of its own.
+paper. Swift and WidgetKit, one code for both. ADR 0008 says why it is native and has a key of its
+own, which only reads. The app also opens the whole site, with the site's own sign-in (ADR 0011).
 
 | Folder    | What lives there                                                                     |
 | --------- | ------------------------------------------------------------------------------------ |
 | `Shared/` | The answer of the server, the key, the request, amounts, colours, the k, the numbers |
-| `App/`    | The app: takes the setup code and shows the numbers live                             |
+| `App/`    | The app: takes the setup code, shows the numbers live and opens the site             |
 | `Widget/` | The widget in three sizes, and when it asks again                                    |
 | `Tests/`  | Tests, and `summary.json`: one answer that the tests of the web app hold to as well  |
 | `Config/` | The settings of the build, and what each app may do                                  |
@@ -24,12 +24,23 @@ into `Shared/Summary.swift` and `Tests/summary.json`.
 A widget asks every 15 minutes, and iOS may make that longer. The arrow in its corner asks at once.
 The app asks every 30 seconds while it is open.
 
+## The site in the app
+
+"Open ktrader" shows `https://ktrader.app` in a web view: over the numbers on an iPhone, in a window of
+its own on a Mac (`App/SiteView.swift`). `Shared/Site.swift` says which addresses stay in the app.
+Every other one goes to the browser or to the app it belongs to.
+
+The site's sign-in and the setup code know nothing of each other: the site keeps its session in a
+cookie for 30 days, and whoever is signed in can do there whatever the site can. Never hand the
+widgets' key to the web view. "Disconnect" removes both. A web view has no service worker, so the
+site's notifications do not work in there.
+
 ## The logo, the icon and the start screen
 
 `docs/brand/source/apple.py` draws them all from `docs/brand/source/brand.py`: run it there after a
 change of the logo, and never edit the files. iOS shows `StartMark` on `StartGround` before the app
 runs (`UILaunchScreen` in `Config/App-Info.plist`), and `App/Splash.swift` goes on from the same
-place. Mint is for money and the logo only, never for a button or a link.
+place: the arm of the k strikes, then the name follows. A tap skips it. Mint is for money and the logo only, never for a button or a link.
 
 ## Install it
 
@@ -60,4 +71,4 @@ still want it.
 ## Check a change
 
 CI builds both apps and runs the tests: "The widgets" in `.github/workflows/ci.yml`. In a Debug build
-a setup code may name `http://localhost`, for a stand-in of the server.
+a setup code may name `http://localhost`, for a stand-in of the server. The site is then there too.

@@ -38,11 +38,11 @@ type Drawn struct {
 // Polymarket market and a Kalshi market: of its rows the one for YES is drawn. The seed makes the draw repeatable.
 // A pair of a market that is kept shut is never drawn: its words are numbers (sealed.go), and the same rule pairs
 // the open markets of its family.
-func Sample(rows []Row, n int, seed uint64) []Row {
+func Sample(rows []Row, n int, seed uint64, sealed *SealedList) []Row {
 	byFamily := map[string][]Row{}
 	seen := map[string]int{}
 	for _, r := range rows {
-		if Sealed(r.KalshiTicker) {
+		if sealed.Has(r.KalshiTicker) {
 			continue
 		}
 		key := r.Family + "|" + r.ConditionID + "|" + r.KalshiTicker
@@ -76,7 +76,7 @@ func Sample(rows []Row, n int, seed uint64) []Row {
 }
 
 // Describe adds the words of both markets to the drawn rows. A row of a market that is kept shut gets none.
-func Describe(drawn []Row, polys []Poly, kalshis []Kalshi) []Drawn {
+func Describe(drawn []Row, polys []Poly, kalshis []Kalshi, sealed *SealedList) []Drawn {
 	poly := map[string]Poly{}
 	for _, p := range polys {
 		poly[p.ConditionID] = p
@@ -87,7 +87,7 @@ func Describe(drawn []Row, polys []Poly, kalshis []Kalshi) []Drawn {
 	}
 	out := make([]Drawn, 0, len(drawn))
 	for _, r := range drawn {
-		if Sealed(r.KalshiTicker) {
+		if sealed.Has(r.KalshiTicker) {
 			out = append(out, Drawn{Row: r})
 			continue
 		}
@@ -209,6 +209,8 @@ type Share struct {
 	// Unread counts markets whose volume is not a number of hundredths. They are in Markets and in neither sum,
 	// so a share with Unread above 0 is too small by what they traded.
 	Unread int
+	// LeftOut counts the series of the listed markets that are in neither sum, each once.
+	LeftOut int
 }
 
 // BasisPoints is Twin of All in hundredths of a percent, rounded to the nearest.
@@ -236,15 +238,17 @@ func contracts(hundredths int64) string {
 
 // VolumeShare adds up the volume of the listed markets and of those that a row names. `volume` picks the count,
 // like Kalshi.Volume24h. A market that is kept shut (sealed.go) is counted on neither side, and neither is one
-// for which leftOut holds: a plan can keep more numbers shut than the list knows.
-func VolumeShare(kalshis []Kalshi, rows []Row, volume func(Kalshi) string, leftOut func(Kalshi) bool) Share {
+// of a series in leftOut.
+func VolumeShare(kalshis []Kalshi, rows []Row, volume func(Kalshi) string, sealed *SealedList, leftOut map[string]bool) Share {
 	twin := map[string]bool{}
 	for _, r := range rows {
 		twin[r.KalshiTicker] = true
 	}
 	var s Share
+	out := map[string]bool{}
 	for _, k := range kalshis {
-		if Sealed(k.Ticker) || (leftOut != nil && leftOut(k)) {
+		if series := SeriesOf(k.Ticker); sealed.Has(k.Ticker) || leftOut[series] {
+			out[series] = true
 			continue
 		}
 		s.Markets++
@@ -262,5 +266,6 @@ func VolumeShare(kalshis []Kalshi, rows []Row, volume func(Kalshi) string, leftO
 			s.Twin += n
 		}
 	}
+	s.LeftOut = len(out)
 	return s
 }

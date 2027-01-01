@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -117,7 +118,11 @@ func linesOf(t *testing.T, path string) (map[int]sentFrame, []string) {
 
 func number(t *testing.T, value any) int64 {
 	t.Helper()
-	n, err := value.(json.Number).Int64()
+	text, isNumber := value.(json.Number)
+	if !isNumber {
+		t.Fatalf("%v is no number", value)
+	}
+	n, err := text.Int64()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,64 +388,271 @@ func TestEveryLineGivesExactlyOneRowAndWhatIsNoTradeOrCandleIsANoteWithItsText(t
 	}
 }
 
+// dayTables are the statements that make `trades`, `candles_1m` and `notes` of a day's files, as
+// the loader does: each line with the key of its file and its number in it. The files of trades
+// of the hours beside the day are loaded too when they are there, as they are in the lake.
+func dayTables(t *testing.T, folder Folder, from time.Time) []string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "lines.jsonl")
+	var all bytes.Buffer
+	for _, stream := range []string{TradeStream, CandleStream} {
+		for hour := -1; hour <= 24; hour++ {
+			if stream == CandleStream && (hour < 0 || hour == 24) {
+				continue
+			}
+			key := Key(stream, from.Add(time.Duration(hour)*time.Hour))
+			n := 0
+			err := eachLine(context.Background(), folder, key, func(ns int64, data []byte) error {
+				n++
+				return json.NewEncoder(&all).Encode(map[string]any{"src_key": key, "src_line": n, "line": fmt.Sprintf("%d\t%s", ns, data)})
+			})
+			if err != nil && !errors.Is(err, ErrNoFile) {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.WriteFile(path, all.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return []string{
+		"CREATE TABLE raw_lines ENGINE = Memory AS SELECT src_key, src_line, 'rest' AS node, line FROM file('" + path + "', 'JSONEachRow', 'src_key String, src_line UInt32, line String')",
+		sqlOf(t, "past_frames"),
+		"CREATE TABLE trades ENGINE = Memory AS SELECT * FROM (" + sqlOf(t, "past_trades") + ")",
+		"CREATE TABLE candles_1m ENGINE = Memory AS SELECT * FROM (" + sqlOf(t, "past_candles") + ")",
+		"CREATE TABLE notes ENGINE = Memory AS SELECT * FROM (" + sqlOf(t, "past_notes") + ")",
+		"SET param_day = '" + from.Format(time.DateOnly) + "'",
+	}
+}
+
+// agrees compares the one row of sql/check_day.sql with what `past check` says of the same day.
+func agrees(t *testing.T, name string, rows []row, want DayCheck) {
+	t.Helper()
+	if len(rows) != 1 {
+		t.Fatalf("%s: %d rows", name, len(rows))
+	}
+	r := rows[0]
+	ok := fmt.Sprint(r["ok"]) == "1" || fmt.Sprint(r["ok"]) == "true"
+	listed := "<nil>"
+	if !want.NoList {
+		listed = fmt.Sprint(want.Listed)
+	}
+	if number(t, r["trades"]) != int64(want.Trades) || number(t, r["markets"]) != int64(want.Markets) ||
+		number(t, r["trades_without_a_count"]) != int64(want.Uncounted) || number(t, r["candles_without_a_volume"]) != int64(want.Unmeasured) ||
+		number(t, r["trades_with_two_counts"]) != int64(want.TwoCounts) || number(t, r["trades_without_a_time"]) != int64(want.NoTime) ||
+		number(t, r["hours_without_trades"]) != int64(len(want.NoTrades)) || number(t, r["hours_without_candles"]) != int64(len(want.NoCandles)) ||
+		number(t, r["candle_walks"]) != int64(want.CandleWalks) ||
+		number(t, r["lines_without_a_table"]) != int64(want.Odd) || fmt.Sprint(r["markets_listed"]) != listed || number(t, r["traded_not_listed"]) != int64(len(want.NotListed)) ||
+		!sameNumber(r["contracts_in_trades"], want.Traded.String()) || !sameNumber(r["kalshi_volume"], want.Volume.String()) ||
+		!sameNumber(r["apart"], want.Difference.String()) || ok != want.OK() {
+		t.Errorf("%s: SQL says %v, the files say %+v (ok %v)", name, r, want, want.OK())
+	}
+}
+
 // The check in SQL over the tables and the check of `past check` over the raw files have to
-// say the same about a day, also when a trade stands in `trades` twice.
+// say the same about a day, also when a trade stands in `trades` twice, when a market lacks
+// all its trades, and when the day had no list of its markets or one that is not whole.
 func TestTheCheckInSQLAgreesWithTheCheckOfTheFiles(t *testing.T) {
 	clickhouse(t)
-	for _, share := range []float64{0, 0.0001, 0.01} {
-		_, folder, from := walkedDay(t, func(s *standIn) {
-			if share > 0 {
-				hide(s, date(t, "2026-11-03T00:00:00Z"), "KXMADEUP-B", share)
+	for name, c := range map[string]struct {
+		market string
+		share  float64
+		list   []string
+		listed bool
+		ok     bool
+	}{
+		"a whole day":                            {"", 0, dayMarkets, true, true},
+		"one part in ten thousand is missing":    {"KXMADEUP-B", 0.0001, dayMarkets, true, true},
+		"one part in a hundred is missing":       {"KXMADEUP-B", 0.01, dayMarkets, true, false},
+		"all trades of one market are missing":   {"KXOTHER-2", 1, dayMarkets, true, false},
+		"a whole day without a list":             {"", 0, nil, false, false},
+		"a whole day whose list lacks a market":  {"", 0, dayMarkets[1:], true, false},
+		"a whole day whose list names no market": {"", 0, nil, true, false},
+	} {
+		_, folder, from := walkedDayWith(t, c.list, c.listed, func(s *standIn) {
+			if c.share > 0 {
+				hide(s, date(t, "2026-11-03T00:00:00Z"), c.market, c.share)
 			}
 		})
 		want, err := Check(context.Background(), folder, from)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// All files of the day as one file of lines for each stream.
-		work := t.TempDir()
-		var statements []string
-		for _, stream := range []string{TradeStream, CandleStream} {
-			var all bytes.Buffer
-			for hour := range 24 {
-				err := eachLine(context.Background(), folder, Key(stream, from.Add(time.Duration(hour)*time.Hour)), func(ns int64, data []byte) error {
-					fmt.Fprintf(&all, "%d\t%s\n", ns, data)
-					return nil
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
-			path := filepath.Join(work, stream+".tsv")
-			if err := os.WriteFile(path, all.Bytes(), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			_, first := frames(t, path, stream)
-			table, file := "trades", "past_trades"
-			if stream == CandleStream {
-				table, file = "candles_1m", "past_candles"
-			}
-			statements = append(statements, "DROP VIEW IF EXISTS raw_lines", first[0], first[1],
-				"CREATE TABLE "+table+" ENGINE = Memory AS SELECT * FROM ("+sqlOf(t, file)+")")
-		}
-		statements = append(statements,
+		statements := append(dayTables(t, folder, from),
 			// As if the tape had recorded the same trades.
-			"INSERT INTO trades SELECT * REPLACE ('a' AS node) FROM trades",
-			"SET param_day = '2026-11-03'", sqlOf(t, "check_day"))
-		rows := ask(t, statements...)
-		if len(rows) != 1 {
-			t.Fatalf("%d rows", len(rows))
+			"INSERT INTO trades SELECT * REPLACE ('a' AS node) FROM trades", sqlOf(t, "check_day"))
+		agrees(t, name, ask(t, statements...), want)
+		if want.OK() != c.ok || want.Trades == 0 {
+			t.Errorf("%s: ok is %v with %d trades", name, want.OK(), want.Trades)
 		}
-		r := rows[0]
-		ok := fmt.Sprint(r["ok"]) == "1" || fmt.Sprint(r["ok"]) == "true"
-		if number(t, r["trades"]) != int64(want.Trades) || number(t, r["markets"]) != int64(want.Markets) || number(t, r["trades_without_a_count"]) != 0 || number(t, r["candles_without_a_volume"]) != 0 ||
-			!sameNumber(r["contracts_in_trades"], want.Traded.String()) || !sameNumber(r["kalshi_volume"], want.Volume.String()) ||
-			!sameNumber(r["apart"], want.Difference.String()) || ok != want.OK() {
-			t.Errorf("share %v: SQL says %v, the files say %+v", share, r, want)
+	}
+}
+
+// A line whose count or volume no column holds, and a line that no table takes: both checks
+// count it and fail the day.
+func TestTheChecksAgreeOnLinesThatTheSumsLack(t *testing.T) {
+	clickhouse(t)
+	for name, c := range lackingDays {
+		folder, from := madeDay(t, []string{c.trade}, [][2]string{c.candle}, c.more...)
+		want, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
 		}
-		if want.OK() != (share < 0.001) || want.Trades == 0 {
-			t.Errorf("share %v: ok is %v with %d trades", share, want.OK(), want.Trades)
+		agrees(t, name, ask(t, append(dayTables(t, folder, from), sqlOf(t, "check_day"))...), want)
+	}
+	for name, c := range twiceDays {
+		folder, from := madeDay(t, c.trades, [][2]string{madeCandle(`"volume_fp":"` + c.volume + `"`)})
+		want, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Fatal(err)
 		}
+		agrees(t, name, ask(t, append(dayTables(t, folder, from), sqlOf(t, "check_day"))...), want)
+	}
+	// The form of the third trade of testdata/past-trades.tsv, with a count that its column holds.
+	folder, from := madeDay(t, []string{fmt.Sprintf(madeTrade, `"7.00"`, `"no"`)}, [][2]string{madeCandle(`"volume_fp":"7.00"`)})
+	want, err := Check(context.Background(), folder, from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !want.OK() {
+		t.Errorf("a block flag as text fails the day: %+v", want)
+	}
+	agrees(t, "a block flag as text", ask(t, append(dayTables(t, folder, from), sqlOf(t, "check_day"))...), want)
+}
+
+// What the files of a day lack or hold of another day or walk, which no single line shows.
+func TestTheChecksAgreeOnTheFilesOfADay(t *testing.T) {
+	clickhouse(t)
+	both := func(name string, folder Folder, from time.Time, ok bool) {
+		t.Helper()
+		want, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want.OK() != ok {
+			t.Errorf("%s: %+v", name, want)
+		}
+		agrees(t, name, ask(t, append(dayTables(t, folder, from), sqlOf(t, "check_day"))...), want)
+	}
+	folder, from := edgeDays(t, true)
+	both("a day whose last file holds a trade of the next", folder, from, true)
+	both("a day with a trade in the file of the day before", folder, from.Add(day), true)
+	folder, _, from = halfAgain(t, true, 12)
+	both("a day asked again only in part", folder, from, false)
+
+	// An hour that lacks its trades and its candles is apart by nothing.
+	_, folder, from = walkedDay(t, nil)
+	for _, stream := range []string{TradeStream, CandleStream} {
+		if err := os.Remove(filepath.Join(string(folder), filepath.FromSlash(Key(stream, from.Add(5*time.Hour))))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both("a day without the files of an hour", folder, from, false)
+
+	// Notes as the walk wrote them before it named itself.
+	folder, from = madeDay(t, nil, nil)
+	for hour := range 24 {
+		file, err := newRawFile(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := from.Add(time.Duration(hour) * time.Hour)
+		fields := map[string]any{"stream": CandleStream, "start": at.Unix(), "rows": 0}
+		if hour == 0 {
+			fields["markets"], fields["listed"], fields["not_listed"] = 0, 0, []string{}
+		}
+		if err := firstError(file.note(at, "window", fields), file.finish(), folder.Put(context.Background(), Key(CandleStream, at), file.path)); err != nil {
+			t.Fatal(err)
+		}
+		file.drop()
+	}
+	both("a day whose files name no walk", folder, from, false)
+}
+
+// Kalshi names a field of a candle in one of two ways, by the endpoint. A candle that carries
+// both, as during a change of names, lost the one that the column did not take: it was in no
+// column and not in `extra`.
+func TestACandleWithBothNamesOfAFieldKeepsBoth(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "both.tsv")
+	const candle = `{"end_period_ts":1793700960,"yes_bid":{"open":"0.4000","open_dollars":"0.4100","low_dollars":"0.4000","high_dollars":"0.4300","close_dollars":"0.4200"},` +
+		`"yes_ask":{"open_dollars":"0.4400","low_dollars":"0.4300","high_dollars":"0.4600","close_dollars":"0.4500"},"price":{"open_dollars":null,"close_dollars":null},` +
+		`"volume":12,"volume_fp":"12.50","open_interest":"7.00","open_interest_fp":"7.25"}`
+	line := `1793700000000000001	{"type":"candle","from":"/markets/candlesticks","sent_ms":1793700001000,"ticker":"KXMADEUP-A","msg":` + candle + "}\n"
+	if err := os.WriteFile(path, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, first := frames(t, path, CandleStream)
+	rows := ask(t, append(first, "SELECT * FROM ("+sqlOf(t, "past_candles")+")")...)
+	if len(rows) != 1 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	r := rows[0]
+	// The columns hold the name of the live endpoint, as before.
+	if !sameNumber(r["bid_open"], "0.41") || !sameNumber(r["volume"], "12.5") || !sameNumber(r["open_interest"], "7.25") || !sameNumber(r["ask_open"], "0.44") {
+		t.Errorf("the columns hold %v, %v, %v and %v", r["bid_open"], r["volume"], r["open_interest"], r["ask_open"])
+	}
+	var extra map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(r["extra"].(string)), &extra); err != nil {
+		t.Fatal(err)
+	}
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(candle), &sent); err != nil {
+		t.Fatal(err)
+	}
+	// `yes_bid` is whole in extra, because one of its fields has no column of its own.
+	for _, name := range []string{"volume", "open_interest", "yes_bid"} {
+		if kept, there := extra[name]; !there || !sameJSON(kept, sent[name]) {
+			t.Errorf("%s was sent as %s and no column holds it: extra holds %s", name, sent[name], kept)
+		}
+	}
+	for _, name := range []string{"volume_fp", "open_interest_fp", "yes_ask", "price", "end_period_ts"} {
+		if kept, there := extra[name]; there {
+			t.Errorf("%s is in its columns and in extra: %s", name, kept)
+		}
+	}
+}
+
+// The list of a day's markets comes from `ref_markets`, which apps/lake/reference fills from
+// Kalshi's lists of markets: every market that was open on that day and ever traded. It reads
+// the columns of ../reference/sql/ref_markets.sql, so that file makes the table of this test.
+func TestTheListOfADaysMarketsNamesEveryMarketThatWasOpenAndEverTraded(t *testing.T) {
+	market := func(recv int, ticker, open, close, volume string) string {
+		return fmt.Sprintf(`%d	{"type":"market","from":"/markets","sent_ms":0,"msg":{"ticker":%q,"open_time":%s,"close_time":%s,"volume_fp":%s}}`, recv, ticker, open, close, volume)
+	}
+	lines := []string{
+		market(1, "KXMADEUP-OPEN-ALL-DAY", `"2026-10-01T00:00:00Z"`, `"2026-12-01T00:00:00Z"`, `"12.00"`),
+		market(2, "KXMADEUP-CLOSED-AT-MIDNIGHT", `"2026-10-01T00:00:00Z"`, `"2026-11-03T00:00:00Z"`, `"1.00"`),
+		market(3, "KXMADEUP-CLOSED-THE-DAY-BEFORE", `"2026-10-01T00:00:00Z"`, `"2026-11-02T23:59:59Z"`, `"1.00"`),
+		market(4, "KXMADEUP-OPENED-IN-THE-LAST-SECOND", `"2026-11-03T23:59:59Z"`, `"2026-11-09T00:00:00Z"`, `"0.01"`),
+		market(5, "KXMADEUP-OPENED-THE-DAY-AFTER", `"2026-11-04T00:00:00Z"`, `"2026-11-09T00:00:00Z"`, `"5.00"`),
+		market(6, "KXMADEUP-NEVER-TRADED", `"2026-10-01T00:00:00Z"`, `"2026-12-01T00:00:00Z"`, `"0.00"`),
+		// Two versions: it traded later, and Kalshi closed it early. The widest of both counts.
+		market(7, "KXMADEUP-TWO-VERSIONS", `"2026-10-01T00:00:00Z"`, `"2026-11-20T00:00:00Z"`, `"0.00"`),
+		market(8, "KXMADEUP-TWO-VERSIONS", `"2026-10-01T00:00:00Z"`, `"2026-11-01T00:00:00Z"`, `"3.00"`),
+		// Two versions: Kalshi moved the opening behind the day. The earliest counts.
+		market(10, "KXMADEUP-TWO-OPENINGS", `"2026-11-02T00:00:00Z"`, `"2026-11-20T00:00:00Z"`, `"3.00"`),
+		market(11, "KXMADEUP-TWO-OPENINGS", `"2026-11-05T00:00:00Z"`, `"2026-11-20T00:00:00Z"`, `"3.00"`),
+		// What cannot be read is asked for, not left out.
+		market(9, "KXMADEUP-WITHOUT-TIMES-OR-VOLUME", `null`, `null`, `null`),
+	}
+	path := filepath.Join(t.TempDir(), "markets.tsv")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reference, err := os.ReadFile(filepath.Join("..", "reference", "sql", "ref_markets.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, first := frames(t, path, "markets")
+	rows := ask(t, first[0], "CREATE TABLE ref_markets ENGINE = Memory AS SELECT * FROM ("+string(reference)+")",
+		"SET param_day = '2026-11-03'", sqlOf(t, "day_markets"))
+	var got []string
+	for _, r := range rows {
+		got = append(got, r["ticker"].(string))
+	}
+	want := []string{"KXMADEUP-CLOSED-AT-MIDNIGHT", "KXMADEUP-OPEN-ALL-DAY", "KXMADEUP-OPENED-IN-THE-LAST-SECOND", "KXMADEUP-TWO-OPENINGS", "KXMADEUP-TWO-VERSIONS", "KXMADEUP-WITHOUT-TIMES-OR-VOLUME"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the list of 3 November names\n%v, want\n%v", got, want)
 	}
 }
 
@@ -482,10 +694,33 @@ func TestTradesThatWereDownloadedBeforeTheLakeBecomeExactRows(t *testing.T) {
 	}
 }
 
-// Both ways into `trades` have to give the columns of apps/lake/sql/trades.sql, in its order
-// and with its types, or one table cannot hold them.
-func TestRowsOfTradesHaveTheColumnsOfTheTapesTrades(t *testing.T) {
+// Both ways into `trades` and into `notes` have to give the columns of ../sql/trades.sql and
+// ../sql/notes.sql, the tape's, in their order and with their types, or one table cannot hold
+// them. Both are asked here, so a change of either side fails this test.
+func TestRowsOfTradesAndNotesHaveTheColumnsOfTheTapes(t *testing.T) {
+	tape := func(name string) string {
+		data, err := os.ReadFile(filepath.Join("..", "sql", name+".sql"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSuffix(strings.TrimSpace(string(data)), ";")
+	}
 	_, first := frames(t, "testdata/past-trades.tsv", TradeStream)
+	columns := func(statements ...string) []string {
+		var got []string
+		for _, r := range ask(t, statements...) {
+			got = append(got, fmt.Sprint(r["name"], " ", r["type"]))
+		}
+		return got
+	}
+	for table, file := range map[string]string{"trades": "past_trades", "notes": "past_notes"} {
+		got := columns(append(first, "DESCRIBE (SELECT * FROM ("+sqlOf(t, file)+"))")...)
+		want := columns(first[0], tape("frames"), "DESCRIBE (SELECT * FROM ("+tape(table)+"))")
+		if len(want) < 10 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s.sql gives the columns\n%s\nand ../sql/%s.sql the columns\n%s", file, strings.Join(got, "\n"), table, strings.Join(want, "\n"))
+		}
+	}
+	// The types of `trades`, written out once: the test above would pass if both sides lost a column.
 	rows := ask(t, append(first, "DESCRIBE (SELECT * FROM ("+sqlOf(t, "past_trades")+"))")...)
 	want := []string{
 		"recv_ns UInt64", "node String", "src_key String", "src_line UInt32", "ts_ms Int64", "sent_ms Int64", "extra String",

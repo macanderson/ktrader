@@ -27,7 +27,7 @@ A market that a rule's family claims never goes to the model, with or without a 
 | `model`  | the model says so                                                                       | what the model says                                         |
 
 No rule names a Kalshi series: they read titles, rules, strikes and the event's `product_metadata`.
-`sealed.go` is the one file that names series: those a plan keeps shut (below).
+The series that are kept shut come from a file at run time (below).
 
 A game's teams fit by the same short name, or by a name: Polymarket writes "Northfield Owls" where Kalshi writes
 "Northfield". A name ties nothing when the longer one adds a word that makes another school (`otherSchool` in
@@ -51,6 +51,7 @@ equals), `family` and `outcome`. A two-way market gives two rows, a winner marke
 
 ```bash
 cd apps/tape
+export MATCH_SEALED=<file>                      # the series that are kept shut (below). Nothing runs without it
 go run ./match/cmd/match run -dir <folder>      # needs no key
 go run ./match/cmd/match check -dir <folder>    # counts the second agent's answers, exit 1 when the proof fails
 ```
@@ -70,22 +71,37 @@ asking and nothing else, and every stored answer keeps its rows. A line of `answ
 is skipped and its pair asked again, and half a line at its end, left by a write that broke off, is cut off.
 
 Flags: `-poly-events` and `-kalshi-events` read saved lists (one event of the API on each line) and ask
-nobody. `-leave-out` names more Kalshi series whose volume the summary does not count.
-
-## Series that are kept shut
-
-`sealed.go` lists the Kalshi series whose numbers a plan keeps unseen until its test has run. Kalshi writes the
-level that a short window has to beat into the event's title, so the words of such a market are numbers too.
-Their rows stay in the list, because a row holds names and times and the recorder needs the tokens. Nothing else
-of them leaves: no pair of them is drawn for the sample, `Describe` gives them no word, no judge is asked about
-them, they are in no `waiting.jsonl`, and their volume is in no sum, with or without a flag. Whoever stores the
-Polymarket rows of these twins has to keep them shut by `kalshi_ticker`.
+nobody. `-leave-out` names more Kalshi series whose volume the summary does not count. It says how
+many series of the lists it left out.
 
 The model is asked only when `MATCH_MODEL_KEY` is set. `MATCH_MODEL` (default in `model/model.go`),
 `MATCH_MODEL_ENDPOINT` and `MATCH_MODEL_EFFORT` mirror `Provider` of `packages/agent/src/provider.ts`.
 Only Anthropic's API is spoken.
 
 Kalshi's short windows are open for minutes, so a list holds their twins only when it is made inside the window.
+
+## Series that are kept shut
+
+Which series these are stands nowhere in this repository. The list is a file, `-sealed <file>` or `MATCH_SEALED`,
+and `run` and `check` refuse to start without one: no list is never "nothing is kept shut" (decision of 1 January
+2027, no ADR number: cloud session). It is the list of `macanderson/ktrader-data`. Its form, with tabs between the
+columns and `#` before a comment:
+
+```
+series	from	opens_when	source
+KXMADEUP15M	2027-01-01T00:00:00Z	<what opens it>	<who says so>
+KXSHUT*	2027-01-01T00:00:00Z	<what opens it>	<who says so>
+```
+
+`*` at the end means every series that begins so. `sealed.go` shuts a series as a whole and does not wait for
+`from`. An error names the number of a wrong line and never its text. Never put a line of the list into this
+repository, a pull request or a log. Tests use made-up series.
+
+Kalshi writes the level that a short window has to beat into the event's title, so the words of such a market are
+numbers too. Of a series on the list the rows stay in `match.jsonl`, because a row holds names and times and the
+recorder needs the tokens. Nothing else of it leaves: no pair is drawn for the sample, `Describe` gives it no word,
+no judge is asked about it, it is in no `waiting.jsonl`, and its volume is in no sum. Whoever stores the Polymarket
+rows of these twins has to keep them shut by `kalshi_ticker`.
 
 ## The proof
 

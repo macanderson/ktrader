@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +27,20 @@ func madePair() match.Pair {
 	}
 }
 
+// madeUpSealed keeps one made-up series shut.
+func madeUpSealed(t *testing.T) *match.SealedList {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sealed.tsv")
+	if err := os.WriteFile(path, []byte("series\tfrom\topens_when\tsource\nKXMADEUP15M\t2027-01-01T00:00:00Z\tits made-up day has come\tnobody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := match.ReadSealed(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
 func standIn(t *testing.T, stop, text string, seen *string) *Judge {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +54,7 @@ func standIn(t *testing.T, stop, text string, seen *string) *Judge {
 		fmt.Fprintf(w, `{"id":"msg_1","type":"message","role":"assistant","model":"stand-in","content":[{"type":"text","text":%s}],"stop_reason":%q,"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":1}}`, said, stop)
 	}))
 	t.Cleanup(server.Close)
-	judge, err := New(Settings{Key: "made-up-key", Endpoint: server.URL, Model: "stand-in"})
+	judge, err := New(Settings{Key: "made-up-key", Endpoint: server.URL, Model: "stand-in", Sealed: madeUpSealed(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,8 +115,15 @@ func TestWithoutAKeyThereIsNoJudge(t *testing.T) {
 func TestNothingIsAskedAboutAMarketThatIsKeptShut(t *testing.T) {
 	var seen string
 	pair := madePair()
-	pair.Kalshi.Ticker = "KXBTC15M-27JUL010359-59"
+	pair.Kalshi.Ticker = "KXMADEUP15M-27JUL010359-59"
 	if verdict, err := standIn(t, "end_turn", `{"kind":"same","yes_outcome":0,"differs":"","blocked":false}`, &seen).Judge(context.Background(), pair); err == nil || seen != "" {
 		t.Fatalf("verdict %+v, error %v, sent %q", verdict, err, seen)
+	}
+	// Without a list nothing is asked about at all.
+	pair = madePair()
+	judge := standIn(t, "end_turn", `{"kind":"same","yes_outcome":0,"differs":"","blocked":false}`, &seen)
+	judge.sealed = nil
+	if verdict, err := judge.Judge(context.Background(), pair); err == nil || seen != "" {
+		t.Fatalf("without a list: verdict %+v, error %v, sent %q", verdict, err, seen)
 	}
 }
