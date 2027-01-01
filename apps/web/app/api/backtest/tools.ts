@@ -40,6 +40,7 @@ export async function backtestTools(): Promise<BacktestTools> {
     store: getDocuments(),
     database: getDb,
     viewer: await getViewer(),
+    caller: "person",
     now: () => Date.now(),
     newId: randomUUID,
   }

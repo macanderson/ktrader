@@ -56,7 +56,8 @@ export const deployedCommit = (
 /**
  * The storage for the request at hand, and which of the two bots from before the list it
  * is about. A route passes on whom it let in. A page passes nobody, and then only the owner gets it: anybody else is sent to the
- * sign-in page. Call `await connection()` first in a page.
+ * sign-in page. Call `await connection()` first in a page. Only `openTools` of the
+ * capabilities makes an agent of who asks.
  */
 export async function botTools(
   side: BotSide,
@@ -74,6 +75,7 @@ export async function botTools(
   return {
     sample: null,
     viewer: { ...(knownViewer ?? (await getViewer())), side },
+    caller: "person",
     store: getDocuments(),
     openDb: getDb,
     commit: deployedCommit(),

@@ -16,13 +16,23 @@ import {
 } from "@ktrader/live/testing/strategies"
 import { summarizeDays } from "@ktrader/core/sim/stats"
 import { DOLLAR } from "@ktrader/core/units"
-import { beforeEach, describe, expect, it } from "vitest"
+import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { BotSide } from "../../app/bot/side"
 import { publishSample, sampleDays } from "../../lib/backtest/testing"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { type Asker, forModel, invoke } from "./invoke"
+
+/** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */
+const seal = vi.hoisted(() => ({ result: "made up" as string | null }))
+vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
+  get JANUARY_TEST_RESULT() {
+    return seal.result
+  },
+}))
+beforeEach(() => void (seal.result = "made up"))
 
 const DAY = 24 * 3_600_000
 const TODAY = Math.floor(NOW / DAY) * DAY
@@ -429,6 +439,16 @@ describe("strategy_read", () => {
     expect(await read(`version:${other?.id ?? ""}`)).toMatchObject({
       results: { nightlyTests: [{ none: "No night has tested it yet" }] },
     })
+    // The night read the sealed days, so none of its numbers is told while they are shut.
+    seal.result = null
+    const shut = await read(`version:${tested.id}`)
+    expect(shut).toMatchObject({
+      sealed: SEALED_WORDS,
+      results: {
+        nightlyTests: [{ series: "KXBTC15M", cannotBeTested: SEALED_WORDS }],
+      },
+    })
+    expect(JSON.stringify(shut)).not.toContain("centsAContractAfterFees")
     expect(
       await invoke("strategy_read", { strategy: "version:gone@1" }, asker)
     ).toMatchObject({ ok: false, refusal: { reason: "no_such_strategy" } })
@@ -502,4 +522,10 @@ it("says of a strategy whether it improves, and week by week what it made", asyn
       differenceCents: -20,
     },
   })
+
+  seal.result = null
+  const shut = await kindOf("KXBTC15M", { most: 200 })
+  expect(shut?.bestFirst.find((one) => one.ref === ref)?.trend).toBe(
+    "too early to say"
+  )
 })
