@@ -171,6 +171,16 @@ const MOST = {
   contractsOfATrade: 2_147_483_647,
   seconds: Number.MAX_SAFE_INTEGER / 1_000,
 } as const
+
+/**
+ * What the settings page refuses as well. Without it a finer number would be rounded when saved,
+ * and the log of changes would name another one than was kept.
+ */
+const inHundredths = (number: z.ZodNumber) =>
+  number.refine(
+    (value) => Number(value.toFixed(2)) === value,
+    "Enter at most 2 digits after the point."
+  )
 const amount = (what: string) =>
   z
     .number()
@@ -1356,13 +1366,26 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
+      "Changes the bankroll that suggestions are sized for, the share of the Kelly stake they take, the largest trade they suggest, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
-        bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
-        risk: z.enum(["careful", "standard"]).optional(),
+        bankrollDollars: inHundredths(
+          z.number().positive().max(MOST.dollars)
+        ).optional(),
+        kellySharePercent: inHundredths(
+          z
+            .number()
+            .min(0.01)
+            .max(Number.MAX_SAFE_INTEGER / 100)
+        )
+          .optional()
+          .describe("Percent of the Kelly stake. 100 is the whole stake."),
+        maxTradeDollars: inHundredths(z.number().min(0.01).max(MOST.dollars))
+          .nullable()
+          .optional()
+          .describe("A larger suggestion is cut to this. Null for no cap."),
         falseAlarms: z
           .enum(FALSE_ALARM_CHOICES)
           .optional()
@@ -1372,10 +1395,8 @@ export const CAPABILITIES = {
         mailWhenInDoubt: z.boolean().optional(),
       })
       .refine(
-        ({ bankrollDollars, risk, falseAlarms, mailWhenInDoubt }) =>
-          [bankrollDollars, risk, falseAlarms, mailWhenInDoubt].some(
-            (one) => one !== undefined
-          ),
+        (given) =>
+          Object.values<unknown>(given).some((one) => one !== undefined),
         "Give at least one setting."
       ),
   }),
