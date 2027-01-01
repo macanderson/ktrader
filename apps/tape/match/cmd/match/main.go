@@ -121,7 +121,10 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if *sample > 0 {
-		drawn := match.Describe(match.Sample(result.Rows, *sample, *seed, sealed), polys, kalshis, sealed)
+		drawn, err := match.Draw(result.Rows, *sample, *seed, polys, kalshis, sealed)
+		if err != nil {
+			return err
+		}
 		if err := match.WriteJSONL(filepath.Join(*dir, "sample.jsonl"), drawn); err != nil {
 			return err
 		}
@@ -147,6 +150,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("rows: %d, tokens to record: %d\n", len(result.Rows), len(match.AssetIDs(result.Rows)))
 	fmt.Printf("candidates: %d asked now, %d wait for a judge (waiting.jsonl), of them %d that the judge could not answer\n", result.Asked, len(result.Waiting), result.Failed)
+	if result.Undecided > 0 {
+		fmt.Printf("tokens without a row because the judge gave them several twins: %d\n", result.Undecided)
+	}
 
 	// VolumeShare leaves out every series that is kept shut by itself. The flag names more.
 	leftOut := map[string]bool{}
@@ -193,13 +199,17 @@ func check(args []string) error {
 	if err != nil {
 		return err
 	}
-	checks, err := match.ReadJSONL[match.Checked](filepath.Join(*dir, "checked.jsonl"))
-	if err != nil {
-		return fmt.Errorf("%w. The second agent writes one line for each pair of sample.jsonl: condition_id, kalshi_ticker, holds, blocked, note, by", err)
-	}
 	all, err := match.ReadJSONL[match.Row](filepath.Join(*dir, "match.jsonl"))
 	if err != nil {
 		return err
+	}
+	sample, list, err := match.Tied(drawn, all, sealed)
+	if err != nil {
+		return err
+	}
+	checks, err := match.ReadJSONL[match.Checked](filepath.Join(*dir, "checked.jsonl"))
+	if err != nil {
+		return fmt.Errorf("%w. The second agent writes one line for each pair of sample.jsonl: list, condition_id, kalshi_ticker, holds, blocked, note, by", err)
 	}
 	// A family counts as there when it has a pair that can be drawn: Sample draws none of a market that is kept shut.
 	have := map[string]bool{}
@@ -212,12 +222,16 @@ func check(args []string) error {
 	for family := range have {
 		families = append(families, family)
 	}
-	sample := make([]match.Row, 0, len(drawn))
-	for _, d := range drawn {
-		sample = append(sample, d.Row)
-	}
-	tally := match.Score(sample, checks)
+	tally := match.Score(sample, list, checks)
 	fmt.Printf("pairs %d, unchecked %d, unsigned %d, blocked %d, same %d of %d hold, near %d of %d hold\n", tally.Pairs, tally.Unchecked, tally.Unsigned, tally.Blocked, tally.SameHold, tally.Same, tally.NearHold, tally.Near)
+	names := make([]string, 0, len(tally.Signed))
+	for name := range tally.Signed {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Printf("signed by %q: %d. It may not be who wrote the rules\n", name, tally.Signed[name])
+	}
 	if problems := tally.Problems(match.SampleSize, families); len(problems) > 0 {
 		return fmt.Errorf("%s", strings.Join(problems, "\n"))
 	}

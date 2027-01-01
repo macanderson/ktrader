@@ -10,11 +10,14 @@ studies: no order ever goes there.
 
 ## Three ways, in this order
 
-| Step       | File                                          | What it does                                                                                                                                                                                                                         |
-| ---------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Never      | `never.go`                                    | War and attacks, killing and death, assassination, terror, hostages, sexual content, suicide, slurs: by words and by Polymarket's tags, on both venues, before everything else. Sports count as sports, combat sports too            |
-| Rules      | `updown.go`, `level.go`, `game.go`, `temp.go` | Families that need no judgement. Each rule sorts both venues' markets into buckets and pairs inside one. `match.go` holds the `rule` type and runs them                                                                              |
-| Candidates | `candidates.go`, `answers.go`, `model/`       | The rest: a close within 3 days and half of the words in common, then a model says `same`, `near` or `no`. The answer is stored in `answers.jsonl` and never asked twice. The model's own check for a blocked topic is the last word |
+| Step       | File                                          | What it does                                                                                                                                                                                                                                                                                       |
+| ---------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Never      | `never.go`                                    | War and attacks, killing and death, assassination, terror, hostages, sexual content, suicide, slurs: by words and by Polymarket's tags, on both venues, before everything else. Sports count as sports, combat sports too: `sportStems`, `sportWords` and `sportPhrases` hold only outside of them |
+| Rules      | `updown.go`, `level.go`, `game.go`, `temp.go` | Families that need no judgement. Each rule sorts both venues' markets into buckets and pairs inside one. `match.go` holds the `rule` type and runs them                                                                                                                                            |
+| Candidates | `candidates.go`, `answers.go`, `model/`       | The rest: a close within 3 days and half of the words in common, then a model says `same`, `near` or `no`. The answer is stored in `answers.jsonl` and never asked twice. The model's own check for a blocked topic is the last word                                                               |
+
+A token has one twin, or none: of several that a rule finds none is kept, and of several that a judge finds only the
+one that is `same`, when just one is (`oneTwin` in `match.go`). `run` prints how many tokens that left without a row.
 
 A market that a rule's family claims never goes to the model, with or without a twin.
 
@@ -23,7 +26,7 @@ A market that a rule's family claims never goes to the model, with or without a 
 | `updown` | the coin, the start and the length of the window agree                                  | `near`: Chainlink's average there, CF Benchmarks' here      |
 | `level`  | the coin, the moment and the price agree, "above" only                                  | `near`: a Binance candle there, CF Benchmarks' average here |
 | `game`   | the league, the day, both teams and the bet agree: winner, draw, spread at a half point | `same`                                                      |
-| `temp`   | the city, the day, highest or lowest, and the whole degrees agree                       | `near`: another weather station                             |
+| `temp`   | the city, the day, highest or lowest, and the whole degrees agree                       | `near`: hourly reports there, the climate report here       |
 | `model`  | the model says so                                                                       | what the model says                                         |
 
 No rule names a Kalshi series: they read titles, rules, strikes and the event's `product_metadata`.
@@ -106,10 +109,12 @@ rows of these twins has to keep them shut by `kalshi_ticker`.
 ## The proof
 
 `check.go`. A second agent that did not write the rules reads `sample.jsonl` and writes `checked.jsonl`, one
-line for each pair: `{"condition_id", "kalshi_ticker", "holds", "blocked", "note", "by"}`. `match check`
-fails unless all 300 are answered and signed in `by`, every family of the list was drawn, at least 98% of the
+line for each pair: `{"list", "condition_id", "kalshi_ticker", "holds", "blocked", "note", "by"}`, with `list` copied
+from the pair. `match check` fails unless the sample is the draw from exactly this `match.jsonl` (`Tied`), all 300
+pairs are answered for this `list` and signed in `by`, every family of the list was drawn, at least 98% of the
 `same` pairs hold, at least 98% of the `near` pairs hold (the spec names `same`; a `near` row with the sides the
-wrong way round is as wrong) and none is a blocked topic. `run` prints the share of Kalshi's traded volume with
+wrong way round is as wrong) and none is a blocked topic. It prints who signed: no code can know that this was not
+the writer of the rules. Every run replaces the list and the sample, so a proof has a folder of its own. `run` prints the share of Kalshi's traded volume with
 a twin, in contracts with their hundredths, and says how many volumes it could not read. The lists, the sample
 and the share are data of the venues: they stay out of this repository.
 
@@ -117,8 +122,9 @@ and the share are data of the venues: they stay out of this repository.
 
 - Two games of the same teams in one league on one day cannot be told apart and are not paired.
 - Totals (over and under) are not paired: no rule reads Kalshi's wording of them yet.
-- Price ranges of coins, hourly windows and leagues outside `leagues` in `game.go` go to the candidates.
-- A level pairs only when both venues settle at the same moment. Daily levels settle hours apart and are no twins.
+- Price ranges of coins, hourly up or down and leagues outside `leagues` in `game.go` go to the candidates.
+- A level pairs only when both venues settle at the same moment and a strike of Kalshi is one of Polymarket's. Hourly
+  levels do. Polymarket's daily level settles at noon in New York, so it has a twin only while Kalshi lists that hour.
 - The never list errs to the side of keeping out: a film with a war in its name stays out too. It is a list of
   words and cannot know every one: among the candidates the model's own `blocked` is the last guard.
 - A team's name that fits two teams of the other venue ties nothing, and neither does a name that one venue

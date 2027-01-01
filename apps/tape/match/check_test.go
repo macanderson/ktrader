@@ -2,6 +2,7 @@ package match
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -63,7 +64,7 @@ func TestTheSampleDrawsThreeHundredPairsOverAllFamilies(t *testing.T) {
 func checksOf(sample []Row, holds func(i int, r Row) bool) []Checked {
 	var checks []Checked
 	for i, r := range sample {
-		checks = append(checks, Checked{ConditionID: r.ConditionID, KalshiTicker: r.KalshiTicker, Holds: holds(i, r), By: "second agent"})
+		checks = append(checks, Checked{ConditionID: r.ConditionID, KalshiTicker: r.KalshiTicker, Holds: holds(i, r), By: "second agent", List: "the list"})
 	}
 	return checks
 }
@@ -71,7 +72,7 @@ func checksOf(sample []Row, holds func(i int, r Row) bool) []Checked {
 func TestTheProofNeedsNinetyEightPercentOfSameAndNoBlockedTopic(t *testing.T) {
 	sample := Sample(allFamilies(), SampleSize, 7, madeUpSealed(t))
 	all := checksOf(sample, func(int, Row) bool { return true })
-	if problems := Score(sample, all).Problems(SampleSize, Families); len(problems) != 0 {
+	if problems := Score(sample, "the list", all).Problems(SampleSize, Families); len(problems) != 0 {
 		t.Fatalf("a sample where everything holds: %v", problems)
 	}
 
@@ -86,10 +87,10 @@ func TestTheProofNeedsNinetyEightPercentOfSameAndNoBlockedTopic(t *testing.T) {
 			return true
 		})
 	}
-	if tally := Score(sample, wrong(2)); tally.Same != 107 || len(tally.Problems(SampleSize, Families)) != 0 {
+	if tally := Score(sample, "the list", wrong(2)); tally.Same != 107 || len(tally.Problems(SampleSize, Families)) != 0 {
 		t.Fatalf("2 wrong of %d `same`: %v", tally.Same, tally.Problems(SampleSize, Families))
 	}
-	if problems := Score(sample, wrong(3)).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "104 of 107") {
+	if problems := Score(sample, "the list", wrong(3)).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "104 of 107") {
 		t.Fatalf("3 wrong of 107 `same` is under 98%%: %v", problems)
 	}
 	// The spec's 98% names `same`. A `near` row with the sides the wrong way round is as wrong, so the `near`
@@ -104,23 +105,23 @@ func TestTheProofNeedsNinetyEightPercentOfSameAndNoBlockedTopic(t *testing.T) {
 			return true
 		})
 	}
-	if tally := Score(sample, nearWrong(3)); tally.Near != 193 || len(tally.Problems(SampleSize, Families)) != 0 {
+	if tally := Score(sample, "the list", nearWrong(3)); tally.Near != 193 || len(tally.Problems(SampleSize, Families)) != 0 {
 		t.Fatalf("3 wrong of %d `near`: %v", tally.Near, tally.Problems(SampleSize, Families))
 	}
-	if problems := Score(sample, nearWrong(4)).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "189 of 193 `near`") {
+	if problems := Score(sample, "the list", nearWrong(4)).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "189 of 193 `near`") {
 		t.Fatalf("4 wrong of 193 `near` is under 98%%: %v", problems)
 	}
 
 	blocked := checksOf(sample, func(int, Row) bool { return true })
 	blocked[17].Blocked = true
-	if problems := Score(sample, blocked).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "blocked topic") {
+	if problems := Score(sample, "the list", blocked).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "blocked topic") {
 		t.Fatalf("one blocked topic: %v", problems)
 	}
-	if problems := Score(sample, all[:290]).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "10 pairs have no answer") {
+	if problems := Score(sample, "the list", all[:290]).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "10 pairs have no answer") {
 		t.Fatalf("ten unchecked: %v", problems)
 	}
 	small := Sample(madeRows("game", Same, 120), SampleSize, 7, madeUpSealed(t))
-	problems := Score(small, checksOf(small, func(int, Row) bool { return true })).Problems(SampleSize, Families)
+	problems := Score(small, "the list", checksOf(small, func(int, Row) bool { return true })).Problems(SampleSize, Families)
 	if len(problems) != 2 || !strings.Contains(problems[0], "120 pairs, not 300") || !strings.Contains(problems[1], "level, model, temp, updown") {
 		t.Fatalf("a sample of one family: %v", problems)
 	}
@@ -174,14 +175,14 @@ func TestTheProofCountsNearPairsAndWhoChecked(t *testing.T) {
 	families := []string{"updown", "temp", "level"}
 
 	noneHolds := checksOf(sample, func(int, Row) bool { return false })
-	problems := Score(sample, noneHolds).Problems(SampleSize, families)
+	problems := Score(sample, "the list", noneHolds).Problems(SampleSize, families)
 	if len(problems) != 1 || !strings.Contains(problems[0], "0 of 300 `near`") {
 		t.Fatalf("no `near` pair holds: %v", problems)
 	}
 
 	unsigned := checksOf(sample, func(int, Row) bool { return true })
 	unsigned[3].By, unsigned[9].By = "", "  "
-	problems = Score(sample, unsigned).Problems(SampleSize, families)
+	problems = Score(sample, "the list", unsigned).Problems(SampleSize, families)
 	if len(problems) != 1 || !strings.Contains(problems[0], "2 answers name nobody") {
 		t.Fatalf("two answers without a checker: %v", problems)
 	}
@@ -195,13 +196,15 @@ func TestTheVolumeShareSaysWhatItCouldNotRead(t *testing.T) {
 		{Ticker: "KXA-3", Volume24h: "199.99"},
 		{Ticker: "KXA-4", Volume24h: "0.01"},
 		{Ticker: "KXA-5", Volume24h: ""},
+		// Nobody trades less than nothing.
+		{Ticker: "KXA-6", Volume24h: "-5.00"},
 	}
 	share := VolumeShare(kalshis, []Row{{KalshiTicker: "KXA-3"}}, func(k Kalshi) string { return k.Volume24h }, madeUpSealed(t), nil)
-	if share.Markets != 5 || share.Unread != 2 || share.All != 20000 || share.Twin != 19999 || share.BasisPoints() != 10000 {
+	if share.Markets != 6 || share.Unread != 3 || share.All != 20000 || share.Twin != 19999 || share.BasisPoints() != 10000 {
 		t.Fatalf("%+v, %d basis points", share, share.BasisPoints())
 	}
 	// 199.99 of 200.00 is 99.995%: 100.00% to the nearest hundredth, with the contracts as they are.
-	want := "100.00% (199.99 of 200.00 contracts, 1 of 5 markets). The volume of 2 markets could not be read and is in neither sum"
+	want := "100.00% (199.99 of 200.00 contracts, 1 of 6 markets). The volume of 3 markets could not be read and is in neither sum"
 	if got := share.String(); got != want {
 		t.Fatalf("printed %q, want %q", got, want)
 	}
@@ -248,5 +251,60 @@ func TestNothingOfAMarketThatIsKeptShutLeavesTheList(t *testing.T) {
 	share := VolumeShare(kalshis, rows, func(k Kalshi) string { return k.Volume24h }, madeUpSealed(t), nil)
 	if share.Markets != 2 || share.All != 200000 || share.Twin != 100000 {
 		t.Fatalf("%+v: the volume of a series that is kept shut is counted", share)
+	}
+}
+
+// A sample proves the list that it was drawn from, and no other.
+func TestASampleIsTiedToItsList(t *testing.T) {
+	sealed := madeUpSealed(t)
+	all := allFamilies()
+	sample, err := Draw(all, SampleSize, 7, nil, nil, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, list, err := Tied(sample, all, sealed)
+	if err != nil || len(rows) != SampleSize || list == "" {
+		t.Fatalf("its own list: %d rows, error %v", len(rows), err)
+	}
+
+	// One row more, and one row that says something else: both are other lists, also where no drawn pair changed.
+	drawn := map[string]bool{}
+	for _, r := range rows {
+		drawn[r.ConditionID] = true
+	}
+	turned := slices.Clone(all)
+	for i := range turned {
+		if !drawn[turned[i].ConditionID] {
+			turned[i].Kind = Near
+			turned[i].Differs = "Made up."
+			break
+		}
+	}
+	for name, other := range map[string][]Row{
+		"a row more": append(slices.Clone(all), madeRows("game", Same, 901)[1800:]...), "a row that changed": turned, "an empty list": nil,
+	} {
+		if _, _, err := Tied(sample, other, sealed); err == nil || !strings.Contains(err.Error(), "not drawn from this match.jsonl") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Rows that were chosen and not drawn.
+	chosen := slices.Clone(sample)
+	chosen[0], chosen[1] = chosen[1], chosen[0]
+	if _, _, err := Tied(chosen, all, sealed); err == nil || !strings.Contains(err.Error(), "seed 7") {
+		t.Errorf("a sample that the seed does not draw: %v", err)
+	}
+
+	// An answer to the same pair in another list is no answer here.
+	checks := checksOf(rows, func(int, Row) bool { return true })
+	for i := range checks {
+		checks[i].List = list
+	}
+	checks[4].List = "another list"
+	tally := Score(rows, list, checks)
+	if tally.Unchecked != 1 || tally.Stale != 1 || tally.Signed["second agent"] != SampleSize-1 {
+		t.Fatalf("%d unchecked, %d stale, signed %v", tally.Unchecked, tally.Stale, tally.Signed)
+	}
+	if problems := tally.Problems(SampleSize, Families); len(problems) != 2 || !strings.Contains(problems[1], "`list`") {
+		t.Fatalf("an answer to another list: %v", problems)
 	}
 }

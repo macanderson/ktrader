@@ -158,6 +158,8 @@ type Result struct {
 	// Failed counts candidates on which the judge gave an error or an answer that Verdict.Valid refuses.
 	// They are in Waiting and are asked again in the next run.
 	Failed int
+	// Undecided counts the Polymarket tokens that a judge gave several twins, with no row for any of them (`oneTwin`).
+	Undecided int
 	// Waiting are candidates that nobody has judged yet.
 	Waiting []Pair
 	// Asked counts the questions this run put to the judge.
@@ -201,6 +203,7 @@ func Run(ctx context.Context, in Input) (Result, error) {
 	rows, rest := byRules(polys, kalshis)
 	out.Rows = rows
 
+	var judged []Row
 	var stopped error
 	failedInARow := 0
 	for _, pair := range Candidates(rest, asked) {
@@ -236,8 +239,10 @@ func Run(ctx context.Context, in Input) (Result, error) {
 			// further answer would be paid for again in the next run.
 			stopped = in.Answers.Put(pair, verdict)
 		}
-		out.Rows = append(out.Rows, verdict.rows(pair)...)
+		judged = append(judged, verdict.rows(pair)...)
 	}
+	judged, out.Undecided = oneTwin(judged)
+	out.Rows = append(out.Rows, judged...)
 	sortRows(out.Rows)
 	return out, stopped
 }
@@ -290,6 +295,37 @@ func byRules(polys []Poly, kalshis []Kalshi) (rows []Row, rest []Poly) {
 		}
 	}
 	return rows, rest
+}
+
+// oneTwin keeps one twin for each token, as byRules does. A judge sees one pair at a time, so it can find several
+// Kalshi markets for one token, and a join over the list would count that token's prices once for each. If
+// exactly one of them is `same`, that is the twin and the `near` ones go. Otherwise it is a guess, and a guess is
+// worse than no row. undecided counts the tokens that are left without one.
+//
+// A candidate that still waits is no twin yet: a row can go when its answer comes, and the list is whole anew on
+// every run.
+func oneTwin(rows []Row) (kept []Row, undecided int) {
+	type count struct{ all, same int }
+	twins := map[string]count{}
+	for _, row := range rows {
+		c := twins[row.AssetID]
+		c.all++
+		if row.Kind == Same {
+			c.same++
+		}
+		twins[row.AssetID] = c
+	}
+	for _, row := range rows {
+		if c := twins[row.AssetID]; c.all == 1 || (c.same == 1 && row.Kind == Same) {
+			kept = append(kept, row)
+		}
+	}
+	for _, c := range twins {
+		if c.all > 1 && c.same != 1 {
+			undecided++
+		}
+	}
+	return kept, undecided
 }
 
 // span is the time in which a pair can be open on both venues: from the later open to Kalshi's planned close.
