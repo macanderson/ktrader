@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -163,6 +165,44 @@ func (a *Answers) Get(pair Pair) (Verdict, bool) {
 	defer a.mu.Unlock()
 	v, ok := a.known[pair.Key()]
 	return v, ok
+}
+
+// Len is how many pairs have an answer.
+func (a *Answers) Len() int {
+	if a == nil {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.known)
+}
+
+// pairs are the pairs with an answer of which both markets are given, in the order of the markets.
+func (a *Answers) pairs(polys []Poly, kalshis []Kalshi) []Pair {
+	if a.Len() == 0 {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	twins := map[string][]string{}
+	for key := range a.known {
+		condition, ticker, _ := strings.Cut(key, "|")
+		twins[condition] = append(twins[condition], ticker)
+	}
+	byTicker := make(map[string]Kalshi, len(kalshis))
+	for _, k := range kalshis {
+		byTicker[k.Ticker] = k
+	}
+	var found []Pair
+	for _, p := range polys {
+		slices.Sort(twins[p.ConditionID])
+		for _, ticker := range twins[p.ConditionID] {
+			if k, listed := byTicker[ticker]; listed {
+				found = append(found, Pair{Poly: p, Kalshi: k})
+			}
+		}
+	}
+	return found
 }
 
 // Put stores a verdict at once, so a run that breaks off has paid for nothing twice.

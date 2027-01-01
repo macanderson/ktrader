@@ -148,6 +148,9 @@ type Input struct {
 	Judge Judge
 	// Before is the last run's match.jsonl. Nil for a first run: then nothing can be taken back.
 	Before []Row
+	// Quick looks for no candidates, which takes most of a run's time, and asks no judge. Of the pairs that are no
+	// rule's it takes those that have a stored answer, so the rows are as whole as those of any run.
+	Quick bool
 }
 
 // Result is what one run found.
@@ -211,7 +214,11 @@ func Run(ctx context.Context, in Input) (Result, error) {
 	var judged []Row
 	var stopped error
 	failedInARow := 0
-	for _, pair := range Candidates(rest, asked) {
+	pairs := Candidates
+	if in.Quick {
+		pairs, in.Judge = in.Answers.pairs, nil
+	}
+	for _, pair := range pairs(rest, asked) {
 		verdict, known := in.Answers.Get(pair)
 		if !known {
 			if stopped == nil {
