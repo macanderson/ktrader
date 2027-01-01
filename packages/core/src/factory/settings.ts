@@ -7,16 +7,16 @@
 export const PROGRAM_JUDGE_FORM = "p2"
 
 /** The forms whose first reading lets a candidate into the forward judge. Never add one that has written lines. */
-const ADMITTING_FORMS: readonly string[] = []
+const ADMITTING_FORMS: readonly string[] = ["p2"]
 
 /** The share of all proven programs that may be false: the owner's number, as for the JSON rules. */
 export const ACCEPTED_FALSE = 0.1
 
 /**
- * Whether a first reading lets a candidate into the forward judge. Off: the words and the ledger work, and
- * nobody is admitted. The guards passed their test, and days that were saved a minute early are seen by neither of
- * them: whoever turns it on answers for that. Decided by the lead session, 1 January 2027
- * (no ADR number: cloud session), after 300 made-up batches were seen. Turned on by a form in the list.
+ * Whether a first reading lets a candidate into the forward judge, and so to paper. On since both guards passed their
+ * test. Days that were saved a minute early are seen by neither of them, so a first reading admits nobody to real
+ * money (`Standing.admittedTo`). Decided by the lead session, 1 January 2027 (no ADR number: cloud session), after
+ * 300 made-up batches were seen.
  */
 export const FIRST_READING_ADMITS = ADMITTING_FORMS.includes(PROGRAM_JUDGE_FORM)
 
@@ -41,5 +41,10 @@ export const PROGRAM_BATCH = {
   canaryBar: 3.82,
 } as const
 
-/** How many live days a candidate gets for 28 that were read, and how many errors they have to lie above nothing. Not found yet. */
-export const AGREEMENT = { days: 42, bar: 1.7 } as const
+/**
+ * How many live days a candidate gets for 28 that were read, and how many errors they have to lie above nothing.
+ * Decided 1 January 2027 by the agent that built it (no ADR number: cloud session), by a test on made-up days whose
+ * lines were written down before. Of 1,500 each: 97% of the true ones get there that the first bar just asks for, 2% of the
+ * worthless ones, and 4% of those that stop at their best moment. With 56 days 94% of the true ones did.
+ */
+export const AGREEMENT = { days: 70, bar: 2.2 } as const

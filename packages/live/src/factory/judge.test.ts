@@ -484,11 +484,17 @@ describe("the first reading", () => {
     ])
   })
 
-  it("admits nobody at all as the judge is set, and a later judge lets none of them in", async () => {
-    expect(FIRST_READING_ADMITS).toBe(false)
+  it("admits to paper as the judge is set, and no further", () => {
+    expect(FIRST_READING_ADMITS).toBe(true)
+    expect(
+      bookOf([...base.lines, ...first], BOOK).candidates.get("leader")
+    ).toMatchObject({ state: "passed", place: 1, admittedTo: "paper" })
+  })
+
+  it("admits nobody while it is switched off, and a later judge lets none of them in", async () => {
     const line = started(base.now - 1, ["leader"], days)
     const read = await readFirst(
-      { ...base, lines: [...base.lines, line], admits: FIRST_READING_ADMITS },
+      { ...base, lines: [...base.lines, line], admits: false },
       line.at
     )
     const { candidates } = bookOf([...base.lines, line, ...read], BOOK)
