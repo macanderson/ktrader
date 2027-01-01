@@ -18,6 +18,7 @@ import {
   isMoment,
   isText,
   listOf,
+  orMissing,
   orNull,
   shape,
 } from "@ktrader/db/check"
@@ -102,6 +103,7 @@ const isWake = shape<ShepherdWake>({
         text: isText,
       })
     ),
+    research: orMissing(isText),
   }),
   tries: isCount,
   brief: listOf(shape<BriefPart>({ ...askedTool, text: isText })),

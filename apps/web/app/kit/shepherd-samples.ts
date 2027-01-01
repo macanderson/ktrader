@@ -4,7 +4,7 @@ import { SAMPLE_NOW } from "./samples"
 
 const HOUR = 3_600_000
 
-/** Made-up wakes: one on an alarm with a change, one of a quiet day, one that failed and one that is damaged. */
+/** Made-up wakes: one on an alarm with a change, one for research, one of a quiet day, one that failed and one that is damaged. */
 export const sampleShepherd: ShepherdReading = {
   whyOff: null,
   limitDollars: 2,
@@ -17,6 +17,7 @@ export const sampleShepherd: ShepherdReading = {
       startedTs: SAMPLE_NOW - 2 * HOUR,
       isOver: true,
       alarms: ["Ether's edge may have faded"],
+      isResearch: false,
       report: [
         {
           name: "Money",
@@ -46,10 +47,27 @@ export const sampleShepherd: ShepherdReading = {
       costDollars: 0.87,
     },
     {
+      wake: "sample-5",
+      startedTs: SAMPLE_NOW - 6 * HOUR,
+      isOver: true,
+      alarms: [],
+      isResearch: true,
+      report: [
+        {
+          name: "Research",
+          text: "Does a sudden rush of buys come before the price? No: 0.2 cents a trade after fees, and chance alone does as well 4 times in 10. Next: the same for sells.",
+        },
+      ],
+      problem: null,
+      changes: [],
+      costDollars: 0.62,
+    },
+    {
       wake: "sample-2",
       startedTs: SAMPLE_NOW - 20 * HOUR,
       isOver: true,
       alarms: [],
+      isResearch: false,
       report: [{ name: "Changes", text: "I changed nothing." }],
       problem: null,
       changes: [],
@@ -60,6 +78,7 @@ export const sampleShepherd: ShepherdReading = {
       startedTs: SAMPLE_NOW - 44 * HOUR,
       isOver: true,
       alarms: [],
+      isResearch: false,
       report: [],
       problem: "No model answered. The shepherd tries again.",
       changes: [],
@@ -70,6 +89,7 @@ export const sampleShepherd: ShepherdReading = {
       startedTs: null,
       isOver: true,
       alarms: [],
+      isResearch: false,
       report: [],
       problem: "This wake cannot be read.",
       changes: null,
