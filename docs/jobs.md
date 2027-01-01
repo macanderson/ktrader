@@ -479,7 +479,7 @@ asks Kalshi for nothing, and it changes nothing that a bot reads. Before the fir
 measures what order books offered at the newest signals of all bots (`book-offers.ts`), and no
 order of a test buys more than that. Every look is saved with its runs, and whoever reads them
 leaves out the runs that were deleted since. While the list of deleted runs cannot be read,
-nothing is tested. The top of
+nothing is tested. Looks at sealed markets are left out ("The sealed weeks"). The top of
 `score-strategies.ts` says which days are tested and why only the newest ones of a very
 large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.
 
@@ -1229,6 +1229,10 @@ Notes for whoever wires a page:
     nothing of those weeks, and `sealed` in the answer says why. `backtest_run` ends before them
     and names the days under `sealedDaysLeftOut`; `backtest_look` is refused and the rule keeps
     its look; results, K scores and journal entries that rest on them are withheld.
+    What the bots saw offered in the order books of those markets is sealed too, and that holds for
+    every test, also a person's and a nightly one: `book-offers.ts` leaves it out, so that the page and
+    a program get the same result. Until the seal is lifted, a test on Bitcoin's 15 minutes cuts no order
+    to what a book offered, and says how many were larger than usual.
   - `"person"`: the pages of the signed-in owner, who opened those weeks there on 28 December 2026.
   - `"job"`: what a job or a bot works with. It hands nothing out.
   - A command that cannot tell who types it counts as an agent: `read` of the recorder and the

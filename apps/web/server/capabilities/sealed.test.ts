@@ -8,6 +8,7 @@
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
+import { LEAST_LOOKS, looksDocument } from "@ktrader/live/book-offers"
 import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
@@ -44,12 +45,14 @@ const LEFT_OUT = { first: "2026-12-06", last: "2026-12-09", days: 4 }
 async function bench({
   dataset = BITCOIN,
   lockedFrom = END,
+  /** Open days before the ten. */
+  before = 0,
   openDb = undefined as Parameters<typeof testTools>[1],
 } = {}) {
   const tools = testTools(OWNER, openDb)
   const days = sampleDays({
-    firstDay: FIRST,
-    days: DAYS,
+    firstDay: FIRST - before * DAY,
+    days: DAYS + before,
     perDay: 24,
     withOdds: true,
   })
@@ -266,6 +269,41 @@ it("backtest_setup names the sealed days and shows no result of a run that read 
     ends?.[0],
     SEALED_WORDS,
   ])
+})
+
+it("the sums of a run that bought from sealed order books are withheld, and nothing else of it", async () => {
+  const one = await bench({ before: 30 })
+  // The sample's markets have a series of their own, which has no seal, so this run gets looks as
+  // the runs on the morning of 1 January 2027 did. `book-offers.test.ts` has those that it must not get.
+  const look = { size: 300, runs: ["paper-1"], closeTs: SEALED + 1 }
+  await looksDocument(OWNER).save(one.tools.store, {
+    ts: 1,
+    looks: { TEST: Array.from({ length: LEAST_LOOKS }, () => look) },
+  })
+  const asked = { lastDay: "2026-12-05", lastDays: 40 }
+  const looksOf = (answer: unknown) =>
+    (
+      answer as {
+        account: { kScores: { restsOn: { looksAtOrderBooks: unknown } } }
+      }
+    ).account.kScores.restsOn.looksAtOrderBooks
+  lift()
+  const had = await run(one, asked)
+  expect(looksOf(had)).toBe(LEAST_LOOKS)
+  const input = { run: (had as { run: string }).run }
+  expect(looksOf(await one.ask("backtest_result", input))).toBe(LEAST_LOOKS)
+  seal.result = null
+  expect(await one.ask("backtest_result", input)).toEqual({
+    ...had,
+    account: SEALED_WORDS,
+    checks: SEALED_WORDS,
+  })
+  const { datasets } = (await one.ask("backtest_setup", {})) as {
+    datasets: { newestRuns: { end: { account: unknown } }[] }[]
+  }
+  expect(
+    datasets[0]?.newestRuns.map(({ end }) => end.account === SEALED_WORDS)
+  ).toEqual([true])
 })
 
 it("the journal, the lab and the strategies say that the weeks are left out, until they are open", async () => {

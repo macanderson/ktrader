@@ -45,6 +45,18 @@ export interface BacktestHistory {
 export const sealedAfterIn = (datasetId: string, caller: Caller): number =>
   sealedAfter(DATASETS.find(({ id }) => id === datasetId)?.series ?? "", caller)
 
+/**
+ * Whether the sums of money of a run rest on sealed order books. `looks` is how many looks at
+ * books it used (`TestBasis`). Every bot wrote its first signal after the seal began, so in a
+ * sealed series each look of a run is a sealed one. `../book-offers.ts` has left them out since
+ * 1 January 2027, and three runs of that morning had them.
+ */
+export const usedSealedBooks = (
+  datasetId: string,
+  looks: number | null | undefined,
+  caller: Caller
+): boolean => (looks ?? 0) > 0 && sealedAfterIn(datasetId, caller) < Infinity
+
 /** A manifest without the days that hold sealed markets, and which days those are. */
 function openPart(
   manifest: DatasetManifest,

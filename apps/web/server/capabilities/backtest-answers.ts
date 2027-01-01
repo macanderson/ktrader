@@ -20,7 +20,10 @@ import {
   shape,
 } from "@ktrader/db/check"
 import { jsonDocument } from "@ktrader/db/documents"
-import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
+import {
+  sealedAfterIn,
+  usedSealedBooks,
+} from "@ktrader/live/jobs/backtest-history"
 import { type Caller, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import type { RunEnd, RunView } from "../../lib/backtest/api"
@@ -139,6 +142,16 @@ const fromRecord = (
       "The whole answer could not be kept, and this is what the record of runs has. Which days were tested, the halves, the months, the checks and the rest of the account are missing.",
   })
 
+/** The answer of a run whose sums of money rest on sealed order books. What a contract made does not. */
+const withoutMoney = (answer: Answer<object> | null): Answer<object> =>
+  answer?.ok
+    ? yes({
+        ...answer.value,
+        account: SEALED_WORDS,
+        ...("checks" in answer.value && { checks: SEALED_WORDS }),
+      })
+    : no(403, "sealed", SEALED_WORDS)
+
 /**
  * The answer of a run: what `backtest_run` answered or would have, or how it stands. A run
  * that was cut off during its checks has the answer without them. Without a kept answer the
@@ -165,10 +178,13 @@ export async function readAnswer(
   // The record alone says which days it read. Without it nobody knows that they were open.
   if ((recorded?.to ?? Infinity) > sealedAfterIn(value.datasetId, caller))
     return no(403, "sealed", SEALED_WORDS)
+  const end = recorded?.end ?? null
+  const account = end?.kind === "result" ? end.account : undefined
+  if (usedSealedBooks(value.datasetId, account?.kScores?.basis?.looks, caller))
+    return withoutMoney(value.answer)
   const isOver = now >= value.cutOffTs
   if (value.answer)
     return value.isChecking && !isOver ? atWork(value) : value.answer
-  const end = recorded?.end ?? null
   if (!isOver && (end === null || now < end.ts + KEEPING_MS))
     return atWork(value)
   if (recorded && end?.kind === "result")
