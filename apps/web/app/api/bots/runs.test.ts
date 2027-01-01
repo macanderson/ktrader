@@ -166,6 +166,27 @@ describe("the ledger of a run", () => {
       contracts: "Bitcoin",
       hash: bodyHash(RULE),
     })
+    // The month so far beside what the days before the run had projected for it.
+    const months = read?.months
+    if (!months || typeof months === "string")
+      throw new Error("Nothing projected.")
+    const month = months.months[0]
+    expect(month).toMatchObject({ trades: 2, made: -170_000 })
+    expect(month?.verdict).toBe("not_over")
+    expect(month?.markets.found).toBe(2)
+    expect(month?.projected?.low).toBeLessThan(month?.projected?.high ?? 0)
+    expect(months.basis.trades).toBeGreaterThan(24 * 50)
+  })
+
+  it("says that no test came before the run, and nothing of the kind when the tests did not answer", async () => {
+    await saveRuns()
+    expect((await ledger(RUN)).run?.months).toBe("short_test")
+    const store = {
+      ...tools.store,
+      list: () => Promise.reject(new Error("down")),
+      read: () => Promise.reject(new Error("down")),
+    }
+    expect((await ledger(RUN, { ...tools, store })).run?.months).toBeNull()
   })
 
   it("counts a run that was cut off to the last sign of life of its bot", async () => {
@@ -250,7 +271,9 @@ describe("the edge at the time of a trade", () => {
       read: () => Promise.reject(new Error("down")),
     }
     const { run: blind } = await ledger(RUN, { ...tools, store: readFails })
-    expect(blind).toMatchObject({ knowsEdges: false, against: null })
+    expect(blind).toMatchObject({
+      ...{ knowsEdges: false, against: null, months: null },
+    })
     expect(blind?.trades).toHaveLength(3)
   })
 })

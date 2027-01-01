@@ -1,6 +1,7 @@
 /**
  * How each gap sign of the watch stands, for whoever asks. The capability `watch_read`
- * gives it to the agent, MCP, the command line and HTTP, so its names are plain words.
+ * gives it to the agent, MCP, the command line and HTTP, and the Bot page shows it, so its names
+ * are plain words.
  *
  * Everything is read from the stored document, so the answer is what the watch job
  * last wrote (`jobs/watch.ts`). Nothing is worked out again from a market.
@@ -31,6 +32,7 @@ import { resultSignStandings } from "./result-sign-standing"
 import type { ResultSignStanding } from "./result-sign-standing"
 import { resultSignDocuments } from "./result-signs"
 import {
+  gapSignWords,
   USUAL_WATCH_STATE,
   watchStateDocument,
   watchYears,
@@ -69,6 +71,8 @@ export interface GapSignStanding {
   series: string
   /** `Coin.id` of the coin it is about. */
   coin: string
+  /** The series in words. */
+  contracts: string
   /**
    * - `not_begun`: it has no first day. It takes no day, and nothing of its series is read.
    * - `filling`: no day has scored yet. A day before `firstDay` only fills its past,
@@ -99,7 +103,7 @@ export interface GapSignStanding {
   /**
    * Its newest days in a row without a reading (`gapSignUnreadDays`): too few of the
    * day's markets carried our odds, or it had no market. A day on which the price of the
-   * series is not made is not counted. From three on the sign reads nothing and cannot
+   * series is not made is not counted. From `WATCH_UNREAD_DAYS` on the sign reads nothing and cannot
    * ring, and `jobsHealth` names it.
    */
   unreadDays: number
@@ -142,6 +146,7 @@ export function gapSignStanding(
   return {
     series: dataset,
     coin,
+    contracts: gapSignWords(dataset),
     stage:
       rule.firstPlace === null
         ? "not_begun"
@@ -185,7 +190,7 @@ export interface WatchStanding {
   /**
    * How many false alarms a year all signs together aim at, and among how many signs the
    * watch job last divided that: one half among the gap signs (`signs`), the other among
-   * those that read the bots (`resultSigns`). From "watch/state.json".
+   * those that read the bots (`resultSigns`). Only these keep their half. From "watch/state.json".
    */
   falseAlarmsAYear: number
   dividedAmong: { gapSigns: number; resultSigns: number }

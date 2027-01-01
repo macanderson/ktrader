@@ -657,6 +657,13 @@ the web app because the shepherd works through the capabilities, and those live 
   a wake cost, null when nobody knows, and what counted.
 - **The model, its effort and its key are those of the agent in the app** (`docs/agent.md`, "Which
   model answers").
+- **Research is its third reason,** switched on by `SHEPHERD_RESEARCH_HOURS`: the hours from one turn to the
+  next, 1, 2, 3, 4, 6, 8 or 12. Without it there is none. The turns begin at half past the hour, from 00:30 UTC on. Each is a wake of its
+  own with one question (`RESEARCH` in `instructions.ts`), may cost as much as any other, and waits while a
+  day or an alarm is not over (`dueWake`). One that did not end well is tried again like every wake, until the next
+  turn begins. A turn that was missed is not made up for.
+- **An update of the server waits for a wake** (`follow` in `apps/web/deploy/aws/ktrader-web.sh`): a restart would end it.
+  `ktrader-web update` by hand does not wait.
 - **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
   day or the round that brought it. One wake takes all the reasons that there are. A new alarm does not wait for
   the next try of another reason.
@@ -1016,8 +1023,8 @@ interface JobsHealth {
     over, and as one more problem under one name the first would hide the second. Each is named
     until four days after the last look at it. The text names the day or the bot and what
     differs, and no amounts.
-  - The watch (`readWatchNews` in `watch-state.ts`): an edge that may have faded. Each is named
-    for a week.
+  - The watch (`readWatchNews` in `watch-state.ts`): an edge that may have faded, or a
+    strategy's odds that may lie too far from the price. Each is named for a week.
 - The underlying-values job is late as well when the newest saved price of an underlying is
   too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
   hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
@@ -1225,6 +1232,7 @@ Notes for whoever wires a page:
 | `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md`                                             |
 | `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"                                                |
 | `SHEPHERD_WAKE_LIMIT_USD`                 | The shepherd, see "The shepherd's job"                                                             |
+| `SHEPHERD_RESEARCH_HOURS`                 | Its research around the clock, see the same                                                        |
 
 To run a job by hand:
 

@@ -5,7 +5,7 @@
 import { credentialsFrom, CredentialError } from "@ktrader/kalshi/sign"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
-import { COINS, FAMILIES, INDEX_IDS } from "./families"
+import { COINS, FAMILIES, INDEX_COINS, INDEX_IDS } from "./families"
 import type { Coin } from "./families"
 import { hourStart, isHourName, MINUTE, SECOND } from "./format"
 import { forbiddenIn } from "./sources"
@@ -33,6 +33,7 @@ export interface Config {
   healthStore: FileStore | null
   /** Families the nightly check saves minute prices and results of without recording them live. */
   extraFamilies: string[]
+  /** The coins whose prices on the exchanges are recorded. */
   coins: readonly Coin[]
   /** Kalshi's name for each coin's official index. */
   indexIds: Record<string, string>
@@ -155,11 +156,13 @@ export function readConfig(env: Env): Config {
     const pairs = text.split(",").map((pair) => pair.trim().split("="))
     const wrong = pairs.find(
       ([coin, id, more]) =>
-        !COINS.some((known) => known === coin) || !id || more !== undefined
+        !INDEX_COINS.some((known) => known === coin) ||
+        !id ||
+        more !== undefined
     )
     if (wrong)
       throw new ProblemError(
-        `RECORDER_INDEX_IDS holds ${JSON.stringify(wrong.join("="))}. Write it like BTC=BRTI,ETH=ETHUSD_RTI with the coins ${COINS.join(", ")}.`
+        `RECORDER_INDEX_IDS holds ${JSON.stringify(wrong.join("="))}. Write it like BTC=BRTI,ETH=ETHUSD_RTI with the coins ${INDEX_COINS.join(", ")}.`
       )
     return Object.fromEntries(pairs) as Record<string, string>
   }, {})

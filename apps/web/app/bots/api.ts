@@ -1,7 +1,7 @@
 /**
  * What the pages are told about all bots, about one run and about the runs of one
  * strategy version. The server's side is `api/bots`. Every figure comes from
- * `@ktrader/core`: `runLedger`, `ledgerTotals` and `againstTest`.
+ * `@ktrader/core`: `runLedger`, `ledgerTotals`, `againstTest` and `projectedMonths`.
  */
 import type { Micros, RunMode, StopReason } from "@ktrader/core"
 import type { BotList, ListedBot } from "@ktrader/core/bots/list"
@@ -10,6 +10,10 @@ import type {
   LedgerTrade,
 } from "@ktrader/core/records/run-ledger"
 import type { AgainstTest } from "@ktrader/core/strategy/against-test"
+import type {
+  NothingProjected,
+  ProjectedMonths,
+} from "@ktrader/core/strategy/projected-months"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 
 import type { SetLeg } from "../bot/plan-set"
@@ -60,6 +64,8 @@ export interface RunLedger {
         /** The profit after each trade that is over. */
         curve: LedgerTotals["curve"]
         parts: RunPart[]
+        /** Each month beside what the tests had projected for it. A word says why nothing was projected. Null when the tests could not be read. Missing from a backend older than the pages: they go live some minutes before it (`docs/web-on-aws.md`). */
+        months?: ProjectedMonths | NothingProjected | null
         /** False when the signal log did not answer: then no trade says what its edge was. */
         knowsEdges: boolean
       })

@@ -132,7 +132,7 @@ token can be more or less than one share (`multiplier` in `kraken-instrument`).
 - **Spelling.** Kraken's socket says `BTC/USD` and `DOGE/USD`. Its REST API says `XBT` and `XDG`, and the socket
   refuses those. Tokens end in a small x or in `SPV`: `SPYx/USD`, `SPYSPV/USD`. Bitstamp says `btcusd`.
 - **Tokens.** The recorder reads Kraken's list (`AssetPairs?aclass_base=tokenized_asset`) at its start and every ten
-  minutes. A new token is recorded from the next full hour. A list that does not come takes no pair away and is
+  minutes. A new token is recorded as soon as the list has it. A list that does not come takes no pair away and is
   asked for again within seconds. A token that leaves the list gives up its book at the next full hour and keeps
   its trades while the connection holds.
 - **Files, lines and notes** are as above, under `live/v1/date=<UTC>/hour=<UTC>/stream=<s>/`. The time of receipt
@@ -144,11 +144,17 @@ token can be more or less than one share (`multiplier` in `kraken-instrument`).
 - **A pair that nobody trades is not silent.** Kraken sends a `heartbeat` every second. Bitstamp says nothing by
   itself, so it is asked every ten seconds, and its answer `bts:heartbeat` is on the tape. A connection counts as
   broken after 25 seconds without any frame.
+- **Orders of Bitstamp that stop while the heartbeat is answered** make the connection anew. After 25 seconds without
+  an order, the book over REST is read every ten seconds: it names the time of its last change. When that is more
+  than 25 seconds after the last order and the order has not come ten seconds later either, `disconnected` says
+  `no orders`, and `/health/complete` says so until an order comes. `diff_order_book` and `live_trades` are not
+  watched: both can be worked out from the orders and the whole book of each hour.
 - **A pair that Kraken refuses** stays out, the others of its connection go on, and it is asked for again every
   full hour. When Kraken refuses every pair of a connection, the connection is made anew. Bitstamp's socket accepts
   any name and then says nothing: only the whole book that does not come (`no book`) shows a misspelt pair.
-- **New connections** to one exchange are spaced: 40 at once, then one every six seconds. Kraken bans an address for
-  ten minutes after about 150 in ten minutes.
+- **New connections** to one exchange are spaced: 64 at once, then one every eight seconds. Kraken bans an address for
+  ten minutes after about 150 in ten minutes. Those that wait go in the order of the lists, the tokens last. While an
+  exchange is down, enough turns are kept for all to come back at once, as soon as one of them hears it (`dial.go`).
 
 `/health` on port 8788 answers 503 while something is lost: a connection is down, the list of tokens has never come,
 Bitstamp's whole book has not come for 65 minutes, or the bucket has taken no file for ten minutes. `/health/complete` answers 503 while the connections record but not

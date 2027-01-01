@@ -188,6 +188,10 @@ describe("describeRule", () => {
       "Sells after an 11 cent loss or when the signal turns around, otherwise holds to the result.",
     ],
     [
+      { stopLine: 65 },
+      "Sells once the best bid for what it holds is at 65 cents or less, otherwise holds to the result.",
+    ],
+    [
       { target: 80, stop: 18.5, beforeClose: 30 },
       "Sells after an 80 cent gain or an 18.5 cent loss, or 30 seconds before the close.",
     ],

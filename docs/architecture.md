@@ -410,9 +410,12 @@ can be compared by it.
   where a contract makes half of what it made, or loses its fee.
 - **The range comes first in the words.** `projectionWords`
   (`apps/web/components/strategy-results/projection-words.ts`) says a projection: from the low
-  end with no edge to the high end with all of it, then the three middles, then the source. The
-  agent gets it as `inWords` of the K scores (`plainMoney`), and a page that shows the range
-  takes its words from there too. What a test itself ended with is one order of days.
+  end with no edge to the high end with all of it at the count of trades that it takes, then the three middles, then the source. The
+  agent gets it as `inWords` of the K scores (`plainMoney`), and `KScoresView` shows it on the Backtest
+  and Strategies pages with its `mark`: a few words of the source that are always in view. What a test
+  itself ended with is one order of days, so no page leads with it where there is a range, and the list of runs has the range
+  below it. Whether a projection came true stands on the Bot page, month by month
+  (`packages/core/src/strategy/projected-months.ts`).
 - **Other money is no new try.** It changes no trade of the rule. The page replays the last
   run's days with the new sum in a new worker, and the server hears nothing of it. A look
   at the locked weeks cannot be replayed: its days are handed out once.
@@ -965,6 +968,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KTRADER_WIDGET_TOKEN`                                | web      | The widgets on the owner's iPhone and Mac. At least 32 characters   |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent                          |
 | `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                            |
+| `SHEPHERD_RESEARCH_HOURS`                             | web      | How often the shepherd does research                                |
 | `SOURCE_CONTACT`                                      | web      | News and release dates from BLS (`docs/jobs.md`)                    |
 | `JOURNAL_LIMIT_MB`                                    | web      | How far the database may fill (`docs/jobs.md`)                      |
 | `RECORDER_*`                                          | web      | The record and pack jobs (`docs/recorder-on-vercel.md`)             |

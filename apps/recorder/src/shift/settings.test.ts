@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest"
 
-import { COINS, FIRST_FAMILIES, INDEX_IDS } from "../families"
+import { COINS, FIRST_FAMILIES } from "../families"
 import { readShiftSettings } from "./settings"
 
+/** Four coins, though the server records the index of more: each one costs on Vercel. */
+const INDEX_IDS = {
+  BTC: "BRTI",
+  ETH: "ETHUSD_RTI",
+  SOL: "SOLUSD_RTI",
+  XRP: "XRPUSD_RTI",
+}
+
 describe("what a shift records", () => {
-  it("is what the recorder on a server records, when nothing is set", () => {
+  it("is the first families and coins of the recorder on a server, when nothing is set", () => {
     const settings = readShiftSettings({})
     expect(settings).toEqual({
       families: [...FIRST_FAMILIES],

@@ -53,6 +53,12 @@ func Key(stream string, hour time.Time) string {
 	return fmt.Sprintf("%sdate=%s/hour=%02d/stream=%s/%019d.tsv.zst", Root, hour.Format("2006-01-02"), hour.Hour(), stream, hour.UnixNano())
 }
 
+// MarketsKey names the list of one UTC day's markets: one ticker a line, from a source that
+// is not the stored trades (README.md, "The list of a day's markets"). `past markets` writes it.
+func MarketsKey(day time.Time) string {
+	return Root + "_lists/past-markets/date=" + day.UTC().Format(time.DateOnly) + ".txt"
+}
+
 // rawFile is one file on its way to the store. Nothing reaches the store before Send.
 type rawFile struct {
 	path  string
