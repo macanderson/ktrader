@@ -1,0 +1,157 @@
+/** Stand-in data of the Research pages, for `?practice`. Every experiment and every change here is made up. */
+import type {
+  ExperimentsPage,
+  WholeExperiment,
+} from "@/server/capabilities/experiments-read"
+
+import type { ExperimentsAsked } from "./address"
+import type { ChangesPage } from "./load"
+
+type Whole = WholeExperiment
+
+const experiment = (
+  part: Pick<Whole, "id" | "title" | "hypothesis" | "subject" | "registered"> &
+    Partial<Whole>
+): Whole => ({
+  question: "Does the sample rule earn more this way?",
+  variation: {},
+  data: { source: "Made-up books", from: "2026-11-01", to: "2026-11-30" },
+  fingerprint: "sample",
+  status: "planned",
+  verdict: null,
+  result: null,
+  luck: null,
+  links: {},
+  changed: part.registered,
+  ...part,
+})
+
+const EXPERIMENTS: readonly Whole[] = [
+  experiment({
+    id: "sample-later-start",
+    title: "Start the sample rule a minute later",
+    hypothesis: "A later start earns 0.2% a day more.",
+    subject: "sample-rule",
+    registered: "2026-12-28T15:00:00.000Z",
+    variation: { startsAfterMinutes: 1 },
+  }),
+  experiment({
+    id: "sample-wide-books",
+    title: "The sample rule in wide books",
+    hypothesis: "Books with a gap of 3 cents earn 0.1% a day.",
+    subject: "sample-books",
+    registered: "2026-12-27T12:30:00.000Z",
+    status: "running",
+  }),
+  experiment({
+    id: "sample-early-exit",
+    title: "Sell the sample rule early",
+    question: "Does the sample rule earn more when it sells before the result?",
+    hypothesis: "Selling at 65 cents earns 0.3% a day more.",
+    subject: "sample-rule",
+    registered: "2026-12-26T09:00:00.000Z",
+    changed: "2026-12-26T18:00:00.000Z",
+    variation: { exit: "bid<=65", sellsInParts: false },
+    status: "done",
+    verdict: "passes",
+    result:
+      "It earned 0.4% a day more on made-up books.\nThe half with quiet days did as well as the other.",
+    luck: "1 in 50, after 4 versions.",
+    links: {
+      pullRequests: ["https://example.com/pull/1"],
+      notes: "notes/sample/early-exit.md",
+    },
+  }),
+  experiment({
+    id: "sample-round-prices",
+    title: "Round prices",
+    hypothesis: "Prices at a round number pay 0.5 cents a trade.",
+    subject: "sample-books",
+    registered: "2026-12-25T09:00:00.000Z",
+    status: "done",
+    verdict: "fails",
+    result: "They lost 0.2 cents a trade.",
+    luck: "1 in 2.",
+  }),
+]
+
+/** As the registry filters, over the stand-ins. */
+export function practiceExperiments({
+  text,
+  subject,
+  status,
+}: ExperimentsAsked): ExperimentsPage {
+  const wanted = text?.toLowerCase()
+  const count = (name: string): number =>
+    EXPERIMENTS.filter((one) => one.subject === name).length
+  return {
+    older: null,
+    subjects: [...new Set(EXPERIMENTS.map((one) => one.subject))].map(
+      (name) => ({ subject: name, experiments: count(name) })
+    ),
+    experiments: EXPERIMENTS.filter(
+      (one) =>
+        (subject === null || one.subject === subject) &&
+        (status === null || one.status === status) &&
+        (wanted === undefined ||
+          [one.title, one.question, one.hypothesis, one.result, one.id].some(
+            (part) => part?.toLowerCase().includes(wanted)
+          ))
+    ).map((one) => ({
+      id: one.id,
+      title: one.title,
+      subject: one.subject,
+      hypothesis: one.hypothesis,
+      variation: one.variation,
+      data: one.data,
+      status: one.status,
+      verdict: one.verdict,
+      result: one.result?.split("\n")[0] ?? null,
+      luck: one.luck,
+      registered: one.registered,
+    })),
+  }
+}
+
+export const practiceExperiment = (id: string): Whole | null =>
+  EXPERIMENTS.find((one) => one.id === id) ?? null
+
+export const practiceChanges: ChangesPage = {
+  problems: [],
+  older: null,
+  changes: [
+    {
+      id: "agent/sample-1",
+      ts: Date.UTC(2026, 11, 28, 16),
+      what: "Assign several strategies",
+      about: "Put the sample rule with the early exit on duty for Sample bot.",
+      details: [{ label: "Strategy", value: "Sample rule 2, early exit" }],
+      by: "the shepherd",
+      bot: { id: "bsample", name: "Sample bot" },
+      state: "done",
+      outcome: "Sample bot trades Sample rule 2 now.",
+    },
+    {
+      id: "version/sample@2",
+      ts: Date.UTC(2026, 11, 28, 9),
+      what: "Publish Sample rule 2: early exit",
+      about: "Sells at 65 cents.",
+      details: [],
+      by: "a new version of ktrader",
+      bot: null,
+      state: "done",
+      outcome: null,
+    },
+    {
+      id: "bot/paper/sample-2",
+      ts: Date.UTC(2026, 11, 27, 9),
+      what: "Change limits",
+      about: null,
+      details: [],
+      by: "the owner, on the Bot page",
+      bot: { id: "paper", name: "Paper" },
+      state: "not_done",
+      outcome: "Not carried out. Another change came first.",
+    },
+  ],
+}

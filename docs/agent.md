@@ -166,6 +166,24 @@ under another name is still refused. The database holds each fingerprint once.
 `packages/db/src/experiments.ts` keeps the rows, and `experiments.ts` and `experiments-read.ts`
 beside `handlers.ts` do the work of the four.
 
+**Sealed weeks.** Bitcoin's 15-minute data from 6 December 2026 on is shut for agents until the January
+test has its result (the owner's decision of 1 January 2027, no ADR number: cloud session). An agent
+is told of an experiment on those days that it has a result, and not which (`sealed-experiments.ts`).
+
+## The Research page
+
+`/research` shows the owner every experiment, `/research/experiments/<id>` one of them whole, and
+`/research/changes` the log of everything that was changed about the trading. The owner asked on
+1 January 2027 to see all the research, with the tweaks that came of it and the reasons for them
+(no ADR number: cloud session). `app/research/load.ts` reads through the same functions as
+`experiments_list`, `experiment_read` and `changes_list`, so an agent sees the same, except what rests
+on the sealed weeks. `?practice` shows made-up data (`app/research/practice.ts`).
+
+`changes_list` (`change-log.ts`) keeps nothing of its own. It joins the changes by agents, the
+commands that a person gave a bot, what a person changed on the list of bots, and the strategy
+versions that were published. The day of each version stands in `app/strategies/published.ts`, and a
+new version needs its line there.
+
 ## Which model answers
 
 One model of one provider, with one effort, answers every message. Nothing else steps in for it: when

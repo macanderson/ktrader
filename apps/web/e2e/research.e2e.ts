@@ -1,0 +1,77 @@
+import { expect } from "@playwright/test"
+import type { Page } from "@playwright/test"
+
+import { accessibilityProblems, seen, test } from "./support"
+
+/** The Research pages with their stand-in data: `app/research/practice.ts`. */
+async function open(page: Page, path: string, heading: string) {
+  await page.goto(path)
+  const main = seen(page.getByRole("main"))
+  await expect(main.getByRole("heading", { name: heading })).toBeVisible()
+  await expect(main).toContainText("These records are made up for a test.")
+  return main
+}
+
+async function check(page: Page, name: string): Promise<void> {
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: `test-results/screens/${test.info().project.name}/${name}.png`,
+    fullPage: true,
+  })
+}
+
+test("the experiments are listed, filtered and opened", async ({ page }) => {
+  const main = await open(page, "/research?practice", "Start the sample rule")
+  await expect(main.getByRole("article")).toHaveCount(4)
+  await expect(main).toContainText("4 experiments on 2 subjects")
+  await check(page, "research")
+
+  await main.getByLabel("State").selectOption("done")
+  await expect(main.getByRole("article")).toHaveCount(2)
+  await expect(page).toHaveURL(/state=done/)
+  await main.getByLabel("Text").fill("65 cents")
+  await main.getByRole("button", { name: "Search" }).click()
+  await expect(main.getByRole("article")).toHaveCount(1)
+  await main.getByRole("button", { name: "Clear" }).click()
+  await expect(main.getByRole("article")).toHaveCount(4)
+
+  await main.getByRole("link", { name: "Sell the sample rule early" }).click()
+  const one = seen(page.getByRole("main"))
+  await expect(one.getByText("1 in 50, after 4 versions.")).toBeVisible()
+  await expect(one).toContainText("The half with quiet days did as well")
+  await expect(one).toContainText("Held up")
+  await check(page, "research-experiment")
+})
+
+test("a filter that nothing fits says so", async ({ page }) => {
+  await page.goto("/research?practice&text=nothing-like-this")
+  await expect(seen(page.getByRole("main"))).toContainText("No experiment fits")
+})
+
+test("the changes say who made them and what came of them", async ({
+  page,
+}) => {
+  await open(page, "/research?practice", "Start the sample rule")
+  await seen(page.getByRole("main"))
+    .getByRole("link", { name: "Changes" })
+    .click()
+  await expect(page).toHaveURL(/\/research\/changes/)
+  const main = seen(page.getByRole("main"))
+  await expect(main.getByRole("article")).toHaveCount(3)
+  await expect(main).toContainText("by the shepherd")
+  await expect(main).toContainText("Another change came first.")
+  await main.getByText("Details").click()
+  await expect(main.getByText("Sample rule 2, early exit")).toBeVisible()
+  await check(page, "research-changes")
+})
+
+test("without a database the page says so, and an unknown experiment has no page", async ({
+  page,
+}) => {
+  await page.goto("/research")
+  await expect(seen(page.getByRole("main"))).toContainText(
+    "No database is connected"
+  )
+  await page.goto("/research/experiments/nobody?practice")
+  await expect(page.getByText("There is no page here")).toBeVisible()
+})
