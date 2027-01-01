@@ -128,14 +128,28 @@ const counted =
     return response
   }
 
-/** Keep one for the process: everything it reads comes out of the same allowance. `signal` ends all of it. */
-export const bulkRest = (signal?: AbortSignal): KalshiRest =>
+const inBulk = (
+  budget: Parameters<typeof createBudget>[0],
+  signal?: AbortSignal
+): KalshiRest =>
   new KalshiRest({
-    budget: createBudget({ ...BULK_PACE, perSecondNow: bulkPaceNow }),
+    budget: createBudget(budget),
     patience: BULK_PATIENCE,
     fetch: counted(answers.bulk),
     signal,
   })
+
+/** For the jobs of the web app. Keep one for the process: everything it reads comes out of the same allowance. */
+export const bulkRest = (): KalshiRest =>
+  inBulk({ ...BULK_PACE, perSecondNow: bulkPaceNow })
+
+/**
+ * For the bot's server, which learns in the web app's place from the address that the bot
+ * reads Kalshi from: always `BULK_PACE`. A refusal that only the bot sees teaches this process
+ * nothing, so it must not find out how much there is to take. `signal` ends all of it.
+ */
+export const steadyBulkRest = (signal?: AbortSignal): KalshiRest =>
+  inBulk(BULK_PACE, signal)
 
 /** Keep one of these as well. */
 export const quickRest = (): KalshiRest =>
