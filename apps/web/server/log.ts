@@ -72,7 +72,7 @@ export function logRefusal(
 
 /**
  * Writes one line about one use of a capability, whoever asked and whatever came of it, a
- * read and a refusal too. What was sent is not in it. A change also has its entry in the log
+ * read and a refusal too, also one that was stopped before the capability (`capabilities/door.ts`). What was sent is not in it. A change also has its entry in the log
  * of changes (`capabilities/store.ts`).
  */
 export function logCall(

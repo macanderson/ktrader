@@ -10,9 +10,10 @@
  */
 import { changes } from "@ktrader/capabilities/capability"
 
-import { type Answer, NO_ANSWER, type Refusal } from "../http"
+import { type Answer, NO_ANSWER, type Refusal, type Stopped } from "../http"
 import { logError } from "../log"
 
+import { logStopped } from "./door"
 import { type Asker, forModel, invoke } from "./invoke"
 import { listFor } from "./may-call"
 
@@ -146,13 +147,26 @@ function formProblem(
       })
 }
 
+/** The tool that a request wants to use. Null for any other method. */
+const toolOf = (sent: unknown): unknown =>
+  isRequest(sent) && sent.method === "tools/call" ? sent.params?.name : null
+
+/** `onStop` of the route. */
+export const logMcpStop = ({ reason, viewer, body }: Stopped): void =>
+  logStopped(toolOf(body), { viewer, via: "mcp" }, reason)
+
 export async function answerMcp(
   sent: unknown,
   headers: Headers,
   asker: Asker
 ): Promise<Response> {
+  /** A request of the wrong form. It reaches no capability, so its line is written here. */
+  const misformed = (answer: Response): Response => {
+    logStopped(toolOf(sent), asker, "bad_request")
+    return answer
+  }
   if (!isRequest(sent))
-    return problem(null, -32600, "This is no JSON-RPC request.")
+    return misformed(problem(null, -32600, "This is no JSON-RPC request."))
   const { id, method, params = {} } = sent
   // A notification gets no answer.
   if (id === undefined) return new Response(null, { status: 202 })
@@ -162,7 +176,7 @@ export async function answerMcp(
     meta[`${META}protocolVersion`] !== undefined ||
     headers.get("mcp-protocol-version") === CURRENT
   const wrong = isCurrent ? formProblem(sent, meta, headers) : null
-  if (wrong) return wrong
+  if (wrong) return misformed(wrong)
 
   const result = (value: object): Response =>
     reply({
@@ -180,7 +194,7 @@ export async function answerMcp(
   if (method === "tools/call")
     return typeof params.name === "string"
       ? result(await callTool(params, asker))
-      : problem(id, -32602, "Name the tool.", isCurrent ? 400 : 200)
+      : misformed(problem(id, -32602, "Name the tool.", isCurrent ? 400 : 200))
   if (isCurrent && method === "server/discover")
     return result({
       supportedVersions: VERSIONS,

@@ -17,6 +17,12 @@ import {
   vi,
 } from "vitest"
 
+import {
+  listsOften,
+  mcpOften,
+  programsOften,
+} from "../../../server/capabilities/often"
+import type { Limiter } from "../../../server/limits"
 import { botStatus } from "../../../server/testing/tools"
 import { POST as talk } from "../agent/turn/route"
 import { POST as mcp } from "../mcp/route"
@@ -131,6 +137,105 @@ async function listed() {
 it("lists every capability for the token, the same at each door", async () => {
   const every = [...NAMES]
   expect(await listed()).toEqual({ http: every, mcp: every, openapi: every })
+})
+
+/** What the server's log says of each use, from here to the end of the test. */
+function logOfCalls(): () => object[] {
+  const info = vi.spyOn(console, "info").mockReturnValue()
+  onTestFinished(() => info.mockRestore())
+  return () =>
+    info.mock.calls.map(([line]) => {
+      const { event, requestId, ...said } = JSON.parse(String(line)) as Record<
+        string,
+        unknown
+      >
+      expect([event, requestId]).toEqual(["capability_called", null])
+      return said
+    })
+}
+
+it("lists at no door what the account's features leave out", async () => {
+  getViewer.mockResolvedValue({ userId: "someone", role: "member" })
+  const open = NAMES.filter((name) => CAPABILITIES[name].needs === "signed_in")
+  expect(await listed()).toEqual({ http: open, mcp: open, openapi: open })
+})
+
+describe("who asks too often", () => {
+  const DOORS = {
+    use: () => use(post({}, BEARER), named("approvals_list")),
+    mcp: () => call("tools/call", { name: "approvals_list", arguments: {} }),
+    list: () => list(post({}, BEARER), named("")),
+    openapi: () => openapi(post({}, BEARER), named("")),
+  }
+  const line = (capability: string | null, via: string) => ({
+    capability,
+    via,
+    account: "owner",
+    outcome: "too_many",
+  })
+  it.each<[string, Limiter, (keyof typeof DOORS)[], object[]]>([
+    ["HTTP", programsOften, ["use"], [line("approvals_list", "http")]],
+    ["MCP", mcpOften, ["mcp"], [line("approvals_list", "mcp")]],
+    [
+      "the lists",
+      listsOften,
+      ["list", "openapi"],
+      [line(null, "http"), line(null, "http")],
+    ],
+  ])(
+    "is held up at %s alone, and that is written down",
+    async (_, limiter, held, lines) => {
+      getDocuments.mockReturnValue({ ...memoryStore(), kind: "blob" })
+      let taken = 0
+      while ((await limiter.take("account:owner")).ok) taken++
+      expect(taken).toBe(120)
+      const logged = logOfCalls()
+      for (const [door, ask] of Object.entries(DOORS)) {
+        const isHeld = (held as string[]).includes(door)
+        expect((await ask()).status, door).toBe(isHeld ? 429 : 200)
+      }
+      expect(
+        logged().filter((one) => "outcome" in one && one.outcome !== "done")
+      ).toEqual(lines)
+    }
+  )
+})
+
+it("writes down what is stopped for its size or its form, at both doors", async () => {
+  const logged = logOfCalls()
+  const large = { cursor: "x".repeat(20_000) }
+  const fromCli = { ...BEARER, "x-ktrader-client": "cli" }
+  const answers = [
+    await use(post(large, fromCli), named("approvals_list")),
+    await use(post([], BEARER), named("approvals_list")),
+    await use(post([], BEARER), named("x")),
+    await call("tools/call", large),
+    await mcp(post([], BEARER), named("")),
+    await call("tools/call", {}),
+    await call(
+      "tools/call",
+      { name: "approvals_list" },
+      { "MCP-Protocol-Version": "2026-07-28" }
+    ),
+  ]
+  expect(answers.map(({ status }) => status)).toEqual([
+    413, 400, 400, 413, 200, 200, 400,
+  ])
+  const line = (capability: string | null, via: string, outcome: string) => ({
+    capability,
+    via,
+    account: "owner",
+    outcome,
+  })
+  expect(logged()).toEqual([
+    line("approvals_list", "cli", "too_large"),
+    line("approvals_list", "http", "bad_request"),
+    line(null, "http", "bad_request"),
+    line(null, "mcp", "too_large"),
+    line(null, "mcp", "bad_request"),
+    line(null, "mcp", "bad_request"),
+    line("approvals_list", "mcp", "bad_request"),
+  ])
 })
 
 const call = (method: string, params?: object, headers = {}) =>

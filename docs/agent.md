@@ -98,8 +98,18 @@ Both do what `invoke()` does and add no rule of their own.
   `reason` is the code for a program and never changes its meaning, `error` the sentence for a person. MCP answers
   with the same object, as the text and as `structuredContent` of a result with `isError`.
 - **Every use leaves a line** in the server's log, a read and a refusal too: `event` is `capability_called`, with the
-  name, the way in, the account and the outcome. It never holds what was sent. "Errors in the log" in
+  name, the way in, the account and the outcome. A request that is stopped before it reaches a capability leaves one as
+  well, a list that is asked for too often included: `too_many`, `too_large` or `bad_request`. The name is null when the
+  request named none that there is. Who is not let in at all (401, or a page of another site) leaves none, and neither
+  does a list that was sent. A line never holds what was sent. "Errors in the log" in
   `docs/architecture.md` says where to read it. A change also has its entry in the log of changes.
+- **How often.** The account and the network address may each ask 120 times a minute, counted apart for using
+  capabilities over HTTP, for the two lists, and for MCP (`often.ts`). After that the answer is 429 `too_many`, with
+  the wait in `Retry-After`.
+- **The app's own pages do not come in here.** Their routes, such as `/api/settings` and `/api/bot/commands`, call the same
+  services as the capabilities (`saveAccount`, `sendCommand`), so both do the same thing. They do not go through
+  `invoke()`: its guard and its log of changes are about agents, a signed-in person may do everything, and no token
+  opens such a route. `parity.test.ts` holds the list of the routes that a token opens.
 - **The revisions of MCP** that the server speaks are in `mcp.ts`: 2026-07-28, where every request stands for itself,
   and 2025-11-25, 2025-06-18 and 2025-03-26, which begin with `initialize`. `initialize` and `ping` are only in the
   older ones, `server/discover` only in the newest.

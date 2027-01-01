@@ -1,4 +1,4 @@
-import { answerMcp } from "../../../server/capabilities/mcp"
+import { answerMcp, logMcpStop } from "../../../server/capabilities/mcp"
 import { mcpOften } from "../../../server/capabilities/often"
 import { openTools } from "../../../server/capabilities/tools"
 import { route } from "../../../server/http"
@@ -13,6 +13,7 @@ export const POST = route(
     changes: true,
     programs: "mcp",
     limit: { by: mcpOften },
+    onStop: logMcpStop,
   },
   ({ request, viewer, body }) =>
     answerMcp(body, request.headers, {

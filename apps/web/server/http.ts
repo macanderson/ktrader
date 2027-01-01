@@ -79,13 +79,15 @@ export const NO_ANSWER: Refusal = {
   error: "The storage did not answer. Try again in a moment.",
 }
 
+const TOO_MANY = "too_many"
+
 /** The answer to somebody who tried too often. */
 export function tooMany(waitMs: number): Response {
   const seconds = Math.ceil(waitMs / 1_000)
   return refuse(
     429,
     {
-      reason: "too_many",
+      reason: TOO_MANY,
       error: `That was too often. Try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}.`,
     },
     { "Retry-After": String(seconds) }
@@ -117,6 +119,21 @@ export interface Checks<B> {
     /** What is never held up. */
     spares?(body: B): boolean
   }
+  /**
+   * Hears of a request of a known account that is stopped here, before the route's own code:
+   * too large, of the wrong shape or too often. For a route that writes down every use.
+   */
+  onStop?(stopped: Stopped): void
+}
+
+export interface Stopped {
+  /** The word of the refusal. */
+  reason: string
+  request: Request
+  viewer: Viewer
+  params: Readonly<Record<string, string>>
+  /** What was sent. Null when that is what was wrong. */
+  body: unknown
 }
 
 /** What a route's own code gets. */
@@ -169,17 +186,17 @@ async function bodyOf<B>(
     body,
     mostBytes = MOST_BYTES,
   }: Pick<Checks<B>, "changes" | "body" | "mostBytes">
-): Promise<{ body: B } | Response> {
+): Promise<{ body: B } | { status: number; refusal: Refusal }> {
   let sent: unknown = null
   if (changes) {
     const text = await textOf(request, mostBytes).catch(() => "")
-    if (text === null) return refuse(413, TOO_LARGE)
+    if (text === null) return { status: 413, refusal: TOO_LARGE }
     try {
       sent = JSON.parse(text)
     } catch {
       // No JSON. The shape decides whether that is a problem.
     }
-    if (body && !body(sent)) return refuse(400, BAD_REQUEST)
+    if (body && !body(sent)) return { status: 400, refusal: BAD_REQUEST }
   }
   return { body: sent as B }
 }
@@ -238,8 +255,14 @@ export function route<B = unknown>(
           logRefusal(NOT_ALLOWED.reason, await askingAccount())
         return refuse(403, NOT_ALLOWED)
       }
+      const params = await paramsOf(context)
+      const stop = (reason: string, sent: unknown) =>
+        checks.onStop?.({ reason, request, viewer, params, body: sent })
       const read = await bodyOf(request, checks)
-      if (read instanceof Response) return read
+      if ("refusal" in read) {
+        stop(read.refusal.reason, null)
+        return refuse(read.status, read.refusal)
+      }
       const { body } = read
       const { limit } = checks
       if (limit && !limit.spares?.(body)) {
@@ -250,14 +273,17 @@ export function route<B = unknown>(
         for (const taken of await Promise.all(
           names.map((name) => limit.by.take(name))
         ))
-          if (!taken.ok) return tooMany(taken.waitMs)
+          if (!taken.ok) {
+            stop(TOO_MANY, body)
+            return tooMany(taken.waitMs)
+          }
       }
       return handler({
         request,
         viewer,
         body,
         query: new URL(request.url).searchParams,
-        params: await paramsOf(context),
+        params,
       })
     })
   }
@@ -275,7 +301,7 @@ export function openRoute(
       return refuse(403, OTHER_SITE)
     return send(request, async () => {
       const read = await bodyOf<unknown>(request, { changes: true })
-      if (read instanceof Response) return read
+      if ("refusal" in read) return refuse(read.status, read.refusal)
       return handler({
         request,
         body: read.body,

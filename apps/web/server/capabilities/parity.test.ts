@@ -2,7 +2,7 @@
  * Whatever the app's own pages can read or do through an address, the agent, MCP and the
  * CLI can too, by a capability. A new route fails here until it has one or a reason.
  */
-import { readdirSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 
 import {
@@ -104,6 +104,20 @@ it("has a capability for every address of the app", () => {
   for (const [route, names] of Object.entries(ROUTES))
     if (typeof names === "string") expect(names, route).toMatch(/\.$/)
     else for (const name of names) expect(isCapabilityName(name)).toBe(true)
+})
+
+it("lets a program's token in only where the guard for agents is asked", () => {
+  const open = routes.filter((route) =>
+    /\bprograms\b|requireOwnerOrProgram/.test(
+      readFileSync(path.join(API, route, "route.ts"), "utf8")
+    )
+  )
+  expect(open.sort()).toEqual([
+    "capabilities",
+    "capabilities/[name]",
+    "capabilities/openapi",
+    "mcp",
+  ])
 })
 
 it("has one for every command of a bot and of the list, and each is written down as a change", () => {
