@@ -87,6 +87,7 @@ const COLUMNS = {
   poly_book_changes: [
     ["condition_id", "String"],
     ["asset_id", "String"],
+    ["stream", "String"],
     ["part", "UInt32"],
     ["change", "UInt32"],
     ["side", TEXT],
@@ -101,6 +102,7 @@ const COLUMNS = {
   poly_book_full: [
     ["condition_id", "String"],
     ["asset_id", "String"],
+    ["stream", "String"],
     ["part", "UInt32"],
     ["bids", LEVELS],
     ["asks", LEVELS],
@@ -115,6 +117,7 @@ const COLUMNS = {
   poly_trades: [
     ["condition_id", "String"],
     ["asset_id", "String"],
+    ["stream", "String"],
     ["part", "UInt32"],
     ["price", DECIMAL],
     ["size", DECIMAL],
@@ -125,6 +128,7 @@ const COLUMNS = {
   poly_quotes: [
     ["condition_id", "String"],
     ["asset_id", "String"],
+    ["stream", "String"],
     ["part", "UInt32"],
     ["best_bid", DECIMAL],
     ["best_ask", DECIMAL],
@@ -133,6 +137,7 @@ const COLUMNS = {
   poly_life: [
     ["condition_id", "String"],
     ["asset_id", "String"],
+    ["stream", "String"],
     ["part", "UInt32"],
     ["event_type", "String"],
     ["market_id", TEXT],
@@ -149,6 +154,7 @@ const COLUMNS = {
   poly_markets: [
     ["condition_id", "String"],
     ["asset_ids", "Array(String)"],
+    ["stream", "String"],
     ["part", "UInt32"],
     ["event_no", "UInt32"],
     ["market_no", "UInt32"],
@@ -1858,9 +1864,23 @@ test("notes: the recorder's own lines and what an exchange says beside prices, w
 test("Polymarket: a book, its changes, a trade and the best prices in their columns", () => {
   const book = only(
     "poly_book_full",
-    (row) => row.part === 1,
+    (row) => row.part === 1 && row.stream === "poly-00",
     "the first book of the list"
   )
+  // The whole book of a full hour comes on a stream of its own (apps/tape/poly.go), and the row says which.
+  assert.deepEqual(
+    rows.poly_book_full
+      .filter((row) => row.stream !== "poly-00")
+      .map((row) => [row.stream, row.hash, row.part, row.extra]),
+    [["poly-whole-00", "made-up-whole", 1, "{}"]]
+  )
+  for (const table of POLY_TABLES.filter((t) => t !== "poly_notes"))
+    assert.ok(
+      rows[table].every(
+        (row) => row.stream === /stream=([^/]+)/.exec(row.src_key)[1]
+      ),
+      `${table}: stream is the stream of the row's file`
+    )
   assert.deepEqual(
     { ...book, recv_ns: "", node: "", src_key: "", src_line: 0 },
     {
@@ -1873,6 +1893,7 @@ test("Polymarket: a book, its changes, a trade and the best prices in their colu
       extra: "{}",
       condition_id: CONDITION,
       asset_id: YES,
+      stream: "poly-00",
       part: 1,
       bids: [
         { price: "0.47", size: "120.5" },

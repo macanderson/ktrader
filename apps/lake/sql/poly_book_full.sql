@@ -19,6 +19,7 @@ SELECT
         'neg_risk', neg_risk IS NOT NULL)), '}') AS extra,
     under_key(item, 'market') AS condition_id,
     under_key(item, 'asset_id') AS asset_id,
+    stream,
     part,
     poly_levels(item, 'bids') AS bids,
     poly_levels(item, 'asks') AS asks,

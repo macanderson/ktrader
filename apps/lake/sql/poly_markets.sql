@@ -19,6 +19,7 @@ SELECT
     under_extra('', if(is_page, under_left(item, map('events', 1, 'next_cursor', next_cursor IS NOT NULL)), ''), '') AS extra,
     under_key(m, 'conditionId') AS condition_id,
     poly_texts(m, 'clobTokenIds') AS asset_ids,
+    stream,
     part,
     event_no,
     toUInt32(n) AS market_no,
@@ -42,7 +43,7 @@ SELECT
 FROM
 (
     SELECT
-        recv_ns, node, src_key, src_line, part, item, is_page, e, toUInt32(k) AS event_no,
+        recv_ns, node, src_key, src_line, stream, part, item, is_page, e, toUInt32(k) AS event_no,
         if(under_plain(e) AND JSONType(e, 'markets') = 'Array', JSONExtractArrayRaw(e, 'markets'), []) AS markets
     FROM
     (

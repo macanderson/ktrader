@@ -13,6 +13,7 @@ SELECT
         'best_bid', best_bid IS NOT NULL, 'best_ask', best_ask IS NOT NULL, 'spread', spread IS NOT NULL)), '}') AS extra,
     under_key(item, 'market') AS condition_id,
     under_key(item, 'asset_id') AS asset_id,
+    stream,
     part,
     under_text_decimal(item, 'best_bid') AS best_bid,
     under_text_decimal(item, 'best_ask') AS best_ask,

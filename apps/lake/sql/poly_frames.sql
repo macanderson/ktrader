@@ -13,8 +13,13 @@
 -- Field names are the socket's own (`market`, `asset_id`, `assets_ids`), from docs.polymarket.com, "Market Channel".
 -- condition_id is Polymarket's `market`, asset_id one outcome of it.
 --
--- Not known when this was written (R2 was not there): the names of the streams, and whether the recorder writes the
--- `PONG` that answers its ping. A `PONG` line becomes a note of that name.
+-- The streams, as `tape poly` writes them (apps/tape/poly.go has the map). Every poly_* table has `stream`:
+--   `poly-00`, `poly-01` …: one connection each, every message as it came.
+--   `poly-whole-00` …: the whole book of each outcome at every full hour, asked for by a second connection.
+--     Trap: take only poly_book_full from these streams. Whatever else came in those seconds (changes, trades,
+--     best prices) is in `poly-00` too, so a count over all streams has it twice: `WHERE stream NOT LIKE 'poly-whole-%'`.
+--   `poly-events`: one event of the list of events on each line, with the markets that are followed.
+-- The recorder leaves `PONG` out. A `PONG` line would become a note of that name.
 
 -- Polymarket's time: milliseconds as text.
 CREATE OR REPLACE FUNCTION poly_ms AS (o, name) ->

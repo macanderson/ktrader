@@ -14,6 +14,7 @@ SELECT
         'transaction_hash', transaction_hash IS NOT NULL)), '}') AS extra,
     under_key(item, 'market') AS condition_id,
     under_key(item, 'asset_id') AS asset_id,
+    stream,
     part,
     under_text_decimal(item, 'price') AS price,
     under_text_decimal(item, 'size') AS size,

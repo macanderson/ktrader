@@ -19,6 +19,7 @@ SELECT
         under_left(item, map('event_type', 1, 'price_changes', 1, 'timestamp', ts_ms != 0, 'market', condition_id != '')), '') AS extra,
     under_key(item, 'market') AS condition_id,
     under_key(c, 'asset_id') AS asset_id,
+    stream,
     part,
     toUInt32(n) AS change,
     under_text(c, 'side') AS side,

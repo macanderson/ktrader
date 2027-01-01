@@ -22,6 +22,7 @@ SELECT
         'winning_asset_id', 1, 'winning_outcome', 1)), '}') AS extra,
     under_key(item, 'market') AS condition_id,
     under_key(item, 'asset_id') AS asset_id,
+    stream,
     part,
     event_type,
     under_text(item, 'id') AS market_id,
