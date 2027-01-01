@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 
+import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -10,6 +11,7 @@ import {
   FIRST_FAMILIES,
   hasLonger,
   horizonOf,
+  INDEX_COINS,
   INDEX_IDS,
   inMaintenance,
   isLadder,
@@ -95,13 +97,23 @@ describe("what is recorded", () => {
     expect(rests("KXWRONG")).toBe(false)
   })
 
-  it("has an index name and a pair on both exchanges for every coin", () => {
+  it("has the order books and the index of every series that a bot may trade", () => {
+    // A new row in packages/kalshi/src/series-rows.ts fails here until it is recorded: past books cannot be had.
+    const recorded: readonly string[] = FAMILIES
+    expect(
+      UPDOWN_SERIES.filter(({ series }) => !recorded.includes(series))
+    ).toEqual([])
+    expect(INDEX_IDS).toEqual(
+      Object.fromEntries(UPDOWN_SERIES.map(({ coin }) => [coin.id, coin.index]))
+    )
+    expect(Object.keys(INDEX_IDS)).toEqual([...INDEX_COINS])
+  })
+
+  it("has a pair on both exchanges for every coin whose prices there are recorded", () => {
     for (const coin of COINS) {
-      expect(INDEX_IDS[coin]).toMatch(/^[A-Z_]+$/)
       expect(KRAKEN_SYMBOLS[coin]).toBe(`${coin}/USD`)
       expect(BITSTAMP_PAIRS[coin]).toBe(`${coin.toLowerCase()}usd`)
     }
-    expect(INDEX_IDS.BTC).toBe("BRTI")
   })
 
   it("takes the family from a market or event ticker", () => {
