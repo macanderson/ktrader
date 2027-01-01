@@ -22,6 +22,7 @@ import type { Rule } from "../rule"
 import { startReplay } from "../sim/replay"
 import type { ContractSteps } from "../sim/replay"
 import { FINE_TAILS, WHOLE_CENTS, snapDown } from "../ticks"
+import { MOST_QTY } from "../units"
 
 /** A market as it opens. `history` and the two numbers of the window before are those of `MarketBars`. */
 export interface OpenedMarket extends Pick<
@@ -29,7 +30,6 @@ export interface OpenedMarket extends Pick<
   | "ticker"
   | "kind"
   | "openTs"
-  | "closeTs"
   | "floorStrike"
   | "capStrike"
   | "stepMs"
@@ -37,6 +37,8 @@ export interface OpenedMarket extends Pick<
   | "lastWindowSd"
 > {
   series: string
+  /** Null for a kind of market that can close early: the saved moment would then tell how it went. */
+  closeTs: number | null
   history: number[]
   /** Whether the program is asked for orders here. Of the others it only hears. */
   isTraded: boolean
@@ -93,6 +95,8 @@ export interface Program {
 /** What the program did cannot be replayed. The reading is then "broken". */
 export class ProgramError extends Error {
   override name = "ProgramError"
+  /** What it had traded until then, in markets that were over. Who breaks has seen those days all the same. */
+  trades: BacktestTrade[] = []
 }
 
 export interface ProgramRunInput {
@@ -107,7 +111,8 @@ export interface ProgramRunInput {
   resultWaitMs: number
   /**
    * What it says of its orders. One that says "take" and sends an order that waits is broken: fakes were
-   * made for it on the strength of that word (`plantProblem`).
+   * made for it on the strength of that word (`plantProblem`). One that says "wait" gets no fakes, so it is
+   * broken when it sent orders and none of them waited.
    */
   orders: "take" | "wait"
   fees?: FeeSchedule
@@ -158,7 +163,7 @@ const openedOf = (market: MarketBars, isTraded: boolean): OpenedMarket => ({
   series: seriesOf(market.ticker),
   kind: market.kind,
   openTs: market.openTs,
-  closeTs: market.closeTs,
+  closeTs: market.kind === "other" ? null : market.closeTs,
   floorStrike: market.floorStrike,
   capStrike: market.capStrike,
   stepMs: market.stepMs,
@@ -191,7 +196,10 @@ interface Live {
 const endOf = ({ market, bar }: Live): number =>
   Math.min(market.closeTs, market.openTs + (bar + 1) * market.stepMs)
 
-/** Throws a `ProgramError` for what the program did, and lets its own errors through. */
+/**
+ * Throws a `ProgramError` for whatever goes wrong once the days have begun, also for an order that the replay
+ * itself cannot take. Any other end would be an answer that nobody counts.
+ */
 export function runProgram(
   program: Program,
   input: ProgramRunInput
@@ -218,6 +226,7 @@ function replayed(program: Program, input: ProgramRunInput): ProgramRun {
   let live: Live[] = []
   let [nextMarket, nextValue, nextResult] = [0, 0, 0]
   const run: ProgramRun = { trades: [], unfilled: 0, missed: 0 }
+  const sent = { orders: 0, waiting: 0 }
 
   function start(market: MarketBars): ContractSteps {
     const bands = input.bands ?? bandsOf(market)
@@ -236,12 +245,19 @@ function replayed(program: Program, input: ProgramRunInput): ProgramRun {
           position: { ...position },
           orders: out.map((order) => ({ ...order })),
         })
-        return checked(intents, { market, position, out, bands, orders })
+        const taken = checked(intents, { market, position, out, bands, orders })
+        for (const one of taken)
+          if (one.kind === "place") {
+            sent.orders++
+            if (one.request.postOnly) sent.waiting++
+          }
+        return taken
       },
     })
   }
 
-  for (;;) {
+  /** Tells and decides all that is next. False when the days are over. */
+  function advance(): boolean {
     const ts = Math.min(
       waiting[nextMarket]?.openTs ?? Infinity,
       // A result alone moves no order, so it is told with the next thing that happens.
@@ -249,7 +265,7 @@ function replayed(program: Program, input: ProgramRunInput): ProgramRun {
         Math.min(endOf(one), one.steps?.nextTs() ?? endOf(one))
       )
     )
-    if (ts === Infinity) break
+    if (ts === Infinity) return false
 
     const news: News = { ts, opened: [], bars: [], values: [], results: [] }
     for (
@@ -295,6 +311,21 @@ function replayed(program: Program, input: ProgramRunInput): ProgramRun {
       run.missed += missed
     }
     live = live.filter(isOpen)
+    return true
+  }
+  try {
+    while (advance());
+    if (orders === "wait" && sent.orders > 0 && sent.waiting === 0)
+      throw new ProgramError("It said that its orders wait, and none did.")
+  } catch (error) {
+    const broken =
+      error instanceof ProgramError
+        ? error
+        : new ProgramError(
+            `The replay cannot take what it did: ${error instanceof Error ? error.message : "unknown"}`
+          )
+    broken.trades = run.trades
+    throw broken
   }
   run.trades.sort(
     (a, b) =>
@@ -358,7 +389,7 @@ function checked(
       throw new ProgramError("An order is a bid or an ask.")
     if (!isCount(price) || snapDown(price, bands) !== price)
       throw new ProgramError("The market does not take this price.")
-    if (!isCount(qty))
+    if (!isCount(qty) || qty + Math.abs(position.qty) > MOST_QTY)
       throw new ProgramError("The market does not take this size.")
     const leaves = book === "ask" ? position.qty > 0 : position.qty < 0
     if (reduceOnly === true && postOnly === true)

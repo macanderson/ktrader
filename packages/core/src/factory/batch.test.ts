@@ -85,7 +85,8 @@ describe("a batch of programs", () => {
     // A program that knows the results of the real days knows nothing about the copies.
     expect(read.check.fakesPassed).toEqual([])
     expect(read.check.plantsFound).toHaveLength(2)
-    expect(read.tries).toBe(10)
+    // Fakes and plants are no tries: `reading.ts`.
+    expect(read.tries).toBe(2)
   })
 
   it("counts growth and no balance", () => {

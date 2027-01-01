@@ -28,7 +28,7 @@ const markets = fairMarkets({
       : Math.min(9_900, Math.max(100, bid + (won(market) ? 900 : -900)))
   ),
 }))
-const settings = { delayMs: 250, resultWaitMs: MINUTE, orders: "wait" } as const
+const settings = { delayMs: 250, resultWaitMs: MINUTE, orders: "take" } as const
 
 describe("a rule as a program", () => {
   it.each([
@@ -78,6 +78,11 @@ describe("a rule as a program", () => {
     })
     const run = runProgram(ruleProgram(rule, settings), {
       ...settings,
+      orders:
+        rule.order.kind === "wait" ||
+        (rule.exit.target !== null && rule.exit.targetStyle === "wait")
+          ? "wait"
+          : "take",
       delayMs: BOT_REACTION.delayMs,
       trades: markets,
     })
@@ -221,6 +226,11 @@ describe("a program that cannot be replayed", () => {
     ["answers a word", ["buy"]],
     ["orders elsewhere", [place({ ticker: "OTHER" })]],
     ["orders at a price that is none", [place({ price: 5_050 })]],
+    // `tradeFee` throws above this size: an end that nobody counted would be an answer.
+    [
+      "orders more than can be counted",
+      [place({ qty: Number.MAX_SAFE_INTEGER })],
+    ],
     ["orders a half", [place({ qty: 0.5 })]],
     ["sells what it does not hold", [place({ book: "ask", reduceOnly: true })]],
     ["sends two at once", [place({}), place({})]],
@@ -232,5 +242,47 @@ describe("a program that cannot be replayed", () => {
         { ...settings, orders: "take", trades: [market!] }
       )
     ).toThrow(ProgramError)
+  })
+
+  it("says that its orders wait, and none does", () => {
+    const run = (answer: Intent[]) => () =>
+      runProgram(
+        listener((look) => (look.position.qty === 0 ? answer : [])),
+        { ...settings, orders: "wait", trades: [market!] }
+      )
+    expect(run([place({ qty: 100 })])).toThrow("none did")
+    expect(run([])).not.toThrow()
+  })
+
+  it("keeps what it had traded, for the question of its family", () => {
+    const [one, two] = markets
+    const program = listener((look) => {
+      if (look.ticker === two!.ticker) throw new Error("any end at all")
+      return look.position.qty === 0 && look.orders.length === 0
+        ? [place({ book: "bid", price: 9_900, qty: 100 })]
+        : []
+    })
+    let error: unknown
+    try {
+      runProgram(program, { ...settings, trades: [one!, two!] })
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toBeInstanceOf(ProgramError)
+    expect((error as ProgramError).trades.length).toBeGreaterThan(0)
+  })
+
+  it("hears no end of a market that can close early", () => {
+    const program = listener()
+    const odd: MarketBars = { ...market!, kind: "other" }
+    runProgram(program, {
+      ...settings,
+      trades: [market!],
+      reads: [{ ...odd, ticker: "ODD-1" }],
+    })
+    const opened = program.news.flatMap((one) => one.opened)
+    expect(
+      Object.fromEntries(opened.map((one) => [one.series, one.closeTs]))
+    ).toEqual({ TEST: market!.closeTs, ODD: null })
   })
 })

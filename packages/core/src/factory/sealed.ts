@@ -27,6 +27,10 @@ export const BITCOIN_SEAL: Seal = {
   test: "january",
 }
 
+/** However a name is written, it is the same market. */
+const plainSeries = (ticker: string): string =>
+  seriesOf(ticker.trim().toUpperCase()).trim()
+
 /** Why these markets may not be read, in one sentence. Null when they may. */
 export function sealProblem(
   markets: readonly Pick<MarketBars, "ticker" | "openTs" | "closeTs">[],
@@ -36,7 +40,7 @@ export function sealProblem(
   for (const { ticker, openTs, closeTs } of markets)
     for (const { series, from, countsFrom, test } of [BITCOIN_SEAL, ...seals])
       if (
-        series.includes(seriesOf(ticker)) &&
+        series.some((one) => plainSeries(one) === plainSeries(ticker)) &&
         // Written so that a moment that is no number is shut.
         !(closeTs <= from) &&
         !(hasRun.has(test) && countsFrom !== null && openTs >= countsFrom)

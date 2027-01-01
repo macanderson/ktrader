@@ -49,11 +49,27 @@ export interface FreezeLine extends Line {
   openUntil: number | null
 }
 
+/**
+ * Written before a day is opened. So each opening counts as a try, whether it ends with words, with a refusal
+ * or not at all, and two jobs at once see each other. One that has no answer yet may be done again: with the
+ * same candidates, days and seed it can only say the same.
+ */
+export interface StartedLine extends Line {
+  kind: "started"
+  ids: readonly string[]
+  /** Whole UTC days, as their first moment. */
+  days: readonly number[]
+  /** Drawn by the runner, so that nobody can look for a good one. */
+  seed: number
+  /** Of days that everybody knows. It admits nobody. */
+  isReplay: boolean
+}
+
 /** One batch, in one line: words without the check of the same batch would be words that nobody can weigh. */
 export interface ReadingLine extends Line {
   kind: "reading"
-  /** Whole UTC days, as their first moment. */
-  days: readonly number[]
+  /** `at` of its `StartedLine`. */
+  of: number
   /** What the bar counted. */
   tries: number
   /** `sees` is the edge in cents that could be seen, from the pace on open days. */
@@ -62,11 +78,15 @@ export interface ReadingLine extends Line {
   numbers: unknown
 }
 
-/** The judge said no before it opened a day. */
+/** The judge said no. */
 export interface RefusedLine extends Line {
   kind: "refused"
+  /** `at` of its `StartedLine`. */
+  of: number
   id: string
   why: string
+  /** Whether it had run on the days by then. Then it has read them, and it counts as a try. */
+  hasRead: boolean
 }
 
 /** The forward judge after one more day. */
@@ -76,24 +96,32 @@ export interface ForwardLine extends Line {
   /** The candidates that have earned their place by then, and those whose test has ended. */
   earned: readonly string[]
   stopped: readonly string[]
+  /** Those whose days are not all there. Nothing is said of them. */
+  missing: readonly { id: string; why: string }[]
   numbers: unknown
 }
 
 /** The same work done again by a judge at a fixed commit on another machine. */
 export interface WitnessLine extends Line {
   kind: "witness"
-  /** `at` of the line that was done again. */
+  /** `at` of the reading or forward line that was done again. */
   of: number
   words: readonly { id: string; word: Word }[]
   earned: readonly string[]
 }
 
 export type JudgeLine =
-  FreezeLine | ReadingLine | RefusedLine | ForwardLine | WitnessLine
+  | FreezeLine
+  | StartedLine
+  | ReadingLine
+  | RefusedLine
+  | ForwardLine
+  | WitnessLine
 
 export interface Standing {
   frozen: FreezeLine
-  state: "frozen" | Word | "in doubt" | "proven"
+  /** "stopped": the forward judge ended its test, whatever it had earned before. */
+  state: "frozen" | Word | "in doubt" | "proven" | "stopped"
   /** The judge and its witness do not say the same. It blocks nothing. */
   isDisputed: boolean
   /** Counts from 1, never given twice and never taken back: `candidateBar`. Null before its first reading admitted it. */
@@ -127,14 +155,15 @@ function reviewOf(
 ): Review {
   const checks = readingsIn(lines)
     .filter((line) => line.form === form)
-    .map(({ check }) => check)
+    // The ledger alone says when: a job that started first can end last.
+    .map(({ check, at }) => ({ ...check, at }))
   return reviewChecks(checks, settings)
 }
 
-const isInDoubt = (review: Review, { check }: ReadingLine): boolean =>
+const isInDoubt = (review: Review, { at }: ReadingLine): boolean =>
   review.inDoubt.some(
     ({ after, before }) =>
-      check.at > (after ?? -Infinity) && check.at < (before ?? Infinity)
+      at > (after ?? -Infinity) && at < (before ?? Infinity)
   )
 
 /** All that the lines say, the oldest first. */
@@ -149,6 +178,11 @@ export function bookOf(
     ])
   )
   const candidates = new Map<string, Standing>()
+  const replays = new Set(
+    lines.flatMap((line) =>
+      line.kind === "started" && line.isReplay ? [line.at] : []
+    )
+  )
   let places = 0
   for (const [at, line] of lines.entries()) {
     if (line.kind === "freeze" && !candidates.has(line.id))
@@ -169,9 +203,13 @@ export function bookOf(
       for (const { id, word } of line.results) {
         const one = candidates.get(id)
         if (!one) continue
-        if (one.state !== "proven") one.state = isDoubted ? "in doubt" : word
+        if (one.state !== "proven" && one.state !== "stopped")
+          one.state = isDoubted ? "in doubt" : word
         const isAdmitted =
-          word === "passed" && isOn && one.frozen.openUntil !== null
+          word === "passed" &&
+          isOn &&
+          one.frozen.openUntil !== null &&
+          !replays.has(line.of)
         if (isAdmitted && one.place === null) {
           one.place = ++places
           one.admittedAt = line.at
@@ -180,10 +218,14 @@ export function bookOf(
       }
     }
     if (line.kind === "forward")
-      for (const id of line.earned) {
-        const one = candidates.get(id)
-        if (one?.isForward) one.state = "proven"
-      }
+      for (const [state, ids] of [
+        ["proven", line.earned],
+        ["stopped", line.stopped],
+      ] as const)
+        for (const id of ids) {
+          const one = candidates.get(id)
+          if (one?.isForward) one.state = state
+        }
     if (line.kind === "witness") markDisputed(line, lines, candidates)
   }
   const review = reviews.get(settings.form)
@@ -219,43 +261,64 @@ function markDisputed(
   }
 }
 
-const touches = (
-  one: Pick<ReadingLine, "days">,
-  days: ReadonlySet<number>
-): boolean => one.days.some((day) => days.has(day))
+/** One time that days were opened, and who was told of them. */
+interface Opening {
+  ids: readonly string[]
+  reading: ReadingLine | undefined
+}
+
+function openingsOn(
+  lines: readonly JudgeLine[],
+  days: readonly number[]
+): Opening[] {
+  const asked = new Set(days)
+  return lines.flatMap((started): Opening[] => {
+    if (started.kind !== "started") return []
+    if (!started.days.some((day) => asked.has(day))) return []
+    const never = new Set(
+      lines.flatMap((line) =>
+        line.kind === "refused" && line.of === started.at && !line.hasRead
+          ? [line.id]
+          : []
+      )
+    )
+    return [
+      {
+        ids: started.ids.filter((id) => !never.has(id)),
+        reading: readingsIn(lines).find(({ of }) => of === started.at),
+      },
+    ]
+  })
+}
 
 /**
- * How many readings the bar counts for a batch on these days: every one before that touched one of them,
- * of whatever candidate, and every item of this batch.
+ * How many readings the bar counts for a batch on these days, beside its own: every one before that touched
+ * one of them, of whatever candidate. Fakes and plants are none of them: see `reading.ts`.
  */
 export const triesOn = (
   lines: readonly JudgeLine[],
-  days: readonly number[],
-  items: number
-): number => {
-  const asked = new Set(days)
-  return readingsIn(lines)
-    .filter((line) => touches(line, asked))
-    .reduce((sum, { results }) => sum + results.length, items)
+  days: readonly number[]
+): number =>
+  openingsOn(lines, days).reduce((sum, { ids }) => sum + ids.length, 0)
+
+export interface Reader {
+  id: string
+  /** What is in doubt runs again, so it stands in nobody's way but that of its family. */
+  isDoubted: boolean
 }
 
 /** The candidates whose readings saw one of these days. Whoever is of the family of one of them may not read there. */
-export function readersOn(
+export const readersOn = (
   lines: readonly JudgeLine[],
   days: readonly number[],
   settings: BookSettings
-): string[] {
-  const asked = new Set(days)
-  const readers = new Set<string>()
-  for (const line of readingsIn(lines)) {
-    if (!touches(line, asked)) continue
-    // What is in doubt runs again, so it stands in nobody's way but that of its family.
-    const isDoubted = isInDoubt(reviewOf(lines, line.form, settings), line)
-    for (const { id } of line.results)
-      readers.add(isDoubted ? `doubted ${id}` : id)
-  }
-  return [...readers]
-}
+): Reader[] =>
+  openingsOn(lines, days).flatMap(({ ids, reading }) => {
+    const isDoubted =
+      reading !== undefined &&
+      isInDoubt(reviewOf(lines, reading.form, settings), reading)
+    return ids.map((id) => ({ id, isDoubted }))
+  })
 
 /** Why this candidate gets no first reading on these days, as far as the ledger says it. Null when it may. */
 export function readingProblem(
@@ -277,9 +340,11 @@ export function readingProblem(
   if (openUntil !== null && days.some((day) => !(day >= openUntil)))
     return "One of these days was open when it was made."
   for (const reader of readersOn(lines, days, settings)) {
-    if (reader === id) return "It has read one of these days."
-    const other = candidates.get(reader.replace(/^doubted /, ""))
-    if (other && other.frozen.id !== id && other.frozen.key === key)
+    if (reader.id === id) {
+      if (reader.isDoubted) continue
+      return "It has read one of these days."
+    }
+    if (candidates.get(reader.id)?.frozen.key === key)
       return "One of its family has read one of these days."
   }
   return null

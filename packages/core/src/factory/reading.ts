@@ -15,8 +15,15 @@
  */
 import type { BacktestStats, BacktestTrade } from "../backtest"
 import { studentCdf } from "../math/student"
-import { MIN_DAYS, MIN_TRADES, neededT, summarize } from "../sim/stats"
-import { errorsForTries, triesBar } from "../tries"
+import {
+  MIN_DAYS,
+  MIN_LOSSES,
+  MIN_TRADES,
+  neededT,
+  summarize,
+} from "../sim/stats"
+import { errorsForTries, standardError, triesBar } from "../tries"
+import { PRICE_ONE } from "../units"
 import type { Word } from "./planted-batch"
 import { ProgramError, runProgram } from "./program"
 import type { Program, ProgramRunInput } from "./program"
@@ -44,6 +51,7 @@ export interface ReadingNumbers {
 export interface ItemReading {
   word: Word
   numbers: ReadingNumbers
+  /** Of a broken one: those until it broke. */
   trades: BacktestTrade[]
 }
 
@@ -57,12 +65,42 @@ export function statedRate(tries: number, days: number): number {
   return 1 - studentCdf(errors / Math.sqrt(freedom / (freedom - 2)), freedom)
 }
 
+/**
+ * `summarize`, with the losses still to come as large as the money at risk. From ten losses on `summarize`
+ * takes the worst one seen, and a program can lose cents on purpose so that the dear contracts beside them
+ * look safe. Here the price paid counts, weighed as the trades weigh. It never makes a result look better, and
+ * it changes nothing for trades that are held to the result.
+ */
+export function readingStats(trades: readonly BacktestTrade[]): BacktestStats {
+  const stats = summarize(trades)
+  const error = standardError(stats)
+  if (error === null || stats.pnl <= 0) return stats
+  const sum = (of: (trade: BacktestTrade) => number): number =>
+    trades.reduce((total, one) => total + of(one), 0)
+  const qty = sum((one) => one.qty)
+  const squares = sum((one) => one.qty ** 2)
+  const atRisk = sum((one) => one.entryPrice * one.qty ** 2) / squares
+  const losses = trades.filter(({ pnl }) => pnl < 0)
+  const counted =
+    losses.length < MIN_LOSSES
+      ? stats.avgPaid
+      : Math.max(...losses.map((one) => -one.pnl / one.qty))
+  const more =
+    (stats.pnl * Math.max(0, atRisk - counted) * squares) / qty / qty ** 2
+  const wider = Math.sqrt(error ** 2 + more)
+  return {
+    ...stats,
+    t: stats.net / wider,
+    margin: Math.min(PRICE_ONE, (stats.margin * wider) / error),
+  }
+}
+
 /** The word for what a program traded. Too few trades or days show nothing, and nothing does not pass. */
 export function wordOf(
   trades: readonly BacktestTrade[],
   tries: number
 ): { word: Word; stats: BacktestStats; errors: number } {
-  const stats = summarize(trades)
+  const stats = readingStats(trades)
   const { errors, clears } = triesBar(stats, tries)
   const isEnough = stats.trades >= MIN_TRADES && stats.days >= MIN_DAYS
   return { word: isEnough && clears ? "passed" : "not passed", stats, errors }
@@ -78,15 +116,18 @@ export function readItem(
     days: number
   }
 ): ItemReading {
+  const opened = new Map(days.trades.map((one) => [one.ticker, one.openTs]))
   let trades: BacktestTrade[]
   try {
-    const opened = new Map(days.trades.map((one) => [one.ticker, one.openTs]))
     trades = runProgram(start(), { ...days, ...run }).trades.filter(
       ({ ticker }) => (opened.get(ticker) ?? 0) >= from
     )
   } catch (error) {
     if (!(error instanceof ProgramError)) throw error
-    return { word: "broken", numbers: { error: error.message }, trades: [] }
+    const seen = error.trades.filter(
+      ({ ticker }) => (opened.get(ticker) ?? 0) >= from
+    )
+    return { word: "broken", numbers: { error: error.message }, trades: seen }
   }
   const { word, stats, errors } = wordOf(trades, run.tries)
   const growth = growthOf(trades, run.share, stats, run.days)

@@ -9,6 +9,7 @@ import type {
   FreezeLine,
   JudgeLine,
   ReadingLine,
+  StartedLine,
 } from "@ktrader/core/factory/book"
 import {
   PROGRAM_BATCH,
@@ -17,11 +18,12 @@ import {
 import { fairMarkets } from "@ktrader/core/sim/testing"
 import { memoryStore } from "@ktrader/db"
 import { publishDataset, saveShard } from "@ktrader/db/documents"
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 
 import { backtestHistory } from "../jobs/backtest-history"
-import { readFirst, readForward, readMarkets } from "./judge"
-import type { JudgeSetup, Start } from "./judge"
+import { readFirst, readForward } from "./judge"
+import { readMarkets } from "./judge-days"
+import type { JudgeSetup, Start } from "./judge-days"
 import { openNumbers } from "./numbers-seal"
 import type { Sealed } from "./numbers-seal"
 import { witness } from "./witness"
@@ -53,18 +55,23 @@ const folder = mkdtempSync(join(tmpdir(), "judge-test-"))
 /** Buys the side that leads (or trails) at the end of minute `minute`. */
 const program = (
   name: string,
-  minute: number,
-  side: "leads" | "trails"
+  /** A number, or what works one out for each look. */
+  minute: number | string,
+  side: "leads" | "trails",
+  /** It ends after as many answers. */
+  answers = Infinity
 ): Start => {
   const path = join(folder, `${name}.mjs`)
   writeFileSync(
     path,
     `import { createInterface } from "node:readline"
 const quotes = new Map()
+let left = ${answers.toString()}
 for await (const line of createInterface({ input: process.stdin })) {
   const { see, decide } = JSON.parse(line)
   if (see) for (const one of see.bars) quotes.set(one.ticker, one)
   if (!decide) continue
+  if (left-- <= 0) process.exit(1)
   const { bar, bid, ask } = quotes.get(decide.ticker) ?? {}
   const isYes = bid + ask >= 10000 === ${String(side === "leads")}
   const orders = bar === ${minute.toString()} && decide.isBarEnd && bid && ask
@@ -76,6 +83,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   )
   return { command: [process.execPath, path] }
 }
+const quitsAfter = (name: string, answers: number): Start =>
+  program(name, 6, "leads", answers)
 const python = (name: string, body: string): Start => {
   const path = join(folder, `${name}.py`)
   writeFileSync(path, body)
@@ -104,6 +113,35 @@ const freeze = (id: string, changes: Partial<FreezeLine> = {}): FreezeLine => ({
   ...changes,
 })
 
+/** What the runner writes before a day is opened. */
+const started = (
+  at: number,
+  ids: readonly string[],
+  days: readonly number[],
+  changes: Partial<StartedLine> = {}
+): StartedLine => ({
+  kind: "started",
+  at,
+  form: PROGRAM_JUDGE_FORM,
+  judge: "2".repeat(40),
+  ids,
+  days,
+  seed: 5,
+  isReplay: false,
+  ...changes,
+})
+/** Starts a batch and reads it. */
+const readNow = (
+  setup: JudgeSetup,
+  ids: readonly string[],
+  days: readonly number[],
+  changes: Partial<StartedLine> = {}
+) => {
+  const at = setup.now - 1
+  const lines = [...setup.lines, started(at, ids, days, changes)]
+  return readFirst({ ...setup, lines }, at)
+}
+
 const daysFrom = (first: number, count: number): number[] =>
   Array.from({ length: count }, (_, n) => FIRST + (first + n) * DAY)
 
@@ -116,6 +154,8 @@ let base: JudgeSetup
 const days = daysFrom(2, 22)
 /** One batch for most of the tests: it takes seconds. */
 let first: JudgeLine[]
+// A batch is some 25 runs of a program in a process of its own.
+vi.setConfig({ testTimeout: 60_000 })
 beforeAll(async () => {
   const store = memoryStore()
   const shards = []
@@ -157,19 +197,22 @@ beforeAll(async () => {
     },
     // Stands for the command that shuts a program off.
     wrap: ["env"],
-    seconds: 60,
+    secondsPerDay: 5,
     numbersKey: publicKey,
-    isReplay: false,
+    heldFrom: FIRST,
     share: 0.8,
     now: FIRST + 40 * DAY,
     judge: "2".repeat(40),
   }
-  first = await readFirst(
-    base,
+  const line = started(
+    base.now - 1,
     ["leader", "trailer", "crash", "later"],
-    days,
-    5
+    days
   )
+  first = [
+    line,
+    ...(await readFirst({ ...base, lines: [...base.lines, line] }, line.at)),
+  ]
 }, 60_000)
 
 const readingIn = (lines: readonly JudgeLine[]): ReadingLine => {
@@ -205,39 +248,95 @@ describe("the first reading", () => {
 
   it("does not read a family twice on a day, neither in one batch nor later", async () => {
     expect(first).toContainEqual(
-      expect.objectContaining({ kind: "refused", id: "later" })
+      expect.objectContaining({ kind: "refused", id: "later", hasRead: true })
     )
     const setup = {
       ...base,
-      lines: [
-        ...base.lines,
-        freeze("copy", { key: "leader" }),
-        readingIn(first),
-      ],
+      lines: [...base.lines, freeze("copy", { key: "leader" }), ...first],
+      now: base.now + 1,
       programs: { ...base.programs, copy: base.programs.trailer! },
     }
     for (const id of ["leader", "later", "copy"]) {
-      const again = await readFirst(setup, [id], daysFrom(10, 22), 6)
+      const again = await readNow(setup, [id], daysFrom(10, 22))
       expect(again).toEqual([expect.objectContaining({ kind: "refused", id })])
     }
   })
 
   it("reads nothing without a key, without enough days, or before a day is over", async () => {
     await expect(
-      readFirst({ ...base, numbersKey: null }, ["leader"], days, 5)
+      readNow({ ...base, numbersKey: null }, ["leader"], days)
     ).rejects.toThrow("no key")
     await expect(
-      readFirst({ ...base, wrap: [] }, ["leader"], days, 5)
+      readNow({ ...base, wrap: [] }, ["leader"], days)
     ).rejects.toThrow("not shut off")
+    await expect(readNow(base, ["leader"], daysFrom(20, 22))).rejects.toThrow(
+      "has ended"
+    )
+    expect(await readNow(base, ["leader"], daysFrom(2, 19))).toEqual([
+      expect.objectContaining({ kind: "refused" }),
+    ])
+    expect(await readNow(base, ["leader"], daysFrom(0, 22))).toEqual([
+      expect.objectContaining({ kind: "refused" }),
+    ])
+  })
+
+  it("is broken before it began when nobody has recorded its variable", async () => {
+    const lines = [...base.lines, freeze("rows", { variables: ["pace_v1"] })]
+    const values = [{ ts: FIRST, ticker: "GOOD-0", values: { pace_v1: null } }]
+    const read = await readNow({ ...base, lines, values }, ["rows"], days)
+    expect(read).toEqual([
+      expect.objectContaining({
+        kind: "refused",
+        why: "Broken before it began: nobody has recorded the variable pace_v1.",
+        hasRead: false,
+      }),
+    ])
+  })
+
+  it("holds who broke to the days that it saw, and who acts by chance is broken", async () => {
+    const setup = {
+      ...base,
+      now: base.now + 2,
+      lines: [
+        ...base.lines,
+        freeze("quits"),
+        freeze("again"),
+        freeze("dice"),
+        started(base.now, ["quits"], days),
+      ],
+      programs: {
+        ...base.programs,
+        quits: quitsAfter("quits", 300),
+        again: base.programs.leader!,
+        dice: program("dice", "Math.floor(Math.random() * 9)", "leads"),
+      },
+    }
+    expect(await readNow(setup, ["again"], days)).toContainEqual(
+      expect.objectContaining({
+        kind: "refused",
+        id: "again",
+        why: "It may not read these days.",
+        hasRead: true,
+      })
+    )
+    const alone = { ...setup, lines: setup.lines.slice(0, -1) }
+    expect(readingIn(await readNow(alone, ["dice"], days)).results).toEqual([
+      expect.objectContaining({ id: "dice", word: "broken" }),
+    ])
+  })
+
+  it("blames no candidate for a machine that runs nothing, and replays no held-back day", async () => {
     await expect(
-      readFirst(base, ["leader"], daysFrom(20, 22), 5)
-    ).rejects.toThrow("has ended")
-    expect(await readFirst(base, ["leader"], daysFrom(2, 19), 5)).toEqual([
-      expect.objectContaining({ kind: "refused" }),
-    ])
-    expect(await readFirst(base, ["leader"], daysFrom(0, 22), 5)).toEqual([
-      expect.objectContaining({ kind: "refused" }),
-    ])
+      readNow({ ...base, wrap: ["false"] }, ["leader"], days)
+    ).rejects.toThrow("This machine")
+    await expect(
+      readNow(base, ["leader"], days, { isReplay: true })
+    ).rejects.toThrow("held back")
+    await expect(readFirst(base, 1)).rejects.toThrow("has started")
+    const lines = [...base.lines, ...first]
+    await expect(readFirst({ ...base, lines }, base.now - 1)).rejects.toThrow(
+      "words already"
+    )
   })
 
   it("admits nobody through an open door", () => {
@@ -259,7 +358,7 @@ describe("the witness", () => {
     const reading = readingIn(first)
     const lines = [...base.lines, ...first, freeze("late", { key: "leader" })]
     const setup = { ...base, lines, now: base.now + 1 }
-    const said = await witness(setup, reading.at, 99)
+    const said = await witness(setup, reading.at)
     expect(said.words).toEqual(
       reading.results.map(({ id, word }) => ({ id, word }))
     )
@@ -271,7 +370,11 @@ describe("the witness", () => {
       isDisputed: true,
       isForward: true,
     })
-    await expect(witness(setup, 1, 99)).rejects.toThrow("No reading")
+    await expect(witness(setup, 1)).rejects.toThrow("No reading")
+    // It runs the same unknown programs.
+    await expect(
+      witness({ ...setup, wrap: undefined }, reading.at)
+    ).rejects.toThrow("not shut off")
   })
 })
 
@@ -290,25 +393,29 @@ describe("the forward judge", () => {
         plantsMissed: [],
       },
     }
-    const lines = [...base.lines, reading]
+    const lines = [...base.lines, first[0]!, reading]
     const setup = {
       ...base,
       lines,
       now: FIRST + 47 * DAY,
-      numbersKey: null,
-      isReplay: true,
     }
     const line = await readForward(setup, FIRST + 44 * DAY)
     expect(line?.earned).toEqual(["leader"])
-    expect(line?.numbers).toMatchObject([{ from: FIRST + 26 * DAY }])
+    const numbers = openNumbers(line?.numbers as Sealed, privateKey)
+    // Nobody but the admitted one is asked.
+    expect(numbers).toHaveLength(1)
+    expect(numbers).toMatchObject([{ from: FIRST + 26 * DAY }])
     expect(
       bookOf([...lines, line!], BOOK).candidates.get("leader")?.state
     ).toBe("proven")
-    // Nobody but the admitted one is asked.
-    expect(line?.numbers).toHaveLength(1)
-    await expect(
-      readForward({ ...setup, now: FIRST + 60 * DAY }, FIRST + 50 * DAY)
-    ).rejects.toThrow("no saved markets")
+    // Whose days are not all there is named, and stands in nobody's way.
+    const later = await readForward(
+      { ...setup, now: FIRST + 60 * DAY },
+      FIRST + 50 * DAY
+    )
+    expect(later).toMatchObject({ earned: [], stopped: [] })
+    expect(later?.missing.map(({ id }) => id)).toEqual(["leader"])
+    expect(later?.missing[0]?.why).toContain("no saved markets")
   })
 })
 

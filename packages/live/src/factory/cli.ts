@@ -3,13 +3,13 @@
  * the folder in the job and writes no ledger by itself.
  *
  *   pnpm --silent --filter @ktrader/live judge practice job.json   what the programs do on open days, in full
- *   pnpm --silent --filter @ktrader/live judge read job.json       one batch of first readings
+ *   pnpm --silent --filter @ktrader/live judge read job.json       the batch of first readings that started at `of`
  *   pnpm --silent --filter @ktrader/live judge forward job.json    the forward judge up to the last of `days`
  *   pnpm --silent --filter @ktrader/live judge witness job.json    does the line of the moment `of` again (`witness.ts`)
  *   pnpm --silent --filter @ktrader/live judge save job.json       puts markets from files into the store (`save-days.ts`)
  *   pnpm --silent --filter @ktrader/live judge list < ledger.jsonl who stands where
  *
- * `read`, `forward` and `witness` write their lines to `out` and print words only, never a number of a reading.
+ * `read`, `forward` and `witness` write their lines to `out` and say nothing of them: a word counts once the ledger has it.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
@@ -27,7 +27,7 @@ import { folderStore } from "@ktrader/db"
 
 import { backtestHistory } from "../jobs/backtest-history"
 import { practice, readFirst, readForward } from "./judge"
-import type { JudgeSetup, Start } from "./judge"
+import type { JudgeSetup, Start } from "./judge-days"
 import { saveDays } from "./save-days"
 import { witness } from "./witness"
 
@@ -47,8 +47,7 @@ interface Job {
     spot?: string
     source: string
   }[]
-  candidates: string[]
-  /** UTC days as "2026-01-31". */
+  /** For `practice` and `forward`: UTC days as "2026-01-31". */
   days: string[]
   /** For `practice`: candidates that are not frozen yet. */
   drafts?: FreezeLine[]
@@ -62,18 +61,24 @@ interface Job {
   hasRun: string[]
   values?: string
   wrap?: string[]
-  seconds: number
+  secondsPerDay: number
   numbersKey: string | null
-  isReplay?: boolean
+  heldFrom: string
   share: number
-  seed: number
-  /** For `witness`. */
+  /** For `read` and `witness`. */
   of?: number
   judge: string
   out: string
 }
 
-const KINDS = new Set(["freeze", "reading", "refused", "forward", "witness"])
+const KINDS = new Set([
+  "freeze",
+  "started",
+  "reading",
+  "refused",
+  "forward",
+  "witness",
+])
 
 const linesOf = (text: string): JudgeLine[] =>
   text
@@ -135,10 +140,10 @@ async function work(mode: string, path: string): Promise<void> {
             .filter(Boolean)
             .map((line) => JSON.parse(line) as ToldValues),
     wrap: job.wrap,
-    seconds: job.seconds,
+    secondsPerDay: job.secondsPerDay,
     numbersKey:
       job.numbersKey === null ? null : readFileSync(at(job.numbersKey), "utf8"),
-    isReplay: job.isReplay === true,
+    heldFrom: moment(job.heldFrom),
     share: job.share,
     now: Date.now(),
     judge: job.judge,
@@ -154,13 +159,13 @@ async function work(mode: string, path: string): Promise<void> {
     return
   }
   if (mode === "witness") {
-    const said = await witness(setup, job.of ?? NaN, job.seed)
+    const said = await witness(setup, job.of ?? NaN)
     writeFileSync(at(job.out), `${JSON.stringify(said)}\n`)
     return
   }
   const lines: JudgeLine[] =
     mode === "read"
-      ? await readFirst(setup, job.candidates, days, job.seed)
+      ? await readFirst(setup, job.of ?? NaN)
       : [await readForward(setup, Math.max(...days))].flatMap(
           (one) => one ?? []
         )
@@ -168,14 +173,7 @@ async function work(mode: string, path: string): Promise<void> {
     at(job.out),
     lines.map((line) => `${JSON.stringify(line)}\n`).join("")
   )
-  for (const line of lines) {
-    if (line.kind === "refused") say(`${line.id} refused: ${line.why}`)
-    if (line.kind === "reading")
-      for (const { id, word, sees } of line.results)
-        say(`${id} ${word} (could see ${sees?.toFixed(1) ?? "no"} cents)`)
-    if (line.kind === "forward")
-      for (const id of line.earned) say(`${id} has earned its place`)
-  }
+  say(`${lines.length.toString()} lines for the ledger`)
 }
 
 function list(): void {

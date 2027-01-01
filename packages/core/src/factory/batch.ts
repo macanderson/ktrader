@@ -2,6 +2,10 @@
  * One batch of first readings: hides fakes and plants among the candidates, reads each item the same way,
  * and opens the key once every word is in. `readItem` is handed programs without names, so nothing tells
  * it which are planted.
+ *
+ * What no fake tests: a program whose orders wait (P3 cannot make a worthless copy of one), and a variable that
+ * sees too far. A copy gets the real variables, and they say nothing about the results that were drawn for it.
+ * The proof for variables is the registry's own (`variables/README.md`).
  */
 import type { MarketBars } from "../backtest"
 import { createRandom } from "../math/random"
@@ -54,7 +58,7 @@ export interface BatchReading {
   check: PlantCheck
   /** For the ledger, sealed. */
   numbers: Record<string, ReadingNumbers>
-  /** What each candidate bought, for the question of its family: `isFamily`. Never for the ledger. */
+  /** What each candidate bought in this very reading, until it broke if it did. Never for the ledger. */
   moments: Map<string, Set<string>>
 }
 
@@ -161,7 +165,7 @@ export function readBatch(input: ReadBatchInput): BatchReading {
   const { delayMs } = reaction
   const random = createRandom(input.seed)
   const nextSeed = (): number => Math.floor(random.uniform() * 2 ** 32)
-  const tries = earlier + candidates.length + fakes + input.plants
+  const tries = earlier + candidates.length
   const { items, key } = makeBatch({
     candidates: candidates.map(({ id, orders }) => ({
       ...{ id, program: id },

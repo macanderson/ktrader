@@ -48,7 +48,7 @@ function emptyBars({
   isTraded: __,
   history,
   ...market
-}: OpenedMarket): MarketBars {
+}: OpenedMarket & { closeTs: number }): MarketBars {
   const bars = Math.ceil((market.closeTs - market.openTs) / market.stepMs)
   return {
     ...market,
@@ -91,8 +91,11 @@ export function ruleProgram(
       if (learns && ended.length > 0)
         learned = learnFrom(learned, ended).learned
       for (const market of opened) {
+        const { closeTs } = market
+        // No rule trades a kind that can close early.
+        if (closeTs === null) continue
         const now = { ts: market.openTs, bar: -1 }
-        const made = emptyBars(market)
+        const made = emptyBars({ ...market, closeTs })
         known.set(market.ticker, {
           bars: made,
           now,
