@@ -120,6 +120,23 @@ describe("the result of a backtest", () => {
     ).toContain("312 of 1,204 bids filled.")
   })
 
+  it("says which days it had, and which of them have no data, also when it never traded", () => {
+    const data = {
+      dataset: { title: "Sample contracts", from: 0, to: 1 },
+      daysRead: ["2026-10-05", "2026-10-07"],
+      missing: {
+        events: 96,
+        days: [{ day: "2026-10-06", events: 96, isEmpty: true }],
+        uncountedDays: 0,
+      },
+      trials: [],
+    }
+    for (const result of [sampleBacktest, quietBacktest])
+      expect(words(result, { data: { ...data, result } })).toContain(
+        "It had 2 days of data, Oct 5 to Oct 7, 2026. 1 more day has no data: Oct 6, 2026."
+      )
+  })
+
   it("says why a rule never traded", () => {
     expect(words(quietBacktest)).toContain("Its signal never came up")
     expect(words({ ...quietBacktest, unfilled: 1 })).toContain(
@@ -188,6 +205,15 @@ describe("the rules tried", () => {
     expect(endsWords(kScores)).toMatch(/ trades a month, as in /)
     expect(breaksLines(html, endsWords(kScores))).toBe(true)
     expect(breaksLines(html, became(start, account.end))).toBe(false)
+  })
+
+  it("do not say that a run at work has ended", () => {
+    const { rule } = sampleBacktest
+    const run = { id: "one", ts: 0, rule, locked: false, outcome: null }
+    const html = renderToStaticMarkup(
+      <BacktestView data={null} controls="-" runs={{ list: [run], count: 1 }} />
+    )
+    expect(html).toContain("No result so far")
   })
 
   it("say so when a run has no range", () => {

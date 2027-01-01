@@ -233,6 +233,9 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   const sure = await explained(verdict, "how sure the end is")
   expect(sure).toContain("In 9 of 10 reshuffled histories")
   expect(sure).toContain(followed)
+  await expect(verdict).toContainText(
+    `It had ${OPEN_DAYS} days of data, Sep 7 to Oct 11, 2026.`
+  )
   const leftOut = await explained(verdict, "what this test leaves out")
   expect(leftOut).toContain(holes)
   expect(leftOut).toContain("The newest weeks are locked and not part of this.")

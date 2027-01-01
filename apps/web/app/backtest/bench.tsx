@@ -86,6 +86,7 @@ function dataOf(
           ? `${run.locked ? "the locked weeks, " : ""}${daysWords(first, last)}`
           : undefined,
     },
+    daysRead: traded.map(({ day }) => day),
     result,
     strategy: strategyOf(run.rule, rules),
     missing: run.missing,

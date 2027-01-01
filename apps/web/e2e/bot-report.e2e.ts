@@ -82,3 +82,93 @@ test("says that there was no trade on the chosen days", async ({
   )
   await expect(panel(main, "Report")).toContainText("No trade in this time")
 })
+
+/** Trades, profit and fees of one row of `ChoiceSums`, the money in cents. */
+async function sumsIn(row: Locator): Promise<number[]> {
+  const cells = await row.getByRole("cell").allInnerTexts()
+  return cells
+    .slice(-3)
+    .map((cell) =>
+      Math.round(
+        Number(cell.replace("−", "-").replace(/[^\d.-]/g, "")) *
+          (cell.includes("$") ? 100 : 1)
+      )
+    )
+}
+
+// The newest run, and the record of every run.
+for (const [tab, name] of [
+  ["run", "Profit and loss"],
+  ["history", "Trade record"],
+] as const)
+  test(`shows one kind of contract, several and all, which add up to the cent: ${name}`, async ({
+    context,
+    page,
+  }) => {
+    await ask(context, "trading")
+    const main = await openAt(page, `/bot?side=paper&tab=${tab}`)
+    const sums = panel(main, name)
+      .getByRole("table", {
+        name: "The chosen contracts beside all contracts",
+      })
+      .locator("tbody tr")
+    // Nothing is chosen, so there is nothing to stand beside all of them.
+    await expect(panel(main, name)).toBeVisible()
+    await expect(sums).toHaveCount(0)
+    // By strategy: what the bot trades, on the series of each.
+    const strategies = main
+      .getByRole("table", {
+        name:
+          tab === "run"
+            ? "What each strategy of the run made"
+            : "Results by strategy, asset and contract type",
+      })
+      .locator("tbody tr")
+    const all = await strategies.count()
+
+    for (const facet of ["Asset class", "Contract type"]) {
+      const group = main.getByRole("group", { name: facet, exact: true })
+      const options = await group.getByRole("button").allInnerTexts()
+      expect(options.length).toBeGreaterThan(1)
+      const choose = async (option: string): Promise<void> => {
+        await group.getByRole("button", { name: option, exact: true }).click()
+      }
+
+      const parts: number[][] = []
+      let rows = 0
+      for (const option of options) {
+        await choose(option)
+        // The server answers with the sums under the name of the choice.
+        await expect(sums.first()).toContainText(option)
+        await expect(main.getByRole("status")).toHaveCount(0)
+        parts.push(await sumsIn(sums.first()))
+        const own = await strategies.count()
+        expect(own).toBeGreaterThan(0)
+        expect(own).toBeLessThan(all)
+        rows += own
+        await choose(option)
+        await expect(sums).toHaveCount(0)
+      }
+      expect(rows).toBe(all)
+
+      // All of them pressed is every contract, chosen one by one.
+      for (const option of options) await choose(option)
+      for (const option of options)
+        await expect(sums.first()).toContainText(option)
+      await expect(strategies).toHaveCount(all)
+      const every = await sumsIn(sums.last())
+      expect(every[0]).toBeGreaterThan(0)
+      expect(await sumsIn(sums.first())).toEqual(every)
+      expect(
+        every.map((_, at) =>
+          parts.reduce((sum, part) => sum + (part[at] ?? 0), 0)
+        )
+      ).toEqual(every)
+      await looksRight(
+        page,
+        `bot-${tab}-by-${facet.toLowerCase().replace(" ", "-")}`
+      )
+      await main.getByRole("button", { name: "Show all" }).click()
+      await expect(sums).toHaveCount(0)
+    }
+  })
