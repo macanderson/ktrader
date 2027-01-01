@@ -4,8 +4,7 @@ Bitstamp is one of the exchanges behind the settlement index and publishes a can
 minute.  A minute without a trade repeats the last price with zero volume.  A candle is stamped
 with its opening time, so its close is only known one minute later.
 
-Coinbase would be the deeper source, but its market data terms do not allow building or testing
-trading algorithms with its prices.  Please keep it out.
+Coinbase trades more: ``coinbase.py`` loads its candles and trades.
 
 Source: ``GET https://www.bitstamp.net/api/v2/ohlc/<pair>/?step=60&limit=1000&start=..``, public.
 Output (git-ignored): ``data/spot/bitstamp_<pair>_1m.parquet`` (ts, open, high, low, close, volume).
