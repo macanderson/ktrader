@@ -6,19 +6,17 @@ import { changesPath, experimentsPath } from "./experiments/address"
 export type LabTab =
   "results" | "experiments" | "changes" | "strategies" | "odds"
 
-/** The page of one experiment or one strategy is under the tab of its list. */
-export const labTabAt = (pathname: string): LabTab => {
-  const [, , tab] = pathname.split("/")
-  switch (tab) {
-    case "experiments":
-    case "changes":
-    case "strategies":
-    case "odds":
-      return tab
-    default:
-      return "results"
-  }
-}
+const TABS: readonly LabTab[] = [
+  "results",
+  "experiments",
+  "changes",
+  "strategies",
+  "odds",
+]
+
+/** The page of one experiment or one strategy is under the tab of its list, and `/lab` itself is the results. */
+export const labTabAt = (pathname: string): LabTab =>
+  TABS.find((tab) => tab === pathname.split("/")[2]) ?? "results"
 
 const withPractice = (path: string, practice: boolean): Route =>
   (practice ? `${path}?practice=` : path) as Route

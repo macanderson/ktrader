@@ -860,7 +860,7 @@ export const CAPABILITIES = {
   experiment_read: capability({
     title: "Read an experiment",
     description:
-      "One experiment, whole: its question, its hypothesis, what set it apart, the data it read, how it stands, its verdict, its result with the numbers, how likely luck alone does as well, and where its issue, pull requests, notes and runs are.",
+      "One experiment, whole: its question, its hypothesis, what set it apart, the data it read, how it stands, its verdict, its result with the numbers, how likely luck alone does as well, its plan, its readings with judgedBy for the one that the verdict rests on, its steps, and where its issue, pull requests, notes and runs are.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({

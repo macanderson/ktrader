@@ -1,7 +1,7 @@
 import type { Metadata } from "next"
 import { Suspense } from "react"
 
-import { LabChanges, LabChangesSkeleton } from "@/components/lab/changes"
+import { LabChanges, LabChangesSkeleton } from "@/components/lab/change-log"
 
 export const metadata: Metadata = { title: "Lab changes" }
 
