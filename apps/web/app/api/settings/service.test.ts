@@ -1,4 +1,3 @@
-import { DOLLAR } from "@ktrader/core/units"
 import {
   FALSE_ALARMS_KEY,
   TELLS_DOUBT_KEY,
@@ -41,7 +40,7 @@ it("holds nothing at first, and afterwards what was saved", async () => {
     ok: true,
     value: { account: "owner", storage: "account", values: {}, locked: [] },
   })
-  const values = { bankroll: 2_500 * DOLLAR, risk: 500 }
+  const values = { watchFalseAlarms: "monthly", watchTellsDoubt: true }
   const answer = {
     ok: true,
     value: { account: "owner", storage: "account", values, locked: [] },
@@ -51,46 +50,24 @@ it("holds nothing at first, and afterwards what was saved", async () => {
 })
 
 it("changes only what it is asked to", async () => {
-  await save({ bankroll: 2_500 * DOLLAR, risk: 500 })
-  await save({ bankroll: 100 * DOLLAR })
+  await save({ watchFalseAlarms: "monthly", watchTellsDoubt: true })
+  await save({ watchFalseAlarms: "twice_a_year" })
   expect(await readSettings(test.db, owner)).toEqual({
-    bankroll: 100 * DOLLAR,
-    risk: 500,
-  })
-})
-
-it("saves a size from an older page the way it is held today", async () => {
-  await save({ risk: "careful" })
-  expect(await readSettings(test.db, owner)).toEqual({ risk: 500 })
-})
-
-it("saves more than the whole Kelly stake, which is the owner's choice", async () => {
-  expect(await save({ risk: 25_000 })).toMatchObject({ ok: true })
-  expect(await readSettings(test.db, owner)).toEqual({ risk: 25_000 })
-  expect(await readAccount(tools())).toMatchObject({
-    value: { values: { risk: 25_000 } },
-  })
-})
-
-it("reads a size that was saved before it was a percentage", async () => {
-  await saveSetting(test.db, owner, "risk", "standard", NOW)
-  expect(await readAccount(tools())).toMatchObject({
-    value: { values: { risk: 1_000 } },
+    watchFalseAlarms: "twice_a_year",
+    watchTellsDoubt: true,
   })
 })
 
 it.each([
   ["nothing", {}],
-  ["no object", "bankroll"],
+  ["no object", "watchFalseAlarms"],
   ["an unknown name", { theme: "dark" }],
-  ["a field that holds no value", { "most-at-risk": 1 }],
+  ["a field that holds no value", { "agent-keys": 1 }],
   ["what stays in the browser", { sound: true }],
-  ["too little money", { bankroll: 0 }],
-  ["part of a cent", { bankroll: DOLLAR + 1 }],
-  ["money as text", { bankroll: "1000" }],
-  ["an unknown size", { risk: "bold" }],
-  ["no share of the Kelly stake at all", { risk: 0 }],
-  ["one good and one bad", { risk: 500, bankroll: -1 }],
+  ["a setting that is gone", { bankroll: 100_000_000 }],
+  ["what is none of the choices", { watchFalseAlarms: "never" }],
+  ["a switch as text", { watchTellsDoubt: "yes" }],
+  ["one good and one bad", { watchTellsDoubt: true, watchFalseAlarms: -1 }],
 ])("refuses %s and writes nothing", async (_, values) => {
   expect(await save(values)).toMatchObject({
     ok: false,
@@ -104,13 +81,13 @@ it("refuses what the plan does not include, before the database is opened", asyn
   const openDb = () => Promise.reject(new Error("not to be opened"))
   const warned = vi.spyOn(console, "warn").mockReturnValue()
   expect(
-    await save({ bankroll: 2_500 * DOLLAR }, { viewer: member, openDb })
+    await save({ watchFalseAlarms: "monthly" }, { viewer: member, openDb })
   ).toEqual({
     ok: false,
     status: 403,
     refusal: {
       reason: "not_allowed",
-      error: "Your plan does not include Bankroll.",
+      error: "Your plan does not include False alarms.",
     },
   })
   expect(warned.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
@@ -124,15 +101,15 @@ it("refuses what the plan does not include, before the database is opened", asyn
 })
 
 it("names what is locked and leaves its saved value out", async () => {
-  await saveSetting(test.db, member, "bankroll", 2_500 * DOLLAR, NOW)
+  await saveSetting(test.db, member, "watchFalseAlarms", "monthly", NOW)
   const read = await readAccount(tools({ viewer: member }))
   if (!read.ok) throw new Error(read.refusal.error)
   expect(read.value.values).toEqual({})
-  expect(read.value.locked).toContain("bankroll")
+  expect(read.value.locked).toContain("watchFalseAlarms")
 })
 
 it("leaves out what is saved but no longer valid, or belongs to something else", async () => {
-  await saveSetting(test.db, owner, "bankroll", "a lot", NOW)
+  await saveSetting(test.db, owner, "watchFalseAlarms", "a lot", NOW)
   await saveSetting(test.db, owner, "sound", true, NOW)
   await saveSetting(test.db, owner, "something", 1, NOW)
   expect(await readAccount(tools())).toEqual({
@@ -147,7 +124,7 @@ it("says when there is no database, and takes no change", async () => {
     ok: true,
     value: { account: "owner", storage: "none", values: {}, locked: [] },
   })
-  expect(await save({ risk: 500 }, { openDb })).toMatchObject({
+  expect(await save({ watchTellsDoubt: true }, { openDb })).toMatchObject({
     ok: false,
     status: 503,
     refusal: { reason: "no_database" },
@@ -155,7 +132,7 @@ it("says when there is no database, and takes no change", async () => {
 })
 
 it("refuses a change from a page that was loaded for somebody else", async () => {
-  const values = { risk: 500 }
+  const values = { watchTellsDoubt: true }
   expect(
     await saveAccount(tools(), { account: "member", values })
   ).toMatchObject({
@@ -177,9 +154,6 @@ it("has the watch go by a new choice at once, with the one that it leaves alone"
     falseAlarmsAYear: 12,
     tellsDoubt: true,
   })
-  const other = memoryStore()
-  await save({ risk: 500 }, { store: other })
-  expect((await watchStateDocument.load(other)).etag).toBeNull()
 })
 
 it("saves a choice for the watch also while file storage is away", async () => {
