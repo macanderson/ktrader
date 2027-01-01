@@ -3,9 +3,10 @@
 One `SELECT` for each table that is filled from `apps/tape`'s files. ClickHouse runs them:
 the version in `clickhouse-version.txt`. The loader (`apps/lake`) is the only caller.
 
-Prove it: `node --test apps/lake/sql/convert.test.mjs`, with `clickhouse` on the path or
-named in `CLICKHOUSE`. It sends every made-up frame of `../testdata` through the SQL and
-builds the frame again from its row.
+Prove it: `node --test "apps/lake/sql/*.test.mjs"`, with `clickhouse` on the path or named in
+`CLICKHOUSE`. `convert.test.mjs` sends every made-up frame of `../testdata` through the SQL and
+builds the frame again from its row. `every-field.test.mjs` makes frames of its own: each field
+of each table broken once, each type in each stream, and odd numbers.
 
 ## How to run it
 
@@ -18,6 +19,19 @@ builds the frame again from its row.
    SELECT '<key>' AS src_key, toUInt32(_row_number + 1) AS src_line, '<node>' AS node, line
    FROM s3('<url of the file>', 'LineAsString')
    ```
+
+   Not for a `.cut.tsv.zst`, the file that a crash left: its zstd stream has no end, and
+   ClickHouse refuses it (`ZSTD stream is truncated`, code 561). A `SELECT` then gives no row,
+   and an `INSERT` of a long file fails after it has already written a part of the rows. No
+   setting was found that changes this. The loader has to:
+   - decompress such a file by itself and keep what comes before the error. Go's
+     `klauspost/compress/zstd`, which wrote it, gives all text up to the last sync and then
+     `io.ErrUnexpectedEOF`. For this file name that error is the normal end, for a
+     `.tsv.zst` it is a broken file;
+   - give ClickHouse the text as a plain file (`.tsv`), with `src_key` still the key of the
+     `.cut.tsv.zst`, and `src_line` counted in that text;
+   - compare its rows with the non-empty lines of that text. The last line is often only a
+     part of a frame. It is a row of `notes`, `lake: unreadable`, like any other such line.
 
 2. Run `frames.sql`. It makes the functions `lake_*` and the view `frames`.
 3. `INSERT INTO ... SELECT * FROM (<text of <table>.sql>)` for each table that the stream
@@ -59,7 +73,8 @@ minus empty ones equals the rows of the stream's tables together, for any file.
   as its source likes. The column holds the number when it is equal to the text's, with
   at most eight decimals, and is NULL otherwise. It is never a cut or rounded number.
 - Prices and sizes are `Decimal`, never a float. The one float is `funding_rate`, which
-  is a double at Kalshi.
+  is a double at Kalshi. A rate that no double gives back, such as an integer past 2^53,
+  is NULL there and whole in `extra`.
 
 ## The alarm
 
@@ -74,7 +89,7 @@ these cases. Somebody has to look, add the column or the type, and convert again
 Add a field: give it a column in its `.sql` file and name the column in the `map` of
 `lake_extra` there, or name the field in `lake_unknown` when it stays in `extra` (in
 `in_body` of `life.sql` when it stays in `body`). The test fails until `BACK` and
-`COLUMNS` in `convert.test.mjs` say the same.
+`COLUMNS` in `testing.mjs` say the same, and `FULL` in `every-field.test.mjs` has the field.
 
 ## Traps
 
@@ -89,7 +104,8 @@ Add a field: give it a column in its `.sql` file and name the column in the `map
   values in `extra` are equal to the frame's and not always the same text. `body` is.
 - It also reads a JSON number as Int64, UInt64 or a double. A number with more digits
   than a double holds, one below the smallest double, an integer past 64 bits and a zero
-  with a minus would come back as another value. A frame with such a number, outside its
+  with a minus would come back as another value, and a whole number past 64 bits that is
+  written with an exponent (`1e20`) as a text. A frame with such a number, outside its
   texts, goes to `notes` as `lake: inexact number` when its table has no `body`
   (`frames.sql`, part 4). Kalshi sends prices and sizes as text, so none is expected.
 - `lake_float` and the number check use `JSONExtractFloat`, which rounds correctly
