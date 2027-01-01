@@ -38,8 +38,8 @@ import (
 
 // conversion is raised when ../sql gives other rows for the same lines. The loader then converts
 // every file again, newest first. sql_test.go fails when ../sql changes, until somebody has said
-// here whether the rows change.
-const conversion = 2
+// here whether the rows change. Raised as well when `sealedRow` (seal.go) sorts rows otherwise.
+const conversion = 3
 
 type loader struct {
 	set     settings
@@ -52,8 +52,9 @@ type loader struct {
 	sealFile string
 	// Table to its columns, as ClickHouse writes them in a CREATE.
 	columns map[string]string
-	// The UTC day for which the views were made.
-	drawn time.Time
+	// The UTC day whose fast window this loader works with, and the day for which the views
+	// were made: window.go.
+	day, drawn time.Time
 
 	// What `lake load` remembers from round to round: pass.go.
 	mu          sync.Mutex
@@ -314,7 +315,7 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 	for _, table := range tables {
 		t := f.source.table(table)
 		if err := l.db.runIn(ctx, work, fmt.Sprintf("CREATE OR REPLACE TABLE %s ENGINE = Memory AS SELECT *, toUInt8(%s) AS lake_is_sealed FROM (\n%s\n)",
-			name("rows_"+table), sealedRow(l.seal, t, f), sqlOf(table+".sql"))); err != nil {
+			name("rows_"+table), sealedRow(l.seal, t, f.source), sqlOf(table+".sql"))); err != nil {
 			return fmt.Errorf("%s into %s: %w", f.key, table, err)
 		}
 		counting = append(counting, fmt.Sprintf("SELECT %s AS name, lake_is_sealed AS sealed, count() AS rows, %s AS unknown FROM %s GROUP BY lake_is_sealed",
