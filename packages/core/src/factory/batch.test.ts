@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest"
+
+import type { MarketBars } from "../backtest"
+import type { Intent } from "../engine"
+import { BOT_REACTION } from "../rule"
+import { fairMarkets, requestWith, ruleWith } from "../sim/testing"
+import { readBatch } from "./batch"
+import type { BatchCandidate, ReadBatchInput } from "./batch"
+import type { Look, News, Program } from "./program"
+import { ruleProgram } from "./rule-program"
+
+const DAYS = 28
+const markets = fairMarkets({
+  seed: 21,
+  count: DAYS * 96,
+  bars: 15,
+  stepMs: 60_000,
+})
+const rule = ruleWith({
+  entry: { kind: "leader", pick: "leader" },
+  filters: { secondsLeft: { min: 120, max: 600 }, price: { min: 60, max: 90 } },
+})
+const honest: BatchCandidate = {
+  id: "honest",
+  orders: "take",
+  start: () => ruleProgram(rule, BOT_REACTION),
+}
+/** Buys the side that it was told has won: only a judge that leaks results could let it live. */
+const cheat = (told: readonly MarketBars[]): BatchCandidate => {
+  const result = new Map(told.map((one) => [one.ticker, one.result]))
+  return {
+    id: "cheat",
+    orders: "take",
+    start: (): Program => {
+      const asks = new Map<string, { bid: number; ask: number }>()
+      return {
+        see: ({ bars }: News) => {
+          for (const { ticker, bid, ask } of bars)
+            asks.set(ticker, { bid, ask })
+        },
+        decide({ ticker, position, orders }: Look): Intent[] {
+          const { bid, ask } = asks.get(ticker) ?? { bid: 0, ask: 0 }
+          if (position.qty !== 0 || orders.length > 0 || !bid || !ask) return []
+          const isYes = result.get(ticker) === "yes"
+          return [
+            {
+              kind: "place",
+              request: requestWith({
+                ticker,
+                book: isYes ? "bid" : "ask",
+                price: isYes ? ask : bid,
+                postOnly: false,
+                expiresTs: null,
+              }),
+            },
+          ]
+        },
+      }
+    },
+  }
+}
+const run: Omit<ReadBatchInput, "candidates"> = {
+  trades: markets,
+  reaction: BOT_REACTION,
+  resultWaitMs: 60_000,
+  from: 0,
+  days: DAYS,
+  earlier: 0,
+  fakes: 6,
+  plants: 2,
+  plantSize: 1.5,
+  share: 0.8,
+  seed: 1,
+  at: 1,
+}
+
+describe("a batch of programs", () => {
+  const read = readBatch({ ...run, candidates: [honest, cheat(markets)] })
+
+  it("passes what earns and nothing that is worthless", () => {
+    expect(Object.fromEntries(read.words)).toEqual({
+      honest: "not passed",
+      cheat: "passed",
+    })
+    // A program that knows the results of the real days knows nothing about the copies.
+    expect(read.check.fakesPassed).toEqual([])
+    expect(read.check.plantsFound).toHaveLength(2)
+    expect(read.tries).toBe(10)
+  })
+
+  it("counts growth and no balance", () => {
+    const growth = read.numbers["candidate: cheat"]?.growth
+    expect(growth?.percent.seen).toBeGreaterThan(growth!.percent.cautious)
+    expect(growth?.percent.cautious).toBeGreaterThan(0)
+    // What loses gets no stake, and then nothing grows.
+    expect(read.numbers["candidate: honest"]?.growth?.stake).toBe(0)
+  })
+
+  it("calls a program broken, and the fakes made of it", () => {
+    const broken: BatchCandidate = {
+      ...honest,
+      start: () => ({
+        see: () => undefined,
+        decide: () => ["?"] as unknown as Intent[],
+      }),
+    }
+    const { words, check, numbers } = readBatch({
+      ...run,
+      candidates: [broken],
+    })
+    expect(words.get("honest")).toBe("broken")
+    expect(check.fakesBroken).toHaveLength(4)
+    expect(numbers["candidate: honest"]?.stats).toBeUndefined()
+  })
+
+  it("counts only what opened in the days that are read", () => {
+    const from = markets[8 * 96]!.openTs
+    const { numbers, moments } = readBatch({
+      ...run,
+      candidates: [honest],
+      from,
+      days: 20,
+    })
+    const first = Number(
+      [...moments.get("honest")!].at(0)?.split(" ")[0]?.split("-")[1]
+    )
+    expect(first).toBeGreaterThanOrEqual(8 * 96)
+    expect(numbers["candidate: honest"]?.stats?.days).toBeLessThanOrEqual(21)
+  })
+
+  it("reads no few days", () => {
+    expect(() =>
+      readBatch({ ...run, candidates: [honest], days: 19 })
+    ).toThrow()
+  })
+})
