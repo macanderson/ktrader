@@ -34,7 +34,7 @@ function thread() {
     lines,
     feed,
     /** One pause of the loop, and the beat that comes after it. */
-    pass(ms: number, { busy = 0, processor = 0 } = {}) {
+    pass: (ms: number, { busy = 0, processor = 0 } = {}): void => {
       now += ms
       used.busyMs += ms * busy
       used.processorMs += ms * processor

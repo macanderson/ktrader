@@ -8,6 +8,8 @@
  * had a processor. Both near 100: our code has too much to do. Only `busy`: something else on
  * the server took the processor. Neither: the messages were late before they came here.
  */
+import { performance } from "node:perf_hooks"
+
 import type { LateSpell, LateMessagesReport } from "@ktrader/core/bot"
 import type { LiveEvent } from "@ktrader/core"
 import { LATE_MESSAGE_MS } from "@ktrader/kalshi/socket"

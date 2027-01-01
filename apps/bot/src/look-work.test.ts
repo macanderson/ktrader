@@ -6,13 +6,13 @@
 import type { Rule } from "@ktrader/core"
 import { hashOf } from "@ktrader/core/rules/hash"
 import { findVersion } from "@ktrader/core/strategy/catalog"
+import { sha256 } from "@ktrader/core/strategy/sha256"
 import { expect, it, vi } from "vitest"
 
-import { sha256 } from "../../../packages/core/src/strategy/sha256"
 import { bench, CASH, LIMITS, market, OPEN } from "./testing/bench"
 
 vi.mock("@ktrader/core/rules/hash", { spy: true })
-vi.mock("../../../packages/core/src/strategy/sha256", { spy: true })
+vi.mock("@ktrader/core/strategy/sha256", { spy: true })
 
 it("names the strategies of a run once, and not again at every look", async () => {
   const bitcoin = market({ ticker: "BTC15-1", seriesTicker: "BTC15" })

@@ -35,9 +35,11 @@ it("names a rule the same whether the object was seen before or not", () => {
   ]
   const names = namesOf(rule)
   expect(namesOf(rule)).toEqual(names)
-  expect(namesOf(structuredClone(rule))).toEqual(names)
+  expect(namesOf({ ...rule })).toEqual(names)
   expect(new Set(names).size).toBe(names.length)
   // A change is another object, and it gets names of its own.
-  const other = { ...rule, maxEntries: rule.maxEntries + 1 }
+  const { filters } = rule
+  const maxSpread = filters.maxSpread + 1
+  const other = { ...rule, filters: { ...filters, maxSpread } }
   expect(namesOf(other).some((name) => names.includes(name))).toBe(false)
 })
