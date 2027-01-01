@@ -30,11 +30,26 @@ CREATE OR REPLACE FUNCTION lake_time AS (fields, name) -> toInt64OrZero(lake_raw
 CREATE OR REPLACE FUNCTION lake_bool AS (fields, name) ->
     CAST(multiIf(lake_raw(fields, name) = 'true', 1, lake_raw(fields, name) = 'false', 0, NULL) AS Nullable(Bool));
 
--- A JSON number that is a double at its source (the funding rate). JSONExtractFloat rounds
--- correctly whatever the session says; toFloat64OrNull does so only while
--- `precise_float_parsing` is on (the default of 26.12), so the test runs with it off.
+-- A number's value as text, the same for `1.50`, `1.5` and `15e-1`. '0' for what is no number.
+CREATE OR REPLACE FUNCTION lake_number_form3 AS (negative, digits, power) ->
+    if(digits = '', '0', concat(if(negative, '-', ''), replaceRegexpOne(digits, '0+$', ''), 'e',
+        toString(power + length(digits) - length(replaceRegexpOne(digits, '0+$', '')))));
+-- `parts` is [digits before the point, digits after it, exponent].
+CREATE OR REPLACE FUNCTION lake_number_form2 AS (negative, parts) ->
+    lake_number_form3(negative, replaceRegexpOne(concat(parts[1], parts[2]), '^0+', ''),
+        toInt64OrZero(replaceOne(parts[3], '+', '')) - length(parts[2]));
+CREATE OR REPLACE FUNCTION lake_number_form AS (number) ->
+    lake_number_form2(startsWith(number, '-'),
+        extractGroups(number, '^-?([0-9]*)\\.?([0-9]*)(?:[eE]([-+]?[0-9]+))?$'));
+
+-- A JSON number that is a double at its source (the funding rate). NULL when no double gives the
+-- number back, such as an integer past 2^53. JSONExtractFloat rounds correctly whatever the
+-- session says; toFloat64OrNull does so only while `precise_float_parsing` is on (the default
+-- of 26.12), so the test runs with it off.
 CREATE OR REPLACE FUNCTION lake_float AS (fields, name) ->
-    if(match(lake_raw(fields, name), '^-?[0-9]'), JSONExtractFloat(lake_raw(fields, name)), NULL);
+    if(match(lake_raw(fields, name), '^-?[0-9]')
+            AND lake_number_form(lake_raw(fields, name)) = lake_number_form(toString(JSONExtractFloat(lake_raw(fields, name)))),
+        JSONExtractFloat(lake_raw(fields, name)), NULL);
 
 -- Kalshi sends prices and sizes as text with a fixed number of decimals. A text with another
 -- number of decimals, or one that is no number, stays NULL here and whole in `extra`.
@@ -116,24 +131,16 @@ CREATE OR REPLACE FUNCTION lake_unknown AS (table_name, extra) ->
 -- which reads a JSON number as Int64, UInt64 or a double and writes it anew. So a number with
 -- more digits than a double holds comes back rounded, one below the smallest double as 0, an
 -- integer past 64 bits as a text, and `-0` as `0` (`-0.0` too, inside a list).
--- `lake_number_kept` is 1 for a number that comes back equal.
--- `lake_number_form` is a number's value as text, the same for `1.50`, `1.5` and `15e-1`.
+-- A field of `msg` goes through it twice, first as a part of `msg`. That turns 1e20 into
+-- 100000000000000000000 and then into the text "100000000000000000000".
+-- `lake_number_kept` is 1 for a number that comes back equal and as a number: it asks the function
+-- itself, twice. A third time changes nothing more. A text has the form '0', so it is never equal.
 
-CREATE OR REPLACE FUNCTION lake_number_form3 AS (negative, digits, power) ->
-    if(digits = '', '0', concat(if(negative, '-', ''), replaceRegexpOne(digits, '0+$', ''), 'e',
-        toString(power + length(digits) - length(replaceRegexpOne(digits, '0+$', '')))));
--- `parts` is [digits before the point, digits after it, exponent].
-CREATE OR REPLACE FUNCTION lake_number_form2 AS (negative, parts) ->
-    lake_number_form3(negative, replaceRegexpOne(concat(parts[1], parts[2]), '^0+', ''),
-        toInt64OrZero(replaceOne(parts[3], '+', '')) - length(parts[2]));
-CREATE OR REPLACE FUNCTION lake_number_form AS (number) ->
-    lake_number_form2(startsWith(number, '-'),
-        extractGroups(number, '^-?([0-9]*)\\.?([0-9]*)(?:[eE]([-+]?[0-9]+))?$'));
+CREATE OR REPLACE FUNCTION lake_rewritten AS (number) ->
+    JSONExtractKeysAndValuesRaw(concat('{"n":', number, '}'))[1].2;
 CREATE OR REPLACE FUNCTION lake_number_kept AS (number) ->
-    if(match(number, '^-?[0-9]+$'),
-        number != '-0' AND (toInt64OrNull(number) IS NOT NULL OR toUInt64OrNull(number) IS NOT NULL),
-        isFinite(JSONExtractFloat(number)) AND NOT match(number, '^-0\\.?0*([eE]|$)')
-            AND lake_number_form(number) = lake_number_form(toString(JSONExtractFloat(number))));
+    NOT match(number, '^-0\\.?0*([eE]|$)')
+    AND lake_number_form(number) = lake_number_form(lake_rewritten(lake_rewritten(number)));
 -- 1 when a frame has a number outside its texts that would not come back equal. The first
 -- `match` is the cheap way out for nearly every frame: such a number has an exponent, or 17
 -- digits and points in a row (16 digits and a point round to a double, 20 digits pass UInt64),

@@ -163,10 +163,7 @@ func (r *recorder) whole(ctx context.Context, l list) error {
 					// This cursor leads nowhere. The next try starts at the first page.
 					q.Cursor, q.Began = "", 0
 				}
-				if q.Failures++; q.Failing == 0 {
-					q.Failing = now
-				}
-				q.Retry = now + int64(wholeWait(q.Failures)/time.Second)
+				q.fail(now)
 			})
 		}
 		return r.failed(ctx, l, err)

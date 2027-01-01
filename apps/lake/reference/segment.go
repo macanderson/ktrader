@@ -4,7 +4,8 @@
 // Line: `<receive time, ns since 1970>\t<JSON>\n`. lists.go says what the JSON is.
 //
 // `x.open` is being written. `x.tsv.zst` is complete. `x.cut.tsv.zst` was left by a
-// crash: readable up to the last sync, its zstd stream has no end.
+// crash, or by a write that the disk did not take: readable up to the last sync, its zstd
+// stream has no end.
 package main
 
 import (
@@ -12,7 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -38,6 +41,8 @@ type segment struct {
 	enc   *zstd.Encoder
 	path  string
 	until int64
+	// The length of the file after the last sync: up to here it holds whole answers.
+	synced int64
 }
 
 // files holds one open segment for each stream. Several passes write at the same time.
@@ -48,6 +53,8 @@ type files struct {
 
 	mu   sync.Mutex
 	open map[string]*segment
+	// Files of `setAside` that still have the name of an open one.
+	stuck []string
 }
 
 // segmentName sorts by time. The folder is the key in the bucket.
@@ -57,15 +64,14 @@ func segmentName(stream string, at int64) string {
 }
 
 // write puts the lines of one answer into the stream's file and returns when the disk has
-// them. Only then may the caller remember that it got this answer.
+// them. Only then may the caller remember that it got this answer. After an error the lines of
+// this answer are in no file, and the next call starts a new one.
 func (f *files) write(stream string, at int64, lines [][]byte) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := f.open[stream]
 	if s != nil && at >= s.until {
-		if err := f.finish(stream); err != nil {
-			return err
-		}
+		f.finish(stream)
 		s = nil
 	}
 	if s == nil {
@@ -74,6 +80,18 @@ func (f *files) write(stream string, at int64, lines [][]byte) error {
 			return err
 		}
 	}
+	if err := s.add(at, lines); err != nil {
+		// `bufio.Writer` and the encoder keep their first error for ever, so this file takes
+		// nothing more.
+		delete(f.open, stream)
+		f.setAside(s, err)
+		return err
+	}
+	return nil
+}
+
+// add writes lines and returns when the disk has them.
+func (s *segment) add(at int64, lines [][]byte) error {
 	var stamp [21]byte
 	head := append(strconv.AppendInt(stamp[:0], at, 10), '\t')
 	for _, line := range lines {
@@ -88,6 +106,11 @@ func (f *files) write(stream string, at int64, lines [][]byte) error {
 			return err
 		}
 	}
+	size, err := s.file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	s.synced = size
 	return nil
 }
 
@@ -115,36 +138,84 @@ func (f *files) start(stream string, at int64) (*segment, error) {
 	return s, nil
 }
 
-func (f *files) finish(stream string) error {
+// finish ends the stream's file and hands it on. When the disk does not take its end, the
+// lines in it are safe all the same (`setAside`), so that is no error of the caller's.
+func (f *files) finish(stream string) {
 	s := f.open[stream]
 	delete(f.open, stream)
-	for _, step := range []func() error{s.enc.Close, s.buf.Flush, s.file.Sync, s.file.Close} {
+	for _, step := range []func() error{s.enc.Close, s.buf.Flush, s.file.Sync} {
 		if err := step(); err != nil {
-			s.file.Close()
-			return err
+			f.setAside(s, err)
+			return
 		}
 	}
 	done := strings.TrimSuffix(s.path, openEnd) + doneEnd
 	if err := os.Rename(s.path, done); err != nil {
-		return err
+		f.setAside(s, err)
+		return
 	}
+	s.file.Close()
 	f.closed(done)
-	return nil
+}
+
+// setAside takes a file that the disk failed out of use, cut back to its last sync, and hands
+// it on as `.cut`. The process goes on for weeks, so nobody else would find its lines.
+func (f *files) setAside(s *segment, why error) {
+	log.Printf("%s takes no more lines: %v", s.path, why)
+	if s.synced == 0 {
+		s.file.Close()
+		if err := os.Remove(s.path); err != nil {
+			log.Printf("an empty file stays: %v", err)
+		}
+		return
+	}
+	// A failure costs nothing but lines that come twice: what stands behind the last sync is
+	// asked for again.
+	if err := s.file.Truncate(s.synced); err != nil {
+		log.Printf("%s is not cut back to its last sync: %v", s.path, err)
+	}
+	s.file.Close()
+	f.stuck = append(f.stuck, s.path)
+	f.unstick()
+}
+
+// unstick gives files that were set aside the name of a cut one. What the disk refuses stays
+// for the next turn of `rotate`.
+func (f *files) unstick() error {
+	var left []string
+	var problems []error
+	for _, path := range f.stuck {
+		cut := strings.TrimSuffix(path, openEnd) + cutEnd
+		if err := os.Rename(path, cut); err != nil {
+			left, problems = append(left, path), append(problems, err)
+			continue
+		}
+		f.closed(cut)
+	}
+	f.stuck = left
+	return errors.Join(problems...)
+}
+
+// stuckFiles counts files with lines in them that still have the name of an open one, though
+// nobody writes them any more.
+func (f *files) stuckFiles() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.stuck)
 }
 
 // rotate finishes every file whose five minutes are over. A quiet stream gets no line that
-// would do it. With `all` it finishes every file.
+// would do it. With `all` it finishes every file. An error says that a file with lines could
+// not be handed on: the next turn tries again.
 func (f *files) rotate(at int64, all bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, stream := range sortedKeys(f.open) {
 		if all || at >= f.open[stream].until {
-			if err := f.finish(stream); err != nil {
-				return err
-			}
+			f.finish(stream)
 		}
 	}
-	return nil
+	return f.unstick()
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -178,8 +249,9 @@ func recoverSegments(dir string) ([]string, error) {
 	return found, err
 }
 
-// note is a line of our own: what happened to the recording itself. The loader puts every
-// line with `"type":"tape"` into the table `notes`.
+// note is a line of our own: what happened to the recording itself. It may name markets and
+// never hold what Kalshi says of them: `sql/notes.sql` puts the events that it knows into the
+// open table `notes`. What holds more goes where sealed rows go (`besideLine`).
 func note(event string, fields map[string]any) []byte {
 	row := map[string]any{"type": "tape", "event": event}
 	maps.Copy(row, fields)
