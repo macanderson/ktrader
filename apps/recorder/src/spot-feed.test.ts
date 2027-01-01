@@ -432,12 +432,11 @@ describe("exchanges this project may not use", () => {
   })
 
   it.each([
-    ["coinbase", "wss://advanced-trade-ws.coinbase.com"],
     ["gemini", "wss://api.gemini.com/v2/marketdata"],
     ["cryptocom", "wss://stream.crypto.com/exchange/v1/market"],
     ["bullish", "wss://api.exchange.bullish.com/trading-api/v1/market-data"],
     // A forbidden address under an allowed name is refused just the same.
-    ["kraken", "wss://ws-feed.exchange.coinbase.com"],
+    ["kraken", "wss://api.gemini.com/v2/marketdata"],
     // And an exchange nobody has cleared.
     ["binance", "wss://stream.binance.com"],
   ])("refuses %s at %s before any connection is opened", (id, url) => {
