@@ -39,7 +39,7 @@ import (
 // conversion is raised when ../sql gives other rows for the same lines. The loader then converts
 // every file again, newest first. sql_test.go fails when ../sql changes, until somebody has said
 // here whether the rows change.
-const conversion = 1
+const conversion = 2
 
 type loader struct {
 	set     settings

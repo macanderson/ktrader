@@ -82,8 +82,9 @@ func TestRowsThatAreKeptShutGoToTheirOwnPlace(t *testing.T) {
 	for _, table := range []string{"trades", "quotes", "book_changes", "book_full", "life"} {
 		shut := fmt.Sprintf("startsWith(ticker, 'KXSHUT') AND recv_ns >= %d", from)
 		if table == "life" {
-			// A message about an event or a series names no market.
-			shut = fmt.Sprintf("series = 'KXSHUT' AND recv_ns >= %d", from)
+			// A message about an event or a series names no market, and any message can name
+			// the series somewhere else in its text.
+			shut = fmt.Sprintf("(series = 'KXSHUT' OR match(body, '\\\\bKXSHUT\\\\b')) AND recv_ns >= %d", from)
 		}
 		if n := w.number("SELECT count() FROM lake." + table + " WHERE " + shut); n != 0 {
 			t.Errorf("lake.%s holds %d rows of the market that is kept shut, from the moment on that shuts it", table, n)
@@ -215,5 +216,37 @@ func TestATradeThatBothNodesHeardIsOneRow(t *testing.T) {
 	}
 	if after := w.ask("SELECT count(), sum(cityHash64(*)) FROM lake.trades"); after != before {
 		t.Errorf("from the bucket lake.trades gives %q (rows, a hash of them), wanted %q", after, before)
+	}
+}
+
+// A message about a combo names the markets that it is made of, and what it says of a leg is
+// what that market came to. So it is kept shut by every market that it names, wherever in it.
+func TestAMessageThatNamesAShutMarketAnywhereIsKeptShut(t *testing.T) {
+	w := newWorld(t)
+	withLeg := func(minute int, series string) []string {
+		return madeUp(t, "life-combos", minute, 0, `"event_type":"created"`,
+			`"event_type":"created","made_up_legs":[{"market_ticker":"`+series+`-30JAN01-T1","made_up_result":"yes"}]`)
+	}
+	w.put("a", "life-combos", 0, withLeg(0, "KXSHUT"))
+	w.put("a", "life-combos", 10, withLeg(10, "KXSHUT"))
+	w.put("a", "life-combos", 15, withLeg(15, "KXMADEUP"))
+	w.load()
+	from := madeUpSeal[0].from.UnixNano()
+	const names = "position(body, 'KXSHUT-30JAN01-T1') > 0"
+	if n := w.number(fmt.Sprintf("SELECT count() FROM lake.life WHERE %s AND recv_ns >= %d", names, from)); n != 0 {
+		t.Errorf("lake.life holds %d messages that name a market which is kept shut, from the moment on that shuts it", n)
+	}
+	if n := w.number("SELECT count() FROM lake_sealed.life WHERE " + names); n == 0 {
+		t.Error("lake_sealed.life holds no message that names the shut market")
+	}
+	if n := w.number(fmt.Sprintf("SELECT count() FROM lake_sealed.life WHERE NOT (%s AND recv_ns >= %d)", names, from)); n != 0 {
+		t.Errorf("lake_sealed.life holds %d rows that nothing shuts", n)
+	}
+	if before, other := w.number(fmt.Sprintf("SELECT count() FROM lake.life WHERE %s AND recv_ns < %d", names, from)),
+		w.number("SELECT count() FROM lake.life WHERE position(body, 'KXMADEUP-30JAN01-T1') > 0"); before == 0 || other == 0 {
+		t.Errorf("lake.life holds %d messages that name the market before it was shut and %d that name an open one, wanted some of both", before, other)
+	}
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check: %v\n%s", err, said)
 	}
 }

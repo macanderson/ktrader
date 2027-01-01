@@ -28,6 +28,9 @@ type table struct {
 	// SQL over the table's columns: the series a row belongs to, '' for none. Empty: the table
 	// names no market, so no row of it is sealed. seal.go reads it.
 	series []string
+	// SQL over the table's columns: an array of every series that the row's text names, for a
+	// table whose rows carry a whole message that can name other markets than its own.
+	named string
 	// Only for a table whose stream is loaded from every node (`everyNode`): SQL that is the
 	// same for every node's row of one thing. The view `<name>` then gives one row of each, the
 	// one that was received first, and `<name>_heard` every node's row: tables.go, `viewsOf`.
@@ -113,8 +116,11 @@ func tapeTables() []table {
 		{name: "trades", order: "ticker, recv_ns", series: byTicker,
 			same: "ticker, trade_id, ts_ms, if(trade_id = '', (toString(src_key), src_line), ('', toUInt32(0)))"},
 		{name: "quotes", order: "ticker, recv_ns", series: byTicker},
+		// `body` is the whole message. That of a combo names the markets it is made of, and what
+		// it says of one is what that market came to.
 		{name: "life", order: "ticker, recv_ns", series: []string{
-			"ifNull(series, '')", "splitByChar('-', ticker)[1]", "splitByChar('-', ifNull(event_ticker, ''))[1]"}},
+			"ifNull(series, '')", "splitByChar('-', ticker)[1]", "splitByChar('-', ifNull(event_ticker, ''))[1]"},
+			named: `arrayDistinct(extractAll(body, '\\bKX[A-Z0-9]+'))`},
 		{name: "index_1s", order: "index_id, recv_ns"},
 		{name: "index_5hz", order: "index_id, recv_ns"},
 		{name: "perp_changes", order: "ticker, recv_ns", book: true, series: byTicker},
