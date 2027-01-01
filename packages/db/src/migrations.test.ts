@@ -2,10 +2,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { deploy } from "../scripts/migrate"
-import { PLATFORM_ROWS, ROWS, type Row, TS } from "../scripts/sample-rows"
 import { appliedMigrations, ensureSchema, sqlState } from "./client"
 import { MIGRATIONS } from "./migrations"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
+import { PLATFORM_ROWS, ROWS, type Row, TS } from "../scripts/sample-rows"
 
 type Table = keyof typeof ROWS
 const TABLES = Object.keys(ROWS) as Table[]
