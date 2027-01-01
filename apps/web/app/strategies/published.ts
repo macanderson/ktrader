@@ -1,11 +1,19 @@
+import type { Why } from "@ktrader/capabilities/why"
+
 /**
  * When each version of the catalog was published: the moment its code came into `main`. The
  * catalog itself (`packages/core/src/strategy/catalog.ts`) is built into the bots and says
  * what a version does. This is for the log of changes alone (`changes_list`).
  *
- * A new version gets its line here in the same pull request, or `published.test.ts` fails.
+ * A new version gets its line in `WITH_REASON`, in the same pull request, or `published.test.ts` fails.
  */
-export const PUBLISHED: Readonly<Record<string, string>> = {
+export interface Published extends Partial<Why> {
+  /** UTC, to the second. */
+  at: string
+}
+
+/** From before a reason was asked for (1 January 2027). Add none here. */
+const WITHOUT_REASON = {
   "learned-odds@1": "2026-12-29T22:41:54Z",
   "learned-odds@2": "2026-12-29T22:41:54Z",
   "learned-odds@3": "2026-12-29T22:41:54Z",
@@ -35,4 +43,17 @@ export const PUBLISHED: Readonly<Record<string, string>> = {
   "above-98@2": "2026-12-30T17:00:00Z",
   "ladder-above-98@1": "2026-12-30T17:00:00Z",
   "above-98@3": "2026-12-31T23:29:53Z",
+} as const
+
+/**
+ * Every version since, with why it was made and what it should bring. This file is public:
+ * no result of a test on Kalshi's data belongs here, the experiment has it.
+ */
+const WITH_REASON: Readonly<Record<string, Published & Why>> = {}
+
+export const PUBLISHED: Readonly<Record<string, Published>> = {
+  ...Object.fromEntries(
+    Object.entries(WITHOUT_REASON).map(([id, at]) => [id, { at }])
+  ),
+  ...WITH_REASON,
 }

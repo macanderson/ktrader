@@ -17,6 +17,10 @@ import type { Micros } from "../units"
 export const GROWTH_GOAL = 0.486
 const DAYS_A_WEEK = 7
 
+/** What a week of days with this growth makes of $1: 0.1 for 10% a day makes 1.95. */
+export const timesAWeekOf = (share: number): number =>
+  (1 + share) ** DAYS_A_WEEK
+
 /** What settles on one number, by name: a ticker without its strike. All levels of an hour are one result. */
 export const eventOf = (ticker: string): string => {
   const at = ticker.lastIndexOf("-")
