@@ -36,7 +36,7 @@ if grep -qs '^package main' "$root"/apps/lake/*.go && grep -qs '"health"' "$root
   cp -R "$root/apps/lake/." "$work/repo/apps/lake"
 else
   program="the stand-in for apps/lake"
-  cp -R "$lake/tests/stand-in/." "$root/apps/lake/door" "$work/repo/apps/lake"
+  cp -R "$lake/tests/stand-in/." "$root/apps/lake/door" "$root/apps/lake/ask" "$work/repo/apps/lake"
 fi
 git -C "$work/repo" init --quiet
 git -C "$work/repo" add --all
@@ -179,6 +179,38 @@ door() {
 rows
 door
 ! inside runuser -u ktrader-lake -- cat /etc/ktrader/login/judge 2>/dev/null || fail "The loader's user can read the password of judge."
+
+# `lake ask` (apps/lake/ask, whose own test has every way around it): root asks as author, and what a
+# session's document runs asks as the login of that document, with that login's password alone.
+purpose="a first boot on a made-up machine"
+question="SELECT currentUser(), count() FROM lake.quotes"
+# A machine that was told of no series to keep shut answers nobody. The list is a file of
+# macanderson/ktrader-data that is handed to the machine: here a made-up one stands for it.
+said=$(inside lake ask "$question" --format TSV --purpose "$purpose" 2>&1) && fail "lake ask answered on a machine without a list of sealed series: $said"
+grep -q "no list of the series that are kept shut" <<<"$said" || fail "lake ask has to say that the machine has no list of sealed series, and said: $said"
+docker cp --quiet "$root/apps/lake/ask/made-up-sealed.tsv" "$name:/etc/ktrader/sealed.tsv"
+inside chmod 0644 /etc/ktrader/sealed.tsv
+[[ $(inside lake ask "$question" --format TSV --purpose "$purpose") == $'author\t1' ]] ||
+  fail "lake ask on the server has to ask as author, who gets the old row alone: $(inside lake ask "$question" --format TSV --purpose "$purpose" 2>&1)"
+for pair in author:judge author:loader judge:author judge:loader; do
+  ! inside runuser -u "lake-${pair%:*}" -- cat "/etc/ktrader/login/${pair#*:}" 2>/dev/null ||
+    fail "The user lake-${pair%:*} can read the password of ${pair#*:}."
+done
+packed() { printf %s "$1" | base64 --wrap 0; }
+request=1.$(packed "$question").$(packed "$purpose").$(packed TSV).$(packed lake)
+session() { # login: the command of that login's document with the request in it, as Session Manager runs it
+  sed "s/\${login}/$1/g" "$root/apps/lake/ask/session.json.tpl" | jq --raw-output .properties.linux.commands | sed "s|{{ request }}|$request|"
+}
+answer() { inside sh -c "$(session "$1")" | sed '1,2d;$d' | base64 --decode | gzip --decompress; }
+[[ $(answer author) == $'author\t1' ]] || fail "The document of author has to ask as author: $(inside sh -c "$(session author)" 2>&1 | head -n 5)"
+[[ $(answer judge) == $'judge\t2' ]] || fail "The document of judge has to ask as judge: $(inside sh -c "$(session judge)" 2>&1 | head -n 5)"
+# A purpose is the purpose, and no option of ClickHouse's client: as one it ran its command as the document's user.
+hostile="--pager=sh -c 'touch /tmp/lake-ask-ran; cat'"
+request=1.$(packed "SELECT getSetting('log_comment')").$(packed "$hostile").$(packed TSVRaw).$(packed lake)
+for login in author judge; do
+  [[ $(answer "$login") == "$hostile" ]] || fail "The document of $login has to hand a purpose on as it stands: $(inside sh -c "$(session "$login")" 2>&1 | head -n 5)"
+done
+! inside test -e /tmp/lake-ask-ran || fail "A purpose ran as a command on the machine, as $(inside stat --format %U /tmp/lake-ask-ran)."
 inside systemctl restart ktrader-lake-door
 said=$(inside journalctl --unit ktrader-lake-door --output cat --no-pager)
 grep -Eq '^aws s3 cp --only-show-errors [^ ]+ s3://ktrader-lake-123456789012/log/reads/date=[0-9-]{10}/[0-9a-f-]{36}\.parquet$' <<<"$said" ||

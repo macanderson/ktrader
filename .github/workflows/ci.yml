@@ -357,7 +357,7 @@ jobs:
             tf "$root" validate
             tf "$root" test
           done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh .github/checks/tape-*.sh
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh apps/lake/ask/answer.sh apps/lake/ask/lake .github/checks/tape-*.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
       - name: The recorder of the coins that the machine builds knows its settings
@@ -463,6 +463,8 @@ jobs:
           echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
       - run: node --test "apps/lake/sql/*.test.mjs"
       - run: node --test "apps/lake/door/*.test.mjs"
+      # The ten questions of apps/lake/README.md run here too, on made-up rows.
+      - run: node --test "apps/lake/ask/*.test.mjs"
 
   lake-loader:
     name: The lake's loader ends with the same rows wherever it is killed
