@@ -1,17 +1,19 @@
 /**
  * The first reading of a program: once, on held-back days, and one word comes back (`readItem`).
  *
- * The bar is `triesBar`. Its tries are the readings before that touched one of these days, and every item of
- * this batch, planted ones included. The bar of all items is the same, so it tells none apart.
+ * The bar is `triesBar`. Its tries are the real candidates whose readings touched one of these days: those
+ * before, and those of this batch. The bar of all items is the same, so it tells none apart.
  *
  * Nothing here says more than the word to whoever asks. `numbers` go into the ledger, sealed.
  *
  * Decided by the agent that built it, 1 January 2027 (no ADR number: cloud session):
- * - The fakes and plants of a batch count as tries. Without them one fake in forty would pass at the
- *   first bar, so a batch of twenty would put every other result in doubt.
  * - Two programs are one family when more than half of the smaller one's moments are also the other's, and
  *   a moment is a market and a side. One that buys a minute later wins and loses with the first, so its
  *   second look at a day would be the same look.
+ *
+ * Decided by the lead session, 1 January 2027 (no ADR number: cloud session), after readings of a known result
+ * were seen, and carried by a test on made-up days (`live/src/factory/numbers-study.ts`): fakes and plants are
+ * no tries. The bar guards against a lucky one among those that could be admitted, and a planted one never can be.
  */
 import type { BacktestStats, BacktestTrade } from "../backtest"
 import { studentCdf } from "../math/student"

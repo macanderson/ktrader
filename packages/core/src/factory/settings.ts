@@ -8,7 +8,8 @@ export const ACCEPTED_FALSE = 0.1
 
 /**
  * What every batch of first readings holds, and when its words are not believed any more.
- * PLACEHOLDER until the study is read.
+ * 20 fakes, 4 plants of size 1.25 and 2 misses stand as they were proposed. NOT FOUND: a `margin` that spares an
+ * honest judge and catches a lab one minute early in one batch. `numbers-study.ts` says so for 0 to 8.
  */
 export const PROGRAM_BATCH = {
   fakes: 20,
