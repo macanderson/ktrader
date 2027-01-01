@@ -148,20 +148,21 @@ a few signals should be refused because the price is too old.
 ## How much memory it has
 
 The container may use 2.5 GB (`--memory` in `ktrader-bot@.service`). That is more than twelve
-bots with real money need in the tests:
+bots with real money and fifty paper bots need in the tests:
 
 | What                                                            | About  |
 | --------------------------------------------------------------- | ------ |
-| The first thread, with all paper bots                           | 100 MB |
+| Each thread of ten paper bots                                   | 100 MB |
 | Each bot with real money, in a thread of its own                | 40 MB  |
 | The process that learns in place of the web app, while it works | 330 MB |
 
-A paper bot more takes less than 1 MB of the first thread and about a tenth of a second of a processor a
+A paper bot more takes less than 1 MB of its thread and about a tenth of a second of a processor a
 minute, measured with 28 of them on four series each.
 These were measured with stand-ins for Kalshi and the store. On live prices the process needs
 several times as much memory and processor time, so look at `docker stats` when bots are added.
 Each thread has a price stream and an engine of its own, and what it costs follows the series that
-its bots trade. All paper bots share one thread, so more cores do not make that one faster. A
+its bots trade. On a `c8g.xlarge` and live prices, a thread with five series and 15 paper bots took
+about 80% of a core, so ten paper bots share a thread. A
 `c8g.xlarge` has about 7.7 GB for programs. Two bots during an update, the recorder, the system and
 the sign of life fit into it. More needs a larger server first ("Another size of the server"), and
 then a higher limit in the same file. `apps/bot/deploy/aws/memory.test.mjs` holds the sum. A new limit comes with the next
