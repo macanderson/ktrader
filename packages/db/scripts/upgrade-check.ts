@@ -9,8 +9,8 @@
  * one: a second run on the same server fails.
  *
  * 1. Two deploy steps that start at once bring an empty database to the newest tables.
- * 2. A database as the commit before left it (its migrations, its logins.sql, its rows of
- *    sample-rows.ts) is brought up by two more, signed in as ktrader_migrator.
+ * 2. A database as the commit before left it (its migrations, its logins.sql, a row of
+ *    sample-rows.ts in every table) is brought up by two more, signed in as ktrader_migrator.
  * 3. The app's login then starts, reads every table and cannot change one.
  *
  * Ends with 1, and with the name of the migration when one does not apply.
@@ -34,7 +34,7 @@ import {
 } from "../src/client"
 import { type Migration, MIGRATIONS } from "../src/migrations"
 import { reason } from "./migrate"
-import type * as rowsModule from "./sample-rows"
+import * as rowsNow from "./sample-rows"
 
 const PACKAGE = join(import.meta.dirname, "..")
 const PASSWORD = "made-up"
@@ -178,6 +178,57 @@ async function twice(admin: string, owner: string): Promise<void> {
   })
 }
 
+/** What sample-rows.ts exports. An older one of git may lack a list. */
+type SampleRows = Partial<
+  Record<"ROWS" | "PLATFORM_ROWS" | "OTHER_ROWS", Record<string, rowsNow.Row>>
+>
+
+const listOf = (module: SampleRows): Record<string, rowsNow.Row> => ({
+  ...module.ROWS,
+  ...module.PLATFORM_ROWS,
+  ...module.OTHER_ROWS,
+})
+
+/**
+ * A row in every table of the database that `run` writes to, as a superuser: the rules for
+ * one account's rows do not hold it back. A table's row is the one of `before`, the commit
+ * before, which fits its tables. A table without one there gets the row of today. Throws with
+ * the names of the tables that stay empty. Exported for its test.
+ */
+export async function fill(
+  run: (sql: string) => Promise<{ rows: unknown[] }>,
+  before: SampleRows = {}
+): Promise<void> {
+  const tables = (
+    await run("select tablename from pg_tables where schemaname = 'ktrader'")
+  ).rows.map((row) => (row as { tablename: string }).tablename)
+  // The order of today's lists, with the values of the commit before.
+  const rows = { ...listOf(rowsNow), ...listOf(before) }
+  for (const [table, row] of Object.entries(rows)) {
+    if (!tables.includes(table)) continue
+    // A row of deleted_runs is the delete of a run that is there: written here without the
+    // triggers, as it lies once the run is gone.
+    const quiet = table === "deleted_runs"
+    if (quiet) await run("set session_replication_role = replica")
+    await run(
+      `insert into ktrader.${table} (${Object.keys(row).join(", ")}) values (${Object.values(row).join(", ")})`
+    ).catch((error: unknown) => {
+      throw new Error(
+        `The row of ${table} in scripts/sample-rows.ts does not go into the database. ${reason(error)}`
+      )
+    })
+    if (quiet) await run("set session_replication_role = origin")
+  }
+  const empty: string[] = []
+  for (const table of tables.sort())
+    if ((await run(`select from ktrader."${table}" limit 1`)).rows.length === 0)
+      empty.push(table)
+  if (empty.length > 0)
+    throw new Error(
+      `No row in: ${empty.join(", ")}. A migration is only tried against rows: add one for each to scripts/sample-rows.ts.`
+    )
+}
+
 async function runtimeLogin(url: string): Promise<void> {
   await usingDb(url, checkSchema)
   await using(url, async (client) => {
@@ -213,10 +264,8 @@ async function main(
   )
   if (!before)
     throw new Error(`Could not read the migrations of ${ref}. Fetch it first.`)
-  // The rows of the commit before fit its tables. The first commit with this check has none there.
-  const { ROWS, PLATFORM_ROWS } =
-    (await moduleOf<typeof rowsModule>(ref, "scripts/sample-rows.ts")) ??
-    (await import("./sample-rows"))
+  // The first commit with this check has no rows there.
+  const rowsBefore = await moduleOf<SampleRows>(ref, "scripts/sample-rows.ts")
   const logins = execFileSync(
     "git",
     ["show", `${ref}:packages/db/scripts/logins.sql`],
@@ -249,13 +298,9 @@ async function main(
     for (const login of ["ktrader_migrator", "ktrader_runtime"])
       await client.query(`alter role ${login} login password '${PASSWORD}'`)
   })
-  // As the superuser: the rules for one account's rows do not hold it back.
-  await using(at(server, "upgrade"), async (client) => {
-    for (const [table, row] of Object.entries({ ...ROWS, ...PLATFORM_ROWS }))
-      await client.query(
-        `insert into ktrader.${table} (${Object.keys(row).join(", ")}) values (${Object.values(row).join(", ")})`
-      )
-  })
+  await using(at(server, "upgrade"), (client) =>
+    fill((sql) => client.query(sql), rowsBefore ?? {})
+  )
   await twice(at(server, "upgrade"), at(server, "upgrade", "ktrader_migrator"))
 
   await runtimeLogin(at(server, "upgrade", "ktrader_runtime"))

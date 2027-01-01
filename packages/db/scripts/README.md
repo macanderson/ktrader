@@ -119,5 +119,9 @@ package: the database as the commit before left it, with rows and with both logi
 new migrations from two deploy steps at once. It fails with the name of the migration that does
 not apply. The top of the file says how to run it on a server of your own.
 
-A new table with a rule, or a new column that old rows must survive, gets its row in
-`sample-rows.ts`: a migration is only tried against the rows that are there.
+A migration is only tried against the rows that are there, so every table has one in
+`sample-rows.ts`. A new table gets its row in the pull request that makes it:
+`src/upgrade-check.test.ts` fails with its name until then. The check takes each row from the
+commit before. So a new column is tried against the rows that are on main already, and a
+value that a migration has to survive (a word that a new rule refuses, say) is merged into
+`sample-rows.ts` before the migration: in the same pull request it is not used.

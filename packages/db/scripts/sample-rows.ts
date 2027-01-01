@@ -1,7 +1,11 @@
 /**
- * One row for each table that has a rule, as SQL. src/migrations.test.ts writes them, and
- * upgrade-check.ts writes those of the commit before into a real Postgres before it
- * applies the new migrations. It reads this file alone out of git: import nothing here.
+ * One row for each table, as SQL: a migration is only tried against the rows that are there.
+ * upgrade-check.ts writes them into the database of the commit before, then applies the new
+ * migrations. src/upgrade-check.test.ts fails with the name of a table that has no row.
+ *
+ * upgrade-check.ts takes a table's row from the commit before, and reads this file alone out
+ * of git for it: import nothing here. So a value that a migration has to survive is on main
+ * before the migration. A row that a pull request changes counts only after its merge.
  */
 export type Row = Record<string, string>
 export const TS = "'2026-12-28T13:15:00Z'"
@@ -257,4 +261,119 @@ export const PLATFORM_ROWS = {
     created_ts: TS,
     updated_ts: TS,
   },
+} satisfies Record<string, Row>
+/**
+ * One row for each table without a rule. The three lists are in this order, so that a row
+ * comes after those it points at.
+ */
+export const OTHER_ROWS = {
+  settings: { user_id: "'a'", key: "'k'", value: "'{}'", updated_ts: TS },
+  saved_rules: {
+    user_id: "'a'",
+    id: "'rule'",
+    name: "'N'",
+    rule: "'{}'",
+    rule_hash: "'h'",
+    created_ts: TS,
+    updated_ts: TS,
+  },
+  alerts: { user_id: "'a'", id: "'alert'", ts: TS, alert: "'{}'" },
+  audit_log: { actor: "'user:a'", action: "'x'", detail: "'{}'" },
+  billing_events: { id: "'event'", received_ts: TS },
+  consents: {
+    account_id: "'owner'",
+    user_id: "'a'",
+    document: "'terms'",
+    version: "'1'",
+    accepted_ts: TS,
+  },
+  contract_type_state: {
+    contract_type_id: "'t'",
+    on_sale: "false",
+    changed_ts: TS,
+  },
+  bot_control: {
+    account_id: "'owner'",
+    bot_id: "'bot'",
+    version: "1",
+    updated_ts: TS,
+    body: "'{}'",
+  },
+  bot_state: {
+    account_id: "'owner'",
+    bot_id: "'bot'",
+    version: "1",
+    lease_until: TS,
+    body: "'{}'",
+  },
+  bot_status: {
+    account_id: "'owner'",
+    bot_id: "'bot'",
+    ts: TS,
+    body: "'{}'",
+  },
+  bot_signal_log: {
+    account_id: "'owner'",
+    bot_id: "'bot'",
+    seq: "1",
+    prev: "''",
+    hash: "'h'",
+    line: "'{}'",
+  },
+  signals: {
+    id: "'signal'",
+    contract_type_id: "'t'",
+    strategy_id: "'s'",
+    strategy_version: "1",
+    strategy_checksum: "'c'",
+    ticker: "'T'",
+    event_ticker: "'E'",
+    ts: TS,
+    expires_ts: TS,
+    side: "'yes'",
+    odds: "0.5",
+    price: "5000",
+    max_price: "5000",
+    edge: "0",
+    capacity: "100",
+    model_version: "'1'",
+  },
+  signal_results: {
+    signal_id: "'signal'",
+    result: "'no'",
+    profit: "-1",
+    settled_ts: TS,
+  },
+  subscription_items: {
+    account_id: "'owner'",
+    subscription_id: "'subscription'",
+    price_id: "'price'",
+  },
+  statement_trades: {
+    account_id: "'owner'",
+    id: "'traded'",
+    statement_id: "'statement'",
+    bot_id: "'bot'",
+    price_id: "'price'",
+    ticker: "'T'",
+    closed_ts: TS,
+    profit: "-5",
+    fees: "0",
+  },
+  statement_adjustments: {
+    account_id: "'owner'",
+    id: "'adjustment'",
+    statement_id: "'statement'",
+    price_id: "'price'",
+    amount: "1",
+    reason: "'r'",
+  },
+  // A run that is gone, as every run in this table is.
+  deleted_runs: {
+    user_id: "'a'",
+    run_id: "'gone'",
+    started_ts: TS,
+    deleted_ts: TS,
+  },
+  packed_days: { day: TS },
 } satisfies Record<string, Row>
