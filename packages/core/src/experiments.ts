@@ -122,7 +122,7 @@ export interface Experiment extends ExperimentIdentity {
   registeredBy: string | null
   imported: ExperimentImport | null
   /** The newest last. Null when nobody asked again. */
-  repeats: readonly ExperimentRepeat[] | null
+  repeats: ExperimentRepeat[] | null
   /** When it was registered. For an import, the day of the record. */
   createdTs: number
   updatedTs: number

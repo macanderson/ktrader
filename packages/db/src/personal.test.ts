@@ -31,10 +31,10 @@ import {
 } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
-/** Every function that reads or writes the rows of one person. */
+/** Every function that reads or writes the rows of one person. `experiments-import.test.ts` has those of the old record. */
 const personal = {
   ...inPersonal,
-  ...omit(inExperiments, "NO_EXPERIMENT_REGISTRY"),
+  ...omit(inExperiments, "NO_EXPERIMENT_REGISTRY", "orNoRegistry"),
   deleteWholeRun,
   listDeletedRuns,
   listRunFills,
@@ -125,6 +125,10 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
       }),
       NOW + n
     ),
+  noteExperimentRepeat: (who, n) =>
+    personal.noteExperimentRepeat(db, who, experimentWish().id, {
+      ...{ ts: NOW + n, by: "cli", id: "again", title: `person ${n}` },
+    }),
   recordExperimentResult: (who, n) =>
     personal.recordExperimentResult(
       db,

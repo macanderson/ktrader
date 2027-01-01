@@ -56,7 +56,7 @@ export const NO_EXPERIMENT_REGISTRY = "no_experiment_registry"
 export type NoExperimentRegistry = typeof NO_EXPERIMENT_REGISTRY
 
 /** Postgres's codes for "no such table" and "no such column". */
-const NOT_THERE: readonly (string | undefined)[] = ["42P01", "42703"]
+const NOT_THERE: readonly (string | null | undefined)[] = ["42P01", "42703"]
 
 export const orNoRegistry = <T>(
   work: Promise<T>

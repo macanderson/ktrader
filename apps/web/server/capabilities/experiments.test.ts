@@ -140,7 +140,12 @@ describe("an experiment", () => {
           verdict: null,
           result: null,
           luck: null,
+          percentADay: null,
+          followed: null,
           registered: new Date(NOW).toISOString(),
+          by: "another agent, over MCP",
+          imported: null,
+          repeats: 0,
         },
       ],
     })
@@ -151,7 +156,12 @@ describe("an experiment", () => {
       verdict: null,
       result: null,
       luck: null,
+      percentADay: null,
+      followed: null,
       links: { issue: "issue-1" },
+      by: "another agent, over MCP",
+      imported: null,
+      repeats: [],
       registered: new Date(NOW).toISOString(),
       changed: new Date(NOW).toISOString(),
     })
@@ -183,10 +193,13 @@ describe("experiment_register refuses, and changes nothing,", () => {
   beforeEach(async () => {
     await done("experiment_register", SAMPLE)
   })
-  /** The refusal, and that neither the registry nor the log of changes has anything new. */
-  const refusedWhole = async (input: object) => {
+  /** The refusal, and that neither the registry nor the log of changes has anything new but `repeats`, who asked again. */
+  const refusedWhole = async (
+    input: object,
+    repeats: object[] | null = null
+  ) => {
     const [before, log] = [
-      await rows(),
+      (await rows()).map((row) => ({ ...(row as object), repeats })),
       await readApprovals(tools.store, OWNER),
     ]
     const refusal = await refused("experiment_register", input)
@@ -203,14 +216,24 @@ describe("experiment_register refuses, and changes nothing,", () => {
       result: "It lost 2 cents a contract.",
     })
     expect(
-      await refusedWhole({
-        ...SAMPLE,
-        id: "the-same-again",
-        title: "Under another name",
-        // Another order of the keys and other capitals are no other experiment.
-        variation: { DelaySeconds: 1, exit: "BID<=65" },
-        seen: [SAMPLE.id],
-      })
+      await refusedWhole(
+        {
+          ...SAMPLE,
+          id: "the-same-again",
+          title: "Under another name",
+          // Another order of the keys and other capitals are no other experiment.
+          variation: { DelaySeconds: 1, exit: "BID<=65" },
+          seen: [SAMPLE.id],
+        },
+        [
+          {
+            ts: NOW,
+            by: "mcp",
+            id: "the-same-again",
+            title: "Under another name",
+          },
+        ]
+      )
     ).toEqual({
       status: 409,
       reason: "tested_already",
@@ -326,6 +349,8 @@ describe("experiment_record_result", () => {
       { label: "Verdict", value: "None yet" },
       { label: "Result", value: "None yet" },
       { label: "Luck", value: "Not said yet" },
+      { label: "Growth", value: "Not said" },
+      { label: "What followed", value: "Not said yet" },
       { label: "Links", value: "issue-1, pr-1" },
     ])
 
@@ -347,6 +372,8 @@ describe("experiment_record_result", () => {
       { label: "Verdict", value: "fails" },
       { label: "Result", value: "It lost 2 cents a contract." },
       { label: "Luck", value: "One in three." },
+      { label: "Growth", value: "Not said" },
+      { label: "What followed", value: "Not said yet" },
       { label: "Links", value: "issue-1, pr-1, pr-2, run-1" },
     ])
     expect(await read("experiment_read", { id: SAMPLE.id })).toMatchObject({

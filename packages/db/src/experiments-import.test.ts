@@ -79,9 +79,24 @@ it("adds each line with its own day, its place and no one who registered it", as
   expect(await readExperiment(db, other, "old-1")).toBeNull()
 })
 
+it("touches the rows of one person only", async () => {
+  await bring({ experiments: [old(1)] })
+  const before = await readExperiment(db, owner, "old-1")
+  const theirs = { experiments: [old(1), old(2, "old-1")], marks: [] }
+  expect(await importExperiments(db, other, theirs, NOW + 1)).toMatchObject({
+    plan: { added: [{ id: "old-1" }, { id: "old-2" }], known: 0 },
+  })
+  expect(await readExperiment(db, owner, "old-1")).toEqual(before)
+  expect(await readExperiment(db, owner, "old-2")).toBeNull()
+  // A study of another person is not there for this one.
+  expect(await problem({ experiments: [old(3, "old-2")] })).toEqual({
+    kind: "no_experiment",
+    ids: ["old-2"],
+  })
+})
+
 it("adds nothing the second time", async () => {
   const wish = { ...experimentWish(), subject: "marked-rule" }
-  await test.postgres.exec("delete from ktrader.experiments")
   await bring({ experiments: [old(1)] })
   await registerExperiment(db, owner, wish, NOW)
   await test.postgres.exec(
