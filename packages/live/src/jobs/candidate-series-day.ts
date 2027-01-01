@@ -21,6 +21,7 @@
  * So a day that the job is past and that the list does not name is lost.
  */
 import type { MarketBars } from "@ktrader/core"
+import { isEnding } from "@ktrader/core/market"
 import { hasNightlyOdds } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { seriesDayProblem } from "@ktrader/core/watch/candidate-day"
@@ -61,6 +62,21 @@ export interface CandidateSeriesRead {
   /** What is not at hand of the series on this day, in the order `LeftOutFor` lists them. */
   lacking: LackingPart[]
 }
+
+/**
+ * Levels of an hour trade side by side, so `seriesDayProblem` does not fit them. Only the
+ * capture ledger asks for them: no candidate can name hourly levels (`candidate-door.ts`).
+ */
+const isWholeLevel = ({
+  openTs,
+  closeTs,
+  stepMs,
+  bid,
+  result,
+}: MarketBars): boolean =>
+  stepMs === MINUTE &&
+  bid.length * MINUTE === closeTs - openTs &&
+  isEnding(result)
 
 /**
  * The markets of one series that the history job saved for the UTC day `place`
@@ -156,8 +172,12 @@ export async function readCandidateSeriesDay(
     markets.push(...unpackBars(packed))
   }
   if (markets.length === 0) return read(markets)
+  const isDamaged =
+    plan.kind === "above"
+      ? !markets.every(isWholeLevel)
+      : seriesDayProblem({ lengthMs, markets }) !== null
   if (
-    seriesDayProblem({ lengthMs, markets }) !== null ||
+    isDamaged ||
     markets.some(({ closeTs }) => dayOfClose(closeTs) !== place)
   ) {
     lack("every", "lost_days", true)
