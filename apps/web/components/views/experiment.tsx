@@ -3,7 +3,11 @@ import { ChevronLeftIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
-import { experimentPath, experimentsPath } from "@/app/research/address"
+import {
+  experimentPath,
+  type ExperimentsHome,
+  experimentsPath,
+} from "@/app/research/address"
 import {
   daysWords,
   followedWords,
@@ -22,9 +26,11 @@ const timeOf = (iso: string | null): string =>
 export function ExperimentView({
   experiment: one,
   isPractice = false,
+  home,
 }: {
   experiment: WholeExperiment
   isPractice?: boolean
+  home?: ExperimentsHome
 }) {
   const variation = variationParts(one.variation)
   const { issue, pullRequests = [], notes, runs = [] } = one.links
@@ -38,7 +44,7 @@ export function ExperimentView({
     <article className="grid gap-8">
       <header className="grid gap-3">
         <Link
-          href={experimentsPath({}, isPractice)}
+          href={experimentsPath({}, isPractice, home)}
           className="inline-flex min-h-6 w-fit items-center gap-0.5 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground"
         >
           <ChevronLeftIcon aria-hidden="true" className="size-4" />
@@ -52,7 +58,7 @@ export function ExperimentView({
             <ExperimentState status={one.status} verdict={one.verdict} />
           </span>
           <Link
-            href={experimentsPath({ subject: one.subject }, isPractice)}
+            href={experimentsPath({ subject: one.subject }, isPractice, home)}
             className="rounded-md underline underline-offset-4 touch-target hover:text-foreground"
           >
             {one.subject}
@@ -83,7 +89,7 @@ export function ExperimentView({
               <p className="mt-1">
                 Part of{" "}
                 <Link
-                  href={experimentPath(one.imported.partOf, isPractice)}
+                  href={experimentPath(one.imported.partOf, isPractice, home)}
                   className="rounded-md break-all underline underline-offset-4 touch-target hover:text-foreground"
                 >
                   {one.imported.partOf}
@@ -149,7 +155,7 @@ export function ExperimentView({
           <section>
             <h3 className="font-semibold">In the old record</h3>
             <Link
-              href={experimentsPath({ partOf: one.id }, isPractice)}
+              href={experimentsPath({ partOf: one.id }, isPractice, home)}
               className="mt-1 inline-flex min-h-6 items-center rounded-md text-ui underline underline-offset-4 touch-target"
             >
               {one.lines === 1

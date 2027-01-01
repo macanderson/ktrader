@@ -1174,29 +1174,29 @@ Neon still has, so while that is down only old days are missing.
   in Neon as the calls are (`LEAVES`), or end a page early, as `listPredictions` does for chosen
   series (`MOST_OPENED`): the page may be empty then and still have a next one.
 
-| Reader                                            | For           | Reads | Returns                                                                                |
-| ------------------------------------------------- | ------------- | ----- | -------------------------------------------------------------------------------------- |
-| `loadNews(store)`                                 | News          | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run                |
-| `loadRecentJournal(store, now, caller, minutes?)` | Journal, Flow | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes                        |
-| `loadJournal(db, store, now, caller, query?)`     | Journal       | both  | `JournalPage`: fits `JournalData`, plus `next`, `ts` and `oldDaysMissing`              |
-| `loadScores(db, store, now, caller, query?)`      | Lab, Journal  | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
-| `loadFlowHistory(db, store, now, caller, query?)` | Flow          | both  | `{ from, totals, days, whales }`, without the sealed weeks                             |
-| `loadWeights(store, now, caller)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
-| `backtestHistory(store, caller)`                  | Backtest      | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
-| `loadArchive(store)`                              | no page yet   | Blob  | `ArchiveState`                                                                         |
-| `loadArchiveDay(store, series, day, now, caller)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
-| `loadFreshness(store)`                            | jobs' health  | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
+| Reader                                            | For                | Reads | Returns                                                                                |
+| ------------------------------------------------- | ------------------ | ----- | -------------------------------------------------------------------------------------- |
+| `loadNews(store)`                                 | News               | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run                |
+| `loadRecentJournal(store, now, caller, minutes?)` | Journal, Flow      | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes                        |
+| `loadJournal(db, store, now, caller, query?)`     | Journal            | both  | `JournalPage`: fits `JournalData`, plus `next`, `ts` and `oldDaysMissing`              |
+| `loadScores(db, store, now, caller, query?)`      | Lab, Odds; Journal | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
+| `loadFlowHistory(db, store, now, caller, query?)` | Flow               | both  | `{ from, totals, days, whales }`, without the sealed weeks                             |
+| `loadWeights(store, now, caller)`                 | Lab, Odds          | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
+| `backtestHistory(store, caller)`                  | Backtest           | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
+| `loadArchive(store)`                              | no page yet        | Blob  | `ArchiveState`                                                                         |
+| `loadArchiveDay(store, series, day, now, caller)` | no page yet        | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
+| `loadFreshness(store)`                            | jobs' health       | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
 
 Readers that existed before and that the jobs keep fresh:
 
-| Reader                                                                           | For           | Returns                                  |
-| -------------------------------------------------------------------------------- | ------------- | ---------------------------------------- |
-| `readLearned(store)` in `@ktrader/live/trust`                                    | Now, Lab      | What the engine needs, by series         |
-| `readTrust(store, series)`                                                       | Lab           | `TrustState` with the last 100 nights    |
-| `readStrategies(store, viewer, series, caller)`                                  | Strategies    | `StrategiesRecord`: each version's days  |
-| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                           | Backtest      | A dataset, a shard, whether it is locked |
-| `readUnderlyingValues(store, id, from, to)` in `@ktrader/live/underlying-values` | studies       | Values, others, closed time and gaps     |
-| `listPredictions`, `listTierDays`, `listWhaleOrders`, `sumTiers` (`@ktrader/db`) | Journal, Flow | Pages of rows, old days included         |
+| Reader                                                                           | For            | Returns                                  |
+| -------------------------------------------------------------------------------- | -------------- | ---------------------------------------- |
+| `readLearned(store)` in `@ktrader/live/trust`                                    | Now; Lab, Odds | What the engine needs, by series         |
+| `readTrust(store, series)`                                                       | Lab, Odds      | `TrustState` with the last 100 nights    |
+| `readStrategies(store, viewer, series, caller)`                                  | Strategies     | `StrategiesRecord`: each version's days  |
+| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                           | Backtest       | A dataset, a shard, whether it is locked |
+| `readUnderlyingValues(store, id, from, to)` in `@ktrader/live/underlying-values` | studies        | Values, others, closed time and gaps     |
+| `listPredictions`, `listTierDays`, `listWhaleOrders`, `sumTiers` (`@ktrader/db`) | Journal, Flow  | Pages of rows, old days included         |
 
 Notes for whoever wires a page:
 
