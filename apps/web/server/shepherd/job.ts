@@ -56,6 +56,7 @@ export interface ShepherdDid {
     id: string
     day: string | null
     alarms: string[]
+    research: string | null
     tries: number
     /** As in `ShepherdWake`. */
     costUsd: number | null
@@ -95,7 +96,12 @@ export async function runShepherd(
   if (!lease) return done({ left: "Another run is awake." })
   try {
     const state = await readShepherdState(store, viewer)
-    const due = dueWake(state, await readAlarms(store), clock.now())
+    const due = dueWake(
+      state,
+      await readAlarms(store),
+      clock.now(),
+      power.researchEveryHours
+    )
     // The checks go on naming this job until a wake ends well.
     if (!due)
       return done({
@@ -119,6 +125,7 @@ export async function runShepherd(
           id,
           day: why.day,
           alarms: why.alarms.map((alarm) => alarm.id),
+          research: why.research ?? null,
           ...{ tries, costUsd, countedUsd },
         },
       },
