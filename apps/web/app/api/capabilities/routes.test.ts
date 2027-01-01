@@ -1,18 +1,28 @@
 import type { Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
+import { CAPABILITIES, NAMES } from "@ktrader/capabilities/registry"
 import {
   memoryStore,
   readBotControl,
   readOwnTrades,
   writeBotStatus,
 } from "@ktrader/db"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 import { botStatus } from "../../../server/testing/tools"
 import { POST as talk } from "../agent/turn/route"
 import { POST as mcp } from "../mcp/route"
 
 import { POST as use } from "./[name]/route"
+import { GET as openapi } from "./openapi/route"
 import { GET as list } from "./route"
 
 const { getViewer, getDocuments, getDb, sent } = vi.hoisted(() => ({
@@ -97,23 +107,219 @@ it("lets only a page of the app talk as the owner, also with nobody locked out",
   expect((await talk(post(MESSAGE), named(""))).status).toBe(403)
 })
 
-it("lists every capability for the token", async () => {
-  post({}, BEARER)
-  const answer = await list(
-    new Request("https://ktrader.test/api/capabilities", { headers: BEARER }),
-    named("")
-  )
-  const { capabilities } = (await answer.json()) as { capabilities: object[] }
-  expect(capabilities.length).toBeGreaterThan(30)
+/** The names that each door lists for the token. */
+async function listed() {
+  const ask = async (get: typeof list) => {
+    post({}, BEARER)
+    const answer = await get(new Request("https://ktrader.test/api"), named(""))
+    return (await answer.json()) as unknown
+  }
+  const { capabilities } = (await ask(list)) as {
+    capabilities: { name: string }[]
+  }
+  const { paths } = (await ask(openapi)) as { paths: object }
+  const { result } = (await rpc("tools/list")) as {
+    result: { tools: { name: string }[] }
+  }
+  return {
+    http: capabilities.map(({ name }) => name),
+    mcp: result.tools.map(({ name }) => name),
+    openapi: Object.keys(paths).map((path) => path.split("/").at(-1)),
+  }
+}
+
+it("lists every capability for the token, the same at each door", async () => {
+  const every = [...NAMES]
+  expect(await listed()).toEqual({ http: every, mcp: every, openapi: every })
 })
 
+const call = (method: string, params?: object, headers = {}) =>
+  mcp(
+    post({ jsonrpc: "2.0", id: 1, method, params }, { ...BEARER, ...headers }),
+    named("")
+  )
 const rpc = async (method: string, params?: object): Promise<unknown> =>
-  (
-    await mcp(
-      post({ jsonrpc: "2.0", id: 1, method, params }, BEARER),
-      named("")
+  (await call(method, params)).json()
+
+it("keeps what is locked from every program: not listed, not done, and written down", async () => {
+  const logged = vi.spyOn(console, "info").mockReturnValue()
+  // No capability sends money away, so one plays that part here.
+  const locked = CAPABILITIES.own_price_save as { effect: string }
+  const { effect } = locked
+  locked.effect = "money"
+  onTestFinished(() => {
+    locked.effect = effect
+    logged.mockRestore()
+  })
+  for (const names of Object.values(await listed())) {
+    expect(names).not.toContain("own_price_save")
+    expect(names).toHaveLength(NAMES.length - 1)
+  }
+  const note = {
+    ticker: "KXBTC15M-26DEC281500-00",
+    contract: "yes",
+    cents: 40,
+  }
+  const real = { ...owner, side: "real" } as const
+  const before = await readOwnTrades(store, real)
+  const http = await use(post(note, BEARER), named("own_price_save"))
+  expect(http.status).toBe(403)
+  const refusal = (await http.json()) as object
+  expect(refusal).toEqual({
+    reason: "person_required",
+    error: expect.stringMatching(
+      /^Only a signed-in person can do this\..+\.$/
+    ) as string,
+  })
+  // By MCP it reads the same, for the program and for its model.
+  const over = { name: "own_price_save", arguments: note }
+  expect(await rpc("tools/call", over)).toMatchObject({
+    result: {
+      isError: true,
+      structuredContent: refusal,
+      content: [{ type: "text", text: JSON.stringify(refusal) }],
+    },
+  })
+  expect(await readOwnTrades(store, real)).toEqual(before)
+  const entry = {
+    event: "capability_called",
+    requestId: null,
+    capability: "own_price_save",
+    account: "owner",
+    outcome: "person_required",
+  }
+  expect(
+    logged.mock.calls.map(([line]) => JSON.parse(String(line)) as object)
+  ).toEqual([
+    { ...entry, via: "http" },
+    { ...entry, via: "mcp" },
+  ])
+})
+
+it("leaves a line for a read too, and neither the token nor what was sent in any", async () => {
+  const lines: string[] = []
+  const levels = ["info", "warn", "error", "log"] as const
+  const spies = levels.map((level) =>
+    vi
+      .spyOn(console, level)
+      .mockImplementation((...said) => void lines.push(said.join(" ")))
+  )
+  await use(post({}, BEARER), named("approvals_list"))
+  await use(post({ before: TOKEN }, BEARER), named("approvals_list"))
+  await use(post({}, BEARER), named(TOKEN))
+  await use(post({}, { Authorization: `Bearer ${TOKEN}0` }), named("x"))
+  for (const spy of spies) spy.mockRestore()
+  expect(lines.map((line) => JSON.parse(line) as object)).toMatchObject([
+    { capability: "approvals_list", via: "http", outcome: "done" },
+    { capability: "approvals_list", via: "http" },
+    { capability: null, outcome: "no_capability" },
+  ])
+  expect(lines.join()).not.toContain(TOKEN)
+})
+
+it("opens MCP alone with the token that was made for it", async () => {
+  const own = "a-made-up-token-for-mcp-0123456789012"
+  const headers = { Authorization: `Bearer ${own}` }
+  expect((await call("ping", {}, headers)).status).toBe(401)
+  vi.stubEnv("KTRADER_MCP_TOKEN", own)
+  expect((await call("ping", {}, headers)).status).toBe(200)
+  for (const ask of [list, openapi])
+    expect((await ask(post({}, headers), named(""))).status).toBe(401)
+  expect((await use(post(START, headers), named("bot_start"))).status).toBe(401)
+})
+
+describe("the Model Context Protocol without an opening, since 2026-07-28", () => {
+  const at = (protocolVersion: string) => ({
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": protocolVersion,
+      "io.modelcontextprotocol/clientCapabilities": {},
+    },
+  })
+  const NOW = at("2026-07-28")
+  const headersOf = (method: string, name?: string) => ({
+    "MCP-Protocol-Version": "2026-07-28",
+    "Mcp-Method": method,
+    ...(name && { "Mcp-Name": name }),
+  })
+
+  it("says what it speaks, lists the tools and uses one", async () => {
+    const found = await call(
+      "server/discover",
+      NOW,
+      headersOf("server/discover")
     )
-  ).json()
+    expect(await found.json()).toMatchObject({
+      result: {
+        resultType: "complete",
+        supportedVersions: [
+          "2026-07-28",
+          "2025-11-25",
+          "2025-06-18",
+          "2025-03-26",
+        ],
+        capabilities: { tools: {} },
+        cacheScope: "private",
+      },
+    })
+    const tools = await call("tools/list", NOW, headersOf("tools/list"))
+    expect(await tools.json()).toMatchObject({
+      result: {
+        resultType: "complete",
+        ttlMs: expect.any(Number) as number,
+        _meta: {
+          "io.modelcontextprotocol/serverInfo": { name: "ktrader" },
+        },
+      },
+    })
+    // A name may come in base64.
+    const name = `=?base64?${Buffer.from("approvals_list").toString("base64")}?=`
+    for (const said of ["approvals_list", name]) {
+      const used = await call(
+        "tools/call",
+        { ...NOW, name: "approvals_list", arguments: {} },
+        headersOf("tools/call", said)
+      )
+      expect(used.status).toBe(200)
+      const { result } = (await used.json()) as { result: object }
+      expect(result).toMatchObject({ resultType: "complete" })
+      expect(result).not.toHaveProperty("isError")
+    }
+  })
+
+  it.each([
+    ["another tool in the header", "tools/call", "bot_start", 400, -32020],
+    ["no tool in the header", "tools/call", undefined, 400, -32020],
+    ["a method that is gone", "ping", undefined, 404, -32601],
+  ])("refuses %s", async (_, method, name, status, code) => {
+    const answer = await call(
+      method,
+      { ...NOW, name: "approvals_list" },
+      headersOf(method, name)
+    )
+    expect(answer.status).toBe(status)
+    expect(await answer.json()).toMatchObject({ error: { code } })
+  })
+
+  it("names its versions to a client of another one, and what is missing", async () => {
+    const other = await call("tools/list", at("2099-01-01"), {
+      ...headersOf("tools/list"),
+      "MCP-Protocol-Version": "2099-01-01",
+    })
+    expect(other.status).toBe(400)
+    expect(await other.json()).toMatchObject({
+      error: {
+        code: -32022,
+        data: {
+          requested: "2099-01-01",
+          supported: expect.arrayContaining(["2026-07-28"]) as string[],
+        },
+      },
+    })
+    const bare = await call("tools/list", {}, headersOf("tools/list"))
+    expect(bare.status).toBe(400)
+    expect(await bare.json()).toMatchObject({ error: { code: -32602 } })
+  })
+})
 
 it("speaks the Model Context Protocol", async () => {
   expect(

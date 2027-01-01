@@ -13,7 +13,7 @@ export const POST = route(
   {
     feature: "signed_in",
     changes: true,
-    programs: true,
+    programs: "http",
     body: isObject,
     limit: { by: programsOften },
   },

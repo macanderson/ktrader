@@ -78,9 +78,33 @@ How a change is made:
   share grows.
 - What the database refuses, it refuses for everybody: a change to a part of a run, and deleting a run
   on an exchange (`packages/db/src/deleted-runs.ts`).
-- MCP and the CLI use `AGENT_ACCESS_TOKEN`. **Whoever holds it can start and stop the bot with real
-  money**, set its size, and delete a run on paper. Keep it like the key of the bot. The route of the
+- MCP and the CLI use `AGENT_ACCESS_TOKEN`, or MCP its own `KTRADER_MCP_TOKEN`. **Whoever holds either can start and
+  stop the bot with real money**, set its size, and delete a run on paper. Keep them like the key of the bot. The route of the
   panel refuses it, and refuses a request from another site.
+
+## The doors for programs
+
+Both do what `invoke()` does and add no rule of their own.
+
+| Address                         | What it does                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /api/capabilities`         | Lists what the caller may use, with the JSON Schema of each input                                       |
+| `GET /api/capabilities/openapi` | The same list as an OpenAPI document. It is made from the list (`packages/capabilities/src/openapi.ts`) |
+| `POST /api/capabilities/<name>` | Uses one. The body is the input. The answer is `{"kind":"done","value":…}`                              |
+| `POST /api/mcp`                 | The Model Context Protocol, one tool for each capability (`mcp.ts` beside `invoke.ts`)                  |
+
+- **The address stays as it is**, without a version in it. Something new is added beside it.
+- **A refusal** is `{"reason":"person_required","error":"Only a signed-in person …"}` with a status of 400 or more.
+  `reason` is the code for a program and never changes its meaning, `error` the sentence for a person. MCP answers
+  with the same object, as the text and as `structuredContent` of a result with `isError`.
+- **Every use leaves a line** in the server's log, a read and a refusal too: `event` is `capability_called`, with the
+  name, the way in, the account and the outcome. It never holds what was sent. "Errors in the log" in
+  `docs/architecture.md` says where to read it. A change also has its entry in the log of changes.
+- **The revisions of MCP** that the server speaks are in `mcp.ts`: 2026-07-28, where every request stands for itself,
+  and 2025-11-25, 2025-06-18 and 2025-03-26, which begin with `initialize`. `initialize` and `ping` are only in the
+  older ones, `server/discover` only in the newest.
+- **The sign-in that MCP describes** (OAuth) is optional there and not built: a program sends its token in the header
+  `Authorization`.
 
 ## Coding sessions
 
@@ -210,6 +234,7 @@ Anthropic with medium effort.
    | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, when none is saved in the settings                |
    | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                               |
    | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
+   | `KTRADER_MCP_TOKEN`       | Optional. The same for MCP alone, so that it can be replaced alone              |
    | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                      |
    | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2` |
 
@@ -218,7 +243,8 @@ Anthropic with medium effort.
 
 3. **Another agent, over MCP.** The address is `https://<your ktrader>/api/mcp`, or
    `https://mcp.<your domain>` where the backend runs on servers of its own, with the header
-   `Authorization: Bearer <AGENT_ACCESS_TOKEN>`.
+   `Authorization: Bearer <KTRADER_MCP_TOKEN>`. `AGENT_ACCESS_TOKEN` works there too. `node scripts/agent-access.mjs --mcp`
+   makes the token, gives it to the backend and says how to copy it.
 
 4. **The command line.** It runs with Node alone, nothing has to be installed. Save the value of
    `AGENT_ACCESS_TOKEN` in a file that only you can read. Paste it after this command, then press
