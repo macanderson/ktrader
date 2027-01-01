@@ -5,10 +5,11 @@
  *   pnpm --silent --filter @ktrader/live judge practice job.json   what the programs do on open days, in full
  *   pnpm --silent --filter @ktrader/live judge read job.json       one batch of first readings
  *   pnpm --silent --filter @ktrader/live judge forward job.json    the forward judge up to the last of `days`
+ *   pnpm --silent --filter @ktrader/live judge witness job.json    does the line of the moment `of` again (`witness.ts`)
  *   pnpm --silent --filter @ktrader/live judge save job.json       puts markets from files into the store (`save-days.ts`)
  *   pnpm --silent --filter @ktrader/live judge list < ledger.jsonl who stands where
  *
- * `read` and `forward` write their lines to `out` and print words only, never a number of a reading.
+ * `read`, `forward` and `witness` write their lines to `out` and print words only, never a number of a reading.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
@@ -28,6 +29,7 @@ import { backtestHistory } from "../jobs/backtest-history"
 import { practice, readFirst, readForward } from "./judge"
 import type { JudgeSetup, Start } from "./judge"
 import { saveDays } from "./save-days"
+import { witness } from "./witness"
 
 /** Paths are seen from the folder of the job. */
 interface Job {
@@ -65,6 +67,8 @@ interface Job {
   isReplay?: boolean
   share: number
   seed: number
+  /** For `witness`. */
+  of?: number
   judge: string
   out: string
 }
@@ -149,6 +153,11 @@ async function work(mode: string, path: string): Promise<void> {
     writeFileSync(at(job.out), JSON.stringify(done))
     return
   }
+  if (mode === "witness") {
+    const said = await witness(setup, job.of ?? NaN, job.seed)
+    writeFileSync(at(job.out), `${JSON.stringify(said)}\n`)
+    return
+  }
   const lines: JudgeLine[] =
     mode === "read"
       ? await readFirst(setup, job.candidates, days, job.seed)
@@ -193,10 +202,15 @@ function list(): void {
 const [mode = "", path] = process.argv.slice(2)
 async function main(): Promise<void> {
   if (mode === "list") list()
-  else if (["save", "practice", "read", "forward"].includes(mode) && path)
+  else if (
+    ["save", "practice", "read", "forward", "witness"].includes(mode) &&
+    path
+  )
     await work(mode, path)
   else
-    throw new Error("Say save, practice, read or forward with a job, or list.")
+    throw new Error(
+      "Say save, practice, read, forward or witness with a job, or list."
+    )
 }
 main().catch((error: unknown) => {
   process.stderr.write(

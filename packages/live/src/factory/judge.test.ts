@@ -24,6 +24,7 @@ import { readFirst, readForward, readMarkets } from "./judge"
 import type { JudgeSetup, Start } from "./judge"
 import { openNumbers } from "./numbers-seal"
 import type { Sealed } from "./numbers-seal"
+import { witness } from "./witness"
 
 const DAY = 86_400_000
 const FIRST = Date.UTC(2026, 0, 1)
@@ -154,6 +155,8 @@ beforeAll(async () => {
         "import sys\nsys.stdin.readline()\nprint('[', flush=True)\n"
       ),
     },
+    // Stands for the command that shuts a program off.
+    wrap: ["env"],
     seconds: 60,
     numbersKey: publicKey,
     isReplay: false,
@@ -167,7 +170,7 @@ beforeAll(async () => {
     days,
     5
   )
-})
+}, 60_000)
 
 const readingIn = (lines: readonly JudgeLine[]): ReadingLine => {
   const line = lines.find((one) => one.kind === "reading")
@@ -224,6 +227,9 @@ describe("the first reading", () => {
       readFirst({ ...base, numbersKey: null }, ["leader"], days, 5)
     ).rejects.toThrow("no key")
     await expect(
+      readFirst({ ...base, wrap: [] }, ["leader"], days, 5)
+    ).rejects.toThrow("not shut off")
+    await expect(
       readFirst(base, ["leader"], daysFrom(20, 22), 5)
     ).rejects.toThrow("has ended")
     expect(await readFirst(base, ["leader"], daysFrom(2, 19), 5)).toEqual([
@@ -245,6 +251,27 @@ describe("the first reading", () => {
       place: null,
       isForward: false,
     })
+  })
+})
+
+describe("the witness", () => {
+  it("says the same words from the ledger as it stood, and a changed program is disputed", async () => {
+    const reading = readingIn(first)
+    const lines = [...base.lines, ...first, freeze("late", { key: "leader" })]
+    const setup = { ...base, lines, now: base.now + 1 }
+    const said = await witness(setup, reading.at, 99)
+    expect(said.words).toEqual(
+      reading.results.map(({ id, word }) => ({ id, word }))
+    )
+    const standing = (one: typeof said) =>
+      bookOf([...lines, one], BOOK).candidates.get("leader")
+    expect(standing(said)?.isDisputed).toBe(false)
+    const other = said.words.map(({ id }) => ({ id, word: "broken" as const }))
+    expect(standing({ ...said, words: other })).toMatchObject({
+      isDisputed: true,
+      isForward: true,
+    })
+    await expect(witness(setup, 1, 99)).rejects.toThrow("No reading")
   })
 })
 

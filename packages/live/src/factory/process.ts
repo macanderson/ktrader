@@ -9,8 +9,9 @@
  * program hears next depends on it, so this uses two named pipes and no event of Node.
  *
  * What a program writes to its error output may hold prices of held-back days, so nobody sees it unless
- * `errors` says so (on open days). Shutting it off from the network and from every login is the job of
- * `wrap`, the command that it is started with: only the machine can do that.
+ * `errors` says so (on open days). `wrap`, the command that it is started with, has to shut it off from the
+ * network and from every file that an earlier start wrote: the judge runs a program more than once on the
+ * same days, and one that could leave itself a note would know the results the second time.
  */
 import { execFileSync, spawn } from "node:child_process"
 import {
@@ -67,6 +68,8 @@ export function startProcess({
     ],
     {
       cwd,
+      // Logins and keys of the judge are in its environment.
+      env: { PATH: process.env.PATH, LANG: "C.UTF-8" },
       detached: true,
       stdio: ["ignore", "ignore", errors === "show" ? "inherit" : "ignore"],
     }

@@ -66,7 +66,7 @@ export interface JudgeSetup {
   programs: Readonly<Record<string, Start>>
   /** Rows of the registry's variables, for programs that name some. */
   values?: readonly ToldValues[]
-  /** Takes the network and every right away from a program: `ProcessSettings.wrap`. */
+  /** Shuts a program off from the network and from what an earlier start left: `ProcessSettings.wrap`. */
   wrap?: readonly string[]
   /** For one program on one stretch of days. */
   seconds: number
@@ -141,6 +141,19 @@ export async function readMarkets(
   const problem = sealProblem(found, seals, ran)
   if (problem !== null) throw new Error(problem)
   return found
+}
+
+/** What a real reading may not go without. A replay of days that everybody knows has nothing to hide. */
+function refuseUnsafe({ numbersKey, wrap = [], isReplay }: JudgeSetup): void {
+  if (isReplay) return
+  if (numbersKey === null)
+    throw new Error(
+      "There is no key to lock the numbers with, so nothing is read."
+    )
+  if (wrap.length === 0)
+    throw new Error(
+      "The programs are not shut off from the network and from each other, so nothing is read."
+    )
 }
 
 const frozenOf = (lines: readonly JudgeLine[], id: string): FreezeLine => {
@@ -262,11 +275,8 @@ export async function readFirst(
   days: readonly number[],
   seed: number
 ): Promise<(ReadingLine | RefusedLine)[]> {
-  const { lines, now, judge, numbersKey, isReplay, share } = setup
-  if (numbersKey === null && !isReplay)
-    throw new Error(
-      "There is no key to lock the numbers with, so nothing is read."
-    )
+  const { lines, now, judge, numbersKey, share } = setup
+  refuseUnsafe(setup)
   if (
     days.some((day) => day !== dayOf(day) || day + DAY + RESULT_WAIT_MS > now)
   )
@@ -347,11 +357,8 @@ export async function readForward(
   setup: JudgeSetup,
   day: number
 ): Promise<ForwardLine | null> {
-  const { lines, now, judge, numbersKey, isReplay } = setup
-  if (numbersKey === null && !isReplay)
-    throw new Error(
-      "There is no key to lock the numbers with, so nothing is read."
-    )
+  const { lines, now, judge, numbersKey } = setup
+  refuseUnsafe(setup)
   if (day !== dayOf(day) || day + DAY + RESULT_WAIT_MS > now)
     throw new Error("A day is a whole UTC day that has ended.")
   const stopped: string[] = []
