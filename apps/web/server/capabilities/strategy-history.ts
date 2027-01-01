@@ -27,6 +27,7 @@ import { sealedNote } from "@ktrader/live/jobs/seal"
 import { readEverything, type StrategyRow } from "../../app/strategies/load"
 
 import type { Answer } from "../http"
+import { logError } from "../log"
 import { firstLine, registryDb } from "./experiments-read"
 import { type Context, type Readers, yes } from "./handler"
 import { at, plainRule } from "./plain"
@@ -104,21 +105,34 @@ const allBeside = (
 
 /**
  * Why a version was withdrawn. The table has the day alone, and the log of changes, from which
- * nothing is removed, has the call with its reason. Null when no command did it.
+ * nothing is removed, has the call with its reason. Null when no command did it, and when the
+ * log cannot be read: the rest of the history does not need it.
  */
 async function whyWithdrawn(
   { id, withdrawnTs }: StrategyVersionRecord,
   { viewer, tools }: Context
-): Promise<string | null> {
-  if (withdrawnTs === null) return null
+): Promise<WhyWithdrawn> {
+  if (withdrawnTs === null) return {}
   const from = withdrawnTs - OVER_AFTER_MS
-  const calls = await changesBetween(tools.store, viewer, from, withdrawnTs)
-  const why = calls.findLast(
-    ({ capability, outcome }) =>
-      capability === "strategy_retire" && outcome === withdrew(id)
-  )?.input.why
-  return typeof why === "string" ? why : null
+  try {
+    const calls = await changesBetween(tools.store, viewer, from, withdrawnTs)
+    const why = calls.findLast(
+      ({ capability, outcome }) =>
+        capability === "strategy_retire" && outcome === withdrew(id)
+    )?.input.why
+    return { withdrawnWhy: typeof why === "string" ? why : null }
+  } catch (error) {
+    logError("reading why a version was withdrawn", error)
+    return { withdrawnWhy: null, withdrawnWhyProblem: REASON_UNREAD }
+  }
 }
+
+interface WhyWithdrawn {
+  withdrawnWhy?: string | null
+  withdrawnWhyProblem?: string
+}
+const REASON_UNREAD =
+  "The log of changes could not be read, so nobody can tell here why this version was withdrawn. Ask again later."
 
 const plainVersion = (
   version: StrategyVersionRecord,
@@ -127,13 +141,13 @@ const plainVersion = (
     experiments,
     row,
     withBody,
-    withdrawnWhy,
+    why,
   }: {
     links: readonly ExperimentStrategy[]
     experiments: ReadonlyMap<string, Experiment>
     row: StrategyRow | undefined
     withBody: boolean
-    withdrawnWhy: string | null
+    why: WhyWithdrawn | undefined
   }
 ) => ({
   id: version.id,
@@ -143,7 +157,7 @@ const plainVersion = (
   madeFrom: version.parentVersionId,
   published: at(version.publishedTs),
   withdrawn: at(version.withdrawnTs),
-  ...(version.withdrawnTs !== null && { withdrawnWhy }),
+  ...why,
   inWords: plainRule(ruleOf(version.body)),
   ...(withBody && { body: version.body }),
   experiments: allBeside(
@@ -194,7 +208,7 @@ async function historyOf(
     versions: strategy.versions.map((version, n) =>
       plainVersion(version, {
         ...{ links, experiments, withBody },
-        withdrawnWhy: reasons[n] ?? null,
+        why: reasons[n],
         row: byHash.get(bodyHash(ruleOf(version.body))),
       })
     ),

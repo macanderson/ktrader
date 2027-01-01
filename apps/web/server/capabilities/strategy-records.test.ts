@@ -7,7 +7,7 @@ import {
   trial,
   versionWish,
 } from "@ktrader/db/testing/samples"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { labBench, SAMPLE } from "../testing/lab"
 import { NOW, OWNER } from "../testing/tools"
@@ -140,6 +140,26 @@ describe("a strategy", () => {
       { id: "sample@2", withdrawn: null },
     ])
     expect(JSON.stringify(versions)).not.toContain("Another reason.")
+  })
+
+  it("is read all the same when the log of changes is damaged, and says so", async () => {
+    await done("strategy_register", SAMPLE_STRATEGY)
+    await done(ADD, version(0))
+    await done(PUBLISH, { versionId: "sample@1" })
+    await done(RETIRE, { id: "sample@1", why: "It lost." })
+    await bench.tools.store.write("agent/owner/approvals.json", "not json")
+    const logged = vi.spyOn(console, "error").mockImplementation(() => null)
+    const { versions } = await told(HISTORY, { id: "sample" })
+    expect(logged).toHaveBeenCalled()
+    logged.mockRestore()
+    expect(versions).toMatchObject([
+      {
+        ...{ id: "sample@1", withdrawnWhy: null },
+        withdrawnWhyProblem: expect.stringContaining(
+          "could not be read"
+        ) as unknown,
+      },
+    ])
   })
 
   it("writes each change down with who made it", async () => {

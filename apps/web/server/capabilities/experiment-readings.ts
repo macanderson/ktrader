@@ -4,8 +4,9 @@
  * WHAT AN AGENT LEARNS FROM IT (`sealed-experiments.ts`): of a reading on days that are kept
  * from agents, whether it was added, and nothing else. `addReading` tells more: that a
  * guessed value is the stored one (`repeated`, `differs`), a stored reading (`judged_already`)
- * and a verdict (`contradicts_verdict`). All four get the one answer of `NOT_ADDED`, and so does a
- * judge reading of another number than the plan names, whose `decides` is kept too. And a judge
+ * and a verdict (`contradicts_verdict`). All four get the one answer of `NOT_ADDED`. A judge
+ * reading of another number than the plan names is refused before anything stored is looked at,
+ * and names the metric and the unit, which an agent may read, and never the bar. And a judge
  * reading for an experiment that is done is refused before it is looked at: that one is added
  * and the opposite one is not would tell the verdict too.
  */
@@ -80,7 +81,7 @@ const NOT_ADDED = (id: string): Answer<never> =>
   no(
     409,
     "reading_not_added",
-    `No reading was added to "${id}". It has one of this runUrl, metric, kind and days already, or a judge reading, or it is a judge reading whose metric and unit are not those in decides of the plan. Which of these it is is kept from agents. If you sent this one before, it is there and nothing is left to do. If it is a judge reading, send the metric and the unit as the plan names them. To replace a wrong one, send its n in corrects: experiment_read {"id":"${id}"} shows them.`
+    `No reading was added to "${id}". It has one of this runUrl, metric, kind and days already, or a judge reading, and which of these it is is kept from agents. If you sent this one before, it is there and nothing is left to do. To replace a wrong one, send its n in corrects: experiment_read {"id":"${id}"} shows them.`
   )
 
 const doneUnseen = (id: string): Answer<never> =>
@@ -161,13 +162,11 @@ export const readingChanges: Pick<Changes, "experiment_reading_add"> = {
         decides !== null &&
         !barFor(experiment, sent)
       )
-        return isSealed
-          ? NOT_ADDED(id)
-          : no(
-              409,
-              "other_metric",
-              `${decides.metric === sent.metric ? "unit" : "metric"}: the plan of "${id}" is decided by "${decides.metric}" in "${decides.unit}", and this judge reading measures "${sent.metric}" in "${sent.unit}". Send the number that decides with "metric":${JSON.stringify(decides.metric)},"unit":${JSON.stringify(decides.unit)}, or send this one with "kind":"learn".`
-            )
+        return no(
+          409,
+          "other_metric",
+          `${decides.metric === sent.metric ? "unit" : "metric"}: the plan of "${id}" is decided by "${decides.metric}" in "${decides.unit}", and this judge reading measures "${sent.metric}" in "${sent.unit}". Send the number that decides with "metric":${JSON.stringify(decides.metric)},"unit":${JSON.stringify(decides.unit)}, or send this one with "kind":"learn".`
+        )
       const planned = passedBy(experiment, sent)
       // Not said of a sealed one: with a few tries it would tell the bar.
       if (!isSealed && planned !== null && wish.passed !== planned)

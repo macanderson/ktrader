@@ -15,6 +15,7 @@
  * alike, and whatever adds a reading has to answer a contradiction in the same way.
  */
 import type {
+  DecidingNumber,
   Experiment,
   ExperimentReading,
   ExperimentStep,
@@ -88,16 +89,22 @@ export const isSealedReading = (
   isSealedExperiment(experiment, caller) ||
   reachesSealed(experiment.data.source, dataTo, caller)
 
-/** What takes the place of a field: nothing does ("shown"), a text that says so, or null. */
-type Seal = "shown" | typeof SEALED_RESULT | typeof SEALED_TEXT | null
+/** What takes the place of a field: nothing does ("shown"), a text that says so, or null. A list names the parts of it that are left out. */
+type Seal =
+  | "shown"
+  | typeof SEALED_RESULT
+  | typeof SEALED_TEXT
+  | readonly string[]
+  | null
 
 /**
  * Every field of an experiment, so a new one does not compile until somebody decides. What
  * tells two tests apart stays shown, or agents would test the same thing twice.
  *
- * `decides` is withheld whole: its bar and its baseline are numbers that somebody chose with
+ * Of `decides` the bar and the baseline are withheld: they are numbers that somebody chose with
  * what was seen before in mind, and the plan of an old experiment was written after its
- * result. No agent can judge such an experiment before the seal is lifted, so none needs it.
+ * result. What is measured stays shown, or nobody could add the judge reading. So an agent's
+ * `decides` lacks these two, whatever its type says.
  */
 export const EXPERIMENT_SEAL: Readonly<Record<keyof Experiment, Seal>> = {
   id: "shown",
@@ -127,7 +134,7 @@ export const EXPERIMENT_SEAL: Readonly<Record<keyof Experiment, Seal>> = {
   testPlan: SEALED_TEXT,
   luckPlan: SEALED_TEXT,
   worth: SEALED_TEXT,
-  decides: null,
+  decides: ["bar", "baseline"] satisfies (keyof DecidingNumber)[],
   followsId: "shown",
   notBefore: "shown",
   waitsFor: SEALED_TEXT,
@@ -171,8 +178,14 @@ export const STEP_SEAL: Readonly<Record<keyof ExperimentStep, Seal>> = {
   doneTs: "shown",
 }
 
-const isShown = (seal: object, field: string): boolean =>
-  Reflect.get(seal, field) === "shown"
+/** What the reader gets of a value that is not null. */
+function told(value: unknown, seal: Seal | undefined): unknown {
+  if (seal === "shown") return value
+  if (typeof seal !== "object" || seal === null) return seal ?? null
+  return Object.fromEntries(
+    Object.entries(value as object).filter(([part]) => !seal.includes(part))
+  )
+}
 
 /** A text says that it is withheld only where there is one. A field that `seal` does not know is withheld. */
 const withhold = <T extends object>(
@@ -182,12 +195,19 @@ const withhold = <T extends object>(
   Object.fromEntries(
     Object.entries(row).map(([field, value]: [string, unknown]) => [
       field,
-      value === null || isShown(seal, field) ? value : (seal[field] ?? null),
+      value === null ? null : told(value, seal[field]),
     ])
   ) as unknown as T
 
-const withheldIn = (seal: object): string[] =>
-  Object.keys(seal).filter((field) => !isShown(seal, field))
+/** The names of what is withheld. A part of a field is named `decides.bar`. */
+const withheldIn = (seal: Readonly<Record<string, Seal>>): string[] =>
+  Object.entries(seal).flatMap(([field, said]) =>
+    said === "shown"
+      ? []
+      : typeof said === "object" && said !== null
+        ? said.map((part) => `${field}.${part}`)
+        : [field]
+  )
 
 /** What the seal goes by. Whatever shows a part of an experiment has to read these two with it. */
 type Sealable = Pick<Experiment, "data" | "imported">

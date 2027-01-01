@@ -84,18 +84,35 @@ describe("experiment_reading_add", () => {
     )
   })
 
-  it("gives a judge of another metric or unit the answer of every other refusal", async () => {
-    await done("experiment_register", { ...UNSEEN, decides: DECIDES })
+  it("names the metric and the unit to a judge of another number, whatever is stored and sent", async () => {
+    const decides = { ...DECIDES, bar: 77.25, baseline: "Secret words" }
     const wrong = [{ metric: "hit rate" }, { unit: "percent" }]
-    const answers = []
-    for (const change of wrong)
-      answers.push(await refused(ADD, { ...JUDGE, ...change }))
-    await done(ADD, JUDGE)
-    for (const change of [...wrong, {}])
-      answers.push(await refused(ADD, { ...JUDGE, ...change }))
-    expect(new Set(answers.map((one) => JSON.stringify(one))).size).toBe(1)
-    expect(answers[0]).toMatchObject({ reason: "reading_not_added" })
-    expect(answers[0]?.error).not.toContain(DECIDES.metric)
+    await bothWays(
+      async (passed) => {
+        await done("experiment_register", { ...UNSEEN, decides })
+        expect(await told("experiment_read", { id: ID })).toMatchObject({
+          decides: { metric: "net per contract", unit: "cents" },
+        })
+        const before = await refused(ADD, { ...JUDGE, ...wrong[0] })
+        await judged(passed)
+        expect(await refused(ADD, { ...JUDGE, ...wrong[0] })).toEqual(before)
+      },
+      async () => {
+        const answers = []
+        for (const change of wrong) {
+          const said = new Set<string>()
+          for (const guess of GUESSES) {
+            const sent = { ...JUDGE, ...change, ...guess }
+            said.add(JSON.stringify(await refused(ADD, sent)))
+          }
+          expect(said.size).toBe(1)
+          answers.push(...said)
+        }
+        expect(answers[0]).toContain("other_metric")
+        expect(answers[0]).toContain("net per contract")
+        return [...answers, await told("experiment_read", { id: ID })]
+      }
+    )
   })
 
   it("gives one answer to the numbers of another kind that are there or not", async () => {

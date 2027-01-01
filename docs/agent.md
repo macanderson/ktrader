@@ -205,7 +205,8 @@ a study with `commit`, a session with another `task`.
 **A study runs for the experiment of its plan.** The Study workflow writes its run to the experiments that the PLAN.md
 above the program names. So `experiment_run_start` takes the commit, which is the newest of main when none is sent, reads
 that plan at GitHub and refuses a program of another experiment (`study-runs.ts`, `study-plans.ts`). That commit is the
-one that runs. `provenance` lab means that the workflow of main ran the program, whatever branch the commit is on.
+one that runs. It also refuses what the workflow would refuse: a program that is not there, an empty "Hypothesis", and one
+that is not word for word the hypothesis of each experiment that the plan names. `provenance` lab means that the workflow of main ran the program, whatever branch the commit is on.
 
 **A refusal leaves no trace.** `prepare` does the whole change in a transaction and takes it back (`databaseChange` in
 `rehearsal.ts`). So a refusal comes before the log of changes has an entry, with its own reason and the call that works.

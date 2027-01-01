@@ -4,6 +4,7 @@
  * `experiment` lets a session write one: `coding.ts` takes `studyTask` and `beginWith` from here.
  */
 import type { Approval } from "@ktrader/capabilities/approval"
+import type { InputOf } from "@ktrader/capabilities/registry"
 import {
   type Experiment,
   EXPERIMENT_PLAN_FIELDS,
@@ -33,7 +34,12 @@ import {
 } from "./handler"
 import { sentFields } from "./rehearsal"
 import { changesBetween, readApprovals } from "./store"
-import { STUDY_PAGE, STUDY_REPOSITORY, TOKEN_NEEDS } from "./study-runs"
+import {
+  type Studies,
+  STUDY_PAGE,
+  STUDY_REPOSITORY,
+  TOKEN_NEEDS,
+} from "./study-runs"
 
 const AGAIN =
   "The same call came a few minutes ago, so nothing new was started."
@@ -167,6 +173,25 @@ const readingOf = (run: {
 const COMMIT = /\b[0-9a-f]{40}\b/
 const RUN = /https:\/\/github\.com\/\S+\/actions\/runs\/\d+/
 
+/** What starts the study and the commit that it runs from, or why it cannot start. */
+async function startable(
+  input: InputOf<"experiment_run_start">,
+  context: Context
+): Promise<Answer<{ studies: Studies; commit: string }>> {
+  const found = await registered(input.id, context)
+  if (!found.ok) return found
+  const { studies } = context.tools
+  if (studies === null) return NO_TOKEN(input.program)
+  const { db } = found.value
+  const commit = await studies.commitFor(input, input.id, async (id) => {
+    const one = await readExperiment(db, context.viewer, id)
+    return one === null || one === NO_EXPERIMENT_REGISTRY
+      ? null
+      : one.hypothesis
+  })
+  return commit.ok ? yes({ studies, commit: commit.value }) : commit
+}
+
 export const runChanges: Pick<Changes, "experiment_run_start"> = {
   experiment_run_start: {
     // `done` names the commit and the run, also of a call that came twice.
@@ -179,36 +204,32 @@ export const runChanges: Pick<Changes, "experiment_run_start"> = {
         }
       )}`,
     async prepare(input, context) {
-      const found = await registered(input.id, context)
-      if (!found.ok) return found
-      const { studies } = context.tools
-      if (studies === null) return NO_TOKEN(input.program)
-      const commit = await studies.commitFor(input, input.id)
-      if (!commit.ok) return commit
-      return plan("Run the study of an experiment.", ...sentFields(input))
+      const can = await startable(input, context)
+      return can.ok
+        ? plan("Run the study of an experiment.", ...sentFields(input))
+        : can
     },
     async run(input, context) {
-      const { studies } = context.tools
-      if (studies === null) return NO_TOKEN(input.program)
       // Worked out again: main can have moved since `prepare`, and this is the commit that runs.
-      const commit = await studies.commitFor(input, input.id)
-      if (!commit.ok) return commit
+      const can = await startable(input, context)
+      if (!can.ok) return can
+      const { studies, commit } = can.value
       const before = await saidBefore(
         "experiment_run_start",
         input,
         context,
         input.commit === undefined
-          ? `To run it once more on purpose, send it with "commit":"${commit.value}".`
+          ? `To run it once more on purpose, send it with "commit":"${commit}".`
           : null
       )
       if (before !== null) return yes(before)
       const { id, ...asked } = input
-      const answer = await studies.start({ ...asked, commit: commit.value })
+      const answer = await studies.start({ ...asked, commit })
       if (!answer.ok) return answer
       const url = answer.value
       const missed = await beginWith(id, url, context)
       return yes(
-        `Started the study at commit ${commit.value}${url === null ? `. GitHub did not name its run: it is the newest one on ${STUDY_PAGE}, and it writes its address to the experiment.` : `: ${url}`}${missed}`
+        `Started the study at commit ${commit}${url === null ? `. GitHub did not name its run: it is the newest one on ${STUDY_PAGE}, and it writes its address to the experiment.` : `: ${url}`}${missed}`
       )
     },
   },
@@ -233,7 +254,8 @@ export async function studyTask(
     ...(Object.fromEntries(plans) as object),
     steps: (one.steps ?? []).filter(({ done }) => done === null),
   }
-  const decides = withheld.has("decides") ? null : one.decides
+  // Of a plan that is kept from agents it has the metric and the unit, and no bar.
+  const { decides } = one
   const reading = readingOf({
     id,
     ...(decides && { metric: decides.metric, unit: decides.unit }),

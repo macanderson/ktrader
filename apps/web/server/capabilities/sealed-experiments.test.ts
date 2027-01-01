@@ -145,11 +145,14 @@ it("an agent gets no word of the plan of a sealed experiment, also before there 
     ...Object.fromEntries(
       Object.keys(TEXTS).map((field) => [field, SEALED_TEXT])
     ),
-    decides: null,
+    decides: { metric: "net", unit: "cents", direction: "at_least" },
   })
   // What is null because it is kept back is named, and so is not taken for empty.
   expect(shown.withheld).toEqual(
-    expect.arrayContaining(["decides", "verdict", ...Object.keys(TEXTS)])
+    expect.arrayContaining([
+      ...["decides.bar", "decides.baseline", "verdict"],
+      ...Object.keys(TEXTS),
+    ])
   )
   // A text that nobody wrote stays empty.
   const bare = { ...planned, worth: null }

@@ -11,7 +11,12 @@ import type { Answer } from "../http"
 import { withoutSecrets } from "../secrets"
 
 import { no, yes } from "./handler"
-import { experimentsOf, hasHypothesis, plansAbove } from "./study-plans"
+import {
+  experimentsOf,
+  holdsHypothesis,
+  hypothesisOf,
+  plansAbove,
+} from "./study-plans"
 
 export const STUDY_REPOSITORY = "macanderson/ktrader-data"
 export const STUDY_PAGE = `https://github.com/${STUDY_REPOSITORY}/actions/workflows/study.yml`
@@ -37,15 +42,59 @@ export interface StudyAsked {
   data?: string | undefined
 }
 
+/** The hypothesis of an experiment in the registry. Null when it has no such experiment. */
+type HypothesisOf = (id: string) => Promise<string | null>
+
 export interface Studies {
-  /** The commit that this study runs from, all 40 characters. Refused when its plan does not name `experiment`, or when nobody can tell. */
-  commitFor(asked: StudyAsked, experiment: string): Promise<Answer<string>>
+  /**
+   * The commit that this study runs from, all 40 characters. Refused when the workflow would
+   * refuse it there, when its plan does not name `experiment`, and when nobody can tell.
+   */
+  commitFor(
+    asked: StudyAsked,
+    experiment: string,
+    registered: HypothesisOf
+  ): Promise<Answer<string>>
   /** Starts it. Answers with the page of the run, or null when GitHub did not name it. */
   start(asked: StudyAsked & { commit: string }): Promise<Answer<string | null>>
 }
 
 const refused = (status: number, problem: string): Answer<never> =>
   no(status, "study_not_started", problem)
+
+/** Why the workflow would refuse a study with this plan, or link its run to another experiment. Null when it would not. */
+async function planProblem(
+  plan: { program: string; path: string; section: string; ids: string[] },
+  experiment: string,
+  registered: HypothesisOf
+): Promise<Answer<never> | null> {
+  const { program, path, section, ids } = plan
+  if (!ids.includes(experiment))
+    return no(
+      409,
+      "other_experiment",
+      ids.length === 0
+        ? `program: ${path} names no experiment. Write the line Experiment: \`${experiment}\` into it, push it and send this again with that commit.`
+        : `program: ${path} belongs to ${ids.map((id) => `"${id}"`).join(", ")} and not to "${experiment}". Send ${JSON.stringify({ id: ids[0], program })} to run it for that one, or name a program of "${experiment}".`
+    )
+  // The workflow asks it of every experiment that the plan names.
+  for (const id of ids) {
+    const hypothesis = await registered(id)
+    if (hypothesis === null)
+      return no(
+        409,
+        "not_registered",
+        `program: ${path} names the experiment "${id}", which is not registered. Register it with experiment_register, or take it out of the plan, push that and send this again with that commit.`
+      )
+    if (!holdsHypothesis(section, hypothesis))
+      return no(
+        409,
+        "other_hypothesis",
+        `program: the section "Hypothesis" of ${path} does not hold the hypothesis of "${id}" word for word. Write this into it, push it and send this again with that commit: ${hypothesis}`
+      )
+  }
+  return null
+}
 
 /** What starts a study on this deployment. Null without a token. */
 export function studiesOf(
@@ -99,7 +148,7 @@ export function studiesOf(
         )
 
   return {
-    async commitFor({ program, commit }, experiment) {
+    async commitFor({ program, commit }, experiment, registered) {
       const found = await ask(
         `/commits/${commit ?? "main"}`,
         "application/vnd.github.sha"
@@ -111,24 +160,32 @@ export function studiesOf(
         )
       const sha = found?.ok ? (await found.text().catch(() => "")).trim() : ""
       if (!/^[0-9a-f]{40}$/.test(sha)) return unread(found)
+      const there = await fileAt(program, sha)
+      if (!there.ok) return there
+      if (there.value === null)
+        return no(
+          404,
+          "no_program",
+          `program: there is no ${program} at commit ${sha}. Push it, and send this again with that commit.`
+        )
       for (const path of plansAbove(program)) {
         const plan = await fileAt(path, sha)
         if (!plan.ok) return plan
-        if (plan.value === null || !hasHypothesis(plan.value)) continue
-        const ids = experimentsOf(plan.value)
-        if (ids.includes(experiment)) return yes(sha)
-        return no(
-          409,
-          "other_experiment",
-          ids.length === 0
-            ? `program: ${path} names no experiment. Write the line Experiment: \`${experiment}\` into it, push it and send this again with that commit.`
-            : `program: ${path} belongs to ${ids.map((id) => `"${id}"`).join(", ")} and not to "${experiment}". Send ${JSON.stringify({ id: ids[0], program })} to run it for that one, or name a program of "${experiment}".`
+        const section = plan.value === null ? null : hypothesisOf(plan.value)
+        if (plan.value === null || section === null) continue
+        const problem = await planProblem(
+          { program, path, section, ids: experimentsOf(plan.value) },
+          experiment,
+          registered
         )
+        return problem ?? yes(sha)
       }
       return no(
         409,
         "no_study_plan",
-        `program: there is no PLAN.md with a hypothesis above ${program} at commit ${sha}, so nobody can tell which experiment it belongs to. Push one beside it, with the line Experiment: \`${experiment}\`, and send this again with that commit.`
+        plansAbove(program).length === 0
+          ? `program: ${program} is in a folder that the workflow takes for no study, so its run would belong to no experiment. Put it into a folder of its own, such as notes/edge/its-name/, with a PLAN.md beside it.`
+          : `program: there is no PLAN.md with a hypothesis above ${program} at commit ${sha}, so nobody can tell which experiment it belongs to. Push one beside it, with the line Experiment: \`${experiment}\` and a section "Hypothesis" that is not empty, and send this again with that commit.`
       )
     },
 

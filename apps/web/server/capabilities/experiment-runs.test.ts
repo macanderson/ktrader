@@ -51,6 +51,8 @@ const github = vi.fn<typeof fetch>((input, init) => {
       : body('{"message":"No commit found for SHA"}', 422)
   const file = /^\/contents\/(.+)\?ref=[0-9a-f]{40}$/.exec(asked)?.[1]
   if (file !== undefined) {
+    if (file.endsWith(".py"))
+      return file.includes("gone") ? body("{}", 404) : body("print()")
     const plan = plans[file]
     return plan === undefined ? body("{}", 404) : body(plan)
   }
@@ -217,6 +219,26 @@ describe("experiment_run_start", () => {
         "no_study_plan",
         /with a hypothesis/,
       ],
+      [
+        {
+          "notes/sample/PLAN.md": `Experiment: \`${ID}\`\n\n## Hypothesis\n\nTBD\n`,
+        },
+        "no_study_plan",
+        /with a hypothesis/,
+      ],
+      [
+        {
+          "notes/sample/PLAN.md": `Experiment: \`${ID}\`\n\n## Hypothesis\n\nIt pays.\n`,
+        },
+        "other_hypothesis",
+        /of "sample-exit-65" word for word\. .*: Selling at 65 cents earns/,
+      ],
+      // The workflow asks it of each experiment that the plan names.
+      [
+        { "notes/sample/PLAN.md": planFor(ID, "another") },
+        "not_registered",
+        /names the experiment "another", which is not registered/,
+      ],
     ]
     for (const [there, reason, words] of cases) {
       plans = there
@@ -224,15 +246,39 @@ describe("experiment_run_start", () => {
       expect(refusal).toMatchObject({ status: 409, reason })
       expect(refusal.error).toMatch(words)
     }
+    // A plan above the folder of the study is not its plan.
+    plans = { "notes/edge/PLAN.md": planFor(ID) }
+    for (const program of ["notes/edge/sample/run.py", "notes/specs/a/run.py"])
+      expect(await refused(START, { ...RUN, program })).toMatchObject({
+        reason: "no_study_plan",
+      })
+    expect(
+      await refused(START, { ...RUN, program: "notes/sample/gone.py" })
+    ).toMatchObject({ status: 404, reason: "no_program" })
     const nowhere = { ...RUN, commit: "c".repeat(40) }
     expect((await refused(START, nowhere)).error).toMatch(/^commit: .*Push it/)
     expect(starts()).toEqual([])
+    expect(await told("experiment_read", { id: ID })).toMatchObject({
+      status: "planned",
+    })
   })
 
   it("finds the plan in a folder above, and takes one that names several experiments", async () => {
+    await done("experiment_register", {
+      ...{ ...SAMPLE, id: "another", variation: { exit: "none" } },
+      seen: [ID],
+    })
     plans = { "notes/sample/PLAN.md": planFor("another", ID) }
     await done(START, { ...RUN, program: "notes/sample/deep/run.py" })
     expect(starts()).toHaveLength(1)
+  })
+
+  it.each([
+    [{ data: "data/sample ../secrets" }, /^data: Name folders/],
+    [{ data: "elsewhere" }, /^data: Name folders/],
+    [{ arguments: "--fast january" }, /^arguments: /],
+  ])("refuses %j, as the workflow would", async (change, words) => {
+    expect((await refused(START, { ...RUN, ...change })).error).toMatch(words)
   })
 
   it.each([
@@ -306,6 +352,7 @@ describe("coding_start with an experiment", () => {
     const prompt = start.mock.calls[0]?.[0].prompt
     expect(prompt).toContain(UNSEEN.hypothesis)
     expect(prompt).not.toMatch(/Secret|"bar"/)
+    expect(prompt).toContain('"metric":"net per contract","unit":"cents"')
   })
 
   it("needs a title and a task, or an experiment that is there", async () => {

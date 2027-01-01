@@ -39,6 +39,11 @@ const dataDay = (what: string) =>
       `${what} A UTC day, as 2026-11-30. Left out, it is the day of the experiment's own data, and nothing for a live reading.`
     )
 
+/** As `study.yml` in macanderson/ktrader-data asks it of each folder. */
+const isDataFolder = (folder: string): boolean =>
+  /^(data|data-btc-winter|notes)(\/|$)/.test(folder) &&
+  !/(^|\/)\.\.?(\/|$)/.test(folder)
+
 export const researchCapabilities = {
   experiment_plan_revise: capability({
     title: "Change the plan of an experiment",
@@ -214,12 +219,20 @@ export const researchCapabilities = {
         .string()
         .trim()
         .max(1_000)
+        .refine(
+          (sent) => !sent.split(/\s+/).includes("january"),
+          "The weeks that are held back are not opened by the workflow. Leave january out."
+        )
         .optional()
         .describe("What the program is given, with spaces in between."),
       data: z
         .string()
         .trim()
         .max(1_000)
+        .refine(
+          (sent) => sent === "" || sent.split(/\s+/).every(isDataFolder),
+          "Name folders under data/, data-btc-winter/ or notes/, without . or .. in their path."
+        )
         .optional()
         .describe(
           "The data folders it reads, with spaces in between. Left out, the average and the quotes of Kalshi."
