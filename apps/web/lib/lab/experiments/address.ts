@@ -13,8 +13,7 @@ import type { Route } from "next"
 
 /** The state of an experiment that somebody asked to register again. It has one of the others too. */
 export const REPEATED = "repeated"
-export type AskedStatus =
-  ExperimentStatus | ExperimentVerdict | typeof REPEATED
+export type AskedStatus = ExperimentStatus | ExperimentVerdict | typeof REPEATED
 export const ASKED_STATUSES: readonly AskedStatus[] = [
   ...EXPERIMENT_STATUSES,
   ...EXPERIMENT_VERDICTS,

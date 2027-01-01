@@ -66,9 +66,7 @@ test("the first page has the results, and every line leads to its experiment", a
   await page.keyboard.press("Escape")
   await expect(words).toHaveCount(0)
 
-  await unused
-    .getByRole("link", { name: "Two sample signals at once" })
-    .click()
+  await unused.getByRole("link", { name: "Two sample signals at once" }).click()
   await expect(page).toHaveURL(
     /\/lab\/experiments\/sample-two-signals\?practice=$/
   )
@@ -132,9 +130,7 @@ test("the experiments are listed newest first, filtered and opened", async ({
   const state = main.getByLabel("State")
   await state.selectOption("done")
   await expect(rows).toHaveCount(6)
-  await expect(page).toHaveURL(
-    /\/lab\/experiments\?state=done&practice=$/
-  )
+  await expect(page).toHaveURL(/\/lab\/experiments\?state=done&practice=$/)
   await main.getByLabel("Text").fill("65 cents")
   await main.getByRole("button", { name: "Search", exact: true }).click()
   await expect(rows).toHaveCount(1)
@@ -221,7 +217,10 @@ test("the addresses of the research lead to the Lab, with their query", async ({
   page,
 }) => {
   for (const [from, to] of [
-    ["/research?state=done&practice", /\/lab\/experiments\?state=done&practice/],
+    [
+      "/research?state=done&practice",
+      /\/lab\/experiments\?state=done&practice/,
+    ],
     ["/research/changes?practice", /\/lab\/changes\?practice/],
     [
       "/research/experiments/sample-early-exit?practice",

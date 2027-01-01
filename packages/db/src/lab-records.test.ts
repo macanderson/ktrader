@@ -52,7 +52,12 @@ it("has every experiment with the reading that judged it and its next step", asy
     { kind: "live", dataTo: "2026-12-20" },
   ] as const)
     expect(
-      await addReading(db, owner, readingWish({ runUrl: null, ...changes }), NOW)
+      await addReading(
+        db,
+        owner,
+        readingWish({ runUrl: null, ...changes }),
+        NOW
+      )
     ).toMatchObject({ added: true })
   await recordExperimentResult(
     db,

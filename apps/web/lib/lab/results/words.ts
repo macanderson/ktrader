@@ -1,8 +1,5 @@
 /** How the Lab says the numbers of a result, of a plan and of a reading, and their days. */
-import type {
-  DecidingNumber,
-  ReadingKind,
-} from "@ktrader/core/experiments"
+import type { DecidingNumber, ReadingKind } from "@ktrader/core/experiments"
 import type {
   LabOpen,
   LabOpenState,

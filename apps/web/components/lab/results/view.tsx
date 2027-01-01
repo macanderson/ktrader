@@ -45,12 +45,7 @@ const partWords = <T,>({ all, first }: LabGroup<T>): string =>
   first.length < all ? `${first.length} of ${all}` : String(all)
 
 /** "12 questions tried: 2 held up, 9 did not hold up, 1 unclear". */
-const countWords = ({
-  tried,
-  heldUp,
-  failed,
-  cannotTell,
-}: LabCounts): string =>
+const countWords = ({ tried, heldUp, failed, cannotTell }: LabCounts): string =>
   `${tried === 1 ? "1 question" : `${tried} questions`} tried: ${heldUp} held up, ${failed} did not hold up, ${cannotTell} unclear`
 
 /** What held up and waits to be used, what runs, what came out last, and how each subject did. */
@@ -229,8 +224,7 @@ function ResultList({
   isPractice: boolean
   none: { title: string; description: string }
 }) {
-  if (results.length === 0)
-    return <EmptyState size="small" {...none} />
+  if (results.length === 0) return <EmptyState size="small" {...none} />
   return (
     <ul className="divide-y rounded-xl border bg-card">
       {results.map((one) => (

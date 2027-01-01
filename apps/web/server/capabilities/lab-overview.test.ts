@@ -92,7 +92,11 @@ it("tells in few words what stands where, with the next command for each group",
     judge: { passed: true },
   })
   await study("sample-fail", {
-    result: { verdict: "fails", luck: "1 in 2.", followed: { kind: "nothing" } },
+    result: {
+      verdict: "fails",
+      luck: "1 in 2.",
+      followed: { kind: "nothing" },
+    },
   })
   await study("sample-wait", { wish: { notBefore: "2030-01-05" } })
 
@@ -172,7 +176,9 @@ it("gives an agent the same answer whatever came out on the sealed weeks", async
   const outcomes = [
     {
       result: {
-        ...{ verdict: "passes", percentADay: 7.25, luck: "1 in 90." },
+        verdict: "passes",
+        percentADay: 7.25,
+        luck: "1 in 90.",
         followed: { kind: "candidate", what: "sample-late" },
       },
       judge: { passed: true, value: 9, luckShare: 0.01 },

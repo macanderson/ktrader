@@ -1,5 +1,6 @@
 /** Stand-in data of the experiments and the changes, for `?practice`. Every experiment and every change here is made up. */
 import {
+  type DecidingNumber,
   type ExperimentReading,
   NO_EXPERIMENT_PLAN,
 } from "@ktrader/core/experiments"
@@ -68,10 +69,13 @@ const reading = (
   corrects: null,
   ...part,
 })
-const DECIDES = {
-  ...{ metric: "Net of each contract", unit: "cents", bar: 0.5 },
-  ...{ direction: "at_least", baseline: "The sample rule as it is" },
-} as const
+const DECIDES: DecidingNumber = {
+  metric: "Net of each contract",
+  unit: "cents",
+  bar: 0.5,
+  direction: "at_least",
+  baseline: "The sample rule as it is",
+}
 
 const EXPERIMENTS: readonly Whole[] = [
   experiment({
@@ -317,9 +321,7 @@ export const practiceResults = (): LabOverview =>
           updatedTs: ms(one.changed),
         },
         judge: judge ? stored(one.id, judge) : null,
-        nextStep: next
-          ? { ...next, experimentId: one.id, doneTs: null }
-          : null,
+        nextStep: next ? { ...next, experimentId: one.id, doneTs: null } : null,
         isWithheld: false,
       }
     }),
