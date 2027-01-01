@@ -19,22 +19,24 @@ type sealLine struct {
 	series string
 	// Rows received from here on are shut.
 	from time.Time
-	// The plan that keeps them shut, in macanderson/ktrader-data.
-	plan string
+	// What it is, in words.
+	what string
 }
 
 func utc(year int, month time.Month, day, hour int) time.Time {
 	return time.Date(year, month, day, hour, 0, 0, 0, time.UTC)
 }
 
+// The one place in the loader that names a Kalshi series, as `apps/tape/match/sealed.go` is for
+// the tape. The package S4 of the spec writes the list that the whole lake goes by.
 var sealLines = []sealLine{
-	{"KXBTC15M", utc(2026, 12, 6, 0), "notes/specs/SEALED-WEEKS-PLAN.md"},
-	{"KXBTC5M", utc(2026, 12, 6, 0), "notes/specs/SEALED-WEEKS-PLAN.md"},
-	{"KXEURUSD15M", utc(2026, 12, 31, 21), "notes/universe/fx-evening/PLAN.md"},
-	{"KXUSDJPY15M", utc(2026, 12, 31, 21), "notes/universe/fx-evening/PLAN.md"},
-	{"KXGBPUSD15M", utc(2026, 12, 31, 21), "notes/universe/fx-evening/PLAN.md"},
-	{"KXUSDCAD15M", utc(2026, 12, 31, 21), "notes/universe/fx-evening/PLAN.md"},
-	{"KXAUDUSD15M", utc(2026, 12, 31, 21), "notes/universe/fx-evening/PLAN.md"},
+	{"KXBTC15M", utc(2026, 12, 6, 0), "Bitcoin's 15-minute and 5-minute windows"},
+	{"KXBTC5M", utc(2026, 12, 6, 0), "Bitcoin's 15-minute and 5-minute windows"},
+	{"KXEURUSD15M", utc(2026, 12, 31, 21), "the five currencies' 15-minute windows"},
+	{"KXUSDJPY15M", utc(2026, 12, 31, 21), "the five currencies' 15-minute windows"},
+	{"KXGBPUSD15M", utc(2026, 12, 31, 21), "the five currencies' 15-minute windows"},
+	{"KXUSDCAD15M", utc(2026, 12, 31, 21), "the five currencies' 15-minute windows"},
+	{"KXAUDUSD15M", utc(2026, 12, 31, 21), "the five currencies' 15-minute windows"},
 }
 
 // A file can hold lines of the hour before its own by a few milliseconds, and never of a later

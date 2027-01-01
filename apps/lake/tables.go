@@ -74,13 +74,14 @@ func structure(columns []column) string {
 // today is the UTC day that the loader's clock is in.
 func (l *loader) today() time.Time { return l.now().UTC().Truncate(24 * time.Hour) }
 
-// firstFast is the first day whose files lie in a table's fast part.
+// firstFast is the first day whose files lie in a table's fast part: the newest `days` days,
+// today included. With 0 days it is tomorrow, and nothing lies there.
 func (l *loader) firstFast(t table) time.Time {
 	days := l.set.fastDays
 	if t.book {
 		days = l.set.fastBookDays
 	}
-	return l.today().AddDate(0, 0, -days)
+	return l.today().AddDate(0, 0, 1-days)
 }
 
 func (l *loader) inFast(t table, f rawFile) bool {

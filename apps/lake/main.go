@@ -15,6 +15,18 @@
 //
 // The loader holds no AWS key and reads no bucket itself: ClickHouse does, with the machine's
 // role. `terraform/live/lake/README.md` says what the machine hands to this program.
+//
+// Decisions of 1 January 2027 (the session that built the loader, for the package S2 of
+// `notes/platform/all-data/SPEC.md` in macanderson/ktrader-data). No ADR number: a cloud
+// session cannot reserve one. Whoever can runs `node scripts/adr.mjs new` with this
+// paragraph and puts the record's path here.
+//   - ClickHouse converts: it reads the raw file, runs ../sql and writes the Parquet. One
+//     program and one SQL make the rows of the bucket and of the fast tables.
+//   - A row's day is the day of its file's folder, in the bucket and on the fast disk. So a
+//     file is put in and taken out whole, and a day leaves the fast disk whole.
+//   - Before it writes of a file the loader notes that it began, and a start takes away what
+//     a file left that began and did not end (load.go). No step has to be safe to repeat.
+//   - `trades` is loaded from every node, and each other stream from one node an hour (plan.go).
 package main
 
 import (
@@ -48,10 +60,13 @@ type settings struct {
 	since time.Time
 	// Files that are converted at the same time.
 	workers int
-	// How many days the fast tables hold: the newest 3 to 6 months (the owner's decision 8 of
-	// 31 December 2026), and fewer days of the whole order book, which is far larger. Older
-	// rows are read from Parquet through the same view. The numbers are the loader's until
-	// one day has been measured on the server.
+	// How many UTC days the fast tables hold, today included. Older rows are read from Parquet
+	// through the same view. The owner's decision 8 of 31 December 2026: the newest 3 to 6
+	// months for the tables that a backtest reads most, and the whole order book only as many
+	// days as the server's disk holds beside them, set after one day was measured. Nothing is
+	// measured yet. So the first is the low end of the owner's range, 92 days, and the second
+	// is 0: the book is read from the bucket until the package S6 has measured a day and set
+	// LAKE_FAST_DAYS and LAKE_FAST_BOOK_DAYS on the server.
 	fastDays, fastBookDays int
 }
 
@@ -64,14 +79,14 @@ func (s settings) url(bucket, key string) string {
 	return fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", bucket, s.region, key)
 }
 
-func number(name string, fallback int) (int, error) {
+func number(name string, fallback, least int) (int, error) {
 	value := os.Getenv(name)
 	if value == "" {
 		return fallback, nil
 	}
 	n, err := strconv.Atoi(value)
-	if err != nil || n < 1 {
-		return 0, wrongSetting{fmt.Sprintf("%s is %q and has to be a whole number above 0", name, value)}
+	if err != nil || n < least {
+		return 0, wrongSetting{fmt.Sprintf("%s is %q and has to be a whole number, %d or more", name, value, least)}
 	}
 	return n, nil
 }
@@ -115,13 +130,13 @@ func readSettings() (settings, error) {
 	if set.since, err = time.Parse(time.DateOnly, since); err != nil {
 		return set, wrongSetting{fmt.Sprintf("LAKE_SINCE is %q and has to be a UTC day like 2026-12-30", since)}
 	}
-	if set.workers, err = number("LAKE_WORKERS", 4); err != nil {
+	if set.workers, err = number("LAKE_WORKERS", 4, 1); err != nil {
 		return set, err
 	}
-	if set.fastDays, err = number("LAKE_FAST_DAYS", 92); err != nil {
+	if set.fastDays, err = number("LAKE_FAST_DAYS", 92, 0); err != nil {
 		return set, err
 	}
-	if set.fastBookDays, err = number("LAKE_FAST_BOOK_DAYS", 14); err != nil {
+	if set.fastBookDays, err = number("LAKE_FAST_BOOK_DAYS", 0, 0); err != nil {
 		return set, err
 	}
 	return set, nil
