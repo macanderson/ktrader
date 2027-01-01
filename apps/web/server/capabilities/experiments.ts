@@ -314,8 +314,10 @@ export const experimentChanges: Pick<
       )
       return yes(`Registered the experiment "${wish.id}" as planned.${near}`)
     },
-    next: ({ id }) =>
-      `experiment_run_start {"id":"${id}","program":"notes/..."} runs its study, and coding_start {"experiment":"${id}"} has one written first.`,
+    next: ({ id }, done) =>
+      done.includes("is registered already")
+        ? `experiment_read {"id":"${id}"} shows all of it.`
+        : `experiment_run_start {"id":"${id}","program":"notes/..."} runs its study, and coding_start {"experiment":"${id}"} has one written first.`,
   },
 
   experiment_record_result: {
@@ -383,10 +385,18 @@ export const experimentChanges: Pick<
         ? allOrNothing(db.value, (tx) => recordStanding(tx, input, context))
         : db
     },
-    next: ({ id, status }) =>
-      status === "done"
-        ? `To test the same on new days, experiment_register with a new id, those days in data and "followsId":"${id}".`
-        : `experiment_reading_add {"id":"${id}"} adds the numbers that came out.`,
+    next: ({ id, status }) => {
+      switch (status) {
+        case "done":
+          return `To test the same on new days, experiment_register with a new id, those days in data and "followsId":"${id}".`
+        case "abandoned":
+          return `experiment_record_result {"id":"${id}","status":"running"} takes it up again.`
+        case undefined:
+          return `experiment_read {"id":"${id}"} shows how it stands.`
+        default:
+          return `experiment_reading_add {"id":"${id}"} adds the numbers that came out.`
+      }
+    },
   },
 }
 

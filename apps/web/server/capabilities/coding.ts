@@ -172,7 +172,12 @@ export const codingChanges: Pick<
       const before =
         experiment === undefined
           ? null
-          : await saidBefore("coding_start", input, context)
+          : await saidBefore(
+              "coding_start",
+              input,
+              context,
+              "To start another session on purpose, say in task what it does differently."
+            )
       if (before !== null) return yes(before)
       const work = await workOf(input, context)
       if (!work.ok) return work

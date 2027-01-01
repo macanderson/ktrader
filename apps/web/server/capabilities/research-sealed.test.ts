@@ -3,6 +3,7 @@
  * Each call is made twice over: once where the stored judge reading passed and once where it
  * failed. The answers have to be the same, letter by letter, or they tell which it was.
  */
+import { EXPERIMENT_STRATEGY_ROLES } from "@ktrader/core/strategy/record"
 import { addReading, linkExperimentStrategy } from "@ktrader/db"
 import { startOver } from "@ktrader/db/testing/database"
 import { readingWish, versionWish } from "@ktrader/db/testing/samples"
@@ -81,6 +82,20 @@ describe("experiment_reading_add", () => {
         return answers
       }
     )
+  })
+
+  it("gives a judge of another metric or unit the answer of every other refusal", async () => {
+    await done("experiment_register", { ...UNSEEN, decides: DECIDES })
+    const wrong = [{ metric: "hit rate" }, { unit: "percent" }]
+    const answers = []
+    for (const change of wrong)
+      answers.push(await refused(ADD, { ...JUDGE, ...change }))
+    await done(ADD, JUDGE)
+    for (const change of [...wrong, {}])
+      answers.push(await refused(ADD, { ...JUDGE, ...change }))
+    expect(new Set(answers.map((one) => JSON.stringify(one))).size).toBe(1)
+    expect(answers[0]).toMatchObject({ reason: "reading_not_added" })
+    expect(answers[0]?.error).not.toContain(DECIDES.metric)
   })
 
   it("gives one answer to the numbers of another kind that are there or not", async () => {
@@ -226,10 +241,95 @@ describe("the other commands", () => {
       `Added what was sent to the experiment "${ID}". How it stands was not touched.`
     )
     expect(await told("experiment_read", { id: ID })).toMatchObject({
-      strategies: [
-        { versionId: "sample@1", role: null },
-        { versionId: "sample@1", role: null },
-      ],
+      strategies: [{ versionId: "sample@1", role: null }],
     })
+  })
+
+  it("tell nothing of the links that are there, whichever role is stored and whichever is sent", async () => {
+    const body = versionWish(0).body
+    /** Adds a link to a store that has one already, and reads all that an agent can read of it. */
+    const after = async (
+      stored: (typeof EXPERIMENT_STRATEGY_ROLES)[number],
+      add: () => Promise<unknown>
+    ) => {
+      await startAgain()
+      await done("experiment_register", UNSEEN)
+      await done("strategy_register", {
+        ...{ id: "sample", name: "A sample", thesis: "It pays." },
+        contractTypeId: "test-15m",
+      })
+      await done("strategy_version_add", {
+        ...{ strategyId: "sample", name: "The first", body },
+      })
+      await linkExperimentStrategy(bench.test.db, OWNER, {
+        ...{ experimentId: ID, versionId: "sample@1", role: stored },
+      })
+      const answers = [
+        await add(),
+        await told("experiment_read", { id: ID }),
+        await told("strategy_history_read", { id: "sample" }),
+        await told("strategy_history_read", { id: "sample@1" }),
+      ]
+      return JSON.stringify(answers)
+    }
+    const roles = EXPERIMENT_STRATEGY_ROLES
+    const ways: (() => Promise<unknown>)[][] = [
+      roles.map(
+        (role) => () =>
+          told(RECORD, {
+            ...{ id: ID, strategies: [{ versionId: "sample@1", role }] },
+          })
+      ),
+      [
+        () =>
+          told("strategy_version_add", {
+            ...{ strategyId: "sample", name: "The first", body },
+            experimentId: ID,
+          }),
+      ],
+    ]
+    for (const way of ways) {
+      const answers = new Set<string>()
+      for (const stored of roles)
+        for (const add of way) answers.add(await after(stored, add))
+      expect([...answers]).toHaveLength(1)
+    }
+  })
+
+  it("refuse every new list of steps once one is done, and say the same of a right guess", async () => {
+    await done("experiment_register", UNSEEN)
+    const steps = [{ text: "Secret words" }, { text: "More" }]
+    await done("experiment_steps_set", { id: ID, steps })
+    // None is done yet, so the list can be written again.
+    await done("experiment_steps_set", { id: ID, steps, done: [1] })
+    const answers = []
+    for (const guess of [steps, [...steps, { text: "New" }], [{ text: "No" }]])
+      answers.push(
+        await refused("experiment_steps_set", { id: ID, steps: guess })
+      )
+    expect(new Set(answers.map((one) => JSON.stringify(one))).size).toBe(1)
+    expect(answers[0]).toMatchObject({ reason: "drops_done" })
+    expect(answers[0]?.error).not.toMatch(SECRET)
+    await done("experiment_steps_set", { id: ID, done: [2] })
+  })
+
+  it("say the same of a strategy whichever experiment is named as its origin", async () => {
+    await done("experiment_register", UNSEEN)
+    await done("experiment_register", {
+      ...{ ...SAMPLE, id: "open", variation: { exit: "none" } },
+      seen: [ID],
+    })
+    const strategy = {
+      ...{ id: "sample", name: "A sample", thesis: "It pays." },
+      contractTypeId: "test-15m",
+    }
+    await done("strategy_register", { ...strategy, originExperimentId: ID })
+    const answers = []
+    for (const originExperimentId of [ID, "open", null])
+      answers.push(
+        (await told("strategy_register", { ...strategy, originExperimentId }))
+          .done
+      )
+    expect(new Set(answers).size).toBe(1)
   })
 })

@@ -151,6 +151,16 @@ export const versionId = (what: string) =>
     .max(90)
     .describe(`${what} Such as above-98@2.`)
 
+/** One pattern and no union: a union answers "Invalid input" and not what is wrong. */
+export const strategyOrVersionId = z
+  .string()
+  .regex(
+    /^[a-z0-9]+(-[a-z0-9]+)*(@[1-9]\d{0,5})?$/,
+    "Send the id of a strategy, such as above-98, or of one version, such as above-98@2."
+  )
+  .max(90)
+  .describe("A strategy, as above-98, or one version of it, as above-98@2.")
+
 /** The versions that an experiment speaks for or against. */
 export const experimentVersions = z
   .array(

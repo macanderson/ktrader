@@ -4,6 +4,7 @@
  * the readers of the Strategies page, found by the hash of the body, so a version and a rule
  * of the code catalog that trade the same show the same results.
  */
+import { OVER_AFTER_MS } from "@ktrader/capabilities/approval"
 import type { Experiment } from "@ktrader/core/experiments"
 import { type StrategyBody, toRule } from "@ktrader/core/strategy/body"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
@@ -31,7 +32,8 @@ import { type Context, type Readers, yes } from "./handler"
 import { at, plainRule } from "./plain"
 import { isSealedExperiment } from "./sealed-experiments"
 import { shortResults } from "./strategies"
-import { NO_STORE, noStrategy } from "./strategy-records"
+import { changesBetween } from "./store"
+import { NO_STORE, noStrategy, noVersion, withdrew } from "./strategy-records"
 
 /** The rule of a version with any size: neither its words here nor its hash go by the size. */
 const ruleOf = (body: StrategyBody) =>
@@ -85,6 +87,39 @@ async function experimentsOf(
   )
 }
 
+/** The experiments beside a version. One that is kept from agents stands there once: the number of its links would tell their roles. */
+const allBeside = (
+  links: readonly ExperimentStrategy[],
+  experiments: ReadonlyMap<string, Experiment>
+) =>
+  links
+    .filter(({ experimentId }, n) => {
+      const one = experiments.get(experimentId)
+      return (
+        (one !== undefined && !isSealedExperiment(one, "agent")) ||
+        links.findIndex((link) => link.experimentId === experimentId) === n
+      )
+    })
+    .map((link) => beside(link, experiments.get(link.experimentId)))
+
+/**
+ * Why a version was withdrawn. The table has the day alone, and the log of changes, from which
+ * nothing is removed, has the call with its reason. Null when no command did it.
+ */
+async function whyWithdrawn(
+  { id, withdrawnTs }: StrategyVersionRecord,
+  { viewer, tools }: Context
+): Promise<string | null> {
+  if (withdrawnTs === null) return null
+  const from = withdrawnTs - OVER_AFTER_MS
+  const calls = await changesBetween(tools.store, viewer, from, withdrawnTs)
+  const why = calls.findLast(
+    ({ capability, outcome }) =>
+      capability === "strategy_retire" && outcome === withdrew(id)
+  )?.input.why
+  return typeof why === "string" ? why : null
+}
+
 const plainVersion = (
   version: StrategyVersionRecord,
   {
@@ -92,11 +127,13 @@ const plainVersion = (
     experiments,
     row,
     withBody,
+    withdrawnWhy,
   }: {
     links: readonly ExperimentStrategy[]
     experiments: ReadonlyMap<string, Experiment>
     row: StrategyRow | undefined
     withBody: boolean
+    withdrawnWhy: string | null
   }
 ) => ({
   id: version.id,
@@ -106,11 +143,13 @@ const plainVersion = (
   madeFrom: version.parentVersionId,
   published: at(version.publishedTs),
   withdrawn: at(version.withdrawnTs),
+  ...(version.withdrawnTs !== null && { withdrawnWhy }),
   inWords: plainRule(ruleOf(version.body)),
   ...(withBody && { body: version.body }),
-  experiments: links
-    .filter(({ versionId }) => versionId === version.id)
-    .map((link) => beside(link, experiments.get(link.experimentId))),
+  experiments: allBeside(
+    links.filter(({ versionId }) => versionId === version.id),
+    experiments
+  ),
   /** Null for one that nobody tested or traded. */
   results: row ? shortResults(row) : null,
 })
@@ -130,10 +169,11 @@ async function historyOf(
     tools.bot("real"),
   ])
   const origin = strategy.originExperimentId
-  const [{ byHash, problems }, experiments, from] = await Promise.all([
+  const [{ byHash, problems }, experiments, from, reasons] = await Promise.all([
     readEverything({ paper, real }),
     experimentsOf(links, db, context),
     origin === null ? null : readExperiment(db, viewer, origin),
+    Promise.all(strategy.versions.map((one) => whyWithdrawn(one, context))),
   ])
   const isOriginKept =
     from !== null &&
@@ -151,9 +191,10 @@ async function historyOf(
     retired: at(strategy.retiredTs),
     retiredWhy: strategy.retiredWhy,
     problems,
-    versions: strategy.versions.map((version) =>
+    versions: strategy.versions.map((version, n) =>
       plainVersion(version, {
         ...{ links, experiments, withBody },
+        withdrawnWhy: reasons[n] ?? null,
         row: byHash.get(bodyHash(ruleOf(version.body))),
       })
     ),
@@ -177,10 +218,26 @@ export const strategyHistoryReaders: Pick<Readers, "strategy_history_read"> = {
         ? NO_STORE
         : yes({ strategies: all.map(inALine) })
     }
-    const strategy = await readStrategyRecord(db.value, context.viewer, id)
+    const strategyId = id.replace(/@.*/, "")
+    const strategy = await readStrategyRecord(
+      db.value,
+      context.viewer,
+      strategyId
+    )
     if (strategy === NO_STRATEGY_STORE) return NO_STORE
-    return strategy === null
-      ? noStrategy(id)
-      : historyOf(strategy, { db: db.value, withBody: bodies }, context)
+    if (strategy === null) return noStrategy(strategyId)
+    if (id === strategyId)
+      return historyOf(strategy, { db: db.value, withBody: bodies }, context)
+    // One version, with its body: those of a long history do not fit into one answer.
+    const isMeant = (one: { id: string }) => one.id === id
+    const versions = strategy.versions.filter(isMeant)
+    const unreadable = strategy.unreadable.filter(isMeant)
+    return versions.length + unreadable.length === 0
+      ? noVersion(id)
+      : historyOf(
+          { ...strategy, versions, unreadable },
+          { db: db.value, withBody: true },
+          context
+        )
   },
 }

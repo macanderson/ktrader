@@ -18,22 +18,51 @@ const fieldsOf = (name: ResearchChange): string[] =>
   Object.keys(CAPABILITIES[name].input.shape).sort()
 const COMMANDS = Object.keys(RESEARCH_LOG) as ResearchChange[]
 
-/** The fields of `why.ts`: an id that says which experiment led to a change of a bot. */
-const isWhy = (shape: object): boolean => "reason" in shape
+const A_BOT = "changes a bot, and the log shows it whole"
+const A_SETTING = "changes a setting, and the log shows it whole"
+const A_RULE = "is about a rule for a test, and no command of the Lab"
+/** The changes without a line in `RESEARCH_LOG`, each with the reason. `experiment` of `why.ts` is only the id that led to one. */
+const WITHOUT_LINE: Readonly<Record<string, string>> = {
+  bot_start: A_BOT,
+  bot_stop: A_BOT,
+  bot_set_limits: A_BOT,
+  bot_set_money: A_BOT,
+  bot_set_kalshi_account: A_BOT,
+  bot_start_paper_run: A_BOT,
+  bot_assign_strategy: A_BOT,
+  bot_assign_strategies: A_BOT,
+  bot_start_over: A_BOT,
+  bot_move: A_BOT,
+  bot_clear_order: A_BOT,
+  bot_run_delete: A_BOT,
+  bot_create: A_BOT,
+  bot_rename: A_BOT,
+  bot_shares_set: A_BOT,
+  bot_put_away: A_BOT,
+  own_price_save: "is a note of what the owner paid",
+  settings_save: A_SETTING,
+  agent_settings_save: A_SETTING,
+  job_run: "names a job and nothing else",
+  rule_commit: A_RULE,
+  rule_delete: A_RULE,
+  backtest_look: A_RULE,
+  candidate_write: "belongs to the list of candidates, which has its own rules",
+  coding_send: "belongs to a session, and names no experiment",
+  coding_stop: "belongs to a session, and names no experiment",
+}
 
-it("has every change that can name an experiment or belongs to the Lab's store", () => {
-  for (const name of NAMES.filter(isChange)) {
-    const { shape } = CAPABILITIES[name].input
-    const isAboutResearch =
-      /^(experiment|strategy)_/.test(name) ||
-      (!isWhy(shape) &&
-        Object.keys(shape).some((field) => /experiment/i.test(field)))
-    if (isAboutResearch)
-      expect(
-        logRuleOf(name),
-        `${name} has no line in RESEARCH_LOG of apps/web/server/capabilities/research-log.ts. Say there which of its fields an agent may read in the log of changes.`
-      ).not.toBeNull()
-  }
+it("has every change, or the change is named here with the reason why not", () => {
+  const changes = NAMES.filter(isChange)
+  for (const name of changes)
+    expect(
+      (logRuleOf(name) !== null) !== Object.hasOwn(WITHOUT_LINE, name),
+      `${name} needs a line in RESEARCH_LOG of apps/web/server/capabilities/research-log.ts, which says which of its fields an agent may read in the log of changes. When it can hold nothing about an experiment, give it a reason in WITHOUT_LINE here instead, and not both.`
+    ).toBe(true)
+  expect(
+    Object.keys(WITHOUT_LINE).filter(
+      (name) => !changes.some((one) => one === name)
+    )
+  ).toEqual([])
 })
 
 it.each(COMMANDS)("has every field of %s", (name) => {

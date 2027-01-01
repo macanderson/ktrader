@@ -53,8 +53,9 @@ export interface Change<Name extends CapabilityName> {
   /**
    * The call that usually comes next, for an agent that knows nothing of ktrader. With it
    * the answer is that and what came of the change, and not what the caller has just sent.
+   * `done` is what `run` answered.
    */
-  next?(input: InputOf<Name>): string
+  next?(input: InputOf<Name>, done: string): string
 }
 
 export type Changes = {

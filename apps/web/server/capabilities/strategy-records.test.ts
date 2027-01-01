@@ -71,6 +71,17 @@ describe("a strategy", () => {
     expect(await told(HISTORY, { id: "sample", bodies: true })).toMatchObject({
       versions: [{ body: version(0).body }, { body: version(5).body }],
     })
+    // One version alone comes with its body, so that a long history fits into one answer.
+    const one = await told(HISTORY, { id: "sample@2" })
+    expect(one.versions).toMatchObject([
+      { id: "sample@2", body: version(5).body },
+    ])
+    expect(await refused(HISTORY, { id: "sample@9" })).toMatchObject({
+      reason: "no_version",
+    })
+    expect((await refused(HISTORY, { id: "Sample@0" })).error).toMatch(
+      /above-98@2/
+    )
     expect(await told(HISTORY, {})).toEqual({
       strategies: [
         {
@@ -116,6 +127,21 @@ describe("a strategy", () => {
     }
   })
 
+  it("keeps and shows why a version was withdrawn, the first reason and not a later one", async () => {
+    await done("strategy_register", SAMPLE_STRATEGY)
+    await done(ADD, version(0))
+    await done(ADD, version(5))
+    await done(PUBLISH, { versionId: "sample@1" })
+    await done(RETIRE, { id: "sample@1", why: "It lost." })
+    await done(RETIRE, { id: "sample@1", why: "Another reason." })
+    const { versions } = await told(HISTORY, { id: "sample" })
+    expect(versions).toMatchObject([
+      { id: "sample@1", withdrawnWhy: "It lost." },
+      { id: "sample@2", withdrawn: null },
+    ])
+    expect(JSON.stringify(versions)).not.toContain("Another reason.")
+  })
+
   it("writes each change down with who made it", async () => {
     await done("strategy_register", SAMPLE_STRATEGY)
     await done(ADD, version(0))
@@ -157,6 +183,7 @@ describe("a refusal", () => {
   })
 
   it("says what is there instead and what to call", async () => {
+    await done("experiment_register", SAMPLE)
     await done("strategy_register", SAMPLE_STRATEGY)
     await done(ADD, version(0))
     await done("strategy_register", { ...SAMPLE_STRATEGY, id: "other" })
@@ -165,7 +192,16 @@ describe("a refusal", () => {
         "strategy_register",
         { ...SAMPLE_STRATEGY, thesis: "Another bet." },
         "id_taken",
-        /strategy_version_add {"strategyId":"sample"}/,
+        /another thesis, .*strategy_version_add {"strategyId":"sample"}/,
+      ],
+      [
+        "strategy_register",
+        {
+          ...{ ...SAMPLE_STRATEGY, payer: "Somebody" },
+          originExperimentId: SAMPLE.id,
+        },
+        "id_taken",
+        /another payer, originExperimentId, /,
       ],
       [
         ADD,

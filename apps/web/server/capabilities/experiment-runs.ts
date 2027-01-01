@@ -3,6 +3,7 @@
  * sessions). `experiment_run_start` runs a study that is written, and `coding_start` with
  * `experiment` lets a session write one: `coding.ts` takes `studyTask` and `beginWith` from here.
  */
+import type { Approval } from "@ktrader/capabilities/approval"
 import {
   type Experiment,
   EXPERIMENT_PLAN_FIELDS,
@@ -31,32 +32,72 @@ import {
   yes,
 } from "./handler"
 import { sentFields } from "./rehearsal"
-import { readApprovals } from "./store"
-import { STUDY_PAGE, STUDY_REPOSITORY } from "./study-runs"
+import { changesBetween, readApprovals } from "./store"
+import { STUDY_PAGE, STUDY_REPOSITORY, TOKEN_NEEDS } from "./study-runs"
 
 const AGAIN =
   "The same call came a few minutes ago, so nothing new was started."
 
 /** The same call within this time was sent twice by mistake, as after an answer that got lost. */
 const SAME_CALL_MS = 10 * 60_000
+/** An entry begins right after it was written down. One that still waits after this was given up, and did nothing. */
+const BEGINS_WITHIN_MS = 60_000
 
-/** What came of the same call a moment ago, with a word about it. Null when there was none. It starts something, so a second one would do it twice. */
+/**
+ * The changes that stand before this one in the log, oldest first. By their place there and
+ * not by their time: of two calls at the same moment each then finds the same one first.
+ */
+async function changesBefore({
+  viewer,
+  tools,
+  change,
+}: ChangeContext): Promise<Approval[]> {
+  const now = tools.now()
+  const from = now - SAME_CALL_MS
+  const recent = await changesBetween(tools.store, viewer, from, now)
+  // After the record: what is not on the list any more was filed, and so was over before this one.
+  const list = await readApprovals(tools.store, viewer)
+  const own = list.findIndex(({ id }) => id === change)
+  const listed = new Set(list.map(({ id }) => id))
+  return [
+    ...recent.filter(({ id }) => !listed.has(id)),
+    ...list
+      .slice(0, own < 0 ? list.length : own)
+      .filter(({ askedTs }) => askedTs >= from),
+  ]
+}
+
+/**
+ * What to answer when the same call came a moment ago, or is being carried out right now.
+ * Null when there was none. Both calls start something, so a second one would do it twice.
+ * @param another How to start it once more on purpose, when another call can.
+ */
 export async function saidBefore(
   capability: "experiment_run_start" | "coding_start",
   input: object,
-  { viewer, tools, change }: ChangeContext
+  context: ChangeContext,
+  another: string | null
 ): Promise<string | null> {
-  const entries = await readApprovals(tools.store, viewer)
-  const same = entries.findLast(
+  const now = context.tools.now()
+  const isAtWork = ({ state, askedTs }: Approval): boolean =>
+    state === "done" ||
+    state === "running" ||
+    (state === "waiting" && now - askedTs < BEGINS_WITHIN_MS)
+  const same = (await changesBefore(context)).find(
     (one) =>
       one.capability === capability &&
-      one.id !== change &&
-      one.state === "done" &&
-      tools.now() - one.askedTs < SAME_CALL_MS &&
+      isAtWork(one) &&
+      !one.outcome?.startsWith(AGAIN) &&
       JSON.stringify(one.input) === JSON.stringify(input)
   )
-  const said = same?.outcome ?? null
-  return said === null || said.startsWith(AGAIN) ? said : `${AGAIN} ${said}`
+  if (!same) return null
+  const over = new Date(same.askedTs + SAME_CALL_MS).toISOString()
+  return [
+    AGAIN,
+    same.outcome ??
+      "It is still being carried out, and approvals_list shows what comes of it.",
+    another ?? `To do it once more on purpose, send it again after ${over}.`,
+  ].join(" ")
 }
 
 const registered = async (
@@ -109,35 +150,70 @@ const NO_TOKEN = (program: string): Answer<never> =>
   no(
     503,
     "no_lab_token",
-    `LAB_GITHUB_TOKEN is not set at the backend, so it cannot start a study. The owner sets it: a GitHub token with "Actions: read and write" on ${STUDY_REPOSITORY}. Until then start it yourself: gh workflow run study.yml -R ${STUDY_REPOSITORY} --ref main -f program=${program}`
+    `LAB_GITHUB_TOKEN is not set at the backend, so it cannot start a study. The owner sets it: a GitHub token with ${TOKEN_NEEDS}. Until then start it yourself: gh workflow run study.yml -R ${STUDY_REPOSITORY} --ref main -f program=${program}`
   )
+
+/** The call that writes down the number that decides, of a run of the lab. What was measured is still to be added. */
+const readingOf = (run: {
+  id: string
+  metric?: string | undefined
+  unit?: string | undefined
+  program: string
+  commit: string
+  runUrl: string
+}): string =>
+  `experiment_reading_add ${JSON.stringify({ kind: "judge", ...run, provenance: "lab" })}`
+
+const COMMIT = /\b[0-9a-f]{40}\b/
+const RUN = /https:\/\/github\.com\/\S+\/actions\/runs\/\d+/
 
 export const runChanges: Pick<Changes, "experiment_run_start"> = {
   experiment_run_start: {
-    next: ({ id }) =>
-      `When the run is over, experiment_reading_add {"id":"${id}"} with its numbers and its address in runUrl.`,
+    // `done` names the commit and the run, also of a call that came twice.
+    next: ({ id, program }, done) =>
+      `When the run is over, send each number that came out, with its metric, unit and value added: ${readingOf(
+        {
+          ...{ id, program },
+          commit: COMMIT.exec(done)?.[0] ?? "the commit of the run",
+          runUrl: RUN.exec(done)?.[0] ?? "the address of the run",
+        }
+      )}`,
     async prepare(input, context) {
       const found = await registered(input.id, context)
       if (!found.ok) return found
-      if (context.tools.startStudy === null) return NO_TOKEN(input.program)
+      const { studies } = context.tools
+      if (studies === null) return NO_TOKEN(input.program)
+      const commit = await studies.commitFor(input, input.id)
+      if (!commit.ok) return commit
       return plan("Run the study of an experiment.", ...sentFields(input))
     },
     async run(input, context) {
-      const { startStudy } = context.tools
-      if (startStudy === null) return NO_TOKEN(input.program)
-      const before = await saidBefore("experiment_run_start", input, context)
+      const { studies } = context.tools
+      if (studies === null) return NO_TOKEN(input.program)
+      // Worked out again: main can have moved since `prepare`, and this is the commit that runs.
+      const commit = await studies.commitFor(input, input.id)
+      if (!commit.ok) return commit
+      const before = await saidBefore(
+        "experiment_run_start",
+        input,
+        context,
+        input.commit === undefined
+          ? `To run it once more on purpose, send it with "commit":"${commit.value}".`
+          : null
+      )
       if (before !== null) return yes(before)
       const { id, ...asked } = input
-      const answer = await startStudy(asked)
-      if (!answer.started)
-        return no(answer.status, "study_not_started", answer.problem)
-      const missed = await beginWith(id, answer.url, context)
+      const answer = await studies.start({ ...asked, commit: commit.value })
+      if (!answer.ok) return answer
+      const url = answer.value
+      const missed = await beginWith(id, url, context)
       return yes(
-        `${answer.url === null ? `Started the study. GitHub did not name its run: it is the newest one on ${STUDY_PAGE}, and it writes its address to the experiment.` : `Started the study: ${answer.url}`}${missed}`
+        `Started the study at commit ${commit.value}${url === null ? `. GitHub did not name its run: it is the newest one on ${STUDY_PAGE}, and it writes its address to the experiment.` : `: ${url}`}${missed}`
       )
     },
   },
 }
+
 /** What a coding session is told about an experiment. What is kept from agents is not in it. */
 export async function studyTask(
   id: string,
@@ -157,6 +233,14 @@ export async function studyTask(
     ...(Object.fromEntries(plans) as object),
     steps: (one.steps ?? []).filter(({ done }) => done === null),
   }
+  const decides = withheld.has("decides") ? null : one.decides
+  const reading = readingOf({
+    id,
+    ...(decides && { metric: decides.metric, unit: decides.unit }),
+    program: "notes/its-folder/its-program.py",
+    commit: "the commit of the run",
+    runUrl: "the address of the run",
+  })
   return yes(
     [
       `Answer the experiment "${id}" of ktrader's registry. It is registered already. This is what was written down before any number was seen:`,
@@ -164,8 +248,8 @@ export async function studyTask(
       ...(more === undefined ? [] : [more]),
       `How:
 1. In ${STUDY_REPOSITORY}, write the study program in a folder of its own under notes/, with a PLAN.md beside it. The plan has the line "Experiment: \`${id}\`" and a section "Hypothesis" with the hypothesis above, word for word.
-2. Start it from its pushed commit: experiment_run_start, or gh workflow run study.yml -R ${STUDY_REPOSITORY} --ref main with program and commit.
-3. Write down every number that came out with experiment_reading_add: the one that decides as kind judge, with the address of the run as runUrl. Then end the experiment with experiment_record_result.
+2. Start it from its pushed commit: experiment_run_start ${JSON.stringify({ id, program: "notes/its-folder/its-program.py", commit: "git rev-parse HEAD" })}, or gh workflow run study.yml -R ${STUDY_REPOSITORY} --ref main with program and commit.
+3. Write down every number that came out. The one that decides is the judge: ${reading}, with its value${decides ? "" : ", its metric and its unit"} added. A number that no run of the workflow measured has provenance seen. Then end the experiment with experiment_record_result.
 The commands are those of ktrader: node apps/cli/bin/ktrader.mjs help, in macanderson/ktrader. Where you cannot reach them, put the numbers into the notes of the study and say so at the end.
 No result goes into macanderson/ktrader, which is public. A failure is a result too: do not change the plan to get another one.`,
     ].join("\n\n")

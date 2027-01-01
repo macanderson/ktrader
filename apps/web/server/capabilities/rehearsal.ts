@@ -64,7 +64,7 @@ export const databaseChange = <Name extends ChangeName>({
   work,
 }: {
   summary: string
-  next: (input: InputOf<Name>) => string
+  next: (input: InputOf<Name>, done: string) => string
   /** Does it and says in a sentence or two what came of it. It runs twice, and the first time is taken back. */
   work(
     db: Db,

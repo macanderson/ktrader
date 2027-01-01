@@ -20,6 +20,7 @@ import {
   experimentPlan,
   experimentSlug,
   experimentText,
+  strategyOrVersionId,
   versionId,
 } from "./research-input"
 
@@ -109,7 +110,7 @@ export const researchCapabilities = {
           .enum(READING_PROVENANCES)
           .default("seen")
           .describe(
-            "lab only when the Study workflow ran a program from main: it then needs program and commit. Anything else is seen, and proves nothing."
+            "lab when the workflow of main ran the program, as experiment_run_start has it run, from any pushed commit. It then needs program and commit, and the answer of experiment_run_start has both. Anything else is seen, and proves nothing."
           ),
         program: experimentText(400).nullable().optional(),
         commit: experimentText(64).nullable().optional(),
@@ -186,7 +187,7 @@ export const researchCapabilities = {
   experiment_run_start: capability({
     title: "Run the study of an experiment",
     description:
-      "Runs a study program on GitHub with the Study workflow of macanderson/ktrader-data, sets the experiment to running and answers with the address of the run. The program has to be pushed there, with a PLAN.md above it that names the experiment in a line Experiment: `its-id` and holds its hypothesis word for word. The workflow refuses it otherwise. To have the program written first, use coding_start with experiment. When the run is over, send its numbers with experiment_reading_add and the address as runUrl.",
+      "Runs a study program on GitHub with the Study workflow of macanderson/ktrader-data, sets the experiment to running and answers with the address of the run. The program has to be pushed there, with a PLAN.md above it that names the experiment in a line Experiment: `its-id` and holds its hypothesis word for word. It is refused otherwise. To have the program written first, use coding_start with experiment. When the run is over, send its numbers with experiment_reading_add and the address as runUrl.",
     needs: "backtest",
     effect: "power",
     input: z.strictObject({
@@ -194,8 +195,8 @@ export const researchCapabilities = {
       program: z
         .string()
         .regex(
-          /^(?!.*\/\.{0,2}\/)(?:notes|ktrader)\/\S+\.py$/,
-          "The program is a .py file under notes/ or ktrader/, without spaces, such as notes/sample/run.py."
+          /^(?!.*\/\.{0,2}\/)notes\/\S+\.py$/,
+          "The program is a .py file under notes/, without spaces, such as notes/sample/run.py. One of macanderson/ktrader has no plan that names an experiment."
         )
         .max(400)
         .describe("Its path in macanderson/ktrader-data."),
@@ -207,7 +208,7 @@ export const researchCapabilities = {
         )
         .optional()
         .describe(
-          "The pushed commit that holds the program. Left out, the newest of main."
+          "The pushed commit that holds the program. Left out, the newest of main. Send it also to run the same once more within 10 minutes."
         ),
       arguments: z
         .string()
@@ -229,16 +230,21 @@ export const researchCapabilities = {
   strategy_history_read: capability({
     title: "Read a strategy with its versions",
     description:
-      "Without id: every strategy of the store in a line, with its newest version. With id: the strategy, what it bets on, its versions in order with their rule in words, the experiments that speak for or against each, and the newest results of each from the nightly test, backtests and bots. strategy_read has every number of one rule.",
+      "Without id: every strategy of the store in a line, with its newest version. With the id of a version, such as above-98@2: that one with its body as data. With the id of a strategy: the strategy, what it bets on, its versions in order with their rule in words, the experiments that speak for or against each, and the newest results of each from the nightly test, backtests and bots. strategy_read has every number of one rule.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
-      id: strategyId.nullable().default(null),
+      id: strategyOrVersionId
+        .nullable()
+        .default(null)
+        .describe(
+          "A strategy, as above-98, or one version of it, as above-98@2. Null for a list of all."
+        ),
       bodies: z
         .boolean()
         .default(false)
         .describe(
-          "true for the body of each version as data, to change one and send it with strategy_version_add."
+          "true for the body of each version as data. Of many versions they do not fit into one answer: ask for one version by its id instead."
         ),
     }),
   }),
@@ -269,7 +275,7 @@ export const researchCapabilities = {
   strategy_version_add: capability({
     title: "Add a version to a strategy",
     description:
-      "Adds the next version of a strategy, not published yet. The body is the rule as data: what strategy_read shows under rule, without size, and with schemaVersion 1 and contractTypeId. strategy_history_read with bodies shows those that are there. A body that cannot trade is refused with every bad field by name. The same body again adds nothing. experimentId links the version to the experiment that it came out of.",
+      "Adds the next version of a strategy, not published yet. The body is the rule as data: what strategy_read shows under rule, without size, and with schemaVersion 1 and contractTypeId. strategy_history_read with the id of a version shows its body, to change and send. A body that cannot trade is refused with every bad field by name. The same body again adds nothing. experimentId links the version to the experiment that it came out of.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -305,11 +311,7 @@ export const researchCapabilities = {
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
-      id: z
-        .union([strategyId, versionId("")])
-        .describe(
-          "A strategy, as above-98, or one version of it, as above-98@2."
-        ),
+      id: strategyOrVersionId,
       why: experimentText(1_000).describe("Why nobody should take it up."),
     }),
   }),

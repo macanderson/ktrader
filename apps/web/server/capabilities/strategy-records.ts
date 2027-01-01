@@ -3,12 +3,16 @@
  * Nothing here reaches a bot. A version that is published can be chosen, and a bot gets it
  * only with `bot_assign_strategy`. `strategy-history.ts` reads them.
  */
+import type { InputOf } from "@ktrader/capabilities/registry"
+import type { Strategy } from "@ktrader/core/strategy/record"
 import {
   addStrategyVersion,
   type Db,
   linkExperimentStrategy,
+  NO_EXPERIMENT_REGISTRY,
   NO_STRATEGY_STORE,
   publishStrategyVersion,
+  readExperiment,
   registerStrategy,
   retireStrategy,
   type Viewer,
@@ -20,6 +24,7 @@ import { noExperiment } from "./experiments-read"
 import { agentOf, type Changes, no, yes } from "./handler"
 import { at } from "./plain"
 import { databaseChange } from "./rehearsal"
+import { isSealedExperiment } from "./sealed-experiments"
 
 /** What every strategy of the store answers until migration 0017 is in the database. */
 export const NO_STORE: Answer<never> = no(
@@ -41,6 +46,9 @@ export const noVersion = (id: string): Answer<never> =>
     "no_version",
     `There is no version "${id}" in the store. strategy_history_read {"id":"${id.replace(/@.*/, "")}"} shows the versions of its strategy.`
   )
+
+/** What came of withdrawing a version. `strategy-history.ts` finds the call by it, and with it the reason. */
+export const withdrew = (id: string): string => `Withdrew ${id}.`
 
 /** Links an experiment to versions. The same link twice is one. */
 export async function linkVersions(
@@ -65,6 +73,45 @@ export async function linkVersions(
   return yes(null)
 }
 
+/** Whether a strategy came of an experiment that is kept from agents. */
+async function isOriginKept(
+  db: Db,
+  viewer: Viewer,
+  ids: readonly (string | null)[]
+): Promise<boolean> {
+  for (const id of ids) {
+    const one = id === null ? null : await readExperiment(db, viewer, id)
+    if (one === NO_EXPERIMENT_REGISTRY) return true
+    if (one !== null && isSealedExperiment(one, "agent")) return true
+  }
+  return false
+}
+
+/** The same strategy registered again is no harm. Another one under its id is refused, with what differs. */
+async function takenBy(
+  db: Db,
+  viewer: Viewer,
+  old: Strategy,
+  wish: InputOf<"strategy_register">
+): Promise<Answer<string>> {
+  const differs: string[] = (
+    ["name", "thesis", "payer", "contractTypeId"] as const
+  ).filter((field) => old[field] !== wish[field])
+  const origins = [old.originExperimentId, wish.originExperimentId]
+  // Said alike whether the guess is right or wrong: where it came from tells how that experiment ended.
+  const kept = await isOriginKept(db, viewer, origins)
+  if (!kept && origins[0] !== origins[1]) differs.push("originExperimentId")
+  return differs.length === 0
+    ? yes(
+        `The strategy "${wish.id}" is registered already, so nothing was changed.${kept ? " Which experiment it came from is kept from agents, so yours was not compared." : ""}`
+      )
+    : no(
+        409,
+        "id_taken",
+        `id: there is a strategy called "${wish.id}" already: ${old.name}. Yours has another ${differs.join(", ")}, and nothing was changed. If yours makes the same bet, add a version to it with strategy_version_add {"strategyId":"${wish.id}"}. If not, choose another id.`
+      )
+}
+
 const day = (ts: number | null): string => (at(ts) ?? "").slice(0, 10)
 
 export const strategyRecordChanges: Pick<
@@ -84,20 +131,8 @@ export const strategyRecordChanges: Pick<
       if (answer.registered)
         return yes(`Registered the strategy "${input.id}". It has no version.`)
       switch (answer.problem) {
-        case "id_taken": {
-          const { name, thesis, contractTypeId } = answer.strategy
-          return name === input.name &&
-            thesis === input.thesis &&
-            contractTypeId === input.contractTypeId
-            ? yes(
-                `The strategy "${input.id}" is registered already, so nothing was changed.`
-              )
-            : no(
-                409,
-                "id_taken",
-                `id: there is a strategy called "${input.id}" already: ${name}. If yours makes the same bet, add a version to it with strategy_version_add {"strategyId":"${input.id}"}. If not, choose another id.`
-              )
-        }
+        case "id_taken":
+          return takenBy(db, viewer, answer.strategy, input)
         case "no_experiment":
           return noExperiment(input.originExperimentId ?? "")
         case "bad_id":
@@ -112,8 +147,8 @@ export const strategyRecordChanges: Pick<
 
   strategy_version_add: databaseChange<"strategy_version_add">({
     summary: "Add a version to a strategy, not published yet.",
-    next: ({ strategyId }) =>
-      `strategy_version_publish {"versionId":"${strategyId}@n"} lets it be chosen, with the number from above.`,
+    next: ({ strategyId }, done) =>
+      `strategy_version_publish {"versionId":"${/\S+@\d+/.exec(done)?.[0] ?? `${strategyId}@1`}"} lets it be chosen.`,
     async work(db, input, context) {
       const { viewer } = context
       const { strategyId, body, name, note, parentVersionId } = input
@@ -198,13 +233,13 @@ export const strategyRecordChanges: Pick<
       }
       const answer = await withdrawStrategyVersion(db, viewer, id, tools.now())
       if (answer === NO_STRATEGY_STORE) return NO_STORE
-      if (answer.withdrawn) return yes(`Withdrew ${id}.`)
+      if (answer.withdrawn) return yes(withdrew(id))
       switch (answer.problem) {
         case "no_version":
           return noVersion(id)
         case "withdrawn_already":
           return yes(
-            `${id} was withdrawn already, on ${day(answer.version.withdrawnTs)}. Nothing was changed.`
+            `${id} was withdrawn already, on ${day(answer.version.withdrawnTs)}. Nothing was changed, and the reason from then stays.`
           )
         case "not_published":
           return no(

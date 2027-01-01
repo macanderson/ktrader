@@ -144,6 +144,21 @@ export type ToldStep = ReturnType<typeof stepTold>
 
 type Shown = ReturnType<typeof partsShownTo<Experiment>>
 
+/**
+ * The versions that an experiment speaks for or against. Which of the two is part of its
+ * result. Of a sealed one each version stands here once, however many links it has: their
+ * number would tell which ones were there before somebody added another.
+ */
+const versionsBeside = (
+  links: readonly ExperimentStrategy[],
+  isSealed: boolean
+) =>
+  isSealed
+    ? [...new Set(links.map(({ versionId }) => versionId))].map(
+        (versionId) => ({ versionId, role: null })
+      )
+    : links.map(({ versionId, role }) => ({ versionId, role }))
+
 const whole = (
   { experiment: one, readings, steps, withheld, withheldReadings }: Shown,
   lines: number,
@@ -172,12 +187,8 @@ const whole = (
     /** The `n` of each reading whose numbers the seal keeps from the reader. */
     ...(withheldReadings.length > 0 && { withheldReadings }),
     ...(steps.length > 0 && { steps: steps.map(stepTold) }),
-    /** The versions that it speaks for or against. Which of the two is part of its result. */
     ...(strategies.length > 0 && {
-      strategies: strategies.map(({ versionId, role }) => ({
-        versionId,
-        role: withheld.length > 0 ? null : role,
-      })),
+      strategies: versionsBeside(strategies, withheld.length > 0),
     }),
   }
 }

@@ -180,6 +180,12 @@ describe("experiment_reading_add", () => {
         "bad_input",
         /dataTo: It is before dataFrom/,
       ],
+      [
+        { metric: "hit rate" },
+        "other_metric",
+        /^metric: .*"metric":"net per contract","unit":"cents"/,
+      ],
+      [{ unit: "percent" }, "other_metric", /^unit: .*"kind":"learn"/],
       [{ corrects: 7 }, "corrects_nothing", /^corrects: .*Leave corrects out/],
     ]
     for (const [changes, reason, words] of cases) {
@@ -228,6 +234,29 @@ describe("experiment_reading_add", () => {
     })
     expect(entry?.details).toContainEqual({ label: "value", value: "1.5" })
   })
+})
+
+it("names a next call that fits what was just done", async () => {
+  const next = async (name: string, input: object) =>
+    (await told(name, input)).next
+  await done("experiment_register", { ...SAMPLE, decides: DECIDES })
+  expect(await next("experiment_register", SAMPLE)).toContain("experiment_read")
+  const read = `experiment_read {"id":"${ID}"}`
+  expect(await next(ADD, { ...JUDGE, kind: "learn" })).toContain(
+    `${ADD} {"id":"${ID}","kind":"judge"}`
+  )
+  for (const kind of ["judge", "live", "repeat"])
+    expect(await next(ADD, { ...JUDGE, kind }), kind).toContain(read)
+  expect(await next(RECORD, { id: ID, links: { runs: ["run-1"] } })).toContain(
+    read
+  )
+  expect(await next(RECORD, { id: ID, status: "running" })).toContain(ADD)
+  expect(
+    await next(RECORD, { id: ID, status: "abandoned", result: "No data." })
+  ).toContain(`${RECORD} {"id":"${ID}","status":"running"}`)
+  await done(STEPS, { id: ID, steps: [{ text: "One" }, { text: "Two" }] })
+  expect(await next(STEPS, { id: ID, done: [1] })).toContain('"done":[2]')
+  expect(await next(STEPS, { id: ID, done: [2] })).toContain(read)
 })
 
 describe("experiment_record_result", () => {

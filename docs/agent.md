@@ -191,14 +191,21 @@ experiment holds a question, and many trials can belong to one.
 
 1. `experiment_register` with the plan. `decides` names the number that decides and its bar.
 2. `experiment_run_start` with a study program that is pushed, or `coding_start` with `experiment`, so that a session writes one.
+   Its answer has the call for step 3 with `provenance` lab, the program, the commit and the run.
 3. `experiment_reading_add` for every number, and with `kind` judge for the one that decides. It works out from
-   `decides` whether that one passed.
+   `decides` whether that one passed, and refuses a judge of another metric or unit.
 4. `experiment_record_result` with `status` done alone: verdict, result and luck come from the judge reading.
 5. On new days: `experiment_register` with a new id, the new days and `followsId`.
 
 **Twice is as good as once.** The same call sent again changes nothing and says so. Two calls set something going,
-`experiment_run_start` and `coding_start` with an experiment: the same one within 10 minutes starts nothing and answers
-with what runs already (`saidBefore` in `experiment-runs.ts`).
+`experiment_run_start` and `coding_start` with an experiment: the same one within 10 minutes, or at the same moment, starts nothing and answers
+with what runs already (`saidBefore` in `experiment-runs.ts`). The answer says how to start it once more on purpose:
+a study with `commit`, a session with another `task`.
+
+**A study runs for the experiment of its plan.** The Study workflow writes its run to the experiments that the PLAN.md
+above the program names. So `experiment_run_start` takes the commit, which is the newest of main when none is sent, reads
+that plan at GitHub and refuses a program of another experiment (`study-runs.ts`, `study-plans.ts`). That commit is the
+one that runs. `provenance` lab means that the workflow of main ran the program, whatever branch the commit is on.
 
 **A refusal leaves no trace.** `prepare` does the whole change in a transaction and takes it back (`databaseChange` in
 `rehearsal.ts`). So a refusal comes before the log of changes has an entry, with its own reason and the call that works.
@@ -373,18 +380,18 @@ answers again. A new key starts with the newest Opus at medium effort.
 
 2. **The web app.** Set these for production and deploy again:
 
-   | Variable                  | What it is                                                                                                              |
-   | ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-   | `STELLA_URL`              | The address of Stella's server, with `https://`                                                                         |
-   | `STELLA_TOKEN`            | Its password. `apps/stella/README.md` says how to read it                                                               |
-   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, in the list beside those saved in the settings                                            |
-   | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                                                                       |
-   | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36`                                         |
-   | `KTRADER_MCP_TOKEN`       | Optional. The same for MCP alone, so that it can be replaced alone                                                      |
-   | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                                                              |
-   | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2`                                         |
-   | `LAB_GITHUB_TOKEN`        | Optional. For `experiment_run_start`: a GitHub token with "Actions: read and write" on `macanderson/ktrader-data` alone |
-   | `SHEPHERD_RESEARCH_HOURS` | Optional. Hours between two turns of its research, like `4`. None without it                                            |
+   | Variable                  | What it is                                                                                                                                   |
+   | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `STELLA_URL`              | The address of Stella's server, with `https://`                                                                                              |
+   | `STELLA_TOKEN`            | Its password. `apps/stella/README.md` says how to read it                                                                                    |
+   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, in the list beside those saved in the settings                                                                 |
+   | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                                                                                            |
+   | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36`                                                              |
+   | `KTRADER_MCP_TOKEN`       | Optional. The same for MCP alone, so that it can be replaced alone                                                                           |
+   | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                                                                                   |
+   | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2`                                                              |
+   | `LAB_GITHUB_TOKEN`        | Optional. For `experiment_run_start`: a GitHub token with "Actions: read and write" and "Contents: read" on `macanderson/ktrader-data` alone |
+   | `SHEPHERD_RESEARCH_HOURS` | Optional. Hours between two turns of its research, like `4`. None without it                                                                 |
 
    Then open Settings, Agent, press Add a key, enter it and press Save. It asks the model for one
    word and says whether that worked.

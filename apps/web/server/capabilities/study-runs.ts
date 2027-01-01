@@ -1,19 +1,33 @@
 /**
  * Starts the Study workflow of the private data repository over GitHub's API. It needs
- * `LAB_GITHUB_TOKEN`, a token that may start workflows there and nothing else ("Actions: read
- * and write" on that one repository). The token goes to GitHub alone: no answer, error or
- * line of the log here holds it.
+ * `LAB_GITHUB_TOKEN`, a token for that one repository with "Actions: read and write", to start
+ * the workflow, and "Contents: read", to see which experiment a study belongs to. The token
+ * goes to GitHub alone: no answer, error or line of the log here holds it.
  *
- * The workflow finds the experiment by itself, in the PLAN.md above the program. It refuses an
- * input that it does not know, so `INPUTS` has to fit the head of `study.yml` there.
+ * The workflow refuses an input that it does not know, so `INPUTS` has to fit the head of
+ * `study.yml` there.
  */
+import type { Answer } from "../http"
 import { withoutSecrets } from "../secrets"
+
+import { no, yes } from "./handler"
+import { experimentsOf, hasHypothesis, plansAbove } from "./study-plans"
 
 export const STUDY_REPOSITORY = "macanderson/ktrader-data"
 export const STUDY_PAGE = `https://github.com/${STUDY_REPOSITORY}/actions/workflows/study.yml`
-const DISPATCH = `https://api.github.com/repos/${STUDY_REPOSITORY}/actions/workflows/study.yml/dispatches`
+const API = `https://api.github.com/repos/${STUDY_REPOSITORY}`
+
+/**
+ * From this version on GitHub always answers a dispatch with 200 and the address of the run.
+ * The one before answers 204 without it, unless `return_run_details` is sent, which this one
+ * does not know any more:
+ * https://docs.github.com/en/rest/about-the-rest-api/breaking-changes
+ */
+const API_VERSION = "2026-03-10"
 
 const ANSWER_MS = 20_000
+
+export const TOKEN_NEEDS = `"Actions: read and write" and "Contents: read" on ${STUDY_REPOSITORY}`
 
 const INPUTS = ["program", "commit", "arguments", "data"] as const
 export interface StudyAsked {
@@ -23,59 +37,130 @@ export interface StudyAsked {
   data?: string | undefined
 }
 
-export type StudyStarted =
-  /** `url` is the page of the run. Null when GitHub did not name it. */
-  | { started: true; url: string | null }
-  | { started: false; status: number; problem: string }
+export interface Studies {
+  /** The commit that this study runs from, all 40 characters. Refused when its plan does not name `experiment`, or when nobody can tell. */
+  commitFor(asked: StudyAsked, experiment: string): Promise<Answer<string>>
+  /** Starts it. Answers with the page of the run, or null when GitHub did not name it. */
+  start(asked: StudyAsked & { commit: string }): Promise<Answer<string | null>>
+}
 
-export type StudyStarter = (asked: StudyAsked) => Promise<StudyStarted>
+const refused = (status: number, problem: string): Answer<never> =>
+  no(status, "study_not_started", problem)
 
 /** What starts a study on this deployment. Null without a token. */
-export function studyStarter(
+export function studiesOf(
   env: Readonly<Record<string, string | undefined>>,
   send: typeof fetch = fetch
-): StudyStarter | null {
+): Studies | null {
   const token = env.LAB_GITHUB_TOKEN?.trim()
   if (!token) return null
-  return async (asked) => {
-    const answer = await send(DISPATCH, {
-      method: "POST",
+
+  const ask = (
+    path: string,
+    accept: string,
+    body?: object
+  ): Promise<Response | null> =>
+    send(`${API}${path}`, {
+      method: body ? "POST" : "GET",
       headers: {
-        accept: "application/vnd.github+json",
+        accept,
         authorization: `Bearer ${token}`,
-        "content-type": "application/json",
+        "x-github-api-version": API_VERSION,
+        ...(body && { "content-type": "application/json" }),
       },
-      // The workflow has to be the one of main: a run of another one counts as seen, not as proof.
-      body: JSON.stringify({
-        ref: "main",
-        inputs: Object.fromEntries(
-          INPUTS.flatMap((name) => (asked[name] ? [[name, asked[name]]] : []))
-        ),
-      }),
+      ...(body && { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(ANSWER_MS),
       redirect: "error",
     }).catch(() => null)
-    if (answer === null)
-      return {
-        started: false,
-        status: 502,
-        problem: `GitHub did not answer, so the study may or may not run. Look at ${STUDY_PAGE} before you start it again.`,
+
+  /** A file of the repository. Null when there is none. */
+  const fileAt = async (
+    path: string,
+    commit: string
+  ): Promise<Answer<string | null>> => {
+    const answer = await ask(
+      `/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${commit}`,
+      "application/vnd.github.raw+json"
+    )
+    if (answer?.status === 404) return yes(null)
+    const text = answer?.ok ? await answer.text().catch(() => null) : null
+    return text === null ? unread(answer) : yes(text)
+  }
+
+  const unread = (answer: Response | null): Answer<never> =>
+    answer === null || answer.ok || answer.status >= 500
+      ? refused(
+          502,
+          "GitHub did not answer, so nobody can tell which experiment this study belongs to. No study was started. Send the same call again."
+        )
+      : refused(
+          502,
+          `GitHub refused LAB_GITHUB_TOKEN with ${answer.status.toString()}, so no study was started. The token needs ${TOKEN_NEEDS}, and may have run out.`
+        )
+
+  return {
+    async commitFor({ program, commit }, experiment) {
+      const found = await ask(
+        `/commits/${commit ?? "main"}`,
+        "application/vnd.github.sha"
+      )
+      if (commit !== undefined && found?.status === 422)
+        return refused(
+          404,
+          `commit: GitHub shows no commit ${commit} in ${STUDY_REPOSITORY}. Push it, and send git rev-parse HEAD. Or leave commit out for the newest of main.`
+        )
+      const sha = found?.ok ? (await found.text().catch(() => "")).trim() : ""
+      if (!/^[0-9a-f]{40}$/.test(sha)) return unread(found)
+      for (const path of plansAbove(program)) {
+        const plan = await fileAt(path, sha)
+        if (!plan.ok) return plan
+        if (plan.value === null || !hasHypothesis(plan.value)) continue
+        const ids = experimentsOf(plan.value)
+        if (ids.includes(experiment)) return yes(sha)
+        return no(
+          409,
+          "other_experiment",
+          ids.length === 0
+            ? `program: ${path} names no experiment. Write the line Experiment: \`${experiment}\` into it, push it and send this again with that commit.`
+            : `program: ${path} belongs to ${ids.map((id) => `"${id}"`).join(", ")} and not to "${experiment}". Send ${JSON.stringify({ id: ids[0], program })} to run it for that one, or name a program of "${experiment}".`
+        )
       }
-    const said = (await answer.json().catch(() => null)) as {
-      html_url?: unknown
-      message?: unknown
-    } | null
-    if (answer.ok)
-      return {
-        started: true,
-        url: typeof said?.html_url === "string" ? said.html_url : null,
-      }
-    return {
-      started: false,
-      status: 502,
-      problem: [401, 403, 404].includes(answer.status)
-        ? `GitHub refused LAB_GITHUB_TOKEN with ${answer.status.toString()}, so no study was started. The token needs "Actions: read and write" on ${STUDY_REPOSITORY}, and may have run out.`
-        : `GitHub refused to start the study with ${answer.status.toString()}${typeof said?.message === "string" ? `: ${withoutSecrets(said.message, env).slice(0, 300)}` : "."}`,
-    }
+      return no(
+        409,
+        "no_study_plan",
+        `program: there is no PLAN.md with a hypothesis above ${program} at commit ${sha}, so nobody can tell which experiment it belongs to. Push one beside it, with the line Experiment: \`${experiment}\`, and send this again with that commit.`
+      )
+    },
+
+    async start(asked) {
+      const answer = await ask(
+        "/actions/workflows/study.yml/dispatches",
+        "application/vnd.github+json",
+        {
+          // The workflow has to be the one of main: a run of another one counts as seen, not as proof.
+          ref: "main",
+          inputs: Object.fromEntries(
+            INPUTS.flatMap((name) => (asked[name] ? [[name, asked[name]]] : []))
+          ),
+        }
+      )
+      if (answer === null)
+        return refused(
+          502,
+          `GitHub did not answer, so the study may or may not run. Look at ${STUDY_PAGE} before you start it again.`
+        )
+      const said = (await answer.json().catch(() => null)) as {
+        html_url?: unknown
+        message?: unknown
+      } | null
+      if (answer.ok)
+        return yes(typeof said?.html_url === "string" ? said.html_url : null)
+      return [401, 403, 404].includes(answer.status)
+        ? unread(answer)
+        : refused(
+            502,
+            `GitHub refused to start the study with ${answer.status.toString()}${typeof said?.message === "string" ? `: ${withoutSecrets(said.message, env).slice(0, 300)}` : "."}`
+          )
+    },
   }
 }

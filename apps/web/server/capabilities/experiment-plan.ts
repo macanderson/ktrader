@@ -96,19 +96,32 @@ export const planChanges: Pick<
 
   experiment_steps_set: databaseChange<"experiment_steps_set">({
     summary: "Write down the steps of an experiment.",
-    next: ({ id }) =>
-      `experiment_steps_set {"id":"${id}","done":[1]} marks step 1 as done.`,
+    next: ({ id }, done) => {
+      const step = /Step (\d+) is next/.exec(done)?.[1]
+      return step === undefined
+        ? `experiment_read {"id":"${id}"} shows how it stands.`
+        : `experiment_steps_set {"id":"${id}","done":[${step}]} marks that one as done.`
+    },
     async work(db, { id, steps, done = [] }, { viewer, tools }) {
       const found = await readExperiment(db, viewer, id)
       if (found === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
       if (found === null) return noExperiment(id)
       if (steps !== undefined) {
+        // Whatever the new list says: one that is taken would tell that it has the texts of the steps that are done.
+        if (isSealedExperiment(found, "agent")) {
+          const old = await listSteps(db, viewer, id)
+          if (old === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+          if (old.some(({ doneTs }) => doneTs !== null))
+            return dropsDoneUnseen(id)
+        }
         const answer = await setSteps(db, viewer, id, steps)
         if (answer === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
         if (!answer.set)
           return answer.problem === "no_experiment"
             ? noExperiment(id)
-            : dropsDone(id, answer.steps, isSealedExperiment(found, "agent"))
+            : isSealedExperiment(found, "agent")
+              ? dropsDoneUnseen(id)
+              : dropsDone(id, answer.steps)
       }
       for (const n of done) {
         const answer = await finishStep(db, viewer, id, n, tools.now())
@@ -130,16 +143,20 @@ const noStep = (id: string, n: number): Answer<never> =>
     `done: "${id}" has no step ${n.toString()}, so nothing was changed. experiment_read {"id":"${id}"} shows its steps with their numbers.`
   )
 
-/** The text of a step is kept from an agent when its experiment is sealed. */
+/** The text of a step is kept from an agent when its experiment is sealed, and so is whether a list has it. */
+const dropsDoneUnseen = (id: string): Answer<never> =>
+  no(
+    409,
+    "drops_done",
+    `steps: "${id}" has a step that is done, and its text is kept from agents. So an agent cannot write the list again. Mark steps with done instead: experiment_steps_set {"id":"${id}","done":[1]}.`
+  )
+
 const dropsDone = (
   id: string,
-  steps: readonly ExperimentStep[],
-  isSealed: boolean
+  steps: readonly ExperimentStep[]
 ): Answer<never> =>
   no(
     409,
     "drops_done",
-    isSealed
-      ? `steps: a step that is done stays in the list with the same text, and one is missing. The text is kept from agents, so the list of "${id}" cannot be written again. Mark steps with done instead.`
-      : `steps: a step that is done stays in the list with the same text. Add these to your list: ${steps.map(({ text }) => JSON.stringify(clipped(text))).join(", ")}.`
+    `steps: a step that is done stays in the list of "${id}" with the same text. Add these to yours: ${steps.map(({ text }) => JSON.stringify(clipped(text))).join(", ")}.`
   )

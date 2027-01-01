@@ -251,7 +251,7 @@ export interface Experiment extends ExperimentIdentity, ExperimentPlan {
 export const READING_KINDS = ["learn", "judge", "repeat", "live"] as const
 export type ReadingKind = (typeof READING_KINDS)[number]
 
-/** `lab`: the workflow ran a program from main. `seen`: anything else, and it proves nothing. */
+/** `lab`: the workflow of main ran the program, from any pushed commit. `seen`: anything else, and it proves nothing. */
 export const READING_PROVENANCES = ["lab", "seen"] as const
 export type ReadingProvenance = (typeof READING_PROVENANCES)[number]
 
