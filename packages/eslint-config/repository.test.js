@@ -59,12 +59,19 @@ const codeIn = (/** @type {string} */ folder) =>
         /\.[cm]?[jt]sx?$/.test(file) && existsSync(join(ROOT, folder, file))
     )
 
-describe("every file keeps the import rules, whatever its comments say", () => {
-  for (const folder of folders)
-    it(folder, () => {
-      const cwd = join(ROOT, folder)
-      const linter = new Linter({ cwd })
-      const config = [
+/**
+ * What breaks the import rules in the code of one file of a folder. No comment in the code
+ * counts: the run of the whole repository and its test both go through here.
+ *
+ * @param {string} folder
+ * @param {string} file
+ * @param {string} code
+ */
+const problemsOf = (folder, file, code) =>
+  new Linter({ cwd: join(ROOT, folder) })
+    .verify(
+      code,
+      [
         {
           files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
           languageOptions: { parser: tseslint.parser },
@@ -72,18 +79,35 @@ describe("every file keeps the import rules, whatever its comments say", () => {
           linterOptions: { reportUnusedDisableDirectives: "off" },
         },
         ...boundaries(nameOf(folder)),
-      ]
+      ],
+      { filename: file, allowInlineConfig: false }
+    )
+    .filter((one) => one.fatal || one.ruleId === "ktrader/boundaries")
+    .map((one) => `${folder}/${file}:${one.line} ${one.message}`)
+
+describe("every file keeps the import rules, whatever its comments say", () => {
+  for (const folder of folders)
+    it(folder, () => {
       const wrong = codeIn(folder).flatMap((file) =>
-        linter
-          .verify(readFileSync(join(cwd, file), "utf8"), config, {
-            filename: file,
-            allowInlineConfig: false,
-          })
-          .filter((one) => one.fatal || one.ruleId === "ktrader/boundaries")
-          .map((one) => `${folder}/${file}:${one.line} ${one.message}`)
+        problemsOf(folder, file, readFileSync(join(ROOT, folder, file), "utf8"))
       )
       assert.deepEqual(wrong, [])
     })
+
+  for (const comment of [
+    "/* eslint-disable */",
+    "// eslint-disable-next-line ktrader/boundaries",
+    '/* eslint ktrader/boundaries: "off" */',
+  ])
+    it(`is not switched off by ${comment}`, () => {
+      const code = `${comment}\nimport { a } from "@ktrader/db"`
+      assert.equal(problemsOf("packages/core", "src/a.ts", code).length, 1)
+    })
+
+  it("fails a file that it cannot read", () => {
+    const wrong = problemsOf("packages/core", "src/a.ts", "import {")
+    assert.equal(wrong.length, 1)
+  })
 
   it("reads the files", () => {
     assert.ok(codeIn("packages/core").includes("src/units.ts"))

@@ -71,6 +71,12 @@ describe("a forbidden import", () => {
     ["web", "app/a.ts", 'const k = await import("@ktrader/kalshi/gateway")'],
     ["live", "src/a.test.ts", 'import { K } from "@ktrader/kalshi/gateway"'],
     ["recorder", "src/a.ts", 'import { K } from "@ktrader/kalshi/gateway"'],
+    // All of that workspace is tests, and it still places no order.
+    [
+      "platform-tests",
+      "src/a.test.ts",
+      'import { K } from "@ktrader/kalshi/gateway"',
+    ],
     ["web", "app/a.ts", 'import { K } from "@ktrader/kalshi/gateway/rest"'],
     // The packages themselves do not pass it on.
     ["kalshi", "src/index.ts", 'export * from "./gateway"'],
@@ -203,6 +209,16 @@ describe("the exceptions", () => {
 })
 
 describe("the table", () => {
+  // No document lists this row and no workspace here has its name: only this holds it.
+  it("leaves the private package what a contract type needs, and no more", () => {
+    assert.deepEqual(MAY_IMPORT[PRIVATE], [
+      "core",
+      "contracts",
+      "kalshi",
+      "feeds",
+    ])
+  })
+
   it("says the same as the documents", () => {
     // Rows like: | `packages/live` | What it is | core, kalshi, feeds, db |
     // Only in the tables with this heading: other tables name the same folders.
