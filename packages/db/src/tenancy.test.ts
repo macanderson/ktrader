@@ -140,6 +140,7 @@ describe("every table with an account", () => {
       "bot_orders",
       "bot_runs",
       "deleted_runs",
+      "experiments",
       "saved_rules",
       "settings",
       "trials",

@@ -70,6 +70,13 @@ export const MAY_IMPORT = {
   "packages/typescript-config": [],
 }
 
+/**
+ * Folders with JavaScript that are no workspace: a program in another language whose tests
+ * run under `node --test`. They have no package.json, so `MAY_IMPORT` cannot list them
+ * (`boundaries.test.ts` holds that list to the workspaces). They import nothing of ours.
+ */
+export const OUTSIDE = ["apps/lake"]
+
 /** Settings of the tools, which every workspace shares. */
 export const TOOLS = ["eslint-config", "typescript-config"]
 

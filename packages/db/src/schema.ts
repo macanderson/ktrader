@@ -41,6 +41,14 @@ import type {
   SizeTier,
   StopReason,
 } from "@ktrader/core"
+import { EXPERIMENT_SLUG } from "@ktrader/core/experiments"
+import type {
+  ExperimentData,
+  ExperimentLinks,
+  ExperimentStatus,
+  ExperimentVariation,
+  ExperimentVerdict,
+} from "@ktrader/core/experiments"
 import { sql, type SQLWrapper } from "drizzle-orm"
 import {
   bigint,
@@ -402,6 +410,64 @@ export const trials = ktrader.table(
       could_be_luck: true,
       promising: true,
     }),
+    ...ownedBy(t.accountId),
+  ]
+)
+
+/** `EXPERIMENT_SLUG` as Postgres reads it. */
+const SLUG = sql.raw(`'${EXPERIMENT_SLUG.source}'`)
+
+/**
+ * The experiment registry: one row is one research experiment, so that nothing is tested
+ * twice. `experiments.ts` reads and writes it. `@ktrader/core/experiments` says what the
+ * columns hold. Research results are private, so this repository has no row of it.
+ */
+export const experiments = ktrader.table(
+  "experiments",
+  {
+    userId: owner(),
+    accountId: accountIdOrOwner(),
+    id: text("id").notNull(),
+    title: text("title").notNull(),
+    question: text("question").notNull(),
+    hypothesis: text("hypothesis").notNull(),
+    subject: text("subject").notNull(),
+    variation: jsonb("variation").$type<ExperimentVariation>().notNull(),
+    data: jsonb("data").$type<ExperimentData>().notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    status: text("status").$type<ExperimentStatus>().notNull(),
+    verdict: text("verdict").$type<ExperimentVerdict>(),
+    result: text("result"),
+    luck: text("luck"),
+    links: jsonb("links").$type<ExperimentLinks>().notNull(),
+    createdTs: moment("created_ts").notNull(),
+    updatedTs: moment("updated_ts").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    // The same thing on the same data is one experiment. The database is what makes sure of it.
+    // By person, as every query of a table from before accounts is: a refusal can then name the other one.
+    uniqueIndex("experiments_one_fingerprint").on(t.userId, t.fingerprint),
+    index("experiments_subject").on(t.userId, t.subject),
+    words<ExperimentStatus>("experiments_status", t.status, {
+      planned: true,
+      running: true,
+      done: true,
+      abandoned: true,
+    }),
+    words<ExperimentVerdict>("experiments_verdict", t.verdict, {
+      passes: true,
+      fails: true,
+      unclear: true,
+    }),
+    // Lower case with hyphens, so that one name is found with one search.
+    check("experiments_id", sql`${t.id} ~ ${SLUG}`),
+    check("experiments_subject", sql`${t.subject} ~ ${SLUG}`),
+    // Nobody learns from an experiment that ended without saying how.
+    check(
+      "experiments_done",
+      sql`${t.status} <> 'done' or (${t.verdict} is not null and ${t.result} is not null)`
+    ),
     ...ownedBy(t.accountId),
   ]
 )

@@ -1,0 +1,219 @@
+/**
+ * How an experiment gets into the registry and how its result is written down:
+ * `experiment_register` and `experiment_record_result` (`docs/agent.md`, "The experiment
+ * registry"). Both happen at once. `experiments-read.ts` reads the registry.
+ *
+ * `experiment_register` is what keeps an experiment from being run twice. It refuses, and
+ * changes nothing, in the three cases of `ExperimentClash`, and each refusal names the
+ * experiments to read first.
+ *
+ * Nothing here runs a study, and nothing here reaches a bot, a strategy or a candidate.
+ */
+import type { InputOf } from "@ktrader/capabilities/registry"
+import {
+  type Experiment,
+  experimentAfter,
+  experimentFingerprint,
+  type ExperimentPart,
+  type ExperimentStanding,
+} from "@ktrader/core/experiments"
+import {
+  type ExperimentClash,
+  type ExperimentWish,
+  findExperimentClash,
+  NO_EXPERIMENT_REGISTRY,
+  readExperiment,
+  recordExperimentResult,
+  registerExperiment,
+} from "@ktrader/db"
+
+import type { Answer } from "../http"
+import { detail, plan } from "./change-words"
+import {
+  clipped,
+  firstLine,
+  linkWords,
+  NO_REGISTRY,
+  noExperiment,
+  registryDb,
+  variationWords,
+} from "./experiments-read"
+import { type Changes, no } from "./handler"
+
+const wishOf = ({
+  links,
+  ...told
+}: InputOf<"experiment_register">): ExperimentWish => ({
+  ...told,
+  links: links ?? {},
+})
+
+const standingWords = ({
+  status,
+  verdict,
+}: Pick<Experiment, "status" | "verdict">): string =>
+  verdict === null
+    ? `It is ${status} and has no verdict yet.`
+    : `It is ${status}, with the verdict "${verdict}".`
+
+/** A refusal is kept in the log of changes, which holds 4,000 letters of it (`approval.ts`). */
+const MOST_NAMED_LETTERS = 3_000
+
+/** Every experiment that is not in `seen`, or as many as a refusal holds, each with what sets it apart. */
+function unseenWords(experiments: readonly Experiment[]): string {
+  const named: string[] = []
+  let letters = 0
+  for (const { id, title, variation, verdict } of experiments) {
+    const one = `"${id}" (${clipped(title, 80)}; ${clipped(variationWords(variation))}; ${verdict ?? "no verdict yet"})`
+    letters += one.length
+    if (letters > MOST_NAMED_LETTERS) break
+    named.push(one)
+  }
+  const more = experiments.length - named.length
+  return more > 0
+    ? `${named.join(", ")}, and ${more.toString()} more that experiments_list shows for this subject`
+    : named.join(", ")
+}
+
+function clashRefusal(
+  clash: ExperimentClash,
+  { subject }: Pick<ExperimentWish, "subject">
+): Answer<never> {
+  if (clash.kind === "tested_already") {
+    const { id, title } = clash.experiment
+    return no(
+      409,
+      "tested_already",
+      `This was tested already: the experiment "${id}" (${clipped(title)}) has the same subject, variation and data. ${standingWords(clash.experiment)} Read it with experiment_read instead of testing it again.`
+    )
+  }
+  if (clash.kind === "id_taken")
+    return no(
+      409,
+      "id_taken",
+      `There is an experiment called "${clash.experiment.id}" already: ${clipped(clash.experiment.title)}. Choose another id.`
+    )
+  return no(
+    409,
+    "unseen_experiments",
+    `Other experiments have tested "${subject}", and seen does not name all of them. Missing: ${unseenWords(clash.experiments)}. Read each with experiment_read. If this one differs from them, send their ids in seen.`
+  )
+}
+
+const PART_WORDS: Record<ExperimentPart, string> = {
+  verdict: "a verdict (passes, fails or unclear)",
+  result: "a result, with its numbers",
+}
+
+const notWhole = (missing: readonly ExperimentPart[]): Answer<never> =>
+  no(
+    400,
+    "not_whole",
+    `An experiment that is done needs a verdict and a result. Send ${missing.map((part) => PART_WORDS[part]).join(" and ")} too.`
+  )
+
+const standingOf = ({
+  id: _,
+  ...standing
+}: InputOf<"experiment_record_result">): ExperimentStanding => standing
+
+export const experimentChanges: Pick<
+  Changes,
+  "experiment_register" | "experiment_record_result"
+> = {
+  experiment_register: {
+    async prepare(input, context) {
+      const db = await registryDb(context)
+      if (!db.ok) return db
+      const wish = wishOf(input)
+      // Refused here and not only by `run`: the log of changes then has no entry that failed.
+      const clash = await findExperimentClash(db.value, context.viewer, wish)
+      if (clash === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+      if (clash) return clashRefusal(clash, wish)
+      const { from, to, source } = wish.data
+      return plan(
+        "Register an experiment as planned, so that nobody tests the same thing twice.",
+        detail("Experiment", `${wish.id}: ${wish.title}`),
+        detail("Question", wish.question),
+        detail("Hypothesis", wish.hypothesis),
+        detail("Subject", wish.subject),
+        detail("Variation", variationWords(wish.variation)),
+        detail(
+          "Data",
+          `${source}, from ${from ?? "its first day"} to ${to ?? "its last day"}`
+        ),
+        detail("Fingerprint", experimentFingerprint(wish)),
+        detail("Links", linkWords(wish.links))
+      )
+    },
+    async run(input, context) {
+      const db = await registryDb(context)
+      if (!db.ok) return db
+      const wish = wishOf(input)
+      const answer = await registerExperiment(
+        db.value,
+        context.viewer,
+        wish,
+        context.tools.now()
+      )
+      if (answer === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+      return answer.registered
+        ? {
+            ok: true,
+            value: `Registered the experiment "${wish.id}" as planned.`,
+          }
+        : clashRefusal(answer.clash, wish)
+    },
+  },
+
+  experiment_record_result: {
+    async prepare(input, context) {
+      const db = await registryDb(context)
+      if (!db.ok) return db
+      const old = await readExperiment(db.value, context.viewer, input.id)
+      if (old === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+      if (!old) return noExperiment(input.id)
+      // With the time it has: a plan holds nothing that moves by itself.
+      const after = experimentAfter(old, standingOf(input), old.updatedTs)
+      if (!after.ok) return notWhole(after.missing)
+      const next = after.experiment
+      return plan(
+        "Write down how an experiment stands.",
+        detail("Experiment", `${old.id}: ${old.title}`),
+        detail(
+          "Status",
+          old.status === next.status
+            ? `Still ${next.status}`
+            : `From ${old.status} to ${next.status}`
+        ),
+        detail("Verdict", next.verdict ?? "None yet"),
+        // Their first lines. The entry in the log of changes has all that was sent.
+        detail("Result", firstLine(next.result) ?? "None yet"),
+        detail("Luck", firstLine(next.luck) ?? "Not said yet"),
+        detail("Links", linkWords(next.links))
+      )
+    },
+    async run(input, context) {
+      const db = await registryDb(context)
+      if (!db.ok) return db
+      const answer = await recordExperimentResult(
+        db.value,
+        context.viewer,
+        input.id,
+        standingOf(input),
+        context.tools.now()
+      )
+      if (answer === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+      if (answer.recorded) {
+        const { id, status, verdict } = answer.experiment
+        return {
+          ok: true,
+          value: `Wrote down that the experiment "${id}" is ${status}${verdict === null ? "" : `, with the verdict "${verdict}"`}.`,
+        }
+      }
+      return answer.problem === "no_experiment"
+        ? noExperiment(input.id)
+        : notWhole(answer.missing)
+    },
+  },
+}

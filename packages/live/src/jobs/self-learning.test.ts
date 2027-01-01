@@ -166,7 +166,7 @@ async function left(): Promise<DocumentStore> {
     const bars = [windowAt(through, 0.7, 0.6)]
     yield await Promise.resolve({ bars, through })
   }
-  await beginNightlyTrust(store, WINDOWS, begin())
+  await beginNightlyTrust(store, WINDOWS, begin(), STOPPED)
   await learn({
     store,
     load: past().load,

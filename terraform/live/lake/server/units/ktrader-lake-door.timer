@@ -1,0 +1,9 @@
+[Unit]
+Description=The door of the lake, every hour
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

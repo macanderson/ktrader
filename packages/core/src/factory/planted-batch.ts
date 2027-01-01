@@ -1,0 +1,308 @@
+/**
+ * Hides worthless rules (fakes) and rules with a known edge (plants) among the candidates that a judge
+ * reads, and says afterwards what its words prove about the judge and the lab.
+ *
+ * `makeBatch` gives `items`, all of one form under new names in a drawn order, and `key`, which says what
+ * each one is. The key stays with whoever made the batch until every word is in. `checkBatch` opens it, and
+ * `reviewChecks` reads all checks of one judge so far.
+ *
+ * No number of the search is set here: how many fakes and plants, how large an edge, how often a plant may be
+ * missed and how often the judge says that it errs are all arguments.
+ *
+ * Decided by the agent that built it, 31 December 2026 (no ADR number: cloud session):
+ * - A fake that passes puts results in doubt at once, also when it may have been luck. A judge whose bar
+ *   counts every reading (`tries.ts`) lets one of a whole batch through once in many batches. One that
+ *   does not count them is what this is here to find.
+ * - "More often than the stated rate" is taken as written: more fakes passed than rate times fakes. No
+ *   margin for luck is taken off, because nobody has set one. So a judge that errs just as often as it says
+ *   is switched off sooner or later.
+ * - A plant is missed twice when the same plant is missed in two checks with no find between them.
+ */
+import type { MarketBars } from "../backtest"
+import { createRandom } from "../math/random"
+import type { Rule } from "../rule"
+import type { Price } from "../units"
+import { daysWithEdge, plantProblem, worthlessDays } from "./planted-days"
+import type { PlantInput } from "./planted-days"
+
+/** What a judge reads. Nothing in it says whether it is real. */
+export interface BatchItem {
+  id: string
+  rule: Rule
+  markets: readonly MarketBars[]
+}
+
+/** What an item is. `name` is the candidate's own id, the kind of fake, or the name of the plant. */
+export interface KeyEntry {
+  id: string
+  kind: "candidate" | "fake" | "plant"
+  name: string
+}
+
+export interface Plant {
+  /** Stays the same when it is put in again after a miss. */
+  name: string
+  rule: Rule
+  /** After the fee and the spread, for each contract, in price units (100 = 1¢). */
+  edge: Price
+}
+
+export interface BatchInput extends Omit<PlantInput, "rule" | "tried"> {
+  candidates: readonly { id: string; rule: Rule }[]
+  /** How many worthless rules, one at least. */
+  fakes: number
+  /** One at least. */
+  plants: readonly Plant[]
+  seed: number
+}
+
+export interface Batch {
+  items: BatchItem[]
+  key: KeyEntry[]
+}
+
+/**
+ * Rules that do nothing but follow the last move, or bet against it. No other rule earns as much from
+ * seeing one bar too far, so the first fakes of a batch are always the two that follow.
+ */
+function movers({ stepMs, kind }: MarketBars): { name: string; rule: Rule }[] {
+  if (kind === "other") throw new Error("No rule trades markets of this kind.")
+  const seconds = stepMs / 1_000
+  const base: Omit<Rule, "entry"> = {
+    version: 1,
+    market: kind,
+    filters: {
+      secondsLeft: { min: 0, max: 900 },
+      price: { min: 10, max: 90 },
+      maxSpread: 10,
+      hours: null,
+      skipNews: false,
+    },
+    order: { kind: "take", maxSlippage: 0 },
+    exit: {
+      target: null,
+      stop: null,
+      after: null,
+      beforeClose: null,
+      onReversal: false,
+      targetStyle: "take",
+    },
+    size: { kind: "contracts", contracts: 1 },
+    maxEntries: 1,
+    cooldown: 0,
+  }
+  return (["follow", "fade"] as const).flatMap((stance) => [
+    {
+      name: `${stance} the index`,
+      rule: {
+        ...base,
+        entry: { kind: "bitcoin_move", bps: 3, seconds, stance },
+      },
+    },
+    {
+      name: `${stance} the price`,
+      rule: {
+        ...base,
+        entry: { kind: "price_move", move: 3, seconds, stance },
+      },
+    },
+  ])
+}
+
+function shuffled<T>(list: readonly T[], uniform: () => number): T[] {
+  const cards = [...list]
+  for (let last = cards.length - 1; last > 0; last--) {
+    const other = Math.floor(uniform() * (last + 1))
+    ;[cards[last], cards[other]] = [cards[other] as T, cards[last] as T]
+  }
+  return cards
+}
+
+/**
+ * Hides fakes and plants among the candidates. The first two fakes follow the last move. The others run
+ * the rules of the candidates themselves, on days where those are worthless, so a fake looks like what it is
+ * hidden among. Throws without a fake, without a plant, or with fewer than two fakes.
+ */
+export function makeBatch({
+  candidates,
+  fakes,
+  plants,
+  seed,
+  ...run
+}: BatchInput): Batch {
+  if (!Number.isInteger(fakes) || fakes < 2)
+    throw new RangeError(
+      "A batch holds at least two fakes: one that follows the price and one that follows the index."
+    )
+  if (plants.length === 0)
+    throw new RangeError("A batch holds at least one plant.")
+  if (new Set(plants.map(({ name }) => name)).size < plants.length)
+    throw new Error("Two plants have the same name.")
+  const [first] = run.markets
+  if (!first) throw new Error("There are no days to plant in.")
+
+  const random = createRandom(seed)
+  const uniform = (): number => random.uniform()
+  const nextSeed = (): number => Math.floor(uniform() * 2 ** 32)
+  const [followIndex, followPrice, ...others] = movers(first)
+  const own = candidates
+    .filter(({ rule }) => plantProblem(rule, { withEdge: false }) === null)
+    .map(({ id, rule }) => ({ name: `the rule of ${id}`, rule }))
+  const more = shuffled(own.length > 0 ? own : others, uniform)
+  const rules = [followIndex, followPrice].flatMap((one) => one ?? [])
+  while (rules.length < fakes)
+    rules.push(...more.slice(0, fakes - rules.length))
+
+  const input = (rule: Rule): PlantInput => ({ ...run, rule, tried: 1 })
+  const all: (Omit<KeyEntry, "id"> & Omit<BatchItem, "id">)[] = [
+    ...candidates.map(({ id, rule }) => ({
+      kind: "candidate" as const,
+      name: id,
+      rule,
+      markets: run.markets,
+    })),
+    ...rules.map(({ name, rule }) => ({
+      kind: "fake" as const,
+      name,
+      rule,
+      markets: worthlessDays(input(rule), nextSeed()),
+    })),
+    ...plants.map(({ name, rule, edge }) => ({
+      kind: "plant" as const,
+      name,
+      rule,
+      markets: daysWithEdge(input(rule), edge, nextSeed()),
+    })),
+  ]
+  const named = shuffled(all, uniform).map((one, at) => ({
+    ...one,
+    id: String(at + 1),
+  }))
+  return {
+    items: named.map(({ id, rule, markets }) => ({ id, rule, markets })),
+    key: named.map(({ id, kind, name }) => ({ id, kind, name })),
+  }
+}
+
+/** The one word that a reading gives back. */
+export type Word = "passed" | "not passed" | "broken"
+
+/** What the planted items of one batch showed. Plain data, for the ledger. */
+export interface PlantCheck {
+  /** When the last word came in. */
+  at: number
+  /** How often a worthless rule passes this judge by its own account, for each reading. */
+  statedRate: number
+  /** Fakes that were read. A broken one was not. */
+  fakes: number
+  fakesPassed: string[]
+  fakesBroken: string[]
+  plantsFound: string[]
+  /** Not passed or broken: a lab that cannot run a plant does not find it. */
+  plantsMissed: string[]
+}
+
+/** Opens the key. Throws when a word is missing: whoever leaves one out would hide what it says. */
+export function checkBatch(
+  key: readonly KeyEntry[],
+  words: ReadonlyMap<string, Word>,
+  { at, statedRate }: Pick<PlantCheck, "at" | "statedRate">
+): PlantCheck {
+  const read = key.map(({ id, kind, name }) => {
+    const word = words.get(id)
+    if (word === undefined) throw new Error(`Item ${id} got no word.`)
+    return { kind, name, word }
+  })
+  const names = (
+    kind: KeyEntry["kind"],
+    fits: (word: Word) => boolean
+  ): string[] =>
+    read.flatMap((one) =>
+      one.kind === kind && fits(one.word) ? [one.name] : []
+    )
+  return {
+    at,
+    statedRate,
+    fakes: names("fake", (word) => word !== "broken").length,
+    fakesPassed: names("fake", (word) => word === "passed"),
+    fakesBroken: names("fake", (word) => word === "broken"),
+    plantsFound: names("plant", (word) => word === "passed"),
+    plantsMissed: names("plant", (word) => word !== "passed"),
+  }
+}
+
+export interface Review {
+  /**
+   * The results that count no more until they were run again: those later than `after` and earlier than
+   * `before`. `after` is the last good check before the trouble, null when there was none. `before` is the
+   * first good one behind it, null while there is none.
+   */
+  inDoubt: { after: number | null; before: number | null; why: string[] }[]
+  /** Whether the first reading may still admit. Off is for good: another version of the judge starts without checks. */
+  firstReading: "on" | "off"
+  /** Plants that were missed when they were last read. The next batch holds them again. */
+  putInAgain: string[]
+}
+
+/**
+ * What all checks of one version of the judge say, the oldest first. A check is good when no fake
+ * passed or broke and no plant was missed. `misses` is how many times in a row a plant is missed before results are in doubt.
+ */
+export function reviewChecks(
+  checks: readonly PlantCheck[],
+  { misses }: { misses: number }
+): Review {
+  if (!Number.isInteger(misses) || misses < 1)
+    throw new RangeError(
+      "A plant is missed at least once before it says anything."
+    )
+  const inDoubt: Review["inDoubt"] = []
+  const missed = new Map<string, number>()
+  let good: number | null = null
+  let open: Review["inDoubt"][number] | null = null
+  let passed = 0
+  let expected = 0
+  let isOff = false
+  let last = -Infinity
+  for (const check of checks) {
+    if (!(check.at > last))
+      throw new Error("The checks are not in the order of time.")
+    last = check.at
+    for (const name of check.plantsFound) missed.delete(name)
+    for (const name of check.plantsMissed)
+      missed.set(name, (missed.get(name) ?? 0) + 1)
+    passed += check.fakesPassed.length
+    expected += check.statedRate * check.fakes
+    isOff ||= passed > expected
+
+    const why = [
+      ...check.fakesPassed.map((name) => `The fake "${name}" passed.`),
+      ...check.plantsMissed
+        .filter((name) => (missed.get(name) ?? 0) >= misses)
+        .map(
+          (name) => `The plant "${name}" was missed ${missed.get(name)} times.`
+        ),
+    ]
+    if (why.length > 0) {
+      if (open === null) {
+        open = { after: good, before: null, why: [] }
+        inDoubt.push(open)
+      }
+      open.why.push(...why)
+    }
+    // A plant that was missed before and is not in this check is still out.
+    if (
+      check.fakesPassed.length + check.fakesBroken.length === 0 &&
+      missed.size === 0
+    ) {
+      if (open !== null) open.before = check.at
+      open = null
+      good = check.at
+    }
+  }
+  return {
+    inDoubt,
+    firstReading: isOff ? "off" : "on",
+    putInAgain: [...missed.keys()],
+  }
+}

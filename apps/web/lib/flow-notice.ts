@@ -9,27 +9,20 @@ export interface FlowNotice {
 /**
  * What to say where a window's trades would be when there are none to show.
  * "Nobody traded" and "we do not know" look the same in an empty list, so each
- * gets its own words. Null when there are trades to show.
+ * gets its own words. Null when there are trades to show. Without live prices
+ * no window reaches this: the page then says why, in the words of `offTitle`.
  *
  * @param window The window on the desk that trades now. Null when the desk has none.
  */
 export function flowNotice(
   window: Pick<WindowView, "flowState" | "flowFrom"> | null,
   {
-    isConnected,
     isWindowOpen,
   }: {
-    /** False while no live prices arrive at all. */
-    isConnected: boolean
     /** Whether Kalshi's timetable has a window open now. The desk can be behind it. */
     isWindowOpen: boolean
   }
 ): FlowNotice | null {
-  if (!isConnected)
-    return {
-      title: "Trades are not connected",
-      description: "Every order counts once live prices arrive.",
-    }
   const waiting = {
     title: "Waiting for trades",
     description: "Kalshi has not sent this window's trades yet.",

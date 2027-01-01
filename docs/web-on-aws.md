@@ -5,13 +5,14 @@
 stream, MCP and the scheduled jobs. Everything that differs is a setting. Where none is set the
 app does what it does on Vercel, and where Vercel's own signs are present they win.
 
-| File                                      | What it does                                                     |
-| ----------------------------------------- | ---------------------------------------------------------------- |
-| `apps/web/deploy/Dockerfile`              | The image. No secret is in it, and it runs as the user `node`    |
-| `apps/web/deploy/aws/ktrader-web.sh`      | `ktrader-web` on the server: set up, update, migrate, run a job  |
-| `apps/web/deploy/aws/ktrader-web.service` | Fetches the secrets and runs the container                       |
-| `apps/web/deploy/aws/ktrader-web-job@*`   | One timer for each job, at the times of `jobs.json`              |
-| `apps/web/deploy/deploy.test.ts`          | Timers and `jobs.json` agree. The script, with stand-ins for AWS |
+| File                                       | What it does                                                     |
+| ------------------------------------------ | ---------------------------------------------------------------- |
+| `apps/web/deploy/Dockerfile`               | The image. No secret is in it, and it runs as the user `node`    |
+| `apps/web/deploy/aws/ktrader-web.sh`       | `ktrader-web` on the server: set up, update, migrate, run a job  |
+| `apps/web/deploy/aws/ktrader-web-follow.*` | Looks for a new version every five minutes                       |
+| `apps/web/deploy/aws/ktrader-web.service`  | Fetches the secrets and runs the container                       |
+| `apps/web/deploy/aws/ktrader-web-job@*`    | One timer for each job, at the times of `jobs.json`              |
+| `apps/web/deploy/deploy.test.ts`           | Timers and `jobs.json` agree. The script, with stand-ins for AWS |
 
 ## Settings
 
@@ -73,6 +74,18 @@ The health check of the load balancer is `GET /sign-in`, which needs no session,
 store. Its idle timeout is 900 seconds (`terraform/live/backend`), because a capability or an MCP tool
 can work for 800 without a word. This side closes a connection after 960 (`--keepAliveTimeout`), so
 that the load balancer is always the first.
+
+## New versions
+
+A merge goes live by itself. Every five minutes `ktrader-web follow` looks for the newest commit of `main`
+for which CI has made an image, so one that has passed every check, and moves to it like `update`: migrations
+first, and back when it does not answer. It then takes the script and the timers of that commit too. The two
+servers take turns, so one of them always answers. A version that did not answer is not started again by
+itself: its commit stands in `/etc/ktrader/web.refused`, and the next commit is tried as usual.
+`journalctl -u ktrader-web-follow` says what it did. To stay on a version:
+`systemctl disable --now ktrader-web-follow.timer`, on both servers.
+
+Vercel builds the pages as soon as the merge is there, so they are some minutes ahead of the backend.
 
 ## Move the jobs
 

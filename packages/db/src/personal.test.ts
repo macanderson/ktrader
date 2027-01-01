@@ -12,11 +12,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { type Db, ensureSchema } from "./client"
 import type { Page } from "./paging"
 import { deleteWholeRun, listDeletedRuns } from "./deleted-runs"
+import * as inExperiments from "./experiments"
 import * as inPersonal from "./personal"
 import { listRunFills } from "./run-record"
+import { omit } from "./rows"
 import * as schema from "./schema"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
+  experimentWish,
   fill,
   newsItem,
   NOW,
@@ -31,6 +34,7 @@ import type { Viewer } from "./viewer"
 /** Every function that reads or writes the rows of one person. */
 const personal = {
   ...inPersonal,
+  ...omit(inExperiments, "NO_EXPERIMENT_REGISTRY"),
   deleteWholeRun,
   listDeletedRuns,
   listRunFills,
@@ -108,6 +112,22 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
     })
     await personal.deleteWholeRun(db, who, "deleted")
   },
+  // The second time it is there already, and nothing changes.
+  registerExperiment: (who, n) =>
+    personal.registerExperiment(
+      db,
+      who,
+      experimentWish({ title: `person ${n}`, variation: { n } }),
+      NOW + n
+    ),
+  recordExperimentResult: (who, n) =>
+    personal.recordExperimentResult(
+      db,
+      who,
+      experimentWish().id,
+      { status: "running", result: `person ${n}` },
+      NOW + n
+    ),
   saveAlerts: (who, n) =>
     personal.saveAlerts(db, who, [alert("alert", NOW, `person ${n}`)]),
   saveCredential: (who, n) =>
@@ -144,6 +164,11 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
     ),
   listEquity: (who) => personal.listEquity(db, who, "run-1"),
   listDeletedRuns: (who) => personal.listDeletedRuns(db, who),
+  findExperimentClash: (who, n) =>
+    personal.findExperimentClash(db, who, experimentWish({ variation: { n } })),
+  readExperiment: (who) =>
+    personal.readExperiment(db, who, experimentWish().id),
+  listExperiments: (who) => personal.listExperiments(db, who),
 }
 
 describe("every function", () => {
@@ -171,7 +196,7 @@ describe("every function", () => {
     expect(Object.keys({ ...writes, ...deletions, ...reads }).sort()).toEqual(
       Object.keys(personal).sort()
     )
-    expect(personalTables).toHaveLength(10)
+    expect(personalTables).toHaveLength(11)
   })
 
   it.each([

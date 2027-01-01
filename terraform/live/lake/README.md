@@ -26,8 +26,9 @@ writes the lake, sends numbers to CloudWatch, and is refused every parameter, th
 ## Before the first apply
 
 1. `../platform` is applied: the network is read from it. `../market` too, when its bucket is to be read.
-2. `commit.auto.tfvars` beside `main.tf` names a commit of main that holds `apps/lake` and `server/` here:
-   `commit = "<40 letters>"`. Without the file a plan stops and says so. A commit without the program in
+2. `commit.auto.tfvars` beside `main.tf` has two lines. `hold_days = <days>` says how long new days stay shut for
+   `author` (`apps/lake/door/README.md`): take the hold that `apps/recorder/README.md` names.
+   `commit = "<40 letters>"` names a commit of main that holds `apps/lake` and `server/` here. Without the file a plan stops and says so. A commit without the program in
    `apps/lake` fails at the first boot with a message, and leaves a machine with nothing on it.
 3. `bash terraform/live/lake/tests/boot.sh` passes on that commit: it then runs the real program.
 
@@ -57,16 +58,24 @@ After that it comes back by itself with every restart of the machine.
 built from `apps/lake` with `go build .`. The loader's unit `ktrader-lake.service` runs `lake load` as the user
 `ktrader-lake`.
 
-| Name                           | Is                                                                        |
-| ------------------------------ | ------------------------------------------------------------------------- |
-| `LAKE_BUCKET`                  | Where Parquet goes                                                        |
-| `TAPE_BUCKET`, `MARKET_BUCKET` | The raw files of Kalshi and of the price sources. Read only               |
-| `REGION`, `AWS_REGION`         | `us-east-2`                                                               |
-| `LAKE_DIR`                     | A folder of the loader's own on the small disk. In the loader's unit only |
+| Name                                     | Is                                                                        |
+| ---------------------------------------- | ------------------------------------------------------------------------- |
+| `LAKE_BUCKET`                            | Where Parquet goes                                                        |
+| `TAPE_BUCKET`, `MARKET_BUCKET`           | The raw files of Kalshi and of the price sources. Read only               |
+| `REGION`, `AWS_REGION`                   | `us-east-2`                                                               |
+| `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | The login `loader` of ClickHouse                                          |
+| `HOLD_DAYS`                              | For the door only                                                         |
+| `LAKE_DIR`                               | A folder of the loader's own on the small disk. In the loader's unit only |
 
-ClickHouse answers on `127.0.0.1`, port 9000 for its own protocol and 8123 for HTTP, as the user `default`
-without a password. It reads S3 with the machine's role when a bucket is written as
+ClickHouse answers on `127.0.0.1`, port 9000 for its own protocol and 8123 for HTTP, and only with a
+password. The program uses `loader`: it may do everything with tables and nothing with logins. ClickHouse
+reads S3 with the machine's role when a bucket is written as
 `https://<bucket>.s3.us-east-2.amazonaws.com/<key>`: the role is tied to that form (`server/clickhouse.xml`).
+
+The logins `author`, `judge` and `loader`, and which rows each may read: `apps/lake/door/README.md`. `install.sh` makes
+their passwords once, in `/etc/ktrader/login/`: only root reads them, and `ktrader-lake` the loader's. `ktrader-lake-door`
+runs the door after every start of ClickHouse and once an hour, and then copies the log of reads to `log/reads/` in the
+bucket. A table that the program just made stays shut for `author` and `judge` until then.
 
 What the machine asks of the program:
 
@@ -82,8 +91,9 @@ What the machine asks of the program:
 
 ```bash
 aws ssm start-session --region us-east-2 --target "$(terraform/run.sh lake output -raw machine)"
-lake health
-clickhouse-client
+sudo lake health
+sudo clickhouse-client                         # as `default`, with every right: not for a study
+sudo systemctl restart ktrader-lake-door         # after a new table, or a new HOLD_DAYS in /etc/ktrader/lake.conf
 sudo journalctl -u ktrader-lake -u ktrader-lake-heartbeat -u clickhouse-server -n 50
 ```
 
@@ -104,15 +114,16 @@ A new `commit` alone changes no machine.
 It keeps its files over a restart and loses them when the machine stops, changes its type or is made anew.
 So nothing lives only there. At every start `server/disk.sh` mounts it at `/var/lib/clickhouse`, before
 ClickHouse. When it is empty it gets a file system and leaves the note `/var/lib/ktrader-lake-disk/new`, and
-the loader waits ("Start the loader"). Tables, views and logins that were made with SQL are gone then:
-`lake rebuild` has to make them all.
+the loader waits ("Start the loader"). Tables and views that were made with SQL are gone then:
+`lake rebuild` has to make them all. The logins come back by themselves, with the same passwords.
 
 ## When it is unwell
 
 Four alarms mail the owner, each once more when it is over. `server/heartbeat.sh` sends their numbers.
 
 - **`ktrader-lake-silent`**: no sign of life for five of ten minutes. `journalctl -u ktrader-lake-heartbeat -n 20`
-  has the reason, `lake health` names the problems. ClickHouse: `systemctl status clickhouse-server`,
+  has the reason, `sudo lake health` names the problems. A door that failed also ends here:
+  `journalctl -u ktrader-lake-door -n 20`. ClickHouse: `systemctl status clickhouse-server`,
   `ls /var/log/clickhouse-server`. No session either: the machine is gone. `terraform/run.sh lake apply`
   makes a new one, then "Start the loader" with `lake rebuild`. The recorders write to their own bucket
   meanwhile, and nothing is lost.

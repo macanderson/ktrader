@@ -181,6 +181,7 @@ function exitPart(exit: ExitPlan): string {
   const ways = [
     exit.target !== null && `up ${exit.target}¢`,
     exit.stop !== null && `down ${exit.stop}¢`,
+    exit.stopLine !== undefined && `at ${exit.stopLine}¢ or less`,
     exit.after !== null && `after ${span(exit.after)}`,
     exit.beforeClose !== null && `${span(exit.beforeClose)} before the close`,
     exit.onReversal && "when the signal turns",

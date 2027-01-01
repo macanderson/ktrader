@@ -92,10 +92,23 @@ func TestTheProofNeedsNinetyEightPercentOfSameAndNoBlockedTopic(t *testing.T) {
 	if problems := Score(sample, wrong(3)).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "104 of 107") {
 		t.Fatalf("3 wrong of 107 `same` is under 98%%: %v", problems)
 	}
-	// A `near` that does not hold is not what the 98% count.
-	nearWrong := checksOf(sample, func(_ int, r Row) bool { return r.Kind == Same })
-	if problems := Score(sample, nearWrong).Problems(SampleSize, Families); len(problems) != 0 {
-		t.Fatalf("near pairs: %v", problems)
+	// The spec's 98% names `same`. A `near` row with the sides the wrong way round is as wrong, so the `near`
+	// pairs are held to the same share, counted apart: 193 pairs are `near` here.
+	nearWrong := func(n int) []Checked {
+		left := n
+		return checksOf(sample, func(_ int, r Row) bool {
+			if r.Kind == Near && left > 0 {
+				left--
+				return false
+			}
+			return true
+		})
+	}
+	if tally := Score(sample, nearWrong(3)); tally.Near != 193 || len(tally.Problems(SampleSize, Families)) != 0 {
+		t.Fatalf("3 wrong of %d `near`: %v", tally.Near, tally.Problems(SampleSize, Families))
+	}
+	if problems := Score(sample, nearWrong(4)).Problems(SampleSize, Families); len(problems) != 1 || !strings.Contains(problems[0], "189 of 193 `near`") {
+		t.Fatalf("4 wrong of 193 `near` is under 98%%: %v", problems)
 	}
 
 	blocked := checksOf(sample, func(int, Row) bool { return true })
@@ -123,8 +136,12 @@ func TestTheVolumeShareCountsContractsExactlyAndLeavesOutWhatIsKeptShut(t *testi
 	}
 	rows := []Row{{KalshiTicker: "KXA-1"}, {KalshiTicker: "KXA-1"}, {KalshiTicker: "KXB-1"}, {KalshiTicker: "KXSHUT-1"}}
 	share := VolumeShare(kalshis, rows, func(k Kalshi) string { return k.Volume24h }, func(k Kalshi) bool { return strings.HasPrefix(k.Ticker, "KXSHUT-") })
-	if share.Markets != 4 || share.TwinMarkets != 2 || share.All != 1000000 || share.Twin != 700050 || share.BasisPoints() != 7000 {
+	// 70.005% is 70.01% to the nearest hundredth, not 70.00%.
+	if share.Markets != 4 || share.TwinMarkets != 2 || share.All != 1000000 || share.Twin != 700050 || share.BasisPoints() != 7001 || share.Unread != 0 {
 		t.Fatalf("%+v, %d basis points", share, share.BasisPoints())
+	}
+	if got, want := share.String(), "70.01% (7000.50 of 10000.00 contracts, 2 of 4 markets)"; got != want {
+		t.Fatalf("printed %q, want %q: nothing is cut off", got, want)
 	}
 	if (Share{}).BasisPoints() != 0 {
 		t.Fatal("no volume is no share")
@@ -137,5 +154,102 @@ func TestDescribeGivesTheWordsOfBothMarketsAndNoPrice(t *testing.T) {
 	drawn := Describe([]Row{{ConditionID: "0xi", KalshiTicker: "KXQ-27JUL", Family: "model"}}, polys, kalshis)
 	if len(drawn) != 1 || drawn[0].PolyQuestion != polys[0].Question || drawn[0].KalshiRules != kalshis[0].Rules || len(drawn[0].PolyOutcomes) != 2 {
 		t.Fatalf("%+v", drawn)
+	}
+}
+
+// A sample in which no `near` pair holds proves nothing, also when it has no `same` pair at all. And an answer
+// that nobody signed is no answer of a second agent.
+func TestTheProofCountsNearPairsAndWhoChecked(t *testing.T) {
+	rows := madeRows("updown", Near, 150)
+	rows = append(rows, madeRows("temp", Near, 100)...)
+	rows = append(rows, madeRows("level", Near, 50)...)
+	sample := Sample(rows, SampleSize, 7)
+	families := []string{"updown", "temp", "level"}
+
+	noneHolds := checksOf(sample, func(int, Row) bool { return false })
+	problems := Score(sample, noneHolds).Problems(SampleSize, families)
+	if len(problems) != 1 || !strings.Contains(problems[0], "0 of 300 `near`") {
+		t.Fatalf("no `near` pair holds: %v", problems)
+	}
+
+	unsigned := checksOf(sample, func(int, Row) bool { return true })
+	unsigned[3].By, unsigned[9].By = "", "  "
+	problems = Score(sample, unsigned).Problems(SampleSize, families)
+	if len(problems) != 1 || !strings.Contains(problems[0], "2 answers name nobody") {
+		t.Fatalf("two answers without a checker: %v", problems)
+	}
+}
+
+// A volume that is no number of hundredths is said, not counted as nothing in silence.
+func TestTheVolumeShareSaysWhatItCouldNotRead(t *testing.T) {
+	kalshis := []Kalshi{
+		{Ticker: "KXA-1", Volume24h: "100.005"},
+		{Ticker: "KXA-2", Volume24h: "1e3"},
+		{Ticker: "KXA-3", Volume24h: "199.99"},
+		{Ticker: "KXA-4", Volume24h: "0.01"},
+		{Ticker: "KXA-5", Volume24h: ""},
+	}
+	share := VolumeShare(kalshis, []Row{{KalshiTicker: "KXA-3"}}, func(k Kalshi) string { return k.Volume24h }, nil)
+	if share.Markets != 5 || share.Unread != 2 || share.All != 20000 || share.Twin != 19999 || share.BasisPoints() != 10000 {
+		t.Fatalf("%+v, %d basis points", share, share.BasisPoints())
+	}
+	// 199.99 of 200.00 is 99.995%: 100.00% to the nearest hundredth, with the contracts as they are.
+	want := "100.00% (199.99 of 200.00 contracts, 1 of 5 markets). The volume of 2 markets could not be read and is in neither sum"
+	if got := share.String(); got != want {
+		t.Fatalf("printed %q, want %q", got, want)
+	}
+}
+
+// Kalshi writes the level that a short window has to beat into the event's title. For a series that is kept
+// shut, that title is a number nobody may see: the pair is not drawn, a row of it is described without a word,
+// and its volume is in no sum, with or without the flag.
+func TestNothingOfAMarketThatIsKeptShutLeavesTheList(t *testing.T) {
+	const start = 1798752600
+	shut := upDownKalshi("BTC", "KXBTC15M-27JAN021530-30", start, 15)
+	shut.EventTitle, shut.YesSubTitle, shut.Rules, shut.Volume24h = "BTC 15 min: the level is 12,345.67", "Above 12,345.67", "Above 12,345.67 at the end.", "5000.00"
+	five := upDownKalshi("BTC", "KXBTC5M-27JAN021530-30", start, 5)
+	five.EventTitle, five.Volume24h = "BTC 5 min: the level is 12,345.67", "3000.00"
+	open := upDownKalshi("ETH", "KXETH15M-27JAN021530-30", start, 15)
+	open.EventTitle, open.Volume24h = "ETH 15 min: the level is 765.43", "1000.00"
+	other := Kalshi{Ticker: "KXO-1", Volume24h: "1000.00"}
+	kalshis := []Kalshi{shut, five, open, other}
+	polys := []Poly{upDownPoly("btc", "0xb", start, 15), upDownPoly("btc", "0xf", start, 5), upDownPoly("eth", "0xe", start, 15)}
+	for i := range polys {
+		polys[i].Description = "Made-up words of Polymarket's market, with the level 12,345.67."
+	}
+
+	rows := run(t, polys, kalshis).Rows
+	// The rows stay: a row holds names and times, and the recorder needs the tokens.
+	if len(rows) != 6 {
+		t.Fatalf("rows %v", sides(rows))
+	}
+	for _, row := range rows {
+		if strings.Contains(row.Why+row.Differs, "12,345") {
+			t.Fatalf("a row holds the level: %+v", row)
+		}
+	}
+	drawn := Sample(rows, SampleSize, 7)
+	if len(drawn) != 1 || drawn[0].KalshiTicker != open.Ticker {
+		t.Fatalf("drawn %v: only the pair of the open series", sides(drawn))
+	}
+	for _, d := range Describe(rows, polys, kalshis) {
+		words := d.PolyEvent + d.PolyQuestion + d.PolyDescription + d.KalshiEvent + d.KalshiTitle + d.KalshiYesSubTitle + d.KalshiRules
+		if Sealed(d.Row.KalshiTicker) != (words == "") {
+			t.Fatalf("%s is described with %q", d.Row.KalshiTicker, words)
+		}
+	}
+	share := VolumeShare(kalshis, rows, func(k Kalshi) string { return k.Volume24h }, nil)
+	if share.Markets != 2 || share.All != 200000 || share.Twin != 100000 {
+		t.Fatalf("%+v: the volume of a series that is kept shut is counted", share)
+	}
+	for _, ticker := range []string{"KXEURUSD15M-27JAN021530-30", "KXUSDJPY15M-1", "KXGBPUSD15M-1", "KXUSDCAD15M-1", "KXAUDUSD15M-1", "KXBTC5M-1", "KXBTC15M-1"} {
+		if !Sealed(ticker) {
+			t.Errorf("%s is kept shut", ticker)
+		}
+	}
+	for _, ticker := range []string{"KXETH15M-1", "KXBTCD-27JAN0217-T20999.99", "KXBTC15MX-1", "BTC15M"} {
+		if Sealed(ticker) {
+			t.Errorf("%s is not kept shut", ticker)
+		}
 	}
 }

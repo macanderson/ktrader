@@ -517,7 +517,12 @@ export async function runHistory(
           addNightlyOdds(store, coinOfPlan(plan), saved, from, until, isOver),
         async (saved) => {
           if (!isBehind(plan))
-            await beginNightlyTrust(store, plan.series, savedDays(store, saved))
+            await beginNightlyTrust(
+              store,
+              plan.series,
+              savedDays(store, saved),
+              clock.now()
+            )
         }
       )
     }

@@ -75,7 +75,10 @@ interface Attempt {
 /** Reasons to get out at any price. The profit target is not one: it insists on its price. */
 type LeaveReason = Exclude<ExitReason, "target" | "result">
 
-/** The trade that is open. */
+/**
+ * The trade that is open. A rule that buys in turns has none while it holds: it gets one
+ * the moment it leaves at its stop line, and keeps it, so it never buys on that market again.
+ */
 interface Trade {
   readonly side: Side
   readonly since: number
@@ -398,10 +401,11 @@ function bidInstead(
 }
 
 /**
- * A rule that buys in turns and holds everything to the result. Each turn is
- * decided once, by the first look that shows a price and the odds. What is held
- * does not matter: when the other side is bought, the exchange sets the two off
- * against each other, which is worth the same as holding both.
+ * A rule that buys in turns. It holds everything to the result, unless it has a stop
+ * line (`leaveAtLine`). Each turn is decided once, by the first look that shows a
+ * price and the odds. What is held does not matter to a turn: when the other side is
+ * bought, the exchange sets the two off against each other, which is worth the same
+ * as holding both.
  */
 function takeTurn(
   rule: Rule,
@@ -418,6 +422,8 @@ function takeTurn(
   }
   if (spec.status !== "open" || ts >= spec.closeTs) return first
   if (orders.some(({ status }) => status !== "resting")) return first
+  const leaving = leaveAtLine(rule, first, view)
+  if (leaving !== null) return leaving
   const { attempt } = first.state
   const step =
     attempt === null
@@ -464,6 +470,65 @@ function takeTurn(
     { state: { ...decided, pausedUntil, attempt: next }, intents: [] },
     request
   )
+}
+
+/**
+ * What a rule that buys in turns does about its stop line. Null while it goes on
+ * buying: it has no line, it holds nothing, or the bid for what it holds is above the
+ * line. From the first look that finds the bid at the line or below it, the rule only
+ * sells: its orders go, everything it holds is sold as `manageTrade` sells after a
+ * stop, and no turn buys on this market again, whatever the price does. The memory
+ * says so twice: `trade` is set for good, and `entries` counts as all used up.
+ */
+/**
+ * Whether the stop line of a rule acts at this look: it holds something, and the bid for
+ * that is at the line or the sale is under way. The bot asks before it hides the prices
+ * of a turn that waits, because this sale waits for nothing.
+ */
+export function leavesAtLine(
+  { exit: { stopLine } }: Pick<Rule, "exit">,
+  { trade }: Pick<RuleState, "trade">,
+  view: MarketView
+): boolean {
+  if (stopLine === undefined || view.position.qty === 0) return false
+  if (trade !== null) return true
+  const bid = bestBid(view.position.qty > 0 ? "yes" : "no", view)
+  return bid !== null && bid <= priceFromCents(stopLine)
+}
+
+function leaveAtLine(
+  rule: Rule,
+  step: RuleStep,
+  view: MarketView
+): RuleStep | null {
+  const { stopLine } = rule.exit
+  if (stopLine === undefined) return null
+  const { ts, position, orders } = view
+  const { trade } = step.state
+  if (position.qty === 0) return trade === null ? null : step
+  const side = position.qty > 0 ? "yes" : "no"
+  const bid = bestBid(side, view)
+  const isReached = bid !== null && bid <= priceFromCents(stopLine)
+  if (trade === null && !isReached) return null
+  const now: Trade = trade ?? { side, since: ts, leaving: "stop", triedTs: 0 }
+  const state: RuleState = {
+    ...step.state,
+    // The turn under way is over: what its bid left is not bought.
+    attempt: null,
+    trade: now,
+    // So every turn after this one reads as one that the rule has no buy left for.
+    entries: Math.max(step.state.entries, rule.maxEntries),
+  }
+  const reason = LEAVE_WORDS.stop
+  // The rule's own orders have to go first, or the sale could meet them in the book.
+  const cleared = orders.reduce(
+    (soFar, order) => cancel(soFar, order, ts, reason),
+    { ...step, state }
+  )
+  if (bid === null) return cleared
+  const lowest = Math.max(1, bid - EXIT_SLIPPAGE)
+  const limit = onGrid(side, lowest, "up", view)
+  return sellNow(cleared, now, Math.abs(position.qty), limit, reason, view)
 }
 
 /**
@@ -673,9 +738,11 @@ function whyLeave(
   bid: Price | null,
   view: MarketView
 ): LeaveReason | null {
-  const { stop, beforeClose, after, onReversal } = rule.exit
+  const { stop, stopLine, beforeClose, after, onReversal } = rule.exit
   const { spec, ts } = view
   if (stop !== null && bid !== null && bid <= paid - priceFromCents(stop))
+    return "stop"
+  if (stopLine !== undefined && bid !== null && bid <= priceFromCents(stopLine))
     return "stop"
   if (beforeClose !== null && spec.closeTs - ts <= beforeClose * 1_000)
     return "before_close"

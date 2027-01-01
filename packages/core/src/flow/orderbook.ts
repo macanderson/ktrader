@@ -1,8 +1,11 @@
 /**
  * One market's order book, kept exact from a snapshot and the changes that
- * follow it. Safe in the browser.
+ * follow it. Safe in the browser. The one book of the socket, the recorder and
+ * the variables (`../variables`).
  */
-import type { Book, BookLevel, BookSide, Price, Qty } from "@ktrader/core"
+import type { Book, BookLevel } from "../market"
+import type { BookSide } from "../orders"
+import type { Price, Qty } from "../units"
 
 /** Price levels on the YES scale, in any order. */
 export type Levels = Iterable<readonly [Price, Qty]>

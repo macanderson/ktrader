@@ -12,6 +12,7 @@ import { runNights } from "@ktrader/live/jobs/nights"
 import { runSelfLearning } from "@ktrader/live/jobs/self-learning"
 import type { SelfLearningOrder } from "@ktrader/live/jobs/self-learning"
 import { createNightlyReader } from "@ktrader/live/nightly-numbers"
+import { readNightsState } from "@ktrader/live/nights"
 import { fakePast } from "@ktrader/live/testing/fake-past"
 import {
   indexDayOf,
@@ -74,17 +75,18 @@ async function jobsRun(store: DocumentStore, clock: Clock): Promise<void> {
   expect(report.state).toBe("up_to_date")
 }
 
-const documents = async (store: DocumentStore): Promise<string[]> =>
-  Promise.all(
-    [
-      `trust/${WINDOWS}`,
-      `trust/nightly/${WINDOWS}`,
-      "model/nights/BTC",
-      "jobs/nights",
-    ].map(async (name) =>
-      new TextDecoder().decode((await store.read(`${name}.json`))?.body)
-    )
+/** What was learned, byte by byte, and the note of the nights without `came`: when each one came is not the same for the two. */
+const documents = async (store: DocumentStore): Promise<unknown[]> => {
+  const { came: _, ...nights } = await readNightsState(store)
+  const learned = [
+    `trust/${WINDOWS}`,
+    `trust/nightly/${WINDOWS}`,
+    "model/nights/BTC",
+  ].map(async (name) =>
+    new TextDecoder().decode((await store.read(`${name}.json`))?.body)
   )
+  return [...(await Promise.all(learned)), nights]
+}
 
 it("stays up to date for a week without the web app, and leaves what its jobs would have made", async () => {
   const [store, untouched] = [await left(), await left()]
@@ -156,5 +158,11 @@ it("stays up to date for a week without the web app, and leaves what its jobs wo
   await jobsRun(store, clock)
   await jobsRun(untouched, clock)
   expect(await documents(store)).toEqual(await documents(untouched))
+  // The bot's server made each night in time. Without it a week of them came at once.
+  const heldUntil = async (of: DocumentStore) =>
+    (await readNightsState(of)).came?.BTC?.map((one) => one.heldUntil)
+  const last = Math.ceil(WEEK_LATER / DAY) * DAY
+  expect(await heldUntil(store)).toEqual([last - DAY, last])
+  expect(await heldUntil(untouched)).toEqual([night + DAY])
   expect(await standInFrom()).toEqual({ usual: {}, nightly: {}, nights: {} })
 })

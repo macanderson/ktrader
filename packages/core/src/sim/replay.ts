@@ -105,7 +105,7 @@ export interface ReplaySettings {
 export type Fit = (
   order: Pick<
     OrderRequest,
-    "clientId" | "ticker" | "book" | "price" | "qty" | "postOnly"
+    "clientId" | "ticker" | "book" | "price" | "qty" | "postOnly" | "reduceOnly"
   >,
   ts: number,
   held: Position,
@@ -236,9 +236,9 @@ export function startReplay(
   }
   const booked = nothingBooked()
   const books = openBooks(bars, fees, booked, ({ postOnly }) =>
-    // A rule that buys in turns only gets flat by buying the other side.
+    // A rule that buys in turns only gets flat by buying the other side, or at its stop line.
     inTurns
-      ? "reversal"
+      ? (run.state.trade?.leaving ?? "reversal")
       : ((postOnly ? null : run.state.trade?.leaving) ?? "target")
   )
   let sent = 0

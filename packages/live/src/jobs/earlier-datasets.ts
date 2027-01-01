@@ -7,7 +7,8 @@
  * So nothing is read here that somebody else is going to read: a series that learning goes
  * back through (`earlier-days.ts`) is left to it, and only the days behind it that it did
  * not keep are read. What is left are the coins that learning does not go back through, and
- * the hourly levels. Those cost ten times as much a day, so they come after all others.
+ * the hourly levels. The newest missing day of all datasets is next, so the one that
+ * reaches back least catches up first.
  *
  * It is as patient as learning's earlier days: it takes the lease only when nobody has it
  * or waits, gives it back after a turn (`TURN_MS`), and leaves it alone for a minute. A day
@@ -197,7 +198,7 @@ export async function fillEarlierDatasets(
     return reader
   }
 
-  /** The 15-minute series first, the newest day first among them. Null when nothing is left for this run. */
+  /** The newest day of all datasets, the levels last on the same day. Null when nothing is left for this run. */
   const findNext = async (): Promise<Next | null> => {
     const reached = await readEarlierDays(store)
     const open: Next[] = []
@@ -211,7 +212,7 @@ export async function fillEarlierDatasets(
       upDownOf(plan.series) === null ? 1 : 0
     return (
       open.toSorted(
-        (a, b) => isLevels(a) - isLevels(b) || b.dayEnd - a.dayEnd
+        (a, b) => b.dayEnd - a.dayEnd || isLevels(a) - isLevels(b)
       )[0] ?? null
     )
   }

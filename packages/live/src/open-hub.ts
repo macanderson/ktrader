@@ -18,6 +18,7 @@ import {
   credentialsFrom,
 } from "@ktrader/kalshi/sign"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
+import type { SocketOptions } from "@ktrader/kalshi/socket"
 
 import { systemClock } from "./clock"
 import type { Feed, OpenFeed } from "./feed"
@@ -100,6 +101,8 @@ export interface OpenHubOptions
   budget?: TokenBudget
   /** For a `clock` that goes by Kalshi's time: how the connection corrects it. See `ConnectionOptions.measure`. */
   measure?: ClockMeasure
+  /** Hears every change that Kalshi's live feed brings, for the variables. See `SocketOptions.onMarketEvent`. */
+  onMarketEvent?: SocketOptions["onMarketEvent"]
   /** Both are for networks that need a proxy. */
   agent?: Agent
   fetch?: typeof globalThis.fetch
@@ -113,6 +116,7 @@ export function openHub(options: OpenHubOptions): Hub {
     fetch,
     budget,
     measure,
+    onMarketEvent,
     ...rest
   } = options
   const { clock = systemClock, of = BITCOIN_15M } = options
@@ -141,6 +145,7 @@ export function openHub(options: OpenHubOptions): Hub {
     agent,
     now,
     measure,
+    onMarketEvent,
     // The coin's own index, and the news of this series and nothing else.
     index: of.coin.index,
     series: seriesWith(of),

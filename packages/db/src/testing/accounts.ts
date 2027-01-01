@@ -20,6 +20,7 @@ import {
   writeStatus,
 } from "../customer-bots"
 import { deleteWholeRun } from "../deleted-runs"
+import { registerExperiment } from "../experiments"
 import {
   saveAlerts,
   saveBotHistory,
@@ -38,7 +39,16 @@ import {
 import type { StoredSignal } from "../signals"
 import { type Operator, withAccount, withOperator } from "../tenancy"
 import type { AccountViewer } from "../viewer"
-import { fill, newsItem, NOW, order, RULE, run, trial } from "./samples"
+import {
+  experimentWish,
+  fill,
+  newsItem,
+  NOW,
+  order,
+  RULE,
+  run,
+  trial,
+} from "./samples"
 
 export const OPERATOR: Operator = { operatorId: "tester" }
 export const TYPE = "test-15m"
@@ -196,6 +206,7 @@ export async function fillAccount(db: Db, n: number): Promise<AccountViewer> {
       await saveSetting(tx, viewer, "theme", n, NOW)
       await saveRule(tx, viewer, { id: "rule", name: "", rule: RULE }, NOW)
       await recordTrial(tx, viewer, trial())
+      await registerExperiment(tx, viewer, experimentWish(), NOW)
       await saveBotHistory(tx, viewer, {
         run: run(),
         botId: "bot",

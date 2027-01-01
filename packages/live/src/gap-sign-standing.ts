@@ -10,6 +10,7 @@
  *
  * The numbers are worked out from Kalshi's prices: `readGapSigns` says who may get them.
  */
+import { daySignLine } from "@ktrader/core/watch/day-sign"
 import { alarmShare, isInDoubt } from "@ktrader/core/watch/e-detector"
 import type { DocumentStore } from "@ktrader/db"
 
@@ -81,11 +82,11 @@ export interface GapSignStanding {
   lastDay: string | null
   /** While it fills: the days with a reading that are kept for its past, and how many the past needs. Null otherwise. */
   pastFilled: { days: number; of: number } | null
-  /** By chance it rings once in so many days on average, and no more often (`DaySignRule.runLength`). */
+  /** By chance it is meant to ring once in so many days on average (`DaySignRule.runLength`). It can ring more often: `gap-sign-lean.ts` says why. */
   falseAlarmOnceInDays: number
   /** How far the level is on its way to the alarm, from 0 to 1, counted in doublings (`alarmShare`). */
   wayToAlarm: number
-  /** The level has reached the line of a run length ten times shorter (`isInDoubt`): a mark to look at, and no alarm. */
+  /** The level has reached a line ten times lower than that of the alarm (`isInDoubt`): a mark to look at, and no alarm. */
   inDoubt: boolean
   /** Days whose evidence went in. */
   daysCounted: number
@@ -154,8 +155,8 @@ export function gapSignStanding(
         ? { days: state?.fill.length ?? 0, of: rule.sign.fillDays }
         : null,
     falseAlarmOnceInDays: rule.sign.runLength,
-    wayToAlarm: detector ? alarmShare(detector, rule.sign.runLength) : 0,
-    inDoubt: detector ? isInDoubt(detector, rule.sign.runLength) : false,
+    wayToAlarm: detector ? alarmShare(detector, daySignLine(rule.sign)) : 0,
+    inDoubt: detector ? isInDoubt(detector, daySignLine(rule.sign)) : false,
     daysCounted: state?.sign.counted ?? 0,
     daysRefused: state?.sign.refused ?? 0,
     unreadDays: saved ? gapSignUnreadDays(plan, saved) : 0,
@@ -182,7 +183,7 @@ export const gapSignStandings = (
 
 export interface WatchStanding {
   /**
-   * How many false alarms a year all signs together may give, and among how many signs the
+   * How many false alarms a year all signs together aim at, and among how many signs the
    * watch job last divided that: one half among the gap signs (`signs`), the other among
    * those that read the bots (`resultSigns`). From "watch/state.json".
    */

@@ -12,7 +12,7 @@
  * every market of its family has a fresh book and its trades are flowing.
  */
 import { formatPriceWire, formatQtyWire } from "@ktrader/core"
-import { LiveBook } from "@ktrader/kalshi/orderbook"
+import { LiveBook } from "@ktrader/core/flow/orderbook"
 import {
   asRow,
   readLevels,

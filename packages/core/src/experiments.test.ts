@@ -1,0 +1,178 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  type Experiment,
+  experimentAfter,
+  experimentFingerprint,
+  type ExperimentIdentity,
+  mergeExperimentLinks,
+  sameVariationKeys,
+} from "./experiments"
+import { sha256 } from "./strategy/sha256"
+
+/** Made up. No experiment of ktrader is in this repository. */
+const IDENTITY: ExperimentIdentity = {
+  subject: "sample-rule",
+  variation: { exit: "bid<=65", delaySeconds: 1, sells: true },
+  data: { source: "made-up books", from: "2026-11-01", to: null },
+}
+
+describe("experimentFingerprint", () => {
+  it("is the SHA-256 of the subject, the variation and the data with their keys in order", () => {
+    expect(experimentFingerprint(IDENTITY)).toBe(
+      sha256(
+        '{"data":{"from":"2026-11-01","source":"made-up books","to":null},"subject":"sample-rule","variation":{"delayseconds":1,"exit":"bid<=65","sells":true}}'
+      )
+    )
+    expect(experimentFingerprint(IDENTITY)).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("is the same for the same content in another order of keys", () => {
+    expect(
+      experimentFingerprint({
+        data: { to: null, from: "2026-11-01", source: "made-up books" },
+        variation: { sells: true, delaySeconds: 1, exit: "bid<=65" },
+        subject: "sample-rule",
+      })
+    ).toBe(experimentFingerprint(IDENTITY))
+  })
+
+  it("takes no notice of capitals or of spaces around a text", () => {
+    expect(
+      experimentFingerprint({
+        subject: " Sample-Rule ",
+        variation: { " Exit": " BID<=65", DelaySeconds: 1, sells: true },
+        data: { source: "Made-up books ", from: "2026-11-01", to: null },
+      })
+    ).toBe(experimentFingerprint(IDENTITY))
+  })
+
+  it.each<[string, ExperimentIdentity]>([
+    ["subject", { ...IDENTITY, subject: "other-rule" }],
+    [
+      "value of the variation",
+      { ...IDENTITY, variation: { ...IDENTITY.variation, delaySeconds: 2 } },
+    ],
+    [
+      "kind of a value",
+      { ...IDENTITY, variation: { ...IDENTITY.variation, delaySeconds: "1" } },
+    ],
+    [
+      "key of the variation",
+      { ...IDENTITY, variation: { ...IDENTITY.variation, hours: "all" } },
+    ],
+    ["source", { ...IDENTITY, data: { ...IDENTITY.data, source: "trades" } }],
+    ["first day", { ...IDENTITY, data: { ...IDENTITY.data, from: null } }],
+    ["last day", { ...IDENTITY, data: { ...IDENTITY.data, to: "2026-11-30" } }],
+  ])("is another one for another %s", (_, other) => {
+    expect(experimentFingerprint(other)).not.toBe(
+      experimentFingerprint(IDENTITY)
+    )
+  })
+
+  it("does not change with the order of two keys that differ only in capitals", () => {
+    expect(
+      experimentFingerprint({ ...IDENTITY, variation: { a: 1, A: 2 } })
+    ).toBe(experimentFingerprint({ ...IDENTITY, variation: { A: 2, a: 1 } }))
+  })
+})
+
+it("names the keys of a variation that differ only in capitals or spaces", () => {
+  expect(sameVariationKeys(IDENTITY.variation)).toEqual([])
+  expect(sameVariationKeys({ exit: 1, "Exit ": 2, delay: 3 })).toEqual([
+    "exit",
+    "Exit ",
+  ])
+})
+
+describe("mergeExperimentLinks", () => {
+  it("unites the lists without a second copy, and keeps the order", () => {
+    expect(
+      mergeExperimentLinks(
+        { pullRequests: ["a", "b"], runs: ["r1"] },
+        { pullRequests: ["b", "c"], runs: ["r1"] }
+      )
+    ).toEqual({ pullRequests: ["a", "b", "c"], runs: ["r1"] })
+  })
+
+  it("lets a new issue or path take the place of the old one, and keeps what was not sent", () => {
+    expect(
+      mergeExperimentLinks(
+        { issue: "old", notes: "notes/a.md" },
+        { issue: "new", runs: ["r1"] }
+      )
+    ).toEqual({ issue: "new", notes: "notes/a.md", runs: ["r1"] })
+    expect(mergeExperimentLinks({ issue: "old" }, {})).toEqual({ issue: "old" })
+    expect(Object.keys(mergeExperimentLinks({}, {}))).toEqual([])
+  })
+})
+
+describe("experimentAfter", () => {
+  const PLANNED: Experiment = {
+    ...IDENTITY,
+    id: "sample-exit-65",
+    title: "A sample",
+    question: "Does it earn?",
+    hypothesis: "It earns more than 1 cent a contract.",
+    fingerprint: experimentFingerprint(IDENTITY),
+    status: "planned",
+    verdict: null,
+    result: null,
+    luck: null,
+    links: { issue: "issue-1" },
+    createdTs: 1_000,
+    updatedTs: 1_000,
+  }
+
+  it("changes what was sent and keeps the rest", () => {
+    expect(experimentAfter(PLANNED, { status: "running" }, 2_000)).toEqual({
+      ok: true,
+      experiment: { ...PLANNED, status: "running", updatedTs: 2_000 },
+    })
+    const done = experimentAfter(
+      PLANNED,
+      {
+        status: "done",
+        verdict: "fails",
+        result: "It lost 2 cents a contract.",
+        luck: "One in three.",
+        links: { runs: ["run-1"] },
+      },
+      3_000
+    )
+    expect(done).toEqual({
+      ok: true,
+      experiment: {
+        ...PLANNED,
+        status: "done",
+        verdict: "fails",
+        result: "It lost 2 cents a contract.",
+        luck: "One in three.",
+        links: { issue: "issue-1", runs: ["run-1"] },
+        updatedTs: 3_000,
+      },
+    })
+    // A later change that names only the status keeps the verdict and the result.
+    if (!done.ok) throw new Error("not done")
+    expect(
+      experimentAfter(done.experiment, { status: "done" }, 4_000)
+    ).toMatchObject({ ok: true, experiment: { verdict: "fails" } })
+  })
+
+  it("says what an experiment that is done still lacks", () => {
+    expect(experimentAfter(PLANNED, { status: "done" }, 2_000)).toEqual({
+      ok: false,
+      missing: ["verdict", "result"],
+    })
+    expect(
+      experimentAfter(PLANNED, { status: "done", verdict: "passes" }, 2_000)
+    ).toEqual({ ok: false, missing: ["result"] })
+    expect(
+      experimentAfter(PLANNED, { status: "done", result: "It earned." }, 2_000)
+    ).toEqual({ ok: false, missing: ["verdict"] })
+    // Only an experiment that is done needs them.
+    expect(experimentAfter(PLANNED, { status: "abandoned" }, 2_000).ok).toBe(
+      true
+    )
+  })
+})

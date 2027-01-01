@@ -357,7 +357,7 @@ jobs:
             tf "$root" validate
             tf "$root" test
           done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh .github/checks/tape-*.sh
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh .github/checks/tape-*.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
 
@@ -411,6 +411,56 @@ jobs:
           go vet ./...
           go test -race ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
+
+  lake-past:
+    name: The walk through Kalshi's past trades and candles
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # The tests of apps/lake/past/sql run in a real ClickHouse of this version.
+      CLICKHOUSE_VERSION: 26.12.13.5
+      CLICKHOUSE_SHA512: b2667c708fda384fe01ca5def8c2a8f42820dc09a2aa1d57ea968fe5baac2e149597bc03bb8bc6f1ee48a1f1a72b145f01aa15d91b3eafa83daa3b5703dd388b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: ClickHouse, from its official packages
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/clickhouse.tgz" \
+            "https://packages.clickhouse.com/tgz/stable/clickhouse-common-static-$CLICKHOUSE_VERSION-amd64.tgz"
+          echo "$CLICKHOUSE_SHA512  $RUNNER_TEMP/clickhouse.tgz" | sha512sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/clickhouse.tgz" --directory "$RUNNER_TEMP"
+          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$CLICKHOUSE_VERSION/usr/bin/clickhouse" >> "$GITHUB_ENV"
+      # go.mod names the version of Go, and the installed one fetches it.
+      - name: Formatted, vetted, tested
+        working-directory: apps/lake/past
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+          go mod verify
+          go vet ./...
+          go test -race ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/past
+  
+  lake:
+    name: The lake turns every recorded line into a row and back
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # One version of ClickHouse for the test and the server: clickhouse-version.txt
+      # names it, and the hash of its file from ClickHouse's own packages.
+      - name: ClickHouse, the version that the lake names
+        run: |
+          read -r version hash < apps/lake/sql/clickhouse-version.txt
+          file="clickhouse-common-static-$version-amd64.tgz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$RUNNER_TEMP/$file" "https://packages.clickhouse.com/tgz/stable/$file"
+          echo "$hash  $RUNNER_TEMP/$file" | sha512sum --check --quiet
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
+          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
+      - run: node --test "apps/lake/sql/*.test.mjs"
+      - run: node --test "apps/lake/door/*.test.mjs"
 
   bot-image:
     name: The bot's image
@@ -516,7 +566,8 @@ jobs:
       - widgets
       - lake-server
       - lake-reference
-      - widgets
+      - lake-past
+      - lake
       - bot-image
       - engine-image
       - stream-image
