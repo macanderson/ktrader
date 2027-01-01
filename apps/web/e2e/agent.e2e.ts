@@ -350,7 +350,9 @@ test("keeps several keys in the order in which they are used, each with its own 
   await page
     .getByLabel("API key", { exact: true })
     .fill("made-up-key-0123456789")
-  await expect(page.getByLabel("When it is used")).toHaveValue("first")
+  await expect(page.getByLabel("When it is used", { exact: true })).toHaveValue(
+    "first"
+  )
   await page.getByRole("button", { name: "Save" }).click()
   await expect(page.getByText("Saved. It works.")).toBeVisible()
   await expect(rows).toHaveCount(2)
@@ -388,7 +390,7 @@ test("says when a provider refused a key, and what it said", async ({
     ROUTER
   )
   await page.goto("/settings/agent?practice")
-  await expect(page.getByText(`Refused on`)).toContainText(text)
+  await expect(page.getByText("Refused on")).toContainText(text)
 })
 
 test("takes any other provider with its address, its model and its effort", async ({
