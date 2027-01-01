@@ -66,7 +66,8 @@ So a loss of the database is no reason to stop a bot. A bot is stopped only to p
 
 ## The database
 
-A shell on its server: `terraform/live/data/README.md`. Every time is UTC.
+A shell on its server: `terraform/live/data/README.md`. Every time is UTC. When the server does not know `ktrader-restore`, it
+runs an older `server/`: "Change what runs there" in that file brings the newer one, without a restart of Postgres.
 
 ### Rows were deleted or overwritten, or a migration was wrong
 
@@ -124,13 +125,16 @@ aws ec2 modify-instance-attribute --region us-east-2 --no-disable-api-terminatio
 terraform/run.sh data apply -replace=aws_instance.database
 ```
 
-The new machine takes the disk, and the name `db.ktrader.internal` leads to it. `commit` in `main.tf` says which
-`server/` it installs. Nothing is lost, and no client needs a change.
+Run them on the newest `main`, and first look that `bash .github/checks/database-commit.sh` passes there. The new machine
+installs the `server/` of the `commit` in `main.tf`, not the one of your checkout, and an old one knows no restore: on
+an empty disk it makes an empty database. The check compares the two, and says what to do when they differ.
+
+The new machine takes the disk, and the name `db.ktrader.internal` leads to it. Nothing is lost, and no client needs a change.
 
 ### The disk is lost
 
 Terraform makes a new disk when the old one is gone from AWS. When it is there and damaged, let Terraform forget it
-first, so that it stays for a look: `terraform/run.sh data state rm aws_ebs_volume.database`. Then the two commands above.
+first, so that it stays for a look: `terraform/run.sh data state rm aws_ebs_volume.database`. Then the check and the two commands above.
 
 The new machine finds an empty disk and a backup in S3, and brings back everything that reached S3 before it starts
 (`server/install.sh`). It never starts an empty database in its place: when S3 does not answer, it ends and says so, and

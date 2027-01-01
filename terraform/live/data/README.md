@@ -27,7 +27,9 @@ sudo systemctl start ktrader-backup             # one more now
 sudo systemctl start ktrader-restore-test       # try the newest
 ```
 
-**Change what runs there:** merge it, put the commit into `commit` in `main.tf`, and on the machine:
+**Change what runs there:** commit the change of `server/`, put that commit into `commit` in `main.tf`, and commit again in
+the same pull request. `.github/checks/database-commit.sh` fails when a new machine would install another `server/`. GitHub
+serves a commit of a pull request also after a squash. Once it is merged, on the machine:
 
 ```bash
 cd /opt/ktrader && sudo git fetch -q --depth 1 https://github.com/macanderson/ktrader.git <commit> &&
