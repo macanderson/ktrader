@@ -8,12 +8,13 @@
 //
 //	LAKE_SEALED         the list of the series that are kept shut, a file of macanderson/ktrader-data.
 //	                    Not named: /etc/ktrader/sealed.tsv. Without the file nothing runs but `health`
+//	LAKE_LOCK           the file whose lock `load` and `rebuild` hold, so that one of them runs: lock.go
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
 // stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
 // tables.go the databases, tables and views. window.go which days lie on the fast disk. load.go a file's way into the lake, step by step,
 // and what a start finds of a loader that was killed. pass.go what one round lists and does.
-// rebuild.go, check.go, health.go the other three commands. clickhouse.go the one way to
+// rebuild.go, check.go, health.go the other three commands. lock.go one writer at a time. clickhouse.go the one way to
 // ClickHouse. raw.go a file that a crash cut off.
 //
 // The loader holds no AWS key and reads no bucket itself: ClickHouse does, with the machine's
@@ -50,6 +51,8 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -83,6 +86,8 @@ type settings struct {
 	fastDays, fastBookDays int
 	// The file with the list of the series that are kept shut: seal.go.
 	sealed string
+	// The file whose lock `load` and `rebuild` hold: lock.go.
+	lock string
 }
 
 // url gives an object's address in the form that ClickHouse's settings tie the role to
@@ -93,6 +98,8 @@ func (s settings) url(bucket, key string) string {
 	}
 	return fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", bucket, s.region, key)
 }
+
+var notInAName = regexp.MustCompile(`[^A-Za-z0-9]+`)
 
 func number(name string, fallback, least int) (int, error) {
 	value := os.Getenv(name)
@@ -117,6 +124,10 @@ func readSettings() (settings, error) {
 	if set.sealed = os.Getenv("LAKE_SEALED"); set.sealed == "" {
 		// Where the server has it: terraform/live/lake/README.md.
 		set.sealed = "/etc/ktrader/sealed.tsv"
+	}
+	if set.lock = os.Getenv("LAKE_LOCK"); set.lock == "" {
+		// One for each ClickHouse. The server names its own, because its units have a /tmp of their own.
+		set.lock = filepath.Join(os.TempDir(), "ktrader-lake-"+strings.Trim(notInAName.ReplaceAllString(set.clickhouseURL, "-"), "-")+".lock")
 	}
 	var missing []string
 	for name, value := range map[string]string{
@@ -193,6 +204,13 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return problem
 	}
 	l.sealFile = set.sealed
+	if len(args) == 1 && (args[0] == "load" || args[0] == "rebuild") {
+		release, err := onlyOne(set.lock)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	switch {
 	case args[0] == "load" && len(args) == 1:
 		return l.run(ctx)
@@ -230,9 +248,10 @@ func main() {
 
 // exit gives the number that the program ends with, and what it says last.
 // 0 well, or stopped as asked. 1 the check differs, health is not well, or the command failed.
-// 2 a wrong command. 78 a wrong setting: systemd does not start the program again then.
+// 2 a wrong command. 75 another loader or rebuild runs. 78 a wrong setting: systemd does not start the program again then.
 func exit(ctx context.Context, err error) (code int, said string) {
 	var setting wrongSetting
+	var other busy
 	switch {
 	case err == nil, errors.Is(err, context.Canceled) && ctx.Err() != nil:
 		return 0, ""
@@ -240,6 +259,8 @@ func exit(ctx context.Context, err error) (code int, said string) {
 		return 2, err.Error()
 	case errors.As(err, &setting):
 		return 78, "lake: a wrong setting: " + setting.said
+	case errors.As(err, &other):
+		return 75, "lake: " + other.said
 	case errors.Is(err, differs), errors.Is(err, unwell):
 		return 1, ""
 	}
