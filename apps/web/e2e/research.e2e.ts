@@ -37,6 +37,10 @@ test("the experiments are listed, filtered and opened", async ({ page }) => {
 
   await main.getByRole("link", { name: "Sell the sample rule early" }).click()
   const one = seen(page.getByRole("main"))
+  // The list has the same texts, and is there until the page has come.
+  await expect(
+    one.getByRole("heading", { level: 2, name: "Sell the sample rule early" })
+  ).toBeVisible()
   await expect(one.getByText("1 in 50, after 4 versions.")).toBeVisible()
   await expect(one).toContainText("The half with quiet days did as well")
   await expect(one).toContainText("Held up")
