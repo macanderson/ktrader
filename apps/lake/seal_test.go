@@ -13,38 +13,42 @@ import (
 
 // A made-up list in the form of the real one, which is a file of macanderson/ktrader-data and
 // stands nowhere in this repository.
-const madeUpList = `# A comment, and an empty line after it.
-
-series	from	opens_when	source
-KXMADEUP15M	2028-03-01T00:00:00Z	a made-up test has run	a made-up plan
-KXMADEUPB*	2028-03-01T00:00:00Z	a made-up test has run	the same made-up plan
-KXMADEUPFX15M	2028-06-30T21:00:00Z	another made-up plan has read its last look	another made-up plan
-`
+// The made-up list and its cases are the files that every program which sorts rows by the list
+// is tried with: `ask/made-up-sealed.tsv` and `ask/made-up-sealed-cases.tsv`.
+var madeUpList = func() string {
+	text, err := os.ReadFile("ask/made-up-sealed.tsv")
+	if err != nil {
+		panic(err)
+	}
+	return string(text)
+}()
 
 // A ticker, a moment and whether the made-up list shuts a row of that market at that moment.
-var madeUpCases = []struct {
+type madeUpCase struct {
 	ticker, moment string
 	shut           bool
-}{
-	{"KXMADEUP15M-28FEB292345-45", "2028-02-29T23:59:59.999Z", false},
-	{"KXMADEUP15M-28MAR010015-15", "2028-03-01T00:00:00.000Z", true},
-	{"KXMADEUP15M-30JAN010015-15", "2030-01-01T00:00:01.000Z", true},
-	// A series that is one letter shorter or longer than a line without `*` is another series.
-	{"KXMADEUP15-28MAR010015-15", "2028-03-01T00:00:00.000Z", false},
-	{"KXMADEUP15MX-28MAR010015-15", "2028-03-01T00:00:00.000Z", false},
-	{"KXMADEUPA15M-28MAR010015-15", "2028-03-01T00:00:00.000Z", false},
-	// A line with `*`: every series that begins so, the beginning itself too.
-	{"KXMADEUPBD-28FEB2923-T99999.99", "2028-02-29T23:00:00.000Z", false},
-	{"KXMADEUPBD-28MAR0101-T99999.99", "2028-03-01T00:30:00.000Z", true},
-	{"KXMADEUPBMAXY-30-B200000", "2030-01-01T00:00:00.000Z", true},
-	{"KXMADEUPB", "2028-03-01T00:00:00.000Z", true},
-	{"KXMADEUP-28MAR0101", "2028-03-01T00:30:00.000Z", false},
-	{"KXMADEUP-30JAN01-T1", "2030-01-01T00:00:01.000Z", false},
-	{"KXMADEUPFX15M-28JUN301600-00", "2028-06-30T20:59:59.999Z", false},
-	{"KXMADEUPFX15M-28JUN301615-15", "2028-06-30T21:00:00.000Z", true},
-	{"KXMADEUPFX15M-30JAN051530-30", "2030-01-05T20:20:00.000Z", true},
-	{"KXMADEUPFX-30JAN0517-T1.05", "2030-01-05T20:20:00.000Z", false},
 }
+
+var madeUpCases = func() (cases []madeUpCase) {
+	text, err := os.ReadFile("ask/made-up-sealed-cases.tsv")
+	if err != nil {
+		panic(err)
+	}
+	for _, line := range strings.Split(string(text), "\n") {
+		fields := strings.Split(line, "\t")
+		if strings.HasPrefix(line, "#") || line == "" || fields[0] == "ticker" {
+			continue
+		}
+		if len(fields) != 3 || (fields[2] != "yes" && fields[2] != "no") {
+			panic("ask/made-up-sealed-cases.tsv: a line that is no case: " + line)
+		}
+		cases = append(cases, madeUpCase{fields[0], fields[1], fields[2] == "yes"})
+	}
+	if len(cases) < 16 {
+		panic("ask/made-up-sealed-cases.tsv has fewer cases than it had")
+	}
+	return cases
+}()
 
 func listFile(t *testing.T, text string) string {
 	t.Helper()

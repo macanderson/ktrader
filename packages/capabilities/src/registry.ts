@@ -1351,7 +1351,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: the bankroll, the share of the Kelly stake, the largest trade, how many false alarms a year the watch aims at, and whether it mails a doubt. defaults has what goes for one that is not saved.",
+      "The settings kept in the account: how many false alarms a year the watch aims at, and whether a sign in doubt sends a mail. defaults has what goes for one that is not saved.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1359,31 +1359,11 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, the share of the Kelly stake that they take, the largest trade, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
+      "Changes how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
-        bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
-        risk: z
-          .enum(["careful", "standard"])
-          .optional()
-          .describe(
-            "An older way to say the share of the Kelly stake: careful is 5 percent, standard is 10."
-          ),
-        kellySharePercent: z
-          .number()
-          .min(0.01)
-          .max(MOST.dollars)
-          .optional()
-          .describe("100 is the whole Kelly stake, 50 is half of it."),
-        maxTradeDollars: z
-          .number()
-          .min(0.01)
-          .max(MOST.dollars)
-          .nullable()
-          .optional()
-          .describe("A larger trade is cut to this. Null for no cap."),
         falseAlarms: z
           .enum(FALSE_ALARM_CHOICES)
           .optional()
@@ -1393,19 +1373,15 @@ export const CAPABILITIES = {
         mailWhenInDoubt: z.boolean().optional(),
       })
       .refine(
-        (given) => Object.keys(given).length > 0,
+        ({ falseAlarms, mailWhenInDoubt }) =>
+          falseAlarms !== undefined || mailWhenInDoubt !== undefined,
         "Give at least one setting."
-      )
-      .refine(
-        ({ risk, kellySharePercent }) =>
-          risk === undefined || kellySharePercent === undefined,
-        "Give risk or kellySharePercent, not both."
       ),
   }),
   agent_settings_read: capability({
     title: "Read which model answers",
     description:
-      "Which provider, model and effort answer for the agent, which providers have a key, and Anthropic's models with the efforts that each takes. Never a key.",
+      "The keys that pay for the agent's models, in the order in which they are used, each with its provider, model and effort, and when the provider last refused it. The first one answers, and the next one steps in when a key is used up or a provider is down. Also Anthropic's models with the efforts that each takes. Never a key itself.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1413,15 +1389,19 @@ export const CAPABILITIES = {
   agent_settings_save: capability({
     title: "Change which model answers",
     description:
-      "Changes the provider, model or effort that answer for the agent, from the next message on. The provider needs a key already: the owner enters one in the settings, under Agent. Never ask for a key in a conversation.",
+      "Changes the model or the effort that go with one of the agent's keys, or the order in which the keys are used, from the next message on. The owner enters and removes keys in the settings, under Agent. Never ask for a key in a conversation.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
-        provider: z
-          .enum(["anthropic", "openrouter", "other"])
+        id: z
+          .string()
+          .min(1)
+          .max(100)
           .optional()
-          .describe("Left out: the one that answers now."),
+          .describe(
+            "The id of the key, from agent_settings_read. Left out: the one that is used first."
+          ),
         model: z
           .string()
           .regex(/^[!-~]{1,200}$/)
@@ -1434,10 +1414,17 @@ export const CAPABILITIES = {
           .nullable()
           .optional()
           .describe("Null for a model that takes none."),
+        order: z
+          .array(z.string().min(1).max(100))
+          .min(1)
+          .optional()
+          .describe(
+            "Ids of keys, the one to use first at the front. Those left out follow as they were."
+          ),
       })
       .refine(
-        ({ provider, model, effort }) =>
-          provider !== undefined || model !== undefined || effort !== undefined,
+        ({ model, effort, order }) =>
+          model !== undefined || effort !== undefined || order !== undefined,
         "Give at least one setting."
       ),
   }),

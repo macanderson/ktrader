@@ -69,6 +69,14 @@ func (l *loader) rebuild(ctx context.Context) error {
 			}
 		}
 	}
+	// Every fast table holds its window whole now, and the start below has nothing to fill.
+	var all []table
+	for _, s := range l.sources {
+		all = append(all, s.tables...)
+	}
+	if err := l.noteFastFrom(ctx, all); err != nil {
+		return err
+	}
 	if err := l.ensure(ctx); err != nil {
 		return err
 	}

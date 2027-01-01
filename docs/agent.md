@@ -9,7 +9,7 @@ One guard binds it: it cannot send money to anybody else.
 flowchart LR
   panel["Panel in the web app"] -->|message| turn["/api/agent/turn"]
   turn <-->|"loop: what to do next"| stella["Stella server"]
-  turn -->|"one model, one effort"| provider["Anthropic, OpenRouter<br/>or another provider"]
+  turn -->|"the first key that answers, with its model and effort"| provider["Anthropic, OpenRouter<br/>or another provider"]
   turn --> invoke
   mcp["/api/mcp"] --> invoke
   http["/api/capabilities"] --> invoke
@@ -180,9 +180,13 @@ beside `handlers.ts` do the work of the four.
 
 ## Which model answers
 
-One model of one provider, with one effort, answers every message. Nothing else steps in for it: when
-it cannot answer, the panel says why. Until somebody changes it, that is the newest Opus at
-Anthropic with medium effort.
+The owner keeps a list of keys. Each has a provider, a model and an effort of its own, and a provider can
+have several. The first key that can be opened answers. When its provider refuses it (credit used up, key
+withdrawn) or stays down after a second try, the next one answers the rest of the turn
+(`packages/agent/src/turn.ts`). A request that the provider calls wrong moves nothing on: the next one
+would get the same request. The next turn starts with the first key again, so one with new credit is back
+in use by itself. A refusal is kept in `agent/<account>/refusals.json` and shown beside the key until it
+answers again. A new key starts with the newest Opus at medium effort.
 
 | Provider   | API                                  | Model                                                                  | Effort               |
 | ---------- | ------------------------------------ | ---------------------------------------------------------------------- | -------------------- |
@@ -191,12 +195,14 @@ Anthropic with medium effort.
 | Another    | Either one, at an `https://` address | One name, as the provider writes it                                    | One, or none is sent |
 
 - **Where it is chosen.** Settings, Agent (`/settings/agent`), or the capability `agent_settings_save`.
-  `server/agent/provider.ts` keeps it in `agent/<account>/provider.json`.
+  `server/agent/credentials.ts` keeps the list in `agent/<account>/credentials.json`, and reads the older
+  `provider.json` until the first change. The capability changes model, effort and order, and no key.
 - **For each message.** At Anthropic, and only there, two lists below the message pick another model and
   effort. They belong to the conversation. A new one starts with the settings.
 - **The newest version.** The list of models comes from Anthropic and is kept for an hour, so a new
   version answers without a change here. `KNOWN_CLAUDES` in `claude.ts` stands in while there is no key.
-- **The key.** One saved in the app goes before one in the environment. It is locked with
+- **The key.** Those in the environment stand in the list too. They can be moved and get a model, and they
+  leave the list with their variable. One saved in the app is locked with
   `OWNER_ACCESS_KEY` before it is stored (`server/agent/key.ts`), and opens for one account and one
   server only: another address needs the key again. When `OWNER_ACCESS_KEY` changes, enter it again. Only
   the page of the owner can save one. It is no input of a capability, because the log of changes
@@ -204,7 +210,7 @@ Anthropic with medium effort.
 - **The cost.** Each answer shows its model, and its cost where that is known: OpenRouter says it, and
   `costOf` knows Anthropic's prices. A message stops at `AGENT_TURN_LIMIT_USD`, where an answer without a
   known cost counts as its tokens at the dearest price that is known (`purse.ts`).
-- **The shepherd** asks the same model with the same effort. What one of its wakes may cost is a
+- **The shepherd** asks the same keys in the same order, with the same models and efforts. What one of its wakes may cost is a
   setting of its own (`docs/jobs.md`, "The shepherd's job").
 - OpenRouter is told not to use a provider that keeps or trains on what it is sent.
 - **What providers do differently** is in `fieldsFor` in `openai.ts`, and nowhere else.
@@ -220,14 +226,14 @@ Anthropic with medium effort.
    | ------------------------- | ------------------------------------------------------------------------------- |
    | `STELLA_URL`              | The address of Stella's server, with `https://`                                 |
    | `STELLA_TOKEN`            | Its password. `apps/stella/README.md` says how to read it                       |
-   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, when none is saved in the settings                |
+   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, in the list beside those saved in the settings    |
    | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                               |
    | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
    | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                      |
    | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2` |
    | `SHEPHERD_RESEARCH_HOURS` | Optional. Hours between two turns of its research, like `4`. None without it    |
 
-   Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
+   Then open Settings, Agent, press Add a key, enter it and press Save. It asks the model for one
    word and says whether that worked.
 
 3. **Another agent, over MCP.** The address is `https://<your ktrader>/api/mcp`, or

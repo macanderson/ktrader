@@ -20,19 +20,15 @@ const DEVICE =
 
 /** The capability and its field that change a setting, or a sentence that says why there is none. */
 const SETTINGS: Record<string, [CapabilityName, string] | string> = {
-  bankroll: ["settings_save", "bankrollDollars"],
-  risk: ["settings_save", "kellySharePercent"],
-  maxTrade: ["settings_save", "maxTradeDollars"],
   watchFalseAlarms: ["settings_save", "falseAlarms"],
   watchTellsDoubt: ["settings_save", "mailWhenInDoubt"],
-  "agent-provider": ["agent_settings_save", "provider"],
+  "agent-keys": ["agent_settings_save", "order"],
   sound: DEVICE,
   notifications: DEVICE,
   backgroundAlerts: DEVICE,
   botAlerts: DEVICE,
   theme: DEVICE,
   "alert-test": "It plays a sound on the device in front of the person.",
-  "most-at-risk": "It only shows what the settings above it come to.",
   avatar: "It only shows who is signed in.",
   name: "It only shows who is signed in.",
 }

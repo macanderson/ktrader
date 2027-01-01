@@ -35,12 +35,12 @@ import {
   ACCOUNT_KEYS,
   DEFAULT_SETTINGS,
   pickSettings,
-  type Settings,
 } from "../../lib/settings/values"
 import { readDeletedStrategies } from "../../app/strategies/deleted"
 import { missingSettings } from "../../lib/setup"
 
-import { readAgent, showAgent } from "../agent/provider"
+import { readCredentials } from "../agent/credentials"
+import { showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
 import { plainCapture } from "./capture"
@@ -80,23 +80,7 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   openDb: tools.openDb,
 })
 
-/** A share of the Kelly stake, which the settings keep in hundredths of a percent. */
-const inKellyPercent = (share: number): number => share / 100
-/** Settings of the account under the names and in the units that `settings_read` tells them in. */
-const plainSettings = ({
-  bankroll,
-  risk,
-  maxTrade,
-  ...others
-}: Partial<Settings>) => ({
-  ...others,
-  ...(bankroll !== undefined && { bankrollDollars: inDollars(bankroll) }),
-  ...(risk !== undefined && { kellySharePercent: inKellyPercent(risk) }),
-  // Null is no cap.
-  ...(maxTrade !== undefined && {
-    maxTradeDollars: inDollars(maxTrade || null),
-  }),
-})
+const DEFAULTS_NOTE = `A setting that is not listed has its default: the watch aims at one false alarm a year, and sends no mail when a sign is only in doubt.`
 
 const plainBooks = (
   books: Extract<BooksReading, { state: "ready" }>,
@@ -449,25 +433,23 @@ export const recordReaders: Pick<
     const { storage, values } = answer.value
     return yes({
       storage,
-      saved: plainSettings(values),
-      defaults: plainSettings(pickSettings(DEFAULT_SETTINGS, ACCOUNT_KEYS)),
-      note: "A setting that is not under saved has its default. maxTradeDollars is null for no cap on a trade.",
+      saved: values,
+      defaults: pickSettings(DEFAULT_SETTINGS, ACCOUNT_KEYS),
+      note: DEFAULTS_NOTE,
     })
   },
 
   async agent_settings_read(_, { viewer, tools }) {
-    const { used, providers, claudes, isLive, lacks } = await showAgent({
+    const { credentials, claudes, isLive, lacks } = await showAgent({
       ...tools,
       viewer,
     })
     return yes({
-      used,
-      providers: Object.fromEntries(
-        Object.entries(providers).map(([id, { key, ...provider }]) => [
-          id,
-          { ...provider, key: key.state },
-        ])
-      ),
+      keys: credentials.map(({ key, refused, ...rest }) => ({
+        ...rest,
+        state: key.state,
+        lastRefused: refused && { time: at(refused.ts), why: refused.text },
+      })),
       anthropicModels: claudes.map(({ id, name, efforts }) => ({
         id,
         name,
@@ -483,14 +465,14 @@ export const recordReaders: Pick<
     const [jobs, recorder, agent] = await Promise.all([
       found(checks.jobs),
       found(checks.recorder),
-      readAgent({ ...tools, viewer }),
+      readCredentials({ ...tools, viewer }),
     ])
     return yes({
       jobs,
       recorder,
       agentLacks: [
         ...missingForAgent(env),
-        ...(agent.providers[agent.used].key === null
+        ...(agent.every(({ key }) => key === null)
           ? [
               "A key for its model. The owner enters it in the settings, under Agent.",
             ]
