@@ -8,6 +8,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -193,6 +194,59 @@ func freePort(t testing.TB) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
+// serveClickHouse starts the server of the config.xml in folder and returns when it answers at
+// address. It runs until the test ends.
+func serveClickHouse(t testing.TB, program, folder, address string) error {
+	t.Helper()
+	server := exec.Command(program, "server", "--config-file="+filepath.Join(folder, "config.xml"))
+	server.Dir = folder
+	// Nothing of the caller's environment is needed, and it may hold keys.
+	server.Env = []string{"HOME=" + folder, "TZ=UTC"}
+	var printed strings.Builder
+	server.Stderr = &printed
+	if err := server.Start(); err != nil {
+		return err
+	}
+	// Closed, not sent to: the loop below and the cleanup both wait for it, and a value that
+	// one of them took left the other waiting until the test binary timed out.
+	ended := make(chan struct{})
+	var exit error
+	go func() {
+		exit = server.Wait()
+		close(ended)
+	}()
+	t.Cleanup(func() {
+		_ = server.Process.Kill()
+		<-ended
+	})
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		select {
+		case <-ended:
+			log, _ := os.ReadFile(filepath.Join(folder, "errors"))
+			return fmt.Errorf("no ClickHouse server: it ended with %v\n%s%s", exit, printed.String(), log)
+		default:
+		}
+		if answer, err := http.Get(address + "/ping"); err == nil {
+			answer.Body.Close()
+			if answer.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return errors.New("no ClickHouse server within a minute")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestAServerThatEndsAtItsStartIsAnError(t *testing.T) {
+	err := serveClickHouse(t, "false", t.TempDir(), "http://127.0.0.1:1")
+	if err == nil || !strings.Contains(err.Error(), "it ended with exit status 1") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 // startClickHouse starts a server with an empty disk and the login `loader`, as the door makes it
 // (../door/door.sh): every right on tables, none on logins.
 func startClickHouse(t testing.TB, s3 string) (address string) {
@@ -205,8 +259,11 @@ func startClickHouse(t testing.TB, s3 string) (address string) {
 	} else {
 		t.Cleanup(func() { os.RemoveAll(folder) })
 	}
-	httpPort, tcpPort := freePort(t), freePort(t)
-	config := fmt.Sprintf(`<clickhouse>
+	// A port is free when it is picked and held by nobody until the server binds it, and the two
+	// picks can name the same one. So a server that ends at its start gets new ports, twice.
+	for try := 1; ; try++ {
+		httpPort, tcpPort := freePort(t), freePort(t)
+		config := fmt.Sprintf(`<clickhouse>
   <logger><level>warning</level><log>%[1]s/log</log><errorlog>%[1]s/errors</errorlog></logger>
   <listen_host>127.0.0.1</listen_host><http_port>%[2]d</http_port><tcp_port>%[3]d</tcp_port>
   <path>%[1]s/data/</path><tmp_path>%[1]s/tmp/</tmp_path><user_files_path>%[1]s/files/</user_files_path>
@@ -217,46 +274,23 @@ func startClickHouse(t testing.TB, s3 string) (address string) {
   <latency_log remove="1"/><background_schedule_pool_log remove="1"/>
   <s3><all><endpoint>%[4]s/</endpoint><access_key_id>made</access_key_id><secret_access_key>up</secret_access_key></all></s3>
 </clickhouse>`, folder, httpPort, tcpPort, s3)
-	users := `<clickhouse><profiles><default/></profiles><quotas><default/></quotas><users>
+		users := `<clickhouse><profiles><default/></profiles><quotas><default/></quotas><users>
   <boss><password>boss</password><networks><ip>127.0.0.1</ip></networks><profile>default</profile><quota>default</quota><access_management>1</access_management></boss>
 </users></clickhouse>`
-	for name, text := range map[string]string{"config.xml": config, "users.xml": users} {
-		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	server := exec.Command(program, "server", "--config-file="+filepath.Join(folder, "config.xml"))
-	server.Dir = folder
-	// Nothing of the caller's environment is needed, and it may hold keys.
-	server.Env = []string{"HOME=" + folder, "TZ=UTC"}
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
-	ended := make(chan error, 1)
-	go func() { ended <- server.Wait() }()
-	t.Cleanup(func() {
-		_ = server.Process.Kill()
-		<-ended
-	})
-	address = fmt.Sprintf("http://127.0.0.1:%d", httpPort)
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		select {
-		case err := <-ended:
-			log, _ := os.ReadFile(filepath.Join(folder, "errors"))
-			t.Fatalf("no ClickHouse server: it ended with %v\n%s", err, log)
-		default:
-		}
-		if answer, err := http.Get(address + "/ping"); err == nil {
-			answer.Body.Close()
-			if answer.StatusCode == http.StatusOK {
-				break
+		for name, text := range map[string]string{"config.xml": config, "users.xml": users} {
+			if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("no ClickHouse server within a minute")
+		address = fmt.Sprintf("http://127.0.0.1:%d", httpPort)
+		err := serveClickHouse(t, program, folder, address)
+		if err == nil {
+			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		if try == 3 {
+			t.Fatal(err)
+		}
+		t.Log(err)
 	}
 	boss := &clickhouse{address: address, user: "boss", password: "boss"}
 	// The rights of ../door/door.sh, word for word.
