@@ -66,7 +66,7 @@ export interface JudgeSetup {
   programs: Readonly<Record<string, Start>>
   /** Rows of the registry's variables, for programs that name some. */
   values?: readonly ToldValues[]
-  /** Shuts a program off from the network and from what an earlier start left: `ProcessSettings.wrap`. */
+  /** Shuts a program off from the network and from what an earlier start left: `ProcessSettings.wrap`. `{id}` in it is the program's. */
   wrap?: readonly string[]
   /** For one program on one stretch of days. */
   seconds: number
@@ -201,7 +201,9 @@ async function daysFor(
 const startOf = (setup: JudgeSetup, id: string): ProcessSettings => {
   const program = setup.programs[id]
   if (!program) throw new Error(`The files of ${id} are not here.`)
-  return { ...program, wrap: setup.wrap, seconds: setup.seconds }
+  // A container can then be given the folder of this program and of no other.
+  const wrap = setup.wrap?.map((word) => word.replaceAll("{id}", id))
+  return { ...program, wrap, seconds: setup.seconds }
 }
 
 function runOn(setup: JudgeSetup, frozen: FreezeLine, days: Days): ProgramRun {
