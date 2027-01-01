@@ -335,8 +335,8 @@ export function startReplays(
         missed += replay.missed
         if (!replay.bids) continue
         hasBids = true
-        for (const of of ["sent", "filled", "unseen"] as const)
-          bids[of] += replay.bids[of]
+        for (const part of ["sent", "filled", "unseen"] as const)
+          bids[part] += replay.bids[part]
       }
       for (const trade of made) trades.push(trade)
       return { markets, trades: made, wanted: [...wanted] }

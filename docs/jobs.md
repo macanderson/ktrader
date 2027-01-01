@@ -380,6 +380,12 @@ can cover all of it.
   day of the series. The page and `backtest_run` begin with the newest 30 open days
   (`DAYS_OF_A_BACKTEST`), because a run loads all of its days first. All open days are one click
   or one `firstDay` away.
+- **Why they are not in the dataset itself.** Decided on 31 December 2026 by the agent that built
+  it, no ADR number: cloud session. Learning, the scores, the followed strategies, the candidates
+  and a bot's own server read the manifest. More days there would change the trust in our odds,
+  and with it what a running bot buys. They would also give a rule a second look at the locked
+  weeks, because that look goes by a name made of the dataset's days. The lake on S3 did not hold
+  these days yet. Once it does, a `BacktestHistory` can read them from there.
 
 ## The nights job
 
