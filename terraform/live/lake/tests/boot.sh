@@ -4,9 +4,9 @@
 # ../boot.sh.tpl up to ../server/install.sh of this checkout, with the real ClickHouse, and goes on to
 # what a restart, a stop of the machine and a second install do.
 #
-#   bash terraform/live/lake/tests/boot.sh      needs docker, and root or sudo for the disk. About 5 minutes.
+#   bash terraform/live/lake/tests/boot.sh      needs docker, and root or sudo for the disk. About 6 minutes.
+# Then the real loader on made-up frames, and the checks that ../up.mjs asks the server for.
 #
-# The program `lake` is apps/lake of this checkout once that has a `health`, and stand-in/ until then.
 # Behind a proxy (a cloud session) HTTPS_PROXY and SSL_CERT_FILE are handed on.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
@@ -30,14 +30,7 @@ fail() {
 # What the machine fetches: this folder as it is now, also what is not committed yet, and the program.
 mkdir -p "$work/repo/terraform/live" "$work/repo/apps"
 tar --directory "$root/terraform/live" --exclude .terraform --create lake | tar --directory "$work/repo/terraform/live" --extract
-mkdir "$work/repo/apps/lake"
-if grep -qs '^package main' "$root"/apps/lake/*.go && grep -qs '"health"' "$root"/apps/lake/*.go; then
-  program="apps/lake of this checkout"
-  cp -R "$root/apps/lake/." "$work/repo/apps/lake"
-else
-  program="the stand-in for apps/lake"
-  cp -R "$lake/tests/stand-in/." "$root/apps/lake/door" "$root/apps/lake/ask" "$work/repo/apps/lake"
-fi
+cp -R "$root/apps/lake" "$work/repo/apps/lake"
 git -C "$work/repo" init --quiet
 git -C "$work/repo" add --all
 git -C "$work/repo" -c user.name=boot -c user.email=boot@invalid commit --quiet --message "What the machine installs"
@@ -308,7 +301,6 @@ inside systemctl start ktrader-lake
 [[ $(started) == no ]] || fail "The loader started on an emptied disk without a word."
 
 # The loader for real, on a day and some minutes of made-up frames, and what ../up.mjs asks of the server then.
-[[ $program == "apps/lake of this checkout" ]] || fail "The rest needs the loader."
 inside systemctl stop ktrader-lake
 ask "DROP TABLE lake.quotes"
 inside bash -c "printf 'LAKE_S3=http://127.0.0.1:9100\nLAKE_SINCE=%s\n' $yesterday >>/etc/ktrader/lake.conf"
@@ -380,11 +372,17 @@ request=1.$(packed "SELECT count() FROM lake.trades_heard").$(packed "$purpose, 
 passes log "$purpose, the log"
 
 # A rebuild by root stops the loader, makes every table anew and starts it again. A disk that was lost ends there too.
-rows_now() { ask "SELECT (SELECT count() FROM lake.trades_heard), (SELECT count() FROM lake.quotes), (SELECT count() FROM lake_sealed.perp_quotes)"; }
+rows_now() { # The views read the bucket too, and ClickHouse does that only for who says so.
+  ask "SELECT (SELECT count() FROM lake.trades_heard), (SELECT count() FROM lake.quotes), (SELECT count() FROM lake_sealed.perp_quotes)
+    SETTINGS s3_allow_server_credentials_in_user_queries = 1"
+}
 before=$(rows_now)
+[[ $before =~ ^[1-9][0-9]*[[:space:]][1-9][0-9]*[[:space:]][1-9][0-9]*$ ]] || fail "There have to be open and sealed rows: $before"
 inside env --unset HOME lake rebuild >"$work/rebuild.log" 2>&1 || fail "lake rebuild failed: $(tail -n 20 "$work/rebuild.log")"
 [[ $(rows_now) == "$before" ]] || fail "After the rebuild there are other rows: $(rows_now), and $before before."
 passes units
+# In a container a unit that runs on keeps the disk of its start. A machine that stops ends them all.
+inside systemctl stop ktrader-lake-reference
 inside systemctl stop ktrader-lake-disk
 inside umount /var/lib/clickhouse
 inside wipefs --quiet --all "$disk"
@@ -397,4 +395,4 @@ grep -q 'Every fast table is made anew' "$work/start.log" || fail "With Parquet 
 [[ $(rows_now) == "$before" ]] || fail "After a lost disk there are other rows: $(rows_now), and $before before."
 all
 
-echo "A first boot from an empty disk ends with lake health ok: ClickHouse $wanted, $program."
+echo "A first boot from an empty disk ends with lake health ok: ClickHouse $wanted. The loader fills it, a rebuild gives the same rows, and every check of the server passes."

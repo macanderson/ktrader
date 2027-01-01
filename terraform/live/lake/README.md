@@ -2,20 +2,19 @@
 
 `node terraform/live/lake/up.mjs` switches it on, updates it and checks it: "Switch it on".
 
-| File                    | Holds                                                                                         |
-| ----------------------- | --------------------------------------------------------------------------------------------- |
-| `main.tf`               | The bucket `ktrader-lake-…`: `v1/<table>/date=/hour=/` and `v1-sealed/`                       |
-| `server.tf`             | The machine, its role, the five alarms                                                        |
-| `ask.tf`                | Who may ask the lake: a Session Manager document, a policy and a role for each of two logins  |
-| `hold.auto.tfvars`      | `hold_days`: how long new days stay shut for `author`                                         |
-| `before.sh`             | What `../../run.sh` finds out before a plan: the commit, and the list of sealed series        |
-| `up.mjs`                | The one command: apply, install, start, and every check on the server that runs               |
-| `boot.sh.tpl`           | First boot: fetches `commit` of this repository and runs `server/install.sh`                  |
-| `server/`               | What runs on the machine. `install.sh` can run again at any time, `verify.sh` has the checks  |
-| `tests/lake.tftest.hcl` | `terraform test`: the files, planned against a made-up AWS                                    |
-| `tests/boot.sh`         | A first boot from an empty disk on a made-up machine, with the real ClickHouse and loader     |
-| `tests/up.test.mjs`     | `up.mjs`, `before.sh` and `../../run.sh` with a made-up `aws` and `terraform`                 |
-| `tests/stand-in/`       | Stands in for `apps/lake` in `tests/boot.sh` while the checkout has no loader with a `health` |
+| File                    | Holds                                                                                        |
+| ----------------------- | -------------------------------------------------------------------------------------------- |
+| `main.tf`               | The bucket `ktrader-lake-…`: `v1/<table>/date=/hour=/` and `v1-sealed/`                      |
+| `server.tf`             | The machine, its role, the five alarms                                                       |
+| `ask.tf`                | Who may ask the lake: a Session Manager document, a policy and a role for each of two logins |
+| `hold.auto.tfvars`      | `hold_days`: how long new days stay shut for `author`                                        |
+| `before.sh`             | What `../../run.sh` finds out before a plan: the commit, and the list of sealed series       |
+| `up.mjs`                | The one command: apply, install, start, and every check on the server that runs              |
+| `boot.sh.tpl`           | First boot: fetches `commit` of this repository and runs `server/install.sh`                 |
+| `server/`               | What runs on the machine. `install.sh` can run again at any time, `verify.sh` has the checks |
+| `tests/lake.tftest.hcl` | `terraform test`: the files, planned against a made-up AWS                                   |
+| `tests/boot.sh`         | A first boot from an empty disk on a made-up machine, with the real ClickHouse and loader    |
+| `tests/up.test.mjs`     | `up.mjs`, `before.sh` and `../../run.sh` with a made-up `aws` and `terraform`                |
 
 **The decision** (the owner, 31 December 2026): every recorded row is kept as Parquet in S3, and one ClickHouse
 server asks it in SQL. Parquet is the lasting copy. The newest 3 to 6 months also lie on the server's own fast
@@ -161,7 +160,8 @@ there and reads everything, and so does one that reads the bucket: keep both to 
 aws ssm start-session --region us-east-2 --target "$(terraform/run.sh lake output -raw machine)"
 sudo lake health
 sudo lake ask "SELECT count() FROM lake.trades" --purpose "<what for, 20 characters or more>"   # as `author`
-sudo clickhouse-client                         # as `default`, with every right: not for a study
+sudo clickhouse-client                         # as `default`, with every right: not for a study. A view that
+                                               # reads the bucket wants: SETTINGS s3_allow_server_credentials_in_user_queries = 1
 sudo ktrader-lake-verify                       # the checks of up.mjs, one at a time
 sudo systemctl restart ktrader-lake-door       # after a new HOLD_DAYS in /etc/ktrader/lake.conf
 sudo journalctl -u ktrader-lake -u ktrader-lake-heartbeat -u clickhouse-server -n 50

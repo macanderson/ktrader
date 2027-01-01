@@ -8,6 +8,7 @@ systemctl stop ktrader-lake
 # a loader that reads it would take files for loaded whose tables are still empty.
 install -d "$(dirname "$note")"
 date --utc +%FT%TZ >"$note"
+rm -f "$(dirname "$note")"/clean-* # verify.sh: the days that were checked
 runuser -u ktrader-lake -- lake rebuild || {
   code=$?
   echo "The rebuild did not end, and the loader stays off until one does. Run it again: sudo lake rebuild" >&2

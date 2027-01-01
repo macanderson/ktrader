@@ -7,7 +7,7 @@
 #   second                     a second loader and a rebuild beside the loader are refused
 #   health                     `lake health` and the reference recorder's own page are ok
 #   backlog <first day>        the loader has come down to this day. 3: not yet
-#   day <UTC day>              `lake check` of the day is clean. Once clean it is not read again
+#   day <UTC day>              `lake check` of the day is clean. Once clean it is not read again by the same loader
 #   fresh <minutes>            the newest row is under 15 minutes old for so many minutes on end
 #   speed <UTC day>            a query over a day of all trades within 10 s: from the fast disk, and from S3
 #   shut                       sealed rows are on this machine, in a database that no reader has a right to
@@ -85,7 +85,8 @@ backlog)
   ;;
 day)
   a_day "${2:-}"
-  clean=/var/lib/ktrader-lake-disk/clean-$2
+  # Another loader, another list or a rebuild: the day is checked anew (rebuild.sh deletes these).
+  clean=/var/lib/ktrader-lake-disk/clean-$2-$(cat /usr/local/libexec/ktrader-lake /etc/ktrader/sealed.tsv | sha256sum | head -c 12)
   if [[ -s $clean ]]; then
     cat "$clean"
     exit 0
