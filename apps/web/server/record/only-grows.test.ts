@@ -132,6 +132,18 @@ it("only adds lines, whoever commands a bot, and says who it was", async () => {
     { by: "app", ...agent("app") },
     { by: "page", caller: { kind: "person", userId: OWNER.userId } },
   ])
+
+  // The newest page has more than 40 lines and fewer than 40 commands: an outcome is no change.
+  expect(check.lines - LINES_ON_A_PAGE).toBeGreaterThan(40)
+  const read = await invoke(
+    "record_read",
+    { of: "paper", most: 40 },
+    { viewer: OWNER, tools, via: "cli", conversation: null }
+  )
+  const { changes } = (read.ok ? read.value.value : {}) as {
+    changes?: object[]
+  }
+  expect(changes).toHaveLength(40)
 })
 
 it("names the entry of the log of changes that an agent's command belongs to", async () => {

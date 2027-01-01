@@ -18,6 +18,7 @@ import {
   recordListOutcome,
 } from "../../app/api/bots/list-log"
 import { PUBLISHED } from "../../app/strategies/published"
+import { LINES_ON_A_PAGE } from "../record/record"
 import { OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { NO_REASON, readChangeLog } from "./change-log"
@@ -272,6 +273,35 @@ describe("the log of changes", () => {
     expect(new Set(all).size).toBe(all.length)
     expect(all.length).toBe(45 + 14 + 1 + STRATEGY_VERSIONS.length)
     expect(all).toEqual(await idsOf({ most: 500 }))
+  })
+
+  // Two lines each, so a whole page of the record lies above the one with the change that is asked
+  // for. With fewer, the newest page is too short to end the search, and the test proves nothing.
+  const MANY = LINES_ON_A_PAGE
+  const FIRST = ["bot/paper/first", "list/first"]
+
+  it("finds the owner's change below a page of an agent's, in both records", async () => {
+    await commanded("first", START + 1, "page")
+    await listed("first", START, "Done.")
+    for (let n = 0; n < MANY; n++) {
+      await commanded(`c${String(n)}`, START + MINUTE + n, "cli")
+      await listed(`l${String(n)}`, START + MINUTE + n, "Done.", "cli")
+    }
+    const { page, problems } = await logOf({ most: 2 })
+    expect(problems).toEqual([])
+    expect(page.rows.map(({ id }) => id)).toEqual(FIRST)
+  })
+
+  it("finds what is older than the cursor below a page of newer changes, in both records", async () => {
+    await commanded("first", START + 1, "page")
+    await listed("first", START, "Done.")
+    for (let n = 0; n < MANY; n++) {
+      await commanded(`c${String(n)}`, START + MINUTE + n, "page")
+      await listed(`l${String(n)}`, START + MINUTE + n, "Done.")
+    }
+    const { page } = await logOf({ most: 2 * MANY })
+    expect(page.rows).toHaveLength(2 * MANY)
+    expect(await idsOf({ before: page.next, most: 2 })).toEqual(FIRST)
   })
 
   it("says which record cannot be read, and shows the others", async () => {
