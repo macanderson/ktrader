@@ -10,22 +10,26 @@
 -- decimals, volume and open interest text with two. A price is also NULL when Kalshi sent
 -- null: a minute without a trade has no traded price. `yes_bid`, `yes_ask` or `price` is whole
 -- in `extra` as soon as one of its fields has no column or is not exact, and so is every field
--- that has no column. A number that is not text passes ClickHouse's JSON functions as a 64-bit
--- float there: 2.50 is 2.5. The raw file keeps every letter.
+-- that has no column. A candle that carries both names of a field fills the column from the
+-- live one, and the other is in `extra`: `volume` beside `volume_fp`, and the whole of `yes_bid`
+-- when it has `open` beside `open_dollars`. A number that is not text passes ClickHouse's JSON
+-- functions as a 64-bit float there: 2.50 is 2.5. The raw file keeps every letter.
 WITH
     text -> if(toDecimalString(toDecimal64OrNull(text, 4), 4) = text, toDecimal64OrNull(text, 4), NULL) AS exact4,
     text -> if(toDecimalString(toDecimal64OrNull(text, 2), 2) = text, toDecimal64OrNull(text, 2), NULL) AS exact2,
     (part, name) -> exact4(if(JSONHas(msg, part, concat(name, '_dollars')),
         JSONExtractString(msg, part, concat(name, '_dollars')), JSONExtractString(msg, part, name))) AS price,
     (part, names) -> arrayAll(
-        f -> has(names, replaceRegexpOne(f.1, '_dollars$', '')) AND (f.2 = 'null' OR exact4(JSONExtractString(f.2)) IS NOT NULL),
+        f -> has(names, replaceRegexpOne(f.1, '_dollars$', '')) AND (f.2 = 'null' OR exact4(JSONExtractString(f.2)) IS NOT NULL)
+            -- `open` beside `open_dollars`: the column takes the second, so nothing holds the first.
+            AND NOT (f.1 NOT LIKE '%\\_dollars' AND JSONHas(msg, part, concat(f.1, '_dollars'))),
         JSONExtractKeysAndValuesRaw(JSONExtractRaw(msg, part))) AS held,
     ['open', 'low', 'high', 'close'] AS quote_names,
     ['open', 'low', 'high', 'close', 'mean', 'previous'] AS price_names,
     map('end_period_ts', end_ts IS NOT NULL,
         'yes_bid', held('yes_bid', quote_names), 'yes_ask', held('yes_ask', quote_names), 'price', held('price', price_names),
-        'volume', volume IS NOT NULL, 'volume_fp', volume IS NOT NULL,
-        'open_interest', open_interest IS NOT NULL, 'open_interest_fp', open_interest IS NOT NULL) AS taken
+        'volume', volume IS NOT NULL AND NOT JSONHas(msg, 'volume_fp'), 'volume_fp', volume IS NOT NULL,
+        'open_interest', open_interest IS NOT NULL AND NOT JSONHas(msg, 'open_interest_fp'), 'open_interest_fp', open_interest IS NOT NULL) AS taken
 SELECT
     recv_ns,
     node,

@@ -83,7 +83,8 @@ export async function readCapture(
       const begun = every.filter(
         ({ id, startedTs }) => startedTs < toTs && !gone.includes(id)
       )
-      const untilOf = await lastSigns(tools, begun, every)
+      const spanOf = await lastSigns(tools, begun, every)
+      const untilOf = (run: BotRun): number => spanOf(run).untilTs
       const runs = begun.filter((run) => untilOf(run) >= fromTs)
       const fills = await listRunFills(db, viewer, runs, noted)
 

@@ -24,7 +24,7 @@ func yesNoPoly(id, slug, question string, end string) Poly {
 // run matches without a judge and without stored answers.
 func run(t *testing.T, polys []Poly, kalshis []Kalshi) Result {
 	t.Helper()
-	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis})
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,10 @@
+# A made-up list of series that are kept shut, in the form of the real one, for ask.test.mjs and for
+# whoever builds a program that sorts rows by the list. The real list is a file of
+# macanderson/ktrader-data and stands nowhere in this repository: README.md, "Sealed rows".
+#
+# One line for each series, with tabs between: the series (with `*` at its end: every series that
+# begins so), the first moment that is shut (UTC), what opens the line, and who says so.
+series	from	opens_when	source
+KXMADEUP15M	2028-03-01T00:00:00Z	a made-up test has run, and a pull request names its result	a made-up plan, "What is tested"
+KXMADEUPB*	2028-03-01T00:00:00Z	a made-up test has run, and a pull request names its result	the same made-up plan, which names these contracts in words and not by series
+KXMADEUPFX15M	2028-06-30T21:00:00Z	another made-up plan has read its last look	another made-up plan, "The test"
