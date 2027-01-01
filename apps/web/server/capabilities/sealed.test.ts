@@ -259,6 +259,8 @@ it("backtest_setup names the sealed days and shows no result of a run that read 
     lastOpenDay: "2026-12-05",
     sealedDays: LEFT_OUT,
   })
+  // No count of a sealed day is in the total either.
+  expect(shut).toMatchObject({ markets: 10 * 24 })
   // The newest first: the one that ended before the seal keeps its numbers.
   expect(shut?.newestRuns.map(({ end }) => end)).toEqual([
     ends?.[0],
