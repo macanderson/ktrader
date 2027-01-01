@@ -36,7 +36,10 @@
 //   - The object of a raw file in the bucket is `<stream>.<node>.<raw file's name>.parquet`:
 //     several streams feed one table, and their files have the same names (load.go).
 //   - The loader notes from which day on each fast table holds its rows (window.go). A wider
-//     window is filled from the bucket before the views read from it.
+//     window is filled from the bucket before the views read from it. A narrower one is noted
+//     before its days leave the fast disk, and a window's day is taken from the clock once.
+//   - Every whole message of Kalshi, in `life` and in `notes`, is kept shut by each series that it
+//     names (seal.go).
 package main
 
 import (

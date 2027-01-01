@@ -17,6 +17,8 @@ const THREAD = 40
 const LEARNER = 330
 /** For so many bots with real money the docs promise that it is enough. */
 const BOTS = 12
+/** What one bot process takes for the bots that the docs promise, without the learner. */
+const ONE_BOT = PAPER_THREADS * PAPER_THREAD + BOTS * THREAD
 /** What a `c8g.xlarge` has for programs, and what its system and Docker take of that. */
 const [SERVER, SYSTEM] = [7_700, 300]
 /** An update runs the old bot and the new one side by side for a minute or two. */
@@ -33,9 +35,7 @@ const limitsIn = (text) =>
 it("has room for a dozen bots with real money and fifty paper bots beside the process that learns", async () => {
   const [limit, ...more] = limitsIn(await read("ktrader-bot@.service"))
   expect(more).toEqual([])
-  expect(limit).toBeGreaterThanOrEqual(
-    PAPER_THREADS * PAPER_THREAD + BOTS * THREAD + LEARNER
-  )
+  expect(limit).toBeGreaterThanOrEqual(ONE_BOT + LEARNER)
 
   // The recorder may share the server, the sign of life runs once a minute, and all of it fits.
   const [heartbeat = NaN] = limitsIn(await read("ktrader-bot.sh"))
@@ -48,6 +48,14 @@ it("has room for a dozen bots with real money and fifty paper bots beside the pr
   expect(
     SYSTEM + BOTS_IN_UPDATE * limit + recorder + heartbeat
   ).toBeLessThanOrEqual(SERVER)
+})
+
+it("moves the bot only when a second one of that size fits beside the first", async () => {
+  const script = await read("ktrader-bot.sh")
+  const room = Number(/^ROOM=(\d+)$/m.exec(script)?.[1])
+  expect(room).toBe(ONE_BOT)
+  // A full server still has that much without any swap, so it never keeps an update away for good.
+  expect(room).toBeLessThanOrEqual(SERVER - SYSTEM - ONE_BOT - LEARNER)
 })
 
 it("starts in CI with as much as on the server", async () => {

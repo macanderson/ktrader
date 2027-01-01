@@ -126,8 +126,12 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   four. When a part of a day still fails, its other requests are called off
   (`createBarsLoader`), so that the next one to read does not stand in line behind them.
 - **How often Kalshi refuses.** The line `job_run` in the log says it for each run, under
-  `kalshi`: how many requests went out in bulk and quickly, and how many of them were refused.
-  Runs that share a process at the same time count together.
+  `kalshi`: how many requests went out in bulk, quickly, for a shift, for the owner's account (the
+  books job) and for the capabilities that the shepherd uses, and how many of them were refused. Each run counts its own, also when several share a process (`countAnswers`).
+  `jobs/runs/<job>.json` keeps the sums by the hour for a day, and `system_health` tells them for each
+  job. A run that Vercel kills is in neither. Not counted are the
+  live prices of a page and of the minute job's desk, the exchange's state and schedule that the
+  news job reads, and the check of the key (`kalshi_check`).
 - **Neon.** Six jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, the books job two minutes later, and the watch job four minutes after
@@ -233,6 +237,7 @@ them and the recorder's check together against a Kalshi that refuses seven of ei
    looked up after it. The report counts the contracts that were given up as
    `gaveUp`, and the repair job asks about them once more. `tapesGivenUp` counts those
    that have their result but not all of their trades. They never get order sizes.
+   `givenUp` in "Are the jobs well?" has both numbers for the last day.
 
    This step has 30 seconds, and stops then even in the middle of a request. Results
    come first. A busy contract has more trades than fit in one run, so what was read
@@ -343,6 +348,9 @@ results keep the decimals of the coin's row.
 - **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
   rule. This job asks as a job (`Caller`), for which Bitcoin's weeks are open: it saves
   those days, and who reads them says who they are ("The sealed weeks" below).
+  A person on the Backtest page is held back from them by the lock above alone. It moves on
+  every Monday and knows no fixed date, so a sealed week can open there before the test that
+  it was set aside for. For an agent it stays shut, whatever the lock says.
 - **A dataset that cannot be read.** When Kalshi refuses a dataset's series, that
   dataset waits for the next run and the others go on. The report names it in
   `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:
@@ -835,6 +843,7 @@ that is added to the list is archived by itself.
   leaves there goes with the parts of the next day. A part that Kalshi answers without a
   single market is not saved while other parts of the day have some: the day waits, every run
   asks for that part again, and the report says so. After six hours the day is saved as it is.
+  The part of a Thursday in which the weekly maintenance lets nothing close waits for nothing.
 - It works on the oldest missing day first, whichever series it belongs to, and
   begins 45 days back or where Kalshi's quick endpoints begin, whichever is later.
 - A series that had no market on any day of a run is named in the report under
@@ -960,11 +969,13 @@ interface JobsHealth {
   missing: Missing[]
   /** Days of the datasets that lack events, the newest first: { dataset, day, missingEvents }. */
   incompleteDays: IncompleteDay[]
-  /** By job: lastTs, goodTs, failed, lateAfterMs, isLate. */
+  /** By job: lastTs, goodTs, failed, lateAfterMs, isLate, and kalshi: { asked, refused } of the last day. */
   jobs: Record<JobName, JobHealth | null>
   /** When the journal was last copied, and how full the database was. */
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /** Contracts that the minute job gave up in the last day: { results, tapes }. */
+  givenUp: GivenUp
   /** What the owner has to hear of once and what is no fault of a job: { id, ts, title, text }. */
   news: OwnerNews[]
 }
@@ -1050,7 +1061,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `journal-progress.json`                     | minute                   | Which minutes are in Neon, and how full it is (`readJournalState`)                                                                               |
 | `journal-payouts.json`                      | minute                   | What markets paid that settled between yes and no, until Neon has it                                                                             |
 | `journal-damaged/<day>/<hh-mm>.json`        | minute                   | Minutes that could not be copied. Removed after 30 days                                                                                          |
-| `jobs/minute.json`                          | minute                   | `ResultsState`: events waiting for a result, and order sizes by series                                                                           |
+| `jobs/minute.json`                          | minute                   | `ResultsState`: events waiting for a result, order sizes by series, and what was given up in the last day                                        |
 | `jobs/tapes/<ticker>/<to>-<from>.json`      | minute                   | Trades of a contract that is not counted yet. Removed once it is                                                                                 |
 | `trust/<series>.json`                       | minute                   | `TrustState`: what was learned. Changes when a market finishes. `standInFrom` in it: the bot's server learned last                               |
 | `trust/earlier/<series>.json`               | by hand                  | `Learned` of the days before learning began. Added once                                                                                          |
@@ -1080,7 +1091,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `bot/<userId>/books-check.json`             | books                    | `BooksCheck`: the days on paper, both sides of each difference. Under `real/` those with real money. The newest 400. Cash: per bot               |
 | `underlyings/<id>/<yyyy-mm-dd>.json.gz`     | underlying-values        | `UnderlyingDay`, gzip: `{ source, closed, events, without, seconds, minutes }`. A saved value never changes                                      |
 | `jobs/underlying-values.json`               | underlying-values        | `UnderlyingsKept`: `{ pausedUntil, kept }`, how far it has come with each underlying                                                             |
-| `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed }`                                                                                                           |
+| `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed, kalshi }`                                                                                                   |
 | `jobs/leases/kalshi.json`                   | bulk readers             | `{ holder, until, wantedUntil, line }`: who reads Kalshi's past right now, and who waits                                                         |
 | `jobs/earlier-datasets.json`                | history                  | `FilledDay` by dataset: `{ coin, to, failures }`, the earlier day that is next                                                                   |
 | `jobs/leases/<job>.json`                    | minute, history, archive | `{ holder, until }` under `learning`, `history` and `archive`: which run of the job is at work                                                   |

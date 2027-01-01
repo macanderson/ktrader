@@ -94,8 +94,8 @@ func fastTable(database, table, columns, order string) string {
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s.%s (%s%s) ENGINE = MergeTree PARTITION BY %s ORDER BY (%s)`,
 		database, name(table), columns,
 		// Rows of one day lie together, whatever their market: a question about a span of time
-		// skips every other day by this.
-		map[bool]string{true: ", INDEX recv_ns_range recv_ns TYPE minmax GRANULARITY 1", false: ""}[strings.Contains(columns, "`recv_ns`")],
+		// skips every other day by these. `ts_ms` too: the view `trades` is asked by it (`same`).
+		map[bool]string{true: ", INDEX recv_ns_range recv_ns TYPE minmax GRANULARITY 1, INDEX ts_ms_range ts_ms TYPE minmax GRANULARITY 1", false: ""}[strings.Contains(columns, "`recv_ns`")],
 		dayOfKey, order)
 }
 
@@ -340,6 +340,6 @@ func (l *loader) views(ctx context.Context) error {
 			return err
 		}
 	}
-	l.drawn = l.today()
+	l.drawn = l.day
 	return nil
 }

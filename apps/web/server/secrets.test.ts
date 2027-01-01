@@ -14,6 +14,7 @@ const OF_PROGRAMS = {
   ANTHROPIC_API_KEY: "sk-ant-made-up-0123456789",
   OPENROUTER_API_KEY: "sk-made-up-0123456789",
   STELLA_TOKEN: "a-made-up-token-for-the-engine",
+  KTRADER_MCP_TOKEN: "a-made-up-token-for-mcp-0123456789012",
   KTRADER_WIDGET_TOKEN: "a-made-up-token-for-widgets-0123456789",
 }
 
@@ -117,6 +118,21 @@ describe("withoutSecrets", () => {
     ).toBe("[hidden] / [hidden] / [hidden] / [hidden]")
     expect(withoutSecrets(env.KALSHI_PRIVATE_KEY, env)).not.toContain(
       "FirstLine"
+    )
+  })
+
+  it("hides the AWS account where it stands without the bucket", () => {
+    const bucket = { DOCUMENTS_BUCKET: "made-up-documents-123456789012" }
+    expect(
+      withoutSecrets(
+        "arn:aws:sts::123456789012:assumed-role/web on arn:aws:s3:::made-up-documents-123456789012/a; queue /123456789012/b",
+        bucket
+      )
+    ).toBe(
+      "arn:aws:sts::[hidden]:assumed-role/web on arn:aws:s3:::[hidden]/a; queue /[hidden]/b"
+    )
+    expect(withoutSecrets("arn:aws:iam::210987654321:role/web", {})).toBe(
+      "arn:aws:iam::[hidden]:role/web"
     )
   })
 

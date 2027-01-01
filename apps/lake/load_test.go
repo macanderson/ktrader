@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +210,10 @@ func TestATradeThatBothNodesHeardIsOneRow(t *testing.T) {
 	if !strings.Contains(plan, "Condition: and((ticker in ") && !strings.Contains(plan, "Condition: (ticker in ") || !strings.Contains(plan, "ts_ms > 5") || strings.Index(plan, "LimitBy") > strings.Index(plan, "ts_ms > 5") {
 		t.Errorf("a condition on ticker and ts_ms is not applied below the join of the nodes' rows:\n%s", plan)
 	}
+	// And one by the time of the trade alone skips the days that it does not ask for.
+	if plan := w.ask("EXPLAIN indexes = 1 SELECT count() FROM lake.trades WHERE ts_ms > 5"); !strings.Contains(plan, "Name: ts_ms_range") {
+		t.Errorf("a condition on ts_ms does not reach the index of the fast table:\n%s", plan)
+	}
 	// The same rows after the day has left the fast disk.
 	before := w.ask("SELECT count(), sum(cityHash64(*)) FROM lake.trades")
 	w.clock = w.clock.Add(100 * 24 * time.Hour)
@@ -248,5 +255,81 @@ func TestAMessageThatNamesAShutMarketAnywhereIsKeptShut(t *testing.T) {
 	}
 	if said, err := w.check(); err != nil {
 		t.Errorf("the check: %v\n%s", err, said)
+	}
+}
+
+// `notes` has whole messages too: one of a type that no table takes, with a market of its own that
+// is open, and the name of a shut one somewhere in its text.
+func TestAMessageOfAnUnknownTypeThatNamesAShutMarketIsKeptShut(t *testing.T) {
+	w := newWorld(t)
+	line := func(minute int, text string) string {
+		return fmt.Sprintf("%d\t%s", testdataStart+uint64(time.Duration(minute)*time.Minute)+1000003, text)
+	}
+	message := func(leg string) string {
+		return `{"type":"made_up_combo_kind","sid":14,"seq":1,"msg":{"market_ticker":"KXMVEMADEUP-30JAN01-M1","made_up_legs":[{"market_ticker":"` + leg + `-30JAN01-T1","made_up_result":"yes","made_up_price":"0.9700"}]}}`
+	}
+	w.put("a", "life-combos", 0, []string{line(0, message("KXSHUT"))})
+	w.put("a", "life-combos", 10, []string{line(10, message("KXSHUT")), "", line(11, message("KXMADEUP")), "",
+		// The recorder's own note holds no price. A reader of an open book needs every one.
+		line(12, `{"type":"tape","event":"refused","action":"get_snapshot","market":"KXSHUT-30JAN01-T1"}`)})
+	w.load()
+	const names = "position(body, 'KXSHUT-30JAN01-T1') > 0 AND event = 'lake: unknown type'"
+	from := madeUpSeal[0].from.UnixNano()
+	if n := w.number(fmt.Sprintf("SELECT count() FROM lake.notes WHERE %s AND recv_ns >= %d", names, from)); n != 0 {
+		t.Errorf("lake.notes holds %d messages that name a market which is kept shut, from the moment on that shuts it", n)
+	}
+	if got := w.ask(fmt.Sprintf("SELECT count(), countIf(%s AND recv_ns >= %d) FROM lake_sealed.notes", names, from)); got != "1\t1" {
+		t.Errorf("lake_sealed.notes has %q rows and rows that name the shut market, wanted one and the same", got)
+	}
+	if got := w.ask("SELECT event, count() FROM lake.notes GROUP BY event ORDER BY event"); got != "lake: unknown type\t2\nrefused\t1" {
+		t.Errorf("lake.notes has %q, wanted the message from before the market was shut, the one that names an open market, and the recorder's note", got)
+	}
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check: %v\n%s", err, said)
+	}
+	// And `lake check` sees such a row on the open side.
+	w.spoil("INSERT INTO lake.notes_fast SELECT * FROM lake_sealed.notes_fast")
+	if said, err := w.check(); !errors.Is(err, differs) || !strings.Contains(said, "lake.`notes_fast` holds 1 rows of 2030-01-01 that the list keeps shut") {
+		t.Errorf("the check of a lake with a message on the wrong side: %v\n%s", err, said)
+	}
+}
+
+// README.md's questions about trades, through the loader's own views: a trade that a second node
+// heard as well changes no answer but the newest row's. ask/ask.test.mjs runs all ten as `author`.
+func TestTheQuestionsAboutTradesCountEachTradeOnce(t *testing.T) {
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	questions := map[string]string{}
+	for _, found := range regexp.MustCompile("(?s)\n### (\\d+)\\. [^\n]+\n.*?```sql\n(.*?)```").FindAllStringSubmatch(string(readme), -1) {
+		questions[found[1]] = strings.NewReplacer("{day:Date}", "toDate('2030-01-01')", "{ticker:String}", "'KXMADEUP-30JAN01-T1'").Replace(found[2])
+	}
+	w := newWorld(t)
+	w.put("a", "trades", 0, madeUp(t, "trades", 0, 0))
+	w.load()
+	asked := []string{"3", "4", "5"}
+	before := map[string]string{}
+	for _, n := range asked {
+		if before[n] = w.ask(questions[n]); before[n] == "" {
+			t.Fatalf("question %s gives no row", n)
+		}
+	}
+	if want := "KXMADEUP\t2\t3\t137.25"; before["3"] != want {
+		t.Errorf("question 3 gives %q (series, markets, trades, contracts), wanted %q", before["3"], want)
+	}
+	newest := w.ask(questions["2"])
+	w.put("b", "trades", 0, madeUp(t, "trades", 0, 1))
+	w.load()
+	if n := w.number("SELECT uniqExact(node) FROM lake.trades_heard"); n != 2 {
+		t.Fatalf("the trades are of %d nodes, wanted 2", n)
+	}
+	for _, n := range asked {
+		if after := w.ask(questions[n]); after != before[n] {
+			t.Errorf("question %s counts a trade that both nodes heard twice. It gives\n%s\nwanted\n%s", n, after, before[n])
+		}
+	}
+	if got := w.ask(questions["2"]); got <= newest {
+		t.Errorf("question 2 gives %q after a newer row came, and %q before", got, newest)
 	}
 }
