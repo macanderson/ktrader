@@ -167,17 +167,6 @@ func TestRowsOfEverySeriesThatBeginsSoAreKeptShut(t *testing.T) {
 	}
 }
 
-// asTheServer sets what /usr/local/bin/lake sets on the server, for the made-up world.
-func (w *world) asTheServer(sealed string) {
-	for name, value := range map[string]string{
-		"CLICKHOUSE_URL": w.set.clickhouseURL, "CLICKHOUSE_USER": w.set.user, "CLICKHOUSE_PASSWORD": w.set.password,
-		"LAKE_BUCKET": lakeBucket, "TAPE_BUCKET": rawBucket, "REGION": "made-up", "LAKE_S3": w.s3.URL, "LAKE_SINCE": "2030-01-01",
-		"LAKE_SEALED": sealed,
-	} {
-		w.t.Setenv(name, value)
-	}
-}
-
 // No list is never "nothing is kept shut": nothing is loaded, and `lake health` says why.
 func TestNothingRunsWithoutTheList(t *testing.T) {
 	w := newWorld(t)
@@ -186,7 +175,8 @@ func TestNothingRunsWithoutTheList(t *testing.T) {
 		"a file that is not there": filepath.Join(t.TempDir(), "not-there.tsv"),
 		"a list without a line":    listFile(t, "series\tfrom\topens_when\tsource\n"),
 	} {
-		w.asTheServer(sealed)
+		w.settingsOf(t)
+		t.Setenv("LAKE_SEALED", sealed)
 		for _, args := range [][]string{{"load"}, {"rebuild"}, {"check", "2030-01-01"}} {
 			err := command(context.Background(), args, io.Discard)
 			if code, said := exit(context.Background(), err); code != 78 || !strings.Contains(said, "LAKE_SEALED") {
@@ -203,7 +193,7 @@ func TestNothingRunsWithoutTheList(t *testing.T) {
 		}
 	}
 	// And with a list the same command runs.
-	w.asTheServer(listFile(t, madeUpList))
+	w.settingsOf(t)
 	var out strings.Builder
 	if err := command(context.Background(), []string{"check", "2030-01-01"}, &out); err == nil || !strings.Contains(err.Error(), "no tables yet") {
 		t.Errorf("with a list the check was to run and find a lake without tables: %v\n%s", err, out.String())

@@ -170,8 +170,15 @@ func (w *world) put(node, stream string, minute int, lines []string) rawFile {
 
 func (w *world) putAs(node, stream string, minute int, end string, body []byte) rawFile {
 	w.t.Helper()
-	ns := testdataStart + uint64(time.Duration(minute)*time.Minute) + 7
-	key := fmt.Sprintf("tape/v1/node=%s/date=2030-01-01/hour=00/stream=%s/%d%s", node, stream, ns, end)
+	return w.putOn(0, node, stream, minute, end, body)
+}
+
+// putOn writes a raw file into the folder of the day that lies `days` after 1 January 2030.
+func (w *world) putOn(days int, node, stream string, minute int, end string, body []byte) rawFile {
+	w.t.Helper()
+	ns := testdataStart + uint64(time.Duration(days)*24*time.Hour+time.Duration(minute)*time.Minute) + 7
+	day := time.Unix(0, int64(ns)).UTC().Format(time.DateOnly)
+	key := fmt.Sprintf("tape/v1/node=%s/date=%s/hour=00/stream=%s/%d%s", node, day, stream, ns, end)
 	w.s3.put(rawBucket+"/"+key, body)
 	f, ok := sources(w.set)[0].parse(key)
 	if !ok {
@@ -253,11 +260,13 @@ func (w *world) rowsOf(part string) map[string]uint64 {
 	return rows
 }
 
-func (w *world) check() (said string, err error) {
+func (w *world) check() (said string, err error) { return w.checkDay(w.set.since) }
+
+func (w *world) checkDay(day time.Time) (said string, err error) {
 	var out bytes.Buffer
 	l := w.loader()
 	l.db.name = reads + "test"
-	err = l.check(context.Background(), w.set.since, &out)
+	err = l.check(context.Background(), day, &out)
 	return out.String(), err
 }
 

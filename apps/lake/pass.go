@@ -8,7 +8,8 @@
 //	every 15 minutes   today and yesterday whole: a file can come late, and an hour's node is
 //	                   picked anew while its files are young (`settledAfter`)
 //	the backlog        one earlier day a round, back to the source's first day, and each of
-//	                   them again a day later
+//	                   them again a day later. A day with a file that failed comes again
+//	                   after 15 minutes, and the days before it are not kept waiting
 package main
 
 import (
@@ -29,6 +30,8 @@ const (
 	backlogEvery = 24 * time.Hour
 	// From this age on an hour that is loaded whole from one node stays as it is.
 	settledAfter = 48 * time.Hour
+	// A day of the backlog with a file that failed is listed again this often.
+	retryEvery = 15 * time.Minute
 	// A stream and hour that failed this many rounds in a row is a problem for `lake health`.
 	patience = 3
 )
@@ -215,12 +218,24 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 		}
 	}
 	everyNode := s.everyNode(files[0].stream)
+	// One file that cannot be read stops nothing but itself: the rest of its stream and hour is
+	// loaded, and the first failure is what the round reports.
+	var failed error
 	plan := planUnit(files, everyNode, mine)
 	if len(plan.count) > 0 {
 		for _, f := range plan.count {
 			n, err := l.see(ctx, f)
-			if err != nil {
-				return false, fmt.Errorf("counting %s: %w", f.key, err)
+			switch {
+			case err == nil:
+			case killed(ctx, err):
+				return false, err
+			default:
+				// A node whose file cannot be read is not the hour's node while the other node
+				// has a file to take. Not written down: the next round reads the file again.
+				n = unreadable
+				if failed == nil {
+					failed = fmt.Errorf("counting %s: %w", f.key, err)
+				}
 			}
 			mine.breaks[f.key] = n
 		}
@@ -233,19 +248,35 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 		}
 		log.Printf("%s is loaded and another node's file is wanted now: it is taken out", key)
 		if err := l.unload(ctx, workDB(worker), f); err != nil {
-			return false, err
+			return worked, err
 		}
+		worked = true
 	}
 	for _, f := range plan.load {
-		if err := l.loadFile(ctx, worker, f, state.held[f.key]); err != nil {
-			return false, err
+		if mine.breaks[f.key] == unreadable {
+			// It is wanted all the same: no other node has these five minutes.
+			continue
 		}
+		if err := l.loadFile(ctx, worker, f, state.held[f.key]); err != nil {
+			if killed(ctx, err) {
+				return worked, err
+			}
+			// What the file left is taken away before the next round: `recover`.
+			if failed == nil {
+				failed = err
+			}
+			continue
+		}
+		worked = true
 		l.mu.Lock()
 		l.newestKnown = max(l.newestKnown, f.ns)
 		l.mu.Unlock()
 	}
-	return len(plan.count)+len(plan.unload)+len(plan.load) > 0, nil
+	return worked, failed
 }
+
+// unreadable stands for the breaks of a file that could not be counted: more than any file has.
+const unreadable = uint64(1) << 40
 
 // start makes the loader ready: nothing of an earlier one runs or lies about any more.
 func (l *loader) start(ctx context.Context) error {
@@ -311,10 +342,14 @@ func (l *loader) round(ctx context.Context) (worked bool, err error) {
 		if err != nil {
 			return worked, err
 		}
-		if sc.day.Equal(backlog) && !did && failures == 0 {
+		if sc.day.Equal(backlog) && !did {
 			// Nothing was left to do there, so the next round takes the day before. A day with
-			// work or with a failure is listed again first.
+			// work is listed again first. A day where all that is left has failed comes again
+			// after `retryEvery`, and does not keep the days before it waiting.
 			l.checked[backlog.Format(time.DateOnly)] = now
+			if failures > 0 {
+				l.checked[backlog.Format(time.DateOnly)] = now.Add(retryEvery - backlogEvery)
+			}
 			worked = true
 		}
 	}

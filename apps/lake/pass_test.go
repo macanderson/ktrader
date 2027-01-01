@@ -175,3 +175,81 @@ func TestALoginOfTheDoorReadsADayThatLeftTheFastDisk(t *testing.T) {
 		t.Errorf("a login without the setting was to be refused, so that this test shows what the setting is for: %v", err)
 	}
 }
+
+// One file that ClickHouse cannot read: every other file is loaded, of its stream and hour and
+// of the days before, and `lake health` names the file.
+func TestAFileThatCannotBeReadStopsNothingButItself(t *testing.T) {
+	w := newWorld(t)
+	zipped := func(lines []string) []byte { return compressed(t, []byte(strings.Join(lines, "\n")+"\n")) }
+	for day := range 3 {
+		w.putOn(day, "a", "ticker", 0, ".tsv.zst", zipped(madeUp(t, "ticker", 0, 0)))
+	}
+	whole := zipped(madeUp(t, "trades", 0, 0))
+	// Not a file that a crash cut off: those have another name. This one is broken.
+	broken := w.putOn(2, "a", "trades", 0, ".tsv.zst", whole[:len(whole)-5])
+	w.putOn(2, "a", "trades", 5, ".tsv.zst", zipped(madeUp(t, "trades", 5, 0)))
+	w.clock = w.set.since.Add(5*24*time.Hour + 10*time.Minute)
+	l := w.loader()
+	if err := l.start(context.Background()); err != nil {
+		t.Fatal(explain(err))
+	}
+	for range 12 {
+		if _, err := l.round(context.Background()); err != nil {
+			t.Fatal(explain(err))
+		}
+		w.clock = w.clock.Add(time.Minute)
+	}
+	loaded := w.ask("SELECT replaceRegexpOne(src_key, '^.*(date=[0-9-]+).*(stream=[a-z0-9-]+)/.*$', '\\1 \\2') FROM lake.loaded ORDER BY src_key")
+	want := "date=2030-01-01 stream=ticker\ndate=2030-01-02 stream=ticker\ndate=2030-01-03 stream=ticker\ndate=2030-01-03 stream=trades"
+	if loaded != want {
+		t.Errorf("after 12 rounds these files are loaded:\n%s\nwanted:\n%s", loaded, want)
+	}
+	if n := w.number("SELECT count() FROM lake.loaded WHERE src_key = " + text(broken.key)); n != 0 {
+		t.Error("the broken file counts as loaded")
+	}
+	// The day of the broken file comes again, now and then, and after three tries health says so.
+	for range 3 {
+		w.clock = w.clock.Add(retryEvery + time.Minute)
+		if _, err := l.round(context.Background()); err != nil {
+			t.Fatal(explain(err))
+		}
+	}
+	var report healthReport
+	report.read(context.Background(), w.boss(), w.clock)
+	if len(report.Problems) != 1 || !strings.Contains(report.Problems[0], "2030-01-03 00 trades failed") {
+		t.Errorf("lake health was to name the stream and hour with the file that cannot be read: %+v", report)
+	}
+	if said, err := w.checkDay(w.set.since.AddDate(0, 0, 2)); err == nil || !strings.Contains(said, "nothing is loaded of the five minutes from 00:00") && !strings.Contains(said, broken.key) {
+		t.Errorf("the check of the day with the broken file was to end with 1 and name it: %v\n%s", err, said)
+	}
+}
+
+// Where one node is picked for the hour, a node whose file cannot be read is not the one.
+func TestANodeWhoseFileCannotBeReadIsNotTheHoursNode(t *testing.T) {
+	w := newWorld(t)
+	whole := compressed(t, []byte(strings.Join(madeUp(t, "ticker", 0, 0), "\n")+"\n"))
+	// Node a comes first by its name and would be taken when both are as good.
+	w.putAs("a", "ticker", 0, ".tsv.zst", whole[:len(whole)-5])
+	w.put("b", "ticker", 0, madeUp(t, "ticker", 0, 1))
+	w.put("a", "ticker", 5, madeUp(t, "ticker", 5, 0))
+	l := w.loader()
+	if err := l.start(context.Background()); err != nil {
+		t.Fatal(explain(err))
+	}
+	for try, wantWork := range []bool{true, false} {
+		worked, failures, err := l.pass(context.Background(), scope{l.today(), -1})
+		if err != nil {
+			t.Fatal(explain(err))
+		}
+		if worked != wantWork || failures != 1 {
+			t.Errorf("pass %d worked: %v with %d failures, wanted %v and 1: %v", try+1, worked, failures, wantWork, l.failed)
+		}
+	}
+	// All of node b, and of node a the five minutes that b has no file of.
+	if got := w.ask("SELECT concat(node, ' ', toString(count())) FROM lake.quotes GROUP BY node ORDER BY node"); !strings.HasPrefix(got, "a ") || !strings.Contains(got, "\nb ") {
+		t.Errorf("the quotes come from these nodes: %q, wanted rows of a and of b", got)
+	}
+	if n := w.number("SELECT count() FROM lake.loaded"); n != 2 {
+		t.Errorf("%d files are loaded, wanted the whole one of each node", n)
+	}
+}
