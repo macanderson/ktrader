@@ -252,8 +252,8 @@ func TestNoConnectionHoldsMoreAssetsThanItMay(t *testing.T) {
 	}
 }
 
-// pipes is a network in memory.
-type pipes struct {
+// pipeNetwork is a network in memory.
+type pipeNetwork struct {
 	incoming chan net.Conn
 	closed   chan struct{}
 	dials    atomic.Int64
@@ -261,7 +261,7 @@ type pipes struct {
 	hangs int64
 }
 
-func (p *pipes) Accept() (net.Conn, error) {
+func (p *pipeNetwork) Accept() (net.Conn, error) {
 	select {
 	case conn := <-p.incoming:
 		return conn, nil
@@ -269,10 +269,10 @@ func (p *pipes) Accept() (net.Conn, error) {
 		return nil, net.ErrClosed
 	}
 }
-func (p *pipes) Close() error   { close(p.closed); return nil }
-func (p *pipes) Addr() net.Addr { return &net.UnixAddr{Name: "made up", Net: "pipe"} }
+func (p *pipeNetwork) Close() error   { close(p.closed); return nil }
+func (p *pipeNetwork) Addr() net.Addr { return &net.UnixAddr{Name: "made up", Net: "pipe"} }
 
-func (p *pipes) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+func (p *pipeNetwork) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	if p.dials.Add(1) == p.hangs {
 		// The transport goes on with a dial whose caller has given up, so ctx alone does not end it.
 		select {
@@ -308,7 +308,7 @@ func TestAMarketIsOnTheTapeWithinHalfAMinuteOfItsRow(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				// The bubble begins in 2000, and a `to_ts` of then counts as one in seconds (parseMatch).
 				time.Sleep(time.Until(time.Date(2027, 1, 20, 10, 5, 0, 0, time.UTC)))
-				network := &pipes{incoming: make(chan net.Conn), closed: make(chan struct{}), hangs: c.hangs}
+				network := &pipeNetwork{incoming: make(chan net.Conn), closed: make(chan struct{}), hangs: c.hangs}
 				server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					conn, err := websocket.Accept(w, r, nil)
 					if err != nil {
