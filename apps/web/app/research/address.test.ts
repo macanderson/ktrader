@@ -18,6 +18,7 @@ it("reads back what it wrote", () => {
     text: "65¢ & more",
     subject: "sample-rule",
     status: "done",
+    partOf: "sample-study",
     before: "MTIzOmE",
   } as const
   const path = experimentsPath(asked, true)
@@ -36,6 +37,7 @@ it("takes anything unknown for no filter", () => {
       text: "  ",
       subject: "Not a Subject",
       state: "finished",
+      study: "No Study",
       before: ["a", "b"],
     })
   ).toEqual(ALL_EXPERIMENTS)

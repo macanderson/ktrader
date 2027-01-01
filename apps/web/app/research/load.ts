@@ -16,7 +16,7 @@ import type { Answer } from "../../server/http"
 import { logError } from "../../server/log"
 import { requireViewerPage } from "../owner"
 
-import type { ExperimentsAsked } from "./address"
+import { type ExperimentsAsked, REPEATED } from "./address"
 
 /** Experiments and changes on one page. */
 const MOST = 30
@@ -73,7 +73,7 @@ async function told<T>(work: Promise<Answer<T>>): Promise<Told<T>> {
 }
 
 export const readResearchExperiments = (
-  { text, subject, status, before }: ExperimentsAsked,
+  { text, subject, status, partOf, before }: ExperimentsAsked,
   context: ResearchContext
 ): Promise<Told<ExperimentsPage>> =>
   told(
@@ -81,7 +81,10 @@ export const readResearchExperiments = (
       {
         ...(text !== null && { text }),
         ...(subject !== null && { subject }),
-        ...(status !== null && { status }),
+        ...(partOf !== null && { partOf }),
+        ...(status === REPEATED
+          ? { isRepeated: true }
+          : status !== null && { status }),
         cursor: before,
         limit: MOST,
       },
