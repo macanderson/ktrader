@@ -1,9 +1,8 @@
 /** The readers of what is written down: the journal, the lab, the watch, the bots and the app itself. */
-import { type Approval, cardOf } from "@ktrader/capabilities/approval"
+import { cardOf } from "@ktrader/capabilities/approval"
 import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
-import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
-import { type Caller, SEALED_WORDS, sealedNote } from "@ktrader/live/jobs/seal"
+import { sealedNote } from "@ktrader/live/jobs/seal"
 
 import {
   askedContracts,
@@ -62,6 +61,7 @@ import {
   plainTrade,
   stopWord,
 } from "./plain"
+import { changesForAgent } from "./sealed-changes"
 import { readChanges } from "./store"
 import { plainDelayDay, plainSpeed, plainTiming, signalTiming } from "./timings"
 import { readOverview } from "./trading"
@@ -108,14 +108,6 @@ const plainBooks = (
     )
     .slice(0, MOST_LINES),
 })
-
-/** A look at the locked weeks leaves its result in the log of changes. One that read days which are sealed for the caller is told without it. */
-export const withoutSealedLook = (one: Approval, caller: Caller): Approval =>
-  one.capability === "backtest_look" &&
-  one.outcome !== null &&
-  one.askedTs > sealedAfterIn(String(one.input.dataset), caller)
-    ? { ...one, outcome: SEALED_WORDS }
-    : one
 
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
 const found = async (check: () => Promise<Response>): Promise<unknown> => {
@@ -496,11 +488,12 @@ export const recordReaders: Pick<
         'There is no such page. Take "older" from the answer before, as it is.'
       )
     const now = tools.now()
+    const shown = await changesForAgent(page.approvals, { viewer, tools })
     return yes({
       older: page.older,
-      approvals: [...page.approvals]
+      approvals: shown
         .reverse()
-        .map((one) => cardOf(withoutSealedLook(one, "agent"), now))
+        .map((one) => cardOf(one, now))
         .map(({ askedTs, ...card }) => ({ ...card, asked: at(askedTs) })),
     })
   },

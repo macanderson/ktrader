@@ -125,6 +125,47 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   experiments_verdict: ["experiments", { verdict: "'wins'" }],
   // Done, and the row has neither a verdict nor a result.
   experiments_done: ["experiments", { status: "'done'" }],
+  experiments_follows_another: [
+    "experiments",
+    { follows_id: "'sample-exit-65'" },
+  ],
+  experiments_decides: [
+    "experiments",
+    {
+      decides: `'{"metric": "m", "unit": "u", "bar": 1, "direction": "up"}'`,
+    },
+  ],
+  experiment_readings_n: ["experiment_readings", { n: "0" }],
+  experiment_readings_kind: ["experiment_readings", { kind: "'guess'" }],
+  experiment_readings_provenance: [
+    "experiment_readings",
+    { provenance: "'heard'" },
+  ],
+  experiment_readings_days: [
+    "experiment_readings",
+    { data_to: "'2026-10-31'" },
+  ],
+  experiment_readings_luck_share: [
+    "experiment_readings",
+    { luck_share: "1.1" },
+  ],
+  experiment_steps_n: ["experiment_steps", { n: "0" }],
+  strategies_id: ["strategies", { id: "'Above 98'" }],
+  strategies_retired: ["strategies", { retired_ts: TS }],
+  strategy_versions_n: ["strategy_versions", { id: "'above-98@0'", n: "0" }],
+  strategy_versions_id: ["strategy_versions", { id: "'above-98@2'" }],
+  strategy_versions_content_hash: [
+    "strategy_versions",
+    { content_hash: "'F'" },
+  ],
+  strategy_versions_body: [
+    "strategy_versions",
+    {
+      body: `'{"schemaVersion": 1, "contractTypeId": "test-15m", "size": {}}'`,
+    },
+  ],
+  strategy_versions_withdrawn: ["strategy_versions", { withdrawn_ts: TS }],
+  experiment_strategies_role: ["experiment_strategies", { role: "'likes'" }],
 }
 
 let test: TestDatabase

@@ -1,5 +1,6 @@
 /** `experiment_import` as an agent gets it, and a repeat that was refused. Every experiment here is made up. */
 import { ensureSchema } from "@ktrader/db/client"
+import { MIGRATIONS } from "@ktrader/db/migrations"
 import {
   openTestDatabase,
   type TestDatabase,
@@ -8,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
 import { OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { experimentWith } from "./experiments-read"
+import { experimentsPage, experimentWith } from "./experiments-read"
 import { type Asker, invoke } from "./invoke"
 import { SEALED_RESULT } from "./sealed-experiments"
 
@@ -139,4 +140,31 @@ it("keeps the growth of a result and what followed from it", async () => {
   expect(await ask("experiments_list", {})).toMatchObject({
     experiments: [told],
   })
+})
+
+it("works the same before migration 0017, which brings the plans", async () => {
+  const earlier = await openTestDatabase()
+  try {
+    const at = MIGRATIONS.findIndex(({ tag }) => tag === "0017_lab_store")
+    expect(at).toBeGreaterThan(0)
+    await ensureSchema(earlier.db, MIGRATIONS.slice(0, at))
+    tools = testTools(OWNER, () => Promise.resolve(earlier.db))
+    asker = { ...asker, tools }
+    const experiments = [old(1), old(2, { partOf: "old-1" })]
+    expect(await ask("experiment_import", { experiments })).toMatchObject({
+      done: "Brought in the old record: 2 added, 0 marked, 0 there already.",
+    })
+    const context = { viewer: OWNER, tools, caller: "person" } as const
+    expect(await experimentsPage({}, context)).toMatchObject({
+      value: {
+        subjects: [{ subject: "sample-rule", experiments: 2 }],
+        experiments: [{ id: "old-2" }, { id: "old-1" }],
+      },
+    })
+    expect(await experimentWith("old-1", context)).toMatchObject({
+      value: { lines: 1, result: "It made 1 cent.", mechanism: null },
+    })
+  } finally {
+    await earlier.close()
+  }
 })
