@@ -133,8 +133,14 @@ export interface ClockMeasure {
   base: () => number
   /** By how much the caller corrects it. Null until it was measured. The caller need not believe what this connection says. */
   ahead: () => number | null
-  /** Kalshi's clock is `ms` ahead of `base`, below zero when it is behind. The true difference may be larger by `doubtMs`. */
+  /** Kalshi's clock is `ms` ahead of `base`, below zero when it is behind. The true difference may be larger by `doubtMs`, so further from zero. */
   set: (ms: number, doubtMs?: number) => void
+  /**
+   * What an answer over REST says of the same difference, to the second: at least `least`,
+   * and `most` at most. It comes from another server than the socket's messages. An answer
+   * out of a cache makes both too small, never too large.
+   */
+  witness?: (least: number, most: number) => void
   pings?: PingCounts
 }
 
