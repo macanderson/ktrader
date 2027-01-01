@@ -12,8 +12,8 @@ import (
 
 // watchOrders ends with an error when the exchange changes its book and this connection gives no order of it.
 // The answer to a heartbeat does not show that, and a quiet pair looks the same: gold went a minute without an
-// order on 1 January 2027. The book over REST names the time of its last change (`microtimestamp`), within two
-// milliseconds of the order that changed it, and it stands still while nobody trades. It can be ahead of the
+// order on 1 January 2027. The book over REST names the time of its last change (`microtimestamp`), at most 4
+// milliseconds after the order that changed it (1,063 looks at quiet moments of that day), and it stands still while nobody trades. It can be ahead of the
 // socket for a moment, so the next look decides.
 //
 // Only orders are watched. Trades can be away for hours, and `diff_order_book` leaves out an order that came

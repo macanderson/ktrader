@@ -97,8 +97,8 @@ func TestAQuietPairKeepsItsConnection(t *testing.T) {
 		book  func(nth int) int64
 		order func(visit, nth int) int64
 	}{
-		// Seen on Bitstamp: the book's time is up to two milliseconds after the order's.
-		"nobody trades": {func(int) int64 { return madeUpMicro + 2000 }, func(_, nth int) int64 {
+		// Seen on Bitstamp: the book's time is up to 4 milliseconds after the order's.
+		"nobody trades": {func(int) int64 { return madeUpMicro + 4000 }, func(_, nth int) int64 {
 			if nth == 1 {
 				return madeUpMicro
 			}
