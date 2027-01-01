@@ -15,6 +15,7 @@ import type {
 } from "@/lib/backtest/api"
 import { createApi } from "@/lib/backtest/client"
 import { checkDraft, daysWords } from "@/lib/backtest/draft"
+import { sizesNote } from "@/lib/backtest/left-out-sizes"
 import type { Settings } from "@/lib/backtest/settings"
 import {
   lockSteps,
@@ -92,6 +93,7 @@ function dataOf(
     trials: [],
     bar,
     noMoney,
+    sizesLeftOut: sizesNote(dataset.id) ?? undefined,
     fewerDays,
     hasLocked: dataset.lockedFrom < dataset.to,
   }

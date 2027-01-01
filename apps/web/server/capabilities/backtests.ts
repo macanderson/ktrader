@@ -27,7 +27,10 @@ import {
   qtyToContracts,
 } from "@ktrader/core/units"
 import { isLocked } from "@ktrader/db"
-import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
+import {
+  sealedAfterIn,
+  usedSealedBooks,
+} from "@ktrader/live/jobs/backtest-history"
 import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import {
@@ -112,7 +115,15 @@ const plainDataset = (one: DatasetView) => ({
           ? {
               verdict: run.end.verdict,
               ...plainStats(run.end.stats),
-              account: run.end.account ? plainMoney(run.end.account) : null,
+              account: usedSealedBooks(
+                one.info.id,
+                run.end.account?.kScores?.basis?.looks,
+                "agent"
+              )
+                ? SEALED_WORDS
+                : run.end.account
+                  ? plainMoney(run.end.account, one.info.id)
+                  : null,
             }
           : (run.end?.problem ??
             "It has not reported back. backtest_result says whether it is still at work, when it runs on the server."),
@@ -242,8 +253,8 @@ export const accountOf = ({
       : qtyToContracts(qtyFromContracts(mostContracts)),
 })
 
-const plainAccount = (made: AccountResult) => ({
-  ...plainMoney(runMoneyOf(made)),
+const plainAccount = (made: AccountResult, datasetId: string) => ({
+  ...plainMoney(runMoneyOf(made), datasetId),
   size: sizingSentence(made.settings.money.sizing),
   bounds: boundsSentence(made.settings.money),
   followsItsEdge: followsSentence(made.settings.money) || null,
@@ -320,7 +331,7 @@ export function plainResult(
       month,
       ...plainStats(stats),
     })),
-    account: made ? plainAccount(made) : (noMoney ?? null),
+    account: made ? plainAccount(made, dataset.id) : (noMoney ?? null),
     checks:
       checks === undefined
         ? null
