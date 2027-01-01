@@ -102,8 +102,8 @@ separate invocations (they race on `apps/web/.next`).
 **Agents do not run these on the owner's machine.** Many sessions share one
 16 GB laptop. Push the branch and let CI run lint, type-check, tests and build
 (`.github/workflows/ci.yml`), then read the result there. Never skip a check:
-say it is waiting for CI. Python studies run on GitHub too, through the `Study`
-workflow in the private `ktrader-data` repository, not with `uv run` here. The
+say it is waiting for CI. Python studies run through the `Study`
+workflow in the private `ktrader-data` repository, on a machine of our own, not with `uv run` here. The
 top of its `study.yml` has the commands. One exception: the run that opens the
 sealed weeks, which follows its own plan.
 
