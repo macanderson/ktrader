@@ -93,6 +93,12 @@ function clashRefusal(
       "id_taken",
       `There is an experiment called "${clash.experiment.id}" already: ${clipped(clash.experiment.title)}. Choose another id.`
     )
+  if (clash.kind === "follows_nothing")
+    return no(
+      404,
+      "no_experiment",
+      `There is no experiment called "${clash.followsId}" that this one could continue.`
+    )
   return no(
     409,
     "unseen_experiments",
@@ -211,9 +217,18 @@ export const experimentChanges: Pick<
           value: `Wrote down that the experiment "${id}" is ${status}${verdict === null ? "" : `, with the verdict "${verdict}"`}.`,
         }
       }
-      return answer.problem === "no_experiment"
-        ? noExperiment(input.id)
-        : notWhole(answer.missing)
+      switch (answer.problem) {
+        case "no_experiment":
+          return noExperiment(input.id)
+        case "not_whole":
+          return notWhole(answer.missing)
+        case "contradicts_judge":
+          return no(
+            409,
+            "contradicts_judge",
+            `The judge reading of "${input.id}" says the opposite of this verdict. Send the verdict that it supports, or "unclear".`
+          )
+      }
     },
   },
 }

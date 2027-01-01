@@ -9,7 +9,10 @@
  * 4. the list: its filters and its pages
  * 5. no database, a database from before the registry, and who may use it
  */
-import { experimentFingerprint } from "@ktrader/core/experiments"
+import {
+  experimentFingerprint,
+  NO_EXPERIMENT_PLAN,
+} from "@ktrader/core/experiments"
 import { ensureSchema } from "@ktrader/db/client"
 import { MIGRATIONS } from "@ktrader/db/migrations"
 import {
@@ -139,6 +142,7 @@ describe("an experiment", () => {
     })
     expect(await read("experiment_read", { id: SAMPLE.id })).toEqual({
       ...SAMPLE,
+      ...NO_EXPERIMENT_PLAN,
       fingerprint: experimentFingerprint(SAMPLE),
       status: "planned",
       verdict: null,
