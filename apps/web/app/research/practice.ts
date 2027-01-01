@@ -113,6 +113,8 @@ export function practiceExperiments({
   }
 }
 
+export const PRACTICE_IDS = EXPERIMENTS.map(({ id }) => id)
+
 export const practiceExperiment = (id: string): Whole | null =>
   EXPERIMENTS.find((one) => one.id === id) ?? null
 

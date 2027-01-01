@@ -5,7 +5,7 @@ import { Suspense } from "react"
 
 import { SampleNote } from "@/app/journal/sample-note"
 import { isPractice } from "@/app/research/address"
-import { practiceExperiment } from "@/app/research/practice"
+import { PRACTICE_IDS, practiceExperiment } from "@/app/research/practice"
 import { Problems } from "@/components/held-back"
 import { NoAnswer } from "@/components/no-answer"
 import { ExperimentView } from "@/components/views/experiment"
@@ -17,6 +17,12 @@ import {
 import { pageReading } from "@/server/pages/ask"
 
 type Props = PageProps<"/research/experiments/[id]">
+
+/**
+ * The build needs one address to make the frame of the page from, because the menu in it asks
+ * where it is. Any other experiment is read when it is asked for.
+ */
+export const generateStaticParams = () => PRACTICE_IDS.map((id) => ({ id }))
 
 export const metadata: Metadata = { title: "Experiment" }
 
