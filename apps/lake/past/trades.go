@@ -15,9 +15,16 @@ const nearCutoff = 7 * day
 
 // trades stores every trade of the hour that starts at `from`, and returns how many.
 //
-// `min_ts` and `max_ts` are whole seconds and both count. Kalshi does not say whether a trade
-// at 12:59:59.7 is "at or before 12:59:59". So the hour is asked up to and with its last
-// instant, 13:00:00, and what lies outside [from, to) is left for the hour it belongs to.
+// Every trade that Kalshi gives for the hour is kept in the hour's file, also one whose
+// `created_time` lies outside [from, to). Kalshi's documents do not say which time of a trade
+// `min_ts` and `max_ts` are compared with. On 1 January 2027 it was `created_time` with its
+// fraction, for each of 514 trades on both endpoints (README.md, "The edges of an hour"). That
+// is no promise: a trade that is left for the hour next to it is lost when that hour's request
+// does not give it. So the file of the next hour can hold the same trade
+// again, and whoever counts trades counts a `trade_id` once (check.go, sql/check_day.sql).
+//
+// The note says how many lie outside: `edge` by less than a second, `outside` by more. Their
+// rows are right all the same: `ts_ms` is made from `created_time`, not from the file.
 func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 	to := from.Add(time.Hour)
 	cutoff, err := w.cutoffNow(ctx)
@@ -38,7 +45,7 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 	defer file.drop()
 
 	seen := map[string]struct{}{}
-	var rows, pages, odd int64
+	var rows, pages, odd, edge, outside int64
 	for _, source := range sources {
 		path := "/markets/trades"
 		if source == "historical" {
@@ -90,7 +97,11 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 					if err != nil {
 						unreadable = true
 					} else if at.Before(from) || !at.Before(to) {
-						continue
+						if !at.Before(from.Add(-time.Second)) && at.Before(to.Add(time.Second)) {
+							edge++
+						} else {
+							outside++
+						}
 					}
 					seen[trade.ID] = struct{}{}
 				}
@@ -110,7 +121,7 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 	}
 	if err := file.note(w.Now(), "window", map[string]any{
 		"stream": TradeStream, "start": from.Unix(), "end": to.Unix(), "rows": rows, "pages": pages,
-		"unreadable": odd, "sources": sources, "cutoff": cutoff.UTC().Format(time.RFC3339),
+		"unreadable": odd, "edge": edge, "outside": outside, "sources": sources, "cutoff": cutoff.UTC().Format(time.RFC3339),
 	}); err != nil {
 		return 0, err
 	}
@@ -125,6 +136,9 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 	}
 	if err := w.between("trades stored"); err != nil {
 		return 0, err
+	}
+	if outside > 0 {
+		w.Log("trades of %s: Kalshi gave %d whose created_time is in another hour. They are kept in this hour's file", stamp(from.Unix()), outside)
 	}
 	w.Log("trades of %s: %d in %d pages", stamp(from.Unix()), rows, pages)
 	return rows, nil

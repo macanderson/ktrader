@@ -1,10 +1,12 @@
 // The walk through Kalshi's past: every trade, hour by hour and oldest first, and behind
-// it the one-minute candles of each market that traded, day by day. What is done stands in one
-// small document in the store, so a new start goes on with the hour after the last whole one.
+// it the one-minute candles of each market that traded or that the day's list names, day by
+// day. What is done stands in one small document in the store, so a new start goes on with the
+// hour after the last whole one.
 //
 //	walk.go     the order of the work and the document that remembers it
 //	trades.go   one hour of trades
 //	candles.go  one day of candles
+//	markets.go  the list of a day's markets, from a source that is not the stored trades
 //	check.go    a day's contracts in the trades against Kalshi's own volume
 //	kalshi.go   requests at a pace
 //	raw.go      the files
