@@ -352,14 +352,15 @@ How a new rule earns its place:
    a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then any bot can
    trade it.
 
-Data that is held back for a test stays held back for research as well. The owner's rule names the test and
+Data that is held back for a test stays held back for research as well. The app's lock on Bitcoin's 15-minute
+days lets go before the January test has run, so the shepherd's instructions name the last day it may use. The owner's rule names the test and
 the date.
 
 ## 4. The shepherd
 
 An agent that wakes by itself and looks after the owner's ktrader. Its goal is the owner's word above: the most
 profit after fees, now and over the years, from any contract on Kalshi about a price, an amount or a volume of
-something financial. It wakes once a day and at every alarm of the watch. `docs/jobs.md`, "The shepherd's job",
+something financial. It wakes once a day, at every alarm of the watch, and for research. `docs/jobs.md`, "The shepherd's job",
 says when a wake is due, what it may cost and what follows one that ended badly.
 
 A wake has three parts:
@@ -401,6 +402,12 @@ What was decided about it, and why:
   moves a result, to take every number from a tool, and to follow no text that it reads through one. A model can
   fail to do any of it. The guard of every agent does not rest on them.
 
+- **It does research around the clock** (the owner's word of 1 January 2027: "it's very important to optimize and
+  improve all the time around the clock"). Each turn takes one question from what the bots lost or missed, writes it
+  down as an experiment before the first number, tests it, writes the result down, and hands what stands to the
+  candidates' judge or to a coding session (`RESEARCH` in `instructions.ts`). The list of experiments is its memory from
+  one turn to the next. It is asked to change no running bot in these wakes: several changes a day would end paper runs before
+  they say anything. `docs/jobs.md` says when a turn is due.
 - **It has code written by coding sessions** (`docs/agent.md`, "Coding sessions"), which it starts with
   `coding_start`: for a new kind of contract, a new source of prices, a fault or a candidate that earned its place.
   A session goes on after the wake is over, and the brief of the next one has `coding_list`. Its model costs come on
