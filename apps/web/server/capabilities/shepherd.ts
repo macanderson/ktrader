@@ -76,6 +76,7 @@ const plainWake = (
     title,
     text,
   })),
+  research: wake.why.research !== undefined,
   tries: wake.tries,
   report: wake.report,
   problem:
@@ -122,6 +123,7 @@ export async function newestWakes(
     isOn: power.isOn,
     whyOff: power.isOn ? null : power.why,
     mayCostDollarsAWake: power.isOn ? power.limitUsd : null,
+    researchEveryHours: power.isOn ? power.researchEveryHours : null,
     nextDayWakes: at(nextDayTs(now)),
     problem: state.problem,
     changesProblem,
