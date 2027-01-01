@@ -343,6 +343,9 @@ results keep the decimals of the coin's row.
 - **The sealed weeks** (`jobs/seal.ts`). Weeks can be set aside for one test of a
   rule. The job leaves them out while they are sealed. Once `jobs/seal.ts` opens
   them, it catches up with those days by itself.
+  After that only the lock above holds them back, for the Backtest page and
+  `backtest_run` alike. It moves on every Monday and knows no fixed date, so a
+  sealed week can open for backtests before the test that it was set aside for.
 - **A dataset that cannot be read.** When Kalshi refuses a dataset's series, that
   dataset waits for the next run and the others go on. The report names it in
   `problem` ("eth-15m: Kalshi answered 404."). A store that fails ends the run:

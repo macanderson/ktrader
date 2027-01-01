@@ -69,21 +69,24 @@ const ORIGIN = "https://ktrader.test"
 
 const EARLIER = 370
 
+/** `perDay` made-up markets on each day. Our odds always lie 6¢ above the fair price, so RULE buys. */
+const marketsOn = (firstDay: number, days: number, perDay: number) =>
+  sampleDays({ firstDay, days, perDay }).map((markets) =>
+    markets.map((market) => ({
+      ...market,
+      odds: market.ask.map((price) => Math.min(9_900, price + 600)),
+    }))
+  )
+
 /**
  * Thirty open days and the ten newest locked. The same made-up markets every time: their
  * prices are fair and our odds always lie 6¢ higher, so stakes that follow the edge shrink.
  */
 async function bench(): Promise<TestTools> {
   const tools = testTools()
-  const days = sampleDays({ firstDay: TODAY - 40 * DAY, days: 40, perDay: 24 })
   const published = await publishSample(
     tools.store,
-    days.map((markets) =>
-      markets.map((market) => ({
-        ...market,
-        odds: market.ask.map((price) => Math.min(9_900, price + 600)),
-      }))
-    ),
+    marketsOn(TODAY - 40 * DAY, 40, 24),
     TODAY - 10 * DAY
   )
   // And more than a year from before the dataset began.
@@ -295,75 +298,118 @@ it.each(CASES.slice(1))(
 
 /**
  * Bitcoin's 15-minute windows from 6 December 2026 on, which one test of the strategy is
- * about. At the clock of this file all of them lie in the newest four weeks, which the lock
- * of the history job (`lockedFromAt`) keeps shut, for both ways by the same code.
+ * about. No fixed date keeps them shut: the owner opened them on 28 December 2026
+ * (`SEALED_UNTIL` in `packages/live/src/jobs/seal.ts`). What refuses them is the lock of the
+ * newest four weeks (`lockedFromAt`), for both ways by the same code. It moves on every
+ * Monday, so the first of them open on 4 January 2027, before that test has run.
  */
-it("refuses Bitcoin's windows from 6 December 2026 on both ways, and reads none of them", async () => {
+const MONDAYS = [
+  { at: NOW, open: "2026-11-29", shut: ["2026-11-30", "2026-12-06"] },
+  {
+    at: Date.UTC(2027, 0, 4),
+    open: "2026-12-06",
+    shut: ["2026-12-07", "2027-01-03"],
+  },
+  {
+    at: Date.UTC(2027, 0, 11),
+    open: "2026-12-13",
+    shut: ["2026-12-14", "2027-01-10"],
+  },
+].map((one) => ({ ...one, on: new Date(one.at).toISOString().slice(0, 10) }))
+
+/** Made-up markets under the name of Bitcoin's dataset, locked as the history job does it at `at`. */
+async function bitcoinAt(at: number) {
   const id = DATASETS.find(({ series }) => series === "KXBTC15M")?.id ?? ""
   const tools = testTools()
-  const { backtest, store } = tools
+  tools.clock.now = at
   const first = Date.UTC(2026, 10, 20)
-  const lockedFrom = lockedFromAt(NOW)
-  const published = await publishSample(
-    store,
-    sampleDays({ firstDay: first, days: (TODAY - first) / DAY, perDay: 24 }),
+  const lockedFrom = lockedFromAt(at)
+  const days = Math.floor((at - first) / DAY)
+  const { shards } = await publishSample(
+    tools.store,
+    marketsOn(first, days, 24),
     lockedFrom,
     id
   )
-  const shut = published.shards.filter(({ to }) => to > lockedFrom)
-  const read = vi.spyOn(store, "read")
-  const asked = { firstDay: "2026-12-06", lastDay: "2026-12-06" }
-
-  // A program.
-  for (const input of [asked, { lastDay: "2026-12-06" }])
-    expect(
-      await invoke(
-        "backtest_run",
-        { dataset: id, rule: RULE, ...input },
-        { viewer: OWNER, tools, via: "cli", conversation: null }
-      )
-    ).toMatchObject({ ok: false, status: 403, refusal: { reason: "locked" } })
-  // A person: the page sends no request for it.
-  const setup = await readSetup(backtest)
-  const [dataset] = setup.datasets
-  const form = dataset && settingsFor(dataset, setup.rules)
-  if (!dataset || !form) throw new Error("There is nothing to test on.")
-  expect(
-    openRequest({ ...form, draft: RULE, ...asked }, dataset)
-  ).toMatchObject({ ok: false })
-  // And a page that asks the service all the same, with a worker that was handed the day.
-  const open = openRequest({ ...form, draft: RULE }, dataset)
-  if (!open.ok) throw new Error(open.problem.text)
-  const from = Date.UTC(2026, 11, 6)
-  expect(
-    await startRun(backtest, { ...open.request, from, to: from + DAY })
-  ).toMatchObject({ ok: false, refusal: { reason: "no_days" } })
-  const started = await startRun(backtest, open.request)
-  if (!started.ok) throw new Error(started.refusal.error)
-  expect(started.value.days.every(({ locked }) => !locked)).toBe(true)
-  const worker = await openWorker(tools)
-  const ended = new Promise<FromWorker>((resolve) => {
-    worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
-      if (data.type === "done" || data.type === "failed") resolve(data)
-    }
-  })
-  worker.postMessage({
-    origin: ORIGIN,
-    ticket: {
-      ...started.value,
-      days: dataset.days.filter(({ to }) => to === from + DAY),
-    },
-    account: open.account,
-  })
-  expect(await ended).toMatchObject({
-    type: "failed",
-    problem: expect.stringMatching(/locked/) as string,
-  })
-
-  expect(shut.length).toBeGreaterThan(20)
-  expect(
+  const shut = shards.filter(({ to }) => to > lockedFrom)
+  const read = vi.spyOn(tools.store, "read")
+  const run = (input: Record<string, unknown>) =>
+    invoke(
+      "backtest_run",
+      { dataset: id, rule: RULE, ...input },
+      { viewer: OWNER, tools, via: "cli", conversation: null }
+    )
+  /** The locked days that somebody loaded. */
+  const loaded = () =>
     read.mock.calls.filter(([name]) =>
       shut.some((one) => name.includes(one.name))
     )
-  ).toEqual([])
-})
+  return { tools, run, shut, loaded }
+}
+
+it.each(MONDAYS)(
+  "keeps Bitcoin's newest four weeks shut both ways on $on: $open is open, $shut are not",
+  async ({ at, open: openDay, shut: shutDays }) => {
+    const { tools, run, shut, loaded } = await bitcoinAt(at)
+    const { backtest } = tools
+
+    for (const asked of shutDays.map((d) => ({ firstDay: d, lastDay: d }))) {
+      // A program.
+      for (const input of [asked, { lastDay: asked.lastDay }])
+        expect(await run(input)).toMatchObject({
+          ok: false,
+          status: 403,
+          refusal: { reason: "locked" },
+        })
+      // A person: the page sends no request for it.
+      const setup = await readSetup(backtest)
+      const [dataset] = setup.datasets
+      const form = dataset && settingsFor(dataset, setup.rules)
+      if (!dataset || !form) throw new Error("There is nothing to test on.")
+      expect(
+        openRequest({ ...form, draft: RULE, ...asked }, dataset)
+      ).toMatchObject({ ok: false })
+      // And a page that asks the service all the same, with a worker that was handed the day.
+      const open = openRequest({ ...form, draft: RULE }, dataset)
+      if (!open.ok) throw new Error(open.problem.text)
+      const from = Date.parse(asked.firstDay)
+      expect(
+        await startRun(backtest, { ...open.request, from, to: from + DAY })
+      ).toMatchObject({ ok: false, refusal: { reason: "no_days" } })
+      const started = await startRun(backtest, open.request)
+      if (!started.ok) throw new Error(started.refusal.error)
+      expect(started.value.days.every(({ locked }) => !locked)).toBe(true)
+      const handed = dataset.days.filter(({ to }) => to === from + DAY)
+      expect(handed).toHaveLength(1)
+      const worker = await openWorker(tools)
+      const ended = new Promise<FromWorker>((resolve) => {
+        worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+          if (data.type === "done" || data.type === "failed") resolve(data)
+        }
+      })
+      worker.postMessage({
+        origin: ORIGIN,
+        ticket: { ...started.value, days: handed },
+        account: open.account,
+      })
+      expect(await ended).toMatchObject({
+        type: "failed",
+        problem: expect.stringMatching(/locked/) as string,
+      })
+    }
+
+    // The day before the lock is a day like any other, for a program and for a person.
+    const asked = { firstDay: openDay, lastDay: openDay }
+    inputs.splice(0)
+    expect(await run(asked)).toMatchObject({ ok: true })
+    const outcome = await onThePage(tools, asked)
+    expect(outcome.ticket.days).toHaveLength(1)
+    expect(inputs).toHaveLength(2)
+    const [program, page] = inputs.map((input) => replayRun(input).trades)
+    expect(page?.length).toBeGreaterThan(0)
+    expect(program).toEqual(page)
+
+    expect(shut.length).toBeGreaterThan(20)
+    expect(loaded()).toEqual([])
+  }
+)
