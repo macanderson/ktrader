@@ -212,6 +212,7 @@ Anthropic with medium effort.
    | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
    | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                      |
    | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2` |
+   | `SHEPHERD_RESEARCH_HOURS` | Optional. Hours between two turns of its research, like `4`. None without it    |
 
    Then open Settings, Agent, enter the key of the provider and press Save. It asks the model for one
    word and says whether that worked.

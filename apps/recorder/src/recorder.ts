@@ -338,9 +338,12 @@ export class Recorder {
       startedTs: this.startedTs,
       recording: this.paused === null && !this.stopping.signal.aborted,
       problems,
-      notes: inMaintenance(now)
-        ? ["Kalshi is down for its weekly maintenance. That is expected."]
-        : [],
+      notes: [
+        ...(inMaintenance(now)
+          ? ["Kalshi is down for its weekly maintenance. That is expected."]
+          : []),
+        ...index.notes,
+      ],
       kalshi: {
         connected: kalshi.isOpen,
         markets: kalshi.markets,

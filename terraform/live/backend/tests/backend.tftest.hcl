@@ -101,3 +101,11 @@ run "the_owner_hears_when_it_is_down" {
     error_message = "A backend that is silent has to mail the owner."
   }
 }
+
+run "the_journal_may_fill_our_own_postgres" {
+  command = plan
+  assert {
+    condition     = alltrue([for machine in aws_instance.backend : strcontains(machine.user_data, "\nJOURNAL_LIMIT_MB=50000\n")])
+    error_message = "Without JOURNAL_LIMIT_MB the journal stops at 900 MB, the limit for Neon."
+  }
+}
