@@ -251,3 +251,69 @@ func TestAStartEndsWhatADeadLoaderLeftRunning(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// A DELETE is done by ClickHouse later, as a mutation, and goes on when the loader that waited
+// for it is dead and its statement is ended. A start waits until none is left: else it finds the
+// row in `loaded` that the mutation is about to take away, takes the file for whole, and loads
+// it once more on top of its rows.
+func TestAStartWaitsForADeleteThatOutlivedItsLoader(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.second()
+	w.load()
+	want := w.picture()
+	w.empty()
+	w.first()
+	w.load()
+	w.second()
+	// ClickHouse puts a mutation off while it is busy. Here it is held back for as long as needed.
+	w.spoil("SYSTEM STOP MERGES lake.loaded_fast")
+	waiting := func() uint64 {
+		return w.number("SELECT count() FROM system.mutations WHERE database = 'lake' AND table = 'loaded_fast' AND NOT is_done")
+	}
+	ctx, die := context.WithCancel(context.Background())
+	dead := make(chan error, 1)
+	go func() {
+		_, err := everything(ctx, w.loader())
+		dead <- err
+	}()
+	for tries := 0; waiting() == 0; tries++ {
+		if tries > 3000 {
+			t.Fatal("the loader never waited for a DELETE on lake.loaded_fast")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	die()
+	if err := <-dead; err == nil {
+		t.Fatal("the loader that was to die in the middle of a DELETE came to its end")
+	}
+	// The next loader. The mutation is let go the first time it asks for what is still to be done,
+	// and at the latest just before a round reads `loaded`: that is the moment that made rows twice.
+	l := w.loader()
+	let := false
+	l.db.before = func(statement string) error {
+		if !let && (strings.Contains(statement, "FROM system.mutations") || strings.Contains(statement, "SELECT src_key, etag, version FROM lake.loaded_fast")) {
+			let = true
+			w.spoil("SYSTEM START MERGES lake.loaded_fast")
+			if !strings.Contains(statement, "FROM system.mutations") {
+				for tries := 0; waiting() != 0; tries++ {
+					if tries > 3000 {
+						t.Fatal("the mutation was never done")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+		}
+		return nil
+	}
+	if _, err := everything(context.Background(), l); err != nil {
+		t.Fatal(explain(err))
+	}
+	if !let {
+		t.Fatal("the second loader never read lake.loaded_fast")
+	}
+	sameLake(t, "a loader died while it waited for a DELETE", w.picture(), want)
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check: %v\n%s", err, said)
+	}
+}

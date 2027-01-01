@@ -19,7 +19,8 @@
 //   - A file that began and has no row in `loaded` may have left rows anywhere. `recover` takes
 //     them all away before any file is loaded, at every start and before every round.
 //   - A statement can go on in ClickHouse after the loader that sent it is dead. A start ends
-//     those first (`endLeftovers`), by the name `writes` in their query id.
+//     those first (`endLeftovers`), by the name `writes` in their query id. A DELETE goes on all
+//     the same: the start waits until it is done (`settle`).
 //
 // Never two loaders at once: the second would end the first one's statements.
 package main
@@ -78,6 +79,38 @@ func (l *loader) endLeftovers(ctx context.Context) error {
 	}
 	return err
 }
+
+// settle waits until ClickHouse has done every DELETE that an earlier loader asked for. A DELETE
+// is a mutation: it goes on when the statement that waited for it is ended, and until it is done
+// the row that it takes away is still read. `recover` would take a file for whole by such a row.
+// The loader itself waits for each of its DELETEs, so only a start finds one.
+func (l *loader) settle(ctx context.Context) error {
+	for waited := time.Duration(0); ; waited += settleEvery {
+		var left []struct {
+			N uint64 `json:"n"`
+		}
+		if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT count() AS n FROM system.mutations WHERE database IN (%s, %s) AND NOT is_done",
+			text(open.database), text(sealed.database)), &left); err != nil {
+			return err
+		}
+		if left[0].N == 0 {
+			return nil
+		}
+		if waited >= settleWithin {
+			// Not the reason's text: it can hold a value of a row.
+			return fmt.Errorf("%d DELETEs of an earlier loader are not done after %s. system.mutations says why in latest_fail_reason", left[0].N, settleWithin)
+		}
+		if err := sleep(ctx, settleEvery); err != nil {
+			return err
+		}
+	}
+}
+
+const (
+	settleEvery = 200 * time.Millisecond
+	// Then the start fails, and `lake load` tries again: after three times `lake health` says so.
+	settleWithin = 5 * time.Minute
+)
 
 func (l *loader) mark(ctx context.Context, f rawFile, state string) error {
 	return l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.began SELECT %s, %s, now64(9)", text(f.key), text(state)))

@@ -288,6 +288,9 @@ func (l *loader) start(ctx context.Context) error {
 	if err := l.endLeftovers(ctx); err != nil {
 		return err
 	}
+	if err := l.settle(ctx); err != nil {
+		return err
+	}
 	if err := l.ensure(ctx); err != nil {
 		return err
 	}
