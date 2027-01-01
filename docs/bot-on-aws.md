@@ -164,7 +164,11 @@ take up to 560 MB of that, so more bots need a larger server first, and then a h
 in the same file. `apps/bot/deploy/aws/memory.test.mjs` holds the sum. A new limit comes with the next
 `ktrader-bot install` or `update`: a container that runs keeps the one that it was started with.
 
-During an update two bots run at once for a minute or two. When memory runs out, the
+During an update two bots run at once for a minute or two. The second one starts only while
+580 MB of memory and swap are free (`ROOM` in `ktrader-bot.sh`), which is what twelve bots with
+real money take. With less, the update ends after a minute, says so, and the bot that trades
+goes on. Then look at `free -m`: a server that the bot shares needs the swap file of "On the
+recorder's server". When memory runs out, the
 process that learns is the first to go, and no bot. The status of every bot then has
 `learnerOutOfMemoryTs`, the live log of the paper bots says "Its process ran out of
 memory", and the server sends a message, once a day at most.
@@ -461,7 +465,23 @@ when the new one has read the books and waits for the lease is the old one told
 to stop. It cancels what waits and gives the lease back, and the new one takes
 it within some seconds. The run goes on. When the new one does not come up, the
 old one goes on. When it comes up and does not trade, the old one is started again.
-The command says so in both cases.
+When there is no room for a second bot, none is started. The command says so in each case.
+
+Afterwards, also when it did not work, look at all of it with one command on the server:
+
+```bash
+sudo ktrader-bot check
+```
+
+It changes nothing about the bots. It says whether one place runs and no other, whether the bot
+on paper and the one with real money hold their leases, whether every line of every bot's signal
+log adds up, and whether the recorder is well when it records for good on this server. What is
+not as it should be stands in a line with `WRONG`, and the command then ends with 1. With a long
+log it takes some minutes. The recorder's part is about now: what it missed during the update is
+in its own log, `journalctl -u ktrader-recorder`.
+
+An update touches the recorder in no way but one: both take their scripts from `/opt/ktrader`. Each
+of the two checks out its own version there before it builds or installs, one after the other.
 
 Do not change `Commit` or `ImageId` in the stack for this. The first restarts
 the server without updating it, the second replaces it.

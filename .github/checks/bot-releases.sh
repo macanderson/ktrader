@@ -26,9 +26,17 @@ case "$1 ${2:-}" in
   ;;
 "tag "*) cp "$(file "$2")" "$(file "$3")" ;;
 "rmi "*) rm "$(file "$2")" ;;
-"build "*) git -C /opt/ktrader rev-parse HEAD >"$(file ktrader-bot:next)" ;;
+"build "*)
+  [[ ! -e $STATE/unbuildable ]] || exit 1
+  git -C /opt/ktrader rev-parse HEAD >"$(file ktrader-bot:next)"
+  ;;
 "run "*)
   all=$*
+  # The whole signal log adds up, or it does not.
+  if [[ $all == *src/check-log.ts ]]; then
+    [[ ! -e $STATE/broken-log ]]
+    exit
+  fi
   told=${all#*src/release.ts }
   if [[ $told == look ]]; then
     [[ ! -e $STATE/speechless ]] || exit 1
@@ -78,6 +86,13 @@ echo '{"event":"lease_waiting","message":"Ether: Another process trades. Waiting
   echo '{"event":"lease_waiting","message":"Real money: Another process trades. Waiting for its lease."}'
 STUB
 printf '#!/bin/bash\n' >"$folder/bin/sleep"
+# What the recorder of this server says about itself.
+# shellcheck disable=SC2016
+printf '#!/bin/bash\ncat "$STATE/recorder"\nprintf "\\n200"\n' >"$folder/bin/curl"
+# The free memory: enough for a second bot, from both lines together.
+export MEMORY_INFO=$folder/meminfo
+memory() { printf 'MemTotal: 1900000 kB\nMemFree: 1 kB\nMemAvailable: %s kB\nSwapFree: %s kB\n' "$1" "$2" >"$MEMORY_INFO"; }
+memory 400000 200000
 # A moment between two decisions of the bot.
 # shellcheck disable=SC2016
 printf '#!/bin/bash\n[[ $1 != +%%-S ]] || { echo 20 && exit; }\nexec /usr/bin/date "$@"\n' >"$folder/bin/date"
@@ -415,6 +430,53 @@ fi
 rm "$STATE/idle"
 is "$(in_use)" b
 
+echo "An update by hand that does not come up never ends the old version, and leaves the recorder alone."
+touch "$STATE/broken"
+: >"$CALLS"
+if /usr/local/bin/ktrader-bot update "$fourth" 2>"$folder/said"; then
+  echo "It must say that the update failed."
+  exit 1
+fi
+rm "$STATE/broken"
+is "$(grep -c "never stopped" "$folder/said")" 1
+is "$(in_use)" b
+grep -q "systemctl stop ktrader-bot@a" "$CALLS"
+none "systemctl (stop|disable|restart) ktrader-bot@b|ktrader-recorder"
+
+echo "Nor does one that can neither be fetched nor built."
+git -C "$main" checkout --quiet main
+sixth=$(commit apps/bot/code "The sixth version")
+touch "$STATE/unbuildable"
+: >"$CALLS"
+if /usr/local/bin/ktrader-bot update "$sixth" 2>"$folder/said"; then
+  echo "It must say that the update failed."
+  exit 1
+fi
+rm "$STATE/unbuildable"
+is "$(grep -c "could not be fetched or built" "$folder/said")" 1
+is "$(in_use)" b
+none "systemctl (start|enable|disable) ktrader-bot@|systemctl stop ktrader-bot@b"
+
+echo "Without room for a second bot none is started, and the page says why."
+memory 400000 190000
+: >"$CALLS"
+if /usr/local/bin/ktrader-bot update "$fourth" 2>"$folder/said"; then
+  echo "It must say that there is no room."
+  exit 1
+fi
+is "$(grep -c "too little free memory" "$folder/said")" 1
+is "$(in_use)" b
+none "systemctl (start|enable|disable) ktrader-bot@|systemctl stop ktrader-bot@b"
+echo "move $(image a) click-5" >"$STATE/asked"
+if look; then
+  echo "It must say that the move failed."
+  exit 1
+fi
+is "$(cut -d' ' -f1,2 "$STATE/told")" "fail click-5"
+is "$(grep -c "too little free memory" "$STATE/told")" 1
+none "systemctl (start|enable|disable) ktrader-bot@|systemctl stop ktrader-bot@b"
+memory 400000 200000
+
 echo "It stays, and says so, when nobody can tell."
 touch "$STATE/mute"
 if /usr/local/bin/ktrader-bot update "$third"; then
@@ -423,4 +485,58 @@ if /usr/local/bin/ktrader-bot update "$third"; then
 fi
 rm "$STATE/mute"
 is "$(in_use)" a
+
+echo "The check after an update finds one bot, its log and the recorder well, and changes nothing."
+mkdir -p /etc/ktrader
+echo "RECORDER_DATA_DIR=/data/live" >/etc/ktrader/mode.env
+echo '{"ok":true,"problems":[]}' >"$STATE/recorder"
+checks() { # Runs it and keeps what it said.
+  : >"$CALLS"
+  /usr/local/bin/ktrader-bot check >"$folder/said" 2>&1
+}
+finds() { # It fails for this one reason.
+  if checks; then
+    echo "It must find this: $1"
+    exit 1
+  fi
+  is "$(grep "WRONG:" "$folder/said" | grep -c "$1")" 1
+  is "$(grep -c "WRONG:" "$folder/said")" 1
+}
+checks
+is "$(grep -c "one bot runs, in place a, commit $third" "$folder/said")" 1
+is "$(grep -c "the recorder is well" "$folder/said")" 1
+grep -q "source=/run/ktrader/bot-a.env.* ktrader-bot:a .*src/check-log.ts" "$CALLS"
+none "systemctl (start|stop|enable|disable|restart)|docker (pull|build|tag)"
+
+echo "It names each thing that is wrong."
+for doubt in idle mute; do
+  touch "$STATE/$doubt"
+  finds "not both bots were seen trading"
+  rm "$STATE/$doubt"
+done
+touch "$STATE/stopped"
+finds "the bot in place a does not run"
+rm "$STATE/stopped"
+touch "$STATE/left-behind"
+finds "a second bot runs in place b"
+touch "$STATE/broken-log"
+finds "the signal log does not add up"
+rm "$STATE/broken-log"
+echo '{"ok":false,"problems":["No prices."]}' >"$STATE/recorder"
+finds "the recorder is not well.*No prices"
+rm /etc/ktrader/mode.env
+checks
+none "recorder" "$folder/said"
+
+echo "While an update is under way it says so, and looks at nothing."
+(
+  exec 9>/run/ktrader/release.lock
+  flock 9
+  if checks 9>&-; then
+    echo "It must not look at a move half way."
+    exit 1
+  fi
+  is "$(grep -c "the version is changing right now" "$folder/said")" 1
+  test ! -s "$CALLS"
+)
 echo "All as it should be."

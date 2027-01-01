@@ -39,6 +39,16 @@ it("has room for a dozen bots with real money beside the process that learns", a
   expect(SYSTEM + limit + heartbeat).toBeLessThanOrEqual(SERVER)
 })
 
+it("moves the bot only when a second one of that size fits beside the first", async () => {
+  const script = await read("ktrader-bot.sh")
+  const room = Number(/^ROOM=(\d+)$/m.exec(script)?.[1])
+  expect(room).toBe(FIRST_THREAD + BOTS * THREAD)
+  // A full server still has that much without any swap, so it never keeps an update away for good.
+  expect(room).toBeLessThanOrEqual(
+    SERVER - SYSTEM - (FIRST_THREAD + BOTS * THREAD) - LEARNER
+  )
+})
+
 it("starts in CI with as much as on the server", async () => {
   const [limit] = limitsIn(await read("ktrader-bot@.service"))
   const ci = await read("../../../../.github/workflows/ci.yml")
