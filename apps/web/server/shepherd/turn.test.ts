@@ -136,6 +136,12 @@ describe("what it is told about its job", () => {
     expect(named.filter((name) => !isCapabilityName(name))).toEqual([])
   })
 
+  // The app's own lock lets go of these days from 4 January on (`jobs/history.ts`), before the test has run.
+  it("keeps the days of the January test shut", () => {
+    expect(INSTRUCTIONS).toContain("at 2026-12-05 or before")
+    expect(INSTRUCTIONS).toContain("Leave backtest_look alone")
+  })
+
   it("knows a report by the names of its parts, however they are written", () => {
     for (const text of [
       "Money: 12 dollars.",
