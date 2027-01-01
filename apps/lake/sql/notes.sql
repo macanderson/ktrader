@@ -11,7 +11,8 @@
 --   `lake: inexact number`: a frame of a table without `body`, with a number that the row
 --     could not give back equal (`frames.sql`, part 4). Somebody has to look;
 --   `lake: unreadable`: not `<time in ns>\t<JSON object with a type>`. `body` is then the whole
---     line, the time included. The last line of a `.cut.tsv.zst` is often one.
+--     line, the time included. The last line of a `.cut.tsv.zst` is often one, once the loader
+--     has decompressed that file by itself: ClickHouse refuses it (README.md, "How to run it").
 -- Otherwise `body` is the message, byte for byte. `extra` is always `{}`: `body` has all of it.
 SELECT
     recv_ns,
