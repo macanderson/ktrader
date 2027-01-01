@@ -1,8 +1,8 @@
 import type { ListedBot } from "@ktrader/core/bots/list"
-import { addBot, OLD_BOTS } from "@ktrader/core/bots/list"
+import { addBot, OLD_BOTS, putAway } from "@ktrader/core/bots/list"
 import { describe, expect, it } from "vitest"
 
-import { Crew } from "./crew"
+import { Crew, FIRST_THREAD, PAPER_BOTS_A_THREAD } from "./crew"
 import type { CrewNews } from "./crew"
 
 const eth: Omit<ListedBot, "archivedTs"> = {
@@ -59,7 +59,7 @@ describe("a crew", () => {
     const post = (news: CrewNews): void => void heard.push(news)
     const [reader, trader, late] = [new Crew(post), new Crew(post), new Crew()]
     reader.read(list)
-    trader.hear({ kind: "list", list })
+    trader.hear({ kind: "list", list, threads: {} })
     trader.say("real", { isOn: false, series: ["KXBTC15M"], account: 0 })
     reader.hear({
       kind: "word",
@@ -152,6 +152,35 @@ describe("a crew", () => {
     expect(crew.seriesTaken(ether, "KXBTC15M")).toContain("KXETH15M only")
     const paper = { ...ether, side: "paper" as const }
     expect(crew.seriesTaken(paper, "KXBTC15M")).toBe(null)
+  })
+
+  it("fills a thread with paper bots before it needs another, and moves none of them", () => {
+    const [first, other] = threads()
+    const paper = (i: number) => ({
+      ...eth,
+      id: `p${i}`,
+      name: `Paper ${i}`,
+      side: "paper" as const,
+      series: null,
+      share: null,
+    })
+    // With the paper bot that is always there, one more than fits in the first thread.
+    let bots = list.bots
+    for (let i = 1; i <= PAPER_BOTS_A_THREAD; i++) bots = addBot(bots, paper(i))
+    first.read({ ...list, bots })
+    const last = paper(PAPER_BOTS_A_THREAD)
+    for (const crew of [first, other]) {
+      expect(crew.threadOf(paper(1))).toBe(FIRST_THREAD)
+      expect(crew.threadOf(last)).toBe("paper-2")
+      expect(crew.otherThreads.sort()).toEqual(["b00001", "paper-2", "real"])
+    }
+    // One leaves the first thread. The next one that is added takes its place, and nobody moves.
+    bots = putAway(bots, "p1", 5)
+    first.read({ ...list, bots })
+    expect(other.threadOf(last)).toBe("paper-2")
+    first.read({ ...list, bots: addBot(bots, paper(99)) })
+    expect(other.threadOf(paper(99))).toBe(FIRST_THREAD)
+    expect(other.threadOf(last)).toBe("paper-2")
   })
 
   it("knows whose commands changed", () => {
