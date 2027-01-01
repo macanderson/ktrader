@@ -134,6 +134,8 @@ function bot(lines: number, changes: Partial<Trouble> = {}) {
 
   return {
     kalshi,
+    /** Kalshi's answers over REST say that the computer's clock is right. */
+    witness: () => clock.measure.witness(-400, 700),
     dialed: () => dialed,
     offMs: () => clock.now() - time.now(),
     /** How old the bot takes its youngest price for. */
@@ -185,6 +187,40 @@ describe("messages that wait at Kalshi", () => {
       kalshi.waitsMs = 0
       run(30, () => {
         expect(offMs()).toBe(0)
+      })
+      expect(ageMs()).toBeLessThan(1_000)
+      expect(isLive()).toBe(true)
+    }
+  )
+
+  it.each(
+    [1, 3].flatMap((lines) =>
+      [6_500, 8_000, 20_000].flatMap((waitsMs) =>
+        [false, true].map((isShared) => ({ lines, waitsMs, isShared }))
+      )
+    )
+  )(
+    "do neither when they wait from the start and REST backs the computer's clock: $waitsMs ms on $lines lines, one queue for all of them: $isShared",
+    ({ lines, waitsMs, isShared }) => {
+      const { kalshi, witness, offMs, ageMs, isLive, run } = bot(lines, {
+        waitsMs,
+        isShared,
+      })
+      witness()
+      // Until three of them agree, nobody knows. The first look of the bot waits for that.
+      run(waitsMs / 1_000 + 2, () => {
+        expect(offMs()).toBe(0)
+      })
+      run(700, () => {
+        expect(offMs()).toBe(0)
+        expect(ageMs()).toBeGreaterThan(waitsMs - 500)
+      })
+      expect(isLive()).toBe(false)
+      kalshi.waitsMs = 0
+      // The line that began late is given up once more, after a pause that has grown long.
+      run(60, () => {
+        // `APART_BACK_MS`: a rest of the wait this small is taken for the clocks.
+        expect(Math.abs(offMs())).toBeLessThanOrEqual(250)
       })
       expect(ageMs()).toBeLessThan(1_000)
       expect(isLive()).toBe(true)

@@ -799,3 +799,39 @@ describe("the archive", () => {
     })
   })
 })
+
+describe("the time in Kalshi's answers", () => {
+  const DATE = "Thu, 31 Dec 2026 12:00:00 GMT"
+  const NOON = Date.parse(DATE)
+
+  /** What an answer with these headers, 200 ms after the question, says about a clock that is right. */
+  async function witnessed(headers: Record<string, string>, status = 200) {
+    let ts = NOON + 300
+    const said: number[][] = []
+    const { rest } = connect(
+      () => {
+        ts += 200
+        return { status, body: {}, headers }
+      },
+      {
+        measure: {
+          base: () => ts,
+          witness: (...limits) => said.push(limits),
+        },
+      }
+    )
+    await rest.send({ method: "GET", path: "/markets" })
+    return said
+  }
+
+  it("tells how far Kalshi's clock is ahead, at least and at most, with a refusal too", async () => {
+    for (const status of [200, 401, 503])
+      expect(await witnessed({ date: DATE }, status)).toEqual([[-500, 700]])
+  })
+
+  it("says nothing without a date, with one that makes no sense, and out of a cache", async () => {
+    for (const headers of [{}, { date: "soon" }, { date: DATE, age: "7" }])
+      expect(await witnessed(headers as Record<string, string>)).toEqual([])
+    expect(await witnessed({ date: DATE, age: "0" })).toHaveLength(1)
+  })
+})

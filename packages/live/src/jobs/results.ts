@@ -28,13 +28,22 @@ import {
 import type { SizeHistory } from "@ktrader/core/flow/tiers"
 import type { DocumentStore, MarketPayout, Minute } from "@ktrader/db"
 import { jsonDocument, updateDocument } from "@ktrader/db"
-import { isId, isMoment, listOf, recordOf, shape } from "@ktrader/db/check"
+import {
+  isId,
+  isMoment,
+  listOf,
+  orMissing,
+  recordOf,
+  shape,
+} from "@ktrader/db/check"
 import type { Check } from "@ktrader/db/check"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
 
 import { RESULT_WAIT_MS } from "../bars"
 import type { Clock } from "../clock"
+import { addToDay, hoursOf } from "./last-day"
+import type { HourCounts } from "./last-day"
 import { sentenceOf } from "./learn"
 import { abortAt } from "./report"
 import { forgetTapes, listTapeParts, readTape } from "./tapes"
@@ -67,11 +76,17 @@ export interface FollowedEvent {
   missedTs?: number
 }
 
+/** Contracts that were given up: without a result, and with one but without all of their trades. */
+export type GivenUp = { results: number; tapes: number }
+export const NONE_GIVEN_UP: GivenUp = { results: 0, tapes: 0 }
+
 export interface ResultsState {
   /** Soonest to close first. */
   events: FollowedEvent[]
   /** The sizes of past orders on each series. The limits of the size classes come from them. */
   sizes: Record<string, SizeHistory>
+  /** By the hour, for a day. Not there when none was. */
+  givenUp?: HourCounts<GivenUp>[]
 }
 
 const isSizes: Check<SizeHistory> = (value): value is SizeHistory =>
@@ -92,6 +107,7 @@ const isState = shape<ResultsState>({
     })
   ),
   sizes: recordOf(isSizes),
+  givenUp: orMissing(hoursOf(NONE_GIVEN_UP)),
 })
 
 /** "jobs/minute.json" */
@@ -405,14 +421,12 @@ export async function collectResults(
     (total, { counted }) => total + counted.size,
     0
   )
-  const { state: after, dropped } = follow(state, found, [], clock.now())
+  const { state: after, lost } = follow(state, found, [], clock.now())
   report.waiting = after.events.filter(
     ({ closeTs }) => closeTs <= clock.now()
   ).length
-  for (const { open, tapes } of dropped) {
-    report.gaveUp += open.length
-    report.tapesGivenUp += tapes.length
-  }
+  report.gaveUp = lost.results
+  report.tapesGivenUp = lost.tapes
 
   return {
     rows,
@@ -464,8 +478,8 @@ function follow(
   now: number
 ): {
   state: ResultsState
-  /** The events that are given up, with what was still missing. */
-  dropped: FollowedEvent[]
+  /** What is given up right now. */
+  lost: GivenUp
 } {
   const sizes = { ...state.sizes }
   /** Events that Kalshi has just answered about. Nothing is given up without asking once more. */
@@ -534,11 +548,18 @@ function follow(
     )
   const isDropped = (event: FollowedEvent): boolean =>
     hasWaited(event, RESULT_WAIT_MS)
+  const lost = { ...NONE_GIVEN_UP }
+  for (const { open, tapes } of unfinished.filter(isDropped)) {
+    lost.results += open.length
+    lost.tapes += tapes.length
+  }
+  const givenUp = addToDay(state.givenUp ?? [], now, lost)
   return {
     state: {
       events: inOrder(unfinished.filter((event) => !isDropped(event))),
       sizes,
+      ...(givenUp.length > 0 && { givenUp }),
     },
-    dropped: unfinished.filter(isDropped),
+    lost,
   }
 }

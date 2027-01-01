@@ -11,7 +11,8 @@ const WAIT_MS = 45_000
 
 /**
  * Where this deployment answers. Null on a preview, whose jobs are production's own. Our
- * own server asks itself, unless `KTRADER_ADDRESS` names the one that runs the jobs.
+ * own server asks the one that `KTRADER_ADDRESS` names, and itself without it. One that runs
+ * the jobs always asks itself: it may have taken them over from the server that is named.
  */
 export function ownAddress(
   env: Readonly<Record<string, string | undefined>>
@@ -20,10 +21,26 @@ export function ownAddress(
     return env.VERCEL_ENV === "production" && env.VERCEL_PROJECT_PRODUCTION_URL
       ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`
       : null
-  const named = env.KTRADER_ADDRESS?.trim()
+  const named =
+    env.KTRADER_JOBS?.trim() === "on" ? "" : env.KTRADER_ADDRESS?.trim()
   return named
     ? new URL(named).origin
     : `http://localhost:${env.PORT ?? "3000"}`
+}
+
+/** Why the server that was asked does not run the job. Null for every other answer. */
+async function refusalOf(response: Response): Promise<string | null> {
+  if (response.status !== 503) {
+    await response.body?.cancel()
+    return null
+  }
+  const said = (await response.json().catch(() => null)) as {
+    reason?: unknown
+    error?: unknown
+  } | null
+  return said?.reason === "not_here" && typeof said.error === "string"
+    ? said.error
+    : null
 }
 
 export async function startJob(
@@ -41,7 +58,9 @@ export async function startJob(
       "The scheduled jobs are switched off here. Set CRON_SECRET, then deploy again."
     )
   // Another server decides for itself whether it runs the job.
-  const notHere = env.KTRADER_ADDRESS?.trim() ? null : whyNotHere(job, env)
+  const isAnothers =
+    env.KTRADER_JOBS?.trim() !== "on" && Boolean(env.KTRADER_ADDRESS?.trim())
+  const notHere = isAnothers ? null : whyNotHere(job, env)
   if (notHere !== null) return no(409, "not_here", notHere)
   if (address === null)
     return no(
@@ -55,7 +74,8 @@ export async function startJob(
       redirect: "error",
       signal: AbortSignal.timeout(waitMs),
     })
-    await response.body?.cancel()
+    const refused = await refusalOf(response)
+    if (refused !== null) return no(409, "not_here", refused)
     return response.ok
       ? yes(`The job "${job}" ran and finished.`)
       : no(

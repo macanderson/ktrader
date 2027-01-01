@@ -70,11 +70,17 @@ export class StepClock {
       if (!next || next.at > until) break
       this.take()
       if (next.isOff) continue
-      this.ts = next.at
+      // Later than it was due after a `stall`.
+      this.ts = Math.max(this.ts, next.at)
       next.run()
       afterEach?.()
     }
     this.ts = Math.max(this.ts, until)
+  }
+
+  /** Time passes and nothing runs, as on a thread that stands still. What fell due meanwhile runs next. */
+  stall(ms: number): void {
+    this.ts += ms
   }
 
   private take(): void {

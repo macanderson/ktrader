@@ -14,12 +14,16 @@
  * On our own server nothing builds before the version goes live, so the one who puts it live
  * runs this first, in the image of the new version:
  *
- *   pnpm --filter @ktrader/db migrate-live --server
+ *   pnpm --filter @ktrader/db migrate-live --server [--new-database]
  *
  * The image says with KTRADER_BRANCH which branch it was built from
  * (apps/web/deploy/Dockerfile), and the rule for branches is the same. Two things are
  * stricter than on Vercel. Without a database it ends with 1, because somebody asked for
  * this. And only the word `--server` starts it: no setting alone ever does.
+ *
+ * On both ways migrate.ts refuses a database that has none of ktrader's migrations. No setting
+ * says whose a database is, so its own list of migrations decides. `--new-database` is for the
+ * first version on a new one, and only our own server takes the word.
  */
 import { realpathSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -32,12 +36,18 @@ const ownerUrl = (env: Env): string | undefined =>
   env.DATABASE_OWNER_URL || env.DATABASE_URL
 
 /** Exported for its test. */
-export async function onServer(env: Env): Promise<void> {
+export async function onServer(
+  env: Env,
+  args: readonly string[] = []
+): Promise<void> {
   const url = ownerUrl(env)
   if (!url)
     throw new Error("Set DATABASE_OWNER_URL, or DATABASE_URL, and try again.")
   const isMain = env.KTRADER_BRANCH === "main"
-  const missing = await runDeploy(url, { onlyLook: !isMain })
+  const missing = await runDeploy(url, {
+    onlyLook: !isMain,
+    newDatabase: args.includes("--new-database"),
+  })
   if (missing > 0)
     throw new Error(
       "Only an image that was built from main applies them: merge this branch, and take the image of main."
@@ -70,7 +80,7 @@ async function onVercel(env: Env): Promise<void> {
 const started = process.argv[1]
 if (started && realpathSync(started) === fileURLToPath(import.meta.url))
   (process.argv.includes("--server")
-    ? onServer(process.env)
+    ? onServer(process.env, process.argv)
     : onVercel(process.env)
   ).catch((error: unknown) => {
     process.stderr.write(

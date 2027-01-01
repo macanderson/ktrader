@@ -1,8 +1,17 @@
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
+import { bulkRest } from "@ktrader/live/jobs/kalshi"
 import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
 import { readRuns } from "@ktrader/live/jobs/runs"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 import { cronJob, readKey } from "./cron"
 
@@ -55,6 +64,7 @@ beforeEach(() => {
 afterEach(() => {
   connect(undefined)
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -270,6 +280,36 @@ describe("what a run leaves behind", () => {
       failed: "Refused with [hidden].",
     })
     expect(log).not.toHaveBeenCalled()
+  })
+
+  it("counts what the job asked Kalshi, in the log and for the day", async () => {
+    // How much later than a second the client asks again. With this much, the second request goes out after 5,001 ms.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.2161)
+    onTestFinished(() => random.mockRestore())
+    const empty = { markets: [], cursor: "" }
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response("{}", { status: 429 }))
+      .mockResolvedValue(Response.json(empty))
+    vi.stubGlobal("fetch", fetch)
+    const pending = call(
+      cronJob("archive", 60, async (tools) => {
+        await bulkRest().markets({ seriesTicker: "KXBTCD" })
+        return report(tools)
+      }),
+      `Bearer ${SECRET}`
+    )
+    // A refusal empties the bulk allowance, and the next list waits until it holds 100 tokens again:
+    // five seconds (`BULK_PACE`), and a millisecond more when the waits are rounded up.
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect((await pending).status).toBe(200)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(lineOf(log)).toMatchObject({
+      kalshi: { bulk: { asked: 2, refused: 1 }, quick: { asked: 0 } },
+    })
+    expect((await readRuns(store)).archive?.kalshi).toMatchObject([
+      { asked: 2, refused: 1 },
+    ])
   })
 
   it("logs a job that breaks and one that never stops, once each", async () => {

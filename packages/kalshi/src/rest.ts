@@ -7,6 +7,7 @@ import type { Book, MarketSpec, Print, Qty, Quote } from "@ktrader/core"
 
 import { createBudget, wait } from "./budget"
 import type { TokenBudget } from "./budget"
+import type { ClockMeasure } from "./connection"
 import { isPlayMoney, LIVE_HOSTS } from "./hosts"
 import type { KalshiHosts } from "./hosts"
 import {
@@ -48,6 +49,8 @@ export interface RestOptions {
   writeBudget?: TokenBudget
   fetch?: typeof globalThis.fetch
   now?: () => number
+  /** Tells `witness` what the date of each answer says about Kalshi's clock. For a `now` that goes by Kalshi's time. */
+  measure?: Pick<ClockMeasure, "base" | "witness">
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   /** 0 to 1. Spreads retries out, so that many clients do not come back in step. */
   random?: () => number
@@ -202,6 +205,8 @@ export class KalshiRest {
     const limit = AbortSignal.timeout(
       call.timeoutMs ?? this.options.timeoutMs ?? 8_000
     )
+    const { measure } = this.options
+    const askedTs = measure?.base() ?? 0
     try {
       const response = await this.fetch(url, {
         method,
@@ -212,6 +217,7 @@ export class KalshiRest {
         // Following one would send an order a second time, or our signature to someone else.
         redirect: "error",
       })
+      if (measure) compareClocks(measure, askedTs, response)
       this.learn(endpoint, budget, response)
       return { ...(await readAnswer(response)), signedTs }
     } catch {
@@ -592,6 +598,19 @@ async function readAnswer(
 
 const isObject = (value: unknown): value is Row =>
   typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** Kalshi wrote the date after the question left and before the answer was here. */
+function compareClocks(
+  { base, witness }: Pick<ClockMeasure, "base" | "witness">,
+  askedTs: number,
+  response: Response
+): void {
+  const ts = Date.parse(response.headers.get("date") ?? "")
+  // One that lay in a cache has the date at which it was made.
+  if (Number.isNaN(ts) || (headerNumber(response, "age") ?? 0) > 0) return
+  // The date has no milliseconds: it was up to a second later than that.
+  witness?.(ts - base(), ts + 1_000 - askedTs)
+}
 
 function headerNumber(response: Response, name: string): number | null {
   const text = response.headers.get(name)

@@ -1,4 +1,6 @@
 /** The server of the Bot page, as the page reaches it. Nothing here rejects. */
+import { EVERY_CONTRACT, searchWith } from "@ktrader/kalshi/contract-choice"
+
 import { PATHS } from "./api"
 import type { Accounts, BotActivity, OwnTradeList, Refusal } from "./api"
 import { withBot } from "./side"
@@ -60,8 +62,8 @@ export function createApi(send: typeof fetch, bot: string): DeskApi {
     })
   return {
     reading: () => ask(PATHS.reading, {}),
-    history({ check, run, before }) {
-      const asked = new URLSearchParams()
+    history({ check, run, before, choice = EVERY_CONTRACT }) {
+      const asked = searchWith(new URLSearchParams(), choice)
       if (check) asked.set("check", check === "all" ? "all" : "1")
       if (run !== null) asked.set("run", run)
       if (before !== null) asked.set("before", before)
