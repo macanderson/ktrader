@@ -241,6 +241,32 @@ describe("the experiments", () => {
     }
   })
 
+  it("show the plan, each reading against its bar and the steps, and nothing of them where there are none", async () => {
+    told({ ok: true, value: practiceExperiment("sample-two-signals") })
+    const shown = await html(LabExperiment(one("sample-two-signals")))
+    for (const words of [
+      "Made-up traders are slow when two signals agree.",
+      "Net of each contract. At least 0.5 cents.",
+      "1.2 cents, give or take 0.6",
+      "Reached the bar",
+      "4.0% of the time, after 3 versions",
+      "Judge it once.",
+    ])
+      expect(shown, words).toContain(words)
+    const [look, judge] = shown.split("<h4").slice(1)
+    expect(look).toContain("so it proves nothing")
+    expect(look).not.toContain("The verdict rests on this reading.")
+    expect(judge).toContain("The verdict rests on this reading.")
+    expect(judge).not.toContain("so it proves nothing")
+
+    told({ ok: true, value: practiceExperiment("sample-early-exit") })
+    const without = await html(LabExperiment(one("sample-early-exit")))
+    for (const title of ["Plan", "Readings", "Steps"]) {
+      expect(shown).toContain(`>${title}</h3>`)
+      expect(without).not.toContain(`>${title}</h3>`)
+    }
+  })
+
   it("have a page each, and none for an id that is not registered", async () => {
     told({ ok: true, value: practiceExperiment("sample-early-exit") })
     const shown = await html(LabExperiment(one("sample-early-exit")))

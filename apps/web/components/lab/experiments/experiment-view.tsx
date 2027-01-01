@@ -12,11 +12,10 @@ import {
   variationParts,
 } from "@/lib/lab/experiments/words"
 import { ExperimentState } from "@/components/lab/experiments/list-view"
-import { dayAndTime } from "@/lib/records"
+import { timeOf } from "@/lib/lab/results/words"
 import type { WholeExperiment } from "@/server/capabilities/experiments-read"
 
-const timeOf = (iso: string | null): string =>
-  iso === null ? "Not known" : dayAndTime(Date.parse(iso))
+import { PlanPart, ReadingsPart, StepsPart } from "./record"
 
 /** One experiment with everything that is written down about it. */
 export function ExperimentView({
@@ -101,6 +100,7 @@ export function ExperimentView({
         >
           {one.hypothesis}
         </Part>
+        <PlanPart experiment={one} isPractice={isPractice} />
         <Part title="Result">{one.result ?? "No result yet."}</Part>
         <Part
           title="Growth"
@@ -121,6 +121,8 @@ export function ExperimentView({
         >
           {one.luck ?? "Not written down."}
         </Part>
+        <ReadingsPart experiment={one} />
+        <StepsPart experiment={one} />
         <section>
           <h3 className="font-semibold">Data</h3>
           <p className="mt-1 break-words tabular-nums">

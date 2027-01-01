@@ -168,7 +168,7 @@ export function ResultsView({
         title="By subject"
         explain={`How many questions each subject has had, and how they ended. The more that were tried, the easier it is for one to hold up by luck.${
           lines > 0
-            ? ` ${lines} lines of old studies are not counted: each belongs to a study that is.`
+            ? ` Lines of old studies are not counted, ${lines} in all: each belongs to a study that is.`
             : ""
         }`}
         fact={`${countWords(counts)}${

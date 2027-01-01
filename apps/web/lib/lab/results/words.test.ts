@@ -1,6 +1,13 @@
 import { expect, it } from "vitest"
 
-import { countOfDays, luckWords, untilWords } from "./words"
+import {
+  barWords,
+  countOfDays,
+  luckWords,
+  sampleWords,
+  untilWords,
+  valueWords,
+} from "./words"
 
 it("says how often luck alone does as well, and never that it cannot", () => {
   const luck = { luck: "1 in 50.", versionsTried: null }
@@ -37,4 +44,24 @@ it("says how many days, and until when", () => {
   expect(untilWords({ ...one, state: "running", until: null })).toBe(
     "No end written down"
   )
+})
+
+it("says a bar, what was measured against it, and on how much", () => {
+  const unit = "cents"
+  expect(barWords({ bar: 0.5, direction: "at_least", unit })).toBe(
+    "At least 0.5 cents"
+  )
+  expect(barWords({ bar: -2, direction: "at_most", unit })).toBe(
+    "At most \u22122 cents"
+  )
+  expect(valueWords({ value: 0.1 + 0.2, margin: 0.6, unit })).toBe(
+    "0.3 cents, give or take 0.6"
+  )
+  expect(valueWords({ value: 1, margin: null, unit })).toBe("1 cents")
+  expect(valueWords({ value: null, margin: 1, unit })).toBe("Not measured")
+  expect(sampleWords({ sampleCount: 1420, sampleDays: 30 })).toBe(
+    "1,420 in 30 days"
+  )
+  expect(sampleWords({ sampleCount: 12, sampleDays: null })).toBe("12")
+  expect(sampleWords({ sampleCount: null, sampleDays: 1 })).toBe("1 day")
 })

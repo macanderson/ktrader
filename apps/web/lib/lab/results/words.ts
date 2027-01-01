@@ -1,4 +1,8 @@
-/** How the results of the Lab say their numbers and their days. */
+/** How the Lab says the numbers of a result, of a plan and of a reading, and their days. */
+import type {
+  DecidingNumber,
+  ReadingKind,
+} from "@ktrader/core/experiments"
 import type {
   LabOpen,
   LabOpenState,
@@ -6,7 +10,7 @@ import type {
 } from "@ktrader/core/lab-overview"
 import { percent } from "@ktrader/ui/lib/format"
 
-import { utcDate } from "@/lib/records"
+import { dayAndTime, utcDate } from "@/lib/records"
 
 /** "4%", and never "0%" for something that can happen. */
 const shareWords = (share: number): string =>
@@ -52,3 +56,53 @@ export function untilWords({ state, until }: LabOpen): string {
     data: `Collects data until ${day}`,
   }[until.what]
 }
+
+const NUMBER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 })
+const numberWords = (value: number): string =>
+  NUMBER.format(value).replace("-", "\u2212")
+
+/** The bar that the deciding number has to reach: "At least 0.5 cents". */
+export const barWords = ({
+  bar,
+  direction,
+  unit,
+}: Pick<DecidingNumber, "bar" | "direction" | "unit">): string =>
+  `${direction === "at_least" ? "At least" : "At most"} ${numberWords(bar)} ${unit}`
+
+/** What was measured, and how far it can be off: "1.2 cents, give or take 0.6". */
+export const valueWords = ({
+  value,
+  margin,
+  unit,
+}: {
+  value: number | null
+  margin: number | null
+  unit: string
+}): string =>
+  value === null
+    ? "Not measured"
+    : `${numberWords(value)} ${unit}${margin === null ? "" : `, give or take ${numberWords(margin)}`}`
+
+/** "420 in 30 days". */
+export const sampleWords = ({
+  sampleCount,
+  sampleDays,
+}: {
+  sampleCount: number | null
+  sampleDays: number | null
+}): string =>
+  sampleCount === null
+    ? countOfDays(sampleDays)
+    : `${numberWords(sampleCount)}${sampleDays === null ? "" : ` in ${countOfDays(sampleDays)}`}`
+
+/** What a reading is for. */
+export const READING_WORDS: Readonly<Record<ReadingKind, string>> = {
+  learn: "A look to learn",
+  judge: "Judge",
+  repeat: "Repeat",
+  live: "On trades of a bot",
+}
+
+/** A moment that the server told of: "Dec 28, 12:15 PM", in New York. */
+export const timeOf = (iso: string | null): string =>
+  iso === null ? "Not known" : dayAndTime(Date.parse(iso))
