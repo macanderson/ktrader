@@ -351,7 +351,7 @@ export function lookAt(
     middles.set(name, Math.max(middles.get(name) ?? 0, price))
   }
   const thrown = trades.flatMap(({ trade, closeTs }) => {
-    const { ticker, side, bought, fees, pnl } = trade
+    const { ticker, side, bought, sold, fees, pnl } = trade
     const result = eventOf(ticker)
     const before = worth.get(result) ?? null
     if (pnl === null || before === null || before <= 0) return []
@@ -361,6 +361,10 @@ export function lookAt(
         ...{ ticker, result, side, qty: bought.qty, worth: before },
         ...{ fromTs: bought.fromTs, closeTs },
         cost: bought.value + fees,
+        sold: sold && {
+          ...{ qty: sold.qty, fees: sold.fees },
+          value: sold.value - sold.fees,
+        },
         chance: Math.min(1, Math.max(bought.price, middle) / PRICE_ONE),
       },
     ]

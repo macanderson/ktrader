@@ -58,6 +58,102 @@ it("takes what was held at the same time for one throw, also when it closes apar
   )
 })
 
+/** What the trades made, each on a result of its own. */
+const logOf = (pnls: readonly number[], worth = 100_000_000): number =>
+  pnls.reduce((sum, pnl) => sum + Math.log(1 + pnl / worth), 0)
+/** Ten contracts of one window at `cents`, on so many coins. */
+const coinsAt = (count: number, cents: number): Thrown[] =>
+  Array.from({ length: count }, (_, at) =>
+    bought(at, cents, { fromTs: 0, closeTs: 1 })
+  )
+const qtyOf = 10 * CONTRACT
+const soldAt = (cents: number, qty = qtyOf, fees = 0): Partial<Thrown> => ({
+  sold: { qty, value: qty * cents * CENT - fees, fees },
+})
+
+it("gives each contract a throw of its own where that is likelier, as when one of several wins", () => {
+  const oneWins = (count: number, cents: number): number =>
+    logOf([
+      qtyOf * (100 - cents) * CENT,
+      ...Array.from({ length: count - 1 }, () => -qtyOf * cents * CENT),
+    ])
+  for (const [count, cents] of [
+    [5, 4],
+    [6, 8],
+  ] as const)
+    expect(
+      luckOf(coinsAt(count, cents), oneWins(count, cents), random(), THROWS)
+    ).toBeCloseTo(1 - (1 - cents / 100) ** count, 1.5)
+})
+
+it("gives a side that was sold a fair chance of the price of the sale", () => {
+  const sold = bought(1, 4, soldAt(10))
+  const made = logOf([qtyOf * 6 * CENT])
+  expect(luckOf([sold], made, random(), THROWS)).toBeCloseTo(0.4, 1.5)
+  // The same for NO. The fees of both orders count: 4.5¢ for what brought 9¢.
+  const fee = qtyOf * CENT
+  const no = bought(1, 4, {
+    ...{ side: "no", cost: qtyOf * 4.5 * CENT + fee },
+    ...soldAt(10, qtyOf, fee),
+  })
+  const left = logOf([qtyOf * 4.5 * CENT])
+  expect(luckOf([no], left, random(), THROWS)).toBeCloseTo(0.5, 1.5)
+  // Where the middle price said 5¢, the sale was half as good as sure.
+  expect(
+    luckOf([{ ...sold, chance: 0.05 }], made, random(), THROWS)
+  ).toBeCloseTo(0.5, 1.5)
+})
+
+it("takes a window that lost for no proof of an edge", () => {
+  // Four coins at 4¢: one sold at 10¢, and three worth nothing.
+  const [first, ...rest] = coinsAt(4, 4)
+  if (!first) throw new Error("No coin.")
+  const log = logOf([6, -4, -4, -4].map((cents) => qtyOf * cents * CENT))
+  const luck = luckOf(
+    [{ ...first, ...soldAt(10) }, ...rest],
+    log,
+    random(),
+    999
+  )
+  expect(luck).toBeGreaterThan(0.4)
+  // Sold at a loss, by a stop: whatever else could have come was better.
+  const stopped = bought(1, 4, soldAt(2))
+  expect(luckOf([stopped], logOf([-qtyOf * 2 * CENT]), random(), THROWS)).toBe(
+    1
+  )
+})
+
+it("throws what was sold and what was held of one trade on the same throw", () => {
+  // Half sold at twice the cost, and the other half worth nothing: as good as it began.
+  const half = bought(1, 40, soldAt(80, qtyOf / 2))
+  expect(luckOf([half], 0, random(), THROWS)).toBeCloseTo(0.5, 1.5)
+})
+
+it("tells no more of a hundred bots without an edge that luck is at most 5% than five or so", () => {
+  const draw = createRandom(3)
+  const isToldAnEdge = (windows: number, coins: number): boolean => {
+    const pnls: number[] = []
+    const trades = Array.from({ length: windows * coins }, (_, n) => {
+      const at = Math.floor(n / coins)
+      const reached = draw.uniform() < 0.4
+      pnls.push(qtyOf * (reached ? 6 : -4) * CENT)
+      return bought(at, 4, {
+        ...{ ticker: `C${n}-${at}-00`, result: `C${n}-${at}` },
+        ...(reached && soldAt(10)),
+      })
+    })
+    return (luckOf(trades, logOf(pnls), draw, 199) ?? 1) <= 0.05
+  }
+  for (const [windows, coins] of [
+    [1, 1],
+    [1, 4],
+    [2, 4],
+  ] as const) {
+    const told = Array.from({ length: 200 }, () => isToldAnEdge(windows, coins))
+    expect(told.filter(Boolean).length).toBeLessThanOrEqual(10)
+  }
+})
+
 it("finds no edge in a bot that earns only its fees back", () => {
   // 600 at 50¢ with a fee of 1.75¢, of which 51.75% win: nothing is left.
   const qty = 10 * CONTRACT

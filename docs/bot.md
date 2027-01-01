@@ -950,8 +950,9 @@ is no gate and stops nothing. The signs of the watch ring (`docs/shepherd.md`), 
 - _Growth_ is the capture ledger's (`growthOf`), for a day that the bot was on, and for a whole day at least.
 - _Luck_: the contracts are thrown again as if each was worth what it cost with its fees, and luck is the
   share of the throws that grow the account as much. It is never zero. Eleven favorites at 99¢ that all won are
-  luck nine times in ten. Doubts about a price, about contracts held at the same time (one throw) and about
-  early sales go to luck. Three things do not, so the truth can be higher (`luck.ts`): the fills of a bot on paper are assumed,
+  luck nine times in ten. Doubts about a price go to luck. Contracts held at the same time are thrown on one throw and
+  on one each, and what was sold early as if held and with a fair chance of the price of its sale: the largest luck counts,
+  because for cheap sides one way alone is far too small. Three things do not, so the truth can be higher (`luck.ts`): the fills of a bot on paper are assumed,
   contracts that were never held at the same time are thrown apart, and it is about one bot and one span. The best of
   several bots or weeks is as good by luck more often.
 - _Averages_ are for one contract, and a New York day is one observation. Days of very different size count as

@@ -243,6 +243,13 @@ describe("lookAt", () => {
     expect(look([runOf("r", won)]).luck).toBeCloseTo(0.6 ** 5, 2)
   })
 
+  it("lets luck sell at the target as often as a fair price gets there", () => {
+    const sold = { at: 0, offer: 4, paid: 4, target: 10 }
+    expect(look([runOf("r", [sold])]).luck).toBeCloseTo(0.4, 1.5)
+    const no = { ...sold, side: "no" as const }
+    expect(look([runOf("r", [no])]).luck).toBeCloseTo(0.4, 1.5)
+  })
+
   it("closes a trade whose signal is missing with what settles on the same number", () => {
     // Bought just before midnight, and the contract closes in the day after the look.
     const late = { at: 7 * 96, offer: 50, paid: 50 }
