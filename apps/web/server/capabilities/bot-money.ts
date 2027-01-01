@@ -2,6 +2,7 @@
  * The size of a bot's trades and its limits, as they will be: what is stored now with what
  * was asked. Nothing here reads or writes.
  */
+import type { Why } from "@ktrader/capabilities/why"
 import type { RiskLimits } from "@ktrader/core"
 import {
   knowsMoney,
@@ -121,7 +122,10 @@ export const limitChanges = (
 
 /** The money settings as they will be, from what is there and what was asked. */
 export function nextMoney(
-  input: Omit<Parameters<Changes["bot_set_money"]["prepare"]>[0], "bot">,
+  input: Omit<
+    Parameters<Changes["bot_set_money"]["prepare"]>[0],
+    "bot" | keyof Why
+  >,
   reading: BotReading
 ): Answer<Extract<BotCommand, { kind: "money" }>> {
   const { sizing, followsEdge } = input

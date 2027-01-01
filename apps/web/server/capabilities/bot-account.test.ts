@@ -3,8 +3,9 @@ import { readBotControl, writeBotStatus } from "@ktrader/db"
 import { beforeEach, expect, it } from "vitest"
 
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
-import { type Asker, invoke } from "./invoke"
+import type { Asker } from "./invoke"
 
 const REAL = { ...OWNER, side: "real" } as const
 const ACCOUNTS: BotAccounts = {

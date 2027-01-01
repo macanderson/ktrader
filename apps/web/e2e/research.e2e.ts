@@ -60,6 +60,12 @@ test("the changes say who made them and what came of them", async ({
   await expect(main.getByRole("article")).toHaveCount(3)
   await expect(main).toContainText("by the shepherd")
   await expect(main).toContainText("Another change came first.")
+  await expect(main).toContainText("It sold too late in 4 of 9 made-up rounds.")
+  await expect(main).toContainText("+0.3% a day, 1.02 times a week")
+  await expect(main).toContainText("No reason recorded.")
+  await expect(
+    main.getByRole("link", { name: "sample-early-exit" })
+  ).toHaveAttribute("href", /\/research\/experiments\/sample-early-exit/)
   await main.getByText("Details").click()
   await expect(main.getByText("Sample rule 2, early exit")).toBeVisible()
   await check(page, "research-changes")

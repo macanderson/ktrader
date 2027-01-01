@@ -11,6 +11,7 @@ import {
   isCapabilityName,
   isChange,
 } from "@ktrader/capabilities/registry"
+import { whyOf } from "@ktrader/capabilities/why"
 
 import type { Answer } from "../http"
 import { logError, logRefusal } from "../log"
@@ -24,6 +25,7 @@ import {
   type Reader,
   yes,
 } from "./handler"
+import { experimentProblem } from "./experiments-read"
 import { CHANGES, READERS } from "./handlers"
 import { agentProblem } from "./may-call"
 import { changeApprovals, fileOld } from "./store"
@@ -81,6 +83,8 @@ export async function invoke(
     const answer = await reader(read.data as never, asker)
     return answer.ok ? yes({ kind: "done", value: answer.value }) : answer
   }
+  const unknown = await experimentProblem(whyOf(read.data)?.experiment, asker)
+  if (unknown) return unknown
   const change = CHANGES[name] as Change<typeof name>
   const plan = await change.prepare(read.data as never, asker)
   if (!plan.ok) return plan

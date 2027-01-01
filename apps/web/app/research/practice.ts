@@ -132,6 +132,10 @@ export const practiceChanges: ChangesPage = {
       bot: { id: "bsample", name: "Sample bot" },
       state: "done",
       outcome: "Sample bot trades Sample rule 2 now.",
+      reason: "It sold too late in 4 of 9 made-up rounds.",
+      expected: "Fewer rounds that fall back before the result.",
+      expectedPercentADay: 0.3,
+      experiment: "sample-early-exit",
     },
     {
       id: "version/sample@2",
@@ -143,6 +147,10 @@ export const practiceChanges: ChangesPage = {
       bot: null,
       state: "done",
       outcome: null,
+      reason: "No reason recorded.",
+      expected: null,
+      expectedPercentADay: null,
+      experiment: null,
     },
     {
       id: "bot/paper/sample-2",
@@ -154,6 +162,10 @@ export const practiceChanges: ChangesPage = {
       bot: { id: "paper", name: "Paper" },
       state: "not_done",
       outcome: "Not carried out. Another change came first.",
+      reason: null,
+      expected: null,
+      expectedPercentADay: null,
+      experiment: null,
     },
   ],
 }
