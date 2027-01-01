@@ -6,7 +6,7 @@ import { fairMarkets } from "../sim/testing"
 import { agreementOf } from "./agreement"
 import { followsIndex } from "./planted-batch"
 import { runProgram } from "./program"
-import { readingStats, wordOf } from "./reading"
+import { wordOf } from "./reading"
 import { ruleProgram } from "./rule-program"
 import { AGREEMENT } from "./settings"
 
@@ -35,20 +35,29 @@ const early = before.map((market) => ({
 }))
 
 it("puts a program in doubt that passed on days that were saved early, once the live days are there", () => {
-  const { word, stats } = wordOf(tradesIn(early), 1, READ)
-  expect(word).toBe("passed")
+  expect(wordOf(tradesIn(early), 1, READ).word).toBe("passed")
   const at = (end: number) =>
-    agreementOf(stats, live, { admittedAt, until: end }, AGREEMENT)
+    agreementOf(live, { read: READ, admittedAt, until: end }, AGREEMENT)
   expect(at(until - 1)).toBeNull()
   expect(at(until)).toBe("in doubt")
   // Whatever comes later, the look was taken.
   expect(at(until + 30 * DAY)).toBe("in doubt")
 })
 
-it("agrees where the live days are like those that were read", () => {
-  const stats = readingStats(tradesIn(before), READ)
-  const span = { admittedAt, until }
-  expect(agreementOf(stats, live, span, AGREEMENT)).toBe("agrees")
-  // Too little was bought to say anything.
-  expect(agreementOf(stats, live.slice(0, 99), span, AGREEMENT)).toBeNull()
+it("agrees where the live days show the edge by themselves", () => {
+  // In these days it wins twice as often as it loses.
+  const [one] = live
+  const good = Array.from({ length: AGREEMENT.days * 10 }, (_, n) => ({
+    ...one!,
+    entryTs: until - (n + 1) * (DAY / 10),
+    pnl: n % 3 === 0 ? -500_000 : 500_000,
+  }))
+  const at = (trades: readonly BacktestTrade[], read: number, end = until) =>
+    agreementOf(trades, { read, admittedAt, until: end }, AGREEMENT)
+  expect(at(good, READ)).toBe("agrees")
+  // Too little was bought to show anything.
+  expect(at(good.slice(0, 99), READ)).toBe("in doubt")
+  // Who read twice the days may have shown a smaller edge.
+  expect(at(good, 2 * READ)).toBeNull()
+  expect(at(good, 2 * READ, until + AGREEMENT.days * DAY)).not.toBeNull()
 })

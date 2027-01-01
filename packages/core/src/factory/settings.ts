@@ -41,5 +41,5 @@ export const PROGRAM_BATCH = {
   canaryBar: 3.82,
 } as const
 
-/** When live days are held against the first reading, and how many errors they may lie below it. Not found yet. */
-export const AGREEMENT = { days: 28, margin: 2 } as const
+/** How many live days a candidate gets for 28 that were read, and how many errors they have to lie above nothing. Not found yet. */
+export const AGREEMENT = { days: 42, bar: 1.7 } as const

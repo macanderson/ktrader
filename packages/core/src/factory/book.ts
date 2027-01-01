@@ -5,6 +5,9 @@
  *
  * Words are open to everybody, numbers are not: a line holds them sealed (`numbers`), and nothing here
  * reads them.
+ *
+ * In this order: the lines of the ledger, what is said of a candidate (`Standing`, `bookOf`), then the days:
+ * how often they were opened and by whom (`triesOn`, `readersOn`), and who may read them (`readingProblem`).
  */
 import { MIN_DAYS } from "../sim/stats"
 import { reviewChecks } from "./planted-batch"

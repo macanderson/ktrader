@@ -9,7 +9,6 @@
 import { readFileSync } from "node:fs"
 
 import type { BacktestTrade, MarketBars } from "@ktrader/core/backtest"
-import { gapOf } from "@ktrader/core/factory/agreement"
 import { plantsFor } from "@ktrader/core/factory/batch"
 import { followsIndex } from "@ktrader/core/factory/planted-batch"
 import { daysWithEdge } from "@ktrader/core/factory/planted-days"
@@ -36,7 +35,6 @@ type Kind = "true at 1" | "true at 24" | "worthless" | "early lab"
 interface Passed {
   kind: Kind
   /** By look. Null where too little was bought by then. */
-  gaps: (number | null)[]
   /** The live days alone, over their own error. */
   alone: (number | null)[]
 }
@@ -61,16 +59,14 @@ function lookAt(
   read: readonly BacktestTrade[],
   live: readonly BacktestTrade[]
 ): Passed | null {
-  const { word, stats } = wordOf(read, tries, READ)
-  if (word !== "passed") return null
+  if (wordOf(read, tries, READ).word !== "passed") return null
   const looks = LOOKS.map((days) => {
     const until = first + (READ + days) * DAY
     const own = live.filter(({ entryTs }) => entryTs < until)
     return own.length < MIN_TRADES ? null : readingStats(own, days)
   })
-  const gaps = looks.map((one) => one && gapOf(stats, one))
   // `readingStats` leaves the error as it is for a loss, and a loss never agrees.
-  return { kind, gaps, alone: looks.map((one) => one && one.t) }
+  return { kind, alone: looks.map((one) => one && one.t) }
 }
 
 function* passedOf(seed: number): Generator<Passed> {

@@ -5,6 +5,9 @@
  *   npx tsx src/factory/guards-study.ts spread <seed> <count> >> spread.jsonl   the canary of an honest lab alone
  *   npx tsx src/factory/guards-study.ts run <seed> <count> >> run.jsonl         canaries in four labs, fakes in three, plants
  *   cat *.jsonl | npx tsx src/factory/guards-study.ts sum
+ *
+ * In this order: the labs that are early, the canary and its strength, one batch (`batchOf`), then the sums over
+ * all batches: `sumCanaries`, `sumFakes`, `sumPlants`.
  */
 import { readFileSync } from "node:fs"
 
