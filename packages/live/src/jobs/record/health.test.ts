@@ -176,12 +176,12 @@ describe("the recorder's health", () => {
     const health = recorderHealth(
       input({
         forbidden:
-          "RECORDER_FAMILIES names coinbase, which must never be recorded. Remove it.",
+          "RECORDER_FAMILIES names gemini, which must never be recorded. Remove it.",
       })
     )
     expect(health.recording).toBe(false)
     expect(health.missing).toEqual([
-      "Nothing is recorded. RECORDER_FAMILIES names coinbase, which must never be recorded. Remove it.",
+      "Nothing is recorded. RECORDER_FAMILIES names gemini, which must never be recorded. Remove it.",
     ])
   })
 
