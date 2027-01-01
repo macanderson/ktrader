@@ -220,7 +220,9 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/checkpoints.json`     | a check       | How far the signal log was checked                                   |
 | `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
 | `turns/<hour>.json`            | the bot       | What every turn was counted as, for the capture ledger               |
-| `commands/<year>-<month>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
+| `command-record/<number>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
+| `commands/<year>-<month>.json` | nobody        | The same from before January 2027. Read, and never written again     |
+| `account-record/<number>.json` | the web app   | What else was changed on a page or by an agent. One for the account  |
 | `bots.json`                    | the Bot page  | The list of bots, and which commands are new. One for all of them    |
 | `list-changes/<month>.json`    | the Bot page  | What was done to the list, and the outcome. One for all of them      |
 | `own-trades.json`              | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
@@ -234,6 +236,15 @@ line without an outcome means the answer got lost, so the command may or may
 not have arrived. A stop is carried out even when it cannot be written down, and the
 page then says that it is missing from the list. Every other command is not carried out
 without its line.
+
+The list is a record that only grows (`apps/web/server/record/record.ts`): an outcome is a line of its own,
+100 lines make a page, and a full page is never written again. Each line carries the checksum of the one before it, and
+`head.json` beside the pages says where the record ended. So `checkRecord` finds a line that was changed, taken out or put
+in, and `record_read` tells it. It is no signature: whoever can write to the store can write the whole record anew.
+
+A command can name the `revision` of `control.json` that it was made for (`onRevision`). When that has changed since,
+it is refused and nothing changes. The forms for the trading settings and the limits name the one that they were
+opened on, because they replace what they show as a whole. A stop is never refused for it.
 
 A missing or damaged `control.json` reads as off. A bot that is running obeys that only when
 the file is missing. When it is damaged, the bot goes by the last commands it could read until

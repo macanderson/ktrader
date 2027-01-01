@@ -35,10 +35,15 @@ flowchart LR
    `CapabilityEffect` in `packages/core/src/platform/capability.ts`. One that sends money to
    anybody but the account's owner, or lets anybody else take it, has the effect `money`.
 2. Bind it in `apps/web/server/capabilities/handlers.ts`. The types name what is missing. One that is about one bot names it
-   `bot`: `invoke()` finds it on the list then, and refuses one that is not there.
+   `bot`: `invoke()` finds it on the list then, and refuses one that is not there. One that acts on the old
+   bot on paper or on several says so with `actsOn` (`botOf` in `packages/capabilities/src/capability.ts`).
 
-The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app,
-a command of a bot, a change of the list of bots or a scheduled job has no capability.
+The agent, MCP, the CLI and HTTP then have it. `parity.test.ts` fails when an address of the app with one of
+its methods, a command of a bot, a change of the list of bots or a scheduled job has no capability.
+`pages-parity.test.ts` does the same for each setting and for what a page reads on the server. The message
+names the file and the fix. `effects.test.ts` gives each command to a bot that trades and holds the declared
+effect against what changed: a command that does several things has the strictest of their effects, in the
+order of `CAPABILITY_EFFECTS`. So every command that can end a run is a `power`.
 
 ## The one guard, and nothing else
 
@@ -69,8 +74,10 @@ How a change is made:
 - **A change that has begun comes to its end,** also when nobody waits for the answer any more: the owner
   closed the page, or the agent's time was up. One that has not begun by then is not made.
 - Each command to a bot is in the list of commands of that bot as well, with who gave it: the owner on
-  the Bot page, or which agent (`CommandEntry.by`). `bot_status` and `bot_history` tell it. A change of
-  the list of bots is written down the same way (`list-log.ts`), and `bots_list` tells the newest.
+  the Bot page, or which agent, with its entry in the log of changes (`CommandEntry.caller`). `bot_status`
+  and `bot_history` tell it. Settings, own prices, saved rules and deleted strategies and runs are in the
+  record of the account, whether a page or an agent changed them (`apps/web/server/record/account.ts`).
+  `record_read` reads each record and says whether it is whole. A change of the list of bots is written down the same way (`list-log.ts`), and `bots_list` tells the newest.
 - A card in the panel says everything that a change did. A start on a strategy, another strategy and a
   new version can end the paper run for good, and the card says it with the sentence of the Bot page.
   `bot-runs.test.ts` holds the size and the limits of each card against what is stored after the change.
