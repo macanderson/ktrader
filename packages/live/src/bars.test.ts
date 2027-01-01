@@ -15,6 +15,7 @@ import {
   eventsIn,
   goOnFrom,
   nextBars,
+  isClosedDay,
   PAST_SERIES,
   RESULT_WAIT_MS,
   startFor,
@@ -167,6 +168,11 @@ describe("PAST_SERIES", () => {
       expect.arrayContaining(["KXETH15M", "KXSOL15M", "KXXRP15M"])
     )
     expect(new Set(PAST_SERIES).size).toBe(PAST_SERIES.length)
+  })
+
+  it("has no holiday in it, so the history job waits for New Year's Day as for any other", () => {
+    for (const series of PAST_SERIES)
+      expect(isClosedDay(series, Date.UTC(2027, 0, 2)), series).toBe(false)
   })
 })
 
