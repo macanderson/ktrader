@@ -8,8 +8,8 @@ import { kraken, krakenSpot } from "./kraken"
 import { openSocket, type SocketConstructor } from "./socket"
 
 /**
- * The only exchanges this project may take prices from. Coinbase, Gemini,
- * Crypto.com and Bullish are missing on purpose: see "Price sources" in AGENTS.md.
+ * The exchanges the app takes prices from. Gemini, Crypto.com and Bullish are
+ * missing on purpose: see "Price sources" in AGENTS.md.
  */
 export const EXCHANGES: readonly Exchange[] = [kraken, bitstamp]
 
