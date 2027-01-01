@@ -6,7 +6,7 @@ import { accessibilityProblems, seen, test } from "./support"
 /**
  * The icon that holds an explanation (`Explain` in packages/ui/src/kit/explain.tsx). Its words
  * are in no page until it opens, so only a browser can show that everybody gets to them. The
- * Lab has both kinds: a small panel for a few sentences, and a window for a long one.
+ * Odds of the Lab have both kinds: a small panel for a few sentences, and a window for a long one.
  */
 const SHORT = { about: "Lab", says: "How ktrader makes up its mind" }
 const LONG = { about: "From a price to a call", says: "Kalshi" }
@@ -37,7 +37,7 @@ const edgesOutside = (panel: Locator): Promise<string[]> =>
   })
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/lab")
+  await page.goto("/lab/odds")
   await expect(icon(page, SHORT.about)).toBeVisible()
   await expect(opened(page, SHORT.about)).toHaveCount(0)
 })

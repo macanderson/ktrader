@@ -30,6 +30,15 @@ it("reads back what it wrote", () => {
   )
 })
 
+it("stays in the Lab when the list is shown there", () => {
+  expect(experimentsPath({ subject: "sample-rule" }, false, "/lab")).toBe(
+    "/lab?subject=sample-rule"
+  )
+  expect(experimentPath("sample-exit", true, "/lab")).toBe(
+    "/lab/experiments/sample-exit?practice="
+  )
+})
+
 it("takes anything unknown for no filter", () => {
   expect(
     experimentsAsked({

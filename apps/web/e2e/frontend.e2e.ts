@@ -74,8 +74,11 @@ test("signing in at the frontend opens it, and signing out shuts it", async ({
 
 /** The sample that is read, and the pages that show something of it. Null: the backend's own store, which is empty. */
 const SHOWN: [sample: string | null, paths: string[]][] = [
-  ["sealed", ["/journal", "/journal?show=calls", "/journal?show=all", "/lab"]],
-  ["failed", ["/journal", "/lab"]],
+  [
+    "sealed",
+    ["/journal", "/journal?show=calls", "/journal?show=all", "/lab/odds"],
+  ],
+  ["failed", ["/journal", "/lab/odds"]],
   [
     "bot-trading",
     ["/", "/markets", "/markets/btc-updown-15?practice", "/strategies"],
@@ -94,6 +97,9 @@ const SHOWN: [sample: string | null, paths: string[]][] = [
       "/news",
       "/journal",
       "/lab",
+      "/lab/strategies",
+      "/lab/strategies/learned-odds",
+      "/lab/odds",
       "/backtest",
       "/flow?practice",
       "/settings/profile",
@@ -248,6 +254,8 @@ test("without its backend every page says so, and the menu stays", async ({
     "/shepherd",
     "/journal",
     "/lab",
+    "/lab/strategies",
+    "/lab/odds",
     "/backtest",
     "/settings/profile",
   ]) {
