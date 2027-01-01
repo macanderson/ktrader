@@ -30,12 +30,15 @@ import {
  */
 const next = "node_modules/.bin/next"
 
-/** What all servers have in common. They start one after the other. */
+/**
+ * What all servers have in common. They start one after the other. Both builds block what the
+ * content policy does not list (`server/headers.ts`), so a page that needs more fails its test here.
+ */
 const server = (port: number, env: Record<string, string>) => ({
   url: addressOf(port),
   timeout: 240_000,
   reuseExistingServer: false,
-  env: { ...withoutTheShell(process.env), ...env },
+  env: { ...withoutTheShell(process.env), CONTENT_POLICY: "block", ...env },
 })
 
 /** All that a frontend has: the key, and no place to keep or read anything. */
