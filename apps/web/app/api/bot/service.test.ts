@@ -71,7 +71,7 @@ import {
   oldForStrategy,
   type Reported,
 } from "../../bot/words"
-import { commandsName, readCommands } from "./audit"
+import { commandRecord, readCommands } from "./audit"
 import {
   BOOK_DAYS_LISTED,
   type BotTools,
@@ -1161,6 +1161,107 @@ describe("a command", () => {
       valueOf(await sendCommand(fresh, { kind: "assign_set", legs })).reading
         .control.plan
     ).toMatchObject({ kind: "set" })
+  })
+
+  it("refuses a command that was made for settings that have changed since, but never a stop", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, {
+      ...KNOWS_SETS,
+      openOrders: [LOST],
+    })
+    const revisionNow = async () =>
+      valueOf(await readBot(tools)).control.revision
+    const before = await revisionNow()
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    const now = await revisionNow()
+    expect(now).not.toBe(before)
+    for (const command of COMMANDS) {
+      const answer = await sendCommand(tools, {
+        ...command,
+        onRevision: before,
+      })
+      if (command.kind === "stop") continue
+      expect(answer, command.kind).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "settings_changed" },
+      })
+    }
+    const stopped = valueOf(await readBot(tools)).control
+    // Nothing but the stop was carried out.
+    expect(stopped).toMatchObject({ enabled: false, clearedOrders: [] })
+    valueOf(
+      await sendCommand(tools, {
+        kind: "arm",
+        forMs: HOUR,
+        onRevision: stopped.revision,
+      })
+    )
+    expect(
+      await sendCommand(tools, { kind: "arm", forMs: HOUR, onRevision: "7" })
+    ).toMatchObject({ ok: false, status: 400 })
+  })
+
+  it("refuses it also when they change between the look and the write", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, KNOWS_SETS)
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    const { revision } = valueOf(await readBot(tools)).control
+    const { store } = tools
+    let isFirst = true
+    const answer = await sendCommand(
+      {
+        ...tools,
+        store: {
+          ...store,
+          async compareAndSwap(name, body, expected) {
+            if (name.endsWith("/control.json") && isFirst) {
+              isFirst = false
+              await changeBotControl(store, owner, NOW + 1, () => ({
+                flattenOnStop: true,
+              }))
+            }
+            return store.compareAndSwap(name, body, expected)
+          },
+        },
+      },
+      { kind: "arm", forMs: 2 * HOUR, onRevision: revision }
+    )
+    expect(answer).toMatchObject({
+      ok: false,
+      refusal: { reason: "settings_changed" },
+    })
+    expect(valueOf(await readBot(tools)).control).toMatchObject({
+      flattenOnStop: true,
+      armedUntil: NOW + HOUR,
+    })
+  })
+
+  it("takes a change whose answer got lost for its own, and does not refuse it", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, KNOWS_SETS)
+    valueOf(await sendCommand(tools, { kind: "arm", forMs: HOUR }))
+    const { revision } = valueOf(await readBot(tools)).control
+    const { store } = tools
+    let isFirst = true
+    const lossy: DocumentStore = {
+      ...store,
+      async compareAndSwap(name, body, expected) {
+        const saved = await store.compareAndSwap(name, body, expected)
+        if (!name.endsWith("/control.json") || !isFirst) return saved
+        isFirst = false
+        return null
+      },
+    }
+    valueOf(
+      await sendCommand(
+        { ...tools, store: lossy },
+        { kind: "arm", forMs: 2 * HOUR, onRevision: revision }
+      )
+    )
+    expect(valueOf(await readBot(tools)).control.armedUntil).toBe(
+      NOW + 2 * HOUR
+    )
   })
 
   it("refuses a change that was made for another plan, and leaves the plan as it is", async () => {
@@ -2286,7 +2387,7 @@ describe("a command", () => {
       await writeBotStatus(store, owner, STUCK)
       const tools = bench(
         owner,
-        breaking(store, (name) => name.includes("/commands/"))
+        breaking(store, (name) => name.includes("/command-record/"))
       )
       expect(await sendCommand(tools, CLEAR)).toMatchObject({
         ok: false,
@@ -2298,20 +2399,20 @@ describe("a command", () => {
   })
 
   describe("that cannot be written down", () => {
-    const month = commandsName(owner, NOW)
+    const page = `${commandRecord(owner)}000000001.json`
 
     it.each(COMMANDS.filter(({ kind }) => kind !== "stop"))(
       "$kind is not carried out while the list is damaged",
       async (command) => {
         const tools = bench()
-        await tools.store.write(month, "{ not json")
+        await tools.store.write(page, "{ not json")
         const answer = await sendCommand(tools, command)
         expect(answer).toMatchObject({
           ok: false,
           status: 409,
           refusal: { reason: "not_written_down" },
         })
-        expect(!answer.ok && answer.refusal.error).toContain(month)
+        expect(!answer.ok && answer.refusal.error).toContain(page)
         expect((await readBotControl(tools.store, owner)).problem).toBe(
           "missing"
         )
@@ -2324,7 +2425,7 @@ describe("a command", () => {
         const store = blobStore()
         const tools = bench(
           owner,
-          breaking(store, (name) => name.includes("/commands/"))
+          breaking(store, (name) => name.includes("/command-record/"))
         )
         expect(await sendCommand(tools, command)).toMatchObject({
           ok: false,
@@ -2342,7 +2443,7 @@ describe("a command", () => {
       )
       const tools = bench(
         owner,
-        breaking(store, (name) => name.includes("/commands/"))
+        breaking(store, (name) => name.includes("/command-record/"))
       )
       tools.clock.now += MINUTE
       const answer = valueOf(await sendCommand(tools, { kind: "stop" }))

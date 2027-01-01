@@ -27,6 +27,7 @@ import { planOfWanted } from "./bot-sets"
 import { botWords, detail, money, plan, planDetails } from "./change-words"
 import { plainListChanges } from "./given-commands"
 import {
+  agentOf,
   type ChangeContext,
   type Changes,
   no,
@@ -154,11 +155,15 @@ async function creationOf(
 
 /** Sends a change of the list, and says what came of it. */
 async function change(
-  { tools, via }: ChangeContext,
+  context: ChangeContext,
   asked: BotListChange,
   done: string
 ): Promise<Answer<string>> {
-  const answer = await changeBots(await tools.bot("paper"), asked, via)
+  const answer = await changeBots(
+    await context.tools.bot("paper"),
+    asked,
+    agentOf(context)
+  )
   if (!answer.ok) return answer
   const { bot, problem } = answer.value
   if (problem !== null) return yes(problem)

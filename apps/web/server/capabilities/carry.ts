@@ -13,9 +13,10 @@ import {
 } from "@ktrader/capabilities/registry"
 
 import { logError } from "../log"
+import { isOnRecord, recorded } from "../record/account"
 
 import { mayUse } from "./access"
-import type { Change, ChangeContext } from "./handler"
+import { agentOf, type Change, type ChangeContext } from "./handler"
 import { CHANGES } from "./handlers"
 import { approvalWith, changeApprovals } from "./store"
 
@@ -82,7 +83,17 @@ async function carryOut(
     ])
   )
     return { ok: false, outcome: CHANGED }
-  const answer = await change.run(read.data as never, context)
+  const run = () =>
+    change.run(read.data as never, { ...context, change: one.id })
+  const answer = isOnRecord(name)
+    ? await recorded(
+        { ...context.tools, viewer: context.viewer },
+        agentOf({ ...context, change: one.id }),
+        name,
+        one.input,
+        run
+      )
+    : await run()
   return answer.ok
     ? { ok: true, outcome: answer.value }
     : { ok: false, outcome: answer.refusal.error }

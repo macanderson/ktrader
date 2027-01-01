@@ -992,6 +992,7 @@ export const CAPABILITIES = {
       "Sets how much of the capital each bot with real money uses. All shares make up 100 percent. A bot that is left out keeps its proportion in what is left. The capital is shared among the bots in the same account at Kalshi, in the proportions of their shares: one that is off, or in another account, leaves its share to those that are on there.",
     needs: "practice_bot",
     effect: "setting",
+    actsOn: "several",
     input: z.strictObject({
       shares: z
         .array(
@@ -1190,7 +1191,7 @@ export const CAPABILITIES = {
     description:
       "Changes how much a bot puts into each trade and, on paper, opens a new account. What is left out stays.",
     needs: "practice_bot",
-    effect: "setting",
+    effect: "power",
     input: z.strictObject({
       bot,
       sizing: sizing.optional(),
@@ -1229,7 +1230,7 @@ export const CAPABILITIES = {
     description:
       "Tells a bot with real money in which account at Kalshi it trades. bot_status lists them under kalshiAccounts: balanceDollars is all predictions cash there. Of that, cashDollars is on the exchange where the bot trades, and cashElsewhereDollars on Kalshi's other exchanges, where no order of the bot can use it yet. A bot that is on ends its run and goes on there in a new one. Refused while it has orders, or contracts without a result, in the account that it is in.",
     needs: "practice_bot",
-    effect: "setting",
+    effect: "power",
     input: z.strictObject({
       bot,
       subaccount: z
@@ -1245,6 +1246,7 @@ export const CAPABILITIES = {
       "Starts the bot on paper on the fixed paper run, which judges the strategy. One that is under way goes on.",
     needs: "practice_bot",
     effect: "power",
+    actsOn: "paper",
     input: nothing,
   }),
   bot_assign_strategy: capability({
@@ -1252,7 +1254,7 @@ export const CAPABILITIES = {
     description:
       "Puts a strategy on duty for a bot. strategies_list has the K Profit Score and the K Safety Score of each. A bot that is on changes over at once. On paper it ends a paper run for good.",
     needs: "practice_bot",
-    effect: "strategy",
+    effect: "power",
     input: z.strictObject({ bot, strategy, onPlan }),
   }),
   bot_assign_strategies: capability({
@@ -1260,7 +1262,7 @@ export const CAPABILITIES = {
     description:
       "Puts several strategies on duty for a bot, side by side in one account, each on its coins with its share of the stake. It replaces all that the bot trades, so begin with what bot_status shows under trades. bestSetups in bot_status has the input of each of our best setups. On paper it ends a paper run for good.",
     needs: "practice_bot",
-    effect: "strategy",
+    effect: "power",
     input: z.strictObject({ bot, strategies, onPlan }),
   }),
   bot_start_over: capability({
@@ -1302,6 +1304,7 @@ export const CAPABILITIES = {
       "Moves both bots to a version that is ready on their server. bot_status lists the ready ones.",
     needs: "practice_bot",
     effect: "power",
+    actsOn: "several",
     input: z.strictObject({
       commit: z.string().regex(/^[0-9a-f]{40}$/),
       paper: z
@@ -1348,7 +1351,7 @@ export const CAPABILITIES = {
   settings_read: capability({
     title: "Read your settings",
     description:
-      "The settings kept in the account: the bankroll, how careful suggestions are, and how many false alarms a year the watch aims at.",
+      "The settings kept in the account: the bankroll, the share of the Kelly stake, the largest trade, how many false alarms a year the watch aims at, and whether it mails a doubt. defaults has what goes for one that is not saved.",
     needs: "signed_in",
     effect: "read",
     input: nothing,
@@ -1356,13 +1359,31 @@ export const CAPABILITIES = {
   settings_save: capability({
     title: "Change your settings",
     description:
-      "Changes the bankroll that suggestions are sized for, how careful they are, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
+      "Changes the bankroll that suggestions are sized for, the share of the Kelly stake that they take, the largest trade, how many false alarms a year all signs of the watch together aim at (those on the gap between our odds and the price can ring by chance more often), or whether a sign that is only in doubt sends a mail too. The watch goes by its two settings at once.",
     needs: "signed_in",
     effect: "setting",
     input: z
       .strictObject({
         bankrollDollars: z.number().positive().max(MOST.dollars).optional(),
-        risk: z.enum(["careful", "standard"]).optional(),
+        risk: z
+          .enum(["careful", "standard"])
+          .optional()
+          .describe(
+            "An older way to say the share of the Kelly stake: careful is 5 percent, standard is 10."
+          ),
+        kellySharePercent: z
+          .number()
+          .min(0.01)
+          .max(MOST.dollars)
+          .optional()
+          .describe("100 is the whole Kelly stake, 50 is half of it."),
+        maxTradeDollars: z
+          .number()
+          .min(0.01)
+          .max(MOST.dollars)
+          .nullable()
+          .optional()
+          .describe("A larger trade is cut to this. Null for no cap."),
         falseAlarms: z
           .enum(FALSE_ALARM_CHOICES)
           .optional()
@@ -1372,11 +1393,13 @@ export const CAPABILITIES = {
         mailWhenInDoubt: z.boolean().optional(),
       })
       .refine(
-        ({ bankrollDollars, risk, falseAlarms, mailWhenInDoubt }) =>
-          [bankrollDollars, risk, falseAlarms, mailWhenInDoubt].some(
-            (one) => one !== undefined
-          ),
+        (given) => Object.values(given).some((one) => one !== undefined),
         "Give at least one setting."
+      )
+      .refine(
+        ({ risk, kellySharePercent }) =>
+          risk === undefined || kellySharePercent === undefined,
+        "Give risk or kellySharePercent, not both."
       ),
   }),
   agent_settings_read: capability({
@@ -1542,6 +1565,20 @@ export const CAPABILITIES = {
         "shepherd",
         "underlying-values",
       ]),
+    }),
+  }),
+  record_read: capability({
+    title: "Read who changed what",
+    description:
+      "The record of changes, newest first: when, whether a person or an agent, what was asked for and what came of it. The record of the account has settings, own prices, saved rules, deleted strategies and deleted runs. The record of a bot has its commands, from January 2027 on: bot_history has the older ones too. It only grows, and isWhole says whether a line was changed or taken out.",
+    needs: "signed_in",
+    effect: "read",
+    input: z.strictObject({
+      of: z
+        .union([z.literal("account"), bot])
+        .default("account")
+        .describe("account, or the id of a bot."),
+      most: z.int().min(1).max(200).default(40),
     }),
   }),
   approvals_list: capability({

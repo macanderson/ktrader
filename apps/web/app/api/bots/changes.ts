@@ -42,6 +42,11 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import { isObject } from "../../../server/http"
 import { logError } from "../../../server/log"
+import {
+  type AgentGiver,
+  type Giver,
+  wayOf,
+} from "../../../server/record/giver"
 import type { BotReading, RefusalReason } from "../../bot/api"
 import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { isSetLegs, onlyLegs } from "../../bot/plan-set"
@@ -52,7 +57,6 @@ import { changeWords } from "../../bots/words"
 import {
   type Answer,
   type BotTools,
-  type Giver,
   mustHaveSeries,
   mustKnowPlan,
   NO_FILE_STORAGE,
@@ -256,7 +260,7 @@ export async function planOfNewBot(
 async function create(
   tools: BotTools,
   change: Create,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const { name, side, legs, starts } = change
@@ -316,7 +320,7 @@ function lastTraded(reading: BotReading): string | null {
 async function takeAway(
   tools: BotTools,
   id: string,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const list = await readBotList(store, viewer)
@@ -378,7 +382,7 @@ async function shareOut(
 const make = (
   tools: BotTools,
   change: BotListChange,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<ListAnswer> => {
   switch (change.kind) {
     case "create":
@@ -402,7 +406,7 @@ const STATUS: Partial<Record<RefusalReason, number>> = {
 export async function changeBots(
   tools: BotTools,
   body: unknown,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<Answer<ListAnswer>> {
   const { store, viewer } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
@@ -414,7 +418,7 @@ export async function changeBots(
     id: tools.newId(),
     ts: tools.now(),
     userId: viewer.userId,
-    ...(by && { by }),
+    ...(by && { by: wayOf(by) }),
     what: changeWords(change, list?.bots ?? []),
     outcome: null,
   }

@@ -2,7 +2,6 @@
 import { cardOf } from "@ktrader/capabilities/approval"
 import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
-import { dollars } from "@ktrader/ui/lib/format"
 
 import {
   askedContracts,
@@ -30,7 +29,12 @@ import { type BotSide, sideOf } from "../../app/bot/side"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
-import { DEFAULT_SETTINGS } from "../../lib/settings/values"
+import {
+  ACCOUNT_KEYS,
+  DEFAULT_SETTINGS,
+  pickSettings,
+  type Settings,
+} from "../../lib/settings/values"
 import { readDeletedStrategies } from "../../app/strategies/deleted"
 import { missingSettings } from "../../lib/setup"
 
@@ -75,7 +79,21 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
 
 /** A share of the Kelly stake, which the settings keep in hundredths of a percent. */
 const inKellyPercent = (share: number): number => share / 100
-const DEFAULTS_NOTE = `A setting that is not listed has its default: a bankroll of ${dollars(DEFAULT_SETTINGS.bankroll, 0)}, ${inKellyPercent(Number(DEFAULT_SETTINGS.risk))}% of the Kelly stake, and no cap on a trade. The watch aims at one false alarm a year, and sends no mail when a sign is only in doubt.`
+/** Settings of the account under the names and in the units that `settings_read` tells them in. */
+const plainSettings = ({
+  bankroll,
+  risk,
+  maxTrade,
+  ...others
+}: Partial<Settings>) => ({
+  ...others,
+  ...(bankroll !== undefined && { bankrollDollars: inDollars(bankroll) }),
+  ...(risk !== undefined && { kellySharePercent: inKellyPercent(risk) }),
+  // Null is no cap.
+  ...(maxTrade !== undefined && {
+    maxTradeDollars: inDollars(maxTrade || null),
+  }),
+})
 
 const plainBooks = (
   books: Extract<BooksReading, { state: "ready" }>,
@@ -416,23 +434,11 @@ export const recordReaders: Pick<
     const answer = await readAccount({ ...tools, viewer })
     if (!answer.ok) return answer
     const { storage, values } = answer.value
-    const { bankroll, risk, maxTrade, ...others } = values
     return yes({
       storage,
-      saved: {
-        ...others,
-        ...(typeof bankroll === "number" && {
-          bankrollDollars: inDollars(bankroll),
-        }),
-        ...(typeof risk === "number" && {
-          kellySharePercent: inKellyPercent(risk),
-        }),
-        // Null is no cap.
-        ...(typeof maxTrade === "number" && {
-          maxTradeDollars: inDollars(maxTrade || null),
-        }),
-      },
-      note: DEFAULTS_NOTE,
+      saved: plainSettings(values),
+      defaults: plainSettings(pickSettings(DEFAULT_SETTINGS, ACCOUNT_KEYS)),
+      note: "A setting that is not under saved has its default. maxTradeDollars is null for no cap on a trade.",
     })
   },
 

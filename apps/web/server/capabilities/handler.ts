@@ -13,6 +13,7 @@ import type {
 import type { Viewer } from "@ktrader/db"
 
 import type { Answer } from "../http"
+import type { AgentGiver } from "../record/giver"
 import type { Tools } from "./tools"
 
 export interface Context {
@@ -22,7 +23,20 @@ export interface Context {
 /** Whoever makes a change says how it was asked for, so that it is told later. */
 export interface ChangeContext extends Context {
   via: WayIn
+  /** Which agent it is, for a way in that knows more than one. Left out, the way in is its name. */
+  agentId?: string
+  /** The entry of this change in the log of changes. `carry.ts` adds it before it calls `run`. */
+  change?: string
 }
+
+/** The agent that makes a change, as the record of commands and changes keeps it. */
+export const agentOf = ({
+  via,
+  agentId = via,
+  change = null,
+}: Pick<ChangeContext, "via" | "agentId"> & {
+  change?: string | null
+}): AgentGiver => ({ via, agentId, change })
 
 /** What a change would do, in words for the owner. It is compared with a second one before it runs, so it holds nothing that moves by itself, such as a price. */
 export type Plan = Pick<Approval, "summary" | "details">

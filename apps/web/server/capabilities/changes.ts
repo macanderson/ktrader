@@ -206,7 +206,14 @@ export const changes: Omit<
   },
 
   settings_save: {
-    prepare: ({ bankrollDollars, risk, falseAlarms, mailWhenInDoubt }) =>
+    prepare: ({
+      bankrollDollars,
+      risk,
+      kellySharePercent,
+      maxTradeDollars,
+      falseAlarms,
+      mailWhenInDoubt,
+    }) =>
       Promise.resolve(
         plan(
           "Change your settings. Suggested sizes and the watch follow them.",
@@ -221,6 +228,19 @@ export const changes: Omit<
           ...(risk === undefined
             ? []
             : [detail("Size", risk === "careful" ? "Careful" : "Standard")]),
+          ...(kellySharePercent === undefined
+            ? []
+            : [detail("Share of the Kelly stake", `${kellySharePercent}%`)]),
+          ...(maxTradeDollars === undefined
+            ? []
+            : [
+                detail(
+                  "Largest trade",
+                  maxTradeDollars === null
+                    ? "No cap"
+                    : dollars(Math.round(maxTradeDollars * DOLLAR))
+                ),
+              ]),
           ...(falseAlarms === undefined
             ? []
             : [detail("False alarms", falseAlarms.replaceAll("_", " "))]),
@@ -235,7 +255,14 @@ export const changes: Omit<
         )
       ),
     async run(
-      { bankrollDollars, risk, falseAlarms, mailWhenInDoubt },
+      {
+        bankrollDollars,
+        risk,
+        kellySharePercent,
+        maxTradeDollars,
+        falseAlarms,
+        mailWhenInDoubt,
+      },
       { tools, viewer }
     ) {
       const answer = await saveAccount(
@@ -246,6 +273,13 @@ export const changes: Omit<
               bankroll: Math.round(bankrollDollars * DOLLAR),
             }),
             ...(risk !== undefined && { risk }),
+            ...(kellySharePercent !== undefined && {
+              risk: Math.round(kellySharePercent * 100),
+            }),
+            // The settings keep no cap as 0.
+            ...(maxTradeDollars !== undefined && {
+              maxTrade: Math.round((maxTradeDollars ?? 0) * DOLLAR),
+            }),
             ...(falseAlarms !== undefined && {
               [FALSE_ALARMS_KEY]: falseAlarms,
             }),

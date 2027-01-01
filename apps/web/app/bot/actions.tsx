@@ -17,7 +17,7 @@ import * as React from "react"
 
 import { tickerName } from "@/lib/records"
 
-import type { BotCommand, BotReading } from "./api"
+import type { BotReading, SentCommand } from "./api"
 import {
   LIMIT_FIELDS,
   type LimitField,
@@ -41,7 +41,7 @@ import {
 } from "./words"
 
 /** Gives a command to the server and says how it went. Never rejects. */
-export type SendCommand = (command: BotCommand) => Promise<Sent>
+export type SendCommand = (command: SentCommand) => Promise<Sent>
 
 const HOUR = 3_600_000
 
@@ -77,7 +77,7 @@ const spansFor = (
 export function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
   const [isSending, setSending] = React.useState(false)
   const [problem, setProblem] = React.useState<string | null>(null)
-  async function send(command: BotCommand): Promise<void> {
+  async function send(command: SentCommand): Promise<void> {
     setSending(true)
     setProblem(null)
     const sent = await onCommand(command)
@@ -86,6 +86,20 @@ export function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
     else setProblem(sent.text)
   }
   return { isSending, problem, send, forget: () => setProblem(null) }
+}
+
+/**
+ * For a form that replaces settings as a whole: names the commands that it was opened on, so
+ * that it is refused when somebody else has changed them since. Commands that could not be
+ * read have no revision to name.
+ */
+export function useOpenedOn({ control, controlProblem }: BotReading) {
+  const [onRevision, setRevision] = React.useState<number | undefined>()
+  return {
+    openedOn: onRevision === undefined ? {} : { onRevision },
+    noteOpened: () =>
+      setRevision(controlProblem === null ? control.revision : undefined),
+  }
 }
 
 /** What the action will do, a paragraph each. The first is the dialog's description. */
@@ -415,6 +429,7 @@ export function ChangeLimits({
   onCommand: SendCommand
 }) {
   const [isOpen, setOpen] = React.useState(false)
+  const { openedOn, noteOpened } = useOpenedOn(reading)
   const [texts, setTexts] = React.useState<LimitTexts | null>(null)
   const [isChecked, setChecked] = React.useState(false)
   const [done, setDone] = React.useState<string | null>(null)
@@ -445,6 +460,7 @@ export function ChangeLimits({
           onClick={() => {
             forget()
             setDone(null)
+            noteOpened()
             setTexts(null)
             setChecked(false)
             setOpen(true)
@@ -472,7 +488,11 @@ export function ChangeLimits({
               event.preventDefault()
               setChecked(true)
               if (parsed.ok)
-                void send({ kind: "limits", limits: parsed.limits })
+                void send({
+                  kind: "limits",
+                  limits: parsed.limits,
+                  ...openedOn,
+                })
             }}
             className="grid gap-x-4 gap-y-4 sm:grid-cols-2"
           >

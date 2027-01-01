@@ -3,6 +3,10 @@ import { planFor } from "@ktrader/core"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import { DOLLAR } from "@ktrader/core/units"
+import {
+  FALSE_ALARMS_KEY,
+  TELLS_DOUBT_KEY,
+} from "@ktrader/core/watch/false-alarms"
 import { saveBotHistory } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { insertMinute } from "@ktrader/db/journal"
@@ -64,15 +68,18 @@ it("reads the orders of the run that was asked for, or says that it is not among
 })
 
 it("reads the settings in dollars and percent, and the defaults as they are", async () => {
-  const { saved: none, note } = await ask("settings_read", {})
+  const { saved: none, defaults } = await ask("settings_read", {})
   expect(none).toEqual({})
   expect(DEFAULT_SETTINGS).toMatchObject({
     ...{ bankroll: 100 * DOLLAR, risk: 5_000, maxTrade: 0 },
   })
-  expect(note).toContain(
-    "a bankroll of $100, 50% of the Kelly stake, and no cap on a trade"
-  )
-  expect(note).toContain("aims at one false alarm a year")
+  expect(defaults).toEqual({
+    bankrollDollars: 100,
+    kellySharePercent: 50,
+    maxTradeDollars: null,
+    [FALSE_ALARMS_KEY]: DEFAULT_SETTINGS[FALSE_ALARMS_KEY],
+    [TELLS_DOUBT_KEY]: DEFAULT_SETTINGS[TELLS_DOUBT_KEY],
+  })
 
   const save = (values: object) =>
     saveAccount({ ...tools, viewer: OWNER }, { values })
@@ -84,6 +91,25 @@ it("reads the settings in dollars and percent, and the defaults as they are", as
   expect((await ask("settings_read", {})).saved).toEqual({
     ...{ bankrollDollars: 500, kellySharePercent: 10, maxTradeDollars: null },
   })
+})
+
+it("saves every setting of the account that it reads, and never one that a person could not", async () => {
+  const given = {
+    ...{ bankrollDollars: 750, kellySharePercent: 12.5, maxTradeDollars: 20 },
+  }
+  await ask("settings_save", given)
+  expect((await ask("settings_read", {})).saved).toEqual(given)
+  await ask("settings_save", { maxTradeDollars: null })
+  expect((await ask("settings_read", {})).saved).toMatchObject({
+    ...{ kellySharePercent: 12.5, maxTradeDollars: null },
+  })
+  expect(
+    await invoke(
+      "settings_save",
+      { risk: "careful", kellySharePercent: 5 },
+      asker
+    )
+  ).toMatchObject({ ok: false, status: 400 })
 })
 
 it("pages through the journal without leaving a prediction out", async () => {

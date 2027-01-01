@@ -5,7 +5,7 @@
  */
 import { type ApprovalCard, ask, cardOf } from "@ktrader/capabilities/approval"
 import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
-import { inputProblems } from "@ktrader/capabilities/capability"
+import { botOf, inputProblems } from "@ktrader/capabilities/capability"
 import {
   CAPABILITIES,
   isCapabilityName,
@@ -68,9 +68,12 @@ export async function invoke(
   const read = input.safeParse(sent ?? {})
   if (!read.success) return no(400, "bad_input", inputProblems(read.error))
 
-  const asked = read.data as { bot?: string }
+  const acted = botOf(CAPABILITIES[name])
+  const asked = acted === "named" ? (read.data as { bot: string }).bot : acted
   const bot =
-    asked.bot === undefined ? null : await asker.tools.listedBot(asked.bot)
+    asked === null || asked === "several"
+      ? null
+      : await asker.tools.listedBot(asked)
   if (bot?.ok === false) return bot
   const refused = agentProblem(name, bot?.value.viewer ?? null, asker)
   if (refused) return refused
@@ -101,6 +104,7 @@ export async function invoke(
       ...plan.value,
       via: asker.via,
       conversation: asker.conversation,
+      ...(asker.agentId !== undefined && { agent: asker.agentId }),
       askedTs,
     })
   )
