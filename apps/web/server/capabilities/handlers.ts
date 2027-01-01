@@ -8,6 +8,9 @@ import { changeReaders } from "./change-log"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
 import { codingChanges, codingReaders } from "./coding"
+import { planChanges } from "./experiment-plan"
+import { readingChanges } from "./experiment-readings"
+import { runChanges } from "./experiment-runs"
 import { experimentChanges } from "./experiments"
 import { experimentImport } from "./experiments-import"
 import { experimentReaders } from "./experiments-read"
@@ -18,12 +21,15 @@ import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { readShepherd } from "./shepherd"
 import { strategyReaders } from "./strategies"
+import { strategyHistoryReaders } from "./strategy-history"
+import { strategyRecordChanges } from "./strategy-records"
 import { underlyingReaders } from "./underlyings"
 
 export const READERS: Readers = {
   ...marketReaders,
   ...recordReaders,
   ...strategyReaders,
+  ...strategyHistoryReaders,
   ...backtestReaders,
   ...candidateReaders,
   ...experimentReaders,
@@ -43,6 +49,10 @@ export const CHANGES: Changes = {
   ...candidateChanges,
   ...experimentChanges,
   ...experimentImport,
+  ...planChanges,
+  ...readingChanges,
+  ...runChanges,
+  ...strategyRecordChanges,
   ...codingChanges,
   ...botListChanges,
 }

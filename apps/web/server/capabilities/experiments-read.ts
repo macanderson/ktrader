@@ -12,6 +12,7 @@ import {
   type ExperimentVariation,
   standingJudge,
 } from "@ktrader/core/experiments"
+import type { ExperimentStrategy } from "@ktrader/core/strategy/record"
 import type {
   Db,
   NoExperimentRegistry,
@@ -24,9 +25,11 @@ import {
   type ExperimentQuery,
   listExperiments,
   listExperimentSources,
+  listExperimentStrategies,
   listReadings,
   listSteps,
   NO_EXPERIMENT_REGISTRY,
+  NO_STRATEGY_STORE,
   readExperiment,
 } from "@ktrader/db"
 import type { Caller } from "@ktrader/live/jobs/seal"
@@ -141,9 +144,25 @@ export type ToldStep = ReturnType<typeof stepTold>
 
 type Shown = ReturnType<typeof partsShownTo<Experiment>>
 
+/**
+ * The versions that an experiment speaks for or against. Which of the two is part of its
+ * result. Of a sealed one each version stands here once, however many links it has: their
+ * number would tell which ones were there before somebody added another.
+ */
+const versionsBeside = (
+  links: readonly ExperimentStrategy[],
+  isSealed: boolean
+) =>
+  isSealed
+    ? [...new Set(links.map(({ versionId }) => versionId))].map(
+        (versionId) => ({ versionId, role: null })
+      )
+    : links.map(({ versionId, role }) => ({ versionId, role }))
+
 const whole = (
   { experiment: one, readings, steps, withheld, withheldReadings }: Shown,
-  lines: number
+  lines: number,
+  strategies: readonly ExperimentStrategy[]
 ) => {
   const { createdTs, updatedTs, registeredBy: _, repeats, ...told } = one
   return {
@@ -168,6 +187,9 @@ const whole = (
     /** The `n` of each reading whose numbers the seal keeps from the reader. */
     ...(withheldReadings.length > 0 && { withheldReadings }),
     ...(steps.length > 0 && { steps: steps.map(stepTold) }),
+    ...(strategies.length > 0 && {
+      strategies: versionsBeside(strategies, withheld.length > 0),
+    }),
   }
 }
 export type WholeExperiment = ReturnType<typeof whole>
@@ -253,11 +275,12 @@ export async function experimentWith(
 ): Promise<Answer<WholeExperiment>> {
   const db = await registryDb(context)
   if (!db.ok) return db
-  const [found, lines, readings, steps] = await Promise.all([
+  const [found, lines, readings, steps, strategies] = await Promise.all([
     readExperiment(db.value, context.viewer, id),
     countExperimentLines(db.value, context.viewer, id),
     listReadings(db.value, context.viewer, id),
     listSteps(db.value, context.viewer, id),
+    listExperimentStrategies(db.value, context.viewer, { experimentId: id }),
   ])
   if (found === NO_EXPERIMENT_REGISTRY || lines === NO_EXPERIMENT_REGISTRY)
     return NO_REGISTRY
@@ -268,7 +291,9 @@ export async function experimentWith(
     readings: readings === NO_EXPERIMENT_REGISTRY ? [] : readings,
     steps: steps === NO_EXPERIMENT_REGISTRY ? [] : steps,
   })
-  return yes(whole(shown, lines))
+  return yes(
+    whole(shown, lines, strategies === NO_STRATEGY_STORE ? [] : strategies)
+  )
 }
 
 export const experimentReaders: Pick<

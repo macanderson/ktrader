@@ -118,8 +118,8 @@ const clippedLine = (text: string | null): string | null => {
 /** What to call after each group. The ids are in its lines. */
 export const NEXT = {
   heldUpAndUnused:
-    'experiment_read {"id":"<id>"}, then candidate_write for a rule that new days can judge. For one that is in use already, write it down: experiment_record_result {"id":"<id>","status":"done","followed":{"kind":"candidate","what":"<its id>"}}, or the kind version or change. More of them: lab_overview {"most":50}',
-  open: 'experiment_read {"id":"<id>"}, and experiment_record_result for one to decide. Leave "owner" to the owner: you would be refused. All of them: experiments_list {"status":"running"} and {"status":"planned"}',
+    'experiment_read {"id":"<id>"}, then candidate_write for a rule that new days can judge, or strategy_version_add with "experimentId":"<id>" for one to trade. To ask the same on new days: experiment_register with a new id and "followsId":"<id>". For one that is in use already, write it down: experiment_record_result {"id":"<id>","status":"done","followed":{"kind":"candidate","what":"<its id>"}}, or the kind version or change. More of them: lab_overview {"most":50}',
+  open: 'experiment_read {"id":"<id>"}, then by its state. ready: experiment_run_start {"id":"<id>","program":"notes/..."}. running: experiment_reading_add for each number, with "kind":"judge" for the one that decides. decide: experiment_record_result {"id":"<id>","status":"done"}. Leave "owner" to the owner: you would be refused. All of them: experiments_list {"status":"running"} and {"status":"planned"}',
   newest:
     'experiment_read {"id":"<id>"}. All of them: experiments_list {"status":"done"}',
   subjects:

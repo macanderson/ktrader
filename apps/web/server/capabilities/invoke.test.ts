@@ -408,6 +408,35 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { id: "sample-exit-65", status: "running" },
     /No database/,
   ],
+  experiment_plan_revise: [
+    { id: "sample-exit-65", killIf: "It earns less." },
+    /No database/,
+  ],
+  experiment_reading_add: [
+    {
+      ...{ id: "sample-exit-65", kind: "learn", metric: "net" },
+      ...{ unit: "cents", value: 1, runUrl: "run-1" },
+    },
+    /No database/,
+  ],
+  experiment_steps_set: [{ id: "sample-exit-65", done: [1] }, /No database/],
+  experiment_run_start: [
+    { id: "sample-exit-65", program: "notes/sample/run.py" },
+    /No database/,
+  ],
+  strategy_register: [
+    {
+      ...{ id: "sample", name: "A sample", thesis: "It pays." },
+      contractTypeId: "test-15m",
+    },
+    /No database/,
+  ],
+  strategy_version_add: [
+    { strategyId: "sample", name: "The first", body: {} },
+    /No database/,
+  ],
+  strategy_version_publish: [{ versionId: "sample@1" }, /No database/],
+  strategy_retire: [{ id: "sample", why: "It lost." }, /No database/],
   experiment_import: [
     {
       marks: [

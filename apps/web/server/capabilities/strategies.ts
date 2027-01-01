@@ -133,6 +133,23 @@ function plainOnSeries({ series, row, scores, each, unscored }: OnSeries) {
   }
 }
 
+/** What a strategy made, series by series, for a list: `strategy_read` has every number under the same ref. */
+export const shortResults = (row: StrategyRow) => ({
+  ref: row.ref,
+  assignedTo: row.assigned,
+  tradedNowBy: row.trading,
+  onSeries: onEverySeries(row).map((one) => {
+    const { ref: _, ...made } = plainOnSeries(one)
+    return { series: one.series, contracts: one.contracts, ...made }
+  }),
+  backtested: row.backtested && {
+    runs: row.backtested.count,
+    newest: at(row.backtested.ts),
+    dataset: row.backtested.datasetId,
+    oneContract: edgeWords(row.backtested.stats),
+  },
+})
+
 const nameOf = ({ ref, name }: StrategyRow): string => {
   const version = findVersion(ref.replace(/^version:/, ""))
   return version ? versionName(version) : (name ?? "A rule without a name")

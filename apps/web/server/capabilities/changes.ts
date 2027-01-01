@@ -31,6 +31,7 @@ import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
 import type { botListChanges } from "./bot-list"
 import { detail, plan, ruleDetails } from "./change-words"
+import type { strategyRecordChanges } from "./strategy-records"
 
 /** Whether a change to the agent's settings is more than another order of its keys. */
 const changesModel = ({
@@ -45,13 +46,12 @@ const changesModel = ({
 const refsOf = (names: readonly string[]): StrategyRef[] =>
   names.filter(isStrategyRef)
 
-/** Every change but those that `candidates.ts`, `experiments.ts`, `bot-list.ts` and `coding.ts` hold beside their readers. */
+/** Every change but those that `candidates.ts`, `experiments.ts`, `bot-list.ts` and `coding.ts` hold beside their readers, and those of the Lab's store. */
 export const changes: Omit<
   Changes,
   | "candidate_write"
-  | "experiment_register"
-  | "experiment_record_result"
-  | "experiment_import"
+  | Extract<keyof Changes, `experiment_${string}`>
+  | keyof typeof strategyRecordChanges
   | keyof typeof botListChanges
   | Extract<keyof Changes, `coding_${string}`>
 > = {

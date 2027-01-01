@@ -8,10 +8,8 @@
  */
 import {
   EXPERIMENT_FOLLOWED,
-  EXPERIMENT_SLUG,
   EXPERIMENT_STATUSES,
   EXPERIMENT_VERDICTS,
-  sameVariationKeys,
 } from "@ktrader/core/experiments"
 import { BOT_REACTION, HAND_REACTION } from "@ktrader/core/rule"
 import { ruleSchema } from "@ktrader/core/rules/schema"
@@ -39,6 +37,17 @@ import {
   listed,
 } from "./capability"
 import { bot, chartInput, coin } from "./chart"
+import { researchCapabilities } from "./research"
+import {
+  experimentData,
+  experimentImport,
+  experimentLinks,
+  experimentPlan,
+  experimentSlug,
+  experimentText,
+  experimentVariation,
+  experimentVersions,
+} from "./research-input"
 import { why } from "./why"
 
 const ticker = z.string().min(1).max(60).describe("A market ticker.")
@@ -78,82 +87,6 @@ const newYorkDay = (what: string) =>
     .describe(
       `${what} A day in New York, as 2026-11-30. Left out, there is no end on this side.`
     )
-/** The registry began on the last day of 2026, and the files before it got no line after this day (the owner's decision of 1 January 2027). */
-const LAST_OLD_DAY = "2027-01-01"
-const experimentSlug = (what: string) =>
-  z
-    .string()
-    .regex(EXPERIMENT_SLUG)
-    .max(80)
-    .describe(
-      `${what} Lower case, with hyphens between the words: fast-exit-65.`
-    )
-const experimentText = (most: number) => z.string().trim().min(1).max(most)
-const experimentDay = (what: string) =>
-  z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .nullable()
-    .default(null)
-    .describe(`${what} A day in UTC, as 2026-11-30. Null for an open end.`)
-const experimentAddresses = z.array(z.string().trim().min(1).max(500)).max(50)
-const experimentLinks = z
-  .strictObject({
-    issue: experimentText(500).optional().describe("The address of its issue."),
-    pullRequests: experimentAddresses.optional(),
-    notes: experimentText(500)
-      .optional()
-      .describe("The path of its notes in the private data repository."),
-    runs: experimentAddresses
-      .optional()
-      .describe("The addresses of the runs that worked it out."),
-  })
-  .describe("Where the rest about the experiment is.")
-const experimentVariation = z
-  .record(
-    z.string().min(1).max(80),
-    z.union([z.string().max(400), z.number(), z.boolean()])
-  )
-  .refine((variation) => Object.keys(variation).length <= 40, {
-    error: "A variation has 40 keys at most.",
-  })
-  .refine((variation) => sameVariationKeys(variation).length === 0, {
-    error:
-      "Two keys of the variation differ only in capitals or spaces. Use one of them.",
-  })
-  .describe(
-    'What sets this experiment apart from the others on its subject, as a flat object of texts, numbers and yes or no: {"exit":"bid<=65","delaySeconds":1}.'
-  )
-const experimentData = z
-  .strictObject({
-    source: experimentText(200).describe(
-      "Which data it reads, by the name that the other experiments use for it."
-    ),
-    from: experimentDay("The first day it reads."),
-    to: experimentDay("The last day it reads."),
-  })
-  .describe("The data that the experiment reads.")
-const experimentImport = z
-  .strictObject({
-    file: experimentText(300).describe(
-      "The path in the private data repository."
-    ),
-    line: z.int().min(1).max(100_000),
-    date: z.iso
-      .date()
-      .refine((day) => day <= LAST_OLD_DAY, {
-        error: `The old record ends on ${LAST_OLD_DAY}. Register what began later with experiment_register.`,
-      })
-      .describe("The day of the record in UTC, as 2026-12-30."),
-    partOf: experimentSlug(
-      "The id of the study that this line is one variant of."
-    ).optional(),
-    fromSealedWeeks: z
-      .boolean()
-      .optional()
-      .describe("Its result rests on the weeks that are shut for agents."),
-  })
-  .describe("Where it stands in the old record.")
 const strategy = z
   .string()
   .regex(/^(?:version|saved|run|trial):[^\s]+$/)
@@ -860,7 +793,7 @@ export const CAPABILITIES = {
   experiment_read: capability({
     title: "Read an experiment",
     description:
-      "One experiment, whole: its question, its hypothesis, what set it apart, the data it read, how it stands, its verdict, its result with the numbers, how likely luck alone does as well, its plan, its readings with judgedBy for the one that the verdict rests on, its steps, and where its issue, pull requests, notes and runs are.",
+      "One experiment, whole: its question, its hypothesis, its plan, what set it apart, the data it read, how it stands, its verdict, its result with the numbers, how likely luck alone does as well, its readings with judgedBy for the one that the verdict rests on, its steps, the strategy versions that it speaks for or against, and where its issue, pull requests, notes and runs are. What rests on weeks that agents may not see is kept back and named in withheld and withheldReadings.",
     needs: "backtest",
     effect: "read",
     input: z.strictObject({
@@ -870,7 +803,7 @@ export const CAPABILITIES = {
   experiment_register: capability({
     title: "Register an experiment",
     description:
-      "Writes an experiment down as planned, before its study begins. It is refused, and nothing changes, in three cases. The same subject, variation and data were registered already: read that experiment instead of testing it again. The id is taken. Or other experiments have the same subject and their ids are not all in seen: the refusal names them, so read each with experiment_read, and send their ids in seen if this one differs. Capitals and the order of the keys do not make two experiments different.",
+      "Writes an experiment down as planned, with its plan, before its study begins. Call experiments_list with its subject first. It is refused when the same subject, variation and data are there already, when the id is taken, or when seen lacks an experiment on the same subject: the refusal names each one, the nearest first. Then work in this order: experiment_run_start runs the study, experiment_reading_add adds each number that came out, and experiment_record_result ends it with what the judge reading says. The first reading fixes the plan. To test the same thing on new days, register a new experiment with those days in data and the old id in followsId.",
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
@@ -893,22 +826,24 @@ export const CAPABILITIES = {
         .max(500)
         .default([])
         .describe(
-          "The ids of the experiments on the same subject that you have read."
+          "The ids of the experiments on the same subject that you have read. The one in followsId counts as read."
         ),
+      ...experimentPlan,
     }),
   }),
   experiment_record_result: capability({
     title: "Write down how an experiment stands",
     description:
-      "Changes the status of an experiment, and with it its verdict, its result, its growth in percent a day, how likely luck alone does as well, what followed from it, and its links. What is left out stays as it is, and links are added to those that are there. An experiment that is done needs a verdict and a result, or it is refused and nothing changes.",
+      'Ends an experiment, or changes how it stands. With a judge reading, {"id":"its-id","status":"done"} is enough: the verdict, the result and the luck come from that reading, unless you send your own. Without one, done needs a verdict and a result. What is left out stays as it is. Links and strategies are added to those that are there, and can be sent alone. A verdict that says the opposite of the judge reading is refused.',
     needs: "backtest",
     effect: "record",
     input: z.strictObject({
       id: experimentSlug("The id that experiments_list shows."),
       status: z
         .enum(EXPERIMENT_STATUSES)
+        .optional()
         .describe(
-          "running once its study has begun, done with its verdict and result, abandoned when nobody will finish it."
+          "running once its study has begun, done with its verdict and result, abandoned when nobody will finish it. Left out, it stays."
         ),
       verdict: z
         .enum(EXPERIMENT_VERDICTS)
@@ -946,6 +881,9 @@ export const CAPABILITIES = {
           "What came of it: a candidate, a version of a strategy, another change, or nothing."
         ),
       links: experimentLinks.optional(),
+      strategies: experimentVersions
+        .optional()
+        .describe("The strategy versions that it speaks for or against."),
     }),
   }),
   experiment_import: capability({
@@ -1002,6 +940,8 @@ export const CAPABILITIES = {
         { error: "Send experiments, marks or both." }
       ),
   }),
+  /* Plans, readings, steps and runs of experiments, and the strategies with their versions */
+  ...researchCapabilities,
 
   /* The bots */
   trading_overview: capability({
@@ -1623,35 +1563,61 @@ export const CAPABILITIES = {
   coding_start: capability({
     title: "Start a coding session",
     description:
-      "Starts work on code in a session of its own: checkout, branch and conversation. It works by itself until its pull request is open and CI is green, repairs what fails, and watches the deploy after a merge. Several run at once. It knows nothing of this conversation, so write down all that it needs: what is wrong or wanted, how to tell that it is done, and whether it may merge. Do not wait for it: coding_read shows how it goes.",
+      "Starts work on code in a session of its own: checkout, branch and conversation. It works by itself until its pull request is open and CI is green, repairs what fails, and watches the deploy after a merge. Several run at once. It knows nothing of this conversation, so write down all that it needs: what is wrong or wanted, how to tell that it is done, and whether it may merge. With experiment it gets that experiment with its plan as its task, and the session is linked to it: title and task can then be left out. Do not wait for it: coding_read shows how it goes.",
     needs: "signed_in",
     effect: "power",
-    input: z.strictObject({
-      title: z.string().trim().min(1).max(120).describe("A few words."),
-      task: z.string().trim().min(1).max(50_000),
-      repository: z
-        .string()
-        .regex(/^[\w-]+\/[\w.-]+$/)
-        .max(200)
-        .default("macanderson/ktrader")
-        .describe("owner/name on GitHub."),
-      base: z
-        .string()
-        .regex(/^[\w][\w./-]*$/)
-        .max(200)
-        .nullable()
-        .default(null)
-        .describe("The branch it starts from. Null for the default branch."),
-      model: z
-        .string()
-        .regex(/^(?:anthropic|openrouter)\/[\w~][\w./:~-]*$/)
-        .max(200)
-        .optional()
-        .describe(
-          "provider/model, such as anthropic/claude-opus-5-6. Left out: the model that answers for the agent."
-        ),
-      effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
-    }),
+    input: z
+      .strictObject({
+        title: z
+          .string()
+          .trim()
+          .min(1)
+          .max(120)
+          .optional()
+          .describe("A few words. Needed without experiment."),
+        task: z
+          .string()
+          .trim()
+          .min(1)
+          .max(50_000)
+          .optional()
+          .describe(
+            "All that it needs to know. Needed without experiment. With one, it is added to the plan."
+          ),
+        experiment: experimentSlug(
+          "The experiment to work on, as experiments_list shows it."
+        ).optional(),
+        repository: z
+          .string()
+          .regex(/^[\w-]+\/[\w.-]+$/)
+          .max(200)
+          .optional()
+          .describe(
+            "owner/name on GitHub. Left out: macanderson/ktrader, and with experiment macanderson/ktrader-data, where the studies are."
+          ),
+        base: z
+          .string()
+          .regex(/^[\w][\w./-]*$/)
+          .max(200)
+          .nullable()
+          .default(null)
+          .describe("The branch it starts from. Null for the default branch."),
+        model: z
+          .string()
+          .regex(/^(?:anthropic|openrouter)\/[\w~][\w./:~-]*$/)
+          .max(200)
+          .optional()
+          .describe(
+            "provider/model, such as anthropic/claude-opus-5-6. Left out: the model that answers for the agent."
+          ),
+        effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+      })
+      .refine(
+        ({ title, task, experiment }) =>
+          experiment !== undefined ||
+          (title !== undefined && task !== undefined),
+        "Send title and task, or the experiment to work on."
+      ),
   }),
   coding_send: capability({
     title: "Write to a coding session",

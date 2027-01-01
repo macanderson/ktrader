@@ -147,6 +147,12 @@ export interface ExperimentPlan {
   origin: string | null
 }
 
+/** Whether a value reaches the bar. The bar itself does. */
+export const reachesBar = (
+  { bar, direction }: Pick<DecidingNumber, "bar" | "direction">,
+  value: number
+): boolean => (direction === "at_least" ? value >= bar : value <= bar)
+
 /** The plan of an experiment that has none, such as each one from before there were plans. */
 export const NO_EXPERIMENT_PLAN: Readonly<ExperimentPlan> = {
   mechanism: null,
@@ -245,7 +251,7 @@ export interface Experiment extends ExperimentIdentity, ExperimentPlan {
 export const READING_KINDS = ["learn", "judge", "repeat", "live"] as const
 export type ReadingKind = (typeof READING_KINDS)[number]
 
-/** `lab`: the workflow ran a program from main. `seen`: anything else, and it proves nothing. */
+/** `lab`: the workflow of main ran the program, from any pushed commit. `seen`: anything else, and it proves nothing. */
 export const READING_PROVENANCES = ["lab", "seen"] as const
 export type ReadingProvenance = (typeof READING_PROVENANCES)[number]
 

@@ -3,6 +3,7 @@
  * `packages/core/src/lab-overview.test.ts` has the groups and their order. Every experiment here
  * is made up.
  */
+import { NAMES } from "@ktrader/capabilities/registry"
 import {
   addReading,
   recordExperimentResult,
@@ -20,7 +21,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 import { NOW, OWNER, testTools } from "../testing/tools"
 
 import { type Asker, forModel, invoke } from "./invoke"
-import { overviewOf } from "./lab-overview"
+import { NEXT, overviewOf } from "./lab-overview"
 
 let test: TestDatabase
 let asker: Asker
@@ -148,6 +149,20 @@ it("tells in few words what stands where, with the next command for each group",
       ],
     },
   })
+})
+
+it("leads to the commands that carry an experiment on, each one by a name that exists", () => {
+  const named = Object.values(NEXT).flatMap(
+    (text) => text.match(/[a-z]+(?:_[a-z]+)+/g) ?? []
+  )
+  expect(named.filter((name) => !NAMES.some((one) => one === name))).toEqual([])
+  expect(named).toEqual(
+    expect.arrayContaining([
+      ...["experiment_register", "experiment_run_start"],
+      ...["experiment_reading_add", "experiment_record_result"],
+      "strategy_version_add",
+    ])
+  )
 })
 
 it("is short by default, and tells more when it is asked for more", async () => {

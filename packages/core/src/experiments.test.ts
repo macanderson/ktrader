@@ -11,6 +11,7 @@ import {
   mergeExperimentLinks,
   NO_EXPERIMENT_PLAN,
   planAfter,
+  reachesBar,
   samePlan,
   sameVariationKeys,
   standingJudge,
@@ -294,5 +295,18 @@ describe("the judge reading that counts", () => {
       [null, true],
     ] as const)
       expect(contradictsReading(verdict, passed)).toBe(false)
+  })
+})
+
+describe("reachesBar", () => {
+  it.each([
+    ["at_least", 0.9, false],
+    ["at_least", 1, true],
+    ["at_least", 1.1, true],
+    ["at_most", 0.9, true],
+    ["at_most", 1, true],
+    ["at_most", 1.1, false],
+  ] as const)("%s 1 is for %s: %s", (direction, value, passes) => {
+    expect(reachesBar({ bar: 1, direction }, value)).toBe(passes)
   })
 })

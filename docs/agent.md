@@ -175,14 +175,42 @@ It is neither a trial nor a candidate. A trial is one backtest of one rule on on
 candidate is one rule that is judged on new markets (`docs/shepherd.md`). Both hold rules. An
 experiment holds a question, and many trials can belong to one.
 
-| Capability                 | What it does                                                                        |
-| -------------------------- | ----------------------------------------------------------------------------------- |
-| `lab_overview`             | The research at a glance: unused results, what is open, the newest, each subject    |
-| `experiments_list`         | Every experiment in a few words, by text, subject, status or verdict                |
-| `experiment_read`          | One experiment, whole, with its readings and its steps                              |
-| `experiment_register`      | Writes one down as `planned`, before its study begins                               |
-| `experiment_record_result` | Changes how one stands: status, verdict, result, growth, luck, what followed, links |
-| `experiment_import`        | Brings experiments of the old record in, with their file, line and day              |
+| Capability                 | What it does                                                                                    |
+| -------------------------- | ----------------------------------------------------------------------------------------------- |
+| `lab_overview`             | The research at a glance: unused results, what is open, the newest, each subject                |
+| `experiments_list`         | Every experiment in a few words, by text, subject, status or verdict                            |
+| `experiment_read`          | One experiment, whole, with its readings, steps and strategies                                  |
+| `experiment_register`      | Writes one down with its plan as `planned`, and names the nearest ones to it                    |
+| `experiment_plan_revise`   | Changes the plan, until the first reading                                                       |
+| `experiment_steps_set`     | Writes the steps and marks them as done                                                         |
+| `experiment_run_start`     | Runs its study on GitHub, and links the run                                                     |
+| `experiment_reading_add`   | Adds one measured number                                                                        |
+| `experiment_record_result` | Changes how one stands: status, verdict, result, growth, luck, what followed, links, strategies |
+| `experiment_import`        | Brings experiments of the old record in, with their file, line and day                          |
+
+**The order of the work.** Each answer is `done`, a sentence on what was done, and `next`, the next call.
+
+1. `experiment_register` with the plan. `decides` names the number that decides and its bar.
+2. `experiment_run_start` with a study program that is pushed, or `coding_start` with `experiment`, so that a session writes one.
+   Its answer has the call for step 3 with `provenance` lab, the program, the commit and the run.
+3. `experiment_reading_add` for every number, and with `kind` judge for the one that decides. It works out from
+   `decides` whether that one passed, and refuses a judge of another metric or unit.
+4. `experiment_record_result` with `status` done alone: verdict, result and luck come from the judge reading.
+5. On new days: `experiment_register` with a new id, the new days and `followsId`.
+
+**Twice is as good as once.** The same call sent again changes nothing and says so. Two calls set something going,
+`experiment_run_start` and `coding_start` with an experiment: the same one within 10 minutes, or at the same moment, starts nothing and answers
+with what runs already (`saidBefore` in `experiment-runs.ts`). The answer says how to start it once more on purpose:
+a study with `commit`, a session with another `task`.
+
+**A study runs for the experiment of its plan.** The Study workflow writes its run to the experiments that the PLAN.md
+above the program names. So `experiment_run_start` takes the commit, which is the newest of main when none is sent, reads
+that plan at GitHub and refuses a program of another experiment (`study-runs.ts`, `study-plans.ts`). That commit is the
+one that runs. It also refuses what the workflow would refuse: a program that is not there, an empty "Hypothesis", and one
+that is not word for word the hypothesis of each experiment that the plan names. `provenance` lab means that the workflow of main ran the program, whatever branch the commit is on.
+
+**A refusal leaves no trace.** `prepare` does the whole change in a transaction and takes it back (`databaseChange` in
+`rehearsal.ts`). So a refusal comes before the log of changes has an entry, with its own reason and the call that works.
 
 **Begin with `lab_overview`** to plan research or to say what was found. Each group says how many there are,
 has the ids of the first ones, and names the next capability to call. `most` asks for more.
@@ -224,16 +252,16 @@ under another name is still refused. The database holds each fingerprint once.
 
 - **The plan** is what was fixed before the first number: why it should pay, what proves it wrong, what was
   seen before, the inputs, the test, how luck is told apart, what it is worth, and the one number that
-  decides (`ExperimentPlan`). `experiment_read` shows it. No capability writes it yet. It changes, and so do the
-  question and the hypothesis, until the first reading. From then on the database refuses a change. The same test on
+  decides (`ExperimentPlan`). It changes with `experiment_plan_revise`, and so do the
+  question and the hypothesis, until the first reading. From then on the database refuses a change (`plan_fixed`). The same test on
   new days is a new experiment with `followsId`.
 - **A reading** is one measurement (`ExperimentReading`), and is only ever added. One that was wrong
   gets another one that names it in `corrects`. The judge reading that no other corrects is the one that counts.
   A judge reading ends within the days of its experiment (`outside_data`). Any other one may go on after
-  them or not name its days. `experiment_read` shows them, and `judgedBy` is the one that counts. No capability
-  adds one yet.
+  them or not name its days. `experiment_read` shows them, and `judgedBy` is the one that counts.
+  The same `runUrl`, metric, kind and days are one reading, however often it is sent.
 - **`contradicts_judge`:** `experiment_record_result` refuses to call an experiment done with the opposite of
-  what its judge reading says. The caller gets the reason `not_done` with that sentence. Send the verdict that the reading supports, or `unclear`.
+  what its judge reading says. Send the verdict that the reading supports, or `unclear`.
 - **Before migration 0017** there is no plan and no reading, and the registry works as before
   (`docs/adr/0014-lab-records-in-postgres.md`).
 
@@ -252,9 +280,9 @@ beside `handlers.ts` do the work, with `experiments-import.ts` for the old recor
 **Sealed weeks.** An agent is told of an experiment on them that it has a result, and not which
 (`sealed-experiments.ts`, by the seal of `packages/live/src/jobs/seal.ts`). The owner sees all of it.
 
-- **Not shown:** the verdict, the result, luck, growth, what followed, the texts of the plan and the number that
-  decides. `withheld` of `experiment_read` names these fields, so that an empty one is not taken for one that
-  nobody filled in. Of a reading the numbers, its answer, its note and its run are kept back, and of a step its text.
+- **Not shown:** the verdict, the result, luck, growth, what followed, the texts of the plan, and the bar and the
+  baseline of the number that decides. What that number measures is shown, or nobody could add the judge reading.
+  `withheld` of `experiment_read` names all of these, so that an empty one is not taken for one that nobody filled in. Of a reading the numbers, its answer, its note and its run are kept back, and of a step its text.
 - **Not found:** `experiments_list` does not find such an experiment by its verdict or by words of its result.
 - **Not told by a refusal:** once it has a judge reading, `experiment_record_result` refuses to change its status,
   verdict, result, luck or growth, with the same words whatever was sent (`judged_on_sealed_weeks`). Otherwise an
@@ -265,14 +293,32 @@ beside `handlers.ts` do the work, with `experiments-import.ts` for the old recor
 - **A reading can be sealed on its own** (`isSealedReading`): the experiment reads a sealed market, and the reading ends
   in the sealed weeks or does not name its last day, such as a live one. `partsShownTo` withholds its numbers and
   names it in `withheldReadings`. The experiment itself stays shown, because a judge reading cannot be such a one.
-- **For whoever builds the capability that adds readings:** of a sealed experiment, and of a reading that is sealed on
-  its own in any experiment, `addReading` tells the result in
-  three ways, and an agent gets none of them. `repeated` and `differs` say whether a guessed value is the stored one:
-  answer both alike. `repeated`, `differs` and `judged_already` come with the stored `reading`: show it through
-  `partsShownTo` or not at all. `contradicts_verdict` comes with the `verdict`, and that it is refused says the same:
-  answer a judge reading alike whatever its `passed` is.
+- **Not told by `experiment_reading_add`:** it says whether the reading was added, and nothing else. `repeated`, `differs`,
+  `judged_already` and `contradicts_verdict` of `addReading` are one answer (`NOT_ADDED` in `experiment-readings.ts`), and a judge
+  reading for an experiment that is done is refused before it is looked at. `research-sealed.test.ts` holds each
+  answer against a stored reading that passed and one that failed, letter by letter.
+- **Not told by a strategy:** `strategy_history_read` names the experiment beside a version, and not its verdict or its role.
+- **One list for the log:** `RESEARCH_LOG` in `research-log.ts` says of every command and field here whether the log may show it.
+  A new one does not compile without its line.
 - A new capability that shows an experiment, a reading or a step takes it from `partsShownTo`. A new field fails
   `sealed-experiments.test.ts` until somebody decides whether it is shown.
+
+### Strategies in the store
+
+A strategy is a bet, and its versions are the rules that make it (`packages/core/src/strategy/record.ts`).
+
+| Capability                 | What it does                                                                                       |
+| -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `strategy_history_read`    | Every strategy in a line, or one with its versions, the experiments beside each and what each made |
+| `strategy_register`        | Adds a strategy                                                                                    |
+| `strategy_version_add`     | Adds a version. A body that cannot trade is refused with each bad field by name                    |
+| `strategy_version_publish` | Lets a version be chosen. It changes no bot                                                        |
+| `strategy_retire`          | Withdraws a version (`above-98@2`), or retires the strategy (`above-98`)                           |
+
+Only `bot_assign_strategy` and its kin change what a bot trades, and they go by the refs of `strategies_list`. Results are not
+stored with a version: they are found by the hash of its body, so a version and a rule of the code catalog that
+trade the same show the same. `experiment_record_result` links an experiment to versions with `strategies`, and
+`strategy_version_add` with `experimentId`. `strategy-records.ts` and `strategy-history.ts` do the work.
 
 ## The Lab
 
@@ -352,17 +398,18 @@ answers again. A new key starts with the newest Opus at medium effort.
 
 2. **The web app.** Set these for production and deploy again:
 
-   | Variable                  | What it is                                                                      |
-   | ------------------------- | ------------------------------------------------------------------------------- |
-   | `STELLA_URL`              | The address of Stella's server, with `https://`                                 |
-   | `STELLA_TOKEN`            | Its password. `apps/stella/README.md` says how to read it                       |
-   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, in the list beside those saved in the settings    |
-   | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                               |
-   | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36` |
-   | `KTRADER_MCP_TOKEN`       | Optional. The same for MCP alone, so that it can be replaced alone              |
-   | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                      |
-   | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2` |
-   | `SHEPHERD_RESEARCH_HOURS` | Optional. Hours between two turns of its research, like `4`. None without it    |
+   | Variable                  | What it is                                                                                                                                   |
+   | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `STELLA_URL`              | The address of Stella's server, with `https://`                                                                                              |
+   | `STELLA_TOKEN`            | Its password. `apps/stella/README.md` says how to read it                                                                                    |
+   | `ANTHROPIC_API_KEY`       | Optional. A key of Anthropic, in the list beside those saved in the settings                                                                 |
+   | `OPENROUTER_API_KEY`      | Optional. The same for OpenRouter                                                                                                            |
+   | `AGENT_ACCESS_TOKEN`      | Optional. For MCP and the CLI, 32 characters or more: `openssl rand -base64 36`                                                              |
+   | `KTRADER_MCP_TOKEN`       | Optional. The same for MCP alone, so that it can be replaced alone                                                                           |
+   | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                                                                                   |
+   | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2`                                                              |
+   | `LAB_GITHUB_TOKEN`        | Optional. For `experiment_run_start`: a GitHub token with "Actions: read and write" and "Contents: read" on `macanderson/ktrader-data` alone |
+   | `SHEPHERD_RESEARCH_HOURS` | Optional. Hours between two turns of its research, like `4`. None without it                                                                 |
 
    Then open Settings, Agent, press Add a key, enter it and press Save. It asks the model for one
    word and says whether that worked.

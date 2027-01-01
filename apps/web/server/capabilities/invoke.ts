@@ -154,7 +154,9 @@ async function answerTo(
     )
   return yes({
     kind: "done",
-    value: { done: outcome, summary, details },
+    value: change.next
+      ? { done: outcome, next: change.next(read.data as never, outcome ?? "") }
+      : { done: outcome, summary, details },
     approval: cardOf(one, asker.tools.now()),
   })
 }
