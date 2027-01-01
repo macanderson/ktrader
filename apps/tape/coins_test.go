@@ -783,7 +783,13 @@ func TestAListOfTokensThatDidNotComeIsAskedForAgainWithinSeconds(t *testing.T) {
 		if nth == 2 {
 			return nil
 		}
-		return []string{fmt.Sprintf("T%dx/USD", nth)}
+		// The earlier pairs stay. A list of `T3x/USD` alone is replaced a millisecond later, and `until`, which
+		// looks once a millisecond, can miss it.
+		var pairs []string
+		for n := range nth {
+			pairs = append(pairs, fmt.Sprintf("T%dx/USD", n+1))
+		}
+		return pairs
 	})
 	list = &tokenList{address: server.URL, every: time.Millisecond, again: time.Millisecond}
 	go list.keep(ctx)
