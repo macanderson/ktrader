@@ -187,13 +187,19 @@ follow() {
   running=$(docker image inspect --format '{{index .Config.Labels "commit"}}' ktrader-web:latest 2>/dev/null) || return 0
   git -C "$CODE" fetch --quiet --depth 200 "$SOURCE" main || fail "GitHub does not answer. It is asked again in ten minutes."
   # A list without the version that runs could lead back to an older one.
-  git -C "$CODE" rev-list --first-parent FETCH_HEAD | grep -qx "$running" ||
+  # Not `grep -q`: it stops at the match, git dies of the closed pipe, and pipefail calls that "not found".
+  git -C "$CODE" rev-list --first-parent FETCH_HEAD | grep -x "$running" >/dev/null ||
     fail "$running runs, and it is not among the last commits of main. Move once by hand: ktrader-web update <commit>"
   for commit in $(git -C "$CODE" rev-list --first-parent FETCH_HEAD); do
     if [[ $commit == "$running" ]]; then return 0; fi
     if [[ -s $REFUSED && $commit == "$(<"$REFUSED")" ]]; then continue; fi
     # CI needs some minutes for each commit, and one that failed never gets an image.
     docker manifest inspect "$IMAGES:$commit" >/dev/null 2>&1 || continue
+    # A wake of the shepherd takes up to 13 minutes, and a restart would end it before its report.
+    if [[ -n $(systemctl list-units --plain --no-legend --state=active 'ktrader-web-run-shepherd-*') ]]; then
+      say "The shepherd is awake. $commit waits for the next turn."
+      return 0
+    fi
     update "$commit"
     # The timers and this script belong to the version.
     git -C "$CODE" checkout --quiet --force --detach "$commit"
