@@ -4,10 +4,13 @@
  * registry"). It only reads. `experiments.ts` registers an experiment and writes down how
  * one stands, and `@ktrader/db/experiments` keeps the rows.
  */
-import type {
-  Experiment,
-  ExperimentLinks,
-  ExperimentVariation,
+import {
+  type Experiment,
+  type ExperimentLinks,
+  type ExperimentReading,
+  type ExperimentStep,
+  type ExperimentVariation,
+  standingJudge,
 } from "@ktrader/core/experiments"
 import type {
   Db,
@@ -21,6 +24,8 @@ import {
   type ExperimentQuery,
   listExperiments,
   listExperimentSources,
+  listReadings,
+  listSteps,
   NO_EXPERIMENT_REGISTRY,
   readExperiment,
 } from "@ktrader/db"
@@ -119,7 +124,27 @@ const short = (one: Experiment) => ({
 })
 export type ShortExperiment = ReturnType<typeof short>
 
-const whole = (one: Experiment, lines: number, withheld: string[]) => {
+/** A reading without what its experiment says already, and with its times in words. */
+const readingTold = ({
+  experimentId: _,
+  ts,
+  addedTs,
+  ...told
+}: ExperimentReading) => ({ ...told, time: at(ts), added: at(addedTs) })
+export type ToldReading = ReturnType<typeof readingTold>
+
+const stepTold = ({ experimentId: _, doneTs, ...told }: ExperimentStep) => ({
+  ...told,
+  done: at(doneTs),
+})
+export type ToldStep = ReturnType<typeof stepTold>
+
+type Shown = ReturnType<typeof partsShownTo<Experiment>>
+
+const whole = (
+  { experiment: one, readings, steps, withheld, withheldReadings }: Shown,
+  lines: number
+) => {
   const { createdTs, updatedTs, registeredBy: _, repeats, ...told } = one
   return {
     ...told,
@@ -134,11 +159,20 @@ const whole = (one: Experiment, lines: number, withheld: string[]) => {
     })),
     /** The fields that the seal keeps from the reader, whether they hold something or not. */
     ...(withheld.length > 0 && { withheld }),
+    /** The first one first. Left out when nobody took one, as for each experiment of the old record. */
+    ...(readings.length > 0 && {
+      readings: readings.map(readingTold),
+      /** The `n` of the reading that the verdict rests on. */
+      judgedBy: standingJudge(readings)?.n ?? null,
+    }),
+    /** The `n` of each reading whose numbers the seal keeps from the reader. */
+    ...(withheldReadings.length > 0 && { withheldReadings }),
+    ...(steps.length > 0 && { steps: steps.map(stepTold) }),
   }
 }
 export type WholeExperiment = ReturnType<typeof whole>
 
-/** What the registry is read with. The Research page brings the same (`app/research/load.ts`). */
+/** What the registry is read with. The Lab brings the same (`lib/lab/experiments/load.ts`). */
 export interface RegistryContext {
   viewer: Viewer
   tools: Pick<Context["tools"], "openDb">
@@ -167,7 +201,7 @@ async function keptFrom(
         .map(({ id }) => id)
 }
 
-/** What `experiments_list` answers, and the Research page shows. */
+/** What `experiments_list` answers, and `/lab/experiments` shows. */
 export async function experimentsPage(
   query: ExperimentQuery,
   context: RegistryContext
@@ -219,15 +253,22 @@ export async function experimentWith(
 ): Promise<Answer<WholeExperiment>> {
   const db = await registryDb(context)
   if (!db.ok) return db
-  const [found, lines] = await Promise.all([
+  const [found, lines, readings, steps] = await Promise.all([
     readExperiment(db.value, context.viewer, id),
     countExperimentLines(db.value, context.viewer, id),
+    listReadings(db.value, context.viewer, id),
+    listSteps(db.value, context.viewer, id),
   ])
   if (found === NO_EXPERIMENT_REGISTRY || lines === NO_EXPERIMENT_REGISTRY)
     return NO_REGISTRY
   if (!found) return noExperiment(id)
-  const shown = partsShownTo(context.caller, { experiment: found })
-  return yes(whole(shown.experiment, lines, shown.withheld))
+  const shown = partsShownTo(context.caller, {
+    experiment: found,
+    // A database from before migration 0017 has neither.
+    readings: readings === NO_EXPERIMENT_REGISTRY ? [] : readings,
+    steps: steps === NO_EXPERIMENT_REGISTRY ? [] : steps,
+  })
+  return yes(whole(shown, lines))
 }
 
 export const experimentReaders: Pick<

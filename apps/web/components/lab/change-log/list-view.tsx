@@ -10,11 +10,11 @@ import {
 import Link from "next/link"
 import * as React from "react"
 
-import { changesPath, experimentPath } from "@/app/research/address"
-import type { ChangesPage } from "@/app/research/load"
+import { changesPath, experimentPath } from "@/lib/lab/experiments/address"
+import type { ChangesPage } from "@/lib/lab/experiments/load"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
-import { growthWords } from "@/app/research/words"
+import { growthWords } from "@/lib/lab/experiments/words"
 import { dayAndTime } from "@/lib/records"
 import type { LoggedChange } from "@/server/capabilities/change-log"
 

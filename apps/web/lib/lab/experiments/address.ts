@@ -1,19 +1,22 @@
 /**
- * The addresses of the Research pages: which experiments the list shows, and from where on.
+ * The addresses of the experiments and the changes in the Lab: what a list shows, and from where on.
  * For the server, which reads them, and for the browser, which writes them.
  */
 import {
   EXPERIMENT_SLUG,
   EXPERIMENT_STATUSES,
+  EXPERIMENT_VERDICTS,
   type ExperimentStatus,
+  type ExperimentVerdict,
 } from "@ktrader/core/experiments"
 import type { Route } from "next"
 
 /** The state of an experiment that somebody asked to register again. It has one of the others too. */
 export const REPEATED = "repeated"
-export type AskedStatus = ExperimentStatus | typeof REPEATED
+export type AskedStatus = ExperimentStatus | ExperimentVerdict | typeof REPEATED
 export const ASKED_STATUSES: readonly AskedStatus[] = [
   ...EXPERIMENT_STATUSES,
+  ...EXPERIMENT_VERDICTS,
   REPEATED,
 ]
 
@@ -36,8 +39,9 @@ export const ALL_EXPERIMENTS: ExperimentsAsked = {
   before: null,
 }
 
-/** Where the experiments are shown. The links of a list and of an experiment stay in there. */
-export type ExperimentsHome = "/research" | "/lab"
+/** Whether a state is one of those that say what came of the hypothesis. */
+export const isVerdict = (status: AskedStatus): status is ExperimentVerdict =>
+  EXPERIMENT_VERDICTS.some((verdict) => verdict === status)
 
 export type Params = Readonly<Record<string, string | string[] | undefined>>
 
@@ -91,11 +95,10 @@ const addressOf = (
 
 export const experimentsPath = (
   asked: Partial<ExperimentsAsked> = {},
-  practice = false,
-  home: ExperimentsHome = "/research"
+  practice = false
 ): Route =>
   addressOf(
-    home,
+    "/lab/experiments",
     {
       text: asked.text ?? null,
       subject: asked.subject ?? null,
@@ -106,13 +109,10 @@ export const experimentsPath = (
     practice
   )
 
-export const experimentPath = (
-  id: string,
-  practice = false,
-  home: ExperimentsHome = "/research"
-): Route => addressOf(`${home}/experiments/${id}`, {}, practice)
+export const experimentPath = (id: string, practice = false): Route =>
+  addressOf(`/lab/experiments/${id}`, {}, practice)
 
 export const changesPath = (
   before: string | null = null,
   practice = false
-): Route => addressOf("/research/changes", { before }, practice)
+): Route => addressOf("/lab/changes", { before }, practice)

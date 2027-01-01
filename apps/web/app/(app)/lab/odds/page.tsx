@@ -12,7 +12,7 @@ import { pageReading } from "@/server/pages/ask"
 
 export const metadata: Metadata = { title: "Lab odds" }
 
-/** How ktrader makes up its mind. `/lab` has the experiments and `/lab/strategies` the strategies. */
+/** How ktrader makes up its mind. `components/lab/header.tsx` lists the other tabs. */
 export default function LabOddsPage() {
   return (
     <Suspense fallback={<LabSkeleton />}>

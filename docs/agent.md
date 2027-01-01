@@ -177,11 +177,20 @@ experiment holds a question, and many trials can belong to one.
 
 | Capability                 | What it does                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------- |
+| `lab_overview`             | The research at a glance: unused results, what is open, the newest, each subject    |
 | `experiments_list`         | Every experiment in a few words, by text, subject, status or verdict                |
-| `experiment_read`          | One experiment, whole                                                               |
+| `experiment_read`          | One experiment, whole, with its readings and its steps                              |
 | `experiment_register`      | Writes one down as `planned`, before its study begins                               |
 | `experiment_record_result` | Changes how one stands: status, verdict, result, growth, luck, what followed, links |
 | `experiment_import`        | Brings experiments of the old record in, with their file, line and day              |
+
+**Begin with `lab_overview`** to plan research or to say what was found. Each group says how many there are,
+has the ids of the first ones, and names the next capability to call. `most` asks for more.
+`packages/core/src/lab-overview.ts` says what is in each group and in which order: the strongest evidence
+first, never the largest growth. A result counts as used once `followed` says what came of it, so one in
+use without that note stands among the unused. An experiment that is overdue comes first among the open ones.
+A result from the sealed weeks is counted as `withheld` and stands in no group
+that would tell its verdict.
 
 **Look first.** An agent calls `experiments_list` before it plans a study, and registers the study
 before its first result. `experiment_register` holds it to that. It refuses, and changes nothing:
@@ -221,7 +230,8 @@ under another name is still refused. The database holds each fingerprint once.
 - **A reading** is one measurement (`ExperimentReading`), and is only ever added. One that was wrong
   gets another one that names it in `corrects`. The judge reading that no other corrects is the one that counts.
   A judge reading ends within the days of its experiment (`outside_data`). Any other one may go on after
-  them or not name its days. No capability adds or shows one yet.
+  them or not name its days. `experiment_read` shows them, and `judgedBy` is the one that counts. No capability
+  adds one yet.
 - **`contradicts_judge`:** `experiment_record_result` refuses to call an experiment done with the opposite of
   what its judge reading says. The caller gets the reason `not_done` with that sentence. Send the verdict that the reading supports, or `unclear`.
 - **Before migration 0017** there is no plan and no reading, and the registry works as before
@@ -264,14 +274,21 @@ beside `handlers.ts` do the work, with `experiments-import.ts` for the old recor
 - A new capability that shows an experiment, a reading or a step takes it from `partsShownTo`. A new field fails
   `sealed-experiments.test.ts` until somebody decides whether it is shown.
 
-## The Research page
+## The Lab
 
-`/research` shows the owner every experiment, `/research/experiments/<id>` one of them whole, and
-`/research/changes` the log of everything that was changed about the trading. The owner asked on
-1 January 2027 to see all the research, with the tweaks that came of it and the reasons for them
-(no ADR number: cloud session). `app/research/load.ts` reads through the same functions as
-`experiments_list`, `experiment_read` and `changes_list`, so an agent sees the same, except what rests
-on the sealed weeks. `?practice` shows made-up data (`app/research/practice.ts`).
+The Lab is the one home of the research (`docs/adr/0015-experiments-live-in-the-lab-alone-and-its-first-page-shows.md`).
+Each page reads through the function of a capability, so an agent sees the same, except what rests on
+the sealed weeks:
+
+| Page                    | Capability         | Function          |
+| ----------------------- | ------------------ | ----------------- |
+| `/lab`                  | `lab_overview`     | `overviewOf`      |
+| `/lab/experiments`      | `experiments_list` | `experimentsPage` |
+| `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`  |
+| `/lab/changes`          | `changes_list`     | `readChangeLog`   |
+
+`lib/lab/experiments/load.ts` calls them for the pages. `?practice` shows made-up data
+(`lib/lab/experiments/practice.ts`). The addresses below `/research` lead here for good (`next.config.ts`).
 
 **Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a
 strategy or a setting, and where it can `expectedPercentADay` and the `experiment` it follows from

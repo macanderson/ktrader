@@ -1,12 +1,18 @@
-/** Stand-in data of the Research pages, for `?practice`. Every experiment and every change here is made up. */
-import { NO_EXPERIMENT_PLAN } from "@ktrader/core/experiments"
+/** Stand-in data of the experiments and the changes, for `?practice`. Every experiment and every change here is made up. */
+import {
+  type DecidingNumber,
+  type ExperimentReading,
+  NO_EXPERIMENT_PLAN,
+} from "@ktrader/core/experiments"
+import { labOverview, type LabOverview } from "@ktrader/core/lab-overview"
 
 import type {
   ExperimentsPage,
+  ToldReading,
   WholeExperiment,
 } from "@/server/capabilities/experiments-read"
 
-import { type ExperimentsAsked, REPEATED } from "./address"
+import { type ExperimentsAsked, isVerdict, REPEATED } from "./address"
 import type { ChangesPage } from "./load"
 
 type Whole = WholeExperiment
@@ -35,7 +41,53 @@ const experiment = (
   ...part,
 })
 
+const reading = (
+  part: Pick<ToldReading, "n"> & Partial<ToldReading>
+): ToldReading => ({
+  kind: "judge",
+  time: "2026-12-27T09:00:00.000Z",
+  added: "2026-12-27T09:00:00.000Z",
+  dataFrom: "2026-11-01",
+  dataTo: "2026-11-30",
+  metric: "Net of each contract",
+  unit: "cents",
+  value: null,
+  margin: null,
+  baselineValue: null,
+  sampleCount: null,
+  sampleDays: 30,
+  versionsTried: 1,
+  luckShare: null,
+  passed: null,
+  provenance: "lab",
+  program: "samples/made_up.py",
+  commit: "0123abc",
+  runUrl: null,
+  outputSha256: null,
+  note: null,
+  by: "a made-up agent",
+  corrects: null,
+  ...part,
+})
+const DECIDES: DecidingNumber = {
+  metric: "Net of each contract",
+  unit: "cents",
+  bar: 0.5,
+  direction: "at_least",
+  baseline: "The sample rule as it is",
+}
+
 const EXPERIMENTS: readonly Whole[] = [
+  experiment({
+    id: "sample-new-days",
+    title: "The sample rule on new days",
+    hypothesis: "New days earn 0.5 cents a contract.",
+    subject: "sample-rule",
+    registered: "2026-12-28T16:00:00.000Z",
+    data: { source: "Made-up books", from: "2027-01-01", to: "2027-01-31" },
+    notBefore: "2027-02-01",
+    followsId: "sample-two-signals",
+  }),
   experiment({
     id: "sample-later-start",
     title: "Start the sample rule a minute later",
@@ -51,6 +103,53 @@ const EXPERIMENTS: readonly Whole[] = [
     subject: "sample-books",
     registered: "2026-12-27T12:30:00.000Z",
     status: "running",
+    decides: DECIDES,
+    steps: [
+      {
+        ...{ n: 1, text: "Collect the made-up books.", notBefore: null },
+        done: "2026-12-27T18:00:00.000Z",
+      },
+      {
+        ...{ n: 2, text: "Judge them once.", notBefore: "2027-01-05" },
+        done: null,
+      },
+    ],
+  }),
+  experiment({
+    id: "sample-two-signals",
+    title: "Two sample signals at once",
+    question: "Does the sample rule earn more when two signals agree?",
+    hypothesis: "Two signals earn 0.5 cents a contract.",
+    subject: "sample-signals",
+    registered: "2026-12-26T12:00:00.000Z",
+    changed: "2026-12-27T10:00:00.000Z",
+    status: "done",
+    verdict: "passes",
+    result: "It earned 1.2 cents a contract on made-up books.",
+    luck: "4 in 100, after 3 versions.",
+    percentADay: 0.2,
+    mechanism: "Made-up traders are slow when two signals agree.",
+    killIf: "Less than 0.5 cents a contract.",
+    testPlan: "Once, on 30 made-up days.",
+    decides: DECIDES,
+    readings: [
+      reading({
+        ...{ n: 1, kind: "learn", value: 2.5, margin: 1.5, sampleCount: 40 },
+        ...{ provenance: "seen", note: "A first look at made-up books." },
+      }),
+      reading({
+        ...{ n: 2, value: 1.2, margin: 0.6, baselineValue: 0.1 },
+        ...{ sampleCount: 420, versionsTried: 3, luckShare: 0.04 },
+        passed: true,
+      }),
+    ],
+    judgedBy: 2,
+    steps: [
+      {
+        ...{ n: 1, text: "Judge it once.", notBefore: null },
+        done: "2026-12-27T09:00:00.000Z",
+      },
+    ],
   }),
   experiment({
     id: "sample-early-exit",
@@ -82,6 +181,26 @@ const EXPERIMENTS: readonly Whole[] = [
     },
   }),
   experiment({
+    id: "sample-slow-books",
+    title: "Slow books",
+    hypothesis: "Slow books pay 0.5 cents a contract.",
+    subject: "sample-books",
+    registered: "2026-12-25T12:00:00.000Z",
+    changed: "2026-12-26T12:00:00.000Z",
+    status: "done",
+    verdict: "unclear",
+    result: "Too few made-up trades to tell.",
+    decides: DECIDES,
+    readings: [
+      reading({
+        ...{ n: 1, value: 0.7, margin: 2.1, sampleCount: 12 },
+        ...{ time: "2026-12-26T12:00:00.000Z", luckShare: 0.38 },
+        ...{ provenance: "seen", passed: true, sampleDays: 4 },
+      }),
+    ],
+    judgedBy: 1,
+  }),
+  experiment({
     id: "sample-round-prices",
     title: "Round prices",
     hypothesis: "Prices at a round number pay 0.5 cents a trade.",
@@ -93,6 +212,20 @@ const EXPERIMENTS: readonly Whole[] = [
     luck: "1 in 2.",
     followed: { kind: "nothing" },
     lines: 1,
+  }),
+  experiment({
+    id: "sample-old-weekend",
+    title: "The sample rule at weekends",
+    question: "Does the sample rule pay at weekends?",
+    hypothesis: "Does the sample rule pay at weekends?",
+    subject: "sample-rule",
+    registered: "2026-12-24T00:00:00.000Z",
+    by: null,
+    status: "done",
+    verdict: "passes",
+    result: "2 cents a contract on 90 made-up trades.",
+    percentADay: 1.5,
+    imported: { file: "notes/sample/old.md", line: 30, date: "2026-12-24" },
   }),
   experiment({
     id: "sample-old-round-prices-cents",
@@ -136,7 +269,9 @@ export function practiceExperiments({
         (status === null ||
           (status === REPEATED
             ? one.repeats.length > 0
-            : one.status === status)) &&
+            : isVerdict(status)
+              ? one.verdict === status
+              : one.status === status)) &&
         (wanted === undefined ||
           [one.title, one.question, one.hypothesis, one.result, one.id].some(
             (part) => part?.toLowerCase().includes(wanted)
@@ -161,6 +296,37 @@ export function practiceExperiments({
     })),
   }
 }
+
+const ms = (iso: string | null): number => Date.parse(iso ?? "")
+
+/** A reading as the store has it, from how the page is told of it. */
+const stored = (
+  experimentId: string,
+  { time, added, ...told }: ToldReading
+): ExperimentReading => ({
+  ...told,
+  ...{ experimentId, ts: ms(time), addedTs: ms(added) },
+})
+
+/** The same overview as of a real registry, on the evening of the newest stand-in. */
+export const practiceResults = (isUnusedWhole = false): LabOverview =>
+  labOverview(
+    EXPERIMENTS.map((one) => {
+      const judge = one.readings?.find(({ n }) => n === one.judgedBy)
+      const next = one.steps?.find(({ done }) => done === null)
+      return {
+        experiment: {
+          ...one,
+          createdTs: ms(one.registered),
+          updatedTs: ms(one.changed),
+        },
+        judge: judge ? stored(one.id, judge) : null,
+        nextStep: next ? { ...next, experimentId: one.id, doneTs: null } : null,
+        isWithheld: false,
+      }
+    }),
+    { now: Date.UTC(2026, 11, 28, 20), most: 12, isUnusedWhole }
+  )
 
 export const PRACTICE_IDS = EXPERIMENTS.map(({ id }) => id)
 

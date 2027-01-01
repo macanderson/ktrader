@@ -8,6 +8,7 @@ import {
   experimentsAsked,
   experimentsPath,
   isPractice,
+  isVerdict,
 } from "./address"
 
 const paramsOf = (path: string): Record<string, string> =>
@@ -24,20 +25,27 @@ it("reads back what it wrote", () => {
   const path = experimentsPath(asked, true)
   expect(experimentsAsked(paramsOf(path))).toEqual(asked)
   expect(isPractice(paramsOf(path))).toBe(true)
-  expect(experimentsPath()).toBe("/research")
+  expect(experimentsPath()).toBe("/lab/experiments")
   expect(beforeIn(paramsOf(changesPath("MTIzOmE")))).toBe("MTIzOmE")
-  expect(experimentPath("sample-exit")).toBe(
-    "/research/experiments/sample-exit"
+  expect(experimentPath("sample-exit")).toBe("/lab/experiments/sample-exit")
+})
+
+it("keeps the filter and the practice mode in the address", () => {
+  expect(experimentsPath({ subject: "sample-rule" })).toBe(
+    "/lab/experiments?subject=sample-rule"
+  )
+  expect(experimentPath("sample-exit", true)).toBe(
+    "/lab/experiments/sample-exit?practice="
   )
 })
 
-it("stays in the Lab when the list is shown there", () => {
-  expect(experimentsPath({ subject: "sample-rule" }, false, "/lab")).toBe(
-    "/lab?subject=sample-rule"
-  )
-  expect(experimentPath("sample-exit", true, "/lab")).toBe(
-    "/lab/experiments/sample-exit?practice="
-  )
+it("has a state for every verdict", () => {
+  for (const status of ["passes", "fails", "unclear"] as const) {
+    const path = experimentsPath({ status })
+    expect(experimentsAsked(paramsOf(path)).status).toBe(status)
+    expect(isVerdict(status)).toBe(true)
+  }
+  expect(isVerdict("done")).toBe(false)
 })
 
 it("takes anything unknown for no filter", () => {

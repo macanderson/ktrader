@@ -102,12 +102,13 @@ it("answers the shepherd's page, also for a place in its list that is none", asy
   }
 })
 
-it("answers the Research pages, also without a database and for a place that is none", async () => {
+it("answers the experiments and the changes, also without a database and for a place that is none", async () => {
   const none = {
     ...{ text: null, subject: null, status: null, partOf: null },
     before: "nowhere",
   }
   for (const [name, asked, told] of [
+    ["labResults", { isUnusedWhole: false }, { ok: false }],
     ["experiments", none, { ok: false }],
     ["experiment", "sample-exit-65", { ok: false }],
     ["changes", { before: "nowhere" }, { problems: [] }],
