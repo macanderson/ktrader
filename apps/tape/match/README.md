@@ -50,6 +50,12 @@ trade through the game. Either market can end before `to_ts`, by its result. Thr
 land in the table's `extra`: `kalshi_side` (`yes` or `no`: the side of the Kalshi market that this token
 equals), `family` and `outcome`. A two-way market gives two rows, a winner market with three outcomes one for each team.
 
+`kind` is `same`, `near` or `no`. A row of kind `no` names a pair that an earlier list had and that the matcher takes
+back: the never list keeps it out now, or both markets are still listed and a rule or the stored answer no longer pairs
+them (`refuted.go`). Only such a row ends a recording at once: a row that merely leaves the list, as when Kalshi
+closes, ends nothing. It stays until Polymarket no longer lists the market. `match.Twins` gives a list without them.
+To take back what a model said, add a line with the new verdict to `answers.jsonl`: the last line of a pair counts.
+
 ## Run it
 
 ```bash
@@ -82,6 +88,10 @@ The model is asked only when `MATCH_MODEL_KEY` is set. `MATCH_MODEL` (default in
 Only Anthropic's API is spoken.
 
 Kalshi's short windows are open for minutes, so a list holds their twins only when it is made inside the window.
+A twin has to be on the tape within a minute of its opening, so its row has to be there within 30 seconds of it
+(`openWithin` in `cmd/match/main.go`). `run` prints how long it took from the first question to the written list, and from
+the second run into a folder on how many new tokens came later than that and the longest time. Every run needs the
+folder of the last one, for this and for the rows of kind `no`.
 
 ## Series that are kept shut
 
