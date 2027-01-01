@@ -9,10 +9,18 @@ import type {
 
 import type { AskedStatus } from "./address"
 
+/** What the result says about the hypothesis. */
+export const VERDICT_WORDS: Readonly<Record<ExperimentVerdict, string>> = {
+  passes: "Held up",
+  fails: "Did not hold up",
+  unclear: "Unclear",
+}
+
 export const STATUS_WORDS: Readonly<Record<AskedStatus, string>> = {
   planned: "Registered",
   running: "Running",
   done: "Done",
+  ...VERDICT_WORDS,
   abandoned: "Abandoned",
   repeated: "Refused as a repeat",
 }
@@ -35,13 +43,6 @@ export const placeWords = ({ file, line }: ExperimentImport): string =>
 /** "once" or "3 times". */
 export const timesWords = (times: number): string =>
   times === 1 ? "once" : `${times} times`
-
-/** What the result says about the hypothesis. */
-export const VERDICT_WORDS: Readonly<Record<ExperimentVerdict, string>> = {
-  passes: "Held up",
-  fails: "Did not hold up",
-  unclear: "Unclear",
-}
 
 /** "2026-11-01 to 2026-11-30", with a word for an end that nobody wrote down. */
 export const daysWords = ({

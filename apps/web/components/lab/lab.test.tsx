@@ -8,6 +8,7 @@ import { ALL_EXPERIMENTS } from "@/lib/lab/experiments/address"
 import {
   practiceExperiment,
   practiceExperiments,
+  practiceResults,
 } from "@/lib/lab/experiments/practice"
 import {
   type LabStrategy,
@@ -18,6 +19,7 @@ import { NO_REGISTRY } from "@/server/capabilities/experiments-read"
 
 import { LabExperiment, LabExperiments } from "./experiments"
 import { LabPlace } from "./place"
+import { LabResults } from "./results"
 import { LabStrategies, LabStrategyDetail } from "./strategies"
 
 const { place, pageReading } = vi.hoisted(() => ({
@@ -94,6 +96,92 @@ describe("the tabs", () => {
       "/lab/strategies?practice=",
       "/lab/odds",
     ])
+  })
+})
+
+describe("the results", () => {
+  const overview = practiceResults()
+  const shownAs = async (value: unknown): Promise<string> => {
+    told({ ok: true, value })
+    return html(LabResults(asking()))
+  }
+  /** The part of the page below a heading. */
+  const below = (page: string, heading: string): string =>
+    page.split(">" + heading + "</h2>")[1]?.split("<h2")[0] ?? ""
+
+  it("begin with what held up and is not used, and every line leads to its experiment", async () => {
+    const page = await shownAs(overview)
+    expect(pageReading).toHaveBeenCalledWith("labResults", null)
+    const headings = [...page.matchAll(/<h2[^>]*>([^<]*)/g)].map(([, h]) => h)
+    expect(headings).toEqual([
+      "Held up and not used yet",
+      "Running and waiting",
+      "Newest results",
+      "By subject",
+    ])
+    for (const [heading, group] of [
+      ["Held up and not used yet", overview.unused],
+      ["Running and waiting", overview.open],
+      ["Newest results", overview.newest],
+    ] as const) {
+      const links = hrefs(below(page, heading))
+      expect(links, heading).toEqual(
+        expect.arrayContaining(
+          group.first.map(({ id }) => `/lab/experiments/${id}`)
+        )
+      )
+    }
+    expect(hrefs(below(page, "By subject"))).toEqual(
+      overview.subjects.first.map(
+        ({ subject }) => `/lab/experiments?subject=${subject}`
+      )
+    )
+  })
+
+  it("have luck beside the growth, and mark what was not written down before", async () => {
+    const page = below(await shownAs(overview), "Held up and not used yet")
+    const [measured, old] = page.split("<article").slice(1)
+    expect(measured).toContain("Two sample signals at once")
+    expect(measured).toMatch(
+      /Growth<\/dt><dd[^>]*>\+0\.2% a day[^<]*<\/dd><\/div><div[^>]*><dt[^>]*>Luck alone<\/dt><dd[^>]*>4\.0% of the time, after 3 versions/
+    )
+    expect(measured).not.toContain("from the old record")
+    expect(old).toContain("The sample rule at weekends")
+    expect(old).toContain("from the old record")
+  })
+
+  it("say until when something runs or waits, and what proves nothing", async () => {
+    const page = await shownAs(overview)
+    const open = below(page, "Running and waiting")
+    expect(open).toContain("Next step on Jan 5, 2027 or later")
+    expect(open).toContain("Begins on Feb 1, 2027 or later")
+    expect(below(page, "Newest results")).toContain(
+      "Not measured by the lab, so it proves nothing"
+    )
+  })
+
+  it("say how many there are when not all of them are here", async () => {
+    const page = await shownAs({
+      ...overview,
+      unused: { ...overview.unused, all: 40 },
+    })
+    expect(below(page, "Held up and not used yet")).toContain("2 of 40")
+    expect(hrefs(page)).toContain("/lab/experiments?state=passes")
+  })
+
+  it("say that there is none, and what is wrong", async () => {
+    const none = { all: 0, first: [] }
+    expect(await shownAs({ ...overview, subjects: none })).toContain(
+      "No result yet"
+    )
+    const page = await shownAs({
+      ...overview,
+      ...{ unused: none, open: none, newest: none },
+    })
+    for (const words of ["Nothing waits", "Nothing runs", "No experiment is"])
+      expect(page).toContain(words)
+    told({ ok: false, problem: "A problem." })
+    expect(await html(LabResults(asking()))).toContain("A problem.")
   })
 })
 
@@ -222,6 +310,7 @@ describe("the strategies", () => {
 
 it("says that the server does not answer, or that the account has no such page", async () => {
   const pages = [
+    () => LabResults(asking()),
     () => LabExperiments(asking()),
     () => LabExperiment(one("sample-early-exit")),
     () => LabStrategies(asking()),

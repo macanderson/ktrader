@@ -5,15 +5,19 @@
 import {
   EXPERIMENT_SLUG,
   EXPERIMENT_STATUSES,
+  EXPERIMENT_VERDICTS,
   type ExperimentStatus,
+  type ExperimentVerdict,
 } from "@ktrader/core/experiments"
 import type { Route } from "next"
 
 /** The state of an experiment that somebody asked to register again. It has one of the others too. */
 export const REPEATED = "repeated"
-export type AskedStatus = ExperimentStatus | typeof REPEATED
+export type AskedStatus =
+  ExperimentStatus | ExperimentVerdict | typeof REPEATED
 export const ASKED_STATUSES: readonly AskedStatus[] = [
   ...EXPERIMENT_STATUSES,
+  ...EXPERIMENT_VERDICTS,
   REPEATED,
 ]
 
@@ -35,6 +39,10 @@ export const ALL_EXPERIMENTS: ExperimentsAsked = {
   partOf: null,
   before: null,
 }
+
+/** Whether a state is one of those that say what came of the hypothesis. */
+export const isVerdict = (status: AskedStatus): status is ExperimentVerdict =>
+  EXPERIMENT_VERDICTS.some((verdict) => verdict === status)
 
 export type Params = Readonly<Record<string, string | string[] | undefined>>
 

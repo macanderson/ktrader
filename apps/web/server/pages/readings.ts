@@ -7,7 +7,6 @@
  * account without it. What it answers has to be plain data: see `plain.ts`.
  */
 import { inUse, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
-import type { ExperimentStatus } from "@ktrader/core/experiments"
 import {
   can,
   getDocuments,
@@ -49,7 +48,10 @@ import {
   readLabResults,
   requestLab,
 } from "@/lib/lab/experiments/load"
-import type { ExperimentsAsked } from "@/lib/lab/experiments/address"
+import type {
+  AskedStatus,
+  ExperimentsAsked,
+} from "@/lib/lab/experiments/address"
 import { readCandidates, requestCandidates } from "@/app/shepherd/candidates"
 import { beforeOf, readShepherdPage, requestWakes } from "@/app/shepherd/load"
 import { readDeletedStrategies } from "@/app/strategies/deleted"
@@ -87,11 +89,15 @@ const isShow = oneOf<JournalRequest["show"]>({
   calls: true,
   all: true,
 })
-const isStatus = oneOf<ExperimentStatus>({
+const isStatus = oneOf<AskedStatus>({
   planned: true,
   running: true,
   done: true,
   abandoned: true,
+  passes: true,
+  fails: true,
+  unclear: true,
+  repeated: true,
 })
 const isSetting = oneOf<SettingId>({
   prices: true,

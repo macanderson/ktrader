@@ -18,7 +18,7 @@ import { overviewOf } from "@/server/capabilities/lab-overview"
 import type { Answer } from "@/server/http"
 import { logError } from "@/server/log"
 
-import { type ExperimentsAsked, REPEATED } from "./address"
+import { type ExperimentsAsked, isVerdict, REPEATED } from "./address"
 
 /** Experiments and changes on one page. */
 const MOST = 30
@@ -91,9 +91,12 @@ export const readLabExperiments = (
         ...(text !== null && { text }),
         ...(subject !== null && { subject }),
         ...(partOf !== null && { partOf }),
-        ...(status === REPEATED
-          ? { isRepeated: true }
-          : status !== null && { status }),
+        ...(status !== null &&
+          (status === REPEATED
+            ? { isRepeated: true }
+            : isVerdict(status)
+              ? { verdict: status }
+              : { status })),
         cursor: before,
         limit: MOST,
       },

@@ -8,6 +8,7 @@ import {
   experimentsAsked,
   experimentsPath,
   isPractice,
+  isVerdict,
 } from "./address"
 
 const paramsOf = (path: string): Record<string, string> =>
@@ -36,6 +37,15 @@ it("keeps the filter and the practice mode in the address", () => {
   expect(experimentPath("sample-exit", true)).toBe(
     "/lab/experiments/sample-exit?practice="
   )
+})
+
+it("has a state for every verdict", () => {
+  for (const status of ["passes", "fails", "unclear"] as const) {
+    const path = experimentsPath({ status })
+    expect(experimentsAsked(paramsOf(path)).status).toBe(status)
+    expect(isVerdict(status)).toBe(true)
+  }
+  expect(isVerdict("done")).toBe(false)
 })
 
 it("takes anything unknown for no filter", () => {
