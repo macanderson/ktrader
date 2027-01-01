@@ -966,10 +966,10 @@ describe("an index that Kalshi does not send", () => {
 })
 
 describe("exchanges this project may not use", () => {
-  const coinbase: Exchange = {
-    id: "coinbase",
-    label: "Coinbase",
-    url: "wss://advanced-trade-ws.coinbase.com",
+  const gemini: Exchange = {
+    id: "gemini",
+    label: "Gemini",
+    url: "wss://api.gemini.com/v2/marketdata",
     subscribe: [],
     silenceMs: 10_000,
     read: () => null,
@@ -1015,9 +1015,9 @@ describe("exchanges this project may not use", () => {
         timing: PATIENT,
       })
     const connections = test.exchange.connections
-    await expect(start(() => [coinbase])).rejects.toThrow(ForbiddenSourceError)
-    await expect(start(() => [coinbase])).rejects.toThrow(
-      "Prices from coinbase must never be recorded. Remove it from the recorder's setup."
+    await expect(start(() => [gemini])).rejects.toThrow(ForbiddenSourceError)
+    await expect(start(() => [gemini])).rejects.toThrow(
+      "Prices from gemini must never be recorded. Remove it from the recorder's setup."
     )
     expect(sockets.made).toEqual([])
     expect(test.sockets).toHaveLength(made)
