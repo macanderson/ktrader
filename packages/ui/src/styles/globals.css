@@ -10,8 +10,6 @@
 /*
  * The ktrader brand. The two colour blocks are written by
  * docs/brand/source/tokens.py: change them there, then copy them here.
- * One line of each is not from there: `--stella` is Oxagen's colour. It is kept
- * here by hand, so keep it when you copy the blocks.
  *
  * Colours by job. Every text pair in both themes is checked by
  * contrast.test.ts, which reads this file.
@@ -57,8 +55,6 @@
   --ring: oklch(0.5469 0.1384 249.17);
 
   --up: oklch(0.4907 0.0981 169.11);
-  /* The gold of the star in Stella's mark, and of nothing else. */
-  --stella: oklch(0.5244 0.0973 89.95);
   --up-mark: oklch(0.5778 0.1154 169.19);
   --up-solid: oklch(0.8947 0.1669 168.93);
   --up-ink: oklch(0.2577 0.0496 172.77);
@@ -140,7 +136,6 @@
   --ring: oklch(0.8188 0.0979 244.29);
 
   --up: oklch(0.8947 0.1669 168.93);
-  --stella: oklch(0.7665 0.1387 91.06);
   --up-mark: oklch(0.8947 0.1669 168.93);
   --up-solid: oklch(0.8947 0.1669 168.93);
   --up-ink: oklch(0.2577 0.0496 172.77);
@@ -233,7 +228,6 @@
 
   --color-up: var(--up);
   --color-up-mark: var(--up-mark);
-  --color-stella: var(--stella);
   --color-up-solid: var(--up-solid);
   --color-up-ink: var(--up-ink);
   --color-up-ink-soft: var(--up-ink-soft);
