@@ -70,6 +70,9 @@ type live struct {
 	games map[string]*game
 	// The hash of the last note that kept what an answer held beside its list.
 	beside [sha256.Size]byte
+	// How the filling of the memory goes (`fillRound`). Not in the state file: each start has
+	// an empty memory and fills it at once.
+	filled progress
 }
 
 // see takes in a milestone that was written. One without a start cannot be in play.
@@ -205,6 +208,32 @@ func (v *live) round(ctx context.Context) error {
 		return r.failed(ctx, liveList, err)
 	}
 	return nil
+}
+
+// fillRound fills the memory once after a start. A try that failed is made again after
+// `wholeWait`, as with a whole list: a page that Kalshi refuses every time would bring the
+// pages before it again every minute, for ever. `/health` reads `filling`. Meanwhile `round`
+// asks for the games that the other lists of milestones and the pages before it gave.
+func (v *live) fillRound(ctx context.Context) error {
+	if p := v.filling(); p.Whole != 0 || v.r.now().Unix() < p.Retry {
+		return nil
+	}
+	began := v.r.now().Unix()
+	err := v.fill(ctx)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err == nil {
+		v.filled = progress{Whole: began}
+	} else if ctx.Err() == nil {
+		v.filled.fail(v.r.now().Unix())
+	}
+	return err
+}
+
+func (v *live) filling() progress {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.filled
 }
 
 // fill lists the milestones that may be in play. The lists of changes keep it up to date.

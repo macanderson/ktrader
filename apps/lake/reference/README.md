@@ -49,12 +49,11 @@ stream that got lines. One line is `<receive time in ns>\t<JSON>`, as on the tap
   value as sent: a field that Kalshi adds to an answer, or one that nobody asked for. It
   stands before the `page` note of that answer. Live data gets one only when it differs from
   the last one. `/health` names such fields in `unlisted`, and the log says each name once.
-  ```sql
-  SELECT body FROM notes WHERE event = 'unlisted'
-  ```
+  What they hold is sealed ("Kept shut").
 - All lines of one answer have the same receive time.
-- `.cut.tsv.zst` was left by a crash. It reads to the last answer, then the decoder reports
-  an unexpected end.
+- `.cut.tsv.zst` was left by a crash, or by a write that the disk did not take. It reads to the
+  last answer on the disk, then the decoder reports an unexpected end. After such a write the
+  answer is asked for again and goes into a new file.
 - The same object comes more than once: from a whole list and a list of changes, after a
   start that goes on with a page it had already written, and with every new version. No
   answer is ever missing between two that are there: a page is on the disk before
@@ -73,6 +72,7 @@ files as `LineAsString`. Empty lines are skipped, as the tape's files need it.
 | `ref_markets`    | `market`             | `ticker, recv_ns`       |
 | `ref_milestones` | `milestone`          | `id, recv_ns`           |
 | `ref_live`       | `live_data`          | `milestone_id, recv_ns` |
+| `notes`          | `tape`, four events  | `recv_ns`               |
 
 - A row is one line: the object as one answer gave it at `recv_ns`. It is not one version.
   The same version comes in several rows: about three times from the lists of changes, which
@@ -91,7 +91,11 @@ files as `LineAsString`. Empty lines are skipped, as the tape's files need it.
 - `via` is `from` of the line. `series` of `ref_markets` is the ticker up to its first `-`.
 - `body` is the object byte for byte. `extra` is a JSON object of the fields without a
   column, written anew by ClickHouse (`2.50` becomes `2.5`). `{}` when Kalshi sent nothing new.
-- Notes go to the lake's table `notes`, like the tape's.
+- `sql/notes.sql` makes rows of the lake's table `notes` out of the events `page`, `failed`,
+  `refused` and `unknown`. `sql/notes_sealed.sql` takes every line that is left, for the sealed
+  `notes`. So each non-empty line is one row of one of these tables. Never run
+  `apps/lake/sql` over these files: it knows none of their types and sends every market to
+  `notes`.
 
 `sql/missing_ref_markets.sql` names the tickers of one day's trades without a row in
 `ref_markets`. It names no database: sealed rows lie in one of their own, so ask there too
@@ -106,10 +110,17 @@ lake ask "$(cat sql/missing_ref_markets.sql)" --param_day=2026-12-31 --format TS
 
 The files hold results, last prices and volumes of the Bitcoin markets that are held back
 for the sealed-weeks test, the 15-minute and 5-minute ones among them, and no seal stops a
-reader of the raw files. The loader sends rows of a sealed market to `v1-sealed/` by
-`series` and `close_time` of `ref_markets`, and by `series_ticker` of `ref_events` and
-`ticker` of `ref_series` (its `volume_fp` adds up sealed days). The list of what is sealed
-is the lake's, not this folder's. This program logs counts and never an object.
+reader of the raw files. The list of what is sealed is the lake's, not this folder's. The
+loader sends to `v1-sealed/`:
+
+- rows of a sealed market, by `series` and `close_time` of `ref_markets`, by `series_ticker` of
+  `ref_events` and by `ticker` of `ref_series` (its `volume_fp` adds up sealed days);
+- a row of any `ref_*` whose `body` names a sealed series in another place. A combo does, in
+  `mve_selected_legs`, and `yes_settlement_value_dollars` of a leg is that market's result;
+- every row of `sql/notes_sealed.sql`, whatever it holds. What stood beside a list (`unlisted`)
+  may be markets with their results, and no column says so. Only `loader` reads it.
+
+This program logs counts and names of fields, and never an object.
 
 ## Settings
 
@@ -125,24 +136,30 @@ is the lake's, not this folder's. This program logs counts and never an object.
 
 Wrong settings end the process with code 78. `/health` answers 503 with the reason in
 `problems` when for 30 minutes no round of changes has ended, a file has waited for the
-bucket, a whole list has failed every try, or Kalshi has given one request no answer of 200.
+bucket, a whole list or the list of games in play (`milestones-near`, asked once after each
+start) has failed every try, or Kalshi has given one request no answer of 200. It answers 503
+at once while a file with lines in it cannot be renamed for the bucket.
 The machine's role needs `s3:PutObject` below `rest/v1/` of the bucket and nothing else.
 
 ## Limits it lives with
 
 - No key. Kalshi counts requests without one against the address of the machine, in a
   bucket of tokens of its own, so the bot's budget is not touched. Kalshi's documentation
-  names no numbers for it. Its answers do, and those are kept to: the next request waits
-  until the bucket has the cost of the last one back. Seen on 31 December 2026: a bucket of
-  600 tokens that fills at about 200 a second, and a page of a list costs 100 of them
-  (`GET /events/multivariate`: 10). So a page every 500 ms is all that the bucket gives, the
-  default of 700 ms leaves 1.4 times that, not more, and a `REFERENCE_SPACING_MS` below 500
-  changes nothing. When an answer says that under a quarter of the bucket is left, the next
+  names no numbers for it. Seen on 31 December 2026 and 1 January 2027: 600 tokens that fill at
+  200 a second, and a page of a list costs 100 of them (`GET /events/multivariate`: 10). So a
+  page every 500 ms is all that the bucket gives, and the default of 700 ms leaves 1.4 times
+  that, not more.
+- Most answers of 200 say nothing of the bucket: what a shared cache may keep carries no
+  `X-RateLimit-*` header, and that is most market data. `GET /events` names its cost alone, a
+  429 names all. The next request waits until the bucket has the cost of the last one back,
+  by the numbers that an answer named last, and by the ones above until one did. So a
+  `REFERENCE_SPACING_MS` below 500 makes lists of markets no faster.
+- When an answer says that under a quarter of the bucket is left, the next
   request waits until half is back. After a 429 it waits as long as `Retry-After` says, else
   1 second, doubling to a minute, and asks again for ever: a pass that gives up has a hole.
   Any other refusal ends the list for this round.
-- A whole list that fails starts at its first page again when Kalshi refused a page, so the
-  pages before it come twice. It is tried again after a minute, then after twice as long
+- A whole list, or the list of games in play, starts at its first page again when Kalshi refused
+  a page, so the pages before it come twice. It is tried again after a minute, then after twice as long
   each time, up to 6 hours, and `/health` turns bad after 30 minutes of that.
 - Run one on a machine that shares its address with no other reader of Kalshi's REST API.
 - The first whole pass takes hours: Kalshi had 7.7 million open markets on 31 December 2026,
