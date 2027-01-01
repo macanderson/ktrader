@@ -102,7 +102,8 @@ files as `LineAsString`. Empty lines are skipped, as the tape's files need it.
 (`--database`). The work is done for a day when it gives no row:
 
 ```bash
-lake ask "$(cat sql/missing_ref_markets.sql)" --param_day=2026-12-31 | reference cover
+lake ask "$(cat sql/missing_ref_markets.sql)" --param_day=2026-12-31 --format TSV \
+  --purpose "all-data S5: tickers of one day without a row in ref_markets" | reference cover
 ```
 
 ## Kept shut

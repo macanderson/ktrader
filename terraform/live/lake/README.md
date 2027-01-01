@@ -6,6 +6,7 @@
 | ----------------------- | --------------------------------------------------------------------------------------------- |
 | `main.tf`               | The bucket `ktrader-lake-…`: `v1/<table>/date=/hour=/` and `v1-sealed/`                       |
 | `server.tf`             | The machine, its role, the four alarms                                                        |
+| `ask.tf`                | Who may ask the lake: a Session Manager document and a policy for each of two logins          |
 | `boot.sh.tpl`           | First boot: fetches `commit` of this repository and runs `server/install.sh`                  |
 | `server/`               | What runs on the machine. `install.sh` can run again at any time                              |
 | `tests/lake.tftest.hcl` | `terraform test`: the files, planned against a made-up AWS                                    |
@@ -73,7 +74,8 @@ reads S3 with the machine's role when a bucket is written as
 `https://<bucket>.s3.us-east-2.amazonaws.com/<key>`: the role is tied to that form (`server/clickhouse.xml`).
 
 The logins `author`, `judge` and `loader`, and which rows each may read: `apps/lake/door/README.md`. `install.sh` makes
-their passwords once, in `/etc/ktrader/login/`: only root reads them, and `ktrader-lake` the loader's. `ktrader-lake-door`
+their passwords once, in `/etc/ktrader/login/`: only root reads them, `ktrader-lake` the loader's, and `lake-author` and
+`lake-judge` each their own ("Who may ask"). `ktrader-lake-door`
 runs the door after every start of ClickHouse and once an hour, and then copies the log of reads to `log/reads/` in the
 bucket. A table that the program just made stays shut for `author` and `judge` until then.
 
@@ -87,11 +89,36 @@ What the machine asks of the program:
 
 `server/heartbeat.sh` asks once a minute, and `tests/boot.sh` fails when the answer has another form.
 
+## Who may ask
+
+`apps/lake/ask/lake ask "<sql>"` asks from a cloud session, and `apps/lake/ask/README.md` says how it travels.
+The role that a caller comes with decides its login, and nothing in its command does:
+
+| Policy                    | May start the document    | Which runs as | Reads as |
+| ------------------------- | ------------------------- | ------------- | -------- |
+| `ktrader-lake-ask-author` | `ktrader-lake-ask-author` | `lake-author` | `author` |
+| `ktrader-lake-ask-judge`  | `ktrader-lake-ask-judge`  | `lake-judge`  | `judge`  |
+
+A policy allows a session on this machine with its one document, and the machine's id. It allows no session
+without a document, so no shell, and no login is `loader`. A role with both policies reads as `author`.
+
+`lake ask` answers nobody on a machine without the list of the series that are kept shut:
+`/etc/ktrader/sealed.tsv`, which both users read (`apps/lake/ask/README.md`, "Sealed rows"). The list is a
+file of `macanderson/ktrader-data` and no part of this repository. Nothing in this root puts it on the
+machine: `install.sh` cannot have it, and `tests/boot.sh` copies a made-up one there.
+
+This root gives neither policy to anybody. Attach `ktrader-lake-ask-author` to the role that cloud sessions
+come with, and `ktrader-lake-ask-judge` to the role of the runner that does first readings of a study and
+gives back numbers, where those roles are made: `terraform/run.sh lake output ask_policies` has both names.
+A role that can already start any session on this machine (`ssm:StartSession` without a document) is root
+there and reads everything: keep that to the role that applies this root.
+
 ## Do something on the machine
 
 ```bash
 aws ssm start-session --region us-east-2 --target "$(terraform/run.sh lake output -raw machine)"
 sudo lake health
+sudo lake ask "SELECT count() FROM lake.trades" --purpose "<what for, 20 characters or more>"   # as `author`
 sudo clickhouse-client                         # as `default`, with every right: not for a study
 sudo systemctl restart ktrader-lake-door         # after a new table, or a new HOLD_DAYS in /etc/ktrader/lake.conf
 sudo journalctl -u ktrader-lake -u ktrader-lake-heartbeat -u clickhouse-server -n 50

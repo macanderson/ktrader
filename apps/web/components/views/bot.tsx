@@ -58,6 +58,7 @@ export function BotView({
   setup,
   liveLog,
   report,
+  watch,
 }: {
   data: BotData | null
   /** The moment the page is looked at, by the clock of the server that read the status. */
@@ -82,6 +83,8 @@ export function BotView({
   liveLog?: React.ReactNode
   /** What the trades made between two days. */
   report?: React.ReactNode
+  /** How the signs of the watch stand. */
+  watch?: React.ReactNode
 }) {
   if (!data || !handlers || !onTab || !onAskedRun)
     return (
@@ -133,15 +136,18 @@ export function BotView({
         )}
         {/* Only the open part is on the page, so nobody scrolls past the others. */}
         {tab === "run" && (
-          <RunTab
-            bot={reading.bot}
-            asked={askedRun}
-            onAsked={onAskedRun}
-            ledger={data.ledger}
-            failed={data.ledgerProblem}
-            onDelete={handlers.onDeleteRun}
-            choice={choice}
-          />
+          <div className="grid gap-10">
+            <RunTab
+              bot={reading.bot}
+              asked={askedRun}
+              onAsked={onAskedRun}
+              ledger={data.ledger}
+              failed={data.ledgerProblem}
+              onDelete={handlers.onDeleteRun}
+              choice={choice}
+            />
+            {watch}
+          </div>
         )}
         {tab === "live" && (
           <div className="grid gap-9">

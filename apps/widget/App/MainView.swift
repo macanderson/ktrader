@@ -2,7 +2,7 @@ import SwiftUI
 import WidgetKit
 
 struct MainView: View {
-  let model: Model
+  @Bindable var model: Model
   @State private var isStarting = true
 
   var body: some View {
@@ -14,11 +14,13 @@ struct MainView: View {
     .overlay {
       if isStarting {
         Splash { withAnimation(.easeOut(duration: 0.25)) { isStarting = false } }
-          .transition(.opacity)
+          .transition(.opacity.combined(with: .scale(scale: 1.08)))
       }
     }
     #if os(macOS)
       .frame(minWidth: 380, minHeight: 420)
+    #else
+      .fullScreenCover(isPresented: $model.isSiteShown) { SiteView(model: model) }
     #endif
   }
 }
@@ -41,6 +43,7 @@ struct SetupView: View {
       if model.isBusy { ProgressView() }
       Text("The code only lets this app read. It cannot start, stop or change a bot.")
         .font(.footnote).foregroundStyle(Color.quiet)
+      OpenSiteButton(model: model, isSecond: true).padding(.top, 12)
     }
     .multilineTextAlignment(.center)
     .frame(maxWidth: 420).padding(24)
@@ -105,6 +108,10 @@ struct BotsView: View {
       .frame(maxWidth: 560).padding(20).frame(maxWidth: .infinity)
     }
     .refreshable { await model.refresh() }
+    .safeAreaInset(edge: .bottom) {
+      OpenSiteButton(model: model).padding(.horizontal, 20).padding(.vertical, 10)
+        .frame(maxWidth: .infinity).background(Color.ground)
+    }
     .task(id: phase) {
       guard phase == .active else {
         if phase == .background { WidgetCenter.shared.reloadAllTimelines() }
@@ -118,7 +125,9 @@ struct BotsView: View {
     .confirmationDialog("Disconnect this device?", isPresented: $asksToDisconnect) {
       Button("Disconnect", role: .destructive) { model.disconnect() }
     } message: {
-      Text("The widgets go empty until you paste a setup code again. Your bots go on.")
+      Text(
+        "The widgets go empty until you paste a setup code again, and you are signed out of ktrader in this app. Your bots go on."
+      )
     }
   }
 
@@ -137,7 +146,6 @@ struct BotsView: View {
 
   private var foot: some View {
     HStack {
-      if let address = model.address { Link("Open ktrader", destination: address) }
       Spacer()
       Button("Disconnect") { asksToDisconnect = true }.buttonStyle(.borderless)
     }

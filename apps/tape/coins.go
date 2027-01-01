@@ -5,7 +5,8 @@
 //
 // The parts, in this order: `source` (one connection, one stream) and what Kraken and Bitstamp want to
 // hear. `run` and `connect`. `heed` and the pairs that an exchange refuses. The whole book over REST.
-// `tokenList`, Kraken's list of tokens. `dialGate`, the limit of new connections. Settings. `recordCoins`. Health.
+// `tokenList`, Kraken's list of tokens. Settings. `recordCoins`. Health. The limit of new connections
+// is in dial.go, and how a connection without orders is found out in orders.go.
 package main
 
 import (
@@ -45,7 +46,7 @@ const (
 	krakenDeep = `,"depth":1000`
 	// Bitstamp says nothing while nobody trades a pair, and answers this. www.bitstamp.net/websocket/v2, "Heartbeat".
 	bitstampHeartbeat = `{"event":"bts:heartbeat"}`
-	// How often Kraken's list of tokens is read. A new token is recorded from the next full hour.
+	// How often Kraken's list of tokens is read. A new token is recorded from then on.
 	tokensEvery = 10 * time.Minute
 	// The first wait for a list that did not come. It grows as in wait.go.
 	tokensAgain = time.Second
@@ -56,9 +57,11 @@ const (
 // source is one connection to one exchange and one stream of files. The frames name their pair, the stream does not have to.
 type source struct {
 	name, url string
-	// The pairs to hold. Asked at each connection and each full hour, because Kraken's list of tokens grows.
-	// nil: a stream without pairs. No pair: nothing to connect for yet.
+	// The pairs to hold. Asked at each connection, at each full hour and after `changed`, because Kraken's list
+	// of tokens grows. nil: a stream without pairs. No pair: nothing to connect for yet.
 	pairs func() []string
+	// Gives a channel that is closed when `pairs` has other ones. nil: they never change.
+	changed func() <-chan struct{}
 	// What the exchange wants to hear for these pairs after connecting, in this order. The answers and everything after go on the tape.
 	subscribe func(pairs []string) []string
 	// What it wants to hear every full hour, so that an hour can be read alone. `held` have a book on this
@@ -69,10 +72,18 @@ type source struct {
 	// Sent every `beat`, and the answer is the sign of life of a pair that nobody trades. Empty: the exchange speaks by itself.
 	heartbeat string
 	beat      time.Duration
+	// In every frame that has an order, for an exchange whose heartbeat does not say that orders still come.
+	// Empty: it does (`watchOrders`).
+	orders string
 	// Runs at every full hour. Tests strike the hour themselves.
 	hour func(ctx context.Context, run func())
-	// Shared by all connections to one exchange. nil: no limit.
+	// Shared by all connections to one exchange, each with a rank of its own: the lowest goes first.
 	gate *dialGate
+	rank int
+	// The last try ended unheard, and after another source was heard (`dialGate.failed`).
+	outrun bool
+	// Tests give one with a network of their own.
+	client *http.Client
 
 	frames chan frame
 	stats  lineStats
@@ -93,6 +104,11 @@ type source struct {
 	trading []string
 	// The pairs of it that the exchange refused, and those whose whole book REST did not give, each with the reason.
 	refused, bookless map[string]string
+	// The last order that this connection gave, and when. At first: when it was made.
+	order   []byte
+	orderAt time.Time
+	// Why the last connection that gave no orders was given up. Empty: orders come.
+	orderless string
 }
 
 func fixed(pairs ...string) func() []string { return func() []string { return pairs } }
@@ -160,6 +176,7 @@ func bitstampSource(pair string) *source {
 	}
 	s.book = func(pair string) string { return fmt.Sprintf(bitstampBooksURL, pair) }
 	s.heartbeat, s.beat = bitstampHeartbeat, 10*time.Second
+	s.orders = `"live_orders_`
 	return s
 }
 
@@ -183,7 +200,7 @@ func bitstampName(pair string) string {
 
 func newSource(name, url string) *source {
 	s := &source{name: name, url: url, hour: everyHour, frames: make(chan frame, queueLength),
-		silence: silence, pause: time.Second, settling: 5 * time.Second,
+		silence: silence, pause: time.Second, settling: 5 * time.Second, gate: newDialGate(1), client: &http.Client{},
 		refused: map[string]string{}, bookless: map[string]string{}}
 	s.refusal.Store("")
 	return s
@@ -216,33 +233,40 @@ func (s *source) run(ctx context.Context) {
 			break
 		}
 		s.stats.breaks.Add(1)
-		if time.Since(began) > time.Minute {
+		if time.Since(began) > time.Minute || s.outrun {
 			failures = 1
 		}
 		wait := waitAfter(failures, s.pause, rand.Float64())
 		s.note("disconnected", map[string]any{"why": fmt.Sprint(err), "again_after_ms": wait.Milliseconds()})
-		sleep(ctx, wait)
+		s.gate.rest(ctx, wait)
 	}
 	s.note("stopped", nil)
 	close(s.frames)
 }
 
 func (s *source) connect(parent context.Context, wanted []string) error {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
-	if s.gate != nil && !sleep(ctx, s.gate.wait(time.Now())) {
+	ctx, giveUp := context.WithCancelCause(parent)
+	defer giveUp(nil)
+	s.outrun = false
+	if !s.gate.turn(ctx, s.rank) {
 		return ctx.Err()
 	}
+	tried, heard := time.Now(), false
+	defer func() {
+		if !heard && parent.Err() == nil {
+			s.outrun = s.gate.failed(tried)
+		}
+	}()
 	dialCtx, dialed := context.WithTimeout(ctx, 15*time.Second)
 	defer dialed()
-	conn, _, err := websocket.Dial(dialCtx, s.url, &websocket.DialOptions{CompressionMode: websocket.CompressionDisabled, HTTPClient: &http.Client{}})
+	conn, _, err := websocket.Dial(dialCtx, s.url, &websocket.DialOptions{CompressionMode: websocket.CompressionDisabled, HTTPClient: s.client})
 	if err != nil {
 		return err
 	}
 	// The goroutines of this connection end before the next one starts, and before the frames are closed.
 	var workers sync.WaitGroup
 	defer func() {
-		cancel()
+		giveUp(nil)
 		conn.CloseNow()
 		workers.Wait()
 	}()
@@ -260,23 +284,41 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 	}
 	s.mu.Lock()
 	s.held, s.trading, s.refused = wanted, nil, map[string]string{}
+	s.order, s.orderAt = nil, time.Now()
 	s.mu.Unlock()
 	if err := say(s.subscribe(wanted)); err != nil {
 		return err
 	}
+	// What is held and what the exchange is told change together, or the full hour gives up a book that was never asked for.
+	var asking sync.Mutex
+	ask := func(pairs func() (held, trading, wanted []string)) (wanted []string) {
+		asking.Lock()
+		defer asking.Unlock()
+		held, trading, wanted := pairs()
+		if s.again != nil && (s.pairs == nil || len(wanted) > 0) {
+			if say(s.again(held, trading, wanted)) != nil {
+				conn.CloseNow()
+			}
+		}
+		return wanted
+	}
 	workers.Go(func() {
 		s.wholeBooks(ctx, wanted)
-		s.hour(ctx, func() {
-			held, trading, wanted := s.nextHour()
-			if s.again != nil {
-				if err := say(s.again(held, trading, wanted)); err != nil {
-					conn.CloseNow()
-					return
+		s.hour(ctx, func() { s.wholeBooks(ctx, ask(s.nextHour)) })
+	})
+	if s.changed != nil {
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				// First the channel, then the look: a change between the two closes it.
+				changed := s.changed()
+				ask(s.newPairs)
+				select {
+				case <-ctx.Done():
+				case <-changed:
 				}
 			}
-			s.wholeBooks(ctx, wanted)
 		})
-	})
+	}
 	if s.heartbeat != "" {
 		workers.Go(func() {
 			for sleep(ctx, s.beat) {
@@ -287,6 +329,15 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			}
 		})
 	}
+	if s.orders != "" {
+		for _, pair := range wanted {
+			workers.Go(func() {
+				if why := s.watchOrders(ctx, pair); why != nil {
+					giveUp(why)
+				}
+			})
+		}
+	}
 	for {
 		// Both exchanges say something within seconds: Kraken a heartbeat, Bitstamp the answer to ours.
 		readCtx, read := context.WithTimeout(ctx, s.silence)
@@ -294,12 +345,24 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		read()
 		at := time.Now().UnixNano()
 		if err != nil {
+			if why := context.Cause(ctx); why != nil {
+				return why
+			}
 			return err
+		}
+		if !heard {
+			heard = true
+			s.gate.heard(time.Now())
 		}
 		s.frames <- frame{at, data}
 		s.stats.frames.Add(1)
 		s.stats.bytes.Add(int64(len(data)))
 		s.stats.heard.Store(at)
+		if s.orders != "" && bytes.Contains(data, []byte(s.orders)) && bytes.Contains(data, []byte(`"microtimestamp"`)) {
+			s.mu.Lock()
+			s.order, s.orderAt, s.orderless = data, time.Now(), ""
+			s.mu.Unlock()
+		}
 		why, pair, leave := heed(data)
 		if pair != "" {
 			leave = s.refuse(pair, why)
@@ -339,6 +402,20 @@ func (s *source) nextHour() (held, trading, wanted []string) {
 	return held, slices.Clone(s.trading), wanted
 }
 
+// newPairs says which pairs were listed since the last look, in the form of nextHour. Nothing is given up
+// before the full hour.
+func (s *source) newPairs() (held, trading, added []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, pair := range s.wanted() {
+		if !slices.Contains(s.held, pair) {
+			added = append(added, pair)
+		}
+	}
+	s.held = slices.Concat(s.held, added)
+	return nil, slices.Clone(s.trading), added
+}
+
 // refuse writes down that the exchange does not give this pair. leave: it gives none of this connection, so
 // the connection is worth nothing and is made anew, with a wait that grows.
 func (s *source) refuse(pair, why string) (leave bool) {
@@ -366,6 +443,9 @@ func (s *source) missing() (all []string) {
 	}
 	for pair, why := range s.bookless {
 		all = append(all, fmt.Sprintf("%s has no whole book of %s: %s", s.name, pair, why))
+	}
+	if s.orderless != "" {
+		all = append(all, fmt.Sprintf("%s gets no orders: %s", s.name, s.orderless))
 	}
 	sort.Strings(all)
 	return all
@@ -496,6 +576,8 @@ type tokenList struct {
 	pairs []string
 	// Why the last reading failed. Empty: it came.
 	why string
+	// Closed at the next change of `pairs`. nil: nobody waits for one.
+	news chan struct{}
 }
 
 func (l *tokenList) read(ctx context.Context) error {
@@ -529,8 +611,22 @@ func (l *tokenList) read(ctx context.Context) error {
 		return err
 	}
 	sort.Strings(pairs)
+	if l.news != nil && !slices.Equal(pairs, l.pairs) {
+		close(l.news)
+		l.news = nil
+	}
 	l.pairs, l.why = pairs, ""
 	return nil
+}
+
+// changed gives a channel that is closed when the list has other pairs.
+func (l *tokenList) changed() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.news == nil {
+		l.news = make(chan struct{})
+	}
+	return l.news
 }
 
 // share is the part of the list that one of `parts` connections holds. As with Kalshi's books, a pair stays
@@ -587,33 +683,6 @@ func followTokens(ctx context.Context, set coinSettings, address string) *tokenL
 	tokens := &tokenList{address: address, every: tokensEvery, again: tokensAgain}
 	go tokens.keep(ctx)
 	return tokens
-}
-
-const (
-	// Kraken allows an address about 150 new connections in ten minutes and bans it for ten minutes after
-	// that (docs.kraken.com/exchange/guides/websockets/introduction, "General Considerations"). The first
-	// dialsAtOnce go at once, so that a start loses no time, and then one every dialEvery: at most 141 in ten minutes.
-	dialsAtOnce = 40
-	dialEvery   = 6 * time.Second
-)
-
-// dialGate spaces the new connections of all sources of one exchange. Each one that failed comes back by
-// itself, so without it 44 connections that keep failing would ask several hundred times in ten minutes.
-type dialGate struct {
-	mu sync.Mutex
-	// When the next connection may go, had none been saved up.
-	next time.Time
-}
-
-// wait takes a turn and says how long from `now` it is away.
-func (g *dialGate) wait(now time.Time) time.Duration {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if saved := now.Add(-dialsAtOnce * dialEvery); g.next.Before(saved) {
-		g.next = saved
-	}
-	g.next = g.next.Add(dialEvery)
-	return max(0, g.next.Sub(now))
 }
 
 type coinSettings struct {
@@ -689,19 +758,21 @@ func coinSources(set coinSettings, tokens *tokenList) (all []*source) {
 		all = append(all, krakenInstruments())
 	}
 	for part := range set.tokenConnections {
-		all = append(all, krakenSource(fmt.Sprintf("kraken-tokens-%02d", part), tokens.share(part, set.tokenConnections)))
-	}
-	kraken := &dialGate{}
-	for _, s := range all {
-		s.gate = kraken
-	}
-	bitstamp := &dialGate{}
-	for _, pair := range set.bitstamp {
-		s := bitstampSource(pair)
-		s.gate = bitstamp
+		s := krakenSource(fmt.Sprintf("kraken-tokens-%02d", part), tokens.share(part, set.tokenConnections))
+		s.changed = tokens.changed
 		all = append(all, s)
 	}
-	return all
+	var bitstamp []*source
+	for _, pair := range set.bitstamp {
+		bitstamp = append(bitstamp, bitstampSource(pair))
+	}
+	for _, exchange := range [][]*source{all, bitstamp} {
+		gate := newDialGate(len(exchange))
+		for rank, s := range exchange {
+			s.gate, s.rank = gate, rank
+		}
+	}
+	return append(all, bitstamp...)
 }
 
 func recordCoins(set coinSettings) error {

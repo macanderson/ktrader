@@ -41,7 +41,10 @@ it("reads each alarm of the watch with the end of its day and the contracts it i
       ts: (place + 1) * DAY,
     }))
   )
-  expect(alarms[1]?.text).toContain("Ethereum's 15-minute windows")
+  expect(alarms[1]?.text).toContain("(Ethereum's 15-minute windows)")
+  // The shepherd acts on it, so it reads the same two limits as the owner.
+  expect(alarms[1]?.text).toContain("does not say that the edge is gone")
+  expect(alarms[1]?.text).toContain("can ring by chance more often than that")
   // The old one wakes nobody.
   const due = dueWake(NEVER_AWAKE, alarms, (PLACE + 1) * DAY + DAY / 2)
   expect(due?.why.alarms).toEqual([alarms[1]])

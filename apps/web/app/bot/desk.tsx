@@ -7,6 +7,7 @@ import { EVERY_CONTRACT } from "@ktrader/kalshi/contract-choice"
 import { createClock, useNow } from "@ktrader/ui/hooks/use-now"
 
 import { PeriodReportPanel } from "@/components/bot/period-report"
+import { WatchPanel } from "@/components/bot/watch"
 import { BotView } from "@/components/views/bot"
 import type { RunLedger } from "@/app/bots/api"
 import { usePicks } from "@/app/strategies/use-picks"
@@ -122,6 +123,7 @@ export function Desk({
       problems={problems}
       liveLog={<LiveLog bot={initial.bot} />}
       report={<PeriodReportPanel bot={initial.bot} now={now} />}
+      watch={<WatchPanel bot={initial.bot} />}
       handlers={{
         onCommand: desk.send,
         onCheck: (from) => void desk.checkLog(from),
