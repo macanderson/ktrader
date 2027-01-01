@@ -252,22 +252,20 @@ it("does not wait for a slow part of the brief", async () => {
   tools = { ...tools, bot: slow, listedBot: slow }
   expect((await runThrough()).failed).toBeUndefined()
   const [wake] = await wakes()
-  expect(wake?.brief.filter(({ ok }) => !ok)).toMatchObject(
-    [
-      // Each of these asks a bot for something.
-      ...[
-        ...["accounts_read", "bots_list", "bot_status", "bot_status"],
-        "strategies_list",
-      ].map((capability) => ({
-        capability,
-        text: expect.stringContaining("60 seconds") as string,
-      })),
-      {
-        capability: "coding_list",
-        text: expect.stringContaining("no server for coding") as string,
-      },
-    ]
-  )
+  expect(wake?.brief.filter(({ ok }) => !ok)).toMatchObject([
+    // Each of these asks a bot for something.
+    ...[
+      ...["accounts_read", "bots_list", "bot_status", "bot_status"],
+      "strategies_list",
+    ].map((capability) => ({
+      capability,
+      text: expect.stringContaining("60 seconds") as string,
+    })),
+    {
+      capability: "coding_list",
+      text: expect.stringContaining("no server for coding") as string,
+    },
+  ])
   expect(wake?.report).toBe(GOOD.report)
 })
 
@@ -330,4 +328,28 @@ it("stores no secret of the deployment, whoever names it", async () => {
   await run()
   expect((await wakes())[0]?.report).toBe("Bearer [hidden]")
   vi.unstubAllEnvs()
+})
+
+describe("research", () => {
+  it("wakes it again and again around the clock once it is switched on, and is kept as its reason", async () => {
+    tools = { ...tools, env: { ...ENV, SHEPHERD_RESEARCH_HOURS: "4" } }
+    expect((await run()).did.wake).toMatchObject({
+      day: "2026-12-31",
+      research: null,
+    })
+    expect((await run(AFTERNOON + 15 * 60_000)).did.wake).toMatchObject({
+      day: null,
+      alarms: [],
+      research: "2026-12-31T12:30",
+    })
+    expect((await run(AFTERNOON + 2 * HOUR)).did.wake).toBeNull()
+    expect((await run(AFTERNOON + 3 * HOUR)).did.wake).toMatchObject({
+      research: "2026-12-31T16:30",
+    })
+    expect((await wakes()).map((wake) => wake?.why.research)).toEqual([
+      "2026-12-31T16:30",
+      "2026-12-31T12:30",
+      undefined,
+    ])
+  })
 })

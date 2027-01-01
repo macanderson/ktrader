@@ -18,6 +18,7 @@ it("opens the newest report alone, and says of each wake why it was and how it e
   expect(html.indexOf('open=""')).toBe(html.indexOf("<details") + 9)
   const text = words(view)
   expect(text).toContain("Alarm: Ether's edge may have faded 1 change, $0.87")
+  expect(text).toContain("Research No changes, $0.62")
   expect(text).toContain("Daily No changes, $0.41")
   expect(text).toContain("Did not end well")
   // Nobody knows why one that cannot be read was.
