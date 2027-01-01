@@ -22,6 +22,8 @@ import (
 	"github.com/macanderson/ktrader/apps/tape/match/model"
 )
 
+const sealedHelp = "the file with the Kalshi series that are kept shut. MATCH_SEALED names it too. Nothing runs without one"
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "Say what to do: match run -dir <folder>, or match check -dir <folder>.")
@@ -49,7 +51,8 @@ func run(ctx context.Context, args []string) error {
 	dir := flags.String("dir", "", "folder for the list, the stored answers and the sample")
 	polyFile := flags.String("poly-events", "", "read Polymarket's events from this file, one on each line, not from the API")
 	kalshiFile := flags.String("kalshi-events", "", "read Kalshi's events from this file, one on each line, not from the API")
-	leaveOut := flags.String("leave-out", "", "more Kalshi series, separated by commas, whose volume is not counted. The series of match/sealed.go never are")
+	leaveOut := flags.String("leave-out", "", "more Kalshi series, separated by commas, whose volume is not counted. Those of -sealed never are")
+	sealedFile := flags.String("sealed", os.Getenv("MATCH_SEALED"), sealedHelp)
 	sample := flags.Int("sample", match.SampleSize, "how many pairs to draw for the second agent. 0 draws none")
 	seed := flags.Uint64("seed", 1, "the seed of the draw")
 	if err := flags.Parse(args); err != nil {
@@ -57,6 +60,11 @@ func run(ctx context.Context, args []string) error {
 	}
 	if *dir == "" {
 		return fmt.Errorf("Name the folder: -dir <folder>.")
+	}
+	// Before anything is read or written: without the list nothing may leave.
+	sealed, err := match.ReadSealed(*sealedFile)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Join(*dir, "tape"), 0o700); err != nil {
 		return err
@@ -76,9 +84,9 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	input := match.Input{Polys: polys, Kalshis: kalshis, Answers: answers}
+	input := match.Input{Polys: polys, Kalshis: kalshis, Sealed: sealed, Answers: answers}
 	if key := os.Getenv("MATCH_MODEL_KEY"); key != "" {
-		judge, err := model.New(model.Settings{Key: key, Endpoint: os.Getenv("MATCH_MODEL_ENDPOINT"), Model: os.Getenv("MATCH_MODEL"), Effort: os.Getenv("MATCH_MODEL_EFFORT")})
+		judge, err := model.New(model.Settings{Key: key, Sealed: sealed, Endpoint: os.Getenv("MATCH_MODEL_ENDPOINT"), Model: os.Getenv("MATCH_MODEL"), Effort: os.Getenv("MATCH_MODEL_EFFORT")})
 		if err != nil {
 			return err
 		}
@@ -107,13 +115,13 @@ func run(ctx context.Context, args []string) error {
 	}
 	waiting := make([]match.Drawn, 0, len(result.Waiting))
 	for _, pair := range result.Waiting {
-		waiting = append(waiting, match.Describe([]match.Row{{ConditionID: pair.Poly.ConditionID, KalshiTicker: pair.Kalshi.Ticker, Family: "model"}}, []match.Poly{pair.Poly}, []match.Kalshi{pair.Kalshi})...)
+		waiting = append(waiting, match.Describe([]match.Row{{ConditionID: pair.Poly.ConditionID, KalshiTicker: pair.Kalshi.Ticker, Family: "model"}}, []match.Poly{pair.Poly}, []match.Kalshi{pair.Kalshi}, sealed)...)
 	}
 	if err := match.WriteJSONL(filepath.Join(*dir, "waiting.jsonl"), waiting); err != nil {
 		return err
 	}
 	if *sample > 0 {
-		drawn := match.Describe(match.Sample(result.Rows, *sample, *seed), polys, kalshis)
+		drawn := match.Describe(match.Sample(result.Rows, *sample, *seed, sealed), polys, kalshis, sealed)
 		if err := match.WriteJSONL(filepath.Join(*dir, "sample.jsonl"), drawn); err != nil {
 			return err
 		}
@@ -140,16 +148,12 @@ func run(ctx context.Context, args []string) error {
 	fmt.Printf("rows: %d, tokens to record: %d\n", len(result.Rows), len(match.AssetIDs(result.Rows)))
 	fmt.Printf("candidates: %d asked now, %d wait for a judge (waiting.jsonl), of them %d that the judge could not answer\n", result.Asked, len(result.Waiting), result.Failed)
 
-	// The series of match/sealed.go are left out by VolumeShare itself. The flag names more.
-	shut := map[string]bool{}
+	// VolumeShare leaves out every series that is kept shut by itself. The flag names more.
+	leftOut := map[string]bool{}
 	for _, series := range strings.Split(*leaveOut, ",") {
 		if series = strings.TrimSpace(series); series != "" {
-			shut[series] = true
+			leftOut[series] = true
 		}
-	}
-	leftOut := func(k match.Kalshi) bool {
-		series, _, _ := strings.Cut(k.Ticker, "-")
-		return shut[series]
 	}
 	for _, span := range []struct {
 		name   string
@@ -158,8 +162,8 @@ func run(ctx context.Context, args []string) error {
 		{"the last 24 hours", func(k match.Kalshi) string { return k.Volume24h }},
 		{"the whole life of the open markets", func(k match.Kalshi) string { return k.Volume }},
 	} {
-		share := match.VolumeShare(kalshis, result.Rows, span.volume, leftOut)
-		fmt.Printf("volume with a twin, %s: %s. Combos and %d series are left out\n", span.name, share, match.SealedSeries()+len(shut))
+		share := match.VolumeShare(kalshis, result.Rows, span.volume, sealed, leftOut)
+		fmt.Printf("volume with a twin, %s: %s. Combos and %d series are left out\n", span.name, share, share.LeftOut)
 	}
 	return runErr
 }
@@ -174,11 +178,16 @@ func listOr[T any](path string, read func(string) ([]T, error), list func() ([]T
 func check(args []string) error {
 	flags := flag.NewFlagSet("check", flag.ExitOnError)
 	dir := flags.String("dir", "", "folder with sample.jsonl, match.jsonl and the second agent's checked.jsonl")
+	sealedFile := flags.String("sealed", os.Getenv("MATCH_SEALED"), sealedHelp)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *dir == "" {
 		return fmt.Errorf("Name the folder: -dir <folder>.")
+	}
+	sealed, err := match.ReadSealed(*sealedFile)
+	if err != nil {
+		return err
 	}
 	drawn, err := match.ReadJSONL[match.Drawn](filepath.Join(*dir, "sample.jsonl"))
 	if err != nil {
@@ -195,7 +204,7 @@ func check(args []string) error {
 	// A family counts as there when it has a pair that can be drawn: Sample draws none of a market that is kept shut.
 	have := map[string]bool{}
 	for _, row := range all {
-		if !match.Sealed(row.KalshiTicker) {
+		if !sealed.Has(row.KalshiTicker) {
 			have[row.Family] = true
 		}
 	}

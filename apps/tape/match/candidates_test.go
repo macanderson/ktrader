@@ -46,7 +46,7 @@ func TestAnAnswerIsStoredAndNeverAskedTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	judge := &fixedJudge{verdict: Verdict{Kind: "near", Differs: "Polymarket counts a direct listing, Kalshi does not.", YesOutcome: 0, By: "model:stand-in"}}
-	first, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: judge})
+	first, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Answers: answers, Judge: judge})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestAnAnswerIsStoredAndNeverAskedTwice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: again, Judge: failIfAsked{t}})
+	second, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Answers: again, Judge: failIfAsked{t}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestANoAndTheJudgesOwnBlockGiveNoRowAndAreStoredToo(t *testing.T) {
 		answers, _ := OpenAnswers(filepath.Join(t.TempDir(), "answers.jsonl"))
 		judge := &fixedJudge{verdict: verdict}
 		for range 2 {
-			result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: judge})
+			result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Answers: answers, Judge: judge})
 			if err != nil || len(result.Rows) != 0 {
 				t.Fatalf("%s: rows %v, error %v", name, sides(result.Rows), err)
 			}
@@ -99,7 +99,7 @@ func TestAWrongAnswerIsNotStoredAndThePairWaits(t *testing.T) {
 		"an outcome that is not there": {Kind: "same", YesOutcome: 2},
 	} {
 		answers, _ := OpenAnswers(filepath.Join(t.TempDir(), "answers.jsonl"))
-		result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: &fixedJudge{verdict: verdict}})
+		result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Answers: answers, Judge: &fixedJudge{verdict: verdict}})
 		if err != nil || len(result.Rows) != 0 || result.Failed != 1 || result.Asked != 0 || len(result.Waiting) != 1 {
 			t.Fatalf("%s: %d rows, %d failed, %d asked, %d wait, error %v", name, len(result.Rows), result.Failed, result.Asked, len(result.Waiting), err)
 		}
@@ -137,7 +137,7 @@ func manyPairs(n int) ([]Poly, []Kalshi) {
 func TestOnePairTheJudgeCannotAnswerDoesNotHoldUpTheOthers(t *testing.T) {
 	polys, kalshis := manyPairs(8)
 	judge := &failingJudge{fails: func(n int) bool { return n == 2 }}
-	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Judge: judge})
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Judge: judge})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestOnePairTheJudgeCannotAnswerDoesNotHoldUpTheOthers(t *testing.T) {
 func TestAJudgeThatKeepsFailingEndsTheRun(t *testing.T) {
 	polys, kalshis := manyPairs(12)
 	judge := &failingJudge{fails: func(n int) bool { return n > 1 }}
-	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Judge: judge})
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Judge: judge})
 	if err == nil || !strings.Contains(err.Error(), "5 times in a row") || judge.asked != 1+judgeGivesUpAfter {
 		t.Fatalf("error %v after %d questions", err, judge.asked)
 	}
@@ -221,13 +221,13 @@ func TestAJudgeThatIsDownOrAStopSignalLosesNoStoredAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	whole, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers})
+	whole, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Answers: answers})
 	if err != nil || len(whole.Rows) != 6 {
 		t.Fatalf("without a judge: %d rows, error %v", len(whole.Rows), err)
 	}
 
 	down := &alwaysDown{}
-	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: down})
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Answers: answers, Judge: down})
 	if err == nil || !strings.Contains(err.Error(), "5 times in a row") || down.asked != judgeGivesUpAfter {
 		t.Fatalf("error %v after %d questions", err, down.asked)
 	}
@@ -240,7 +240,7 @@ func TestAJudgeThatIsDownOrAStopSignalLosesNoStoredAnswer(t *testing.T) {
 
 	stopped, stop := context.WithCancel(context.Background())
 	stop()
-	result, err = Run(stopped, Input{Polys: polys, Kalshis: kalshis, Answers: answers, Judge: failIfAsked{t}})
+	result, err = Run(stopped, Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Answers: answers, Judge: failIfAsked{t}})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error %v, want the stop", err)
 	}
@@ -254,7 +254,7 @@ func TestAJudgeThatIsDownOrAStopSignalLosesNoStoredAnswer(t *testing.T) {
 func TestFailuresCountOnlyInARow(t *testing.T) {
 	polys, kalshis := manyPairs(12)
 	judge := &failingJudge{fails: func(n int) bool { return n%2 == 0 }}
-	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Judge: judge})
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Judge: judge})
 	if err != nil {
 		t.Fatalf("%v after %d questions", err, judge.asked)
 	}
@@ -339,8 +339,8 @@ func TestAMarketThatIsKeptShutIsNoQuestionForAJudge(t *testing.T) {
 	if waiting := run(t, polys, kalshis).Waiting; len(waiting) != 1 {
 		t.Fatalf("%d candidates for the open market, want 1", len(waiting))
 	}
-	kalshis[0].Ticker = "KXBTC15M-27JUL010359-59"
-	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Judge: failIfAsked{t}})
+	kalshis[0].Ticker = "KXMADEUP15M-27JUL010359-59"
+	result, err := Run(context.Background(), Input{Polys: polys, Kalshis: kalshis, Sealed: madeUpSealed(t), Judge: failIfAsked{t}})
 	if err != nil || len(result.Rows) != 0 || len(result.Waiting) != 0 || result.Asked != 0 {
 		t.Fatalf("%d rows, %d wait, %d asked, error %v", len(result.Rows), len(result.Waiting), result.Asked, err)
 	}
