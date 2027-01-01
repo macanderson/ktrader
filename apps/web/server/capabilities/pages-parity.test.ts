@@ -89,6 +89,11 @@ const PAGES: Record<
     reader: "candidatesPage",
     loader: "app/shepherd/candidates.ts",
   },
+  labResults: {
+    names: ["lab_overview"],
+    reader: "overviewOf",
+    loader: "lib/lab/experiments/load.ts",
+  },
   experiments: {
     names: ["experiments_list"],
     reader: "experimentsPage",

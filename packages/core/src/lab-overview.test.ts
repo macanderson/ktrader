@@ -217,7 +217,7 @@ it("tells as many as it is asked for, and counts all of them", () => {
   expect(told.unused.first).toHaveLength(2)
   expect(told.newest.first).toHaveLength(2)
   expect(told.subjects.all).toBe(12)
-  expect(told.subjects.first).toHaveLength(6)
+  expect(told.subjects.first).toHaveLength(4)
 })
 
 it("puts a withheld result into no group that would tell its verdict", () => {

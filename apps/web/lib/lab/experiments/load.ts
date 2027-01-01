@@ -1,4 +1,5 @@
-/** What the experiments and the changes of the Lab show: what `experiments_list`, `experiment_read` and `changes_list` answer, for the owner as a person. */
+/** What the results, the experiments and the changes of the Lab show: what `lab_overview`, `experiments_list`, `experiment_read` and `changes_list` answer, for the owner as a person. */
+import type { LabOverview } from "@ktrader/core/lab-overview"
 import { type DocumentStore, getDb, getDocuments } from "@ktrader/db"
 
 import { requireViewerPage } from "@/app/owner"
@@ -13,6 +14,7 @@ import {
   type RegistryContext,
   type WholeExperiment,
 } from "@/server/capabilities/experiments-read"
+import { overviewOf } from "@/server/capabilities/lab-overview"
 import type { Answer } from "@/server/http"
 import { logError } from "@/server/log"
 
@@ -20,6 +22,8 @@ import { type ExperimentsAsked, REPEATED } from "./address"
 
 /** Experiments and changes on one page. */
 const MOST = 30
+/** Experiments in each group of the results. */
+const MOST_RESULTS = 12
 
 export interface ChangesAsked {
   before: string | null
@@ -71,6 +75,11 @@ async function told<T>(work: Promise<Answer<T>>): Promise<Told<T>> {
     return NO_ANSWER
   }
 }
+
+export const readLabResults = (
+  context: LabContext
+): Promise<Told<LabOverview>> =>
+  told(overviewOf({ now: context.now, most: MOST_RESULTS }, context))
 
 export const readLabExperiments = (
   { text, subject, status, partOf, before }: ExperimentsAsked,

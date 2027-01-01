@@ -21,11 +21,8 @@ import { omit } from "./rows"
 import { experimentReadings, experiments, experimentSteps } from "./schema"
 import type { Viewer } from "./viewer"
 
-/** Read out of the whole row, because a query that names a column of 0017 fails without it. */
-const planned = (column: "not_before" | "waits_for") =>
-  sql<
-    string | null
-  >`to_jsonb(${sql.identifier("experiments")}) ->> ${sql.raw(`'${column}'`)}`
+/** What migration 0017 added is read out of the whole row: before it, a query that names such a column fails. */
+const WHOLE_ROW = sql`to_jsonb(${sql.identifier("experiments")})`
 
 /** No long text is among them: with all of them the rows are megabytes. */
 const COLUMNS = {
@@ -41,8 +38,8 @@ const COLUMNS = {
   imported: experiments.imported,
   createdTs: experiments.createdTs,
   updatedTs: experiments.updatedTs,
-  notBefore: planned("not_before"),
-  waitsFor: planned("waits_for"),
+  notBefore: sql<string | null>`${WHOLE_ROW} ->> 'not_before'`,
+  waitsFor: sql<string | null>`${WHOLE_ROW} ->> 'waits_for'`,
 }
 
 export interface LabRecord {

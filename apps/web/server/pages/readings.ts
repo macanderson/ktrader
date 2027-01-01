@@ -46,6 +46,7 @@ import {
   readLabChanges,
   readLabExperiment,
   readLabExperiments,
+  readLabResults,
   requestLab,
 } from "@/lib/lab/experiments/load"
 import type { ExperimentsAsked } from "@/lib/lab/experiments/address"
@@ -258,6 +259,12 @@ export const READINGS = {
       orLog("reading the rules on trial")
     )
     return { page }
+  }),
+
+  /** What the research has found so far. Null for an account without it. */
+  labResults: reading(isNothing, async () => {
+    const context = await requestLab()
+    return context && readLabResults(context)
   }),
 
   /** The experiment registry. Null for an account without it. */

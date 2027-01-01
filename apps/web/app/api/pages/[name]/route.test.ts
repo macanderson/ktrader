@@ -108,6 +108,7 @@ it("answers the experiments and the changes, also without a database and for a p
     before: "nowhere",
   }
   for (const [name, asked, told] of [
+    ["labResults", null, { ok: false }],
     ["experiments", none, { ok: false }],
     ["experiment", "sample-exit-65", { ok: false }],
     ["changes", { before: "nowhere" }, { problems: [] }],

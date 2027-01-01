@@ -803,6 +803,23 @@ export const CAPABILITIES = {
   }),
 
   /* The experiment registry: docs/agent.md, "The experiment registry" */
+  lab_overview: capability({
+    title: "Read the state of the research",
+    description:
+      'The research at a glance, as the Results page of the Lab shows it to the owner. Call it first when you plan research or are asked what was found. heldUpAndUnused: what held up and nothing came of yet, the strongest evidence first and never the largest growth. open: what has no answer yet: "decide" has its judge reading and no verdict, then what runs, waits or can begin, with the UTC day it goes on. newest: the last results of every kind. subjects: how many questions each subject has had and how they ended. Each group has "all", how many there are, and "next", what to call to go on. evidence says how a result came about: measured (the lab ran the program), registered (written down before its result) or old_record (nobody knows what was written first). luckAlone is how often luck alone does as well, from 0 to 1, or in words.',
+    needs: "backtest",
+    effect: "read",
+    input: z.strictObject({
+      most: z
+        .int()
+        .min(1)
+        .max(100)
+        .default(5)
+        .describe(
+          "How many experiments of each group, and twice as many subjects. The default is about 2,000 tokens."
+        ),
+    }),
+  }),
   experiments_list: capability({
     title: "List experiments",
     description:

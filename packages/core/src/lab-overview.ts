@@ -150,7 +150,7 @@ export interface LabOverview {
 }
 
 /** As many subjects for each experiment of a group: a subject takes little room. */
-const SUBJECTS_TO_ONE = 3
+const SUBJECTS_TO_ONE = 2
 
 const IS_DAY = /^\d{4}-\d{2}-\d{2}$/
 
