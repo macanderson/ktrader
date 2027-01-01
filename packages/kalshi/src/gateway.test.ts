@@ -880,6 +880,9 @@ describe("placing", () => {
     const elsewhere = await gateway.place(request({ ticker: B }))
     expect(elsewhere.status).toBe("resting")
     expect(gateway.reachOf(elsewhere.clientId)).toBe("answered")
+    expect(gateway.exchangeTsOf(elsewhere.clientId)).toBeGreaterThanOrEqual(
+      elsewhere.createdTs
+    )
     expect(latest(first.clientId)).toBeUndefined()
     expect((await answered).status).toBe("resting")
     expect((await second).status).toBe("resting")
@@ -912,7 +915,7 @@ describe("placing", () => {
 
 describe("a lost answer", () => {
   it("is made up for by the socket", async () => {
-    const { gateway, exchange, request, entry, created } = await setUp()
+    const { gateway, exchange, request, entry, created, clock } = await setUp()
     exchange.trouble(CREATE, { kind: "answer lost" }, 2)
     const waiting = await gateway.place(request())
     expect(waiting).toMatchObject({ status: "resting", error: null })
@@ -920,6 +923,12 @@ describe("a lost answer", () => {
     const bought = await gateway.place(entry(200, { ticker: B }))
     expect(bought).toMatchObject({ status: "filled", filledQty: 200 })
     expect(created()).toBe(2)
+    // The stream says when Kalshi took them in, too.
+    for (const order of [waiting, bought]) {
+      const takenTs = gateway.exchangeTsOf(order.clientId) ?? 0
+      expect(takenTs).toBeGreaterThanOrEqual(order.createdTs)
+      expect(takenTs).toBeLessThanOrEqual(clock.now())
+    }
   })
 
   it("is made up for by the lists when the socket says nothing either", async () => {
@@ -967,6 +976,8 @@ describe("a lost answer", () => {
     // What measures the delays has to tell these apart from what Kalshi answered.
     expect(gateway.reachOf(lost.clientId)).toBe("sent")
     expect(gateway.reachOf(next.clientId)).toBe("kept")
+    for (const { clientId } of [lost, next])
+      expect(gateway.exchangeTsOf(clientId)).toBeNull()
     const elsewhere = await gateway.place(request({ ticker: B }))
     expect(elsewhere.status).toBe("resting")
     // Getting out has to stay possible.

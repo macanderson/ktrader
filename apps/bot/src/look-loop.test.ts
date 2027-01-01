@@ -108,6 +108,52 @@ describe("the look loop", () => {
     expect(state.most).toBe(1)
   })
 
+  it("tells when a look would have begun, and begins none", async () => {
+    const { loop, looks, state, step, pass } = loopWith()
+    const told: number[] = []
+    const ask = (): void => {
+      loop.wouldLook(() => told.push(step.now() - OPEN))
+    }
+    await pass(5)
+    // Right after a look there is a short pause.
+    ask()
+    await pass(95)
+    expect(told).toEqual([20])
+    ask()
+    await pass(0)
+    expect(told).toEqual([20, 100])
+    await pass(150)
+    expect(looks).toEqual([0, 250])
+    // During a look the next one has to wait for its end.
+    state.takesMs = 60
+    await pass(250)
+    ask()
+    await pass(60)
+    expect(told).toEqual([20, 100, 560])
+    expect(looks).toEqual([0, 250, 500])
+  })
+
+  it("takes the look that begins anyway for the one that a price would have got", async () => {
+    const { loop, looks, state, step, pass } = loopWith()
+    const told: number[] = []
+    const ask = (): void => {
+      loop.wouldLook(() => told.push(step.now() - OPEN))
+    }
+    await pass(5)
+    ask()
+    loop.wake()
+    state.takesMs = 30
+    await pass(20)
+    expect(looks).toEqual([0, 20])
+    expect(told).toEqual([20])
+    // What is left over from the pause before answers nobody too early.
+    ask()
+    await pass(24)
+    expect(told).toEqual([20])
+    await pass(1)
+    expect(told).toEqual([20, 50])
+  })
+
   it("looks at the exact end of a turn", async () => {
     const { looks, pass } = loopWith((ts) =>
       ts < OPEN + 333 ? OPEN + 333 : null

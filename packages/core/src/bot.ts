@@ -1387,15 +1387,20 @@ export type SignalLine =
 
 /**
  * When an order went out, by the bot's clock in whole milliseconds. What nobody can tell
- * is left out. `records/order-delay.ts` makes the seconds of a day out of it.
+ * is left out. `records/order-delay.ts` makes the seconds of a day out of it, and
+ * `records/reaction.ts` the time that the bot needs to react.
  */
 export interface OrderLineTimes {
   /** The moment that the index reading behind the odds describes. */
   indexTs?: number
   /** When the bot heard that reading. */
   indexHeardTs?: number
+  /** When the look began that decided it. Left out for a sale, which takes a shorter way. */
+  lookTs?: number
   /** When the order was handed to the place to trade. */
   sentTs: number
+  /** When the exchange says it took the order in. That is its own clock, which the bot's follows. */
+  exchangeTs?: number
   /** When the exchange had answered. */
   answeredTs?: number
 }

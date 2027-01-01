@@ -65,7 +65,13 @@ import {
 } from "./plain"
 import { changesForAgent } from "./sealed-changes"
 import { readChanges } from "./store"
-import { plainDelayDay, plainSpeed, plainTiming, signalTiming } from "./timings"
+import {
+  plainDelayDay,
+  plainReaction,
+  plainSpeed,
+  plainTiming,
+  signalTiming,
+} from "./timings"
 import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
@@ -389,6 +395,7 @@ export const recordReaders: Pick<
     if (!answer.ok) return answer
     return yes({
       time: at(now),
+      reaction: plainReaction(answer.value.reaction),
       days: answer.value.days.map(plainDelayDay),
       readToTheFirstDay: answer.value.isWhole,
     })

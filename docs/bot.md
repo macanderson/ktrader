@@ -883,7 +883,32 @@ was over only after a restart. `bot_delays` gives the middle and the slowest ten
 `heard` is what the bot can make shorter. The rest of `tick` is the age of a reading when it
 arrives, and a rule that decides at the end of a minute goes by the newest one that is there.
 
-An agent reads them with `bot_status` and `timings`: every step of the last 24 hours, and for
+**How fast it would react to an exchange.** `reaction` of `bot_delays` is the time from hearing a
+price of Kraken or Bitstamp until Kalshi took in an order that such a price would cause: the
+middle, the slowest tenth, the parts, and `not enough yet` below 20 samples or 20 orders. No rule
+starts from such a price, so nothing shows the whole way, and no order is made up for it.
+`packages/core/src/records/reaction.ts` joins two halves that are measured where they happen, and
+says what is not in it.
+
+- _Until a look_: every 37 seconds one real price is timed until a look of the bot would have
+  begun, had it called for one (`LookLoop.wouldLook`), and how late the thread was just before
+  (`apps/bot/src/frame-times.ts`). No look is started or moved. The samples go along with the
+  turns in `turns/<hour>.json`, so they cost no save of their own, and only while a run is on.
+- _From the look to Kalshi_: `lookTs` and `exchangeTs` in the `times` of each `order` line.
+  `exchangeTs` is `ts_ms` of Kalshi's answer, the moment at which its matching engine took the
+  order in, or what its stream says while the answer is still out. Sales are left out: they do
+  not wait for the log. On paper no exchange takes anything in, so only a bot with real money
+  gets the whole number.
+- _Limits_: `atLeast` and `atMost` hold however slow looks and slow orders go together, and
+  whatever the clocks say, because they go by when the order left and when its answer was here.
+
+**The clocks.** The bot goes by Kalshi's time (`apps/bot/src/clock.ts`), and each sample notes how
+far that was from the server's clock. How far a server's clock is from the true time nobody in the
+container can ask. `chronyc tracking` says it in a shell on the server itself, for the bot's server
+and for each recorder alike: `System time` is the error now, `Root dispersion` plus half of
+`Root delay` the most that it can be.
+
+An agent reads the steps with `bot_status` and `timings`: every step of the last 24 hours, and for
 each of `status.turns` the age of the price, how far the index was behind it, and their sum,
 the age of the index. `bot_history` has the same beside each signal, with the price it saw
 (`apps/web/server/capabilities/timings.ts`). `older` leads to older orders of
@@ -1811,6 +1836,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
 | `order-delay.test.ts`             | The way from an index reading to its order: in the log, in the counts, and without a change to any order          |
+| `frame-times.test.ts`             | The samples of the reaction time: taken from real prices of a run, and without a change to any order              |
 | `sent-dates.test.ts`              | How long ago an order left once the clock was set back: orders in a minute, a lost answer, an order that waits    |
 | `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |

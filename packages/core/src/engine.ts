@@ -147,6 +147,8 @@ export interface OrderGateway {
   place(request: OrderRequest): Promise<Order>
   /** How far an order placed here got. For the measuring of delays alone. A stand-in may leave it out: then every order counts as answered. */
   reachOf?(clientId: string): OrderReach
+  /** When the exchange says it took in an order placed here, by its own clock. For the measuring of delays alone. Null as long as it has not said so. Left out on paper, where no exchange hears of it. */
+  exchangeTsOf?(clientId: string): number | null
   /** Keeps a waiting order alive until `expiresTs`. Resolves with the order as it is afterwards. One that could not be renewed ends on time. */
   renew(order: Pick<Order, "clientId">, expiresTs: number): Promise<Order>
   cancel(order: Pick<Order, "clientId" | "orderId" | "ticker">): Promise<void>

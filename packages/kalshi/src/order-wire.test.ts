@@ -111,11 +111,20 @@ describe("Kalshi's answer to an order", () => {
       orderId: "k-1",
       filledQty: 250,
       isOpen: true,
+      exchangeTs: 1_799_168_460_123,
     })
     const over = { ...body, remaining_count: "0.00" }
     expect(verdict(201, over)).toMatchObject({ filledQty: 250, isOpen: false })
     const { client_order_id: _, ...nameless } = over
     expect(verdict(201, nameless)).toMatchObject({ kind: "accepted" })
+  })
+
+  it("is accepted just as well when its time is missing or damaged", () => {
+    for (const ts_ms of [undefined, null, "soon", -1, 0.5, 1e300])
+      expect(verdict(201, { ...body, ts_ms })).toEqual({
+        ...{ kind: "accepted", orderId: "k-1", filledQty: 250, isOpen: true },
+        exchangeTs: null,
+      })
   })
 
   it("leaves it open whether the order exists", () => {

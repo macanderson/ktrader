@@ -8,8 +8,14 @@ import type {
   SignalCost,
   SignalEntry,
 } from "@ktrader/core"
-import type { DelayDay, DelayOf } from "@ktrader/core/records/order-delay"
+import type {
+  DelayDay,
+  DelayOf,
+  TimeOf,
+} from "@ktrader/core/records/order-delay"
 import { delayOf } from "@ktrader/core/records/order-delay"
+import { FEWEST } from "@ktrader/core/records/reaction"
+import type { Reaction } from "@ktrader/core/records/reaction"
 import { SPEED_KEYS } from "@ktrader/core/records/speed"
 import type { SpeedReport } from "@ktrader/core/records/speed"
 
@@ -69,6 +75,43 @@ const plainDelay = (delay: DelayOf | null) =>
     middleMs: delay.middleMs,
     slowestTenthMs: delay.slowMs,
   }
+
+const plainPair = ({
+  middleMs,
+  slowMs,
+}: Pick<TimeOf, "middleMs" | "slowMs">) => ({
+  middleMs,
+  slowestTenthMs: slowMs,
+})
+const plainTimes = (times: TimeOf | null) =>
+  times && { times: times.count, ...plainPair(times) }
+
+/** `reaction` of `bot_delays`. What is in it and what is not: `packages/core/src/records/reaction.ts`. */
+export function plainReaction(
+  reaction: Reaction & { sinceTs: number }
+): Record<string, unknown> {
+  const { frames, orders, whole, parts } = reaction
+  return {
+    state: whole ? "measured" : "not enough yet",
+    since: at(reaction.sinceTs),
+    pricesTimed: frames,
+    ordersTimed: orders,
+    fewestOfEach: FEWEST,
+    ...(whole && {
+      ...plainPair(whole),
+      atLeast: plainPair(whole.atLeast),
+      atMost: plainPair(whole.atMost),
+    }),
+    parts: {
+      threadBusy: plainTimes(parts.threadLate),
+      waitForLook: plainTimes(parts.waitForLook),
+      lookToOrder: plainTimes(parts.lookToOrder),
+      orderToKalshi: plainTimes(parts.orderToExchange),
+    },
+    ordersWithATimeThatCannotBe: reaction.misdated,
+    kalshiClockAheadOfServerMs: reaction.clockGapMs,
+  }
+}
 
 /** One day of `bot_delays`. */
 export const plainDelayDay = (one: DelayDay) => ({

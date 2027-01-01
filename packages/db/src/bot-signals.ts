@@ -150,7 +150,9 @@ const isSent = shape<
 const isOrderTimes = shape<OrderLineTimes>({
   indexTs: orMissing(isMoment),
   indexHeardTs: orMissing(isMoment),
+  lookTs: orMissing(isMoment),
   sentTs: isMoment,
+  exchangeTs: orMissing(isMoment),
   answeredTs: orMissing(isMoment),
 })
 

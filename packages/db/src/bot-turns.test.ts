@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import { memoryStore } from "./blob"
 import type { BotOwner } from "./bot-owner"
-import { mergeTurns, readTurns, turnHourOf, turnsKeptSince } from "./bot-turns"
+import {
+  mergeTurns,
+  readFrames,
+  readTurns,
+  turnHourOf,
+  turnsKeptSince,
+} from "./bot-turns"
 import type { RunTurn } from "./bot-turns"
 
 const OWNER: BotOwner = { userId: "owner", role: "owner" }
@@ -61,5 +67,32 @@ describe("the kept turns", () => {
     expect(
       await readTurns(store, OWNER, { fromTs: DAY, toTs: DAY + 2 * HOUR })
     ).toEqual([turn({ turn: DAY + 60_000 })])
+  })
+
+  it("have the samples of the reaction time beside them, and neither is in the way of the other", async () => {
+    const store = memoryStore()
+    const ALL = { fromTs: DAY, toTs: DAY + HOUR }
+    const frame = (ts: number, waitMs: number) => ({
+      ...{ ts, lateMs: 1, waitMs, clockGapMs: -4 },
+    })
+    const [first, second] = [frame(DAY + 5, 20), frame(DAY + 37_005, 0.4)]
+    const once = mergeTurns(NONE, [turn()], [first])
+    const both = mergeTurns(once, [turn({ leg: "a" })], [first, second])
+    await turnHourOf(OWNER, DAY).save(store, both)
+    expect(await readFrames(store, OWNER, ALL)).toEqual([
+      first,
+      { ...second, waitMs: 0 },
+    ])
+    expect(await readTurns(store, OWNER, ALL)).toHaveLength(2)
+    expect(
+      await readFrames(store, OWNER, { ...ALL, fromTs: DAY + 6 })
+    ).toHaveLength(1)
+    // A bot from before them writes none, and its hours read as before.
+    expect(mergeTurns(NONE, [turn()])).not.toHaveProperty("frames")
+    for (const frames of ["none", null, [1], { soon: [1, 2, 3], 5: [1, -2] }]) {
+      await turnHourOf(OWNER, DAY).save(store, { ...both, frames })
+      expect(await readFrames(store, OWNER, ALL)).toEqual([])
+      expect(await readTurns(store, OWNER, ALL)).toHaveLength(2)
+    }
   })
 })

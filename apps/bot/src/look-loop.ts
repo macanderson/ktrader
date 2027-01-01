@@ -19,6 +19,11 @@ const LOOK_GAP_MS = 20
 export interface LookLoop {
   /** Something happened that is worth a look. */
   wake(): void
+  /**
+   * Calls back at the moment when a look would have begun, had something called for one now.
+   * For measuring alone: it starts no look and moves none. What it calls may not throw.
+   */
+  wouldLook(begins: () => void): void
   /** Looks until `isOver`. */
   run(): Promise<void>
 }
@@ -37,6 +42,30 @@ export function lookLoop(options: LookLoopOptions): LookLoop {
   let isWanted = false
   /** Set while the loop waits for its next look. */
   let hurry: (() => void) | null = null
+  /** Who waits to hear when a look would have begun. */
+  let asking: (() => void)[] = []
+  /** Set while the loop waits for its next look: finds that moment. */
+  let find: (() => void) | null = null
+
+  const answer = (): void => {
+    const all = asking
+    asking = []
+    for (const begins of all) begins()
+  }
+  /** Goes the way of `hurry`, beside it. */
+  const finder = (started: number): (() => void) => {
+    const look = (): void => {
+      // One that is left over from an earlier pause says nothing about this one.
+      if (find !== mine) return
+      answer()
+    }
+    const mine = (): void => {
+      const leftMs = Math.min(started + LOOK_GAP_MS - clock.now(), LOOK_GAP_MS)
+      if (leftMs > 0) clock.after(leftMs, look)
+      else setImmediate(look)
+    }
+    return mine
+  }
 
   const pause = (started: number): Promise<void> =>
     new Promise((resolve) => {
@@ -65,6 +94,8 @@ export function lookLoop(options: LookLoopOptions): LookLoop {
         }
       }
       if (isWanted) hurry()
+      find = finder(started)
+      if (asking.length > 0) find()
     })
 
   return {
@@ -72,10 +103,17 @@ export function lookLoop(options: LookLoopOptions): LookLoop {
       isWanted = true
       hurry?.()
     },
+    wouldLook(begins) {
+      asking.push(begins)
+      find?.()
+    },
     async run() {
       while (!isOver()) {
         isWanted = false
         const started = clock.now()
+        // A look that begins anyway is the one that it would have been.
+        find = null
+        answer()
         await look(started)
         if (isOver()) return
         await pause(started)

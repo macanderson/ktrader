@@ -462,6 +462,10 @@ export class KalshiGateway implements OrderGateway {
       : "answered"
   }
 
+  exchangeTsOf(clientId: string): number | null {
+    return this.log.get(clientId)?.exchangeTs ?? null
+  }
+
   private async send(request: OrderRequest): Promise<Order> {
     const { ticker, clientId, reduceOnly } = request
     const { graceMs } = this.timing
@@ -495,6 +499,7 @@ export class KalshiGateway implements OrderGateway {
     const verdict = verdictOn(answer, clientId)
     switch (verdict.kind) {
       case "accepted":
+        record.exchangeTs = verdict.exchangeTs ?? record.exchangeTs
         this.log.learn(record, verdict)
         break
       case "refused":
@@ -889,13 +894,21 @@ export class KalshiGateway implements OrderGateway {
     if (this.isElsewhere(row)) return
     // Only our own are read in full. Others may look like anything.
     const record = this.log.find(orderNameFrom(row))
-    if (record) this.log.learn(record, orderReportFrom(row))
+    if (!record) return
+    const report = orderReportFrom(row)
+    // The stream can be faster than the answer to the order, whose time counts more.
+    record.exchangeTs ??= report.createdTs
+    this.log.learn(record, report)
   }
 
   private takeFill(row: Row): void {
     if (this.isElsewhere(row)) return
     const record = this.log.find(orderNameFrom(row))
-    if (record) this.log.fill(record, fillReportFrom(row))
+    if (!record) return
+    const fill = fillReportFrom(row)
+    // One that took what was offered did so as it came in. One that waited came in earlier.
+    if (!fill.maker) record.exchangeTs ??= fill.ts
+    this.log.fill(record, fill)
   }
 
   // Looking things up
