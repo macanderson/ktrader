@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -156,7 +156,7 @@ const days = daysFrom(2, 22)
 /** One batch for most of the tests: it takes seconds. */
 let first: JudgeLine[]
 // A batch is some 25 runs of a program in a process of its own.
-vi.setConfig({ testTimeout: 60_000 })
+vi.setConfig({ testTimeout: 180_000 })
 beforeAll(async () => {
   const store = memoryStore()
   const shards = []
@@ -365,6 +365,39 @@ describe("the first reading", () => {
       ).rejects.toThrow("This machine")
   })
 
+  it("holds no single failed start against a program", async () => {
+    const path = join(folder, "once.sh")
+    const count = join(folder, "once")
+    // The start number `at` fails, and all others go on.
+    const failing = (at: number): string[] => {
+      writeFileSync(count, "0")
+      writeFileSync(
+        path,
+        `n=$(($(cat ${count}) + 1)); echo $n > ${count}; [ "$n" -ne ${at.toString()} ] && exec "$@"`
+      )
+      return ["sh", path]
+    }
+    await readNow({ ...base, wrap: failing(-1) }, ["leader"], days)
+    const starts = Number(readFileSync(count, "utf8"))
+    // The last start checks the machine, and the one before it asks whether the candidate does the same twice.
+    await expect(
+      readNow({ ...base, wrap: failing(starts - 1) }, ["leader"], days)
+    ).rejects.toThrow("same start")
+  })
+
+  it("asks an earlier start only up to the last day that is shared", async () => {
+    // Its later days are not saved.
+    const open = started(base.now, ["leader"], daysFrom(20, 40))
+    const setup = {
+      ...base,
+      now: FIRST + 70 * DAY,
+      lines: [...base.lines, open],
+    }
+    expect(
+      readingIn(await readNow(setup, ["trailer"], days)).results[0]?.word
+    ).toBe("not passed")
+  })
+
   it("finds the family of one that idles until the other's days begin", async () => {
     // Started on the shared days alone it would do nothing at all.
     const setup = {
@@ -503,6 +536,7 @@ describe("the seals", () => {
     const text = [
       row("KXBTC15M-A", Date.UTC(2026, 11, 5)),
       row("KXBTC15M-B", Date.UTC(2026, 11, 20)),
+      row("KXBTC15M-C", Date.UTC(2026, 11, 6)),
       row("GOOD-1", Date.UTC(2026, 11, 20)),
     ].join("\n")
     expect(valuesIn(text, base).map(({ ticker }) => ticker)).toEqual([

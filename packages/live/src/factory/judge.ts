@@ -201,6 +201,14 @@ export async function readStarted(
     const word = read.words.get(id) ?? "broken"
     // Who acts by chance or by the clock would escape the question of its family.
     const moves = await movesOn(setup, one, days)
+    if (moves.hasEnded !== read.ended.has(id)) {
+      // Once is no proof against a program: a machine fails now and then.
+      if (!(await movesOn(setup, one, days)).hasEnded)
+        throw new Error(
+          `${id} ended on the way in one of three runs, so nothing is said. Do the same start again.`
+        )
+      moves.hasEnded = true
+    }
     const isSteady = isSame(moments, during(moves, days))
     if (await isOfFamily(setup, one, moves, days, others)) {
       refuse(id, "It may not read these days.", true)
@@ -209,7 +217,7 @@ export async function readStarted(
     others.push({ frozen: one, days })
     results.push({
       id,
-      word: isSteady ? word : "broken",
+      word: isSteady && !moves.hasEnded ? word : "broken",
       sees: couldSee((pace.trades / pace.days) * days.length),
     })
   }

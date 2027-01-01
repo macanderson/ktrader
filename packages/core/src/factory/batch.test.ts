@@ -121,6 +121,10 @@ describe("a batch of programs", () => {
     expect(numbers["candidate: honest"]?.error).toContain("than it said")
     const thin = { ...run, trades: markets.slice(0, 40), candidates: [honest] }
     expect(() => readBatch(thin)).toThrow(ThinDays)
+    const other = markets.map((one) => ({ ...one, kind: "other" as const }))
+    expect(() =>
+      readBatch({ ...run, trades: other, candidates: [honest] })
+    ).toThrow(ThinDays)
   })
 
   it("counts only what opened in the days that are read", () => {

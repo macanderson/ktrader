@@ -179,6 +179,19 @@ describe("the book", () => {
     )
   })
 
+  it("holds a second refusal, after the days were read, above the first", () => {
+    const [started] = reading(2, daysFrom(0), { a: "passed" })
+    const no = (at: number, hasRead: boolean): JudgeLine => ({
+      ...{ ...head, at, of: started.at, id: "a", why: "", hasRead },
+      kind: "refused",
+    })
+    const lines = [...frozen, started, no(3, false), no(4, true)]
+    expect(triesOn(lines, daysFrom(0))).toBe(1)
+    expect(readingProblem(lines, "a", daysFrom(0), settings)).toContain(
+      "has read"
+    )
+  })
+
   it("takes no replay for a result", () => {
     const lines: JudgeLine[] = [
       ...frozen,

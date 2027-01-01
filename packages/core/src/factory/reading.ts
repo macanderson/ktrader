@@ -60,6 +60,8 @@ export interface ItemReading {
   numbers: ReadingNumbers
   /** Of a broken one: those until it broke. */
   trades: BacktestTrade[]
+  /** Its program ended or broke the rules of the pipe, which a failing machine looks like too. */
+  hasEnded?: boolean
 }
 
 /**
@@ -80,6 +82,8 @@ export function statedRate(tries: number, days: number): number {
  * Why it is asked. A program sees its own results, so it can bet until it is ahead and then stop, or go on with
  * crumbs. Its result is then the best moment of a walk and no longer its end. Measured against the risk of all
  * the days, the best moment clears the bar hardly more often than an end does, whatever the program goes by.
+ * What gets round it: to hold both sides of a bet once it is ahead, which looks like risk and is none. Without
+ * costs 5% of worthless ones pass so where 3% are stated, and with 2 cents a contract none.
  */
 export function steadiness(
   trades: readonly BacktestTrade[],
@@ -169,7 +173,10 @@ export function readItem(
     const seen = error.trades.filter(
       ({ ticker }) => (opened.get(ticker) ?? 0) >= from
     )
-    return { word: "broken", numbers: { error: error.message }, trades: seen }
+    return {
+      ...{ word: "broken", numbers: { error: error.message }, trades: seen },
+      hasEnded: true,
+    }
   }
   const counted = days.trades.filter(({ openTs }) => openTs >= from)
   if (most !== undefined && mostInRound(counted, trades) > most) {

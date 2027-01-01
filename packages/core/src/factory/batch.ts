@@ -62,9 +62,11 @@ export interface BatchReading {
   numbers: Record<string, ReadingNumbers>
   /** What each candidate bought in this very reading, until it broke if it did. Never for the ledger. */
   moments: Map<string, Set<string>>
+  /** The candidates whose program ended on the way: `ItemReading.hasEnded`. */
+  ended: ReadonlySet<string>
 }
 
-/** The days say too little for a batch, whoever is read on them. No candidate has run by then. */
+/** The days or their markets say too little for a batch, whoever is read on them. No candidate has run by then. */
 export class ThinDays extends Error {
   override name = "ThinDays"
 }
@@ -80,7 +82,10 @@ function plantRule(
   at: number,
   count: number
 ): Rule {
-  if (kind === "other") throw new Error("No rule trades markets of this kind.")
+  if (kind === "other")
+    throw new ThinDays(
+      "No rule trades markets of this kind, so nothing can be planted."
+    )
   const life = (closeTs - openTs) / 1_000
   // The first tenth of its life a contract has hardly moved, and in the last one few prices are in reach.
   const left = (part: number): number =>
@@ -199,6 +204,7 @@ export function readBatch(input: ReadBatchInput): BatchReading {
   const words = new Map<string, Word>()
   const numbers: BatchReading["numbers"] = {}
   const moments: BatchReading["moments"] = new Map()
+  const ended = new Set<string>()
   for (const item of items) {
     const own = "rule" in item ? undefined : byId.get(item.program)
     const start =
@@ -222,7 +228,9 @@ export function readBatch(input: ReadBatchInput): BatchReading {
     words.set(item.id, read.word)
     numbers[item.id] = read.numbers
     const name = real.get(item.id)
-    if (name !== undefined) moments.set(name, momentsOf(read.trades))
+    if (name === undefined) continue
+    moments.set(name, momentsOf(read.trades))
+    if (read.hasEnded) ended.add(name)
   }
   const check = checkBatch(key, words, {
     at,
@@ -235,6 +243,7 @@ export function readBatch(input: ReadBatchInput): BatchReading {
     tries,
     check,
     moments,
+    ended,
     words: new Map(
       [...real].map(([id, name]) => [name, words.get(id) ?? "broken"])
     ),

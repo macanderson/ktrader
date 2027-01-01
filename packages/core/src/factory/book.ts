@@ -285,14 +285,21 @@ function openingsOn(
     if (started.kind !== "started") return []
     if (!started.days.some((day) => asked.has(day))) return []
     const reading = readingsIn(lines).find(({ of }) => of === started.at)
-    const hasWord = new Set(reading?.results.map(({ id }) => id))
+    const hasRead = new Set([
+      ...(reading?.results.map(({ id }) => id) ?? []),
+      ...lines.flatMap((line) =>
+        line.kind === "refused" && line.of === started.at && line.hasRead
+          ? [line.id]
+          : []
+      ),
+    ])
     // Who was refused and read after all, by a second job or when its variable was there, has read.
     const never = new Set(
       lines.flatMap((line) =>
         line.kind === "refused" &&
         line.of === started.at &&
         !line.hasRead &&
-        !hasWord.has(line.id)
+        !hasRead.has(line.id)
           ? [line.id]
           : []
       )

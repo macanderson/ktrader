@@ -46,8 +46,12 @@ export const runOn = (
     orders: frozen.orders,
   })
 
-/** What a program bought, by the UTC day that the market opened on. Of one that broke: until then. */
-export type Moves = ReadonlyMap<number, ReadonlySet<string>>
+/** What a program did in one run. */
+export interface Moves {
+  /** What it bought, by the UTC day that the market opened on. Of one that ended on the way: until then. */
+  on: ReadonlyMap<number, ReadonlySet<string>>
+  hasEnded: boolean
+}
 
 export async function movesOn(
   setup: JudgeSetup,
@@ -56,11 +60,13 @@ export async function movesOn(
 ): Promise<Moves> {
   const found = await daysFor(setup, frozen, days)
   let trades: ProgramRun["trades"]
+  let hasEnded = false
   try {
     trades = runOn(setup, frozen, found, days.length).trades
   } catch (error) {
     if (!(error instanceof ProgramError)) throw error
     trades = error.trades
+    hasEnded = true
   }
   const of = (from: number): Set<string> => {
     const open = new Set(
@@ -70,14 +76,14 @@ export async function movesOn(
     )
     return momentsOf(trades.filter(({ ticker }) => open.has(ticker)))
   }
-  return new Map(days.map((day) => [day, of(day)]))
+  return { on: new Map(days.map((day) => [day, of(day)])), hasEnded }
 }
 
 export const during = (
-  moves: Moves,
+  { on }: Moves,
   days: readonly number[]
 ): ReadonlySet<string> =>
-  new Set(days.flatMap((day) => [...(moves.get(day) ?? [])]))
+  new Set(days.flatMap((day) => [...(on.get(day) ?? [])]))
 
 /** One reading that somebody had. */
 export interface Seen {
@@ -102,12 +108,14 @@ export async function isOfFamily(
     if (!other.trades.some((series) => one.trades.includes(series))) continue
     const shared = days.filter((day) => theirs.includes(day))
     if (shared.length === 0) continue
+    // What it did after the last shared day says nothing, and those days may not be saved yet.
+    const until = theirs.filter((day) => day <= Math.max(...shared))
     // It was started there and refused: a day that is shut was read by nobody.
-    if (sealedFor(setup, other, theirs) !== null) continue
+    if (sealedFor(setup, other, until) !== null) continue
     const own = { key: one.key, moments: during(moves, shared) }
     const its = {
       key: other.key,
-      moments: during(await movesOn(setup, other, theirs), shared),
+      moments: during(await movesOn(setup, other, until), shared),
     }
     if (isFamily(own, its)) return true
   }

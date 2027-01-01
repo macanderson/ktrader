@@ -135,7 +135,8 @@ export function valuesIn(
     if (line === "") return []
     const row = JSON.parse(line) as ToldValues
     const { ticker, ts } = row
-    const market = { ticker, openTs: ts, closeTs: ts }
+    // A row of the very moment that the seal begins is shut.
+    const market = { ticker, openTs: ts, closeTs: ts + 1 }
     return sealProblem([market], seals, ran) === null ? [row] : []
   })
 }
