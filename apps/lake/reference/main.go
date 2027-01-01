@@ -157,6 +157,9 @@ func record(set settings) error {
 		log.Printf("kalshi made %s wait %s: %d %s", path, wait.Round(time.Millisecond), status, why)
 	}
 	health := &report{r: r, bucket: bucket, behind: 30 * time.Minute}
+	if set.live > 0 {
+		health.games = games
+	}
 	server := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", set.port), Handler: health.pages(ctx), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
@@ -187,18 +190,8 @@ func record(set settings) error {
 	})
 	loop(time.Minute, "whole lists", r.wholeRound)
 	if set.live > 0 {
-		running.Go(func() {
-			for ctx.Err() == nil && games.fill(ctx) != nil && sleep(ctx, time.Minute) {
-			}
-			for ctx.Err() == nil {
-				if err := games.round(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("live data: %v", err)
-				}
-				if !sleep(ctx, time.Second) {
-					return
-				}
-			}
-		})
+		loop(time.Minute, "games in play", games.fillRound)
+		loop(time.Second, "live data", games.round)
 	}
 	loop(10*time.Second, "files", func(context.Context) error { return r.out.rotate(time.Now().UnixNano(), false) })
 
