@@ -496,17 +496,20 @@ describe("the seals", () => {
   it("shut what the list names, and by the whole day before one is opened", () => {
     const from = Date.UTC(2026, 11, 31, 21)
     const list: Seal[] = [
-      { series: ["KXEURUSD15M"], from, countsFrom: null, test: "fx" },
+      { series: ["KXMADEUP15M"], from, countsFrom: null, test: "mine" },
     ]
     const day = Date.UTC(2026, 11, 31)
-    expect(sealedDays(["KXEURUSD15M"], [day], list, none)).toContain("fx")
+    expect(sealedDays(["KXMADEUP15M"], [day], list, none)).toContain("mine")
     expect(
-      sealedDays(["KXEURUSD15M"], [day - DAY], list, new Set(["fx"]))
+      sealedDays(["KXMADEUP15M"], [day - DAY], list, new Set(["mine"]))
     ).toBeNull()
+    const all = [{ ...list[0]!, series: ["KXMADE*"] }]
+    expect(sealedDays(["kxmadeup15m"], [day], all, none)).toContain("mine")
+    expect(sealedDays(["KXMAD15M"], [day], all, none)).toBeNull()
     // Nobody has said from when on they count, so the result alone opens nothing.
     expect(
-      sealedDays(["KXEURUSD15M"], [day + 90 * DAY], list, new Set(["fx"]))
-    ).toContain("fx")
+      sealedDays(["KXMADEUP15M"], [day + 90 * DAY], list, new Set(["mine"]))
+    ).toContain("mine")
     expect(
       sealProblem(markets("KXETH15M-X", from + DAY), list, none)
     ).toBeNull()

@@ -10,6 +10,7 @@ import type { MarketBars } from "../backtest"
 import { seriesOf } from "./program"
 
 export interface Seal {
+  /** With `*` at its end: every series that begins so. */
   series: readonly string[]
   /** Markets that closed later than this are shut. */
   from: number
@@ -31,6 +32,11 @@ export const BITCOIN_SEAL: Seal = {
 const plainSeries = (ticker: string): string =>
   seriesOf(ticker.trim().toUpperCase()).trim()
 
+const isIn = (ticker: string, series: string): boolean =>
+  series.endsWith("*")
+    ? plainSeries(ticker).startsWith(plainSeries(series.slice(0, -1)))
+    : plainSeries(ticker) === plainSeries(series)
+
 /** Why these markets may not be read, in one sentence. Null when they may. */
 export function sealProblem(
   markets: readonly Pick<MarketBars, "ticker" | "openTs" | "closeTs">[],
@@ -40,7 +46,7 @@ export function sealProblem(
   for (const { ticker, openTs, closeTs } of markets)
     for (const { series, from, countsFrom, test } of [BITCOIN_SEAL, ...seals])
       if (
-        series.some((one) => plainSeries(one) === plainSeries(ticker)) &&
+        series.some((one) => isIn(ticker, one)) &&
         // Written so that a moment that is no number is shut.
         !(closeTs <= from) &&
         !(hasRun.has(test) && countsFrom !== null && openTs >= countsFrom)

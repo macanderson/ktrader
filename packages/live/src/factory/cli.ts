@@ -100,6 +100,10 @@ async function work(mode: string, path: string): Promise<void> {
   const job = JSON.parse(readFileSync(path, "utf8")) as Job
   const at = (file: string): string => resolve(dirname(path), file)
   const store = folderStore(at(job.store))
+  if (job.seals.length === 0)
+    throw new Error(
+      "There is no list of sealed series, and that never means that nothing is sealed."
+    )
   const seals = job.seals.map((seal): Seal => ({
     ...seal,
     from: moment(seal.from),
