@@ -38,8 +38,10 @@ request=${1:-}
 [[ $request =~ ^1(\.[A-Za-z0-9+/=]*){4,}$ ]] ||
   refuse "This is no request of lake ask. Send the question with apps/lake/ask/lake."
 IFS=. read -r -a field <<<"$request"
-sql=$(decode "${field[1]}") && purpose=$(decode "${field[2]}") && format=$(decode "${field[3]}") &&
-  database=$(decode "${field[4]}") || refuse "A part of the request is no base64."
+if ! { sql=$(decode "${field[1]}") && purpose=$(decode "${field[2]}") && format=$(decode "${field[3]}") &&
+  database=$(decode "${field[4]}"); }; then
+  refuse "A part of the request is no base64."
+fi
 [[ $format =~ ^[A-Za-z0-9]+$ ]] || refuse "The format has to be a name of ClickHouse, such as TSVWithNames or Parquet."
 [[ $database =~ ^[A-Za-z0-9_]+$ ]] || refuse "The database has to be a name, such as lake."
 arguments=()
@@ -77,5 +79,10 @@ status=0
 
 (($(stat --format %s "$work/answer") <= limit)) ||
   refuse "The answer is larger than $limit bytes. Ask for less: fewer columns, a shorter time, or sums in place of rows."
-((status == 0)) || give 1 "$work/error"
+if ((status != 0)); then
+  # Stopped by the limit above, the program says nothing itself.
+  [[ -s $work/error ]] ||
+    echo "The question ended with $status and no message. It cannot write a file on the server (INTO OUTFILE): the answer comes back to whoever asked." >"$work/error"
+  give 1 "$work/error"
+fi
 give 0 "$work/answer"

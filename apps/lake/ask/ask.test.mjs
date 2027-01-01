@@ -661,6 +661,10 @@ test("a question arrives as it was written, with its parameters, and writes no f
   const file = join(folder, "written.tsv")
   const written = await ask("author", [`SELECT 1 INTO OUTFILE '${file}'`])
   assert.equal(written.code, 1, written.text)
+  assert.match(
+    written.err,
+    /cannot write a file on the server|Cannot open file/
+  )
   assert.ok(
     !existsSync(file) || readFileSync(file).length === 0,
     "INTO OUTFILE wrote a file on the server"

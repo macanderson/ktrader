@@ -64,8 +64,9 @@ trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
   wrong "Say what this read is for: --purpose \"<an issue, plan or run and why>\", 20 characters or more, or LAKE_PURPOSE. Every read is logged with it."
 [[ -z $parquet || -z $format ]] || wrong "--parquet is a format already: leave --format out."
 # ClickHouse's own client lets the format that it was started with win, and it is always started with one here.
+ends_with_format='[[:space:]]FORMAT[[:space:]]+[A-Za-z0-9]+[[:space:];]*$'
 shopt -s nocasematch
-[[ ! $sql =~ [[:space:]]FORMAT[[:space:]]+[A-Za-z0-9]+[[:space:]\;]*$ ]] ||
+[[ ! $sql =~ $ends_with_format ]] ||
   wrong "A FORMAT at the end of the question does nothing here: leave it out and say --format <name>."
 shopt -u nocasematch
 [[ -z $parquet ]] || format=Parquet
@@ -93,7 +94,7 @@ if [[ -d ${LAKE_LOGINS:-/etc/ktrader/login} ]]; then
     "$here/answer.sh" "$request" >"$work/session" || true
   fi
 else
-  command -v aws >/dev/null && command -v session-manager-plugin >/dev/null ||
+  { command -v aws && command -v session-manager-plugin; } >/dev/null ||
     wrong "lake ask needs the AWS CLI and its Session Manager plugin on the path: $here/README.md, \"What a cloud session needs\"."
   region=${AWS_REGION:-us-east-2}
   machine=${LAKE_MACHINE:-$(aws ec2 describe-instances --region "$region" --output text \

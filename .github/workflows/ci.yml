@@ -357,7 +357,7 @@ jobs:
             tf "$root" validate
             tf "$root" test
           done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh .github/checks/tape-*.sh
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh apps/lake/ask/answer.sh apps/lake/ask/lake .github/checks/tape-*.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
 
@@ -438,7 +438,7 @@ jobs:
           go vet ./...
           go test -race ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/past
-  
+
   lake:
     name: The lake turns every recorded line into a row and back
     runs-on: ubuntu-latest
@@ -461,6 +461,8 @@ jobs:
           echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
       - run: node --test "apps/lake/sql/*.test.mjs"
       - run: node --test "apps/lake/door/*.test.mjs"
+      # The ten questions of apps/lake/README.md run here too, on made-up rows.
+      - run: node --test "apps/lake/ask/*.test.mjs"
 
   bot-image:
     name: The bot's image
