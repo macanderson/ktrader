@@ -17,6 +17,7 @@ import {
   type Strategy,
   type StrategyRecord,
   type StrategyVersionRecord,
+  type UnreadableVersion,
   versionRecord,
   type VersionWish,
 } from "@ktrader/core/strategy/record"
@@ -24,7 +25,7 @@ import { readBody } from "@ktrader/core/strategy/upgrade"
 import { and, asc, desc, eq, getTableColumns, type SQL, sql } from "drizzle-orm"
 
 import type { Db } from "./client"
-import { unlessMissing } from "./refusals"
+import { ruleBrokenBy, unlessMissing } from "./refusals"
 import { accountOf } from "./row-owner"
 import { omit } from "./rows"
 import {
@@ -64,12 +65,13 @@ function versionOf(row: StrategyVersionRecord): StrategyVersionRecord {
   return { ...row, body: read.body }
 }
 
-const versionsOf = (
+/** One that cannot be read is told apart, so that it does not take the others with it. */
+async function versionsOf(
   db: Db,
   viewer: Viewer,
   strategyId?: string
-): Promise<StrategyVersionRecord[]> =>
-  db
+): Promise<Pick<StrategyRecord, "versions" | "unreadable">> {
+  const rows = await db
     .select(VERSION)
     .from(strategyVersions)
     .where(
@@ -81,7 +83,15 @@ const versionsOf = (
       )
     )
     .orderBy(asc(strategyVersions.n))
-    .then((rows) => rows.map(versionOf))
+  const versions: StrategyVersionRecord[] = []
+  const unreadable: UnreadableVersion[] = []
+  for (const row of rows) {
+    const read = readBody(row.body)
+    if (read.ok) versions.push({ ...row, body: read.body })
+    else unreadable.push({ ...omit(row, "body"), problems: read.problems })
+  }
+  return { versions, unreadable }
+}
 
 /** Every strategy of the account with its versions, the one made first first. Retired ones too. */
 export const listStrategies = (
@@ -95,13 +105,16 @@ export const listStrategies = (
         .from(strategies)
         .where(strategyIs(viewer))
         .orderBy(asc(strategies.createdTs), asc(strategies.id))
-      const versions = await versionsOf(db, viewer)
-      return rows.map((strategy) => ({
-        ...strategy,
-        versions: versions.filter(
-          ({ strategyId }) => strategyId === strategy.id
-        ),
-      }))
+      const { versions, unreadable } = await versionsOf(db, viewer)
+      return rows.map((strategy) => {
+        const isOfIt = ({ strategyId }: { strategyId: string }) =>
+          strategyId === strategy.id
+        return {
+          ...strategy,
+          versions: versions.filter(isOfIt),
+          unreadable: unreadable.filter(isOfIt),
+        }
+      })
     })()
   )
 
@@ -114,9 +127,7 @@ export const readStrategyRecord = (
   orNoStore(
     (async () => {
       const strategy = await strategyWith(db, viewer, id)
-      return (
-        strategy && { ...strategy, versions: await versionsOf(db, viewer, id) }
-      )
+      return strategy && { ...strategy, ...(await versionsOf(db, viewer, id)) }
     })()
   )
 
@@ -142,6 +153,19 @@ const versionWith = (
     .where(versionIs(viewer, which))
     .then(([found]) => (found ? versionOf(found) : null))
 
+/** Whether there is such a version, also when its body cannot be read. */
+const versionIsThere = async (
+  db: Db,
+  viewer: Viewer,
+  id: string
+): Promise<boolean> =>
+  (
+    await db
+      .select({ id: strategyVersions.id })
+      .from(strategyVersions)
+      .where(versionIs(viewer, eq(strategyVersions.id, id)))
+  ).length > 0
+
 const experimentIsThere = async (
   db: Db,
   { userId }: Viewer,
@@ -164,6 +188,8 @@ export type StrategyRegistered =
   | { registered: false; problem: "id_taken"; strategy: Strategy }
   /** There is no experiment with this `originExperimentId`. */
   | { registered: false; problem: "no_experiment" }
+  /** The id is not lower case with hyphens (`EXPERIMENT_SLUG`). */
+  | { registered: false; problem: "bad_id" }
 
 /** Adds a strategy without a version. */
 export const registerStrategy = (
@@ -194,7 +220,11 @@ export const registerStrategy = (
       if (late)
         return { registered: false, problem: "id_taken", strategy: late }
       throw new Error(`The strategy ${wish.id} was not registered.`)
-    })()
+    })().catch((error: unknown): StrategyRegistered => {
+      if (ruleBrokenBy(error) === "strategies_id")
+        return { registered: false, problem: "bad_id" }
+      throw error
+    })
   )
 
 export type VersionAdded =
@@ -233,11 +263,7 @@ export const addStrategyVersion = (
       if (same) return { added: false, problem: "same_body", version: same }
       if (
         wish.parentVersionId !== null &&
-        !(await versionWith(
-          tx,
-          viewer,
-          eq(strategyVersions.id, wish.parentVersionId)
-        ))
+        !(await versionIsThere(tx, viewer, wish.parentVersionId))
       )
         return { added: false, problem: "no_parent" }
       const [newest] = await tx
@@ -262,7 +288,7 @@ export const addStrategyVersion = (
     })
   )
 
-/** Sets one of the two dates of a version, once. Null when there was nothing to set. */
+/** Sets one of the two dates of a version, once. Null when there was nothing to set. A body that cannot be read throws, and then nothing is set. */
 const setDate = (
   db: Db,
   viewer: Viewer,
@@ -270,12 +296,14 @@ const setDate = (
   dates: { publishedTs: number } | { withdrawnTs: number },
   only: SQL
 ): Promise<StrategyVersionRecord | null> =>
-  db
-    .update(strategyVersions)
-    .set(dates)
-    .where(versionIs(viewer, eq(strategyVersions.id, id), only))
-    .returning(VERSION)
-    .then(([found]) => (found ? versionOf(found) : null))
+  db.transaction(async (tx) => {
+    const [found] = await tx
+      .update(strategyVersions)
+      .set(dates)
+      .where(versionIs(viewer, eq(strategyVersions.id, id), only))
+      .returning(VERSION)
+    return found ? versionOf(found) : null
+  })
 
 export type VersionPublished =
   | { published: true; version: StrategyVersionRecord }
@@ -402,7 +430,7 @@ export const linkExperimentStrategy = (
   orNoStore(
     (async (): Promise<ExperimentLinked> => {
       const { experimentId, versionId, role } = link
-      if (!(await versionWith(db, viewer, eq(strategyVersions.id, versionId))))
+      if (!(await versionIsThere(db, viewer, versionId)))
         return { linked: false, problem: "no_version" }
       if (!(await experimentIsThere(db, viewer, experimentId)))
         return { linked: false, problem: "no_experiment" }

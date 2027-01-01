@@ -1535,7 +1535,7 @@ ALTER TABLE "ktrader"."experiments" ADD COLUMN "repeats" jsonb;`,
   },
   {
     tag: "0017_lab_store",
-    when: 1798778947036,
+    when: 1798782572179,
     sql: `-- The Lab's store (src/schema-lab.ts): the plan, the readings and the steps of an experiment,
 -- and strategies with their versions. It only adds. The app runs without it: CAN_WAIT in
 -- src/client.ts. The fingerprint of an experiment is as it was, so no row gets another one.
@@ -1836,6 +1836,35 @@ END $$;
 CREATE TRIGGER "never_changes" BEFORE UPDATE OR DELETE ON "ktrader"."strategy_versions" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_strategy_version"();
 --> statement-breakpoint
 CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."strategy_versions" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+
+-- A strategy is retired once, with the reason. Nothing else of it changes, and it never goes.
+CREATE FUNCTION "ktrader"."guard_strategy"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+	IF TG_OP = 'DELETE'
+		OR to_jsonb(NEW) - 'retired_ts' - 'retired_why' IS DISTINCT FROM to_jsonb(OLD) - 'retired_ts' - 'retired_why'
+		OR (OLD.retired_ts IS NOT NULL AND (NEW.retired_ts IS DISTINCT FROM OLD.retired_ts OR NEW.retired_why IS DISTINCT FROM OLD.retired_why))
+	THEN
+		RAISE EXCEPTION 'strategy % is only ever retired, once', OLD.id USING ERRCODE = 'restrict_violation', CONSTRAINT = 'strategies_only_retired';
+	END IF;
+	RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER "only_retired" BEFORE UPDATE OR DELETE ON "ktrader"."strategies" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_strategy"();
+--> statement-breakpoint
+CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."strategies" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "only_added_to" BEFORE UPDATE OR DELETE ON "ktrader"."experiment_strategies" FOR EACH ROW EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."experiment_strategies" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+
+-- \`ktrader_runtime\` gets every right on a table that \`ktrader_migrator\` makes
+-- (scripts/logins.sql), and gets it again when that file runs after this one. So the rights
+-- are taken back here, and the triggers above hold without that.
+REVOKE ALL ON
+	"ktrader"."experiment_readings", "ktrader"."experiment_strategies", "ktrader"."strategies", "ktrader"."strategy_versions"
+FROM "ktrader_runtime";
 --> statement-breakpoint
 
 -- Rows are added and never removed. Only the steps of an experiment are a list that is

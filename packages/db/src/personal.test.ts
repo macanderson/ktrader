@@ -199,6 +199,12 @@ const deletions: typeof writes = {
   deleteRule: (who) => personal.deleteRule(db, who, "rule"),
 }
 
+/** Makes the experiment of each person a line of a study of its own, so that the two differ. */
+const nameStudies = () =>
+  test.postgres.exec(
+    `update ktrader.experiments set imported = jsonb_build_object('partOf', 'study-' || right(title, 1))`
+  )
+
 const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
   readSettings: (who) => personal.readSettings(db, who),
   listRules: (who) => personal.listRules(db, who),
@@ -234,15 +240,16 @@ const reads: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
       strategyId: "sample-strategy",
     }),
   countExperimentLines: async (who) => {
-    // Each person's experiment is a line of a study of its own.
-    await test.postgres.exec(
-      `update ktrader.experiments set imported = jsonb_build_object('partOf', 'study-' || right(title, 1))`
-    )
+    await nameStudies()
     const linesOf = (study: string) =>
       personal.countExperimentLines(db, who, study)
     return (
       Number(await linesOf("study-1")) + 10 * Number(await linesOf("study-2"))
     )
+  },
+  listExperimentSources: async (who) => {
+    await nameStudies()
+    return personal.listExperimentSources(db, who)
   },
   countExperiments: (who) => personal.countExperiments(db, who),
 }

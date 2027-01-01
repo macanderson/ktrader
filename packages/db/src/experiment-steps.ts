@@ -36,6 +36,20 @@ const stepsOf = (
     .orderBy(asc(experimentSteps.n))
     .then((rows) => rows)
 
+/** Whoever changes the steps of an experiment waits here for everybody else who does. False when it is not there. */
+const lockExperiment = async (
+  tx: Db,
+  { userId }: Viewer,
+  id: string
+): Promise<boolean> =>
+  (
+    await tx
+      .select({ id: experiments.id })
+      .from(experiments)
+      .where(and(eq(experiments.userId, userId), eq(experiments.id, id)))
+      .for("update")
+  ).length > 0
+
 /** Every step of an experiment in order. None for an experiment that is not there. */
 export const listSteps = (
   db: Db,
@@ -67,18 +81,9 @@ export const setSteps = (
 ): Promise<StepsSet | NoExperimentRegistry> =>
   unlessMissing(
     db.transaction(async (tx): Promise<StepsSet> => {
-      const [found] = await tx
-        .select({ id: experiments.id })
-        .from(experiments)
-        .where(
-          and(
-            eq(experiments.userId, viewer.userId),
-            eq(experiments.id, experimentId)
-          )
-        )
-        // Two lists at the same moment take turns, and the later one wins whole.
-        .for("update")
-      if (!found) return { set: false, problem: "no_experiment" }
+      // Two lists at the same moment take turns, and the later one wins whole.
+      if (!(await lockExperiment(tx, viewer, experimentId)))
+        return { set: false, problem: "no_experiment" }
       const done = (await stepsOf(tx, viewer, experimentId)).filter(
         ({ doneTs }) => doneTs !== null
       )
@@ -133,15 +138,13 @@ export const finishStep = (
   unlessMissing(
     db.transaction(async (tx): Promise<StepFinished> => {
       if (doneTs > now) return { finished: false, problem: "in_future" }
+      // It waits for a new list (`setSteps`), which takes the rows away and writes them again.
+      await lockExperiment(tx, viewer, experimentId)
       const which = and(
         ofExperiment(viewer, experimentId),
         eq(experimentSteps.n, n)
       )
-      const [step] = await tx
-        .select(COLUMNS)
-        .from(experimentSteps)
-        .where(which)
-        .for("update")
+      const [step] = await tx.select(COLUMNS).from(experimentSteps).where(which)
       if (!step) return { finished: false, problem: "no_step" }
       if (step.doneTs !== null) return { finished: true, step }
       await tx.update(experimentSteps).set({ doneTs }).where(which)

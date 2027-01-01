@@ -166,6 +166,19 @@ under another name is still refused. The database holds each fingerprint once.
 - **Before migrations 0015 and 0016** are in a database, all of them say that the registry is not there yet, and
   the app and the bots run as before (`CAN_WAIT` in `packages/db/src/client.ts`).
 
+- **The plan** is what was fixed before the first number: why it should pay, what proves it wrong, what was
+  seen before, the inputs, the test, how luck is told apart, what it is worth, and the one number that
+  decides (`ExperimentPlan`). `experiment_read` shows it. No capability writes it yet. It changes, and so do the
+  question and the hypothesis, until the first reading. From then on the database refuses a change. The same test on
+  new days is a new experiment with `followsId`.
+- **A reading** is one measurement (`ExperimentReading`), and is only ever added. One that was wrong
+  gets another one that names it in `corrects`. The judge reading that no other corrects is the one that counts.
+  No capability adds or shows one yet.
+- **`contradicts_judge`:** `experiment_record_result` refuses to call an experiment done with the opposite of
+  what its judge reading says. Send the verdict that the reading supports, or `unclear`.
+- **Before migration 0017** there is no plan and no reading, and the registry works as before
+  (`docs/adr/0014-lab-records-in-postgres.md`).
+
 **The old record.** Studies from before the registry stand in files of the private data repository. The
 program that reads them is there too, and sends them with `experiment_import` (the owner's decision of
 1 January 2027, no ADR number: cloud session). Each keeps its words, its day, its file and its line
@@ -179,7 +192,17 @@ from after 1 January 2027, and passes over what it has (`packages/db/src/experim
 beside `handlers.ts` do the work, with `experiments-import.ts` for the old record.
 
 **Sealed weeks.** An agent is told of an experiment on them that it has a result, and not which
-(`sealed-experiments.ts`, by the seal of `packages/live/src/jobs/seal.ts`).
+(`sealed-experiments.ts`, by the seal of `packages/live/src/jobs/seal.ts`). The owner sees all of it.
+
+- **Not shown:** the verdict, the result, luck, growth, what followed, the texts of the plan and the number that
+  decides. `withheld` of `experiment_read` names these fields, so that an empty one is not taken for one that
+  nobody filled in. Of a reading the numbers, its answer, its note and its run are kept back, and of a step its text.
+- **Not found:** `experiments_list` does not find such an experiment by its verdict or by words of its result.
+- **Not told by a refusal:** once it has a judge reading, `experiment_record_result` refuses to call it done,
+  with the same words for every verdict (`judged_on_sealed_weeks`). Otherwise an agent could send both and see
+  which one is taken. Whatever adds readings has to answer in the same way.
+- A new capability that shows an experiment, a reading or a step takes it from `partsShownTo`. A new field fails
+  `sealed-experiments.test.ts` until somebody decides whether it is shown.
 
 ## The Research page
 

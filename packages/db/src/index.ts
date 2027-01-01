@@ -201,11 +201,13 @@ export {
   type ExperimentRecorded,
   type ExperimentRegistered,
   type ExperimentRevised,
+  type ExperimentRevision,
   type ExperimentWish,
   countExperimentLines,
   countExperiments,
   findExperimentClash,
   listExperiments,
+  listExperimentSources,
   NO_EXPERIMENT_REGISTRY,
   type NoExperimentRegistry,
   noteExperimentRepeat,
@@ -226,6 +228,7 @@ export {
   addReading,
   listReadings,
   type ReadingAdded,
+  type ReadingProblem,
   type ReadingWish,
 } from "./experiment-readings"
 export {

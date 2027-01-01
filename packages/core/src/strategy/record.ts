@@ -38,9 +38,15 @@ export interface StrategyVersionRecord extends StrategyVersion {
   by: string
 }
 
+/** A stored version whose body no code of today can read, and why. It trades nowhere. */
+export interface UnreadableVersion extends Omit<StrategyVersionRecord, "body"> {
+  problems: RuleProblem[]
+}
+
 /** A strategy with its versions, oldest first. */
 export interface StrategyRecord extends Strategy {
   versions: StrategyVersionRecord[]
+  unreadable: UnreadableVersion[]
 }
 
 /**

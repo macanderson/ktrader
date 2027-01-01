@@ -43,6 +43,7 @@ import {
   getTableColumns,
   ilike,
   isNotNull,
+  notInArray,
   or,
   sql,
   type SQL,
@@ -328,16 +329,22 @@ export type ExperimentRevised =
   /** There is no experiment with this `followsId`, or it is this one. */
   | { revised: false; problem: "follows_nothing"; followsId: string }
 
+/** What can change until the first reading. Neither the question nor the hypothesis is part of the fingerprint. */
+export type ExperimentRevision = Partial<
+  ExperimentPlan & Pick<Experiment, "question" | "hypothesis">
+>
+
 /**
- * Changes the plan of an experiment that has no reading yet. A field that is left out keeps
- * its value, and null clears it. Sending what is there already changes nothing, whether
+ * Changes the plan, the question or the hypothesis of an experiment that has no reading yet.
+ * What would make it another test (subject, variation, data) never changes: that is another
+ * experiment. A field that is left out keeps its value, and null clears one of the plan. Sending what is there already changes nothing, whether
  * there is a reading or not.
  */
 export const reviseExperimentPlan = (
   db: Db,
   viewer: Viewer,
   id: string,
-  changes: Partial<ExperimentPlan>,
+  changes: ExperimentRevision,
   now: number
 ): Promise<ExperimentRevised | NoExperimentRegistry> =>
   orNoRegistry(
@@ -356,7 +363,13 @@ export const reviseExperimentPlan = (
         )
         .limit(1)
       const plan = planAfter(old, changes)
-      if (samePlan(old, plan)) return { revised: true, experiment: old }
+      const { question = old.question, hypothesis = old.hypothesis } = changes
+      if (
+        samePlan(old, plan) &&
+        question === old.question &&
+        hypothesis === old.hypothesis
+      )
+        return { revised: true, experiment: old }
       if (readings.length > 0) return { revised: false, problem: "has_reading" }
       const { followsId } = plan
       if (
@@ -366,11 +379,11 @@ export const reviseExperimentPlan = (
         return { revised: false, problem: "follows_nothing", followsId }
       await tx
         .update(experiments)
-        .set({ ...plan, updatedTs: now })
+        .set({ ...plan, question, hypothesis, updatedTs: now })
         .where(mine(viewer, eq(experiments.id, id)))
       return {
         revised: true,
-        experiment: { ...old, ...plan, updatedTs: now },
+        experiment: { ...old, ...plan, question, hypothesis, updatedTs: now },
       }
     })
   )
@@ -430,6 +443,8 @@ export interface ExperimentQuery extends PageRequest {
   isRepeated?: boolean
   /** Only the lines of this study of the old record (`ExperimentImport.partOf`). */
   partOf?: string
+  /** The ids of experiments whose verdict and result the reader may not know: neither `verdict` nor `text` finds them by these. */
+  keptResults?: readonly string[]
 }
 
 /** `text` as a pattern that stands for itself: `%`, `_` and `\` mean something to LIKE. */
@@ -447,12 +462,17 @@ export const listExperiments = (
     verdict,
     isRepeated = false,
     partOf,
+    keptResults = [],
     cursor,
     limit,
   }: ExperimentQuery = {}
 ): Promise<Page<Experiment> | NoExperimentRegistry> => {
   const size = pageSize(limit)
   const pattern = text === undefined ? undefined : containing(text)
+  const isTold =
+    keptResults.length === 0
+      ? undefined
+      : notInArray(experiments.id, [...keptResults])
   return orNoRegistry(
     db
       .select(COLUMNS)
@@ -466,12 +486,14 @@ export const listExperiments = (
                 ilike(experiments.title, pattern),
                 ilike(experiments.question, pattern),
                 ilike(experiments.hypothesis, pattern),
-                ilike(experiments.result, pattern),
+                and(ilike(experiments.result, pattern), isTold),
                 ilike(experiments.id, pattern)
               ),
           subject === undefined ? undefined : eq(experiments.subject, subject),
           status === undefined ? undefined : eq(experiments.status, status),
-          verdict === undefined ? undefined : eq(experiments.verdict, verdict),
+          verdict === undefined
+            ? undefined
+            : and(eq(experiments.verdict, verdict), isTold),
           isRepeated ? isNotNull(experiments.repeats) : undefined,
           partOf === undefined ? undefined : isLineOf(partOf),
           olderThan(experiments.createdTs, experiments.id, cursor)
@@ -487,6 +509,26 @@ export const listExperiments = (
       )
   )
 }
+
+/** What each experiment read: enough to tell which ones have a result that a reader may not know. */
+export const listExperimentSources = (
+  db: Db,
+  viewer: Viewer
+): Promise<
+  Pick<Experiment, "id" | "data" | "imported">[] | NoExperimentRegistry
+> =>
+  orNoRegistry(
+    db
+      .select({
+        id: experiments.id,
+        data: experiments.data,
+        imported: experiments.imported,
+      })
+      .from(experiments)
+      .where(mine(viewer))
+      .orderBy(asc(experiments.id))
+      .then((rows) => rows)
+  )
 
 /** How many lines of the old record belong to the study `id`. */
 export const countExperimentLines = (

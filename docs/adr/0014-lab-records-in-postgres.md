@@ -26,7 +26,7 @@ no second one. Migration 0017 and `packages/db/src/schema-lab.ts` hold the schem
 - `experiments` gets its plan: twelve fields that may be null. The fingerprint stays as it is, so a
   plan never makes the same test a new one. A test on new days is a new experiment with `follows_id`.
 - `experiment_readings`: one row for each measurement, only ever added. The first one fixes the
-  plan. One judge reading begins, and each later one names the one that it corrects.
+  plan, the question and the hypothesis. One judge reading begins, and each later one names the one that it corrects.
 - `experiment_steps`: what is done on the way, a list that is written again.
 - `strategies` and `strategy_versions`: a version holds its body without a size, as `StrategyBody`
   with its schema version and `contentHash`. An account has each body once. Nothing of a version
@@ -71,6 +71,12 @@ Until the catalog is imported, bots and pages read the code catalog as before.
 - A reading or a finished step from before this store is imported with the time it had. The database
   writes down when a reading was added (`added_ts`), so one with an earlier time always shows.
 - A reading that was wrong stays, and the one that corrects it says so.
+- Two writers at once take turns on one row: that of the experiment for its plan, verdict, readings and
+  steps, and that of the strategy for its versions. This is argued from the row locks and not tested:
+  the database of the tests has one connection. The unique indexes hold without the locks.
+- The login `ktrader_runtime` gets every right on a new table from `packages/db/scripts/logins.sql`. The
+  migration takes back what it does not need, and the triggers hold when that file runs again.
+- A version whose body no code can read is listed as unreadable, beside the ones that can be read.
 - An experiment that is done is set back to running before a judge reading against it is added.
 - An experiment, a strategy or a version with something hanging off it cannot be deleted. A
   strategy is retired and a version withdrawn. A bot that trades one goes on.

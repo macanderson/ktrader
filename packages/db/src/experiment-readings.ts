@@ -19,7 +19,7 @@ import {
   NO_EXPERIMENT_REGISTRY,
   type NoExperimentRegistry,
 } from "./experiments"
-import { unlessMissing } from "./refusals"
+import { ruleBrokenBy, unlessMissing } from "./refusals"
 import { accountOf } from "./row-owner"
 import { omit } from "./rows"
 import { experimentReadings, experiments } from "./schema"
@@ -69,8 +69,12 @@ export type ReadingAdded =
   | { added: false; problem: "no_experiment" }
   /** Its `ts` is later than now. */
   | { added: false; problem: "in_future" }
-  /** This run has this metric and kind already, so the same reading was sent twice. */
+  /** This run has this metric, kind and days already with the same numbers, so it was sent twice. */
   | { added: false; problem: "repeated"; reading: ExperimentReading }
+  /** The same, but with other numbers. One of the two is wrong, so send it with `corrects`. */
+  | { added: false; problem: "differs"; reading: ExperimentReading }
+  /** `dataTo` is before `dataFrom`, or `luckShare` is not from 0 to 1. */
+  | { added: false; problem: "days_reversed" | "bad_luck_share" }
   /** There is a judge reading. Another one has to name it in `corrects`. */
   | { added: false; problem: "judged_already"; reading: ExperimentReading }
   /** `corrects` names no reading of this kind, or one that was corrected already. */
@@ -82,9 +86,47 @@ export type ReadingAdded =
       verdict: ExperimentVerdict | null
     }
 
+export type ReadingProblem = Extract<ReadingAdded, { added: false }>["problem"]
+
+/** What makes two readings of one run the same measurement. */
+const SAME_MEASUREMENT = [
+  "runUrl",
+  "metric",
+  "kind",
+  "corrects",
+  "dataFrom",
+  "dataTo",
+] as const
+/** What one measurement has one of. */
+const MEASURED = [
+  "unit",
+  "value",
+  "margin",
+  "baselineValue",
+  "sampleCount",
+  "sampleDays",
+  "versionsTried",
+  "luckShare",
+  "passed",
+  "outputSha256",
+] as const
+
+const agree = (
+  a: Readonly<ReadingWish>,
+  b: Readonly<ReadingWish>,
+  fields: readonly (keyof ReadingWish)[]
+): boolean => fields.every((field) => a[field] === b[field])
+
+/** The checks of the table that a wish can break, and what each one means to a caller. */
+const PROBLEM_OF: Readonly<Record<string, "days_reversed" | "bad_luck_share">> =
+  {
+    experiment_readings_days: "days_reversed",
+    experiment_readings_luck_share: "bad_luck_share",
+  }
+
 /**
- * Adds a reading. The same one sent twice is added once: same `runUrl`, metric, kind and
- * `corrects`. So whoever got no answer may send it again.
+ * Adds a reading. The same one sent twice is added once (`SAME_MEASUREMENT`), so whoever got
+ * no answer may send it again. With other numbers it is refused and not taken for the same.
  */
 export const addReading = (
   db: Db,
@@ -93,65 +135,71 @@ export const addReading = (
   now: number
 ): Promise<ReadingAdded | NoExperimentRegistry> =>
   unlessMissing(
-    db.transaction(async (tx): Promise<ReadingAdded> => {
-      const [about] = await tx
-        .select({ status: experiments.status, verdict: experiments.verdict })
-        .from(experiments)
-        .where(
-          and(
-            eq(experiments.userId, viewer.userId),
-            eq(experiments.id, wish.experimentId)
+    db
+      .transaction(async (tx): Promise<ReadingAdded> => {
+        const [about] = await tx
+          .select({ status: experiments.status, verdict: experiments.verdict })
+          .from(experiments)
+          .where(
+            and(
+              eq(experiments.userId, viewer.userId),
+              eq(experiments.id, wish.experimentId)
+            )
           )
+          // Two readings at the same moment take turns, so each gets a number of its own.
+          .for("update")
+        if (!about) return { added: false, problem: "no_experiment" }
+        const { ts = now } = wish
+        if (ts > now) return { added: false, problem: "in_future" }
+        const before = await readingsOf(tx, viewer, wish.experimentId)
+        const same = before.find(
+          (one) => one.runUrl !== null && agree(one, wish, SAME_MEASUREMENT)
         )
-        // Two readings at the same moment take turns, so each gets a number of its own.
-        .for("update")
-      if (!about) return { added: false, problem: "no_experiment" }
-      const { ts = now } = wish
-      if (ts > now) return { added: false, problem: "in_future" }
-      const before = await readingsOf(tx, viewer, wish.experimentId)
-      const same = before.find(
-        ({ runUrl, metric, kind, corrects }) =>
-          runUrl !== null &&
-          runUrl === wish.runUrl &&
-          metric === wish.metric &&
-          kind === wish.kind &&
-          corrects === wish.corrects
-      )
-      if (same) return { added: false, problem: "repeated", reading: same }
-      const judge = standingJudge(before)
-      if (wish.kind === "judge" && wish.corrects === null && judge)
-        return { added: false, problem: "judged_already", reading: judge }
-      if (
-        wish.corrects !== null &&
-        (!before.some(
-          ({ n, kind }) => n === wish.corrects && kind === wish.kind
-        ) ||
-          before.some(({ corrects }) => corrects === wish.corrects))
-      )
-        return { added: false, problem: "corrects_nothing" }
-      if (
-        wish.kind === "judge" &&
-        about.status === "done" &&
-        contradictsReading(about.verdict, wish.passed)
-      )
-        return {
-          added: false,
-          problem: "contradicts_verdict",
-          verdict: about.verdict,
-        }
-      const [reading] = await tx
-        .insert(experimentReadings)
-        .values({
-          ...wish,
-          n: (before.at(-1)?.n ?? 0) + 1,
-          ts,
-          userId: viewer.userId,
-          accountId: accountOf(viewer),
-        })
-        .returning(COLUMNS)
-      if (!reading)
-        throw new Error(`The reading of ${wish.experimentId} was not added.`)
-      return { added: true, reading }
-    }),
+        if (same)
+          return {
+            added: false,
+            problem: agree(same, wish, MEASURED) ? "repeated" : "differs",
+            reading: same,
+          }
+        const judge = standingJudge(before)
+        if (wish.kind === "judge" && wish.corrects === null && judge)
+          return { added: false, problem: "judged_already", reading: judge }
+        if (
+          wish.corrects !== null &&
+          (!before.some(
+            ({ n, kind }) => n === wish.corrects && kind === wish.kind
+          ) ||
+            before.some(({ corrects }) => corrects === wish.corrects))
+        )
+          return { added: false, problem: "corrects_nothing" }
+        if (
+          wish.kind === "judge" &&
+          about.status === "done" &&
+          contradictsReading(about.verdict, wish.passed)
+        )
+          return {
+            added: false,
+            problem: "contradicts_verdict",
+            verdict: about.verdict,
+          }
+        const [reading] = await tx
+          .insert(experimentReadings)
+          .values({
+            ...wish,
+            n: (before.at(-1)?.n ?? 0) + 1,
+            ts,
+            userId: viewer.userId,
+            accountId: accountOf(viewer),
+          })
+          .returning(COLUMNS)
+        if (!reading)
+          throw new Error(`The reading of ${wish.experimentId} was not added.`)
+        return { added: true, reading }
+      })
+      .catch((error: unknown): ReadingAdded => {
+        const problem = PROBLEM_OF[ruleBrokenBy(error) ?? ""]
+        if (problem) return { added: false, problem }
+        throw error
+      }),
     NO_EXPERIMENT_REGISTRY
   )

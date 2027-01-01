@@ -14,13 +14,24 @@ import {
   experimentFingerprint,
   NO_EXPERIMENT_PLAN,
 } from "@ktrader/core/experiments"
+import { addReading, readExperiment } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { MIGRATIONS } from "@ktrader/db/migrations"
 import {
   openTestDatabase,
+  startOver,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { readingWish } from "@ktrader/db/testing/samples"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest"
 
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
@@ -571,6 +582,113 @@ describe("what an agent gets of the sealed weeks", () => {
     })
     const list = await experimentsPage({}, person())
     expect(list).toMatchObject({ value: { experiments: [shown] } })
+  })
+})
+
+describe("an agent that asks about the sealed weeks in another way", () => {
+  const sealed = {
+    ...SAMPLE,
+    data: { source: "KXBTC15M minute bars", from: "2026-12-06" },
+  }
+  const record = (input: object) => ({ id: SAMPLE.id, ...input })
+  const result = "It earned 7 cents."
+  beforeEach(async () => {
+    await startOver(test)
+    await done("experiment_register", sealed)
+  })
+  afterEach(() => startOver(test))
+  const judge = async (passed: boolean | null) => {
+    const wish = readingWish({ passed })
+    expect(await addReading(test.db, OWNER, wish, NOW)).toMatchObject({
+      added: true,
+    })
+  }
+
+  it.each([true, false, null])(
+    "gets one answer to every verdict when the judge said %s, and changes nothing",
+    async (passed) => {
+      await judge(passed)
+      const before = await rows()
+      const answers = []
+      for (const verdict of ["passes", "fails", "unclear"])
+        answers.push(
+          await refused(
+            "experiment_record_result",
+            record({ status: "done", verdict, result })
+          )
+        )
+      answers.push(
+        await refused("experiment_record_result", record({ status: "done" }))
+      )
+      expect(new Set(answers.map((one) => JSON.stringify(one))).size).toBe(1)
+      expect(answers[0]).toMatchObject({ reason: "judged_on_sealed_weeks" })
+      expect(JSON.stringify(answers[0])).not.toMatch(
+        /opposite|passes|fails|unclear/
+      )
+      expect(await rows()).toEqual(before)
+    }
+  )
+
+  it("learns no verdict from what it wrote down, from a refusal or from a search", async () => {
+    await done(
+      "experiment_record_result",
+      record({ status: "done", verdict: "passes", result })
+    )
+    const again = await done(
+      "experiment_record_result",
+      record({ status: "done" })
+    )
+    expect(again.value).toMatchObject({
+      done: 'Wrote down that the experiment "sample-exit-65" is done.',
+    })
+    expect(again.approval?.details).toEqual(
+      expect.arrayContaining(
+        ["Verdict", "Result", "Luck", "Growth", "What followed"].map(
+          (label) => ({ label, value: "Not shown to an agent" })
+        )
+      )
+    )
+    const same = await refused("experiment_register", {
+      ...sealed,
+      id: "again",
+    })
+    expect(same).toMatchObject({ reason: "tested_already" })
+    const unseen = await refused("experiment_register", variant(2))
+    expect(unseen).toMatchObject({ reason: "unseen_experiments" })
+    for (const { error } of [same, unseen]) expect(error).not.toMatch(/passes/)
+
+    for (const input of [{ verdict: "passes" }, { text: "7 cents" }])
+      expect(await read("experiments_list", input)).toMatchObject({
+        older: null,
+        experiments: [],
+      })
+    expect(await listedIds({ text: "sells early" })).toEqual([SAMPLE.id])
+    // The owner finds it by both, and it is all there.
+    const person = { viewer: OWNER, tools, caller: "person" } as const
+    for (const query of [{ verdict: "passes" as const }, { text: "7 cents" }])
+      expect(await experimentsPage(query, person)).toMatchObject({
+        value: { experiments: [{ id: SAMPLE.id, verdict: "passes" }] },
+      })
+  })
+
+  it("is told which fields of it are kept back", async () => {
+    expect(await read("experiment_read", { id: SAMPLE.id })).toMatchObject({
+      withheld: expect.arrayContaining(["decides", "seenBefore"]) as unknown,
+    })
+    const stored = await readExperiment(test.db, OWNER, SAMPLE.id)
+    expect(stored).toMatchObject({ status: "planned" })
+  })
+
+  it("is told of the judge when the data is not sealed", async () => {
+    await startOver(test)
+    await done("experiment_register", SAMPLE)
+    await judge(false)
+    expect(
+      await refused(
+        "experiment_record_result",
+        record({ status: "done", verdict: "passes", result })
+      )
+    ).toMatchObject({ status: 409, reason: "contradicts_judge" })
   })
 })
 

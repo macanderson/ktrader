@@ -9,7 +9,11 @@ import { type Db, ensureSchema, sqlState } from "./client"
 import { addReading } from "./experiment-readings"
 import { registerExperiment } from "./experiments"
 import { ruleBrokenBy } from "./refusals"
-import { addStrategyVersion, registerStrategy } from "./strategies"
+import {
+  addStrategyVersion,
+  linkExperimentStrategy,
+  registerStrategy,
+} from "./strategies"
 import { withAccount, withOperator } from "./tenancy"
 import { OPERATOR } from "./testing/accounts"
 import {
@@ -53,13 +57,18 @@ const PLAN_VALUES: Record<string, string> = {
   origin: "'x'",
 }
 
-/** An experiment with a plan, another one without, and a strategy version that is not published. */
+/** Two experiments, and a strategy version that is not published, with a link. */
 async function fillIn(db: Db): Promise<void> {
   const another = { id: "another-exit", subject: "another-rule" }
   await registerExperiment(db, owner, experimentWish(another), NOW)
   await registerExperiment(db, owner, experimentWish(), NOW)
   await registerStrategy(db, owner, strategyWish(), NOW)
   await addStrategyVersion(db, owner, "sample-strategy", versionWish(0))
+  await linkExperimentStrategy(db, owner, {
+    experimentId: another.id,
+    versionId: "sample-strategy@1",
+    role: "tests",
+  })
 }
 
 /** What came of a statement: null, or the code and the rule that refused it. */
@@ -245,6 +254,48 @@ describe.each([...SETUP_NAMES, SUPERUSER] as const)("for %s", (login) => {
     }
     await everythingElse()
   })
+
+  it("a link never changes and never goes", async () => {
+    for (const statement of [
+      "update ktrader.experiment_strategies set role = 'produced'",
+      "delete from ktrader.experiment_strategies",
+      "truncate ktrader.experiment_strategies",
+    ])
+      expectRefused(await run(statement), null)
+  })
+
+  it("a strategy never goes, and is retired once", async () => {
+    const rule = "strategies_only_retired"
+    const set = (what: string) => `update ktrader.strategies set ${what}`
+    expectRefused(await run("delete from ktrader.strategies"), rule)
+    expectRefused(await run("truncate ktrader.strategies cascade"), null)
+    expectRefused(await run(set("thesis = 'x'")), rule)
+    expect(await run(set(`retired_ts = ${TS}, retired_why = 'x'`))).toBeNull()
+    for (const again of [
+      "retired_ts = now()",
+      "retired_why = 'y'",
+      "retired_ts = null, retired_why = null",
+    ])
+      expect(await run(set(again))).toEqual({ code: REFUSED, rule })
+    expectRefused(await run("delete from ktrader.strategies"), rule)
+  })
+})
+
+it("ktrader_runtime has no right to remove a row that stays, when it was there first", async () => {
+  const test = await openTestDatabase()
+  try {
+    await signInAsOwner(test)
+    await deployAndSignIn(test, "ktrader_runtime, made before accounts")
+    const { rows } = await test.postgres.query<{ name: string }>(
+      `select relname as name from pg_class
+       where relnamespace = 'ktrader'::regnamespace and relkind = 'r'
+         and relname in ('experiment_readings', 'experiment_steps', 'experiment_strategies', 'strategies', 'strategy_versions')
+         and (has_table_privilege(oid, 'DELETE') or has_table_privilege(oid, 'UPDATE'))`
+    )
+    expect(rows).toEqual([{ name: "experiment_steps" }])
+  } finally {
+    await test.close()
+  }
 })
 
 describe("for the two roles of the app", () => {

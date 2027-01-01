@@ -65,11 +65,19 @@ describe("registerStrategy", () => {
     expect(await readStrategyRecord(db, owner, id)).toEqual({
       ...strategy,
       versions: [],
+      unreadable: [],
     })
     expect(await readStrategyRecord(db, owner, "none")).toBeNull()
     expect(
       await registerStrategy(db, owner, strategyWish({ name: "X" }), NOW + 1)
     ).toEqual({ registered: false, problem: "id_taken", strategy })
+  })
+
+  it("refuses an id that is not lower case with hyphens", async () => {
+    for (const wrong of ["Above 98", "above@98", ""])
+      expect(
+        await registerStrategy(db, owner, strategyWish({ id: wrong }), NOW)
+      ).toEqual({ registered: false, problem: "bad_id" })
   })
 
   it("names an experiment that is there as its origin", async () => {
@@ -168,6 +176,47 @@ describe("addStrategyVersion", () => {
       added: false,
       problem: "no_parent",
     })
+  })
+})
+
+it("one version that cannot be read is told apart, and every other one is listed", async () => {
+  await addVersion(0)
+  await registerStrategy(db, owner, strategyWish({ id: "other" }), NOW + 1)
+  await test.postgres.exec(`
+    insert into ktrader.strategy_versions (account_id, id, strategy_id, n, schema_version, content_hash, contract_type_id, min_engine_version, body, name, note, by)
+    values ('owner', '${id}@2', '${id}', 2, 99, repeat('a', 64), 'test-15m', 1, '{"schemaVersion": 99, "contractTypeId": "test-15m"}', 'From later', '', 'tester')`)
+  const unreadable = {
+    id: `${id}@2`,
+    name: "From later",
+    problems: [{ field: "schemaVersion" }],
+  }
+  const whole = { id, versions: [{ id: FIRST }], unreadable: [unreadable] }
+  expect(await listStrategies(db, owner)).toMatchObject([
+    whole,
+    { id: "other", versions: [], unreadable: [] },
+  ])
+  const record = await readStrategyRecord(db, owner, id)
+  expect(record).toMatchObject(whole)
+  expect(record).not.toHaveProperty("unreadable.0.body")
+  // The next version goes on after it, and an experiment can name it.
+  expect(await addVersion(30, { parentVersionId: `${id}@2` })).toMatchObject({
+    added: true,
+    version: { id: `${id}@3`, n: 3 },
+  })
+  await registerExperiment(db, owner, experimentWish(), NOW)
+  expect(
+    await linkExperimentStrategy(db, owner, {
+      experimentId: experimentWish().id,
+      versionId: `${id}@2`,
+      role: "tests",
+    })
+  ).toMatchObject({ linked: true })
+  // Publishing it fails, and sets no date.
+  await expect(
+    publishStrategyVersion(db, owner, `${id}@2`, NOW)
+  ).rejects.toThrow("cannot be read")
+  expect(await readStrategyRecord(db, owner, id)).toMatchObject({
+    unreadable: [{ publishedTs: null }],
   })
 })
 

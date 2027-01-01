@@ -116,6 +116,37 @@ describe("the plan", () => {
     })
   })
 
+  it("has a question and a hypothesis that change until the first reading, and it stays the same test", async () => {
+    await register()
+    const words = { question: "Does it pay?", hypothesis: "It earns 2 cents." }
+    const before = await readExperiment(db, owner, id)
+    expect(await revise(words)).toMatchObject({
+      revised: true,
+      experiment: words,
+    })
+    expect(await readExperiment(db, owner, id)).toEqual({
+      ...(before as object),
+      ...words,
+      updatedTs: NOW + 5,
+    })
+    // Neither is in the fingerprint, so the same test is refused with any words.
+    for (const hypothesis of [words.hypothesis, experimentWish().hypothesis])
+      expect(
+        await register({ id: "again", hypothesis, seen: [id] })
+      ).toMatchObject({
+        registered: false,
+        clash: { kind: "tested_already", experiment: { id } },
+      })
+    await add({ kind: "learn" })
+    for (const change of [{ question: "x" }, { hypothesis: "x" }])
+      expect(await revise(change)).toEqual({
+        revised: false,
+        problem: "has_reading",
+      })
+    expect(await revise(words)).toMatchObject({ revised: true })
+    expect(await readExperiment(db, owner, id)).toMatchObject(words)
+  })
+
   it("continues neither itself nor one that is not there", async () => {
     await register()
     for (const followsId of [id, "none"])
@@ -188,11 +219,19 @@ describe("addReading", () => {
 
   it("adds the same reading of one run once, and another metric or kind of it as well", async () => {
     await add()
-    expect(await add({ value: 9 }, NOW + 1)).toMatchObject({
-      added: false,
+    const first = { added: false, reading: { n: 1, value: 0.1 + 0.2 } }
+    expect(await add({ note: "Again." }, NOW + 1)).toMatchObject({
+      ...first,
       problem: "repeated",
-      reading: { n: 1, value: 0.1 + 0.2 },
     })
+    // Other numbers for the same thing are not the same reading, and nobody is told that they are.
+    for (const changes of [
+      { value: 9 },
+      { passed: false },
+      { unit: "dollars" },
+      { luckShare: null },
+    ])
+      expect(await add(changes)).toMatchObject({ ...first, problem: "differs" })
     expect(await add({ kind: "repeat" })).toMatchObject({ added: true })
     expect(await add({ kind: "repeat", metric: "hit rate" })).toMatchObject({
       added: true,
@@ -203,6 +242,30 @@ describe("addReading", () => {
         added: true,
         reading: { n },
       })
+  })
+
+  it("adds another one of the same run for other days", async () => {
+    await add({ kind: "learn" })
+    for (const [n, days] of [
+      [2, { dataFrom: "2026-11-15" }],
+      [3, { dataTo: "2026-11-14" }],
+    ] as const)
+      expect(await add({ kind: "learn", ...days })).toMatchObject({
+        added: true,
+        reading: { n, ...days },
+      })
+  })
+
+  it("names what is wrong with its days or its luck share, and adds nothing", async () => {
+    expect(await add({ dataFrom: "2026-11-30", dataTo: "2026-11-01" })).toEqual(
+      { added: false, problem: "days_reversed" }
+    )
+    for (const luckShare of [-0.01, 1.01])
+      expect(await add({ luckShare })).toEqual({
+        added: false,
+        problem: "bad_luck_share",
+      })
+    expect(await listReadings(db, owner, id)).toEqual([])
   })
 
   it("refuses a second judge reading that does not name the first one", async () => {

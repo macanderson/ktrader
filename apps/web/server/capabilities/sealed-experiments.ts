@@ -1,14 +1,26 @@
 /**
  * Which experiments have a result that the seal of `packages/live/src/jobs/seal.ts` keeps
- * from the caller. The seal shuts markets. An experiment says only in words which data it
- * read, so this goes by those words, and by its last day.
+ * from the caller, and what the caller gets of such a one. The seal shuts markets. An
+ * experiment says only in words which data it read, so this goes by those words, and by its
+ * last day.
+ *
+ * Whatever shows an experiment, its readings or its steps goes through `partsShownTo`. A
+ * refusal can tell a result too: one that says that a verdict contradicts the judge reading
+ * names the judge's answer. So `experiments.ts` refuses every verdict on such an experiment
+ * alike, and whatever adds a reading has to answer a contradiction in the same way.
  */
-import type { Experiment } from "@ktrader/core/experiments"
+import type {
+  Experiment,
+  ExperimentReading,
+  ExperimentStep,
+} from "@ktrader/core/experiments"
 import { type Caller, SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
 
 const DAY = 24 * 60 * 60_000
 
 export const SEALED_RESULT = `Not shown to an agent. ${SEALED_WORDS} The owner sees the result on the Research page.`
+/** In place of any other text that can hold a number from those weeks. */
+export const SEALED_TEXT = `Not shown to an agent. ${SEALED_WORDS}`
 
 /** Whether the source names Bitcoin's 15-minute contracts: by their series, or by the coin and the length. */
 const isOnBitcoinQuarters = (source: string): boolean =>
@@ -33,4 +45,136 @@ export function isSealedExperiment(
       (isOnBitcoinQuarters(source) &&
         (to === null || Date.parse(to) + DAY > sealed)))
   )
+}
+
+/** What takes the place of a field: nothing does ("shown"), a text that says so, or null. */
+type Seal = "shown" | typeof SEALED_RESULT | typeof SEALED_TEXT | null
+
+/**
+ * Every field of an experiment, so a new one does not compile until somebody decides. What
+ * tells two tests apart stays shown, or agents would test the same thing twice.
+ *
+ * `decides` is withheld whole: its bar and its baseline are numbers that somebody chose with
+ * what was seen before in mind, and the plan of an old experiment was written after its
+ * result. No agent can judge such an experiment before the seal is lifted, so none needs it.
+ */
+export const EXPERIMENT_SEAL: Readonly<Record<keyof Experiment, Seal>> = {
+  id: "shown",
+  title: "shown",
+  question: "shown",
+  hypothesis: "shown",
+  subject: "shown",
+  variation: "shown",
+  data: "shown",
+  fingerprint: "shown",
+  status: "shown",
+  verdict: null,
+  result: SEALED_RESULT,
+  luck: null,
+  percentADay: null,
+  followed: null,
+  links: "shown",
+  registeredBy: "shown",
+  imported: "shown",
+  repeats: "shown",
+  createdTs: "shown",
+  updatedTs: "shown",
+  mechanism: SEALED_TEXT,
+  killIf: SEALED_TEXT,
+  seenBefore: SEALED_TEXT,
+  knownInputs: SEALED_TEXT,
+  testPlan: SEALED_TEXT,
+  luckPlan: SEALED_TEXT,
+  worth: SEALED_TEXT,
+  decides: null,
+  followsId: "shown",
+  notBefore: "shown",
+  waitsFor: SEALED_TEXT,
+  origin: "shown",
+}
+
+/** That there is a reading, of what and by whom is shown. What it found is not, and neither is where that stands. */
+export const READING_SEAL: Readonly<Record<keyof ExperimentReading, Seal>> = {
+  experimentId: "shown",
+  n: "shown",
+  kind: "shown",
+  ts: "shown",
+  addedTs: "shown",
+  dataFrom: "shown",
+  dataTo: "shown",
+  metric: "shown",
+  unit: "shown",
+  value: null,
+  margin: null,
+  baselineValue: null,
+  sampleCount: null,
+  sampleDays: "shown",
+  versionsTried: "shown",
+  luckShare: null,
+  passed: null,
+  provenance: "shown",
+  program: "shown",
+  commit: "shown",
+  runUrl: SEALED_TEXT,
+  outputSha256: null,
+  note: SEALED_TEXT,
+  by: "shown",
+  corrects: "shown",
+}
+
+export const STEP_SEAL: Readonly<Record<keyof ExperimentStep, Seal>> = {
+  experimentId: "shown",
+  n: "shown",
+  text: SEALED_TEXT,
+  notBefore: "shown",
+  doneTs: "shown",
+}
+
+const isShown = (seal: object, field: string): boolean =>
+  Reflect.get(seal, field) === "shown"
+
+/** A text says that it is withheld only where there is one. A field that `seal` does not know is withheld. */
+const withhold = <T extends object>(
+  row: T,
+  seal: Readonly<Record<keyof T, Seal>>
+): T =>
+  Object.fromEntries(
+    (Object.entries(row) as [keyof T & string, unknown][]).map(
+      ([field, value]) => [
+        field,
+        value === null || isShown(seal, field) ? value : (seal[field] ?? null),
+      ]
+    )
+  ) as unknown as T
+
+const withheldIn = (seal: object): string[] =>
+  Object.keys(seal).filter((field) => !isShown(seal, field))
+
+export interface ExperimentParts {
+  experiment: Experiment
+  readings: ExperimentReading[]
+  steps: ExperimentStep[]
+}
+
+/**
+ * What the caller gets of an experiment and of what hangs off it. `withheld` names every field
+ * of the experiment that is kept back, whether it holds something or not, so that an empty one
+ * is not taken for one that nobody filled in. It is empty when all of it is shown.
+ */
+export function partsShownTo(
+  caller: Caller,
+  {
+    experiment,
+    readings = [],
+    steps = [],
+  }: Pick<ExperimentParts, "experiment"> & Partial<ExperimentParts>
+): ExperimentParts & { withheld: string[] } {
+  if (!isSealedExperiment(experiment, caller))
+    return { experiment, readings, steps, withheld: [] }
+  return {
+    experiment: withhold(experiment, EXPERIMENT_SEAL),
+    readings: readings.map((one) => withhold(one, READING_SEAL)),
+    steps: steps.map((one) => withhold(one, STEP_SEAL)),
+    withheld: withheldIn(EXPERIMENT_SEAL),
+  }
 }

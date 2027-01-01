@@ -19,16 +19,20 @@ import {
   experimentFingerprint,
   type ExperimentPart,
   type ExperimentStanding,
+  standingJudge,
 } from "@ktrader/core/experiments"
 import {
+  type Db,
   type ExperimentClash,
   type ExperimentWish,
   findExperimentClash,
+  listReadings,
   NO_EXPERIMENT_REGISTRY,
   noteExperimentRepeat,
   readExperiment,
   recordExperimentResult,
   registerExperiment,
+  type Viewer,
 } from "@ktrader/db"
 
 import type { Answer } from "../http"
@@ -44,6 +48,7 @@ import {
   variationWords,
 } from "./experiments-read"
 import { type Changes, no } from "./handler"
+import { isSealedExperiment } from "./sealed-experiments"
 
 const wishOf = (
   { links, ...told }: InputOf<"experiment_register">,
@@ -54,13 +59,15 @@ const wishOf = (
   registeredBy: via,
 })
 
-const standingWords = ({
-  status,
-  verdict,
-}: Pick<Experiment, "status" | "verdict">): string =>
-  verdict === null
-    ? `It is ${status} and has no verdict yet.`
-    : `It is ${status}, with the verdict "${verdict}".`
+/** Whoever asks for a capability is an agent to the seal, as in `experiments-read.ts`. */
+const isSealed = (one: Experiment): boolean => isSealedExperiment(one, "agent")
+
+const standingWords = (one: Experiment): string =>
+  isSealed(one)
+    ? `It is ${one.status}, and an agent is not told its verdict.`
+    : one.verdict === null
+      ? `It is ${one.status} and has no verdict yet.`
+      : `It is ${one.status}, with the verdict "${one.verdict}".`
 
 /** A refusal is kept in the log of changes, which holds 4,000 letters of it (`approval.ts`). */
 const MOST_NAMED_LETTERS = 3_000
@@ -69,11 +76,15 @@ const MOST_NAMED_LETTERS = 3_000
 function unseenWords(experiments: readonly Experiment[]): string {
   const named: string[] = []
   let letters = 0
-  for (const { id, title, variation, verdict } of experiments) {
-    const one = `"${id}" (${clipped(title, 80)}; ${clipped(variationWords(variation))}; ${verdict ?? "no verdict yet"})`
-    letters += one.length
+  for (const one of experiments) {
+    const { id, title, variation, verdict } = one
+    const words = isSealed(one)
+      ? "its verdict is not shown to an agent"
+      : (verdict ?? "no verdict yet")
+    const name = `"${id}" (${clipped(title, 80)}; ${clipped(variationWords(variation))}; ${words})`
+    letters += name.length
     if (letters > MOST_NAMED_LETTERS) break
-    named.push(one)
+    named.push(name)
   }
   const more = experiments.length - named.length
   return more > 0
@@ -128,6 +139,31 @@ const standingOf = ({
   id: _,
   ...standing
 }: InputOf<"experiment_record_result">): ExperimentStanding => standing
+
+const judgedOnSealedWeeks = (id: string): Answer<never> =>
+  no(
+    409,
+    "judged_on_sealed_weeks",
+    `"${id}" has a judge reading from weeks that are kept unseen for agents, so an agent cannot call it done, whatever the verdict. Nothing was changed. It can be done once the January test is recorded.`
+  )
+
+/**
+ * Refuses to call an experiment on the sealed weeks done once it has a judge reading. An agent
+ * could send one verdict and then the other, and learn from which one is taken what the judge
+ * found. So no verdict is taken, and the answer is the same for each, and for none.
+ */
+async function sealedVerdict(
+  db: Db,
+  viewer: Viewer,
+  old: Experiment,
+  { status }: ExperimentStanding
+): Promise<Answer<never> | null> {
+  if (status !== "done" || !isSealed(old)) return null
+  const readings = await listReadings(db, viewer, old.id)
+  return readings !== NO_EXPERIMENT_REGISTRY && standingJudge(readings)
+    ? judgedOnSealedWeeks(old.id)
+    : null
+}
 
 export const experimentChanges: Pick<
   Changes,
@@ -199,9 +235,24 @@ export const experimentChanges: Pick<
       if (old === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
       if (!old) return noExperiment(input.id)
       // With the time it has: a plan holds nothing that moves by itself.
-      const after = experimentAfter(old, standingOf(input), old.updatedTs)
+      const sent = standingOf(input)
+      const refusal = await sealedVerdict(db.value, context.viewer, old, sent)
+      if (refusal) return refusal
+      const after = experimentAfter(old, sent, old.updatedTs)
       if (!after.ok) return notWhole(after.missing)
       const next = after.experiment
+      /** What was sent can be said again. What was there before cannot, when it is sealed. */
+      const part = (
+        label: string,
+        field: keyof ExperimentStanding,
+        words: string
+      ) =>
+        detail(
+          label,
+          isSealed(old) && sent[field] === undefined
+            ? "Not shown to an agent"
+            : words
+        )
       return plan(
         "Write down how an experiment stands.",
         detail("Experiment", `${old.id}: ${old.title}`),
@@ -211,18 +262,20 @@ export const experimentChanges: Pick<
             ? `Still ${next.status}`
             : `From ${old.status} to ${next.status}`
         ),
-        detail("Verdict", next.verdict ?? "None yet"),
+        part("Verdict", "verdict", next.verdict ?? "None yet"),
         // Their first lines. The entry in the log of changes has all that was sent.
-        detail("Result", firstLine(next.result) ?? "None yet"),
-        detail("Luck", firstLine(next.luck) ?? "Not said yet"),
-        detail(
+        part("Result", "result", firstLine(next.result) ?? "None yet"),
+        part("Luck", "luck", firstLine(next.luck) ?? "Not said yet"),
+        part(
           "Growth",
+          "percentADay",
           next.percentADay === null
             ? "Not said"
             : `${String(next.percentADay)}% a day`
         ),
-        detail(
+        part(
           "What followed",
+          "followed",
           next.followed === null
             ? "Not said yet"
             : [next.followed.kind, next.followed.what].filter(Boolean).join(" ")
@@ -233,11 +286,18 @@ export const experimentChanges: Pick<
     async run(input, context) {
       const db = await registryDb(context)
       if (!db.ok) return db
+      // Asked again: a judge reading can have come in since `prepare`.
+      const old = await readExperiment(db.value, context.viewer, input.id)
+      if (old === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+      if (!old) return noExperiment(input.id)
+      const sent = standingOf(input)
+      const refusal = await sealedVerdict(db.value, context.viewer, old, sent)
+      if (refusal) return refusal
       const answer = await recordExperimentResult(
         db.value,
         context.viewer,
         input.id,
-        standingOf(input),
+        sent,
         context.tools.now()
       )
       if (answer === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
@@ -245,7 +305,7 @@ export const experimentChanges: Pick<
         const { id, status, verdict } = answer.experiment
         return {
           ok: true,
-          value: `Wrote down that the experiment "${id}" is ${status}${verdict === null ? "" : `, with the verdict "${verdict}"`}.`,
+          value: `Wrote down that the experiment "${id}" is ${status}${verdict === null || isSealed(old) ? "" : `, with the verdict "${verdict}"`}.`,
         }
       }
       switch (answer.problem) {
@@ -254,6 +314,7 @@ export const experimentChanges: Pick<
         case "not_whole":
           return notWhole(answer.missing)
         case "contradicts_judge":
+          if (isSealed(old)) return judgedOnSealedWeeks(old.id)
           return no(
             409,
             "contradicts_judge",

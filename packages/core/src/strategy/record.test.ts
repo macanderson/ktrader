@@ -4,7 +4,11 @@ import { ruleWith } from "../sim/testing"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
 import { CONTRACT_TYPES, STRATEGIES } from "./catalog"
-import { versionRecord, type VersionWish } from "./record"
+import {
+  type StrategyVersionRecord,
+  versionRecord,
+  type VersionWish,
+} from "./record"
 
 const STRATEGY = { id: "sample-strategy", contractTypeId: "test-15m" }
 const body = toBody(ruleWith(), "test-15m")
@@ -61,6 +65,26 @@ describe("versionRecord", () => {
     expect(versionRecord(STRATEGY, first.version, wish())).toMatchObject({
       ok: false,
     })
+  })
+
+  it("numbers each version after the newest one, whatever it was made from", () => {
+    let previous: StrategyVersionRecord | null = null
+    for (const n of [1, 2, 3, 4]) {
+      const made = versionRecord(
+        STRATEGY,
+        previous,
+        wish({
+          body: toBody(ruleWith({ cooldown: n }), "test-15m"),
+          parentVersionId: n === 1 ? null : "sample-strategy@1",
+        })
+      )
+      if (!made.ok) throw new Error(`no version ${String(n)}`)
+      expect(made.version).toMatchObject({
+        id: `sample-strategy@${String(n)}`,
+        n,
+      })
+      previous = made.version
+    }
   })
 
   it("refuses a body that is not one, that has a size or that trades something else", () => {
