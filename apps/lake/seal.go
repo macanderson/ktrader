@@ -16,6 +16,9 @@
 //     a row that was received at or after `from` is shut as well, whatever its `ts_ms` says: a
 //     wrong time in a frame then opens nothing.
 //
+// A row that holds a whole message of Kalshi (`life`) is shut by every series that the message
+// names, wherever in it: that of a combo names the markets it is made of.
+//
 // A line opens by a pull request that names the result of its test, never by a date. A new or
 // changed line moves what is loaded already: `sealVersion` is part of a file's version, and the
 // loader converts a file again whose version is another one. `lake load` reads the list again
