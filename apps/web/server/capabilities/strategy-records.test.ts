@@ -210,9 +210,14 @@ it("changes no bot when a version is published, withdrawn or retired", async () 
   const written: string[] = []
   const { store } = bench.tools
   const write = store.write.bind(store)
+  const swap = store.compareAndSwap.bind(store)
   store.write = (name, ...rest) => {
     written.push(name)
     return write(name, ...rest)
+  }
+  store.compareAndSwap = (name, ...rest) => {
+    written.push(name)
+    return swap(name, ...rest)
   }
   await done(PUBLISH, { versionId: "sample@1" })
   await done(RETIRE, { id: "sample@1", why: "It lost." })
