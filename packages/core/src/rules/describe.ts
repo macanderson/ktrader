@@ -286,7 +286,7 @@ function orderWords(order: OrderStyle): string {
 }
 
 function exitWords(exit: ExitPlan): string {
-  const { target, stop, after, beforeClose, onReversal } = exit
+  const { target, stop, stopLine, after, beforeClose, onReversal } = exit
   const reached: string[] = []
   if (target !== null) reached.push(`${article(target)} ${target} cent gain`)
   if (stop !== null) reached.push(`${article(stop)} ${stop} cent loss`)
@@ -296,6 +296,10 @@ function exitWords(exit: ExitPlan): string {
   if (reached.length > 0) ways.push(`after ${list(reached)}`)
   if (onReversal) ways.push("when the signal turns around")
   if (beforeClose !== null) ways.push(`${time(beforeClose)} before the close`)
+  if (stopLine !== undefined)
+    ways.push(
+      `once the best bid for what it holds is at ${cents(stopLine)} or less`
+    )
   if (ways.length === 0) return "Holds to the result"
   const always = after !== null || beforeClose !== null
   return `Sells ${list(ways)}${always ? "" : ", otherwise holds to the result"}`
