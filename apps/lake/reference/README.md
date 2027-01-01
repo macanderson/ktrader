@@ -113,8 +113,10 @@ for the sealed-weeks test, the 15-minute and 5-minute ones among them, and no se
 reader of the raw files. The list of what is sealed is the lake's, not this folder's. The
 loader sends to `v1-sealed/`:
 
-- rows of a sealed market, by `series` and `close_time` of `ref_markets`, by `series_ticker` of
-  `ref_events` and by `ticker` of `ref_series` (its `volume_fp` adds up sealed days);
+- rows of a sealed market that were received from the list's moment on, or whose `ts_ms` lies there
+  (`../sources.go`, `../seal.go`): by `series` of `ref_markets`, by `series_ticker` and `event_ticker`
+  of `ref_events` and by `ticker` of `ref_series` (its `volume_fp` adds up sealed days). So the last
+  row of a market that closed before that moment is shut too when Kalshi named it again later;
 - a row of any `ref_*` whose `body` names a sealed series in another place. A combo does, in
   `mve_selected_legs`, and `yes_settlement_value_dollars` of a leg is that market's result;
 - every row of `../sql/ref_notes.sql` that `ref_open_note` does not name, whatever it holds. What stood beside a list (`unlisted`)

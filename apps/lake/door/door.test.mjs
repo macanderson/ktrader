@@ -48,7 +48,7 @@ const OPEN = [
   "perp_trades",
   "under_trades",
   "poly_trades",
-  "candles",
+  "candles_1m",
   "index_1s",
   "index_5hz",
   "life",

@@ -626,7 +626,8 @@ func TestCheckSeesWhatIsWrongInEverySource(t *testing.T) {
 	w.well()
 
 	// As many rows as before and of fewer lines: a row is gone and another one is there twice.
-	w.spoil("ALTER TABLE lake_sealed.poly_quotes_fast UPDATE src_line = 1 WHERE 1 SETTINGS mutations_sync = 2")
+	w.spoil("DELETE FROM lake_sealed.poly_quotes_fast WHERE src_line = 2")
+	w.spoil("INSERT INTO lake_sealed.poly_quotes_fast SELECT * FROM lake_sealed.poly_quotes_fast")
 	differ("a row took another one's place", "lake_sealed.poly_quotes has rows of 2 lines of "+poly.key+" in Parquet and of 1 in the fast table")
 	w.rebuild()
 	w.well()
@@ -741,10 +742,8 @@ func TestACutFileOfPolymarket(t *testing.T) {
 	w := newWorld(t)
 	w.only = []string{"poly"}
 	w.putIn("poly", matchStream, 0, twinned(0, ofOpen, "KXMADEUP-30JAN01-T1", "same"))
-	body := quoteOf(10, 0, ofOpen) + "\n\n" + quoteOf(10, 1, ofOpen)[:150]
 	key := fmt.Sprintf("poly/v1/date=2030-01-01/hour=00/stream=poly-00/%d.cut.tsv.zst", testdataStart+uint64(10*time.Minute))
-	whole := compressed(t, []byte(body))
-	w.s3.put(marketBucket+"/"+key, whole[:len(whole)-4])
+	w.s3.put(marketBucket+"/"+key, cutShort(t, quoteOf(10, 0, ofOpen)+"\n\n"+quoteOf(10, 1, ofOpen)[:150], ""))
 	w.load()
 	f, _ := w.loader().fileOf(key)
 	got := w.sides(f)
@@ -869,5 +868,26 @@ func TestTheSourcesFitTogether(t *testing.T) {
 		if strings.Join(found, " ") != want {
 			t.Errorf("%s belongs to %v, wanted %q", key, found, want)
 		}
+	}
+}
+
+// A row of the match list gives every field back, and one that is none goes to `notes`, seen.
+func TestARowOfTheMatchListComesBackWhole(t *testing.T) {
+	w := newWorld(t)
+	w.only = []string{"poly"}
+	whole := fmt.Sprintf(`{"condition_id":%q,"asset_id":%q,"kalshi_ticker":"KXMADEUP-30JAN01-T1","kind":"near","differs":"A \"word\".","why":"made up","checked_by":"rule:made-up","from_ts":1893456000000,"to_ts":1893456900000,"kalshi_side":"no","family":"updown","outcome":"Down"}`, ofOpen.condition, ofOpen.down)
+	f := w.putIn("poly", matchStream, 10, []string{at(10, 0, whole), at(10, 0, strings.Replace(pair(ofShut.up, ofShut, "KXSHUT-30JAN01-T1", "same"), `"from_ts":0`, `"from_ts":"soon"`, 1)),
+		at(10, 0, strings.Replace(whole, `"outcome"`, `"new_in_row":1,"outcome"`, 1))})
+	w.load()
+	w.sorted(f, "open match", "shut notes", "open match")
+	got := w.ask("SELECT condition_id, asset_id, kalshi_ticker, kind, differs, why, checked_by, from_ts, to_ts, extra FROM lake.match WHERE src_line = 1")
+	want := strings.Join([]string{ofOpen.condition, ofOpen.down, "KXMADEUP-30JAN01-T1", "near", `A "word".`, "made up", "rule:made-up", "1893456000000", "1893456900000",
+		`{"kalshi_side":"no","family":"updown","outcome":"Down"}`}, "\t")
+	if got != want {
+		t.Errorf("the row came as\n%s\nwanted\n%s", got, want)
+	}
+	// The row that is none, and the field that nobody expected.
+	if n := w.number("SELECT unknown_fields FROM lake.loaded"); n != 2 {
+		t.Errorf("%d things raise the alarm, wanted 2", n)
 	}
 }

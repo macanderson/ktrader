@@ -190,8 +190,6 @@ func (l *loader) ended(what string, err error) {
 	l.failing[what]++
 	l.failed[what] = err.Error()
 	log.Printf("%s: %v", what, err)
-	var DBG *refused
-	if errors.As(err, &DBG) { println(DBG.text) }
 }
 
 // source does one source's part of a pass.

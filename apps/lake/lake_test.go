@@ -65,7 +65,7 @@ func newWorld(t *testing.T) *world {
 		set: settings{clickhouseURL: address, user: "loader", password: "made-up", lakeBucket: lakeBucket, tapeBucket: rawBucket, marketBucket: marketBucket,
 			region: "made-up", s3: s3.URL, nodes: []string{"a", "b"}, since: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
 			pastSince: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
-			workers: 1, fastDays: 92, fastBookDays: 14}}
+			workers:   1, fastDays: 92, fastBookDays: 14}}
 }
 
 // loader gives a new loader, as a new start of the program is one.
@@ -105,8 +105,6 @@ func everything(ctx context.Context, l *loader) (worked bool, err error) {
 	}
 	return worked, errors.New("the loader finds work again and again")
 }
-
-func TestDebugDump(t *testing.T) {}
 
 func (w *world) load() bool {
 	w.t.Helper()

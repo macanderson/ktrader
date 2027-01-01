@@ -8,6 +8,8 @@
 //
 //	LAKE_SEALED         the list of the series that are kept shut, a file of macanderson/ktrader-data.
 //	                    Not named: /etc/ktrader/sealed.tsv. Without the file nothing runs but `health`
+//	LAKE_SINCE          the first UTC day of the recorders' files, 2026-12-30 unless set
+//	LAKE_PAST_SINCE     the first UTC day that past trades are looked for, 2021-06-30 unless set
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
 // stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
@@ -39,6 +41,11 @@
 //   - The loader notes from which day on each fast table holds its rows (window.go). A wider
 //     window is filled from the bucket before the views read from it. A narrower one is noted
 //     before its days leave the fast disk, and a window's day is taken from the clock once.
+//   - One loader for every recorder: what differs between them stands in sources.go and nowhere else.
+//     The SQL of all of them lies in ../sql, where this program embeds it, so each table is defined once.
+//   - A market of Polymarket is kept shut as its twins on Kalshi are, by the table `match`, and also
+//     while it has none there (twins.go). `match` comes from the raw stream `poly-match` of `tape poly`,
+//     because the lake can be made anew from raw files only when they say which twin was known when.
 //   - Every whole message of Kalshi, in `life` and in `notes`, is kept shut by each series that it
 //     names (seal.go).
 package main
