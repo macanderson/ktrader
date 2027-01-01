@@ -195,6 +195,11 @@ follow() {
     if [[ -s $REFUSED && $commit == "$(<"$REFUSED")" ]]; then continue; fi
     # CI needs some minutes for each commit, and one that failed never gets an image.
     docker manifest inspect "$IMAGES:$commit" >/dev/null 2>&1 || continue
+    # A wake of the shepherd takes up to 13 minutes, and a restart would end it before its report.
+    if [[ -n $(systemctl list-units --plain --no-legend --state=active 'ktrader-web-run-shepherd-*') ]]; then
+      say "The shepherd is awake. $commit waits for the next turn."
+      return 0
+    fi
     update "$commit"
     # The timers and this script belong to the version.
     git -C "$CODE" checkout --quiet --force --detach "$commit"

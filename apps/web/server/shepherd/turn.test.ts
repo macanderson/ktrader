@@ -32,7 +32,7 @@ import {
   testTools,
 } from "../testing/tools"
 
-import { INSTRUCTIONS, isReport } from "./instructions"
+import { INSTRUCTIONS, isReport, RESEARCH } from "./instructions"
 import type { ShepherdWake } from "./store"
 import { type Limits, ROUNDS, think, thinkWith, wakingMessage } from "./turn"
 
@@ -128,9 +128,11 @@ const curious =
 
 describe("what it is told about its job", () => {
   it("names only tools that it has", () => {
-    const named = INSTRUCTIONS.match(/\b[a-z]+_[a-z_]+\b/g) ?? []
+    const named =
+      `${INSTRUCTIONS}\n${RESEARCH}`.match(/\b[a-z]+_[a-z_]+\b/g) ?? []
     expect(named).toContain("backtest_run")
     expect(named).toContain("coding_start")
+    expect(named).toContain("experiment_register")
     expect(named.filter((name) => !isCapabilityName(name))).toEqual([])
   })
 
@@ -171,6 +173,16 @@ describe("the message that wakes it", () => {
       "## system_health {}\nIt could not be read. No answer."
     )
     expect(text).not.toContain("try")
+  })
+
+  it("asks for one question in a wake for research, and in no other", () => {
+    const limits = { limitUsd: 2, reportFromTs: NOW + 10 * MINUTE }
+    const why = { day: null, alarms: [], research: "2026-12-28T16:30" }
+    const text = wakingMessage({ ...WAKE, why }, limits, NOW)
+    expect(text).toContain("You wake for research.")
+    expect(text).toContain(RESEARCH)
+    expect(text.indexOf(RESEARCH)).toBeLessThan(text.indexOf("The brief"))
+    expect(wakingMessage(WAKE, limits, NOW)).not.toContain(RESEARCH)
   })
 
   it("tells a later try what became of the first one", () => {

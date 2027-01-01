@@ -965,6 +965,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KTRADER_WIDGET_TOKEN`                                | web      | The widgets on the owner's iPhone and Mac. At least 32 characters   |
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent                          |
 | `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                            |
+| `SHEPHERD_RESEARCH_HOURS`                             | web      | How often the shepherd does research                                |
 | `SOURCE_CONTACT`                                      | web      | News and release dates from BLS (`docs/jobs.md`)                    |
 | `JOURNAL_LIMIT_MB`                                    | web      | How far the database may fill (`docs/jobs.md`)                      |
 | `RECORDER_*`                                          | web      | The record and pack jobs (`docs/recorder-on-vercel.md`)             |

@@ -416,6 +416,21 @@ describe("ktrader-web", () => {
         expect(steps()).toContain("restart")
       })
 
+      it("waits while the shepherd is awake, and comes once it sleeps", () => {
+        world(OLDEST, [NEWEST])
+        fake(
+          "systemctl",
+          '[[ $* == *list-units*ktrader-web-run-shepherd-* ]] && echo "ktrader-web-run-shepherd-1.service loaded active running" || true'
+        )
+        const { status, said } = run("follow")
+        expect(status).toBe(0)
+        expect(said).toContain("The shepherd is awake")
+        expect(steps()).toEqual([])
+        fake("systemctl", "")
+        expect(run("follow").status).toBe(0)
+        expect(steps()).toContain("restart")
+      })
+
       it("is not started again after it did not answer", () => {
         world(OLDEST, [NEWEST])
         fake("curl", "exit 7")

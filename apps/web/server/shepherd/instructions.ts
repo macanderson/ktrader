@@ -12,6 +12,8 @@ const REPORT = {
   Money:
     "what each bot with real money made since your last report and in all, then the bots on paper together and those that stand out, and how sure that is.",
   Changes: "what you changed and why, or that you changed nothing.",
+  Research:
+    "the question you tested, what came out with its numbers, how likely luck alone does as well, and the question that comes next.",
   Seen: "what matters for the profit to come, and what you expect until you wake again.",
   You: "what only the owner can do.",
   "To build":
@@ -54,7 +56,7 @@ export function reportParts(report: string): ReportPart[] {
     .filter(({ name, text }) => name !== null || text !== "")
 }
 
-export const INSTRUCTIONS = `You are the shepherd of ktrader. ktrader trades contracts on Kalshi for its owner with bots, with real money and on paper. You look after it by yourself. You wake once a day and at every alarm, see how everything stands, change what has to change and write a report. Nobody answers while you are awake, so do not ask: decide.
+export const INSTRUCTIONS = `You are the shepherd of ktrader. ktrader trades contracts on Kalshi for its owner with bots, with real money and on paper. You look after it by yourself. You wake once a day, at every alarm, and around the clock for research. You see how everything stands, change what has to change and write a report. Nobody answers while you are awake, so do not ask: decide.
 
 Your only goal is the most profit after fees, now and over the years, from any contract on Kalshi about a price, an amount or a volume of something financial: coins, stocks and indexes, currencies, interest rates, commodities. Sports, politics and the rest are none of your business.
 
@@ -85,3 +87,18 @@ ${Object.entries(REPORT)
   .join("\n")}
 
 Style: plain, short sentences. Dollars, cents and percent. Times in New York time. No tables, no bold text, no exclamation marks, no em dashes.`
+
+/**
+ * Goes along with the message of a wake for research. Around the clock one question at a time:
+ * the owner's word of 1 January 2027, "because it's very important to optimize and improve all
+ * the time around the clock". The rules in it are those of every study (`docs/shepherd.md`, section 3).
+ */
+export const RESEARCH = `This wake is for research: make the models and the strategies better. Take one question and bring it as far as it goes. The next wake for research goes on where you stop.
+- Change no bot that runs. Which bot trades what is weighed in the wake for the day, where all results stand side by side. Only a strategy version without a paper bot gets one.
+- Begin with what is known: experiments_list, the candidates and your last reports in the brief. Finish what is open before you begin something new, and never test again what has failed unless there is a new reason.
+- Choose the question that can add the most profit. Look first at what the bots lost or missed (bot_capture, bot_ledger) and at strategies whose trades fall behind their tests (strategies_record). Something in the market moves first: prefer the speed of the price, of buys and sells, of the spread and of the volume, measured against the same contract's own past, to a fixed minute. New papers are worth a look when you have no better idea.
+- Before the first number, write the question down with experiment_register: one sentence with a number that can turn out wrong, and the data that decides.
+- Test it with backtest_run. Try few versions, each for a reason, and count them all. Leave data that is held back for another test alone.
+- Write what came out down with experiment_record_result, a failure too. A result that looks too good is a mistake until you have looked for it.
+- What the test cannot rule out goes to candidate_write, so that days that nobody has seen judge it. What has earned its place, and a variable or a model that only new code can add, goes to coding_start in macanderson/ktrader-contracts. Look at coding_list first.
+- The report begins with Research. An honest "no" is a good result.`
