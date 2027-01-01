@@ -948,16 +948,23 @@ The days are in UTC, by the close of the contracts: a week unless asked otherwis
 is no gate and stops nothing. The signs of the watch ring (`docs/shepherd.md`), this tells the size.
 
 - _Growth_ is the capture ledger's (`growthOf`), for a day that the bot was on, and for a whole day at least.
-- _Luck_: the contracts are thrown again as if none was worth more than it cost, and luck is the share of
-  the throws that grow the account as much. Every doubt goes to luck, and it is never zero. Eleven
-  favorites at 99¢ that all won are luck nine times in ten. It is about one bot, so the best of several is as
-  good by luck more often.
-- _Averages_ are for one contract. What closes at the same moment is one observation. Each stands there for
-  all orders, for those from 70¢ up, and for each strategy.
-- _The price after a signal_ is told of open series only (`packages/live/src/capture/open-series.ts`). The
-  others are named.
-- _Real money against paper_ (`against`): the same strategy on the same side of the same contract, by the
-  price without the fee. The gate for real money is 0.3¢ (`REAL_OVER_PAPER`), and below 30 pairs nobody can tell.
+- _Luck_: the contracts are thrown again as if each was worth what it cost with its fees, and luck is the
+  share of the throws that grow the account as much. It is never zero. Eleven favorites at 99¢ that all won are
+  luck nine times in ten. Doubts about a price, about contracts held at the same time (one throw) and about
+  early sales go to luck. Three things do not, so the truth can be higher (`luck.ts`): the fills of a bot on paper are assumed,
+  contracts that were never held at the same time are thrown apart, and it is about one bot and one span. The best of
+  several bots or weeks is as good by luck more often.
+- _Averages_ are for one contract, and a New York day is one observation. Days of very different size count as
+  fewer (`marginOf` in `learning/margins.ts`), so a look at one day has no margin. Each stands there for all orders, for those
+  from 70¢ up, and for each strategy. One in twenty margins misses the truth, and a look at many bots has many.
+- _The price after a signal_ is not told of what `jobs/seal.ts` keeps from the one who asks, nor of a series of no
+  coin. Those series are named. `priceAfter` counts what each price rests on, and `gain3mBothSides` leaves out those whose empty
+  side was filled in. Who buys late has few prices: the market has closed by then.
+- _Real money against paper_ (`against`, `bot-pairs.ts`): the same strategy on the same side of the same contract, by the
+  price without the fee. Each pair counts the same. The gate for real money is 0.3¢ (`REAL_OVER_PAPER`). "Above" needs 30
+  pairs. "Within" needs 100 at 30 moments on 5 days, because the rare dear pair decides it (`WITHIN_PAIRS`). It is about the prices
+  of trades that both made. Two orders that wait at one limit cost the same whenever both fill, so the
+  fees, who waited, and what each made alone stand beside it.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
@@ -1359,8 +1366,9 @@ whose order went out it gives, in price units of the side that was bought
 - `paid` and `paidWithFee`: the average price of what filled, without and with
   the fee.
 - `after`: the middle of the spread 1, 3 and 5 minutes later. A side that is as good as won has no
-  offer any more, and one that is as good as lost no bid. From 90¢ up and from 10¢ down the empty
+  offer any more, and one that is as good as lost no bid. From 99¢ up and from 1¢ down the empty
   place counts as $1 or nothing, or the average would lack the favorites that went best.
+- `after3m`: what the price after 3 minutes rests on, or why there is none (`PriceAfter`).
 - `gain3m`: `after[180000] - paidWithFee`. This is gate 4 for one signal. Above
   zero, the contract was worth more three minutes later than it cost.
 
@@ -1372,7 +1380,7 @@ of 425 means 4.25 cents per contract.
 `gain3m` is null when nothing filled, or when there was no price to see three
 minutes later. The `quote` line then says why: the market had closed, the bot
 was not looking at that moment (a restart), or the newest price was too old. It is
-null as well when a side of the quote is missing at a price between 10¢ and 90¢.
+null as well when a side of the quote is missing at a price between 1¢ and 99¢.
 Count the nulls. Many of them mean that the answer rests on few signals.
 
 `paid - quoted` is what the order lost against the price it saw: slippage on an

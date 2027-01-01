@@ -1,14 +1,22 @@
 /**
  * How likely luck alone grows an account as much as a bot's trades did: the contracts are
- * thrown again and again as if none was worth more than it cost.
+ * thrown again and again as if each was worth just what it cost with its fees. So a small
+ * answer speaks for an edge that is left after fees.
  *
- * Every doubt goes to luck, so the answer is rather too high than too low:
- *  - The chance of a side is the dearer of what was paid and the middle price at the signal
- *    (`Thrown.chance`). The fees are paid in every throw.
- *  - Whatever closes at the same moment rides on one throw: coins rise and fall together.
+ * Where the log leaves a doubt, it goes to luck:
+ *  - The chance of a side is the dearest of what was paid with every fee, what was paid, and the
+ *    middle price at the signal (`Thrown.chance`). Without the fee in it a bot that earns just
+ *    its fees back would look like one with an edge, the more so the more it trades.
+ *  - Contracts that were held at the same time ride on one throw, whenever they close: coins
+ *    rise and fall together, and so do an hour's level and the quarters of that hour.
  *  - A trade that was sold early is thrown as if it had been held, which scatters more.
  *
- * It is about one bot. Of several that were looked at, the best one is as good by luck more often.
+ * What it cannot know, so that the truth can lie higher:
+ *  - It takes every fill as real. On paper fills are assumed.
+ *  - Results of contracts that were never held at the same time are thrown apart. Where they
+ *    hang together all the same, luck does as well more often.
+ *  - It is about one bot and one span. Of several that were looked at, the best one is as good
+ *    by luck more often.
  */
 import type { Random } from "../math/random"
 import { PRICE_ONE } from "../units"
@@ -20,19 +28,21 @@ export interface Thrown {
   ticker: string
   /** What settles on one number (`eventOf`): its trades are one result of the growth. */
   result: string
+  /** When the first of it was bought. */
+  fromTs: number
   closeTs: number
   side: Side
   qty: Qty
   /** What it cost, with every fee. */
   cost: Micros
-  /** The chance of its side that luck gets, 0 to 1. */
+  /** The chance of its side that luck gets at least, 0 to 1. It gets more where that does not pay `cost` back. */
   chance: number
   /** What the account was worth before the first order on its result. */
   worth: Micros
 }
 
 interface Market {
-  /** At which draw of its moment the market ends with the side that pays more here. */
+  /** At which draw the market ends with the side that pays more here. */
   chance: number
   /** What the trades on it make then, and otherwise. */
   good: Micros
@@ -60,16 +70,30 @@ const marketOf = (trades: readonly Thrown[]): Market => {
       0
     ) / qty
   const [yes, no] = [made("yes"), made("no")]
-  return yes >= no
-    ? { chance: yesChance, good: yes, bad: no }
-    : { chance: 1 - yesChance, good: no, bad: yes }
+  const [good, bad] = [Math.max(yes, no), Math.min(yes, no)]
+  // What the better side needs so that the trades make nothing on average, after every fee.
+  const even = good > bad ? Math.min(1, Math.max(0, -bad / (good - bad))) : 0
+  return {
+    chance: Math.max(yes >= no ? yesChance : 1 - yesChance, even),
+    ...{ good, bad },
+  }
 }
 
-function groupBy<T>(
-  list: readonly T[],
-  keyOf: (one: T) => string | number
-): T[][] {
-  const groups = new Map<string | number, T[]>()
+/** Trades that were held at the same time, straight or through others between them. */
+function heldTogether(trades: readonly Thrown[]): Thrown[][] {
+  const groups: Thrown[][] = []
+  let until = -Infinity
+  for (const one of [...trades].sort((a, b) => a.fromTs - b.fromTs)) {
+    const last = groups.at(-1)
+    if (last && one.fromTs < until) last.push(one)
+    else groups.push([one])
+    until = Math.max(until, one.closeTs)
+  }
+  return groups
+}
+
+function groupBy<T>(list: readonly T[], keyOf: (one: T) => string): T[][] {
+  const groups = new Map<string, T[]>()
   for (const one of list) {
     const key = keyOf(one)
     const group = groups.get(key)
@@ -91,7 +115,7 @@ export function luckOf(
   throws: number
 ): number | null {
   if (trades.length === 0) return null
-  const moments = groupBy(trades, ({ closeTs }) => closeTs).map((together) =>
+  const throwsOf = heldTogether(trades).map((together) =>
     groupBy(together, ({ result }) => result).map((own): Result => ({
       worth: own[0]?.worth ?? 0,
       markets: groupBy(own, ({ ticker }) => ticker).map(marketOf),
@@ -100,7 +124,7 @@ export function luckOf(
   let asGood = 0
   for (let n = 0; n < throws; n++) {
     let grown = 0
-    for (const results of moments) {
+    for (const results of throwsOf) {
       const drawn = random.uniform()
       for (const { worth, markets } of results) {
         let pnl = 0

@@ -22,6 +22,8 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 import { botStatus, NOW, OWNER, testTools } from "../testing/tools"
 import type { TestTools } from "../testing/tools"
 
+import { readLook } from "../../app/api/bot/look"
+
 import { invoke } from "./invoke"
 
 const MINUTE = 60_000
@@ -33,6 +35,7 @@ const TODAY = Math.floor(NOW / DAY) * DAY
 const BEGAN = TODAY - 2 * DAY
 const dayOf = (ts: number): string => new Date(ts).toISOString().slice(0, 10)
 const [ETHER, BITCOIN] = ["KXETH15M-W1-00", "KXBTC15M-W1-00"]
+const [HOURLY, CURRENCY] = ["KXBTCD-W1-T1", "KXEURUSD15M-W1-00"]
 
 let database: TestDatabase
 let tools: TestTools
@@ -56,7 +59,11 @@ beforeEach(async () => {
 })
 
 /** Ten contracts of YES on both coins at 80 cents on offer, in the same window, with $100. Each is worth 85 cents three minutes later. */
-async function trade(side: "paper" | "real", cents: number): Promise<string> {
+async function trade(
+  side: "paper" | "real",
+  cents: number,
+  tickers = [ETHER, BITCOIN]
+): Promise<string> {
   const id = newRunId(side === "real", BEGAN)
   const entries: SignalEntry[] = []
   const write = (line: SignalLine): number => {
@@ -66,7 +73,7 @@ async function trade(side: "paper" | "real", cents: number): Promise<string> {
   }
   const closeTs = BEGAN + 15 * MINUTE
   const ts = closeTs - 10 * MINUTE
-  for (const ticker of [ETHER, BITCOIN]) {
+  for (const ticker of tickers) {
     const clientId = `${id}-${ticker}-1`
     const [price, qty] = [cents * CENT, 10 * CONTRACT]
     const signal = write({
@@ -131,6 +138,7 @@ it("says of a week what the orders paid, what they made and how well luck does",
       paidOverTheOfferSeen: { centsAContract: 1, from: 2, momentsOfClose: 1 },
       // Bitcoin waits for its test, so only the price of Ether is told.
       gainAfter3Minutes: { centsAContract: 4, from: 1 },
+      priceAfter3Minutes: { bothSidesQuoted: 1, emptySideFilledIn: 0 },
       waitingForATest: 1,
       madeAfterFees: { centsAContract: 19, trades: 2 },
     },
@@ -152,10 +160,30 @@ it("holds the prices of real money against those of its twin on paper", async ()
   await trade("real", 81)
   const { against } = await looked({ bot: "real", against: "paper" })
   expect(against).toMatchObject({
-    paidMoreThanTheOther: { centsAContract: 1, from: 2 },
+    paidMoreThanTheOther: { centsAContract: 1, from: 2, days: 1 },
+    bothTookAtOnce: { centsAContract: 1, from: 2 },
+    waitedPercentOfContracts: { thisBot: 0, theOther: 0 },
+    pairsByDay: [{ pairs: 2, moments: 1, sumOfCents: 2 }],
     ...{ atMostCents: 0.3, isWithin: null },
-    ...{ tradesOnlyThisBotMade: 0, tradesOnlyTheOtherMade: 0 },
+    onlyThisBotMade: { trades: 0 },
+    onlyTheOtherMade: { trades: 0 },
   })
+})
+
+it("keeps the price after a signal from an agent where it is sealed, and of a series of no coin from everybody", async () => {
+  await trade("paper", 81, [HOURLY, BITCOIN, CURRENCY])
+  const seen = async (caller: "agent" | "person") => {
+    const read = await readLook(
+      { ...(await tools.bot("paper")), caller },
+      { from: null, to: null, against: null }
+    )
+    if (!read.ok) throw new Error(read.refusal.error)
+    return { told: read.value.all.gain3m?.count, waiting: read.value.waiting }
+  }
+  expect(await seen("agent")).toEqual({
+    ...{ told: 1, waiting: ["KXBTC15M", "KXEURUSD15M"] },
+  })
+  expect(await seen("person")).toEqual({ told: 2, waiting: ["KXEURUSD15M"] })
 })
 
 it("has nothing of other days and nothing of a run that was deleted", async () => {

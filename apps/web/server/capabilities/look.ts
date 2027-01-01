@@ -1,6 +1,7 @@
 /** The look at some days of a bot in plain numbers, for `bot_review`. */
 import type { LookAverage, LookPart } from "@ktrader/core/records/bot-look"
 import { REAL_OVER_PAPER } from "@ktrader/core/records/bot-pairs"
+import type { Alone, LookPairs } from "@ktrader/core/records/bot-pairs"
 
 import type { Look } from "../../app/api/bot/look"
 import { strategyName } from "../../app/bot/words"
@@ -18,6 +19,7 @@ const plainAverage = (one: LookAverage | null) =>
     plusOrMinusCents: one.margin === null ? null : cents(one.margin),
     from: one.count,
     momentsOfClose: one.moments,
+    days: one.days,
   }
 
 const plainPart = (part: LookPart) => ({
@@ -26,7 +28,14 @@ const plainPart = (part: LookPart) => ({
   contracts: inContracts(part.contracts),
   paidOverTheOfferSeen: plainAverage(part.overSeen),
   gainAfter3Minutes: plainAverage(part.gain3m),
-  withoutAPriceAfter3Minutes: part.withoutPriceAfter,
+  thatGainWithoutFilledInPrices: plainAverage(part.gain3mBothSides),
+  priceAfter3Minutes: {
+    bothSidesQuoted: part.priceAfter.both_sides,
+    emptySideFilledIn: part.priceAfter.empty_side_filled_in,
+    emptySideLeftOut: part.priceAfter.empty_side_left_out,
+    marketHadClosed: part.priceAfter.market_closed,
+    notSeen: part.priceAfter.not_seen,
+  },
   waitingForATest: part.waiting,
   madeAfterFees: part.made && {
     centsAContract: cents(part.made.average),
@@ -35,6 +44,37 @@ const plainPart = (part: LookPart) => ({
     days: part.made.days,
   },
   madeDollars: inDollars(part.pnl),
+})
+
+const plainAlone = ({ trades, contracts, open, pnl }: Alone) => ({
+  trades,
+  contracts: inContracts(contracts),
+  withoutResultYet: open,
+  madeDollars: inDollars(pnl),
+})
+
+const inShare = (share: number | null): number | null =>
+  share === null ? null : Math.round(share * 1_000) / 10
+
+const plainPairs = (pairs: LookPairs) => ({
+  paidMoreThanTheOther: plainAverage(pairs.over),
+  paidMoreWithFees: plainAverage(pairs.overWithFee),
+  atMostCents: REAL_OVER_PAPER / 100,
+  isWithin: pairs.isWithin,
+  bothTookAtOnce: plainAverage(pairs.kinds.bothTook),
+  bothWaited: plainAverage(pairs.kinds.bothWaited),
+  someTookAndSomeWaited: plainAverage(pairs.kinds.other),
+  waitedPercentOfContracts: {
+    thisBot: inShare(pairs.waited.first),
+    theOther: inShare(pairs.waited.other),
+  },
+  onlyThisBotMade: plainAlone(pairs.onlyFirst),
+  onlyTheOtherMade: plainAlone(pairs.onlyOther),
+  // Not rounded: whoever reads several weeks as one adds these up.
+  pairsByDay: pairs.days.map(({ sum, ...day }) => ({
+    ...day,
+    sumOfCents: sum / 100,
+  })),
 })
 
 /** Never as zero: a chance that small is said as what it is at most. */
@@ -78,13 +118,5 @@ export const plainLook = ({
     againstTheTests: plainAgainst(tests),
   })),
   noPriceAfterASignalOf: waiting,
-  ...(pairs && {
-    against: {
-      paidMoreThanTheOther: plainAverage(pairs.over),
-      atMostCents: REAL_OVER_PAPER / 100,
-      isWithin: pairs.isWithin,
-      tradesOnlyThisBotMade: pairs.onlyFirst,
-      tradesOnlyTheOtherMade: pairs.onlyOther,
-    },
-  }),
+  ...(pairs && { against: plainPairs(pairs) }),
 })

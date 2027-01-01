@@ -4,7 +4,7 @@
  * and keeps nothing, so a day can be looked at again while its runs are there.
  */
 import { createRandom } from "@ktrader/core/math/random"
-import { lookAt } from "@ktrader/core/records/bot-look"
+import { closesOf, lookAt } from "@ktrader/core/records/bot-look"
 import type {
   BotLook,
   LookedRun,
@@ -17,10 +17,10 @@ import { againstTest } from "@ktrader/core/strategy/against-test"
 import type { AgainstTest } from "@ktrader/core/strategy/against-test"
 import { can } from "@ktrader/db"
 import type { Db } from "@ktrader/db"
-import { seriesOf } from "@ktrader/kalshi/coins"
+import { coinOfTicker, seriesOf } from "@ktrader/kalshi/coins"
 import { seriesOfPlan } from "@ktrader/core/plan-legs"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
-import { opennessOf } from "@ktrader/live/capture/open-series"
+import { isSealedTicker } from "@ktrader/live/jobs/seal"
 import { readVersionTests, testedParts } from "@ktrader/live/version-tests"
 
 import { logError } from "@/server/log"
@@ -58,8 +58,15 @@ export interface Look extends BotLook {
   pairs: LookPairs | null
 }
 
-const isOpenSeries = (ticker: string): boolean =>
-  opennessOf(seriesOf(ticker)) === "open"
+/**
+ * Whether the price after a signal may be told to the one who asks. Not that of a sealed market
+ * (`jobs/seal.ts`), and not that of a series of no coin: as in the capture ledger
+ * (`@ktrader/live/capture/day`), the currencies among them are under a running test.
+ */
+const opennessFor =
+  ({ now, caller }: BotTools) =>
+  (ticker: string): boolean =>
+    coinOfTicker(ticker) !== null && !isSealedTicker(ticker, now(), caller)
 
 const looked = ({ legs, ...run }: RunIn): LookedRun => ({
   ...run,
@@ -92,23 +99,25 @@ function spanOf(
 }
 
 async function testsOf(
-  { store, viewer }: BotTools,
+  { store, viewer, caller }: BotTools,
   runs: readonly RunIn[],
   { fromTs, toTs }: LookSpan
 ): Promise<Look["runs"]> {
   const testOn = await readVersionTests(
     store,
     viewer,
-    runs.flatMap(({ run }) => seriesOfPlan(run.plan, DEFAULT_SERIES))
+    runs.flatMap(({ run }) => seriesOfPlan(run.plan, DEFAULT_SERIES)),
+    caller
   )
+  const closeOf = closesOf(runs)
   return runs
     .map((one) => {
       const span = {
         startedTs: Math.max(one.fromTs, fromTs),
         untilTs: Math.min(one.toTs, toTs),
       }
-      const trades = one.trades.filter(({ closeTs, bought }) => {
-        const ts = closeTs ?? bought.toTs
+      const trades = one.trades.filter((trade) => {
+        const ts = closeOf(trade)
         return ts >= fromTs && ts < toTs
       })
       return {
@@ -148,7 +157,8 @@ export async function readLook(
       const own = await readIn(tools, db)
       const other = against && (await readIn(against, db))
       const runs = own.map(looked)
-      const look = lookAt(runs, span, isOpenSeries, createRandom(SEED))
+      const isOpen = opennessFor(tools)
+      const look = lookAt(runs, span, isOpen, createRandom(SEED))
       const traded = own.flatMap(({ signals }) =>
         signals.flatMap(({ line }) =>
           line.kind === "signal" &&
@@ -164,7 +174,7 @@ export async function readLook(
         to: nameOfDay(span.toTs - DAY),
         runs: await testsOf(tools, own, span),
         waiting: [
-          ...new Set(traded.filter((one) => !isOpenSeries(one)).map(seriesOf)),
+          ...new Set(traded.filter((one) => !isOpen(one)).map(seriesOf)),
         ].sort(),
         pairs: other && pairsOf(runs, other.map(looked), span, seriesOf),
       })

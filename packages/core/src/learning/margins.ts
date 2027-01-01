@@ -29,6 +29,32 @@ export function errorsFor95(days: number): number {
   )
 }
 
+/** One observation of an average: what it counts, and by how much it lies off the average times that. */
+export interface Weighed {
+  weight: number
+  off: number
+}
+
+/**
+ * How far the average of these observations can be off with 95% certainty. Null when nobody can say.
+ *
+ * Observations of very different weight are worth fewer: (sum of w)² / sum of w² of them (Kish).
+ * Counted as so many as there are, the margin is too narrow. The number is rounded down.
+ */
+export function marginOf(observations: readonly Weighed[]): number | null {
+  let [total, squares, spread] = [0, 0, 0]
+  for (const { weight, off } of observations) {
+    total += weight
+    squares += weight ** 2
+    spread += off ** 2
+  }
+  if (squares === 0) return null
+  const worth = Math.floor(total ** 2 / squares + 1e-9)
+  return worth < 2
+    ? null
+    : (errorsFor95(worth) * Math.sqrt((spread * worth) / (worth - 1))) / total
+}
+
 export interface DailyAverage {
   average: number
   days: number

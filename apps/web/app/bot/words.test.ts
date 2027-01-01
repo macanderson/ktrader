@@ -1221,6 +1221,7 @@ describe("a line of the signal log", () => {
       paidWithFee: 3_870,
       rounding: 0,
       after: { 60000: 3_700, 180000: 3_500, 300000: null },
+      after3m: "both_sides",
       gain3m: -370,
     }
     expect(logWords(entryOf(9, SIGNAL), cost).detail).toBe(

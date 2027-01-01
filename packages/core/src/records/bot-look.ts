@@ -6,15 +6,17 @@
  * It only tells. `docs/bot.md`, "A look at some days", says how to read it.
  *
  * Everything belongs to the moment at which its contract closes. Averages are for one
- * contract and weighted by contracts. Contracts that close at the same moment are one
- * observation, because coins rise and fall together.
+ * contract and weighted by contracts. A New York day is one observation, as everywhere
+ * (`learning/margins.ts`): the trades of a day share their luck.
  */
-import type { SignalCost, SignalEntry, SignalLine } from "../bot"
+import type { PriceAfter, SignalCost, SignalEntry, SignalLine } from "../bot"
 import { signalCosts } from "../bot"
 import { eventOf, growthOf, worthByResult } from "../capture/growth"
 import type { Growth } from "../capture/growth"
-import { errorsFor95 } from "../learning/margins"
+import { marginOf, tradingDay } from "../learning/margins"
+import type { Weighed } from "../learning/margins"
 import type { Random } from "../math/random"
+import { isSaleOrder } from "../orders"
 import { ledgerStats } from "../strategy/compare"
 import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Qty } from "../units"
@@ -46,12 +48,13 @@ export interface LookedRun {
 /** An average for one contract, in price units, with how far it can be off with 95% certainty. */
 export interface LookAverage {
   average: number
-  /** Null while all of it closed at one moment, and nobody can say. */
+  /** Null while nobody can say: all of it closed on one day, or next to all of its contracts did. */
   margin: number | null
   /** The orders, trades or pairs in it. */
   count: number
-  /** The moments at which they closed. */
+  /** The moments at which they closed, and the New York days. */
   moments: number
+  days: number
 }
 
 export interface LookPart {
@@ -63,8 +66,10 @@ export interface LookPart {
   overSeen: LookAverage | null
   /** The price three minutes later minus what a contract cost with its fee. Null where the series waits for a test. */
   gain3m: LookAverage | null
-  /** Orders that bought something and have no such price: the market had closed, or nobody saw it. */
-  withoutPriceAfter: number
+  /** The same without the orders whose price rests on a quote with an empty side (`empty_side_filled_in`). */
+  gain3mBothSides: LookAverage | null
+  /** Where that price comes from, for each order that bought something on an open series. */
+  priceAfter: Record<PriceAfter, number>
   /** Orders that bought something on a series that waits for a test. They are in no other number about the price afterwards. */
   waiting: number
   /** What the trades that are over made for one contract after fees. The margin knows that a favorite has its loss still ahead (`summarizeDays`). */
@@ -112,6 +117,8 @@ interface Order {
 interface Trade {
   hash: string
   trade: LedgerTrade
+  /** `closesOf`. */
+  closeTs: number
 }
 
 export interface LookSpan {
@@ -125,11 +132,25 @@ export const UNKNOWN = "unknown"
 const hashOf = ({ legs }: LookedRun, leg: string | null): string =>
   legs.find(({ id }) => id === leg)?.hash ?? UNKNOWN
 
-/** A trade whose signal is missing has no close. It then counts by its last fill. */
-export const closeOf = ({ closeTs, bought }: LedgerTrade): number =>
-  closeTs ?? bought.toTs
+/**
+ * When the contract of a trade closes. A trade whose signal is missing does not say so itself:
+ * what settles on the same number closes with it, and without such a one its last fill counts.
+ */
+export function closesOf(
+  runs: readonly Pick<LookedRun, "trades" | "signals">[]
+): (trade: LedgerTrade) => number {
+  const closes = new Map<string, number>()
+  for (const { trades, signals } of runs) {
+    for (const { line } of signals)
+      if (line.kind === "signal") closes.set(eventOf(line.ticker), line.closeTs)
+    for (const { ticker, closeTs } of trades)
+      if (closeTs !== null) closes.set(eventOf(ticker), closeTs)
+  }
+  return ({ ticker, closeTs, bought }) =>
+    closeTs ?? closes.get(eventOf(ticker)) ?? bought.toTs
+}
 
-/** An average by contracts. What closed at the same moment is one observation. */
+/** An average by contracts. What closed on the same New York day is one observation. */
 export function averageOf(
   values: readonly { closeTs: number; value: number; qty: number }[]
 ): LookAverage | null {
@@ -137,22 +158,27 @@ export function averageOf(
   if (qty <= 0) return null
   const average =
     values.reduce((sum, { value, qty: of }) => sum + value * of, 0) / qty
-  const off = new Map<number, number>()
-  for (const { closeTs, value, qty: of } of values)
-    off.set(closeTs, (off.get(closeTs) ?? 0) + (value - average) * of)
-  const moments = off.size
-  const spread = [...off.values()].reduce((sum, one) => sum + one ** 2, 0)
+  const days = new Map<string, Weighed>()
+  for (const { closeTs, value, qty: of } of values) {
+    const day = tradingDay(closeTs)
+    const { weight, off } = days.get(day) ?? { weight: 0, off: 0 }
+    days.set(day, { weight: weight + of, off: off + (value - average) * of })
+  }
   return {
     average,
-    margin:
-      moments < 2
-        ? null
-        : (errorsFor95(moments) *
-            Math.sqrt((spread * moments) / (moments - 1))) /
-          qty,
+    margin: marginOf([...days.values()]),
     count: values.length,
-    moments,
+    moments: new Set(values.map(({ closeTs }) => closeTs)).size,
+    days: days.size,
   }
+}
+
+const PRICES_AFTER: Record<PriceAfter, number> = {
+  both_sides: 0,
+  empty_side_filled_in: 0,
+  empty_side_left_out: 0,
+  market_closed: 0,
+  not_seen: 0,
 }
 
 function partOf(
@@ -170,7 +196,8 @@ function partOf(
         ? []
         : [{ closeTs: line.closeTs, value, qty: cost.filledQty }]
     }
-  const gains = open.flatMap(valued(({ gain3m }) => gain3m))
+  const priceAfter = { ...PRICES_AFTER }
+  for (const { cost } of open) priceAfter[cost.after3m]++
   const over = trades.flatMap(({ trade }) => (trade.pnl === null ? [] : trade))
   const stats = over.length === 0 ? null : ledgerStats(over)
   return {
@@ -184,8 +211,15 @@ function partOf(
         )
       )
     ),
-    gain3m: averageOf(gains),
-    withoutPriceAfter: open.length - gains.length,
+    gain3m: averageOf(open.flatMap(valued(({ gain3m }) => gain3m))),
+    gain3mBothSides: averageOf(
+      open.flatMap(
+        valued(({ after3m, gain3m }) =>
+          after3m === "both_sides" ? gain3m : null
+        )
+      )
+    ),
+    priceAfter,
     waiting: bought.length - open.length,
     made: stats && {
       average: stats.net,
@@ -211,13 +245,14 @@ const favorite = (price: number): boolean => price >= FAVORITE_FROM
 const limitOf = ({ side, order: { price } }: Order["line"]): number =>
   side === "yes" ? price : PRICE_ONE - price
 
-/** Everything that the runs did on contracts of the span. */
+/** Everything that the runs did on contracts of the span. The sale that a rule leaves at its target has a signal too, and is no purchase: it is in no number here. */
 export function readRuns(
   runs: readonly LookedRun[],
   { fromTs, toTs }: LookSpan
 ): { signals: Signal[]; orders: Order[]; trades: Trade[] } {
   const isIn = (ts: number): boolean => ts >= fromTs && ts < toTs
   const [signals, orders, trades]: [Signal[], Order[], Trade[]] = [[], [], []]
+  const closeOf = closesOf(runs)
   for (const run of runs) {
     const taken = new Map<number, Qty>()
     for (const { line } of run.signals)
@@ -226,6 +261,7 @@ export function readRuns(
     const costs = new Map(signalCosts(run.signals).map((one) => [one.seq, one]))
     for (const { seq, line } of run.signals) {
       if (line.kind !== "signal" || !isIn(line.closeTs)) continue
+      if (isSaleOrder({ reduceOnly: false, reason: line.reason })) continue
       signals.push(line)
       const { order, leg = null } = line
       const cost = costs.get(seq)
@@ -237,9 +273,11 @@ export function readRuns(
           taken: taken.get(seq) ?? 0,
         })
     }
-    for (const trade of run.trades)
-      if (isIn(closeOf(trade)))
-        trades.push({ hash: hashOf(run, trade.leg), trade })
+    for (const trade of run.trades) {
+      const closeTs = closeOf(trade)
+      if (isIn(closeTs))
+        trades.push({ hash: hashOf(run, trade.leg), trade, closeTs })
+    }
   }
   return { signals, orders, trades }
 }
@@ -312,7 +350,7 @@ export function lookAt(
     const name = `${ticker} ${side}`
     middles.set(name, Math.max(middles.get(name) ?? 0, price))
   }
-  const thrown = trades.flatMap(({ trade }) => {
+  const thrown = trades.flatMap(({ trade, closeTs }) => {
     const { ticker, side, bought, fees, pnl } = trade
     const result = eventOf(ticker)
     const before = worth.get(result) ?? null
@@ -321,7 +359,7 @@ export function lookAt(
     return [
       {
         ...{ ticker, result, side, qty: bought.qty, worth: before },
-        closeTs: closeOf(trade),
+        ...{ fromTs: bought.fromTs, closeTs },
         cost: bought.value + fees,
         chance: Math.min(1, Math.max(bought.price, middle) / PRICE_ONE),
       },

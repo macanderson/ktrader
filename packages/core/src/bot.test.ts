@@ -692,6 +692,7 @@ describe("what a signal cost", () => {
       // These fees are far above the usual ones, and rounding takes 101 of a fill at most.
       rounding: (2 * 101) / 300,
       after: { 60000: 4_500, 180000: 4_800, 300000: null },
+      after3m: "both_sides",
       gain3m: 4_800 - ((4_300 * 2 + 4_400) / 3 + 200),
     })
   })
@@ -727,18 +728,40 @@ describe("what a signal cost", () => {
     const costs = signalCosts([
       entry(1, signal("yes", "a")),
       entry(2, fill(1, 9_800, 100, 0)),
-      entry(3, quote(1, 60_000, 9_000, null)),
+      entry(3, quote(1, 60_000, 9_900, null)),
       entry(4, quote(1, 180_000, 9_990, null)),
       entry(5, quote(1, 300_000, null, 10)),
       entry(6, signal("no", "b")),
       entry(7, fill(6, 200, 100, 0)),
-      entry(8, quote(6, 60_000, 8_990, null)),
+      // A thin book, not a market that has decided: a contract at 98¢ or 90¢ can still lose.
+      entry(8, quote(6, 60_000, 9_890, null)),
       entry(9, quote(6, 180_000, null, 10)),
       entry(10, quote(6, 300_000, null, null)),
     ])
     expect(costs).toMatchObject([
-      { after: { 60000: 9_500, 180000: 9_995, 300000: 5 }, gain3m: 195 },
+      { after: { 60000: 9_950, 180000: 9_995, 300000: 5 }, gain3m: 195 },
       { after: { 60000: null, 180000: 9_995, 300000: null }, gain3m: 195 },
+    ])
+  })
+
+  it("says what the price 3 minutes later rests on, and why there is none", () => {
+    const after3m = (...lines: SignalLine[]) =>
+      signalCosts(
+        [signal("yes", "a"), ...lines].map((line, at) => entry(at + 1, line))
+      ).map((cost) => cost.after3m)
+    const late = { ...signal("yes", "a"), closeTs: NOW + 180_000 }
+    expect(after3m(quote(1, 180_000, 9_900, 9_950))).toEqual(["both_sides"])
+    expect(after3m(quote(1, 180_000, 9_900, null))).toEqual([
+      "empty_side_filled_in",
+    ])
+    expect(after3m(quote(1, 180_000, 9_000, null))).toEqual([
+      "empty_side_left_out",
+    ])
+    // The quote of another minute says nothing about this one.
+    expect(after3m(quote(1, 60_000, 9_900, null))).toEqual(["not_seen"])
+    expect(after3m(quote(1, 180_000, null, null))).toEqual(["not_seen"])
+    expect(signalCosts([entry(1, late)])).toMatchObject([
+      { after3m: "market_closed", gain3m: null },
     ])
   })
 
