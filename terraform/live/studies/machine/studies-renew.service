@@ -1,0 +1,6 @@
+[Unit]
+Description=ktrader studies: a new image each week
+After=docker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock /run/studies-image.lock /opt/studies/image.sh renew
