@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright"
 import { expect, test as base } from "@playwright/test"
-import type { Locator, Page } from "@playwright/test"
+import type { Locator, Page, Request } from "@playwright/test"
 
 /** The page of Bitcoin's 15-minute contract, which has the clock and the call in the status bar. */
 export const UP_DOWN = "/markets/btc-updown-15"
@@ -22,8 +22,17 @@ export const PAGES = [
 export const SCHEMES = ["light", "dark"] as const
 
 /**
- * Every test fails when the browser logged an error, a script threw, or a
- * request failed or was answered with an error.
+ * A browser's report that the content policy (`server/headers.ts`) stopped something. Null for
+ * any other request. It comes from a worker too, and when a library caught the error by itself.
+ */
+export const blockedBy = (request: Request): string | null =>
+  new URL(request.url()).pathname === "/api/session/csp"
+    ? (request.postData() ?? "")
+    : null
+
+/**
+ * Every test fails when the browser logged an error, a script threw, a request failed or
+ * was answered with an error, or the content policy stopped something.
  */
 export const test = base.extend<{ problems: string[] }>({
   problems: [
@@ -34,6 +43,10 @@ export const test = base.extend<{ problems: string[] }>({
           problems.push(`console: ${message.text()}`)
       })
       page.on("pageerror", (error) => problems.push(`script: ${error.message}`))
+      page.on("request", (request) => {
+        const report = blockedBy(request)
+        if (report !== null) problems.push(`content policy: ${report}`)
+      })
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
         // Next.js cancels the rest of a page answer that it no longer needs.

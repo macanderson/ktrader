@@ -1,66 +1,46 @@
 import { expect, test } from "@playwright/test"
-import type { Page, Worker } from "@playwright/test"
 
-import { LEVELS, openPractice, UP_DOWN } from "./support"
+import { blockedBy, openPractice, UP_DOWN } from "./support"
 
 /**
  * The content policy (`server/headers.ts`) as it blocks. Every other test runs under it too, and
- * the shared `test` of `support.ts` fails when the browser logs that something was blocked.
- * What a library catches by itself, as zod does, shows only here: in the reports.
+ * the shared `test` of `support.ts` fails with the first report. This one shows that a report
+ * comes, from a page and from a worker, so that no report there means that nothing was blocked.
  */
 
-/** Builds code out of text. Says "ran", or the name of the error. */
-const buildCode = (): string => {
-  try {
-    return String(new Function("return 'ran'")())
-  } catch (error) {
-    return error instanceof Error ? error.name : "unknown"
-  }
-}
-
-/** What the browser reports as blocked from now on, one line each. */
-function reportsOf(page: Page): string[] {
-  const reports: string[] = []
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/session/csp")
-      reports.push(request.postData() ?? "")
-  })
-  return reports
-}
+/**
+ * Builds code out of text. Says "ran", or the name of the error. It waits for a timer, because
+ * the browser lets what a test itself runs in a page do what the policy forbids.
+ */
+const buildCode = (): Promise<string> =>
+  new Promise((resolve) =>
+    setTimeout(() => {
+      try {
+        resolve(String(new Function("return 'ran'")()))
+      } catch (error) {
+        resolve(error instanceof Error ? error.name : "unknown")
+      }
+    })
+  )
 
 test("neither a page nor its worker may build code out of text, and the browser reports it", async ({
   page,
 }) => {
+  const reports: string[] = []
+  page.on("request", (request) => {
+    const report = blockedBy(request)
+    if (report !== null) reports.push(report)
+  })
   const started = page.waitForEvent("worker")
   await openPractice(page, UP_DOWN)
-  const worker: Worker = await started
+  const worker = await started
+  expect(reports).toEqual([])
 
   const answered = page.waitForResponse("**/api/session/csp")
   expect(await page.evaluate(buildCode)).toBe("EvalError")
   expect((await answered).status()).toBe(204)
+  expect(reports).toHaveLength(1)
   expect(await worker.evaluate(buildCode)).toBe("EvalError")
-})
-
-test("no page needs anything that the policy does not list", async ({
-  page,
-}) => {
-  const reports = reportsOf(page)
-  for (const path of [UP_DOWN, LEVELS, "/flow", "/news"])
-    await openPractice(page, path)
-  for (const path of [
-    "/",
-    "/markets",
-    "/bots",
-    "/bot",
-    "/strategies",
-    "/backtest",
-    "/journal",
-    "/lab",
-    "/research",
-    "/shepherd",
-    "/settings/alerts",
-    "/sign-in",
-  ])
-    await page.goto(`${path}?practice`, { waitUntil: "load" })
-  expect(reports).toEqual([])
+  await expect.poll(() => reports.length).toBe(2)
+  for (const report of reports) expect(report).toContain('"blocked-uri":"eval"')
 })
