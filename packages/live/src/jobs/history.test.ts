@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { BarsLoader, BarsRequest } from "../bars"
 import type { Clock } from "../clock"
 import { systemClock } from "../clock"
-import { keepNewsDays } from "../news-days"
+import { keepNewsDays, newsDayDocument } from "../news-days"
 import { newsAt } from "../testing/calendar"
 import { windowAt } from "../testing/fake-past"
 import {
@@ -400,6 +400,44 @@ describe("runHistory", () => {
     // The same rule without the filter trades on both days alike, and a day more is one that does not know.
     expect(await testOn(busy, 1, false)).toEqual(await testOn(calm, 1, false))
     expect((await testOn(busy, 2)).ignored).toEqual(["skipNews"])
+  })
+
+  it("gives a saved day its news once the calendar of that day is there, and never makes one up", async () => {
+    const store = blobLike()
+    const { load, asked } = past()
+    const place = utc(11, 19) / DAY
+    const cpi = newsAt("cpi", utc(11, 19, 14))
+    // The first reading came after the day had begun, so nobody knows its first hours.
+    await keepNewsDays(store, utc(11, 19, 1), [cpi])
+    await run(store, load, clockAt(NOW))
+    const before = await loadDataset(store, "eth-15m")
+    expect(before?.shards.at(-1)).not.toHaveProperty("events")
+    asked.length = 0
+
+    const again = await run(store, load, clockAt(NOW + HOUR))
+    expect(again.did.news).toEqual({})
+    expect(await loadDataset(store, "eth-15m")).toEqual(before)
+
+    // The reading that held at midnight is found.
+    const { value } = await newsDayDocument(place).load(store)
+    await newsDayDocument(place).save(store, {
+      readings: [
+        { ts: utc(11, 18, 20), events: [cpi] },
+        ...(value?.readings ?? []),
+      ],
+    })
+    const later = await run(store, load, clockAt(NOW + 2 * HOUR))
+    expect(later.did).toMatchObject({ news: forEach(1), problem: null })
+    const after = await loadDataset(store, "eth-15m")
+    expect(after?.shards.at(-1)?.events).toMatchObject([
+      { id: "cpi", knownFrom: utc(11, 18, 20) },
+    ])
+    // The markets, the version and every other day stay as they were.
+    expect(after?.info).toEqual(before?.info)
+    expect(after?.shards.slice(0, -1)).toEqual(before?.shards.slice(0, -1))
+    expect(asked).toEqual([])
+    const last = await run(store, load, clockAt(NOW + 3 * HOUR))
+    expect(last.did.news).toEqual({})
   })
 
   it("saves how many events a day lacks with the day", async () => {

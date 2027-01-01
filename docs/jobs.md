@@ -277,6 +277,12 @@ these nobody could say of a finished day when a rule that skips news stayed out.
 that cannot be written fails the run and holds up nothing else: the page's document, which
 a bot goes by, is written all the same, and the next run asks the offices again.
 
+A day is known only with a reading from before its midnight. So before the job asks the offices
+again, it files the reading that held until then under each day that began meanwhile
+(`keepHeldReading`), as far as that reading reaches. A day whose calendar nobody can prove stays
+`no_calendar`. A backup of `jobs/news.json` made on such a day can prove it:
+`pnpm --filter @ktrader/live news-day <day> <file>` (`news-days-cli.ts`) checks the copy and files it.
+
 A run has failed when every source of headlines that has been asked failed the last
 time. The page still gets the dates and which sources are away. One source that
 answers makes it a good run, and `failing` in the report names the others.
@@ -338,7 +344,9 @@ results keep the decimals of the coin's row.
 - **Scheduled news.** The manifest keeps the scheduled news that touches a day with the day
   (`events`), out of the document of that day that the news job wrote (`readKnownEvents` in
   `news-days.ts`). So the shard and the version of the dataset stay as they are. A day whose
-  calendar nobody kept has no `events`, which is not the same as an empty list.
+  calendar nobody kept has no `events`, which is not the same as an empty list. When a document of
+  a finished day changes, the next run adds the `events` to the saved days that lack them
+  (`lacksNews`). `bot_capture` reads the document itself each time it is asked.
 - **Empty days.** When nothing at all comes back for a day, it stays open and every run
   asks again. The state of the report is `waiting` then. Once the next day is due, 27
   hours after the day ended, it is given up. The manifest lists it under `emptyDays`,
