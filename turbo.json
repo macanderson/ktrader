@@ -95,10 +95,6 @@
       "dependsOn": ["transit"],
       "cache": false
     },
-    "@ktrader/platform-tests#lint": {
-      "dependsOn": ["transit"],
-      "cache": false
-    },
     "@ktrader/platform-tests#test": {
       "dependsOn": ["transit"],
       "cache": false
