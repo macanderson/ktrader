@@ -107,7 +107,8 @@ once a day does not: the rules below say what holds for it (`day-sign.ts`). The 
 has to be. Nobody sets a threshold in cents, counts or seconds.
 
 Three rows of the table have code: "Results", "Our odds", and of "Chances" the gap. The price afterwards, the
-number of signals a day, "Orders" and "Inputs" have none yet.
+number of signals a day, "Orders" and "Inputs" have none yet: they ring for nothing. `bot_review` tells the first
+three for some days, with their margins ("A look at some days" in `docs/bot.md`).
 
 | Sign                 | Stream, one value a round or a day                                                   | Evidence                          | What it shows, and how soon                                                                                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------ | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
