@@ -11,6 +11,7 @@ import type { MarketRow } from "@ktrader/kalshi/rest"
 import { nextEvents } from "@ktrader/kalshi/tickers"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
 import {
+  isSealedSpec,
   isSealedTicker,
   SEALED_WORDS,
   sealedNote,
@@ -147,6 +148,8 @@ export const marketReaders: Pick<
     ])
     if (!market)
       return no(404, "no_market", `Kalshi has no contract called ${ticker}.`)
+    if (isSealedSpec(market.spec, tools.now(), "agent"))
+      return no(403, "sealed", SEALED_WORDS)
     const side = (levels: { price: number; qty: number }[] = []) =>
       levels.slice(0, 15).map(({ price, qty }) => ({
         yesPriceCents: inCents(price),

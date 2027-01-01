@@ -16,7 +16,7 @@ import {
   seriesCountsFrom,
 } from "@ktrader/live/candidate-door"
 import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
-import { type Caller, SEALED_WORDS, sealedFor } from "@ktrader/live/jobs/seal"
+import { type Caller, SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
 
 import { type Context, type Readers, yes } from "./handler"
 import { at, plainRule } from "./plain"
@@ -84,9 +84,9 @@ export async function candidatesPage(
   // by hand is shown with its problem, and its pages still come to an end.
   const from = Math.max(0, upTo - most)
   const upOrDown = door("updown")
-  const sealed = sealedFor(caller)
   const isSealed = (one: CandidateEntry | undefined): boolean =>
-    one?.series.some((series) => series in sealed) ?? false
+    one?.series.some((series) => sealedAfter(series, caller) < Infinity) ??
+    false
   // The candidates come last: a model is given the beginning of a long answer only
   // (`forModel`), and what is cut off is then the oldest of the page, never whether
   // the list goes on, its problem or where the judge stands.

@@ -26,7 +26,12 @@ import {
 } from "@ktrader/core/charts/series"
 import { BITCOIN, coinOf } from "@ktrader/kalshi/coins"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
-import { isSealedTicker, SEALED_WORDS } from "@ktrader/live/jobs/seal"
+import {
+  isSealedSpec,
+  isSealedTicker,
+  needsSpec,
+  SEALED_WORDS,
+} from "@ktrader/live/jobs/seal"
 
 import { type BotTools, readHistory } from "../../app/api/bot/service"
 import type { Answer } from "../http"
@@ -176,6 +181,14 @@ export async function buildChart(
     )
   })
   const candles = once(async (ticker: string) => {
+    // The name of a series does not always say that its markets are short.
+    if (needsSpec(ticker)) {
+      const [market] = await tools.rest.markets({ tickers: [ticker] })
+      if (!market || isSealedSpec(market.spec, now, "agent"))
+        throw new Missing(
+          market ? SEALED_WORDS : `Kalshi has no contract called ${ticker}.`
+        )
+    }
     sources.add("Contracts: trades on Kalshi.")
     const isLong = asked.minutes > MINUTE_CANDLES_BACK
     const found = await tools.rest.candles([ticker], {

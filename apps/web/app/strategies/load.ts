@@ -55,7 +55,10 @@ import type { BotRun, Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { PAST_SERIES } from "@ktrader/live/bars"
-import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
+import {
+  sealedAfterIn,
+  usedSealedBooks,
+} from "@ktrader/live/jobs/backtest-history"
 import { DATASETS } from "@ktrader/live/jobs/history"
 import { readScores, type StrategyScore } from "@ktrader/live/scores"
 import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
@@ -372,6 +375,15 @@ function moneyOf(end: RunView["end"]): RunMoney | null {
   return money
 }
 
+/** Whether an agent may not see what the money became: `usedSealedBooks`. */
+const restsOnSealed = (
+  datasetId: string,
+  end: RunView["end"],
+  caller: BotTools["caller"]
+): boolean =>
+  end?.kind === "result" &&
+  usedSealedBooks(datasetId, end.account?.kScores?.basis?.looks, caller)
+
 /**
  * The same backtests with what only the record of runs in file storage knows. An agent gets
  * none of those that read sealed days, or may have: the record alone says which days a run read.
@@ -402,7 +414,9 @@ async function withRecord(
         ? {
             ...one,
             tradesADay: tradesADay(one.stats.trades, run.from, run.to),
-            account: moneyOf(run.end),
+            account: restsOnSealed(one.datasetId, run.end, caller)
+              ? null
+              : moneyOf(run.end),
           }
         : one
       return [[hash, known] as const]

@@ -126,7 +126,7 @@ const READERS: Readonly<
     seal: "sealed",
   },
   "apps/web/server/capabilities/charts.ts": {
-    uses: ["rest.candles"],
+    uses: ["rest.candles", "rest.markets"],
     seal: "sealed",
   },
   "apps/web/server/capabilities/market.ts": {
