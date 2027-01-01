@@ -12,8 +12,9 @@ import (
 	"github.com/coder/websocket"
 )
 
-// bitstampStandIn answers every heartbeat, as Bitstamp does whatever its channels do. `order` may give an order
-// to send with the answer, and `book` the time of the last change of the book over REST, 0 for a book without one. Times are made up.
+// bitstampStandIn answers every heartbeat, as Bitstamp does whatever its channels do. `order` may give the time of an order
+// to send with the answer, and `book` the time of the last change of the book over REST, 0 for a book without one.
+// A time below 0 is one that cannot be read. Times are made up.
 func bitstampStandIn(t *testing.T, book func(nth int) int64, order func(visit, nth int) int64) *source {
 	t.Helper()
 	var visits, books atomic.Int64
@@ -42,7 +43,9 @@ func bitstampStandIn(t *testing.T, book func(nth int) int64, order func(visit, n
 			}
 			say(r.Context(), conn, `{"event":"bts:heartbeat","channel":"","data":{"status":"success"}}`)
 			beats++
-			if at := order(visit, beats); at > 0 {
+			if at := order(visit, beats); at < 0 {
+				say(r.Context(), conn, `{"data":{"id":1,"microtimestamp":"?"},"channel":"live_orders_btcusd","event":"order_created"}`)
+			} else if at > 0 {
 				say(r.Context(), conn, fmt.Sprintf(`{"data":{"id":1,"microtimestamp":"%d"},"channel":"live_orders_btcusd","event":"order_created"}`, at))
 			}
 		}
@@ -102,6 +105,12 @@ func TestAQuietPairKeepsItsConnection(t *testing.T) {
 			return 0
 		}},
 		"no order since it was made": {func(int) int64 { return madeUpMicro }, func(int, int) int64 { return 0 }},
+		"an order whose time cannot be read": {func(int) int64 { return madeUpMicro }, func(_, nth int) int64 {
+			if nth == 1 {
+				return -1
+			}
+			return 0
+		}},
 		"first a book without a time": {func(nth int) int64 {
 			if nth < 4 {
 				return 0
@@ -129,10 +138,9 @@ func TestAnOrderThatComesALittleAfterTheBookIsNotMissed(t *testing.T) {
 		if nth <= 2 {
 			return madeUpMicro
 		}
-		// The third is ahead. The order of it comes with the next heartbeat, and before the fourth is answered.
-		if nth == 3 {
-			due.Store(ahead)
-		} else {
+		// The third is ahead. The order of it comes before the fourth is answered, and not earlier.
+		if nth > 3 {
+			due.CompareAndSwap(0, ahead)
 			until(t, func() bool { order, _ := s.lastOrder(); return changedAt(order).UnixMicro() == ahead })
 		}
 		return ahead

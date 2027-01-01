@@ -2,7 +2,7 @@
 # Any change of a list below, or of the commit, replaces the machine: a gap of a few minutes.
 locals {
   region = "us-east-2"
-  # The version of apps/tape that the machine builds.
+  # The version of apps/tape that the machine builds. .github/checks/tape-coins-commit.sh tries it against coins.sh.tpl.
   commit = "e11545c6e4115848efed4e9fd4e3c6ba618796fa"
 }
 

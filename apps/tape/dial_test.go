@@ -59,8 +59,9 @@ type outage struct {
 }
 
 // kraken32 runs the connections of coins.tf against a stand-in for Kraken on a made-up clock (testing/synctest),
-// with the real `run` and `connect`. All drop `after` the start, and Kraken refuses every try for `down`.
-func kraken32(t *testing.T, after, down time.Duration) (o outage) {
+// with the real `run` and `connect`. All drop `after` the start, and Kraken refuses every try for `down`, or
+// lets it hang.
+func kraken32(t *testing.T, after, down time.Duration, hangs bool) (o outage) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
@@ -73,6 +74,9 @@ func kraken32(t *testing.T, after, down time.Duration) (o outage) {
 			o.asked = append(o.asked, time.Since(start))
 			mu.Unlock()
 			if now := time.Now(); !now.Before(drop) && now.Before(up) {
+				if hangs {
+					sleep(ctx, time.Minute)
+				}
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
@@ -163,17 +167,26 @@ func (p pipes) Close() error   { return nil }
 func (p pipes) Addr() net.Addr { return &net.TCPAddr{} }
 
 func TestAfterAnOutageAllConnectionsComeBackAtOnce(t *testing.T) {
-	for _, c := range []struct{ after, down time.Duration }{
-		{10 * time.Minute, 3 * time.Second},
+	for _, c := range []struct {
+		after, down time.Duration
+		hangs       bool
+	}{
+		{10 * time.Minute, 3 * time.Second, false},
 		// The turns of the start are not saved up again yet.
-		{time.Minute, 3 * time.Second},
-		{10 * time.Minute, time.Minute},
-		{10 * time.Minute, 20 * time.Minute},
+		{time.Minute, 3 * time.Second, false},
+		{10 * time.Minute, time.Minute, false},
+		{10 * time.Minute, 20 * time.Minute, false},
+		{10 * time.Minute, 20 * time.Minute, true},
 	} {
-		o := kraken32(t, c.after, c.down)
+		o := kraken32(t, c.after, c.down, c.hangs)
 		// One try every dialEvery finds out that Kraken is back, and its first frame lets the others go.
-		if last := slices.Max(o.back); slices.Min(o.back) == 0 || last > dialEvery+2*time.Second {
-			t.Errorf("down for %s, %s after the start: back after %v", c.down, c.after, o.back)
+		most := dialEvery + 2*time.Second
+		if c.hangs {
+			// A try that began just before hangs for the 15 seconds that `connect` gives it.
+			most = 15*time.Second + 2*time.Second
+		}
+		if last := slices.Max(o.back); slices.Min(o.back) == 0 || last > most {
+			t.Errorf("down for %s, %s after the start, hangs %t: back after %v", c.down, c.after, c.hangs, o.back)
 		}
 		for i, from := range o.asked {
 			within := 0

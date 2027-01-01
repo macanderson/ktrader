@@ -30,8 +30,8 @@ func (s *source) watchOrders(ctx context.Context, pair string) error {
 		// Only now, so that an order that came during the request counts.
 		order, _ := s.lastOrder()
 		changed, last := changedAt(book), changedAt(order)
-		// No book, or a form without a time: nothing can be said. `wholeBooks` tells of a book that does not come.
-		if err != nil || changed.IsZero() || order != nil && last.IsZero() {
+		// No book, or an order without a time: nothing can be said. `wholeBooks` tells of a book that does not come.
+		if err != nil || order != nil && last.IsZero() {
 			continue
 		}
 		if order == nil {
