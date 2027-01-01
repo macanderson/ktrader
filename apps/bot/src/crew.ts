@@ -1,12 +1,14 @@
 /**
  * The bots of one process, and what its threads tell each other about them.
  *
- * Every bot with real money has a thread of its own, and all paper bots share the first
- * one (`threads.ts`). One thread reads the list of bots and passes it on. Every bot with
+ * Every bot with real money has a thread of its own, and up to `PAPER_BOTS_A_THREAD` paper
+ * bots share one (`threads.ts`). The first thread reads the list of bots, gives each paper
+ * bot its thread and passes both on. A paper bot keeps its thread for as long as the process
+ * lives, so that one which is added or put away moves no other. Every bot with
  * real money says whether it is on, which series it trades and in which account at Kalshi,
  * because the others need that to know their part of the capital (`@ktrader/core/bots/capital`).
  * It also says what it trades by, because the first thread has that learned for all
- * (`self-learning.ts`).
+ * (`self-learning.ts`), and for that reason the paper bots of the other threads speak too.
  *
  * WHAT IS NOT KNOWN YET COUNTS AS TAKEN. A bot of the list that has said nothing so far
  * counts as on, with its share. So right after a start a bot may use less than its part,
@@ -19,7 +21,17 @@ import type { SavedBotList } from "@ktrader/db"
 
 import type { LearnedNames } from "./self-learning"
 
-/** What one bot with real money says of itself: `wordOf` in `shared-capital.ts`. */
+/**
+ * How many paper bots share a thread. On live prices 15 of them with four series each took
+ * about half of a core of a `c8g.xlarge`, and the price stream and the engines of the thread,
+ * which every thread has of its own, up to a third.
+ */
+export const PAPER_BOTS_A_THREAD = 10
+const paperThread = (number: number): string => `paper-${number}`
+/** The name of the thread that reads the list of bots. It also runs the first paper bots. */
+export const FIRST_THREAD = paperThread(1)
+
+/** What one bot says of itself: `wordOf` in `shared-capital.ts`. */
 export interface Word {
   isOn: boolean
   series: readonly string[]
@@ -34,7 +46,8 @@ export interface Word {
 
 /** A message between two threads. It holds plain data only. */
 export type CrewNews =
-  | { kind: "list"; list: SavedBotList }
+  /** `threads` has the name of the thread of each paper bot, by the bot's id. */
+  | { kind: "list"; list: SavedBotList; threads: Record<string, string> }
   | ({ kind: "word"; id: string } & Word)
   /** How the learning of the first thread is (`self-learning.ts`), for the status of every bot. */
   | { kind: "learner"; outOfMemoryTs: number | null }
@@ -47,6 +60,8 @@ export class Crew {
   /** Whether this thread is the one that reads the list. Only it passes the list on, so nobody hears an older one again. */
   private isReader = false
   private readonly words = new Map<string, Word>()
+  /** The thread of each paper bot. Only the one that reads the list gives them out. */
+  private threads: Record<string, string> = {}
   /** The bots of this thread. Each thread speaks for its own only, for the same reason. */
   private readonly own = new Set<string>()
   private readonly listeners = new Set<() => void>()
@@ -72,6 +87,19 @@ export class Crew {
     return this.saved ? inUse(this.saved.bots) : []
   }
 
+  /** The name of the thread that runs a bot. Null for a paper bot that has none yet. */
+  threadOf({ id, side }: Pick<ListedBot, "id" | "side">): string | null {
+    return side === "real" ? id : (this.threads[id] ?? null)
+  }
+
+  /** The names of all threads that the bots of the list need beside the first one. */
+  get otherThreads(): string[] {
+    const names = new Set(this.bots.map((bot) => this.threadOf(bot)))
+    return [...names].filter(
+      (name): name is string => name !== null && name !== FIRST_THREAD
+    )
+  }
+
   /** Calls back when the list changed or everybody has to leave. */
   onNews(listener: () => void): () => void {
     this.listeners.add(listener)
@@ -83,8 +111,30 @@ export class Crew {
     this.isReader = true
     if (JSON.stringify(list) === JSON.stringify(this.saved)) return
     this.saved = list
-    this.post({ kind: "list", list })
+    this.giveThreads()
+    this.post({ kind: "list", list, threads: this.threads })
     this.tell()
+  }
+
+  /** Each paper bot without a thread gets the first one that has room, so a start needs as few threads as can be. */
+  private giveThreads(): void {
+    const paper = this.bots.filter(({ side }) => side === "paper")
+    const sizes = new Map<string, number>()
+    const count = (name: string): void =>
+      void sizes.set(name, (sizes.get(name) ?? 0) + 1)
+    for (const { id } of paper) {
+      const name = this.threads[id]
+      if (name !== undefined) count(name)
+    }
+    for (const { id } of paper) {
+      if (this.threads[id] !== undefined) continue
+      let number = 1
+      while ((sizes.get(paperThread(number)) ?? 0) >= PAPER_BOTS_A_THREAD)
+        number += 1
+      const name = paperThread(number)
+      this.threads = { ...this.threads, [id]: name }
+      count(name)
+    }
   }
 
   /** A bot of this thread says how it is. Passed on when it is news. */
@@ -121,6 +171,7 @@ export class Crew {
     switch (news.kind) {
       case "list":
         this.saved = news.list
+        this.threads = news.threads
         this.tell()
         return
       case "word": {
@@ -137,7 +188,11 @@ export class Crew {
         return
       case "ask":
         if (this.isReader && this.saved)
-          this.post({ kind: "list", list: this.saved })
+          this.post({
+            kind: "list",
+            list: this.saved,
+            threads: this.threads,
+          })
         if (this.isReader && this.outOfMemoryTs !== null)
           this.post({ kind: "learner", outOfMemoryTs: this.outOfMemoryTs })
         for (const [id, word] of this.words)
@@ -168,11 +223,9 @@ export class Crew {
     })
   }
 
-  /** What the bots with real money trade by, whatever their thread. One that has said nothing yet is missing. */
+  /** What the bots that speak trade by: those with real money and the paper bots of the other threads. One that has said nothing yet is missing. */
   learned(): LearnedNames[] {
-    return withRealMoney(this.saved?.bots ?? []).flatMap(
-      ({ id }) => this.words.get(id)?.learned ?? []
-    )
+    return this.bots.flatMap(({ id }) => this.words.get(id)?.learned ?? [])
   }
 
   /**
