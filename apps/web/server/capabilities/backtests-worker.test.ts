@@ -54,16 +54,26 @@ vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
 }))
 beforeEach(() => void (seal.result = "made up"))
 
-/** What the engine was handed in each run, whoever asked. Every test starts with none. */
+/** What the engine was handed in each run, all days together, whoever asked. Every test starts with none. */
 const inputs = vi.hoisted((): BacktestInput[] => [])
-/** As it is, and it notes its input: a result names only its newest trades. */
+/** As it is, and it notes what it gets day by day: a result names only its newest trades. */
 vi.mock("@ktrader/core/sim/backtest", async (original) => {
   const real = await original<typeof Engine>()
   return {
     ...real,
-    runBacktest: (input: BacktestInput) => {
-      inputs.push(input)
-      return real.runBacktest(input)
+    startBacktest: (
+      ...[setup, facts]: Parameters<typeof real.startBacktest>
+    ) => {
+      const markets: BacktestInput["markets"][number][] = []
+      inputs.push({ ...setup, markets })
+      const run = real.startBacktest(setup, facts)
+      return {
+        ...run,
+        add: (some, opensFrom) => {
+          markets.push(...some)
+          run.add(some, opensFrom)
+        },
+      } satisfies Engine.RunningBacktest
     },
   }
 })
