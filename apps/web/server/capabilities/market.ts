@@ -10,6 +10,11 @@ import {
 import type { MarketRow } from "@ktrader/kalshi/rest"
 import { nextEvents } from "@ktrader/kalshi/tickers"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
+import {
+  isSealedTicker,
+  SEALED_WORDS,
+  sealedNote,
+} from "@ktrader/live/jobs/seal"
 import { eventsAround } from "@ktrader/live/listing"
 
 import {
@@ -133,6 +138,8 @@ export const marketReaders: Pick<
   },
 
   async market_read({ ticker, trades }, { tools }) {
+    if (isSealedTicker(ticker, tools.now(), "agent"))
+      return no(403, "sealed", SEALED_WORDS)
     const [[market], [book], prints] = await Promise.all([
       tools.rest.markets({ tickers: [ticker] }),
       tools.rest.books([ticker]),
@@ -190,7 +197,12 @@ export const marketReaders: Pick<
 
   async signals_now({ minutes }, { tools }) {
     const now = tools.now()
-    const { entries, ts } = await loadRecentJournal(tools.store, now, minutes)
+    const { entries, ts } = await loadRecentJournal(
+      tools.store,
+      now,
+      "agent",
+      minutes
+    )
     // Newest first, so the first one of each contract is the one that counts.
     const seen = new Set<string>()
     const signals = entries
@@ -234,7 +246,9 @@ export const marketReaders: Pick<
   async flow_history(_, { tools }) {
     const read = await flowHistoryReading(async () => {
       const db = await tools.openDb()
-      return db && readFlowHistory(db, tools.store, quarterOf(tools.now()))
+      return (
+        db && readFlowHistory(db, tools.store, quarterOf(tools.now()), "agent")
+      )
     })
     if (read.state === "missing")
       return no(503, "no_database", "No database is connected.")
@@ -243,6 +257,7 @@ export const marketReaders: Pick<
     const { from, totals, days, whales } = read.history
     return yes({
       since: at(from),
+      ...sealedNote(),
       totals: totals.map(plainTotal),
       days: days.map((one) => ({ day: one.day, ...plainTotal(one) })),
       biggestOrders: whales.map(plainBigOrder),

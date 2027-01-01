@@ -306,7 +306,8 @@ and compares the results, so an input that is added to the page has to be added 
 
 - **The days.** The answer names the first and the last day that were tested, and every day of
   the period that had no data. A request that reaches into the locked weeks is refused before it
-  counts. `backtest_look` reads those, once for each rule.
+  counts. `backtest_look` reads those, once for each rule. Days that are sealed for agents are left
+  out and named, and a look that would reach one is refused ("The sealed weeks" in `docs/jobs.md`).
 - **The tries.** There is no limit on the runs. The answer says how many came before, what
   that many ask of a result, and what a first run would have had to make.
 - **A run that takes long.** With `asJob` the answer comes at once, with the id of the run, and the

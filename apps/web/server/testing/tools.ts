@@ -41,6 +41,7 @@ export function testTools(
     Promise.resolve({
       sample: null,
       viewer: { ...viewer, side },
+      caller: "agent",
       store,
       openDb,
       commit: "a".repeat(40),
@@ -57,7 +58,7 @@ export function testTools(
     env: {},
     bot,
     listedBot: (id) => onList(id, bot),
-    backtest: { store, database: openDb, viewer, now, newId },
+    backtest: { store, database: openDb, viewer, caller: "agent", now, newId },
     rest: {
       event: () =>
         Promise.resolve({ ticker: "E", title: "Bitcoin", markets: [] }),

@@ -185,7 +185,8 @@ async function wordsIn(store: DocumentStore): Promise<string> {
 
   await run({ datasets: [BTC, HOURLY], sets: [] })
   for (const { id: dataset } of [BTC, HOURLY]) {
-    const { strategies = {} } = (await readScores(store, OWNER, dataset)) ?? {}
+    const { strategies = {} } =
+      (await readScores(store, OWNER, dataset, "person")) ?? {}
     for (const { id, hash } of STRATEGY_VERSIONS) {
       const line = strategies[hash]
       if (line) lines.push(`${id} on ${dataset}: ${wordsOf(line)}`)
@@ -193,7 +194,7 @@ async function wordsIn(store: DocumentStore): Promise<string> {
   }
 
   await run({ datasets: [...COINS, HOURLY], sets: SETS, catalog: [] })
-  const { sets = {} } = (await readSetScores(store, OWNER)) ?? {}
+  const { sets = {} } = (await readSetScores(store, OWNER, "person")) ?? {}
   for (const set of SETS) {
     const line = sets[keyOfSet(set)]
     if (line) lines.push(`${set.name}: ${wordsOf(line)}`)
