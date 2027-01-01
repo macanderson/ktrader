@@ -283,6 +283,7 @@ export const experimentWish = (
   variation: { exit: "bid<=65", delaySeconds: 1 },
   data: { source: "made-up books", from: "2026-11-01", to: "2026-11-30" },
   links: {},
+  registeredBy: "cli",
   seen: [],
   ...changes,
 })

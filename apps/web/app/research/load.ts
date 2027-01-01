@@ -16,7 +16,7 @@ import type { Answer } from "../../server/http"
 import { logError } from "../../server/log"
 import { requireViewerPage } from "../owner"
 
-import type { ExperimentsAsked } from "./address"
+import { type ExperimentsAsked, REPEATED } from "./address"
 
 /** Experiments and changes on one page. */
 const MOST = 30
@@ -81,7 +81,9 @@ export const readResearchExperiments = (
       {
         ...(text !== null && { text }),
         ...(subject !== null && { subject }),
-        ...(status !== null && { status }),
+        ...(status === REPEATED
+          ? { isRepeated: true }
+          : status !== null && { status }),
         cursor: before,
         limit: MOST,
       },

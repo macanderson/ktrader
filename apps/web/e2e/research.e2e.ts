@@ -22,25 +22,48 @@ async function check(page: Page, name: string): Promise<void> {
 
 test("the experiments are listed, filtered and opened", async ({ page }) => {
   const main = await open(page, "/research?practice", "Start the sample rule")
-  await expect(main.getByRole("article")).toHaveCount(4)
-  await expect(main).toContainText("4 experiments on 2 subjects")
+  await expect(main.getByRole("article")).toHaveCount(5)
+  await expect(main).toContainText("5 experiments on 2 subjects")
   await check(page, "research")
 
   await main.getByLabel("State").selectOption("done")
-  await expect(main.getByRole("article")).toHaveCount(2)
+  await expect(main.getByRole("article")).toHaveCount(3)
   await expect(page).toHaveURL(/state=done/)
   await main.getByLabel("Text").fill("65 cents")
   await main.getByRole("button", { name: "Search", exact: true }).click()
   await expect(main.getByRole("article")).toHaveCount(1)
   await main.getByRole("button", { name: "Clear" }).click()
-  await expect(main.getByRole("article")).toHaveCount(4)
+  await expect(main.getByRole("article")).toHaveCount(5)
+  await main.getByLabel("State").selectOption("Refused as a repeat")
+  await expect(main.getByRole("article")).toHaveCount(1)
+  await expect(main).toContainText("Asked for again once and refused")
 
   await main.getByRole("link", { name: "Sell the sample rule early" }).click()
   const one = seen(page.getByRole("main"))
   await expect(one.getByText("1 in 50, after 4 versions.")).toBeVisible()
   await expect(one).toContainText("The half with quiet days did as well")
   await expect(one).toContainText("Held up")
+  await expect(one).toContainText("+0.4% a day, 1.03 times a week")
+  await expect(one).toContainText("Sell the sample rule at 65 cents")
   await check(page, "research-experiment")
+})
+
+test("an experiment of the old record says where it stood and leads to its study", async ({
+  page,
+}) => {
+  const main = await open(
+    page,
+    "/research/experiments/sample-old-round-prices-cents?practice",
+    "Round prices, the line on 50 cents"
+  )
+  await expect(main).toContainText(
+    "From the old record: notes/sample/old.md, line 12."
+  )
+  await check(page, "research-old-experiment")
+  await main.getByRole("link", { name: "sample-round-prices" }).click()
+  await expect(
+    seen(page.getByRole("main")).getByRole("heading", { name: "Round prices" })
+  ).toBeVisible()
 })
 
 test("a filter that nothing fits says so", async ({ page }) => {

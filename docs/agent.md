@@ -128,12 +128,13 @@ It is neither a trial nor a candidate. A trial is one backtest of one rule on on
 candidate is one rule that is judged on new markets (`docs/shepherd.md`). Both hold rules. An
 experiment holds a question, and many trials can belong to one.
 
-| Capability                 | What it does                                                                 |
-| -------------------------- | ---------------------------------------------------------------------------- |
-| `experiments_list`         | Every experiment in a few words, by text, subject, status or verdict         |
-| `experiment_read`          | One experiment, whole                                                        |
-| `experiment_register`      | Writes one down as `planned`, before its study begins                        |
-| `experiment_record_result` | Changes how one stands: status, verdict, result, luck, and links that add up |
+| Capability                 | What it does                                                                        |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `experiments_list`         | Every experiment in a few words, by text, subject, status or verdict                |
+| `experiment_read`          | One experiment, whole                                                               |
+| `experiment_register`      | Writes one down as `planned`, before its study begins                               |
+| `experiment_record_result` | Changes how one stands: status, verdict, result, growth, luck, what followed, links |
+| `experiment_import`        | Brings experiments of the old record in, with their file, line and day              |
 
 **Look first.** An agent calls `experiments_list` before it plans a study, and registers the study
 before its first result. `experiment_register` holds it to that. It refuses, and changes nothing:
@@ -160,11 +161,21 @@ under another name is still refused. The database holds each fingerprint once.
 - **Done needs a verdict and a result.** `experiment_record_result` refuses it otherwise, and so does
   the database. What it is not sent stays as it is.
 - **A row is never removed.** An experiment that nobody will finish is `abandoned`.
-- **Before migration 0015** is in a database, all four say that the registry is not there yet, and
+- **A repeat that was refused** is noted on the experiment that stood in its way (`repeats`), so the owner
+  sees what was asked for again.
+- **Before migrations 0015 and 0016** are in a database, all of them say that the registry is not there yet, and
   the app and the bots run as before (`CAN_WAIT` in `packages/db/src/client.ts`).
 
+**The old record.** Studies from before the registry stand in files of the private data repository. The
+program that reads them is there too, and sends them with `experiment_import` (the owner's decision of
+1 January 2027, no ADR number: cloud session). Each keeps its words, its day, its file and its line
+(`imported`), and the page says that nobody registered it. A line that is one variant of a study names
+the study (`partOf`), and `experiment_register` asks for the study in `seen` and not for its lines. An
+experiment that the registry has already gets the mark and keeps its words. The import takes nothing
+from after 1 January 2027, and passes over what it has (`packages/db/src/experiments-import.ts`).
+
 `packages/db/src/experiments.ts` keeps the rows, and `experiments.ts` and `experiments-read.ts`
-beside `handlers.ts` do the work of the four.
+beside `handlers.ts` do the work, with `experiments-import.ts` for the old record.
 
 **Sealed weeks.** An agent is told of an experiment on them that it has a result, and not which
 (`sealed-experiments.ts`, by the seal of `packages/live/src/jobs/seal.ts`).

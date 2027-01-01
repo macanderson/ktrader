@@ -9,11 +9,19 @@ import {
 } from "@ktrader/core/experiments"
 import type { Route } from "next"
 
+/** The state of an experiment that somebody asked to register again. It has one of the others too. */
+export const REPEATED = "repeated"
+export type AskedStatus = ExperimentStatus | typeof REPEATED
+export const ASKED_STATUSES: readonly AskedStatus[] = [
+  ...EXPERIMENT_STATUSES,
+  REPEATED,
+]
+
 /** Null is no filter, and the newest. */
 export interface ExperimentsAsked {
   text: string | null
   subject: string | null
-  status: ExperimentStatus | null
+  status: AskedStatus | null
   /** `older` of the page before. */
   before: string | null
 }
@@ -53,7 +61,7 @@ export function experimentsAsked(params: Params): ExperimentsAsked {
   return {
     text: one(params, "text")?.slice(0, MOST_TEXT) ?? null,
     subject: subject !== null && EXPERIMENT_SLUG.test(subject) ? subject : null,
-    status: EXPERIMENT_STATUSES.find((each) => each === status) ?? null,
+    status: ASKED_STATUSES.find((each) => each === status) ?? null,
     before: beforeIn(params),
   }
 }

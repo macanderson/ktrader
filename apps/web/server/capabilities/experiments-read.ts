@@ -21,11 +21,12 @@ import type { Caller } from "@ktrader/live/jobs/seal"
 
 import type { Answer } from "../http"
 import { logError } from "../log"
+import { givenBy } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
 import { at } from "./plain"
 import { isSealedExperiment, SEALED_RESULT } from "./sealed-experiments"
 
-/** What every experiment capability answers until migration 0015 is in the database. */
+/** What every experiment capability answers until migration 0016 is in the database. */
 export const NO_REGISTRY: Answer<never> = no(
   503,
   NO_EXPERIMENT_REGISTRY,
@@ -91,9 +92,17 @@ export const linkWords = (links: ExperimentLinks): string =>
  * runs it twice.
  */
 const shownTo = (caller: Caller, one: Experiment): Experiment =>
-  one.result !== null && isSealedExperiment(one.data, caller)
-    ? { ...one, result: SEALED_RESULT, luck: null, verdict: null }
+  one.result !== null && isSealedExperiment(one, caller)
+    ? {
+        ...one,
+        ...{ result: SEALED_RESULT, luck: null, verdict: null },
+        ...{ percentADay: null, followed: null },
+      }
     : one
+
+/** Who registered it. Null for one of the old record: nobody did. */
+const registrar = ({ registeredBy, imported }: Experiment): string | null =>
+  imported === null ? givenBy(registeredBy ?? undefined) : null
 
 /** An experiment as the list shows it: enough to tell whether it is worth reading. */
 const short = (one: Experiment) => ({
@@ -107,15 +116,29 @@ const short = (one: Experiment) => ({
   verdict: one.verdict,
   result: firstLine(one.result),
   luck: firstLine(one.luck),
+  percentADay: one.percentADay,
+  followed: one.followed,
   registered: at(one.createdTs),
+  by: registrar(one),
+  imported: one.imported,
+  /** How often somebody asked to register it again. */
+  repeats: one.repeats?.length ?? 0,
 })
 export type ShortExperiment = ReturnType<typeof short>
 
-const whole = ({ createdTs, updatedTs, ...told }: Experiment) => ({
-  ...told,
-  registered: at(createdTs),
-  changed: at(updatedTs),
-})
+const whole = (one: Experiment) => {
+  const { createdTs, updatedTs, registeredBy: _, repeats, ...told } = one
+  return {
+    ...told,
+    registered: at(createdTs),
+    by: registrar(one),
+    changed: at(updatedTs),
+    repeats: (repeats ?? []).map(({ ts, by, id, title }) => ({
+      ...{ time: at(ts), by: givenBy(by) },
+      ...{ id, title },
+    })),
+  }
+}
 export type WholeExperiment = ReturnType<typeof whole>
 
 /** What the registry is read with. The Research page brings the same (`app/research/load.ts`). */
@@ -189,9 +212,12 @@ export const experimentReaders: Pick<
   Readers,
   "experiments_list" | "experiment_read"
 > = {
-  experiments_list: ({ before, most, ...filters }, { viewer, tools }) =>
+  experiments_list: (
+    { before, most, repeated, ...filters },
+    { viewer, tools }
+  ) =>
     experimentsPage(
-      { ...filters, cursor: before, limit: most },
+      { ...filters, isRepeated: repeated, cursor: before, limit: most },
       { viewer, tools, caller: "agent" }
     ),
 

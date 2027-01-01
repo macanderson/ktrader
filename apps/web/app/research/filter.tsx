@@ -1,9 +1,5 @@
 "use client"
 
-import {
-  EXPERIMENT_STATUSES,
-  type ExperimentStatus,
-} from "@ktrader/core/experiments"
 import { Button } from "@ktrader/ui/components/button"
 import { SelectField, TextField } from "@ktrader/ui/kit/field"
 import { useRouter } from "next/navigation"
@@ -11,6 +7,8 @@ import * as React from "react"
 
 import {
   ALL_EXPERIMENTS,
+  ASKED_STATUSES,
+  type AskedStatus,
   type ExperimentsAsked,
   experimentsPath,
 } from "./address"
@@ -76,13 +74,13 @@ export function ExperimentsFilter({
           })),
         ]}
       />
-      <SelectField<ExperimentStatus | "">
+      <SelectField<AskedStatus | "">
         label="State"
         value={asked.status ?? ""}
         onChange={(status) => show({ status: status || null })}
         choices={[
           { value: "", label: "Every state" },
-          ...EXPERIMENT_STATUSES.map((value) => ({
+          ...ASKED_STATUSES.map((value) => ({
             value,
             label: STATUS_WORDS[value],
           })),
