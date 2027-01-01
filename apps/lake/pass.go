@@ -67,8 +67,12 @@ func (l *loader) list(ctx context.Context, s *source, sc scope) ([]rawFile, erro
 			return nil, fmt.Errorf("the list of %s: %w", folder, err)
 		}
 		for _, one := range found {
-			// `_path` begins with the bucket.
-			f, ok := s.parse(strings.TrimPrefix(one.Path, s.bucket+"/"))
+			// `_path` is the key, with the bucket before it.
+			at := strings.Index(one.Path, folder)
+			if at < 0 {
+				return nil, fmt.Errorf("the list of %s names %q, which does not lie there", folder, one.Path)
+			}
+			f, ok := s.parse(one.Path[at:])
 			if !ok {
 				continue
 			}
@@ -348,9 +352,11 @@ func (l *loader) report(ctx context.Context) error {
 // run is `lake load`: it goes on until it is told to stop. ClickHouse may not be up yet, or go
 // away for a while: it starts anew then, as after a kill.
 func (l *loader) run(ctx context.Context) error {
+	failed := 0
 	for {
 		err := l.start(ctx)
 		for err == nil {
+			failed = 0
 			var worked bool
 			if worked, err = l.round(ctx); err == nil && !worked {
 				err = sleep(ctx, idle)
@@ -360,8 +366,26 @@ func (l *loader) run(ctx context.Context) error {
 			return ctx.Err()
 		}
 		log.Printf("lake load starts anew in %s: %v", idle, err)
+		if failed++; failed >= patience {
+			l.tell(ctx, fmt.Sprintf("the loader could not start or end a round %d times in a row: %v", failed, err))
+		}
 		if err := sleep(ctx, idle); err != nil {
 			return err
+		}
+	}
+}
+
+// tell writes a problem where `lake health` reads it, for a loader that cannot get as far as a
+// round's end. As well as it can: the problem may be ClickHouse itself, and the log has it too.
+func (l *loader) tell(ctx context.Context, problem string) {
+	for _, statement := range []string{
+		"CREATE DATABASE IF NOT EXISTS " + ownDB,
+		passTable,
+		fmt.Sprintf("INSERT INTO lake_load.pass SELECT %d, %d, %d, 0, [%s]", l.now().UnixMilli(), l.newestRaw, l.newestKnown, text(problem)),
+	} {
+		if err := l.db.run(ctx, statement); err != nil {
+			log.Printf("the problem could not be written down for lake health: %v", err)
+			return
 		}
 	}
 }

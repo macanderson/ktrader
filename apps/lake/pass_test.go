@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -126,5 +127,51 @@ func TestOldDaysLeaveTheFastDiskAndStayInTheView(t *testing.T) {
 	}
 	if said, err := w.check(); err != nil {
 		t.Errorf("the check of a day that has left the fast disk: %v\n%s", err, said)
+	}
+}
+
+// The door's logins read an old day through the view, so through a table with ENGINE = S3 that
+// the loader made with the machine's own role. ClickHouse 26.12 allows that only to a login
+// whose settings say so, and the logins of the door cannot choose a setting themselves.
+func TestALoginOfTheDoorReadsADayThatLeftTheFastDisk(t *testing.T) {
+	w := newWorld(t)
+	w.put("a", "ticker", 0, madeUp(t, "ticker", 0, 0))
+	w.load()
+	w.clock = w.clock.Add(100 * 24 * time.Hour)
+	w.load()
+	quotes := w.number("SELECT count() FROM lake.quotes")
+	if quotes == 0 || w.number("SELECT count() FROM lake.quotes_fast") != 0 {
+		t.Fatal("the quotes were to be in the bucket only")
+	}
+	door, err := os.ReadFile("door/door.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const setting = "s3_allow_server_credentials_in_user_queries = 1 CONST"
+	if !strings.Contains(string(door), setting) {
+		t.Errorf("apps/lake/door/door.sh no longer gives its logins %q: they cannot read a day that left the fast disk", setting)
+	}
+	read := func(login, profile string) (uint64, error) {
+		for _, statement := range []string{
+			"CREATE SETTINGS PROFILE " + login + " SETTINGS " + profile,
+			"CREATE USER " + login + " IDENTIFIED WITH plaintext_password BY 'made-up' SETTINGS PROFILE " + login,
+			"GRANT SELECT ON lake.quotes TO " + login, "GRANT SELECT ON lake.quotes_fast TO " + login, "GRANT SELECT ON lake.quotes_older TO " + login,
+		} {
+			w.spoil(statement)
+		}
+		var rows []struct {
+			N uint64 `json:"n"`
+		}
+		db := &clickhouse{address: w.set.clickhouseURL, user: login, password: "made-up", name: reads + login}
+		if err := db.rows(context.Background(), "", "SELECT count() AS n FROM lake.quotes", &rows); err != nil {
+			return 0, err
+		}
+		return rows[0].N, nil
+	}
+	if n, err := read("with_it", "readonly = 1, "+setting); err != nil || n != quotes {
+		t.Errorf("a login with the door's settings read %d of %d quotes: %v", n, quotes, err)
+	}
+	if _, err := read("without_it", "readonly = 1"); err == nil || !strings.Contains(err.Error(), "ACCESS_DENIED") {
+		t.Errorf("a login without the setting was to be refused, so that this test shows what the setting is for: %v", err)
 	}
 }

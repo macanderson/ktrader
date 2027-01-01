@@ -40,6 +40,9 @@ func (l *loader) rebuild(ctx context.Context) error {
 	if err := l.prepare(ctx); err != nil {
 		return err
 	}
+	if err := l.mine(ctx); err != nil {
+		return err
+	}
 	fresh := func(statement string) string {
 		return strings.Replace(statement, "CREATE TABLE IF NOT EXISTS", "CREATE OR REPLACE TABLE", 1)
 	}

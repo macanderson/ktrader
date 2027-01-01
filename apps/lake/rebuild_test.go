@@ -92,3 +92,36 @@ func TestAStartNamesRebuildWhenATableHasOtherColumns(t *testing.T) {
 	w.load()
 	sameLake(t, "after the rebuild", w.picture(), want)
 }
+
+// The loader puts a view where a table of the same name would be. It never does that to a
+// table that it did not make.
+func TestAStartLeavesATableAloneThatHasTheNameOfAView(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.spoil("CREATE DATABASE lake")
+	w.spoil("CREATE TABLE lake.quotes (recv_ns Int64) ENGINE = MergeTree ORDER BY recv_ns")
+	w.spoil("INSERT INTO lake.quotes VALUES (7)")
+	for _, begin := range []func(*loader) error{
+		func(l *loader) error { return l.start(context.Background()) },
+		func(l *loader) error { return l.rebuild(context.Background()) },
+	} {
+		err := begin(w.loader())
+		if err == nil || !strings.Contains(err.Error(), "lake.quotes is there with the engine MergeTree") {
+			t.Fatalf("a start over a table with the name of a view: %v", err)
+		}
+		if got := w.ask("SELECT recv_ns FROM lake.quotes"); got != "7" {
+			t.Fatalf("the table that the loader did not make holds %q, wanted its one row", got)
+		}
+		if others := w.ask("SELECT name FROM system.tables WHERE database = 'lake' AND name != 'quotes'"); others != "" {
+			t.Errorf("the loader made tables beside the one that was in its way: %s", others)
+		}
+	}
+	// A loader that cannot start says so where `lake health` reads it.
+	l := w.loader()
+	l.tell(context.Background(), "the loader could not start or end a round 3 times in a row: made up")
+	var report healthReport
+	report.read(context.Background(), w.boss(), w.clock)
+	if len(report.Problems) != 1 || !strings.Contains(report.Problems[0], "3 times in a row") {
+		t.Errorf("the health of a loader that cannot start: %+v", report)
+	}
+}

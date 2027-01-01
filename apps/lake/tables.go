@@ -138,9 +138,11 @@ var ownTables = []string{
 	// The columns that ../sql gives, by the SQL's hash and ClickHouse's version: asking for
 	// them takes a second, and a start is wanted fast.
 	`CREATE TABLE IF NOT EXISTS lake_load.shape (sql String, server String, name String, columns String) ENGINE = MergeTree ORDER BY (sql, server, name)`,
-	// One row for each round of `lake load`. `lake health` reads the last one.
-	`CREATE TABLE IF NOT EXISTS lake_load.pass (at_ms Int64, newest_raw_ns UInt64, newest_loaded_ns UInt64, unknown_fields UInt64, problems Array(String)) ENGINE = MergeTree ORDER BY at_ms TTL toDateTime(intDiv(at_ms, 1000)) + INTERVAL 7 DAY`,
+	passTable,
 }
+
+// One row for each round of `lake load`. `lake health` reads the last one.
+const passTable = `CREATE TABLE IF NOT EXISTS lake_load.pass (at_ms Int64, newest_raw_ns UInt64, newest_loaded_ns UInt64, unknown_fields UInt64, problems Array(String)) ENGINE = MergeTree ORDER BY at_ms TTL toDateTime(intDiv(at_ms, 1000)) + INTERVAL 7 DAY`
 
 func workDB(worker int) string { return fmt.Sprintf("lake_w%d", worker) }
 
@@ -237,6 +239,9 @@ func (l *loader) ensure(ctx context.Context) error {
 	if err := l.prepare(ctx); err != nil {
 		return err
 	}
+	if err := l.mine(ctx); err != nil {
+		return err
+	}
 	if err := l.db.run(ctx, fastTable(open.database, "loaded_fast", loadedColumns, "src_key")); err != nil {
 		return err
 	}
@@ -276,6 +281,33 @@ func (l *loader) ensure(ctx context.Context) error {
 		}
 		if err := l.frames(ctx, workDB(worker), false); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// mine fails when one of the loader's names is taken by something that it did not make: a
+// view's name by a table, say. `views` would put its own in the place of it, rows and all.
+func (l *loader) mine(ctx context.Context) error {
+	var there []struct {
+		Database string `json:"database"`
+		Name     string `json:"name"`
+		Engine   string `json:"engine"`
+	}
+	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT database, name, engine FROM system.tables WHERE database IN (%s, %s) ORDER BY database, name",
+		text(open.database), text(sealed.database)), &there); err != nil {
+		return err
+	}
+	wanted := map[string]string{"loaded": "View", "loaded_fast": "MergeTree", "loaded_older": "S3"}
+	for _, s := range l.sources {
+		for _, t := range s.tables {
+			wanted[t.name], wanted[t.name+"_fast"], wanted[t.name+"_older"] = "View", "MergeTree", "S3"
+		}
+	}
+	for _, one := range there {
+		if engine, named := wanted[one.Name]; named && engine != one.Engine {
+			return fmt.Errorf("%s.%s is there with the engine %s, and the loader needs the name for its own %s: it is left as it is, and somebody has to look",
+				one.Database, one.Name, one.Engine, engine)
 		}
 	}
 	return nil
