@@ -64,8 +64,8 @@ export interface RunLedger {
         /** The profit after each trade that is over. */
         curve: LedgerTotals["curve"]
         parts: RunPart[]
-        /** Each month beside what the tests had projected for it. A word says why nothing was projected. Null when the tests could not be read. */
-        months: ProjectedMonths | NothingProjected | null
+        /** Each month beside what the tests had projected for it. A word says why nothing was projected. Null when the tests could not be read. Missing from a backend older than the pages: they go live some minutes before it (`docs/web-on-aws.md`). */
+        months?: ProjectedMonths | NothingProjected | null
         /** False when the signal log did not answer: then no trade says what its edge was. */
         knowsEdges: boolean
       })

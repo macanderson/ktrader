@@ -252,7 +252,7 @@ export const plainLedger = (
   name: bot.name,
   run: run && {
     ...plainLine(run),
-    monthsAgainstTheProjection: plainMonths(run.months),
+    monthsAgainstTheProjection: plainMonths(run.months ?? null),
     strategies: run.parts.map(plainPart),
     trades: run.trades.slice(0, most).map(plainLedgerTrade),
     tradesLeftOut: Math.max(0, run.trades.length - most),
