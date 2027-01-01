@@ -926,19 +926,19 @@ no limit and no gate.
 - _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
   when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
   on each series by itself, so the parts add up to more than the totals.
-- _Coverage_ is of the open series. A market counts as priced when it has our own odds and a published
+- _Coverage_ is of the saved series that are not sealed. A market counts as priced when it has our own odds and a published
   strategy could be replayed on it. A series or a strategy that lacks its data is named and is in no sum.
-- _Seals_: `open-series.ts` lists what is open, and everything else is shut. Bitcoin shows the bot's own
-  trades alone, hourly levels as well, because they are on the same price in the same minutes. Of any
-  other series only the name is told. A series is opened by a pull request that names the result of its
-  test, never by a date.
+- _Seals_: the ledger asks the app's seal (`packages/live/src/jobs/seal.ts`) for the one who asks, and has
+  no list of its own. Of a sealed day it shows the bot's own trades alone and reads nothing. Bitcoin's hourly
+  levels are open. Of a series of no coin that ktrader follows, such as the currencies under a running
+  test, only the name is told.
 - _Prices_ are those of the bars. `apps/recorder/src/offers.ts` gives the best offer in the recorded book at the moment an
   order arrives (`CaptureRequest.offerAt`). Nothing calls it yet: a recorded hour is sealed for 28
   days, and the web app may not import an app.
 
-Decided on 31 December 2026 by the agent that built it, no ADR number: cloud session. The seal goes by a
-list of open series and includes Bitcoin's hourly levels. Totals count a signal once. The bot keeps every turn, and the
-worth of the account on every signal.
+Decided on 31 December 2026 by the agent that built it, no ADR number: cloud session. Totals count a signal once. The bot keeps every turn, and the
+worth of the account on every signal. Decided on 1 January 2027 by the session that leads the program, no
+ADR number: cloud session: the seal on Bitcoin is on its 15-minute and 5-minute windows, and its hourly levels are open.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
@@ -1194,7 +1194,8 @@ ended: a run that found the work done ends as well as one that did it.
 The process (`self-learning-process.ts`) is given the file store's token and no other
 secret. It is last in line for the processor and the first to go when the container's memory
 runs out. The status says so then (`learnerOutOfMemoryTs`), and the server sends a message. What the datasets hold it takes from there. The rest it reads from Kalshi's public API,
-from the bot's address and at the pace of the jobs, a tenth of what Kalshi allows an address.
+from the bot's address and always at 20 tokens a second, a tenth of what Kalshi allows an address
+(`steadyBulkRest`). The jobs of the web app can be faster, the process beside the bot never is.
 It keeps the parts of a day that it has read (`jobs/parts/`), and the history job uses them. Orders are counted by account, so it takes no room from
 them. The bot ends it when a turn takes too long, and it ends with the bot. Whatever happens
 to it, the bot trades on with what was learned last and says so in its log, once an hour at

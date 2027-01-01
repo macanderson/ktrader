@@ -208,9 +208,10 @@ once (`askIndexList` in `packages/kalshi/src/index-list.ts`, Kalshi's documented
 traded on its official index alone. It is news and nothing else: the bot goes by the
 readings that arrive, and when Kalshi does not say, nothing changes.
 
-**Which exchanges.** Kraken and Bitstamp. Coinbase, Gemini, Crypto.com and Bullish
-are left out of the app and the research: their terms rule out using their prices
-for an index, a fair value, a derived work or a trading algorithm without consent.
+**Which exchanges.** The app uses Kraken and Bitstamp. Research may use Coinbase too
+(`research/fetch/coinbase.py`). Gemini, Crypto.com and Bullish are left out of both:
+their terms rule out using their prices for an index, a fair value, a derived work or a
+trading algorithm without consent.
 
 **The recorder.** Kalshi does not publish past order books, so the recorder writes them down as they
 happen, with the trades and the index of the same second. It only reads. It runs in one of two ways and

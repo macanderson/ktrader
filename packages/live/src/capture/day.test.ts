@@ -2,7 +2,7 @@
  * The capture ledger of a made-up day in a made-up store, in these parts:
  *
  * 1. the sums of the day, with a bot that took some of its signals
- * 2. the seals: what is shown of a series that is not open
+ * 2. the seals: what is shown of a day that is sealed, and of a series of no coin
  * 3. a store that lacks something
  */
 import { planFor, SIGNAL_GENESIS } from "@ktrader/core"
@@ -16,7 +16,6 @@ import { ruleWith } from "@ktrader/core/sim/testing"
 import { CENT, CONTRACT, DOLLAR } from "@ktrader/core/units"
 import { memoryStore } from "@ktrader/db"
 import type { DocumentStore } from "@ktrader/db"
-import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { DATASETS } from "../jobs/history"
@@ -24,13 +23,24 @@ import { momentOf, windowsOf } from "../testing/candidate-days"
 import { DAY, placeAt, saveDays } from "../testing/gap-days"
 import { newestCaptureDay, readCaptureDay } from "./day"
 import type { CaptureRequest } from "./day"
-import { OPEN_SERIES, opennessOf } from "./open-series"
 
 const RUN = "mrun1"
 const PLACE = placeAt(0)
 const MINUTE = 60_000
 const BITCOIN = "KXBTC15M"
-const [ETHER = "", SOLANA = ""] = OPEN_SERIES
+const HOURLY = "KXBTCD"
+const [ETHER, SOLANA] = ["KXETH15M", "KXSOL15M"]
+const HOUR = 60 * MINUTE
+/** One bar for each minute of an hour, at 50 cents, with our own odds. */
+const minutes = (): Partial<MarketBars> => {
+  const column = (value: number) => new Uint16Array(60).fill(value)
+  return {
+    ...{ bid: column(4_950), ask: column(5_050), low: column(0) },
+    ...{ high: column(5_000), odds: column(5_000) },
+    bigNet: new Float32Array(60),
+    index: new Float64Array(60).fill(90_000),
+  }
+}
 
 /** Buys YES at 50 cents in the first minute and in the second. */
 const TWICE: CapturedVersion = {
@@ -110,6 +120,7 @@ const read = (
 ): ReturnType<typeof readCaptureDay> =>
   readCaptureDay({
     ...{ store, place: PLACE, versions: [TWICE], runs: [bot] },
+    ...{ caller: "agent", now: momentOf(40) },
     results: bot.results,
     ...over,
   })
@@ -226,36 +237,79 @@ describe("the seals", () => {
     expect(without).toEqual(await read())
   })
 
-  it("shows of a series that is not on the list its name and nothing else", async () => {
+  it("shows of a series of no coin its name and nothing else", async () => {
     const shut = "KXMADEUP15M"
     const found = await read(botIn(windows(shut)))
     expect(found).toEqual({ ...(await read()), shut: [shut] })
   })
 
-  it("opens no series of Bitcoin, and only series that are kept", () => {
-    const kept = UPDOWN_SERIES.map(({ series }) => series)
-    for (const series of OPEN_SERIES) {
-      expect(kept).toContain(series)
-      expect(series).not.toContain("BTC")
-      expect(opennessOf(series)).toBe("open")
+  it("asks the app's seal: a person gets the day, and an agent every day before the sealed weeks", async () => {
+    await saveDays(store, datasetOf(BITCOIN), [windows(BITCOIN)])
+    const agent = await read()
+    expect(agent.sealed).toEqual([BITCOIN])
+    const person = await read(undefined, { caller: "person" })
+    expect(person.sealed).toEqual([])
+    expect(person.ledger.signals).toBe(agent.ledger.signals + 8)
+    const before = Date.UTC(2026, 11, 5) / DAY
+    expect((await read(undefined, { place: before })).sealed).toEqual([])
+    expect((await read(undefined, { place: before + 1 })).sealed).toEqual([
+      BITCOIN,
+    ])
+  })
+
+  it("replays Bitcoin's hourly levels while its windows are sealed", async () => {
+    const level: CapturedVersion = {
+      hash: "level",
+      rule: ruleWith({ market: "above", every: 60, cooldown: 60 }),
     }
-    expect(opennessOf(BITCOIN)).toBe("own_trades")
-    expect(opennessOf("KXBTCD")).toBe("own_trades")
-    expect(opennessOf("KXBTC5M")).toBe("shut")
-    expect(opennessOf("")).toBe("shut")
+    const ladder: CapturedVersion = {
+      hash: "ladder",
+      rule: { ...level.rule, market: "ladder" },
+    }
+    // Two levels of one hour, which trade side by side.
+    const levels = ["T90000", "T91000"].map((strike): MarketBars => ({
+      ...windowsOf(0, 1, {
+        kind: "above",
+        openTs: momentOf(0),
+        closeTs: momentOf(0, HOUR),
+        ...minutes(),
+      })[0]!,
+      ticker: `${HOURLY}-26DEC2001-${strike}`,
+    }))
+    await saveDays(store, datasetOf(HOURLY), [levels])
+    const found = await read(undefined, { versions: [level, ladder] })
+    expect(found.notReplayed).toEqual([])
+    const hourly = found.series.find(({ series }) => series === HOURLY)
+    expect(hourly).toMatchObject({
+      ...{ why: null, traded: 2, priced: 2 },
+      leftOut: [{ version: "ladder", why: "no_strikes" }],
+    })
+    expect(new Set(found.ledger.list.map(({ ticker }) => ticker))).toEqual(
+      new Set(levels.map(({ ticker }) => ticker))
+    )
+    // A day with a level that lacks bars is damaged, and nothing of it counts.
+    const short = levels.map((one) => ({ ...one, closeTs: one.closeTs + HOUR }))
+    await saveDays(store, datasetOf(HOURLY), [short])
+    const damaged = await read(undefined, { versions: [level] })
+    expect(damaged.series.find(({ series }) => series === HOURLY)?.why).toBe(
+      "lost_days"
+    )
+    expect(damaged.ledger.signals).toBe(0)
   })
 })
 
 describe("a store that lacks something", () => {
   it("names a series whose day is not there, and keeps the bot's trades on it apart", async () => {
-    const missing = OPEN_SERIES[2] ?? ""
+    const missing = "KXXRP15M"
     const { series, ledger, ownTrades } = await read(
       botIn(windows(missing).slice(0, 1))
     )
     expect(
       series.filter(({ why }) => why === null).map((one) => one.series)
     ).toEqual([ETHER, SOLANA])
-    expect(series[2]).toMatchObject({ series: missing, why: "no_days" })
+    expect(series).toContainEqual(
+      expect.objectContaining({ series: missing, why: "no_days" })
+    )
     expect(ledger.taken).toBe(0)
     expect(ownTrades).toMatchObject([
       { series: missing, why: "not_read", trades: 1 },
@@ -272,7 +326,8 @@ describe("a store that lacks something", () => {
       rule: ruleWith({ filters: { secondsLeft: { min: 10, max: 20 } } }),
     }
     const found = await read(undefined, { versions: [TWICE, quiet, between] })
-    expect(found.series[0]?.leftOut).toEqual([
+    const ether = found.series.find(({ series }) => series === ETHER)
+    expect(ether?.leftOut).toEqual([
       { version: "stays out", why: "no_calendar" },
     ])
     expect(found.notReplayed).toEqual(["between two bars"])
@@ -280,15 +335,15 @@ describe("a store that lacks something", () => {
   })
 
   it("asks for the newest day that half of the series have", () => {
-    const ids = OPEN_SERIES.map(datasetOf)
+    const ids = DATASETS.map(({ id }) => id)
     const through = (days: readonly number[]) => ({
       through: Object.fromEntries(
         days.map((day, at) => [ids[at] ?? "", day * DAY])
       ),
     })
     expect(newestCaptureDay({ through: {} })).toBeNull()
-    expect(newestCaptureDay(through([9, 9, 9]))).toBeNull()
-    expect(newestCaptureDay(through([9, 9, 9, 8]))).toBe(7)
+    expect(newestCaptureDay(through([9, 9, 9, 9]))).toBeNull()
+    expect(newestCaptureDay(through([9, 9, 9, 9, 8]))).toBe(7)
     expect(newestCaptureDay(through(Array<number>(7).fill(9)))).toBe(8)
   })
 })
