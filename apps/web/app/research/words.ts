@@ -1,17 +1,40 @@
 /** What the Research pages call the states of an experiment and of a change. */
 import { timesAWeekOf } from "@ktrader/core/capture/growth"
 import type {
-  ExperimentStatus,
+  ExperimentFollowed,
+  ExperimentImport,
   ExperimentVariation,
   ExperimentVerdict,
 } from "@ktrader/core/experiments"
 
-export const STATUS_WORDS: Readonly<Record<ExperimentStatus, string>> = {
+import type { AskedStatus } from "./address"
+
+export const STATUS_WORDS: Readonly<Record<AskedStatus, string>> = {
   planned: "Registered",
   running: "Running",
   done: "Done",
   abandoned: "Abandoned",
+  repeated: "Refused as a repeat",
 }
+
+/** What came of an experiment: "A candidate: sample-late". */
+export function followedWords({ kind, what }: ExperimentFollowed): string {
+  const words: Record<ExperimentFollowed["kind"], string> = {
+    candidate: "A candidate",
+    version: "A strategy version",
+    change: "A change",
+    nothing: "Nothing",
+  }
+  return what === undefined ? words[kind] : `${words[kind]}: ${what}`
+}
+
+/** "notes/sample/old.md, line 12". */
+export const placeWords = ({ file, line }: ExperimentImport): string =>
+  `${file}, line ${line}`
+
+/** "once" or "3 times". */
+export const timesWords = (times: number): string =>
+  times === 1 ? "once" : `${times} times`
 
 /** What the result says about the hypothesis. */
 export const VERDICT_WORDS: Readonly<Record<ExperimentVerdict, string>> = {
