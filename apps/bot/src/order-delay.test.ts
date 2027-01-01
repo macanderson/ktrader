@@ -4,11 +4,14 @@
  */
 import type { SignalLine } from "@ktrader/core"
 import { delayDays } from "@ktrader/core/records/order-delay"
-import { expect, it } from "vitest"
+import { afterEach, expect, it } from "vitest"
 
 import { OrderTimes } from "./order-times"
 import { createPaperGateway } from "./paper-gateway"
 import { bench, market, OPEN, ruleWith } from "./testing/bench"
+import { A, setUp, stopAll, TAKE } from "./testing/exchange-desk"
+
+afterEach(stopAll)
 
 const TICKER = "TEST-1"
 const RULE = ruleWith({
@@ -111,4 +114,29 @@ it("changes no decision and no order", async () => {
       return { ...rest, clientId: "" }
     })
   expect(bare(withTimes.lines)).toEqual(bare(without.lines))
+})
+
+it("has the exchange's own time of an order with real money, between when it left and when it was answered", async () => {
+  // The exchange is the stand-in on this computer.
+  const desk = await setUp("real")
+  const clock = new OrderTimes(desk.clock.now, () => undefined)
+  const open = desk.openFor("a")
+  desk.show(A, 45, 47)
+  desk.trader("a", {
+    orderClock: clock,
+    open: (...about) => {
+      const venue = open(...about)
+      clock.follow(venue.gateway)
+      return venue
+    },
+  })
+  await desk.arm(TAKE)
+  await desk.until(async () => {
+    const [order] = ordersOf(await desk.signals())
+    if (!order?.times) throw new Error("No order is over yet.")
+    const { lookTs, sentTs, exchangeTs, answeredTs } = order.times
+    const way = [lookTs, sentTs, exchangeTs, answeredTs]
+    expect(way).not.toContain(undefined)
+    expect([...way].sort((a, b) => a! - b!)).toEqual(way)
+  })
 })

@@ -4,7 +4,10 @@ import { signalCosts } from "@ktrader/core"
 import {
   appendSignals,
   chainSignal,
+  hourOfTurn,
+  mergeTurns,
   NO_SIGNALS,
+  turnHourOf,
   writeBotStatus,
 } from "@ktrader/db"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -242,6 +245,73 @@ describe("bot_delays", () => {
       "2026-11-01",
       "2026-10-31",
     ])
+  })
+
+  /** Saves prices that were timed `daysAgo`, each of which would have got a look after 15 ms. */
+  const time = async (daysAgo: number, count: number): Promise<void> => {
+    const hour = hourOfTurn(NOW - daysAgo * DAY)
+    const frames = Array.from({ length: count }, (_, n) => ({
+      ...{ ts: hour + n, lateMs: n % 2, waitMs: 15, clockGapMs: -2 },
+    }))
+    await turnHourOf(PAPER, hour).save(
+      tools.store,
+      mergeTurns({ runs: {} }, [], frames)
+    )
+  }
+  /** The end of an order that took 30 ms from its look and 12 ms more to Kalshi. */
+  const reached = (daysAgo: number, n: number): SignalLine => {
+    const line = ended(daysAgo, 1_000, n)
+    if (line.kind !== "order" || !line.times) throw new Error("No times.")
+    const { sentTs } = line.times
+    const more = { lookTs: sentTs - 30, exchangeTs: sentTs + 12 }
+    return { ...line, times: { ...line.times, ...more } }
+  }
+  const many = (count: number, daysAgo = 1): SignalLine[] =>
+    Array.from({ length: count }, (_, n) => reached(daysAgo, n))
+
+  it("says how fast the bot would react to an exchange's price, with the parts and the limits", async () => {
+    await time(1, 20)
+    await leave(many(20))
+    expect(await delays(7)).toMatchObject({
+      reaction: {
+        ...{ state: "measured", pricesTimed: 20, ordersTimed: 20 },
+        ...{ middleMs: 57, slowestTenthMs: 58 },
+        atLeast: { middleMs: 45, slowestTenthMs: 46 },
+        atMost: { middleMs: 125, slowestTenthMs: 126 },
+        parts: {
+          threadBusy: { times: 20, middleMs: 0, slowestTenthMs: 1 },
+          waitForLook: { times: 20, middleMs: 15, slowestTenthMs: 15 },
+          lookToOrder: { times: 20, middleMs: 30, slowestTenthMs: 30 },
+          orderToKalshi: { times: 20, middleMs: 12, slowestTenthMs: 12 },
+        },
+        ordersWithATimeThatCannotBe: 0,
+        kalshiClockAheadOfServerMs: -2,
+      },
+    })
+  })
+
+  it("says not enough yet below 20 of either, and goes back seven days at most", async () => {
+    const few = {
+      reaction: { state: "not enough yet", pricesTimed: 20, ordersTimed: 19 },
+    }
+    await time(1, 20)
+    await time(8, 20)
+    await leave([...many(5, 8), ...many(19)])
+    for (const days of [7, 30]) {
+      const answer = await delays(days)
+      expect(answer).toMatchObject(few)
+      expect(answer).not.toHaveProperty("reaction.middleMs")
+    }
+  })
+
+  it("counts no order of a bot from before that for the reaction time", async () => {
+    await leave([ended(0, 1_000)])
+    expect(await delays(1)).toMatchObject({
+      reaction: {
+        ...{ state: "not enough yet", ordersTimed: 0 },
+        parts: { lookToOrder: null, orderToKalshi: null },
+      },
+    })
   })
 
   it("has no day for a bot whose orders name no times", async () => {
