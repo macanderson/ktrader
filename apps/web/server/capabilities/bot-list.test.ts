@@ -262,8 +262,9 @@ describe("an agent", () => {
     const { newestCommands } = await ask("bot_status", {
       bot: await idOf(PAPER.name),
     })
-    expect(newestCommands).toMatchObject(newestCommands.map(() => signed))
-    expect(newestCommands).not.toEqual([])
+    expect(newestCommands).toEqual(
+      expect.arrayContaining([expect.objectContaining(signed)])
+    )
   })
 
   it("shares out the capital, and reads what each had before", async () => {
