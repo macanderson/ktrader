@@ -20,7 +20,7 @@ describe("the headers of every answer", () => {
     "/flow",
     "/news",
     "/bot",
-    "/settings/position-size",
+    "/settings/alerts",
     "/sign-in",
     "/a-page-nobody-wrote",
     "/api/bot",

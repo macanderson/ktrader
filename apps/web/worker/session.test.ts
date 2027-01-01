@@ -348,7 +348,7 @@ it("applies new settings at once", () => {
   updates.length = 0
   running.receive({
     type: "settings",
-    settings: { ...DEFAULT_SETTINGS, bankroll: 5 },
+    settings: { ...DEFAULT_SETTINGS, sound: true },
   })
   expect(updates).toHaveLength(1)
   running.stop()

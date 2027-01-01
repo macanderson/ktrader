@@ -12,6 +12,7 @@ import {
   type AgentSettingsShown,
   EFFORT_NAMES,
   panelChoice,
+  answering,
   type Picked,
 } from "@/lib/agent/provider"
 
@@ -119,7 +120,9 @@ function Answering({
 }) {
   const choice = panelChoice(settings, picked)
   if (!choice) {
-    const { model, effort } = settings.providers[settings.used]
+    const one = answering(settings)
+    if (!one) return null
+    const { model, effort } = one
     return (
       <p className="truncate px-1.5 text-xs text-soft">
         {model}

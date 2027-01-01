@@ -4,6 +4,7 @@
 //	lake.<table>_fast     MergeTree, the newest days, one partition for each UTC day of files
 //	lake.<table>_older    ENGINE = S3, every Parquet file of the table in the bucket
 //	lake.<table>          a view: the fast days from the first, every earlier day from the second
+//	lake.trades_heard     a view of every node's row of a trade. `lake.trades` gives one row a trade
 //	lake_sealed.*         the same three for the rows that are kept shut (seal.go)
 //	lake_load.*           the loader's own: what it began, what it counted, how far it is
 //
@@ -74,20 +75,6 @@ func structure(columns []column) string {
 // today is the UTC day that the loader's clock is in.
 func (l *loader) today() time.Time { return l.now().UTC().Truncate(24 * time.Hour) }
 
-// firstFast is the first day whose files lie in a table's fast part: the newest `days` days,
-// today included. With 0 days it is tomorrow, and nothing lies there.
-func (l *loader) firstFast(t table) time.Time {
-	days := l.set.fastDays
-	if t.book {
-		days = l.set.fastBookDays
-	}
-	return l.today().AddDate(0, 0, 1-days)
-}
-
-func (l *loader) inFast(t table, f rawFile) bool {
-	return f.day >= l.firstFast(t).Format(time.DateOnly)
-}
-
 // columnsOf asks ClickHouse which columns a table's SELECT gives. The file's name and the node
 // repeat in every row of a file, so they are kept as a number for each row and the text once.
 func (l *loader) columnsOf(ctx context.Context, t table) ([]column, error) {
@@ -123,12 +110,28 @@ func (l *loader) olderTable(k kind, table, columns string) string {
 		k.database, name(table+"_older"), columns, text(l.set.url(l.set.lakeBucket, k.folder+"/"+table+"/**.parquet")))
 }
 
-// view joins the two parts at one day: files from `first` on are read from the fast table, files
-// of earlier days from the bucket.
-func view(k kind, table string, first time.Time) string {
-	return fmt.Sprintf(`CREATE OR REPLACE VIEW %[1]s.%[2]s SQL SECURITY INVOKER AS SELECT * FROM %[1]s.%[3]s WHERE _partition_id >= '%[5]s' UNION ALL SELECT * FROM %[1]s.%[4]s WHERE %[7]s < '%[6]s'`,
-		k.database, name(table), name(table+"_fast"), name(table+"_older"), first.Format("20060102"), first.Format(time.DateOnly), dayOfPath)
+// viewsOf makes the views of one table. Its two parts are joined at one day: files from `first`
+// on are read from the fast table, files of earlier days from the bucket.
+//
+// A table with `same` holds a row for each node that heard a thing. `<name>` gives one row of
+// each, the one that was received first, and `<name>_heard` gives every row. ClickHouse applies
+// a condition on the columns of `same` before it joins the nodes' rows, and any other condition
+// after it, over every row: so such a table is asked by those columns.
+func viewsOf(k kind, t table, first time.Time) []string {
+	both := fmt.Sprintf(`SELECT * FROM %[1]s.%[2]s WHERE _partition_id >= '%[4]s' UNION ALL SELECT * FROM %[1]s.%[3]s WHERE %[6]s < '%[5]s'`,
+		k.database, name(t.name+"_fast"), name(t.name+"_older"), first.Format("20060102"), first.Format(time.DateOnly), dayOfPath)
+	if t.same == "" {
+		return []string{fmt.Sprintf("CREATE OR REPLACE VIEW %s.%s SQL SECURITY INVOKER AS %s", k.database, name(t.name), both)}
+	}
+	return []string{
+		fmt.Sprintf("CREATE OR REPLACE VIEW %s.%s SQL SECURITY INVOKER AS %s", k.database, name(t.name+heard), both),
+		fmt.Sprintf("CREATE OR REPLACE VIEW %s.%s SQL SECURITY INVOKER AS SELECT * FROM (%s) ORDER BY %s, node LIMIT 1 BY %s",
+			k.database, name(t.name), both, t.order, t.same),
+	}
 }
+
+// The end of the name of the view with every node's row.
+const heard = "_heard"
 
 // ownTables are the loader's notes for itself. Losing them loses nothing: see load.go.
 var ownTables = []string{
@@ -136,6 +139,7 @@ var ownTables = []string{
 	`CREATE TABLE IF NOT EXISTS lake_load.began (src_key String, state Enum8('began' = 1, 'ended' = 2), at DateTime64(9, 'UTC')) ENGINE = MergeTree ORDER BY (src_key, at)`,
 	// What a count of a raw file found: plan.go picks the node by `breaks`.
 	`CREATE TABLE IF NOT EXISTS lake_load.seen (src_key String, etag String, lines UInt64, blank UInt64, breaks UInt64) ENGINE = MergeTree PARTITION BY ` + dayOfKey + ` ORDER BY src_key`,
+	fastFromTable,
 	// The columns that ../sql gives, by the SQL's hash and ClickHouse's version: asking for
 	// them takes a second, and a start is wanted fast.
 	`CREATE TABLE IF NOT EXISTS lake_load.shape (sql String, server String, name String, columns String) ENGINE = MergeTree ORDER BY (sql, server, name)`,
@@ -270,10 +274,7 @@ func (l *loader) ensure(ctx context.Context) error {
 			return fmt.Errorf("%s.%s has other columns than apps/lake/sql/%s.sql gives now. `lake rebuild` makes the table anew from the bucket", one.Database, one.Table, table)
 		}
 	}
-	if err := l.views(ctx); err != nil {
-		return err
-	}
-	if err := l.trim(ctx); err != nil {
+	if err := l.window(ctx); err != nil {
 		return err
 	}
 	for worker := range l.set.workers {
@@ -303,6 +304,9 @@ func (l *loader) mine(ctx context.Context) error {
 	for _, s := range l.sources {
 		for _, t := range s.tables {
 			wanted[t.name], wanted[t.name+"_fast"], wanted[t.name+"_older"] = "View", "MergeTree", "S3"
+			if t.same != "" {
+				wanted[t.name+heard] = "View"
+			}
 		}
 	}
 	for _, one := range there {
@@ -326,7 +330,8 @@ func (l *loader) views(ctx context.Context) error {
 	for _, s := range l.sources {
 		for _, t := range s.tables {
 			for _, k := range kinds {
-				statements = append(statements, l.olderTable(k, t.name, l.columns[t.name]), view(k, t.name, l.firstFast(t)))
+				statements = append(statements, l.olderTable(k, t.name, l.columns[t.name]))
+				statements = append(statements, viewsOf(k, t, l.firstFast(t))...)
 			}
 		}
 	}
@@ -336,43 +341,5 @@ func (l *loader) views(ctx context.Context) error {
 		}
 	}
 	l.drawn = l.today()
-	return nil
-}
-
-// slide moves the day at which the views join their parts, once a UTC day.
-func (l *loader) slide(ctx context.Context) error {
-	if l.drawn.Equal(l.today()) {
-		return nil
-	}
-	if err := l.views(ctx); err != nil {
-		return err
-	}
-	return l.trim(ctx)
-}
-
-// trim takes the days before the fast window off the fast disk. Only after `views`: a day is
-// in the view at every moment, first from the fast table and then from the bucket.
-func (l *loader) trim(ctx context.Context) error {
-	var old []struct {
-		Database string `json:"database"`
-		Table    string `json:"table"`
-		ID       string `json:"partition_id"`
-	}
-	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT DISTINCT database, table, partition_id FROM system.parts WHERE database IN (%s, %s) AND active ORDER BY database, table, partition_id",
-		text(open.database), text(sealed.database)), &old); err != nil {
-		return err
-	}
-	for _, part := range old {
-		for _, s := range l.sources {
-			for _, t := range s.tables {
-				if part.Table != t.name+"_fast" || part.ID >= l.firstFast(t).Format("20060102") {
-					continue
-				}
-				if err := l.db.run(ctx, fmt.Sprintf("ALTER TABLE %s.%s DROP PARTITION ID %s", part.Database, name(part.Table), text(part.ID))); err != nil {
-					return err
-				}
-			}
-		}
-	}
 	return nil
 }

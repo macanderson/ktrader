@@ -1,4 +1,3 @@
-import { DOLLAR } from "@ktrader/core/units"
 import { describe, expect, it } from "vitest"
 
 import { createSettingsStore } from "../live/settings"
@@ -95,25 +94,25 @@ async function settle(): Promise<void> {
 describe("opening the app", () => {
   it("takes what the account holds, in a browser that never saw it", async () => {
     const { settings, synced, world } = start({
-      account: { bankroll: 5_000 * DOLLAR },
+      account: { watchFalseAlarms: "every_two_years" },
     })
     await synced.refresh()
-    expect(settings.get().bankroll).toBe(5_000 * DOLLAR)
+    expect(settings.get().watchFalseAlarms).toBe("every_two_years")
     expect(synced.get()).toEqual({ kind: "saved" })
     expect(world.asked).toEqual(["GET"])
   })
 
   it("carries a choice over that was made before there was an account", async () => {
     const { settings, synced, world } = start({
-      kept: saved({ bankroll: 250 * DOLLAR, sound: true }),
+      kept: saved({ watchFalseAlarms: "twice_a_year", sound: true }),
     })
     await synced.refresh()
     expect(settings.get()).toMatchObject({
-      bankroll: 250 * DOLLAR,
+      watchFalseAlarms: "twice_a_year",
       sound: true,
     })
     // Neither the default nor what belongs to the device is sent.
-    expect(world.held).toEqual({ bankroll: 250 * DOLLAR })
+    expect(world.held).toEqual({ watchFalseAlarms: "twice_a_year" })
   })
 
   it("does not ask again within a minute, unless told to", async () => {
@@ -133,49 +132,45 @@ describe("opening the app", () => {
     world.answer = () =>
       Response.json({
         storage: "account",
-        values: { bankroll: -1, risk: 500 },
+        values: { watchFalseAlarms: -1, watchTellsDoubt: true },
         locked: [],
       })
     await synced.refresh()
-    expect(settings.get()).toEqual({ ...DEFAULT_SETTINGS, risk: 500 })
+    expect(settings.get()).toEqual({
+      ...DEFAULT_SETTINGS,
+      watchTellsDoubt: true,
+    })
   })
 
-  it("knows a size by the name the account saved it under before", async () => {
-    const { settings, synced, world } = start()
-    world.answer = () =>
-      Response.json({
-        storage: "account",
-        values: { risk: "careful" },
-        locked: [],
-      })
-    await synced.refresh()
-    expect(settings.get().risk).toBe(500)
-    expect(world.asked).toEqual(["GET"])
-  })
-
-  it("takes a largest trade away in every browser once it is away in one", async () => {
-    const first = start({ account: { maxTrade: 5 * DOLLAR } })
+  it("switches something off in every browser once it is off in one", async () => {
+    const first = start({ account: { watchTellsDoubt: true } })
     await first.synced.refresh()
-    first.synced.change({ maxTrade: 0 })
+    first.synced.change({ watchTellsDoubt: false })
     await settle()
-    expect(first.world.held).toEqual({ maxTrade: 0 })
+    expect(first.world.held).toEqual({ watchTellsDoubt: false })
     const second = start({
       account: first.world.held,
-      kept: saved({ maxTrade: 5 * DOLLAR }),
+      kept: saved({ watchTellsDoubt: true }),
     })
     await second.synced.refresh()
-    expect(second.settings.get().maxTrade).toBe(0)
+    expect(second.settings.get().watchTellsDoubt).toBe(false)
     expect(second.world.asked).toEqual(["GET"])
   })
 
   it("puts what the plan leaves out back to its default, and sends none of it", async () => {
     const { settings, synced, world } = start({
-      kept: saved({ bankroll: 250 * DOLLAR }),
+      kept: saved({ watchFalseAlarms: "twice_a_year" }),
     })
     world.answer = () =>
-      Response.json({ storage: "account", values: {}, locked: ["bankroll"] })
+      Response.json({
+        storage: "account",
+        values: {},
+        locked: ["watchFalseAlarms"],
+      })
     await synced.refresh()
-    expect(settings.get().bankroll).toBe(DEFAULT_SETTINGS.bankroll)
+    expect(settings.get().watchFalseAlarms).toBe(
+      DEFAULT_SETTINGS.watchFalseAlarms
+    )
     expect(world.asked).toEqual(["GET"])
   })
 })
@@ -184,12 +179,12 @@ describe("a change", () => {
   it("counts here at once and reaches the account afterwards", async () => {
     const { settings, synced, world } = start()
     await synced.refresh()
-    synced.change({ bankroll: 2_000 * DOLLAR })
+    synced.change({ watchFalseAlarms: "monthly" })
     // In the same moment: a browser only asks about notifications during the click.
-    expect(settings.get().bankroll).toBe(2_000 * DOLLAR)
+    expect(settings.get().watchFalseAlarms).toBe("monthly")
     expect(synced.get()).toEqual({ kind: "saving" })
     await settle()
-    expect(world.held).toEqual({ bankroll: 2_000 * DOLLAR })
+    expect(world.held).toEqual({ watchFalseAlarms: "monthly" })
     expect(synced.get()).toEqual({ kind: "saved" })
   })
 
@@ -204,26 +199,29 @@ describe("a change", () => {
   it("ends with the last of several in a row", async () => {
     const { synced, world } = start()
     await synced.refresh()
-    for (const dollars of [10, 20, 30])
-      synced.change({ bankroll: dollars * DOLLAR })
+    for (const one of ["every_two_years", "twice_a_year", "monthly"] as const)
+      synced.change({ watchFalseAlarms: one })
     await settle()
-    expect(world.held).toEqual({ bankroll: 30 * DOLLAR })
+    expect(world.held).toEqual({ watchFalseAlarms: "monthly" })
     expect(synced.get()).toEqual({ kind: "saved" })
   })
 
   it("wins over the account when it was made before the account answered", async () => {
     const { settings, synced, world } = start({
-      account: { bankroll: 5_000 * DOLLAR, risk: 500 },
+      account: { watchFalseAlarms: "every_two_years", watchTellsDoubt: true },
     })
     const reading = synced.refresh()
-    synced.change({ bankroll: 70 * DOLLAR })
+    synced.change({ watchFalseAlarms: "monthly" })
     await reading
     await settle()
     expect(settings.get()).toMatchObject({
-      bankroll: 70 * DOLLAR,
-      risk: 500,
+      watchFalseAlarms: "monthly",
+      watchTellsDoubt: true,
     })
-    expect(world.held).toEqual({ bankroll: 70 * DOLLAR, risk: 500 })
+    expect(world.held).toEqual({
+      watchFalseAlarms: "monthly",
+      watchTellsDoubt: true,
+    })
   })
 })
 
@@ -232,50 +230,50 @@ describe("when something goes wrong", () => {
     const { settings, synced, world } = start()
     await synced.refresh()
     world.answer = offline
-    synced.change({ bankroll: 80 * DOLLAR })
+    synced.change({ watchFalseAlarms: "twice_a_year" })
     await settle()
     expect(synced.get()).toMatchObject({ kind: "failed", isWaiting: true })
-    expect(settings.get().bankroll).toBe(80 * DOLLAR)
+    expect(settings.get().watchFalseAlarms).toBe("twice_a_year")
     world.answer = null
     await synced.retry()
-    expect(world.held).toEqual({ bankroll: 80 * DOLLAR })
+    expect(world.held).toEqual({ watchFalseAlarms: "twice_a_year" })
     expect(synced.get()).toEqual({ kind: "saved" })
   })
 
   it("still knows after a reload what was not sent", async () => {
-    const first = start({ account: { bankroll: 5_000 * DOLLAR } })
+    const first = start({ account: { watchFalseAlarms: "every_two_years" } })
     first.world.answer = offline
-    first.synced.change({ bankroll: 80 * DOLLAR })
+    first.synced.change({ watchFalseAlarms: "twice_a_year" })
     await settle()
     const second = start({
       kept: first.kept,
-      account: { bankroll: 5_000 * DOLLAR },
+      account: { watchFalseAlarms: "every_two_years" },
     })
     await second.synced.refresh()
-    expect(second.settings.get().bankroll).toBe(80 * DOLLAR)
-    expect(second.world.held).toEqual({ bankroll: 80 * DOLLAR })
+    expect(second.settings.get().watchFalseAlarms).toBe("twice_a_year")
+    expect(second.world.held).toEqual({ watchFalseAlarms: "twice_a_year" })
   })
 
   it("goes back to what the account holds when a change is refused for good", async () => {
     const { settings, synced, world } = start({
-      account: { bankroll: 5_000 * DOLLAR },
+      account: { watchFalseAlarms: "every_two_years" },
     })
     await synced.refresh()
     world.answer = () =>
       Response.json(
         {
           reason: "not_allowed",
-          error: "Your plan does not include Bankroll.",
+          error: "Your plan does not include False alarms.",
         },
         { status: 403 }
       )
-    synced.change({ bankroll: 80 * DOLLAR })
+    synced.change({ watchFalseAlarms: "twice_a_year" })
     await settle()
-    expect(settings.get().bankroll).toBe(5_000 * DOLLAR)
+    expect(settings.get().watchFalseAlarms).toBe("every_two_years")
     expect(synced.get()).toEqual({
       kind: "failed",
       isWaiting: false,
-      problem: "Your plan does not include Bankroll.",
+      problem: "Your plan does not include False alarms.",
     })
   })
 
@@ -305,29 +303,45 @@ describe("without an account to save to", () => {
       kind: "browser_only",
       why: "no_database",
     })
-    first.synced.change({ bankroll: 90 * DOLLAR })
+    first.synced.change({ watchFalseAlarms: "monthly" })
     await settle()
     expect(first.world.asked).toEqual(["GET"])
     // A database is connected later.
     const second = start({ kept: first.kept })
     await second.synced.refresh()
-    expect(second.world.held).toEqual({ bankroll: 90 * DOLLAR })
+    expect(second.world.held).toEqual({ watchFalseAlarms: "monthly" })
   })
 
   it("never asks a server in practice mode", async () => {
     const { settings, synced, world } = start({ practice: true })
     await synced.refresh()
-    synced.change({ bankroll: 90 * DOLLAR })
+    synced.change({ watchFalseAlarms: "monthly" })
     await synced.retry()
     expect(world.asked).toEqual([])
-    expect(settings.get().bankroll).toBe(90 * DOLLAR)
+    expect(settings.get().watchFalseAlarms).toBe("monthly")
     expect(synced.get()).toEqual({ kind: "browser_only", why: "practice" })
+  })
+
+  it("forgets a change to a setting that is gone", async () => {
+    const kept = new Map([
+      ["ktrader.account.owner.settings", JSON.stringify({ bankroll: 5 })],
+      ["ktrader.account.owner.unsaved", JSON.stringify(["bankroll", "risk"])],
+    ])
+    const { settings, synced, world } = start({ kept })
+    await synced.refresh()
+    await settle()
+    expect(settings.get()).toEqual(DEFAULT_SETTINGS)
+    expect(world.asked).toEqual(["GET"])
+    expect(synced.get()).toEqual({ kind: "saved" })
   })
 
   it("sends a change once when the browser no longer takes anything new", async () => {
     // An earlier visit left a change behind. Since then the storage is full.
-    const kept = saved({ risk: 500 })
-    kept.set("ktrader.account.owner.unsaved", JSON.stringify(["risk"]))
+    const kept = saved({ watchTellsDoubt: true })
+    kept.set(
+      "ktrader.account.owner.unsaved",
+      JSON.stringify(["watchTellsDoubt"])
+    )
     const storage = {
       ...fakeStorage(kept),
       setItem: () => {
@@ -369,7 +383,7 @@ describe("without an account to save to", () => {
       practice: false,
       now: () => 0,
     })
-    synced.change({ risk: 500 })
+    synced.change({ watchTellsDoubt: true })
     await settle()
     expect(world.sent).toBe(2)
     expect(synced.get()).toEqual({ kind: "saved" })
@@ -384,11 +398,11 @@ describe("two people in one browser", () => {
     const kept = new Map<string, string>()
     const first = start({ kept, who: A })
     await first.synced.refresh()
-    first.synced.change({ bankroll: 50_000 * DOLLAR, sound: true })
+    first.synced.change({ watchFalseAlarms: "monthly", sound: true })
     await settle()
     // This one never reached the first account.
     first.world.answer = offline
-    first.synced.change({ risk: 500 })
+    first.synced.change({ watchTellsDoubt: true })
     await settle()
     expect([...kept.keys()].every((key) => key.includes(A))).toBe(true)
 
@@ -405,15 +419,15 @@ describe("two people in one browser", () => {
     const kept = new Map<string, string>()
     const first = start({ kept, who: A })
     first.world.answer = offline
-    first.synced.change({ bankroll: 80 * DOLLAR })
+    first.synced.change({ watchFalseAlarms: "twice_a_year" })
     await settle()
     const second = start({
       kept,
       who: B,
-      account: { bankroll: 5_000 * DOLLAR },
+      account: { watchFalseAlarms: "every_two_years" },
     })
     await second.synced.refresh()
-    expect(second.settings.get().bankroll).toBe(5_000 * DOLLAR)
+    expect(second.settings.get().watchFalseAlarms).toBe("every_two_years")
     expect(second.world.asked).toEqual(["GET"])
   })
 
@@ -421,7 +435,7 @@ describe("two people in one browser", () => {
     const { settings, synced, world } = start({
       who: A,
       session: B,
-      account: { bankroll: 5_000 * DOLLAR },
+      account: { watchFalseAlarms: "every_two_years" },
     })
     await synced.refresh()
     expect(settings.get()).toEqual(DEFAULT_SETTINGS)
@@ -430,10 +444,10 @@ describe("two people in one browser", () => {
       isWaiting: false,
       problem: OTHER_ACCOUNT,
     })
-    synced.change({ bankroll: 80 * DOLLAR })
+    synced.change({ watchFalseAlarms: "twice_a_year" })
     await settle()
     expect(world.asked).toEqual(["GET", "GET"])
-    expect(world.held).toEqual({ bankroll: 5_000 * DOLLAR })
+    expect(world.held).toEqual({ watchFalseAlarms: "every_two_years" })
   })
 
   it("keeps nothing for the first from a tab that is still open", async () => {
@@ -443,7 +457,7 @@ describe("two people in one browser", () => {
     here = B
     start({ kept, who: B })
     first.world.answer = offline
-    first.synced.change({ bankroll: 50_000 * DOLLAR })
+    first.synced.change({ watchFalseAlarms: "monthly" })
     await settle()
     expect([...kept.keys()].filter((key) => key.includes(A))).toEqual([])
   })
@@ -451,10 +465,10 @@ describe("two people in one browser", () => {
   it("names its account with every change, so that the server can refuse it", async () => {
     const { synced, world } = start({ who: A })
     await synced.refresh()
-    synced.change({ risk: 500 })
+    synced.change({ watchTellsDoubt: true })
     await settle()
     expect(world.asked[1]).toBe(
-      `POST ${JSON.stringify({ account: A, values: { risk: 500 } })}`
+      `POST ${JSON.stringify({ account: A, values: { watchTellsDoubt: true } })}`
     )
   })
 })
