@@ -1,6 +1,6 @@
 /**
  * What a projection in dollars says and what it rests on, the same for the agent
- * (`plainMoney` in `server/capabilities/plain.ts`) and for a page that shows `KScores`. It leads with the range: from the low end with no edge left to the high end
+ * (`plainMoney` in `server/capabilities/plain.ts`) and for the pages (`KScoresView`). It leads with the range: from the low end with no edge left to the high end
  * with the edge of the test. The middle comes after it, never alone. The numbers are
  * worked out in `@ktrader/core/sim/k-scores`.
  */
@@ -28,32 +28,53 @@ export const endsOf = (scores: KScores): { low: number; high: number } => ({
   high: scores.high,
 })
 
-/** The two ends as they stand in a table: "$52 to $840". */
+/**
+ * How many trades a projection takes, as the replays do (`TestBasis.lately`). A range holds at this
+ * count only, and nobody knows the count of the days to come, so it stands at every range. Null for
+ * scores from before they said it.
+ */
+export function countWords({ basis }: KScores): string | null {
+  if (!basis) return null
+  const { tradesADay, lately } = basis
+  const count = Math.round(30 * Math.min(tradesADay, lately))
+  return `at ${count.toLocaleString("en-US")} ${count === 1 ? "trade" : "trades"} a month, as in ${lately < tradesADay ? "the last four weeks of the test" : "the whole test"}`
+}
+
+/** The two ends with their days and their count, for a list. A whole sentence, so it needs a line that can break: "$52 to $840 in 90 days, at 375 trades a month, as in the whole test". */
 export function endsWords(scores: KScores): string {
   const { low, high } = endsOf(scores)
-  return `${plainDollars(low)} to ${plainDollars(high)}`
+  const count = countWords(scores)
+  return `${plainDollars(low)} to ${plainDollars(high)} in ${scores.days} days${count === null ? "" : `, ${count}`}`
 }
 
 export interface ProjectionWords {
-  /** "In 90 days $100 became between $52 and $840". */
+  /** "In 90 days $100 became between $52 and $840, at 375 trades a month, as in the whole test". */
   range: string
   /** What the two ends stand for, and what the middle was. */
   inside: string
   /** The days, the trades, the margin, the pace and the order books behind it. Null for scores from before they said it. */
   source: string | null
+  /** The source in a few words, for a page to show beside the range at all times. */
+  mark: string
 }
 
 export function projectionWords(scores: KScores): ProjectionWords {
   const { start, days, paths, middle, basis } = scores
   const { low, high } = endsOf(scores)
   const weaker = weakerOf(scores)
+  const count = countWords(scores)
   const left = `${paths.toLocaleString("en-US")} replays, without the worst and the best 5 of 100`
   return {
-    range: `In ${days} days ${plainDollars(start)} became ${betweenDollars(low, high)}`,
+    range: `In ${days} days ${plainDollars(start)} became ${betweenDollars(low, high)}${count === null ? "" : `, ${count}`}`,
     inside: weaker
       ? `The low end is with no edge left, the high end with all the edge of the test, each from ${left}. In the middle it was ${plainDollars(weaker.none.middle)} with no edge, ${plainDollars(weaker.half.middle)} with half of it and ${plainDollars(middle)} with all of it.`
       : `That is the range of ${left}. In the middle ${became(start, middle)}.`,
     source: basis ? sourceWords(basis) : null,
+    mark: basis
+      ? basis.isLocked
+        ? "From the locked weeks, tested once the rule was final"
+        : "From weeks that the rule was chosen on"
+      : "From an older test that does not say what it rests on",
   }
 }
 

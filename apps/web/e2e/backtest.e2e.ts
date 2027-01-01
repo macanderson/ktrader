@@ -296,6 +296,21 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   const tried = main(page).getByRole("region", { name: "Rules tried" })
   await expect(tried.getByRole("listitem")).toHaveCount(1)
   await expect(tried).toContainText(`${MISSING_EVENTS} events missing`)
+  // The range is a whole sentence. It takes no room from the name, and nothing sticks out.
+  const range = tried.getByText(/ trades a month, as in /)
+  await expect(range).toBeVisible()
+  expect(
+    await tried.getByRole("listitem").evaluate((row) => {
+      const edge = row.getBoundingClientRect().right
+      const name = row.querySelector("p")?.getBoundingClientRect().width ?? 0
+      return {
+        hasName: name >= 80,
+        past: [...row.querySelectorAll("p, div")].filter(
+          (part) => part.getBoundingClientRect().right > edge + 1
+        ).length,
+      }
+    })
+  ).toEqual({ hasName: true, past: 0 })
   await expect(form).toContainText("Run 2 on this data.")
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
