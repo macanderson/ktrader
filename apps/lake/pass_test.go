@@ -305,3 +305,50 @@ func TestAWiderFastWindowIsFilledFromTheBucket(t *testing.T) {
 		t.Errorf("the check after the window was made narrower: %v\n%s", err, said)
 	}
 }
+
+// Both recorders are healthy, and a round lists the files while one node's newest is still on
+// its way. No file is loaded to be taken out a round later: `began` would name it.
+func TestAnHourKeepsItsNodeWhenTheOtherNodesFileIsListedFirst(t *testing.T) {
+	w := newWorld(t)
+	start := time.Unix(0, int64(testdataStart)).UTC()
+	// A start of the loader forgets its notes of what began, so the statements are counted.
+	begun := map[string]int{}
+	load := func() {
+		l := w.loader()
+		l.db.before = func(statement string) error {
+			if strings.HasPrefix(statement, "INSERT INTO lake_load.began") && strings.Contains(statement, "'began'") {
+				for _, node := range []string{"a", "b"} {
+					if strings.Contains(statement, "/node="+node+"/") {
+						begun[node]++
+					}
+				}
+			}
+			return nil
+		}
+		if _, err := everything(context.Background(), l); err != nil {
+			t.Fatal(explain(err))
+		}
+	}
+	for slot := range 4 {
+		minute := slot * 5
+		// Just after the five minutes ended: their files are put up now.
+		w.clock = start.Add(time.Duration(minute+5)*time.Minute + 10*time.Second)
+		first, second := "b", "a"
+		if slot%2 == 1 {
+			first, second = "a", "b"
+		}
+		w.put(first, "ticker", minute, madeUp(t, "ticker", minute, 0))
+		load()
+		w.put(second, "ticker", minute, madeUp(t, "ticker", minute, 0))
+		load()
+	}
+	if begun["a"] != 0 || begun["b"] != 4 {
+		t.Errorf("four files from each of two healthy nodes: %d loads of node a's files and %d of node b's, wanted 0 and 4: b had the hour's first file", begun["a"], begun["b"])
+	}
+	if got := w.ask("SELECT uniqExact(src_key), uniqExact(extract(toString(src_key), '/node=([^/]+)/')) FROM lake.loaded"); got != "4\t1" {
+		t.Errorf("lake.loaded names %q (files, nodes), wanted 4 files of 1 node", got)
+	}
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check: %v\n%s", err, said)
+	}
+}
