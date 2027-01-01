@@ -56,6 +56,22 @@ describe("the result of a backtest", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b))
   })
 
+  it("says beside the sum that sizes were left out, and nothing where there is no sum", () => {
+    const shown = (result: BacktestResult) =>
+      renderToStaticMarkup(
+        <BacktestView
+          data={{
+            dataset: { title: "Sample contracts", from: 0, to: 86_400_000 },
+            ...{ result, trials: [], sizesLeftOut: "The sum is too large." },
+          }}
+        />
+      )
+    expect(shown(sampleBacktest)).toContain("The sum is too large.")
+    expect(shown({ ...sampleBacktest, account: undefined })).not.toContain(
+      "The sum is too large."
+    )
+  })
+
   it("shows both scores above the money", () => {
     const text = words(sampleBacktest)
     const money = text.indexOf("$212")

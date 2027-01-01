@@ -29,10 +29,13 @@ import {
   type Caller,
   isSealedDay,
   isSealedMarket,
+  isSealedSpec,
   isSealedTicker,
   SEALED_UNTIL,
   SEALED_WORDS,
+  sealedAfter,
   sealedFor,
+  sealedFrom,
   sealedNote,
   sealedSeries,
 } from "./seal"
@@ -95,6 +98,51 @@ describe("the seal", () => {
     // It does not say when it closes.
     expect(isSealedTicker("KXBTC15M-X", close, "agent")).toBe(true)
     expect(isSealedTicker("KXETH15M-X", close, "agent")).toBe(false)
+  })
+})
+
+describe("a series that the app does not know", () => {
+  // Made-up names. Which names are covered: `seal-series.test.ts`.
+  const SHORT = ["KXBTC3M", "KXCRYPTORACE15M"]
+
+  it("is shut for an agent like Bitcoin's 15-minute windows, and lifted with them", () => {
+    for (const series of SHORT) {
+      expect(sealedAfter(series, "agent")).toBe(SEALED)
+      expect(isSealedDay(series, "2026-12-06", SEALED_UNTIL, "agent")).toBe(
+        true
+      )
+      expect(
+        isSealedTicker(`${series}-26DEC281415-15`, SEALED_UNTIL + DAY, "agent")
+      ).toBe(true)
+    }
+    seal.result = "made up"
+    for (const series of SHORT)
+      expect(sealedAfter(series, "agent")).toBe(Infinity)
+  })
+
+  it("stays as it was for the owner's pages and for what a bot reads", () => {
+    for (const caller of OTHERS)
+      for (const series of SHORT)
+        for (const now of [SEALED_UNTIL - 1, SEALED_UNTIL]) {
+          expect(sealedAfter(series, caller)).toBe(Infinity)
+          expect(sealedFrom(series, now, caller)).toBe(Infinity)
+        }
+  })
+
+  it("is shut by its market when the name says nothing and the market was short", () => {
+    const closeTs = SEALED + DAY
+    const spec = {
+      ticker: "KXQUICKPICK-26DEC061900-X",
+      openTs: closeTs - 15 * 60_000,
+      closeTs,
+    }
+    expect(isSealedSpec(spec, closeTs, "agent")).toBe(true)
+    expect(isSealedSpec(spec, closeTs - 1, "agent")).toBe(false)
+    expect(
+      isSealedSpec({ ...spec, openTs: closeTs - DAY }, closeTs, "agent")
+    ).toBe(false)
+    for (const caller of OTHERS)
+      expect(isSealedSpec(spec, closeTs, caller)).toBe(false)
   })
 })
 

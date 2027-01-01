@@ -327,7 +327,7 @@ describe("an open run", () => {
       await looksDocument(owner).save(tools.store, {
         ts: 1,
         looks: {
-          KXSAMPLE15M: [...looksOf("gone", 500), ...looksOf("kept", 200)],
+          KXETH15M: [...looksOf("gone", 500), ...looksOf("kept", 200)],
         },
       })
       await saveBotHistory(own.db, owner, {
@@ -347,10 +347,10 @@ describe("an open run", () => {
         equity: [],
       })
       expect(await offered()).toEqual({
-        KXSAMPLE15M: [...sizes(500), ...sizes(200)],
+        KXETH15M: [...sizes(500), ...sizes(200)],
       })
       expect(await deleteWholeRun(own.db, owner, "gone")).toBe(true)
-      expect(await offered()).toEqual({ KXSAMPLE15M: sizes(200) })
+      expect(await offered()).toEqual({ KXETH15M: sizes(200) })
       // Nobody can say then which runs were deleted, so no look counts.
       const database = () => Promise.reject(new Error("asleep"))
       expect(await offered({ database })).toEqual({})

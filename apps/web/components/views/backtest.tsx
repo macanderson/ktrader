@@ -83,6 +83,8 @@ export interface BacktestData {
   hasLocked?: boolean
   /** Why the result has no money in it, in words for the owner. */
   noMoney?: string
+  /** That the sum of money is too large, because no sizes of real order books held it down. */
+  sizesLeftOut?: string
   /** Why the test covers fewer days than were picked, in words for the owner. */
   fewerDays?: string
   /** The events that the days of the run lack. */
@@ -224,6 +226,7 @@ export function BacktestView({
           strategy={data.strategy ?? strategyOf(result.rule)}
           missing={missing}
           noMoney={data.noMoney}
+          sizesLeftOut={data.sizesLeftOut}
           fewerDays={data.fewerDays}
           hasLocked={data.hasLocked}
         />
@@ -352,6 +355,7 @@ function Verdict({
   strategy,
   missing,
   noMoney,
+  sizesLeftOut,
   fewerDays,
   hasLocked = true,
 }: {
@@ -360,6 +364,7 @@ function Verdict({
   bar?: TriesBar
   strategy: StrategyName
   noMoney?: string
+  sizesLeftOut?: string
   fewerDays?: string
   hasLocked?: boolean
   missing?: MissingEvents
@@ -400,6 +405,7 @@ function Verdict({
             ...(locked ? ["This was the one look at the locked weeks."] : []),
             ...(fewerDays ? [fewerDays] : []),
             ...(noMoney ? [noMoney] : []),
+            ...(account && sizesLeftOut ? [sizesLeftOut] : []),
           ].map((text) => (
             <p key={text} className="mt-2 max-w-[60ch] text-ui">
               {text}
