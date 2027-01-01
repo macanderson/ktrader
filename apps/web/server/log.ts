@@ -70,6 +70,30 @@ export function logRefusal(
   )
 }
 
+/**
+ * Writes one line about one use of a capability, whoever asked and whatever came of it, a
+ * read and a refusal too, also one that was stopped before the capability (`capabilities/door.ts`). What was sent is not in it. A change also has its entry in the log
+ * of changes (`capabilities/store.ts`).
+ */
+export function logCall(
+  call: Readonly<{
+    /** Null for a name that there is not: it can be anything that somebody typed. */
+    capability: string | null
+    via: string
+    account: string
+    /** `done`, the word of the refusal, or `failed` when something broke. */
+    outcome: string
+  }>
+): void {
+  console.info(
+    toJson({
+      event: "capability_called",
+      requestId: current.getStore()?.requestId ?? null,
+      ...call,
+    })
+  )
+}
+
 interface Cause {
   name: string
   message: string

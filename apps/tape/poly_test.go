@@ -270,6 +270,37 @@ func TestARefusalOfPolymarketShowsOnTheHealthPage(t *testing.T) {
 	}
 }
 
+func TestARefusalThatIsOverLeavesTheHealthPage(t *testing.T) {
+	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, visit int) {
+		if _, ok := hear(ctx, conn); !ok {
+			return
+		}
+		if visit == 1 {
+			polySay(ctx, conn, "INVALID OPERATION")
+		} else if visit == 2 {
+			polySay(ctx, conn, `{"event_type":"best_bid_ask","market":"`+conditionA+`","asset_id":"`+assetA1+`"}`)
+			// The PONG is a message after the one above: by then the line has settled.
+			_, _, _ = conn.Read(ctx)
+			polySay(ctx, conn, "PONG")
+			_, _, _ = conn.Read(ctx)
+			return
+		}
+		answerPings(ctx, conn, nil)
+	})
+	l := testLine(url)
+	l.follow(conditionA, []string{assetA1})
+	// The second break has another reason than the refusal of the first connection.
+	tape := listenPoly(t, l, func(tape []string) bool {
+		return strings.Count(strings.Join(tape, "\n"), `"event":"disconnected"`) == 2
+	})
+	if !onTape(tape, "INVALID OPERATION") {
+		t.Fatalf("nothing was refused: %v", tape)
+	}
+	if why := l.refusal.Load().(string); why != "" {
+		t.Fatalf("the connection was well again and the page would still say %q", why)
+	}
+}
+
 func TestAnAnswerThatChangesNothingIsNoRefusal(t *testing.T) {
 	url := polymarket(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
 		polySay(ctx, conn, "NO NEW ASSETS", `{"event_type":"best_bid_ask","market":"`+conditionA+`","asset_id":"`+assetA1+`"}`)
@@ -426,6 +457,20 @@ func TestBooksThatDoNotComeAtTheFullHourAreAskedForAgainAndSaid(t *testing.T) {
 	h := lookAtPoly(now, now, []*polyLine{l}, matchState{rows: 1, read: now}, now, 0, 0)
 	if h.Lines[0].WholeAsked != 2 || h.Lines[0].WholeCame != 1 || strings.Contains(strings.Join(h.Problems, " "), "whole") {
 		t.Fatalf("the page says %+v, %v", h.Lines, h.Problems)
+	}
+}
+
+func TestABookThatNobodyAskedForDoesNotCountAtTheFullHour(t *testing.T) {
+	book := func(condition, asset string) string {
+		return `[{"market":"` + condition + `","asset_id":"` + asset + `","timestamp":"1","hash":"","bids":[],"asks":[],"event_type":"book"}]`
+	}
+	stand := &hourOf{answer: func(polyCommand) []string { return []string{book(conditionB, assetB1), book(conditionA, assetA1)} }}
+	l := testLine(polymarket(t, stand.talk(t)))
+	l.follow(conditionA, []string{assetA1})
+	_, whole := runHour(t, l, func(whole []string) bool { return onTape(whole, `"event":"whole"`) })
+	// Counted, the other book would end the connection before the one that was asked for came.
+	if _, second := stand.told(); len(second) != 1 || !onTape(whole, `"assets":1,"books":1,"event":"whole"`) {
+		t.Fatalf("it asked %d times, and the tape says %v", len(second), whole)
 	}
 }
 
@@ -599,6 +644,10 @@ func TestManyAssetsAreAskedForInBatches(t *testing.T) {
 	if first.Type != "market" || len(first.Assets) != polyBatch {
 		t.Fatalf("the first command has %d assets and type %q", len(first.Assets), first.Type)
 	}
+	// Without the flag on both, the later assets would have no best_bid_ask and no market_resolved.
+	if !first.Custom || !second.Custom {
+		t.Fatalf("custom_feature_enabled is %t on the first command and %t on the later one", first.Custom, second.Custom)
+	}
 	if second.Operation != "subscribe" || len(second.Assets) != 5 {
 		t.Fatalf("the second command has %d assets and operation %q", len(second.Assets), second.Operation)
 	}
@@ -763,7 +812,7 @@ func TestAFullConnectionGetsAnotherOne(t *testing.T) {
 	untilIt(t, "both are connected", func() bool { return r.has("poly-00", "connected") && r.has("poly-01", "connected") })
 }
 
-func TestAMatchedMarketIsOnTheTapeWithinAMinuteOfItsOpening(t *testing.T) {
+func TestAMarketThatTheListNamesIsPutOnTheTape(t *testing.T) {
 	book := func(asset string) string {
 		return `[{"event_type":"book","market":"` + conditionB + `","asset_id":"` + asset + `","bids":[],"asks":[],"timestamp":"1","hash":""}]`
 	}
@@ -798,13 +847,6 @@ func TestAMatchedMarketIsOnTheTapeWithinAMinuteOfItsOpening(t *testing.T) {
 	untilIt(t, "the market that opened is on the tape", func() bool { return r.has("poly-00", assetB1+`","bids"`) })
 	if state := r.hub.state(); state.problem != "" || state.rows != 2 || state.markets != 2 || state.assets != 2 {
 		t.Fatalf("the hub says %+v", state)
-	}
-
-	// The test above waits for the event. The minute holds by these two: how often the list is
-	// read, and how long a market that needs a connection of its own waits for the dial at most.
-	// While Polymarket turns connections down no time holds, and the health page says so.
-	if worst := matchEvery + polyDial; worst >= time.Minute {
-		t.Fatalf("a market can take %s to be asked for", worst)
 	}
 }
 

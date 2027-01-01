@@ -1007,7 +1007,7 @@ export const CAPABILITIES = {
   bot_ledger: capability({
     title: "Read the profit and loss of a run",
     description:
-      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it.",
+      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it. With class, asset or kind, the totals, trades, strategies, months, runs and what they are held against are about those contracts alone, and run.everyContract has the totals of all of the run beside them.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1026,6 +1026,7 @@ export const CAPABILITIES = {
         .describe(
           "How many trades, the newest first. The totals are about all."
         ),
+      ...contracts,
     }),
   }),
   strategy_runs: capability({
@@ -1622,7 +1623,7 @@ export const CAPABILITIES = {
   system_health: capability({
     title: "Check that everything runs",
     description:
-      "Whether the scheduled jobs and the recorder do their work, and which settings of this deployment are missing.",
+      "Whether the scheduled jobs and the recorder do their work, and which settings of this deployment are missing. Counts over the last day too: jobs.<job>.kalshi says how often a job asked Kalshi and how often it was refused, without live prices, the state and schedule of the exchange and the check of the key, and givenUp how many contracts ended without a result or without all of their trades.",
     needs: "signed_in",
     effect: "read",
     input: nothing,

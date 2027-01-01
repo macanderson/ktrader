@@ -4,6 +4,8 @@ import {
   BULK_PACE,
   BULK_PATIENCE,
   bulkRest,
+  countAnswers,
+  noAnswers,
   QUICK_PACE,
   quickRest,
 } from "./kalshi"
@@ -80,6 +82,33 @@ describe("the jobs' two ways to Kalshi", () => {
     expect(inTenSeconds).toBe((BULK_PACE.perSecond * 10) / LIST_COST)
     await vi.runAllTimersAsync()
     await Promise.all(day)
+  })
+
+  it("tells the requests of two jobs apart that share a client at the same time", async () => {
+    // Every other request is refused once.
+    let asked = 0
+    const answer = empty()
+    vi.stubGlobal("fetch", () =>
+      ++asked % 2 === 1
+        ? Promise.resolve(new Response("{}", { status: 429 }))
+        : answer()
+    )
+    const bulk = bulkRest()
+    const lists = async (count: number): Promise<void> => {
+      for (let i = 0; i < count; i++)
+        await bulk.markets({ seriesTicker: "KXBTCD" })
+    }
+    const [archive, history] = [noAnswers(), noAnswers()]
+    const both = Promise.all([
+      countAnswers(archive, () => lists(3)),
+      countAnswers(history, () => lists(1)),
+    ])
+    await vi.runAllTimersAsync()
+    await both
+    expect(archive.bulk.asked - archive.bulk.refused).toBe(3)
+    expect(history.bulk.asked - history.bulk.refused).toBe(1)
+    expect(archive.bulk.asked + history.bulk.asked).toBe(asked)
+    expect(archive.quick).toEqual({ asked: 0, refused: 0 })
   })
 
   it("keeps asking in bulk while strangers use up what Kalshi gives the address, but not longer than a run, and not when Kalshi is down", async () => {
