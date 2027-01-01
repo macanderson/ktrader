@@ -7,8 +7,12 @@ import {
   type LedgerTrade,
 } from "@ktrader/core/records/run-ledger"
 import type { DayTally } from "@ktrader/core/sim/stats"
-import { againstTest } from "@ktrader/core/strategy/against-test"
+import {
+  againstTest,
+  type TestedPart,
+} from "@ktrader/core/strategy/against-test"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
+import { projectedMonths } from "@ktrader/core/strategy/projected-months"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { formatMarket } from "@ktrader/kalshi/tickers"
 
@@ -72,24 +76,27 @@ const testDays = (now: number, markets: number): DayTally[] =>
     ...{ paid: markets * 520_000, fees: markets * 17_000 },
   }))
 
-export function sampleLedger({ now, side: money }: BotReading): RunLedger {
+export function sampleLedger({
+  now,
+  side: money,
+}: Pick<BotReading, "now" | "side">): RunLedger {
   const [bot] = OLD_BOTS.filter((one) => one.id === money)
   if (!bot) throw new Error("The two old bots are always on the list.")
   const { rule } = defaultPlan()
+  const part: TestedPart = {
+    ...{ leg: null, series: SERIES, market: rule.market },
+    test: {
+      from: now - 41 * DAY,
+      through: now - 12 * DAY,
+      days: testDays(now, 40),
+    },
+  }
   const line = (
     id: string,
     trades: LedgerTrade[],
     startedTs: number,
     endedTs: number | null
   ): RunLine => {
-    const part = {
-      ...{ leg: null, series: SERIES, market: rule.market },
-      test: {
-        from: now - 41 * DAY,
-        through: now - 12 * DAY,
-        days: testDays(now, 40),
-      },
-    }
     const { curve: _curve, ...totals } = ledgerTotals(trades)
     return {
       ...{ id, bot: bot.id, startedTs, endedTs, totals },
@@ -125,6 +132,10 @@ export function sampleLedger({ now, side: money }: BotReading): RunLedger {
           ...{ totals: run.totals, against: run.against },
         },
       ],
+      months: projectedMonths([part], trades, seriesOf, {
+        startedTs: run.startedTs,
+        ...{ untilTs: now, isOn: true, now },
+      }),
       knowsEdges: true,
     },
   }

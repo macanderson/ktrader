@@ -708,7 +708,8 @@ describe("the K scores of our setups", () => {
       "K Safety Score: 80 out of 100",
       "K Profit Score: 20 out of 100",
       "K Safety Score: 60 out of 100",
-      "$100 became $200 in 90 days.",
+      "In 90 days $100 became between $80 and $400",
+      "From an older test that does not say what it rests on",
       // The days of New York, where the first one begins on the evening before.
       "These scores come from 61 days of prices, Oct 28 to Dec 28.",
     ])

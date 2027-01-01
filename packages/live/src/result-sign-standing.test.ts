@@ -5,6 +5,7 @@ import { soonest, startResultSign } from "@ktrader/core/watch/result-sign"
 import { describe, expect, it } from "vitest"
 
 import { readWatchStanding } from "./gap-sign-standing"
+import { LINES_KEPT } from "./gap-signs"
 import { blobLike } from "./jobs/testing/market"
 import { resultSignStanding, resultSignStandings } from "./result-sign-standing"
 import { NO_RESULT_SIGNS, resultSignDocuments, streamKey } from "./result-signs"
@@ -85,6 +86,7 @@ describe("resultSignStanding", () => {
       roundsRefused: 1,
       roundMinutes: 15,
       roundsToSee: soonest("odds", [[0.74, 0.7]], RUN),
+      daysToSee: null,
       lastRound: "2027-01-04T12:00:00.000Z",
       alarms: 1,
       rangAt: ["2027-01-04T11:30:00.000Z"],
@@ -99,6 +101,32 @@ describe("resultSignStanding", () => {
     expect(resultSignStanding("odds", stream(), YEARS, 0, NOW).rounds).toEqual(
       []
     )
+  })
+
+  it("tells the wait in days at the strategy's own pace, and not before that is known", () => {
+    /** `n` rounds, one every `every`, the last at `CLOSE`. Every `refused`-th gave no evidence. */
+    const daysToSee = (n: number, every: number, now = CLOSE, refused = n) => {
+      const rounds = Array.from({ length: n }, (_, at) => ({
+        ts: CLOSE - (n - 1 - at) * every,
+        share: 0,
+        counted: (at + 1) % refused !== 0 || refused === n,
+        measure: [0.74, 0.7] as [number, number],
+      }))
+      return resultSignStanding("odds", stream({ rounds }), YEARS, 0, now)
+        .daysToSee
+    }
+    const wait = soonest("odds", [[0.74, 0.7]], RUN) ?? 0
+    const hour = 4 * QUARTER
+    // Not 96 a day, which is what the windows of the series would give.
+    expect(daysToSee(49, hour)).toBeCloseTo(wait / 24)
+    // Every second round was refused: 24 of the 48 after the first gave evidence.
+    expect(daysToSee(49, hour, CLOSE, 2)).toBeCloseTo(wait / 12)
+    // It has been silent for as long as it had traded.
+    expect(daysToSee(49, hour, CLOSE + 48 * hour)).toBeCloseTo(wait / 12)
+    // Less than a day, unless more rounds are not kept.
+    expect(daysToSee(24, hour)).toBeNull()
+    expect(daysToSee(LINES_KEPT, QUARTER / 3)).toBeCloseTo(wait / (3 * 96))
+    expect(daysToSee(1, hour, CLOSE + 48 * hour)).toBeNull()
   })
 
   it("is in doubt from a tenth of its run length on", () => {
@@ -142,6 +170,7 @@ describe("resultSignStanding", () => {
       contracts: "the contracts KXNEW",
       roundMinutes: 15,
       roundsToSee: null,
+      daysToSee: null,
     })
   })
 })

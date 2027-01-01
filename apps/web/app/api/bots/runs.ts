@@ -21,6 +21,12 @@ import {
 } from "@ktrader/core/strategy/against-test"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import {
+  type NothingProjected,
+  type ProjectedMonths,
+  projectedMonths,
+  type RunSpan,
+} from "@ktrader/core/strategy/projected-months"
+import {
   botIdOf,
   type BotRun,
   can,
@@ -95,12 +101,17 @@ interface RunRecords {
     trades: readonly LedgerTrade[],
     parts: readonly TestedPart[]
   ) => RunLine
+  /** All of the run month by month, beside what its tests had projected. Null when the tests could not be read. */
+  monthsOf: (
+    run: BotRun,
+    trades: readonly LedgerTrade[]
+  ) => ProjectedMonths | NothingProjected | null
 }
 
 type Reads = Pick<BotTools, "store" | "viewer" | "now">
 
 /**
- * Until when each run traded that nobody ended. A later run of its bot began after it. The
+ * When each run traded, also one that nobody ended. A later run of its bot began after it. The
  * newest one goes on, or it was cut off, and then the bot's last sign of life was its end.
  *
  * @param among Every run that can be the later one, also those that nobody asked about.
@@ -109,7 +120,7 @@ export async function lastSigns(
   { store, viewer, now }: Reads,
   runs: readonly BotRun[],
   among: readonly BotRun[]
-): Promise<(run: BotRun) => number> {
+): Promise<(run: BotRun) => RunSpan> {
   const after = (run: BotRun): number | undefined =>
     among
       .filter(
@@ -130,11 +141,14 @@ export async function lastSigns(
       signs.set(run.id, status?.heartbeatTs ?? now())
     })
   )
-  return (run) =>
-    Math.max(
-      run.startedTs,
-      run.endedTs ?? after(run) ?? signs.get(run.id) ?? now()
-    )
+  return (run) => {
+    const ended = run.endedTs ?? after(run)
+    return {
+      startedTs: run.startedTs,
+      untilTs: Math.max(run.startedTs, ended ?? signs.get(run.id) ?? now()),
+      ...{ isOn: ended === undefined, now: now() },
+    }
+  }
 }
 
 /**
@@ -149,7 +163,7 @@ async function recordsOf(
   among = runs
 ): Promise<RunRecords> {
   const { store, viewer } = reads
-  const [fills, testOn, untilOf] = await Promise.all([
+  const [fills, testOn, spanOf] = await Promise.all([
     // Without the payouts that wait outside the database, a few trades stay open for longer.
     notedPayouts(store)
       .catch(without("reading what markets paid", undefined))
@@ -161,6 +175,15 @@ async function recordsOf(
     ).catch(without("reading the tests of the strategies", null)),
     lastSigns(reads, runs, among),
   ])
+  const partsOf: RunRecords["partsOf"] = ({ plan }) => {
+    const hashes = new Map(
+      legsOf(plan, DEFAULT_SERIES).map(({ id, rule }) => [id, bodyHash(rule)])
+    )
+    return testedParts(plan, testOn ?? (() => null)).map((part) => ({
+      ...part,
+      hash: hashes.get(part.leg) ?? "",
+    }))
+  }
   return {
     tradesOf: ({ id }, signals = []) =>
       runLedger({
@@ -170,15 +193,7 @@ async function recordsOf(
         signals,
         results: fills.results,
       }),
-    partsOf: ({ plan }) => {
-      const hashes = new Map(
-        legsOf(plan, DEFAULT_SERIES).map(({ id, rule }) => [id, bodyHash(rule)])
-      )
-      return testedParts(plan, testOn ?? (() => null)).map((part) => ({
-        ...part,
-        hash: hashes.get(part.leg) ?? "",
-      }))
-    },
+    partsOf,
     lineOf: (run, trades, parts) => ({
       id: run.id,
       bot: botOfRun(run),
@@ -187,13 +202,10 @@ async function recordsOf(
       endedTs: run.endedTs,
       stopReason: run.stopReason,
       totals: totalsOf(trades),
-      against:
-        testOn &&
-        againstTest(parts, trades, seriesOf, {
-          startedTs: run.startedTs,
-          untilTs: untilOf(run),
-        }),
+      against: testOn && againstTest(parts, trades, seriesOf, spanOf(run)),
     }),
+    monthsOf: (run, trades) =>
+      testOn && projectedMonths(partsOf(run), trades, seriesOf, spanOf(run)),
   }
 }
 
@@ -295,7 +307,7 @@ export async function readRunLedger(
             )
             .catch(without("reading the signals of a run", null)),
     ])
-    const { tradesOf, partsOf, lineOf } = records
+    const { tradesOf, partsOf, lineOf, monthsOf } = records
     const lineOfRun = (one: BotRun, seen: readonly SignalEntry[] = []) =>
       lineOf(one, tradesOf(one, seen), partsOf(one))
     if (asked === null)
@@ -328,6 +340,7 @@ export async function readRunLedger(
           trades,
           curve: ledgerTotals(trades).curve,
           parts,
+          months: monthsOf(asked, trades),
           knowsEdges: signals !== null,
         },
       },
