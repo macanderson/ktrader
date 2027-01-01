@@ -121,6 +121,32 @@ export const summarize = (trades: readonly BacktestTrade[]): BacktestStats => ({
   maxDrawdown: deepestFall(trades),
 })
 
+/**
+ * What the profit of these days could still vary by, as a square, beyond how the days differ.
+ * Buying at 97¢ wins 30 times in a row and shows nothing: the one loss that eats it all has not come
+ * yet. So the losses that would even out the profit are counted as if they were still ahead, each as
+ * bad as a loss can get. For trades held to the result this gives just what a fair price would.
+ */
+export function lossesAhead(days: readonly DayTally[]): number {
+  const sum = (of: (day: DayTally) => number): number =>
+    days.reduce((total, day) => total + of(day), 0)
+  const qty = sum((day) => day.qty)
+  const loss =
+    sum((day) => day.losses) < MIN_LOSSES
+      ? qty > 0
+        ? sum((day) => day.paid) / qty
+        : 0
+      : Math.max(...days.map((day) => day.worstLoss))
+  return (
+    Math.max(
+      0,
+      sum((day) => day.pnl)
+    ) *
+    loss *
+    (sum((day) => day.squares) / qty)
+  )
+}
+
 /** The same from the days alone, the first day first. A fall within a day does not show. */
 export function summarizeDays(days: readonly DayTally[]): BacktestStats {
   const sum = (of: (day: DayTally) => number): number =>
@@ -133,14 +159,7 @@ export function summarizeDays(days: readonly DayTally[]): BacktestStats {
   const avgPaid = qty > 0 ? sum((day) => day.paid) / qty : 0
 
   const spread = sum((day) => (day.pnl - net * day.qty) ** 2)
-  // Buying at 97¢ wins 30 times in a row and shows nothing: the one loss that eats it all has not come
-  // yet. So the losses that would even out the profit are counted as if they were still ahead, each as
-  // bad as a loss can get. For trades held to the result this gives just what a fair price would.
-  const loss =
-    sum((day) => day.losses) < MIN_LOSSES
-      ? avgPaid
-      : Math.max(...days.map((day) => day.worstLoss))
-  const ahead = Math.max(0, pnl) * loss * (sum((day) => day.squares) / qty)
+  const ahead = lossesAhead(days)
   const error =
     count < 2
       ? Number.POSITIVE_INFINITY

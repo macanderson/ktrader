@@ -1,0 +1,127 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+// settingsOf hands the world's settings to the program as the server's launcher does, with a
+// made-up list of what is kept shut.
+func (w *world) settingsOf(t *testing.T) {
+	for name, value := range map[string]string{
+		"LAKE_SEALED":    listFile(t, madeUpList),
+		"CLICKHOUSE_URL": w.set.clickhouseURL, "CLICKHOUSE_USER": w.set.user, "CLICKHOUSE_PASSWORD": w.set.password,
+		"LAKE_BUCKET": lakeBucket, "TAPE_BUCKET": rawBucket, "REGION": "made-up", "LAKE_S3": w.s3.URL,
+		"LAKE_SINCE": "2030-01-01", "LAKE_WORKERS": "1", "LAKE_NODES": "", "LAKE_FAST_DAYS": "", "LAKE_FAST_BOOK_DAYS": "",
+	} {
+		t.Setenv(name, value)
+	}
+}
+
+func (w *world) rebuild() {
+	w.t.Helper()
+	if err := w.loader().rebuild(context.Background()); err != nil {
+		w.t.Fatal(explain(err))
+	}
+}
+
+func (w *world) spoil(statement string) {
+	w.t.Helper()
+	if err := w.boss().run(context.Background(), statement); err != nil {
+		w.t.Fatal(explain(err))
+	}
+}
+
+func TestCheckEndsWithOneWhenLinesAndRowsDiffer(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.load()
+	w.settingsOf(t)
+	// The program itself, as `lake check 2030-01-01` runs it.
+	program := func() (code int, said string) {
+		var out bytes.Buffer
+		code, _ = exit(context.Background(), command(context.Background(), []string{"check", "2030-01-01"}, &out))
+		return code, out.String()
+	}
+	same := func(when string) {
+		t.Helper()
+		if code, said := program(); code != 0 || !strings.Contains(said, "nothing differs") {
+			t.Fatalf("%s: the check ended with %d:\n%s", when, code, said)
+		}
+	}
+	differ := func(when, names string) {
+		t.Helper()
+		code, said := program()
+		if code != 1 {
+			t.Errorf("%s: the check ended with %d, wanted 1:\n%s", when, code, said)
+		}
+		if !strings.Contains(said, names) {
+			t.Errorf("%s: the check was to say %q:\n%s", when, names, said)
+		}
+		if !strings.Contains(said, "streams and hours differ") {
+			t.Errorf("%s: the check was to end with how many streams and hours differ:\n%s", when, said)
+		}
+	}
+	same("a day that is loaded whole")
+	if said := func() string { _, said := program(); return said }(); !strings.Contains(said, "3 files of 2 streams and hours, 35 lines that are not empty, 35 rows") {
+		t.Errorf("the check was to count 3 files, 35 lines and 35 rows:\n%s", said)
+	}
+	want := w.picture()
+
+	w.spoil("ALTER TABLE lake.trades_fast DELETE WHERE src_line = (SELECT min(src_line) FROM lake.trades_fast) SETTINGS mutations_sync = 2")
+	differ("a row is gone from a fast table", "2030-01-01 00 trades: ")
+	w.rebuild()
+	same("after a rebuild")
+
+	w.spoil("INSERT INTO lake.quotes_fast SELECT * FROM lake.quotes_fast")
+	differ("rows are twice in a fast table", "lake.quotes has 4 rows of tape/v1/node=a/date=2030-01-01/hour=00/stream=ticker/1893456000000000007.tsv.zst in Parquet and 8 in the fast table")
+	w.rebuild()
+	same("after a second rebuild")
+	sameLake(t, "after two rebuilds", w.picture(), want)
+
+	objects := w.s3.names(lakeBucket + "/v1-sealed/trades/")
+	if len(objects) != 1 {
+		t.Fatalf("one Parquet object of the trades that are kept shut, found %v", objects)
+	}
+	body, _ := w.s3.get(objects[0])
+	w.s3.remove(objects[0])
+	differ("a Parquet object is gone", "lake_sealed.trades has 0 rows of tape/v1/node=b/date=2030-01-01/hour=00/stream=trades/1893456600000000007.tsv.zst in Parquet and 6 in the fast table")
+	w.s3.put(objects[0], body)
+	same("the object is back")
+
+	twice := strings.TrimSuffix(objects[0], ".parquet") + ".again.parquet"
+	w.s3.put(twice, body)
+	differ("a Parquet object is there twice", "has 15 lines that are not empty and 21 rows")
+	w.s3.remove(twice)
+	same("the second object is gone")
+
+	late := w.put("a", "ticker", 20, madeUp(t, "ticker", 20, 0))
+	differ("a raw file is not loaded", "nothing is loaded of the five minutes from 00:20, and "+late.key+" is there")
+	w.load()
+	same("the file is loaded")
+
+	changed := w.put("a", "ticker", 20, append(madeUp(t, "ticker", 20, 0), "", note(20, 30, "connected")))
+	differ("a raw file changed after it was loaded", changed.key+" has changed since it was loaded")
+	w.load()
+	same("the changed file is loaded")
+
+	w.spoil("DELETE FROM lake.loaded_fast WHERE src_key = " + text(changed.key))
+	differ("`loaded` lost a file", "of "+changed.key+", which `loaded` does not name")
+
+	for args, want := range map[string]int{"check": 2, "check yesterday": 2, "": 2, "load now": 2, "check 2030-01-02": 1} {
+		var out bytes.Buffer
+		err := command(context.Background(), strings.Fields(args), &out)
+		if code, _ := exit(context.Background(), err); code != want {
+			t.Errorf("`lake %s` ended with %d, wanted %d: %v", args, code, want, err)
+		}
+	}
+	t.Setenv("REGION", "")
+	var setting wrongSetting
+	err := command(context.Background(), []string{"check", "2030-01-01"}, &bytes.Buffer{})
+	if code, said := exit(context.Background(), err); code != 78 || !errors.As(err, &setting) || !strings.Contains(said, "REGION") {
+		t.Errorf("a missing setting ended with %d and %q, wanted 78 and its name", code, said)
+	}
+}

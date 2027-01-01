@@ -32,8 +32,11 @@ const WINDOWS = bitcoinDays({ seed: 11, days: 30 })
   .flatMap(({ windows }) => windows)
   .map((bars, at): MarketBars => {
     const isWide = (_: number, i: number): boolean => (at + i) % 7 === 0
+    // Never below what it was: an offer under the bid is no book.
     const ask = bars.ask.map((price, i) =>
-      isWide(price, i) && price > 0 ? Math.min(9_900, price + 200) : price
+      isWide(price, i) && price > 0
+        ? Math.max(price, Math.min(9_900, price + 200))
+        : price
     )
     return { ...bars, ask }
   })
@@ -124,6 +127,34 @@ function tested(
   )
 }
 
+/**
+ * The favorites above 98 cents as their study says them: at the end of minutes 1 to 14, our own
+ * odds as they are, the side that costs 98.1 to 99.8 cents and is worth at least a quarter of a
+ * cent more than it costs with the fee. The first such minute of a window, and no other.
+ */
+const testedAbove98 = (windows: readonly MarketBars[]): Purchase[] =>
+  windows.flatMap(({ openTs, bid, ask, odds }) =>
+    Array.from({ length: 14 }, (_, i) => i + 1)
+      .flatMap((minute) => {
+        const [b = 0, a = 0, own = 0] = [bid, ask, odds].map(
+          (column) => (column[minute - 1] ?? 0) / 10_000
+        )
+        const sides = [
+          { side: "yes", price: a, worth: own },
+          { side: "no", price: 1 - b, worth: 1 - own },
+        ]
+        return sides
+          .filter(
+            ({ price, worth }) =>
+              price >= 0.981 - 1e-9 &&
+              price <= 0.998 + 1e-9 &&
+              100 * (worth - price - 0.07 * price * (1 - price)) >= 0.25
+          )
+          .map(({ side }) => `${openTs} ${minute} ${side}`)
+      })
+      .slice(0, 1)
+  )
+
 describe("the purchases of the tested rule", () => {
   it.each<[string, Tested]>([
     ["learned-odds@5", { from: 70, least: 1 }],
@@ -166,6 +197,20 @@ describe("the purchases of the tested rule", () => {
     }
     expect(more.length).toBeLessThan(wanted.length / 100)
   })
+
+  it.each(["above-98@1", "above-98@2"])(
+    "above 98 cents are all bought by %s, and nothing else is",
+    (id) => {
+      const rule = ruleOf(id)
+      const windows = marketsWith(numbersOf(rule), WINDOWS)
+      const purchases = bought(rule, windows)
+      expect(purchases).toEqual(testedAbove98(windows))
+      expect(purchases.length).toBeGreaterThan(200)
+      expect(new Set(purchases.map((one) => one.split(" ")[2])).size).toBe(2)
+      // The last look, one minute before the close, buys too.
+      expect(purchases.some((one) => one.split(" ")[1] === "14")).toBe(true)
+    }
+  )
 
   it("are left out in a minute that the calendar keeps quiet, and in no other", () => {
     const rule = ruleOf("learned-odds@12")
