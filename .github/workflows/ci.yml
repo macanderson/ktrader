@@ -493,33 +493,6 @@ jobs:
           go test -race -timeout 20m ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
 
-  lake-loader:
-    name: The lake's loader ends with the same rows wherever it is killed
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The same ClickHouse as the job "lake": clickhouse-version.txt names it.
-      - name: ClickHouse, the version that the lake names
-        run: |
-          read -r version hash < apps/lake/sql/clickhouse-version.txt
-          file="clickhouse-common-static-$version-amd64.tgz"
-          curl --fail --silent --show-error --location --retry 3 \
-            --output "$RUNNER_TEMP/$file" "https://packages.clickhouse.com/tgz/stable/$file"
-          echo "$hash  $RUNNER_TEMP/$file" | sha512sum --check --quiet
-          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
-          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
-      # go.mod names the version of Go, and the installed one fetches it. apps/lake/past and
-      # apps/lake/reference are programs of their own, with their own jobs.
-      - name: Formatted, vetted, tested
-        working-directory: apps/lake
-        run: |
-          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
-          go mod verify
-          go vet ./...
-          go test -race -timeout 20m ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
-
   bot-image:
     name: The bot's image
     # The server in AWS has the same processor.
