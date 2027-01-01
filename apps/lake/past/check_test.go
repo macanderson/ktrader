@@ -3,6 +3,7 @@ package past
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -73,6 +74,16 @@ func TestADayWhoseTradesAddUpToKalshisVolumePasses(t *testing.T) {
 	// The market that the list names and that never traded was asked for, and costs the day nothing.
 	if !slices.ContainsFunc(s.asked, func(asked string) bool { return strings.Contains(asked, "KXQUIET-1") }) {
 		t.Error("the market that only the list names was not asked for candles")
+	}
+	// README.md, "What it costs": without a candle it costs a place in a batch and a request of its own.
+	var quiet []string
+	for _, asked := range s.asked {
+		if strings.Contains(asked, "KXQUIET-1") {
+			quiet = append(quiet, asked)
+		}
+	}
+	if len(quiet) != 2 || !strings.Contains(quiet[0], "/markets/candlesticks?") || !strings.Contains(quiet[1], "/historical/markets/KXQUIET-1/candlesticks") {
+		t.Errorf("a quiet market of a young day was asked with %v, want a batch and then the archive", quiet)
 	}
 }
 
@@ -176,7 +187,7 @@ func madeDay(t *testing.T, trades []string, candles [][2]string, more ...string)
 			if err != nil {
 				t.Fatal(err)
 			}
-			fields := map[string]any{"stream": stream, "start": start.Unix(), "end": start.Add(time.Hour).Unix(), "rows": 0}
+			fields := map[string]any{"stream": stream, "start": start.Unix(), "end": start.Add(time.Hour).Unix(), "rows": 0, "walk": "made-up"}
 			if hour == 0 && stream == TradeStream {
 				for _, msg := range trades {
 					if err := file.frame(at, TradeType, "/markets/trades", 0, "", []byte(msg)); err != nil {
@@ -281,6 +292,127 @@ func TestALineThatTheSumsLackFailsTheDayAndIsCounted(t *testing.T) {
 	}
 }
 
+// Trades that both checks have to add up in the same way. `says` is empty for a day that passes.
+type twiceDay struct {
+	trades []string
+	volume string
+	count  int
+	traded Count
+	says   string
+}
+
+func tradeOf(id, count, at string) string {
+	return fmt.Sprintf(`{%s"ticker":"KXMADEUP-A","count_fp":%s,"yes_price_dollars":"0.5600","no_price_dollars":"0.4400","created_time":%s,"is_block_trade":false}`, id, count, at)
+}
+
+var twiceDays = func() map[string]twiceDay {
+	const first, noon = `"trade_id":"made-up-1",`, `"2026-11-03T12:00:00Z"`
+	return map[string]twiceDay{
+		"two trades without an id":               {[]string{tradeOf("", `"7.00"`, noon), tradeOf("", `"7.00"`, noon)}, "14.00", 2, 14 * countScale, ""},
+		"two trades whose id is a number":        {[]string{tradeOf(`"trade_id":1,`, `"7.00"`, noon), tradeOf(`"trade_id":1,`, `"7.00"`, noon)}, "14.00", 2, 14 * countScale, ""},
+		"one trade twice":                        {[]string{tradeOf(first, `"7.00"`, noon), tradeOf(first, `"7.00"`, noon)}, "7.00", 1, 7 * countScale, ""},
+		"one trade twice, once without a count":  {[]string{tradeOf(first, `null`, noon), tradeOf(first, `"7.00"`, noon)}, "7.00", 1, 7 * countScale, ""},
+		"one trade with two counts":              {[]string{tradeOf(first, `"7.00"`, noon), tradeOf(first, `"6.00"`, noon), tradeOf(first, `"7.00"`, noon)}, "7.00", 1, 7 * countScale, "1 trades stand in the files with two different counts"},
+		"a count with a zero in front":           {[]string{tradeOf(first, `"07.00"`, noon)}, "7.00", 1, 0, "1 trades without a count"},
+		"a count below one":                      {[]string{tradeOf(first, `"0.07"`, noon)}, "0.07", 1, 70_000, ""},
+		"a count below zero":                     {[]string{tradeOf(first, `"-7.00"`, noon)}, "-7.00", 1, 0, "1 trades without a count"},
+		"the largest count that can be added up": {[]string{tradeOf(first, `"4611686018427.38"`, noon)}, "4611686018427.38", 1, 4_611_686_018_427_380_000, ""},
+		"a count above it":                       {[]string{tradeOf(first, `"4611686018427.39"`, noon)}, "4611686018427.39", 1, 0, "1 trades without a count"},
+		"a trade without a time":                 {[]string{tradeOf(first, `"7.00"`, `null`)}, "0.00", 0, 0, "1 trades without a created_time"},
+		"a trade in the day's last instant":      {[]string{tradeOf(first, `"7.00"`, `"2026-11-03T23:59:59.999999Z"`)}, "7.00", 1, 7 * countScale, ""},
+		"a trade of the next day":                {[]string{tradeOf(first, `"7.00"`, `"2026-11-04T00:00:00Z"`)}, "0.00", 0, 0, ""},
+		"a trade of the day before":              {[]string{tradeOf(first, `"7.00"`, `"2026-11-02T23:59:59.999Z"`)}, "0.00", 0, 0, ""},
+	}
+}()
+
+func TestATradeCountsOnceOnTheDayOfItsTime(t *testing.T) {
+	for name, c := range twiceDays {
+		folder, from := madeDay(t, c.trades, [][2]string{madeCandle(`"volume_fp":"` + c.volume + `"`)})
+		result, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		result.Print(&out)
+		if result.Trades != c.count || result.Traded != c.traded || result.OK() != (c.says == "") || !strings.Contains(out.String(), c.says) {
+			t.Errorf("%s: %+v, printed:\n%s", name, result, out.String())
+		}
+	}
+}
+
+// stopsAfter is a store that fails when this many files of candles are in it.
+type stopsAfter struct {
+	Folder
+	left int
+}
+
+func (s *stopsAfter) Put(ctx context.Context, key, path string) error {
+	if strings.Contains(key, "/stream="+CandleStream+"/") {
+		if s.left == 0 {
+			return errors.New("killed")
+		}
+		s.left--
+	}
+	return s.Folder.Put(ctx, key, path)
+}
+
+// halfAgain walks the made-up day, stores a whole list, and walks it again until `files` files
+// of candles are replaced. All trades of KXLATE-1 are missing, and only the whole list names it.
+func halfAgain(t *testing.T, firstList bool, files int) (Folder, time.Time) {
+	t.Helper()
+	s, folder, from := walkedDayWith(t, dayMarkets, firstList, func(s *standIn) {
+		s.trades = append(s.trades, fakeTrade{id: "made-up-late", ticker: "KXLATE-1", at: date(t, "2026-11-03T15:20:00Z"), count: 50_000 * countScale})
+		s.hidden["made-up-late"] = true
+	})
+	if _, err := PutMarkets(context.Background(), folder, t.TempDir(), from, strings.NewReader("KXLATE-1\n"+strings.Join(dayMarkets, "\n"))); err != nil {
+		t.Fatal(err)
+	}
+	walk, _, _ := newWalk(t, s, from.Add(11*day), from, from.Add(day))
+	walk.Name, walk.Store = "again", &stopsAfter{folder, files}
+	if err := walk.Run(context.Background()); (err != nil) != (files < 24) {
+		t.Fatalf("stopped after %d files: %v", files, err)
+	}
+	return folder, from
+}
+
+// The files of candles are replaced one after another, and the first hour's note speaks for the
+// whole day. A run that ended in between left new files beside old ones that were asked without
+// the list, and the day passed though a market on the list lacked all its trades.
+func TestADayAskedAgainOnlyInPartDoesNotPass(t *testing.T) {
+	for files := range 25 {
+		for _, firstList := range []bool{false, true} {
+			if firstList && files == 0 {
+				// The first walk alone, with a list of its own: nothing is half done.
+				continue
+			}
+			folder, from := halfAgain(t, firstList, files)
+			result, err := Check(context.Background(), folder, from)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			result.Print(&out)
+			half := files > 0 && files < 24
+			if result.OK() || (result.CandleWalks == 2) != half || strings.Contains(out.String(), "from 2 walks") != half {
+				t.Errorf("%d files replaced, a list before: %v: ok=%v, %d walks, printed:\n%s", files, firstList, result.OK(), result.CandleWalks, out.String())
+			}
+		}
+	}
+}
+
+// Files of a program that named no walk cannot be shown to be of one.
+func TestFilesOfCandlesWithoutTheNameOfTheirWalkDoNotPass(t *testing.T) {
+	d := DayCheck{Volume: countScale, Traded: countScale, CandleWalks: 1}
+	if !d.OK() {
+		t.Fatal("one walk does not pass")
+	}
+	for _, walks := range []int{0, 2, 24} {
+		if d.CandleWalks = walks; d.OK() {
+			t.Errorf("%d walks pass", walks)
+		}
+	}
+}
+
 // hide takes the newest trades of a market on the day from the trade endpoints until at least
 // `share` of the day's contracts are gone. The candles go on counting them.
 func hide(s *standIn, from time.Time, ticker string, share float64) Count {
@@ -358,7 +490,7 @@ func TestADayThatLacksLessThanOneInAThousandPasses(t *testing.T) {
 }
 
 func TestDifferencesThatPointBothWaysDoNotCancel(t *testing.T) {
-	d := DayCheck{Volume: 1000 * countScale, Traded: 1000 * countScale, Difference: 2 * countScale}
+	d := DayCheck{Volume: 1000 * countScale, Traded: 1000 * countScale, Difference: 2 * countScale, CandleWalks: 1}
 	if d.OK() {
 		t.Error("two contracts apart in a thousand passed")
 	}

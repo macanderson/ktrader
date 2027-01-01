@@ -2,6 +2,8 @@ package past
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,23 +19,34 @@ import (
 // (docs.kalshi.com, "Batch Get Market Candlesticks"). A day has 1,440 minutes.
 const batchMarkets = 10_000 / 1440
 
-// tickersOf is every market with a stored trade on that day, in order, read from the day's own files.
+// tickersOf is every market with a stored trade on that day, in order. A trade belongs to the
+// day of its `created_time`: the file of the hour before can hold one of this day, and the
+// day's own files one of another (trades.go). A trade without a time is taken for one of this day.
 func (w *Walk) tickersOf(ctx context.Context, from time.Time) ([]string, error) {
 	found := map[string]struct{}{}
-	for hour := range 24 {
+	for hour := -1; hour < 24; hour++ {
 		at := from.Add(time.Duration(hour) * time.Hour)
 		err := eachLine(ctx, w.Store, Key(TradeStream, at), func(_ int64, data []byte) error {
 			var line struct {
 				Type string `json:"type"`
 				Msg  struct {
 					Ticker string `json:"ticker"`
+					At     string `json:"created_time"`
 				} `json:"msg"`
 			}
-			if json.Unmarshal(data, &line) == nil && line.Type == TradeType && line.Msg.Ticker != "" {
+			if json.Unmarshal(data, &line) != nil || line.Type != TradeType || line.Msg.Ticker == "" {
+				return nil
+			}
+			made, err := time.Parse(time.RFC3339Nano, line.Msg.At)
+			if err == nil && dayOf(made).Equal(from) || err != nil && hour >= 0 {
 				found[line.Msg.Ticker] = struct{}{}
 			}
 			return nil
 		})
+		if hour < 0 && errors.Is(err, ErrNoFile) {
+			// The walk began with this day.
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("the trades of %s: %w", stamp(at.Unix()), err)
 		}
@@ -46,6 +59,8 @@ func (w *Walk) tickersOf(ctx context.Context, from time.Time) ([]string, error) 
 	return tickers, nil
 }
 
+func dayOf(at time.Time) time.Time { return at.UTC().Truncate(day) }
+
 // candles stores the one-minute candles of the day that starts at `from`: 24 files, one for
 // each hour. A candle belongs to the hour in which its minute starts, and `end_period_ts` is
 // the end of the minute.
@@ -54,6 +69,10 @@ func (w *Walk) tickersOf(ctx context.Context, from time.Time) ([]string, error) 
 // (markets.go) when the store has one. Only the list can show a market whose trades are all
 // missing: its candles then have a volume that no stored trade explains. Without a list the
 // day's note has no `listed`, and the check does not pass the day.
+//
+// The 24 files reach the store one after another. When a day is asked again and the run ends in
+// between, files of two walks stand side by side, and the note of the first hour speaks for the
+// new ones alone. So each file's note names its walk in `walk`, and the check wants one name.
 func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 	traded, err := w.tickersOf(ctx, from)
 	if err != nil {
@@ -72,6 +91,10 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 				notListed = append(notListed, ticker)
 			}
 		}
+	}
+	var name [8]byte
+	if _, err := rand.Read(name[:]); err != nil {
+		return 0, err
 	}
 	start, end := from.Unix(), from.Add(day).Unix()
 	var files [24]*rawFile
@@ -187,7 +210,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 	var total int64
 	for hour, file := range files {
 		at := from.Add(time.Duration(hour) * time.Hour)
-		fields := map[string]any{"stream": CandleStream, "start": at.Unix(), "end": at.Add(time.Hour).Unix(), "rows": rows[hour]}
+		fields := map[string]any{"stream": CandleStream, "start": at.Unix(), "end": at.Add(time.Hour).Unix(), "rows": rows[hour], "walk": hex.EncodeToString(name[:])}
 		if hour == 0 {
 			// Markets that traded and have no candle anywhere. The check counts them as apart.
 			// A market of the list without a trade and without a candle was quiet, and is not named.

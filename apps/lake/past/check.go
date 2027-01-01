@@ -1,7 +1,9 @@
 package past
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,7 +51,7 @@ type Apart struct {
 // DayCheck compares one UTC day. It holds counts only, and never a price.
 type DayCheck struct {
 	Date string
-	// Hours without a file.
+	// Hours without a file, or whose file lacks the walk's note at its end.
 	NoTrades, NoCandles []int
 	Trades, Markets     int
 	// Contracts in the trades, of those in block trades, and in Kalshi's candles.
@@ -66,17 +68,26 @@ type DayCheck struct {
 	// Trades whose count and candles whose volume are not text with two decimals, as the
 	// columns of `trades` and `candles_1m` hold them. The sums lack them.
 	Uncounted, Unmeasured int
+	// Trades that stand in the files with two different counts. The larger one is in the sums.
+	TwoCounts int
+	// Trades without a `created_time` that can be read: nobody knows their day. In no sum.
+	NoTime int
+	// How many walks wrote the day's files of candles. More than one: a run that asked the day
+	// again ended before it had replaced them all, and the list may not count for the old ones.
+	CandleWalks int
+	// Trades in the day's files that are of another day by their `created_time`. They count there.
+	OtherDay int
 	// Lines that are no trade, no candle and no note of the walk.
 	Odd int
 	// Trades that Kalshi gave for another hour than the one of their `created_time`.
 	Outside int64
 }
 
-// OK is true when every hour is there, the candles were asked with a whole list of the day's
-// markets, no line is left out of the sums, and the day is within one part in a thousand.
+// OK is true when every hour is there, the candles were asked by one walk with a whole list of
+// the day's markets, no line is left out of the sums, and the day is within one part in a thousand.
 func (d DayCheck) OK() bool {
 	return len(d.NoTrades) == 0 && len(d.NoCandles) == 0 && !d.NoList && len(d.NotListed) == 0 &&
-		d.Uncounted == 0 && d.Unmeasured == 0 && d.Odd == 0 && d.Difference*allowedApart <= d.Volume
+		d.CandleWalks == 1 && d.TwoCounts == 0 && d.NoTime == 0 && d.Uncounted == 0 && d.Unmeasured == 0 && d.Odd == 0 && d.Difference*allowedApart <= d.Volume
 }
 
 // Print writes the result for a person or a log. Tickers and counts, never a price: the
@@ -91,10 +102,10 @@ func (d DayCheck) Print(out io.Writer) {
 	}
 	fmt.Fprintf(out, "apart                    %s, %s, allowed 0.1%%\n", d.Difference, share)
 	if len(d.NoTrades) > 0 {
-		fmt.Fprintf(out, "hours without a file of trades: %v\n", d.NoTrades)
+		fmt.Fprintf(out, "hours without a whole file of trades: %v\n", d.NoTrades)
 	}
 	if len(d.NoCandles) > 0 {
-		fmt.Fprintf(out, "hours without a file of candles: %v\n", d.NoCandles)
+		fmt.Fprintf(out, "hours without a whole file of candles: %v\n", d.NoCandles)
 	}
 	for i, market := range d.Apart {
 		if i == 20 {
@@ -111,6 +122,15 @@ func (d DayCheck) Print(out io.Writer) {
 	if len(d.NotListed) > 0 {
 		fmt.Fprintf(out, "%d markets have a stored trade and are not on the day's list, so the list is not whole. Make it again: %s\n", len(d.NotListed), strings.Join(d.NotListed[:min(20, len(d.NotListed))], " "))
 	}
+	if d.CandleWalks > 1 {
+		fmt.Fprintf(out, "the files of candles are from %d walks: a run that asked the day again ended too early\n", d.CandleWalks)
+	}
+	if d.TwoCounts > 0 {
+		fmt.Fprintf(out, "%d trades stand in the files with two different counts\n", d.TwoCounts)
+	}
+	if d.NoTime > 0 {
+		fmt.Fprintf(out, "%d trades without a created_time that can be read: the contracts lack them\n", d.NoTime)
+	}
 	if d.Uncounted > 0 {
 		fmt.Fprintf(out, "%d trades without a count that is text with two decimals: the contracts lack them\n", d.Uncounted)
 	}
@@ -121,7 +141,10 @@ func (d DayCheck) Print(out io.Writer) {
 		fmt.Fprintf(out, "%d lines that are no trade, candle or note of the walk: somebody has to look\n", d.Odd)
 	}
 	if d.Outside > 0 {
-		fmt.Fprintf(out, "%d trades came for another hour than the one of their created_time, and are counted here (trades.go)\n", d.Outside)
+		fmt.Fprintf(out, "%d trades came for another hour than the one of their created_time (trades.go)\n", d.Outside)
+	}
+	if d.OtherDay > 0 {
+		fmt.Fprintf(out, "%d trades in the day's files are of another day and count there\n", d.OtherDay)
 	}
 	if d.OK() {
 		fmt.Fprintln(out, "ok")
@@ -130,15 +153,19 @@ func (d DayCheck) Print(out io.Writer) {
 	}
 }
 
-// heldCount is a count that a column of the lake holds: JSON text with exactly two decimals,
-// as sql/past_trades.sql and sql/past_candles.sql ask of `count_fp` and of a volume. Anything
-// else is in `extra` there and in no sum, so it is in no sum here either.
+// heldCount is a count that a column of the lake holds: JSON text with exactly two decimals
+// that the number gives back letter for letter, so without a zero in front ("07.00"), as
+// sql/past_trades.sql and sql/past_candles.sql ask of `count_fp` and of a volume. Anything else
+// is in `extra` there and in no sum, so it is in no sum here either. A column also holds a count
+// below zero, and one above 4611686018427.38, where ParseCount ends: sql/check_day.sql leaves
+// both out.
 func heldCount(raw json.RawMessage) (Count, bool) {
 	var text string
 	if json.Unmarshal(raw, &text) != nil {
 		return 0, false
 	}
-	if _, part, found := strings.Cut(text, "."); !found || len(part) != 2 {
+	whole, part, _ := strings.Cut(text, ".")
+	if len(part) != 2 || len(whole) > 1 && whole[0] == '0' {
 		return 0, false
 	}
 	count, err := ParseCount(text)
@@ -153,6 +180,8 @@ type checkedLine struct {
 	Ticker json.RawMessage `json:"ticker"`
 	Msg    json.RawMessage `json:"msg"`
 	// Of the walk's note at the end of a file.
+	Start     int64    `json:"start"`
+	Walk      string   `json:"walk"`
 	Outside   int64    `json:"outside"`
 	Markets   *int     `json:"markets"`
 	Listed    *int     `json:"listed"`
@@ -174,56 +203,117 @@ func objectOf(raw json.RawMessage) (map[string]json.RawMessage, bool) {
 	return fields, json.Unmarshal(raw, &fields) == nil && fields != nil
 }
 
+// tradeSums adds up trades and counts each once by market and `trade_id`, as
+// sql/check_day.sql groups them. One without an id cannot be told from another: each line counts.
+type tradeSums struct {
+	result *DayCheck
+	traded map[string]Count
+	// The key is a hash, so that a day of millions of trades fits into memory.
+	seen map[[16]byte]countedTrade
+}
+
+type countedTrade struct {
+	count                  Count
+	held, block, twoCounts bool
+}
+
+func (s *tradeSums) add(ticker, id string, next countedTrade) {
+	var key [16]byte
+	if id != "" {
+		whole := sha256.Sum256([]byte(ticker + "\x00" + id))
+		key = [16]byte(whole[:16])
+		if before, twice := s.seen[key]; twice {
+			s.put(ticker, before, -1)
+			next.twoCounts = before.twoCounts || before.held && next.held && before.count != next.count
+			next.count, next.held, next.block = max(before.count, next.count), before.held || next.held, before.block || next.block
+		}
+		s.seen[key] = next
+	}
+	s.put(ticker, next, 1)
+}
+
+// put adds one trade to the sums, or takes it out again with a sign of -1.
+func (s *tradeSums) put(ticker string, trade countedTrade, sign int) {
+	s.result.Trades += sign
+	if !trade.held {
+		s.result.Uncounted += sign
+	}
+	if trade.twoCounts {
+		s.result.TwoCounts += sign
+	}
+	if trade.block {
+		s.result.Block += Count(sign) * trade.count
+	}
+	s.result.Traded += Count(sign) * trade.count
+	s.traded[ticker] += Count(sign) * trade.count
+}
+
 // Check reads the 48 files of a day and compares, market by market, the contracts in the
 // trades with the volume in the one-minute candles. Both are Kalshi's, from two endpoints.
-// It counts what sql/check_day.sql counts, line for line: a test holds the two together.
+// A trade belongs to the day of its `created_time`, and the hours beside the day can hold one of
+// it (trades.go), so their files of trades are read too when they are there.
+// sql/check_day.sql counts the same from the tables. The tests hold the two together for every
+// case that README.md, "The check", names, and what differs stands there.
 func Check(ctx context.Context, store Store, from time.Time) (DayCheck, error) {
-	from = from.UTC().Truncate(day)
+	from = dayOf(from)
 	result := DayCheck{Date: from.Format(time.DateOnly), NoList: true}
 	traded, volume := map[string]Count{}, map[string]Count{}
-	// note reads the walk's own line. Any other line that is no `kind` is of no table.
-	note := func(line checkedLine) {
+	sums := tradeSums{&result, traded, map[[16]byte]countedTrade{}}
+	walks := map[string]struct{}{}
+	// note reads the walk's own line, and is true for the one that ends the file of the hour
+	// `at`. Any other line that is no `kind` is of no table.
+	note := func(line checkedLine, at time.Time) bool {
 		if line.Type != NoteType {
 			result.Odd++
-			return
+			return false
 		}
 		result.Outside += line.Outside
 		// The note of a day's first hour of candles says which markets were asked.
 		if line.Event == "window" && line.Markets != nil && line.Listed != nil {
 			result.NoList, result.Listed, result.NotListed = false, *line.Listed, line.NotListed
 		}
+		return line.Event == "window" && line.Start == at.Unix()
 	}
-	for hour := range 24 {
+	for hour := -1; hour <= 24; hour++ {
 		at := from.Add(time.Duration(hour) * time.Hour)
+		beside, whole := hour < 0 || hour == 24, false
 		err := eachLine(ctx, store, Key(TradeStream, at), func(_ int64, data []byte) error {
 			var line checkedLine
-			if json.Unmarshal(data, &line) != nil {
-				result.Odd++
-				return nil
-			}
+			readable := json.Unmarshal(data, &line) == nil
 			msg, isObject := objectOf(line.Msg)
-			if line.Type != TradeType || !isObject {
-				note(line)
+			if !readable || line.Type != TradeType || !isObject {
+				switch {
+				case beside:
+				case !readable:
+					result.Odd++
+				default:
+					whole = note(line, at) || whole
+				}
 				return nil
 			}
-			ticker := textOf(msg["ticker"])
-			result.Trades++
+			made, err := time.Parse(time.RFC3339Nano, textOf(msg["created_time"]))
+			if err != nil || !dayOf(made).Equal(from) {
+				if err != nil && !beside {
+					result.NoTime++
+				} else if !beside {
+					result.OtherDay++
+				}
+				return nil
+			}
 			count, held := heldCount(msg["count_fp"])
-			if !held {
-				result.Uncounted++
-			}
-			result.Traded += count
-			if string(msg["is_block_trade"]) == "true" {
-				result.Block += count
-			}
-			traded[ticker] += count
+			sums.add(textOf(msg["ticker"]), textOf(msg["trade_id"]), countedTrade{count: count, held: held, block: string(msg["is_block_trade"]) == "true"})
 			return nil
 		})
-		if errors.Is(err, ErrNoFile) {
-			result.NoTrades = append(result.NoTrades, hour)
-		} else if err != nil {
+		if err != nil && !errors.Is(err, ErrNoFile) {
 			return result, err
 		}
+		if beside {
+			continue
+		}
+		if !whole {
+			result.NoTrades = append(result.NoTrades, hour)
+		}
+		whole = false
 		err = eachLine(ctx, store, Key(CandleStream, at), func(_ int64, data []byte) error {
 			var line checkedLine
 			if json.Unmarshal(data, &line) != nil {
@@ -232,7 +322,11 @@ func Check(ctx context.Context, store Store, from time.Time) (DayCheck, error) {
 			}
 			msg, isObject := objectOf(line.Msg)
 			if line.Type != CandleType || !isObject {
-				note(line)
+				if note(line, at) {
+					whole = true
+					// A file without a name cannot be shown to be of the same walk as another.
+					walks[cmp.Or(line.Walk, fmt.Sprint(line.Start))] = struct{}{}
+				}
 				return nil
 			}
 			ticker := textOf(line.Ticker)
@@ -250,12 +344,14 @@ func Check(ctx context.Context, store Store, from time.Time) (DayCheck, error) {
 			volume[ticker] += count
 			return nil
 		})
-		if errors.Is(err, ErrNoFile) {
-			result.NoCandles = append(result.NoCandles, hour)
-		} else if err != nil {
+		if err != nil && !errors.Is(err, ErrNoFile) {
 			return result, err
 		}
+		if !whole {
+			result.NoCandles = append(result.NoCandles, hour)
+		}
 	}
+	result.CandleWalks = len(walks)
 	result.Markets = len(traded)
 	for ticker := range volume {
 		if _, known := traded[ticker]; !known {

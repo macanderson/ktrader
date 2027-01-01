@@ -15,15 +15,16 @@ const nearCutoff = 7 * day
 
 // trades stores every trade of the hour that starts at `from`, and returns how many.
 //
-// `min_ts` and `max_ts` are whole seconds and both count. Kalshi does not say whether a trade
-// at 12:59:59.7 is "at or before 12:59:59". So the hour is asked up to and with its last
-// instant, 13:00:00, and a trade less than a second outside [from, to) is left for the hour
-// next to it, which asks for it by the same rule. The note counts those as `edge`.
+// Every trade that Kalshi gives for the hour is kept in the hour's file, also one whose
+// `created_time` lies outside [from, to). Kalshi's documents do not say which time of a trade
+// `min_ts` and `max_ts` are compared with. On 1 January 2027 it was `created_time` with its
+// fraction, both ends included, for each of 500 trades on both endpoints (README.md, "The edges
+// of an hour"). That is no promise: a trade that is left for the hour next to it is lost when
+// that hour's request does not give it. So the file of the next hour can hold the same trade
+// again, and whoever counts trades counts a `trade_id` once (check.go, sql/check_day.sql).
 //
-// Kalshi does not say either that the two are compared with `created_time`. A trade that comes
-// for this hour and lies further outside it would come for no other request, so it is kept in
-// this file and the note counts it as `outside`. Its row is right all the same: `ts_ms` is made
-// from `created_time`, not from the file.
+// The note says how many lie outside: `edge` by less than a second, `outside` by more. Their
+// rows are right all the same: `ts_ms` is made from `created_time`, not from the file.
 func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 	to := from.Add(time.Hour)
 	cutoff, err := w.cutoffNow(ctx)
@@ -97,12 +98,10 @@ func (w *Walk) trades(ctx context.Context, from time.Time) (int64, error) {
 						unreadable = true
 					} else if at.Before(from) || !at.Before(to) {
 						if !at.Before(from.Add(-time.Second)) && at.Before(to.Add(time.Second)) {
-							// Near the cutoff both endpoints give it: it counts once.
-							seen[trade.ID] = struct{}{}
 							edge++
-							continue
+						} else {
+							outside++
 						}
-						outside++
 					}
 					seen[trade.ID] = struct{}{}
 				}

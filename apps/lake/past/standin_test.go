@@ -351,8 +351,9 @@ func stored(t *testing.T, folder Folder) map[string][]storedLine {
 	return files
 }
 
-// tradeIDs counts how often each trade stands in the files, and checks that each stands in the
-// file of its own hour, unchanged.
+// tradeIDs counts how often each trade stands in the file of its own hour, and checks that none
+// was changed. A trade on the edge of an hour may stand in the file beside it too, by less than
+// a second: Kalshi gives it for both hours, and the walk keeps what Kalshi gives.
 func tradeIDs(t *testing.T, files map[string][]storedLine, s *standIn) map[string]int {
 	t.Helper()
 	sent := map[string]fakeTrade{}
@@ -376,12 +377,13 @@ func tradeIDs(t *testing.T, files map[string][]storedLine, s *standIn) map[strin
 			if err := json.Unmarshal(line.Msg, &trade); err != nil {
 				t.Fatal(err)
 			}
-			ids[trade.ID]++
 			was := sent[trade.ID]
 			if string(line.Msg) != was.raw {
 				t.Errorf("%s was changed on the way:\n%s\n%s", trade.ID, line.Msg, was.raw)
 			}
-			if key != Key(TradeStream, was.at.Truncate(time.Hour)) {
+			if key == Key(TradeStream, was.at.Truncate(time.Hour)) {
+				ids[trade.ID]++
+			} else if key != Key(TradeStream, was.at.Add(-time.Second).Truncate(time.Hour)) && key != Key(TradeStream, was.at.Add(time.Second).Truncate(time.Hour)) {
 				t.Errorf("%s of %s is in %s", trade.ID, was.at.Format(time.RFC3339Nano), key)
 			}
 		}
