@@ -433,7 +433,13 @@ describe("runArchive", () => {
     const store = blobLike()
     const { did } = await run(store, paused, clockAt(NOW), 800, ["KXBTCD"])
     expect(did).toMatchObject({ state: "up_to_date", days: { KXBTCD: 1 } })
-    const day = await readArchiveDay(store, "KXBTCD", "2026-11-19", NOW)
+    const day = await readArchiveDay(
+      store,
+      "KXBTCD",
+      "2026-11-19",
+      NOW,
+      "person"
+    )
     expect(day?.markets).toHaveLength(74 - 9)
   })
 
