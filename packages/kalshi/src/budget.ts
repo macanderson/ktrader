@@ -24,6 +24,8 @@ export interface BudgetOptions extends Pace {
    * larger than what Kalshi takes from one address at a time.
    */
   burst?: Pace
+  /** Asked each time in place of `perSecond`, for a pace that changes while it is used. */
+  perSecondNow?: () => number
   now?: () => number
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
@@ -68,6 +70,7 @@ export function createBudget({
   capacity,
   perSecond,
   burst,
+  perSecondNow,
   now = Date.now,
   sleep = wait,
 }: BudgetOptions): TokenBudget {
@@ -79,6 +82,8 @@ export function createBudget({
   let line: Promise<unknown> = Promise.resolve()
 
   const refill = (): void => {
+    const [own] = buckets
+    if (own && perSecondNow) own.perSecond = perSecondNow()
     const ts = now()
     const seconds = Math.max(0, ts - countedTs) / 1_000
     for (const bucket of buckets)
