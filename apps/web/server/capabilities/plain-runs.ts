@@ -86,7 +86,7 @@ const plainComparison = (profit: Comparison) =>
       }
     : profit
 
-const plainAgainst = (against: RunAgainst) =>
+export const plainAgainst = (against: RunAgainst) =>
   against === "no_strategy"
     ? { nothingToCompare: NO_STRATEGY }
     : against && {

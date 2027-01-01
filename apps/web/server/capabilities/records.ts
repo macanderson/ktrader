@@ -15,6 +15,7 @@ import {
 } from "../../app/api/bot/service"
 import { readCapture } from "../../app/api/bot/capture"
 import { readDelays } from "../../app/api/bot/delays"
+import { readLook } from "../../app/api/bot/look"
 import { askedPeriod, readPeriodReport } from "../../app/api/bot/period"
 import { readAccount } from "../../app/api/settings/service"
 import type { BooksReading } from "../../app/bot/api"
@@ -45,6 +46,7 @@ import { missingForAgent } from "../agent/settings"
 import { plainCapture } from "./capture"
 import { plainCommands } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
+import { plainLook } from "./look"
 import {
   at,
   contractWords,
@@ -127,6 +129,7 @@ export const recordReaders: Pick<
   | "bot_report"
   | "bot_delays"
   | "bot_capture"
+  | "bot_review"
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
@@ -400,6 +403,18 @@ export const recordReaders: Pick<
       time: at(tools.now()),
       ...plainCapture(answer.value, { cause, most }),
     })
+  },
+
+  async bot_review({ bot, from = null, to = null, against }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const other = against === undefined ? null : await tools.listedBot(against)
+    if (other && !other.ok) return other
+    const answer = await readLook(listed.value, {
+      ...{ from, to, against: other && other.value },
+    })
+    if (!answer.ok) return answer
+    return yes({ time: at(tools.now()), ...plainLook(answer.value) })
   },
 
   async bot_activity({ bot, most }, { tools }) {
