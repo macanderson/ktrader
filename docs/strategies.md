@@ -263,7 +263,9 @@ from before the scores.
 Every strategy of the catalog is tested on every saved dataset without anybody asking
 (`docs/jobs.md`, "The scores job"). The Strategies page sorts by those scores inside each
 asset class (`shelvesOf` in `apps/web/components/strategies/shelf.ts`). Among equal K Profit
-Scores the one that made more stands first (`byKProfit`). The page of a version shows the newer of the
+Scores the one that made more stands first (`byKProfit`). Those without scores follow (`byRank` in
+`packages/core/src/strategy/rank.ts`): by what one contract made where a strategy traded on
+20 days or more, then the rest, which get no place. Each says why it has no scores (`nightLacks`). The page of a version shows the newer of the
 nightly test and the last backtest, and says which it is.
 
 **A set of strategies has scores of its own.** Those of its strategies do not tell them: in
