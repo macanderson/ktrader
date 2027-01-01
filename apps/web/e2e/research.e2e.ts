@@ -37,7 +37,9 @@ test("the experiments are listed, filtered and opened", async ({ page }) => {
 
   await main.getByRole("link", { name: "Sell the sample rule early" }).click()
   const one = seen(page.getByRole("main"))
-  await expect(one.getByText("1 in 50, after 4 versions.")).toBeVisible()
+  await expect(page).toHaveURL(/experiments\/sample-/)
+  // The list stays in the document, hidden, and has the same text.
+  await expect(seen(one.getByText("1 in 50, after 4 versions."))).toBeVisible()
   await expect(one).toContainText("The half with quiet days did as well")
   await expect(one).toContainText("Held up")
   await check(page, "research-experiment")
