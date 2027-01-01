@@ -65,11 +65,11 @@ test("the experiments are listed newest first, and stay in the Lab", async ({
     /\/lab\/experiments\/sample-early-exit\?practice=$/
   )
   const one = await settled(page)
-  // The list has the same texts, and can be there until the page has come.
+  // The list has the same texts, and stays in the document, hidden.
   await expect(
     one.getByRole("heading", { level: 2, name: "Sell the sample rule early" })
   ).toBeVisible()
-  await expect(one.getByText("1 in 50, after 4 versions.")).toBeVisible()
+  await expect(seen(one.getByText("1 in 50, after 4 versions."))).toBeVisible()
   await looksRight(page, "lab-experiment")
   await one.getByRole("link", { name: "All experiments" }).click()
   await expect(page).toHaveURL(/\/lab\?practice=$/)
