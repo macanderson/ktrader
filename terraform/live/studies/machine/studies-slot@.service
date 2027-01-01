@@ -1,0 +1,17 @@
+[Unit]
+Description=ktrader studies: slot %i
+After=studies-wall.service network-online.target
+Requires=studies-wall.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+[Service]
+EnvironmentFile=/etc/studies.env
+# The first slot builds the image, the others wait for it.
+ExecStartPre=/usr/bin/flock /run/studies-image.lock /opt/studies/image.sh missing
+TimeoutStartSec=20min
+ExecStart=/opt/studies/slot.sh %i
+ExecStop=-/usr/bin/docker stop -t 20 study-%i
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
