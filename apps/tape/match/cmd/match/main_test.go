@@ -121,3 +121,69 @@ func TestTheProofHoldsForItsOwnListOnly(t *testing.T) {
 		t.Fatalf("an old sample beside a newer list: %v", err)
 	}
 }
+
+// A pair that the never list blocks after it was listed reaches match.jsonl and the tape as `no`, which is what ends
+// its recording, and the proof of the list does not count it.
+func TestARunTakesBackWhatTheLastListHad(t *testing.T) {
+	t.Setenv("MATCH_MODEL_KEY", "")
+	dir, lists := t.TempDir(), madeUpLists(t, match.SampleSize+2)
+	args := []string{"-dir", dir}
+	for flag, path := range lists {
+		args = append(args, flag, path)
+	}
+	kinds := func() map[match.Kind]int {
+		if err := run(context.Background(), args); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := match.ReadJSONL[match.Row](filepath.Join(dir, "match.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := map[match.Kind]int{}
+		for _, r := range rows {
+			count[r.Kind]++
+		}
+		return count
+	}
+	first := kinds()
+	if first[match.No] != 0 || first[match.Near] == 0 {
+		t.Fatalf("the first list: %v", first)
+	}
+
+	text, err := os.ReadFile(lists["-poly-events"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The second window: the first is of a series that is kept shut.
+	changed := strings.Replace(string(text), `"conditionId":"0x1","slug":"eth-updown-15m-1798753500","question":"Ethereum Up or Down"`, `"conditionId":"0x1","slug":"eth-updown-15m-1798753500","question":"Hostages freed?"`, 1)
+	if changed == string(text) {
+		t.Fatal("the made-up list has another form")
+	}
+	if err := os.WriteFile(lists["-poly-events"], []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if now := kinds(); now[match.No] != 2 || now[match.Near] != first[match.Near]-2 {
+			t.Fatalf("after the block: %v, before %v", now, first)
+		}
+	}
+	tapes, err := filepath.Glob(filepath.Join(dir, "tape", "*.tsv"))
+	if err != nil || len(tapes) != 3 {
+		t.Fatalf("%d tapes, error %v", len(tapes), err)
+	}
+	tape, err := os.ReadFile(tapes[2])
+	if err != nil || strings.Count(string(tape), `"kind":"no"`) != 2 {
+		t.Errorf("the tape does not say no twice (%v)", err)
+	}
+	if err := check([]string{"-dir", dir, "-sealed", lists["-sealed"]}); err == nil || !strings.Contains(err.Error(), "checked.jsonl") {
+		t.Errorf("the sample has to fit a list with rows of kind no: %v", err)
+	}
+
+	// A last list that cannot be read holds up no new one.
+	if err := os.WriteFile(filepath.Join(dir, "match.jsonl"), []byte("{half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if now := kinds(); now[match.Near] != first[match.Near]-2 {
+		t.Errorf("after a broken list: %v", now)
+	}
+}
