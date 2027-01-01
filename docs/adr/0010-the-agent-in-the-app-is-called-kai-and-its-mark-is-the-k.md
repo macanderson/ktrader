@@ -29,7 +29,7 @@ call it kAI". The mark and the name take up both.
 
 ## Consequences
 
-- Nothing a person sees in the agent's panel names Stella. The server, its settings and the code keep
+- Nothing a person sees in the agent's panel names Stella, errors included. The server, its settings and the code keep
   the name, because they are about that program.
 - The k of kAI is the mark, so the mark never stands beside the written name.
 - The bolt is mint. It is part of a logo, which is the one exception to "mint means money".
