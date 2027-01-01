@@ -101,6 +101,25 @@ it("answers the shepherd's page, also for a place in its list that is none", asy
   }
 })
 
+it("answers the Research pages, also without a database and for a place that is none", async () => {
+  const none = {
+    ...{ text: null, subject: null, status: null, partOf: null },
+    before: "nowhere",
+  }
+  for (const [name, asked, told] of [
+    ["experiments", none, { ok: false }],
+    ["experiment", "sample-exit-65", { ok: false }],
+    ["changes", { before: "nowhere" }, { problems: [] }],
+  ] as const) {
+    const answer = await ask(name, pack(asked))
+    expect(answer.status, name).toBe(200)
+    expect(unpack(await answer.text())).toMatchObject({ told })
+  }
+  expect(
+    (await ask("experiments", pack({ ...none, status: "finished" }))).status
+  ).toBe(400)
+})
+
 it("refuses a name that is no reading", async () => {
   for (const name of ["nothing", "constructor", "toString", "__proto__"])
     expect((await ask(name, "null")).status, name).toBe(404)

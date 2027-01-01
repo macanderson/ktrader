@@ -29,7 +29,7 @@ import { createNightsOf, readNights, readNightsState } from "../nights"
 import { beginNightlyTrust, readLearning, readTrust } from "../trust"
 import type { Lessons } from "../trust"
 import { DATASETS, isDatasetBehind, readHistoryState } from "./history"
-import { bulkRest } from "./kalshi"
+import { steadyBulkRest } from "./kalshi"
 import { learn, sentenceOf } from "./learn"
 import { KALSHI_LEASE, SERVER_PLACE, waitForLease } from "./lease"
 import { indexFrom } from "./nightly-days"
@@ -106,7 +106,7 @@ export function selfLearningReaders(
   clock: Pick<Clock, "now">,
   signal: AbortSignal
 ): Pick<SelfLearningRequest, "load" | "openIndex"> {
-  const rest = bulkRest(signal)
+  const rest = steadyBulkRest(signal)
   const nightsOf = createNightsOf(() => store)
   return {
     load: withSavedBars(

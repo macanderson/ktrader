@@ -20,10 +20,11 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
 import { huesOf, unitOf } from "./charts"
 import { CHANGES as CHANGERS } from "./handlers"
-import { type Asker, forModel, invoke } from "./invoke"
+import { type Asker, forModel, invoke as sendAsIs } from "./invoke"
 import { readApprovals } from "./store"
 
 const REAL = { ...OWNER, side: "real" } as const
@@ -407,6 +408,17 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { id: "sample-exit-65", status: "running" },
     /No database/,
   ],
+  experiment_import: [
+    {
+      marks: [
+        {
+          id: "sample-exit-65",
+          imported: { file: "notes/old.md", line: 3, date: "2026-12-01" },
+        },
+      ],
+    },
+    /No database/,
+  ],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
@@ -700,4 +712,13 @@ describe("the colours and units of a pane", () => {
       ])
     ).toBeNull()
   })
+})
+
+it("makes no change for an agent that does not say why", async () => {
+  const answer = await sendAsIs("bot_start", { bot: "paper" }, asker)
+  expect(answer).toMatchObject({ refusal: { reason: "bad_input" } })
+  expect(!answer.ok && answer.refusal.error).toMatch(
+    /^reason: Say why you make this change.*\nexpected: Say what you expect/
+  )
+  expect(await readApprovals(tools.store, OWNER)).toEqual([])
 })

@@ -11,8 +11,7 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
-
-import { invoke } from "./invoke"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
 const PAPER = { ...OWNER, side: "paper" } as const
 

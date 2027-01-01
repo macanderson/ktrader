@@ -61,7 +61,7 @@ const SERVER = { name: "ktrader", title: "ktrader", version: "1" }
 const CAPABLE_OF = { tools: {} }
 
 const INSTRUCTIONS =
-  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Every tool that changes something does it at once, also for the bot with real money. One thing is closed to you: no tool sends money away. Any strategy can run on any bot. strategies_list has the K Profit Score and the K Safety Score of each, and bot_status has the best setups under bestSetups."
+  "ktrader watches Kalshi's crypto contracts and trades them with a bot. Every tool that changes something does it at once, also for the bot with real money. A change to a bot, a strategy or a setting takes reason and expected: why you make it and what you expect of it. The owner reads both. One thing is closed to you: no tool sends money away. Any strategy can run on any bot. strategies_list has the K Profit Score and the K Safety Score of each, and bot_status has the best setups under bestSetups."
 
 const toolsOf = (asker: Asker) =>
   listFor(asker).map(({ name, title, description, effect, input }) => ({

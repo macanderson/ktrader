@@ -2,8 +2,8 @@ import { fakeAnthropic } from "@ktrader/agent/testing/anthropic"
 import { fakeOpenAi } from "@ktrader/agent/testing/openai"
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { invoke } from "../capabilities/invoke"
 import { OWNER, type TestTools, testTools } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
 import type { ProviderId } from "../../lib/agent/provider"
 import {

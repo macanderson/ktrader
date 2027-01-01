@@ -4,10 +4,12 @@ import { backtestReaders } from "./backtests"
 import { botListChanges, botListReaders } from "./bot-list"
 import { candidateChanges } from "./candidates"
 import { candidateReaders } from "./candidates-read"
+import { changeReaders } from "./change-log"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
 import { codingChanges, codingReaders } from "./coding"
 import { experimentChanges } from "./experiments"
+import { experimentImport } from "./experiments-import"
 import { experimentReaders } from "./experiments-read"
 import type { Changes, Readers } from "./handler"
 import { marketReaders } from "./market"
@@ -23,6 +25,7 @@ export const READERS: Readers = {
   ...backtestReaders,
   ...candidateReaders,
   ...experimentReaders,
+  ...changeReaders,
   ...codingReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
@@ -35,6 +38,7 @@ export const CHANGES: Changes = {
   ...changes,
   ...candidateChanges,
   ...experimentChanges,
+  ...experimentImport,
   ...codingChanges,
   ...botListChanges,
 }

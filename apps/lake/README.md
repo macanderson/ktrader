@@ -12,18 +12,22 @@ newest months on the fast disk of one ClickHouse server. This page is for whoeve
 | `ask/`       | `lake ask`: a question from a cloud session to the server. How a row is sealed    |
 | `testdata/`  | Made-up frames of every kind. No real data lies in this repository                |
 
-The server, its bucket and its alarms: `terraform/live/lake/README.md`.
+The server, its bucket and its alarms: `terraform/live/lake/README.md`. One command switches it on and checks it:
+"Switch it on" there.
 
 ## Ask
 
 ```bash
-apps/lake/ask/lake ask "SELECT count() FROM lake.trades" --purpose "issue 251: how many trades the lake holds"
+apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: how many raw files the lake holds"
 ```
 
 - **The answer** comes on the output with tabs between the columns and their names in the first line.
   `--format <name>` takes any format of ClickHouse (`TSV` has no line of names, `JSONEachRow`,
   `PrettyCompact`), and `--parquet <file>` writes a Parquet file.
-- **A value in the question**: write `{day:Date}` into the SQL and `--param_day=2026-12-31` after it.
+- **A value in the question**: write `{day:Date}` into the SQL and `--param_day=2026-12-31` after it. It
+  arrives as it was written. A list, a tuple or a map is written as SQL writes it: `--param_ids="['a','b']"`.
+- **One statement a question**, in SQL. The commands of ClickHouse's own client are none, and
+  `INTO OUTFILE` writes nothing: the answer comes back to whoever asked.
 - **A purpose with every read**, 20 characters or more: an issue, plan or run and why. The server
   refuses a read without one and logs every read with it (`door/README.md`).
 - **Nobody chooses a login.** A cloud session reads as `author`: open tables whole, and of the held
@@ -36,15 +40,32 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.trades" --purpose "issue 251: h
   on the fast disk) and `<table>_older` (Parquet in the bucket, slower). Ask the view.
 - Every table has `recv_ns` (when our recorder got the row, in ns), `ts_ms` (the source's own time,
   0 when it sent none), `node`, `src_key`, `src_line` and `extra`. Ask and sort by `recv_ns`: every row
-  has it, and it is the clock of the hold. `sql/README.md` says what a column holds.
+  has it, and it is the clock of the hold. Only trades are asked by `ts_ms`: the next point but one.
+  `sql/README.md` says what a column holds.
 - **Open** to `author` whole: `trades`, `perp_trades`, `under_trades`, `poly_trades`, candles,
   `index_1s`, `index_5hz`, `life`, `poly_life`, `poly_markets`, `ref_*`, `match`, `loaded`.
   **Held**, so only old days: every other table, the books and `quotes` among them.
-- **`trades` has one row a trade.** Both recorders hear every trade and both are loaded, so that a trade
-  which one of them missed is there. The view joins their rows by `ticker` and `trade_id` and gives the
-  one that was received first. A condition on `ticker` or `ts_ms` is applied before that join and is
-  fast. Any other one, `recv_ns` too, is applied after it, over every trade the lake has: give a span of
-  `ts_ms` as well. `trades_heard` has every recorder's row, with its `node`.
+- **Trades have two views.** Both recorders hear every trade and both are loaded, so that a trade which one
+  of them missed is there. Ask both by `ts_ms`, the moment of the trade and the same for both nodes, or by
+  `ticker`:
+  - `trades` has one row a trade, the one that was received first: for the trades of a market, or of an
+    hour. ClickHouse joins the nodes' rows by sorting them. A condition on `ticker`, `trade_id` or `ts_ms` is
+    applied before that. One on any other column, `recv_ns` too, is applied after it, over every trade the
+    lake has: never ask `trades` without one on `ticker` or `ts_ms`.
+  - `trades_heard` has every recorder's row, with its `node`: for the newest row, and for whole days or
+    weeks of all markets. Count each trade once with `GROUP BY ticker, trade_id, ts_ms`, as question 3.
+  - A trade without a `trade_id` cannot be joined: both views have every node's row of it, and the questions
+    below leave it out.
+
+  Measured on two made-up days of 19 million trades, each heard by two nodes, with 4 processors:
+
+  | Question                         | Through `trades` | Through `trades_heard` |
+  | -------------------------------- | ---------------- | ---------------------- |
+  | 2, the newest row                | 71 s, 6.1 GB     | 0.14 s, 4 MB           |
+  | 3, a whole day by `ts_ms`        | 16 s, 5.1 GB     | 3.6 s, 3.8 GB          |
+  | One hour of all markets          | 1.4 s, 0.3 GB    |                        |
+  | 4 and 5, one market of 300 × 150 | 0.1 s, 12 MB     |                        |
+
 - Prices are YES prices in dollars and sizes are contracts, both as exact decimals. A series is the
   part of a ticker before its first `-`.
 - A `ref_*` table has one row for each time an answer of Kalshi named the object: take the newest with
@@ -70,7 +91,7 @@ ORDER BY table, position
 SELECT
     fromUnixTimestamp64Nano(max(recv_ns), 'UTC') AS newest,
     dateDiff('minute', newest, now('UTC')) AS minutes_old
-FROM lake.trades
+FROM lake.trades_heard
 ```
 
 ### 3. What traded most on a day?
@@ -81,10 +102,17 @@ FROM lake.trades
 SELECT
     splitByChar('-', ticker)[1] AS series,
     uniqExact(ticker) AS markets,
-    uniqExact(trade_id) AS trades,
-    sum(qty) AS contracts
-FROM lake.trades
-WHERE toDate(fromUnixTimestamp64Nano(recv_ns), 'UTC') = {day:Date}
+    count() AS trades,
+    sum(contracts_of_trade) AS contracts
+FROM
+(
+    SELECT ticker, any(qty) AS contracts_of_trade
+    FROM lake.trades_heard
+    WHERE trade_id != ''
+        AND ts_ms >= toUnixTimestamp64Milli(toDateTime64({day:Date}, 3, 'UTC'))
+        AND ts_ms < toUnixTimestamp64Milli(toDateTime64({day:Date} + 1, 3, 'UTC'))
+    GROUP BY ticker, trade_id, ts_ms
+)
 GROUP BY series
 ORDER BY contracts DESC
 LIMIT 20
@@ -96,13 +124,13 @@ LIMIT 20
 
 ```sql
 SELECT
-    fromUnixTimestamp64Nano(recv_ns, 'UTC') AS at,
+    fromUnixTimestamp64Milli(ts_ms, 'UTC') AS at,
     yes_price,
     qty,
     taker_side
 FROM lake.trades
-WHERE ticker = {ticker:String}
-ORDER BY recv_ns, trade_id
+WHERE ticker = {ticker:String} AND trade_id != ''
+ORDER BY ts_ms, recv_ns, trade_id
 ```
 
 ### 5. How fast did buyers of YES and of NO come, minute by minute?
@@ -111,12 +139,12 @@ ORDER BY recv_ns, trade_id
 
 ```sql
 SELECT
-    toStartOfMinute(fromUnixTimestamp64Nano(recv_ns, 'UTC')) AS minute,
+    toStartOfMinute(fromUnixTimestamp64Milli(ts_ms, 'UTC')) AS minute,
     count() AS trades,
     sumIf(qty, taker_side = 'yes') AS yes_bought,
     sumIf(qty, taker_side = 'no') AS no_bought
 FROM lake.trades
-WHERE ticker = {ticker:String}
+WHERE ticker = {ticker:String} AND trade_id != ''
 GROUP BY minute
 ORDER BY minute
 ```

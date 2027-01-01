@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"sort"
@@ -236,5 +237,26 @@ func TestARecorderThatCrashedOrWasStoppedHasABreak(t *testing.T) {
 	}
 	if count := countLines(lines); count.Breaks != 1 {
 		t.Errorf("a file with `stopped` counts %d breaks, wanted 1", count.Breaks)
+	}
+}
+
+// The same through ClickHouse: a recorder that is stopped closes its file, so the file is counted
+// there (`countSQL`) and not as a cut one.
+func TestAClosedFileWithStoppedHasABreak(t *testing.T) {
+	w := newWorld(t)
+	for event, want := range map[string]uint64{"stopped": 1, "gap": 1, "disconnected": 1, "connected": 0} {
+		f := w.put("a", "ticker", 0, append(madeUp(t, "ticker", 0, 0), "", note(1, 0, event)))
+		without := w.put("a", "ticker", 5, madeUp(t, "ticker", 5, 0))
+		count, err := w.loader().countRaw(context.Background(), f)
+		if err != nil {
+			t.Fatal(explain(err))
+		}
+		plain, err := w.loader().countRaw(context.Background(), without)
+		if err != nil {
+			t.Fatal(explain(err))
+		}
+		if count.Breaks != plain.Breaks+want {
+			t.Errorf("a closed file with %q counts %d breaks, wanted %d", event, count.Breaks, plain.Breaks+want)
+		}
 	}
 }

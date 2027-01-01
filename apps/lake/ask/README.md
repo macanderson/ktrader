@@ -5,14 +5,15 @@ its own machine only, and that machine has no open port, so the question goes th
 `../README.md` has the command, what to know before the first question, and ten questions to start from.
 This page is for whoever changes it, and for when it fails.
 
-| File                       | Holds                                                                            |
-| -------------------------- | -------------------------------------------------------------------------------- |
-| `lake`                     | The command. Packs the question, starts the session, unpacks the answer          |
-| `answer.sh`                | Runs on the server: picks the login, asks ClickHouse, packs the answer           |
-| `session.json.tpl`         | The document of Session Manager that runs `answer.sh`. One for each login        |
-| `made-up-sealed.tsv`       | A made-up list of sealed series, in the form of the real one, which is not here  |
-| `made-up-sealed-cases.tsv` | Made-up tickers and moments, each with whether that list seals it                |
-| `ask.test.mjs`             | The proof, on a ClickHouse of its own. `made-up-aws.mjs` stands in for AWS in it |
+| File                       | Holds                                                                               |
+| -------------------------- | ----------------------------------------------------------------------------------- |
+| `lake`                     | The command. Packs the question, starts the session, unpacks the answer             |
+| `answer.sh`                | Runs on the server: picks the login, asks ClickHouse, packs the answer              |
+| `session.json.tpl`         | The document of Session Manager that runs `answer.sh`. One for each login           |
+| `sealed-list.sh`           | Is a file such a list? For `answer.sh` and for the scripts of `terraform/live/lake` |
+| `made-up-sealed.tsv`       | A made-up list of sealed series, in the form of the real one, which is not here     |
+| `made-up-sealed-cases.tsv` | Made-up tickers and moments, each with whether that list seals it                   |
+| `ask.test.mjs`             | The proof, on a ClickHouse of its own. `made-up-aws.mjs` stands in for AWS in it    |
 
 ## Who asks as which login
 
@@ -43,11 +44,14 @@ would hang on a tag, which whoever may tag a role or a session can set), and a p
    between: `1.<question>.<purpose>.<format>.<database>[.<name>=<value>]...`. Session Manager pastes a
    parameter into a command of the shell as text, so the document allows letters of base64 and dots only
    (`allowedPattern`), and `answer.sh` checks the same form again.
-2. `answer.sh` runs ClickHouse's own client as the login, with the purpose as `log_comment` and a limit that
-   lets it write no file (`INTO OUTFILE` fails). The door (`../door`) decides which rows come back.
-   Each value hangs on its option with `=`, in one word (`--log_comment=<purpose>`): the client takes a word
-   of its own that begins with a dash for an option, and `--pager=<command>` as a purpose ran that command
-   as the machine's user, who reaches more than the login does.
+2. `answer.sh` hands the question to ClickHouse's HTTP interface as the login, with the purpose as
+   `log_comment`. The server alone reads it, and the door (`../door`) decides which rows come back.
+   **Never through ClickHouse's own client** (decision of 1 January 2027, no ADR number: cloud session): that
+   is a program for a person at the machine, with options, commands and clauses of its own, and it does them
+   as the machine's user, who reaches more than the login does. Over HTTP none of them means anything: a
+   question that begins with one is refused as no SQL, and `INTO OUTFILE` makes no file. `curl` carries the
+   question and is given no word of the asker's: each lies in a file.
+   A question whose asker is gone is ended (`cancel_http_readonly_queries_on_client_close` in the door).
 3. The answer comes back between `-----BEGIN LAKE ANSWER-----` and `-----END LAKE ANSWER-----`: a line
    `status <n>` and the answer in gzip and base64. A session prints lines of its own and may cut an answer
    off: `lake` gives an answer only when both marks are there, and never half of one.
@@ -66,13 +70,13 @@ through the session's text channel, which is slow for much more than some MB: as
 Exit 1 is also an answer that is too large, and a server without its list of sealed series ("Sealed rows"):
 the message says which.
 A held table gives `author` no error, only no rows for days inside the hold.
-`FORMAT <name>` at the end of a question is refused with 64: ClickHouse's client would drop it without a
-word, because it is always started with a format here. Say `--format <name>`.
+`FORMAT <name>` at the end of a question is refused with 64: an answer has one format, and `--format <name>`
+names it. Two statements in one question are refused by ClickHouse (`Multi-statements are not allowed`).
 
 ## What a cloud session needs
 
 - The AWS CLI and its Session Manager plugin (`aws` and `session-manager-plugin` on the path).
-- A role with one of the two policies, and `AWS_REGION` when the lake is not in `us-east-2`.
+- The role `ktrader-lake-author` (`aws sts assume-role`, `terraform/live/lake/README.md`, "Who may ask"), and `AWS_REGION` when the lake is not in `us-east-2`.
 - The plugin ends a session as soon as its input ends, and a cloud session's input is closed. `lake` gives
   it an input that stays open. `lake ask - <file` reads the question from its own input before that.
 
@@ -84,7 +88,8 @@ request of it or a log (decision of 1 January 2027 in the contract of the lanes,
 session). Every program that sorts or hands out rows gets the list as a file at run time and refuses to run
 without one: no list is never "nothing is sealed".
 
-- **On the lake's server** the list is `/etc/ktrader/sealed.tsv`, or what `LAKE_SEALED` names. `answer.sh`
+- **On the lake's server** the list is `/etc/ktrader/sealed.tsv`, or what `LAKE_SEALED` names. How it gets there:
+  `terraform/live/lake/README.md`, "The list of sealed series". `answer.sh`
   answers nobody when that file is missing, names no series or has a wrong line. It sorts no row by the
   list: the loader did, and the door holds the sealed database shut. But a machine without the list was
   told of nothing to keep shut. A wrong line is named by its number and never by its text.
@@ -117,7 +122,7 @@ moves what is loaded already.
 ## Test
 
 ```bash
-CLICKHOUSE=<path of the program> node --test apps/lake/ask/ask.test.mjs   # 40 seconds, made-up rows only
+CLICKHOUSE=<path of the program> node --test apps/lake/ask/ask.test.mjs   # 1 minute, made-up rows only
 ```
 
 It converts the made-up frames of `../testdata` with `../sql`, copies them under every ticker of
