@@ -44,6 +44,8 @@ export interface JudgeSetup {
   numbersKey: string | null
   /** Days from this moment on are held back, and no replay opens one. */
   heldFrom: number
+  /** `FIRST_READING_ADMITS`. */
+  admits: boolean
   /** The Kelly share that growth is counted at: the owner's setting. */
   share: number
   now: number

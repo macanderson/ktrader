@@ -19,6 +19,7 @@ import type { FreezeLine, JudgeLine } from "@ktrader/core/factory/book"
 import type { ToldValues } from "@ktrader/core/factory/program"
 import type { Seal } from "@ktrader/core/factory/sealed"
 import {
+  FIRST_READING_ADMITS,
   PROGRAM_BATCH,
   PROGRAM_JUDGE_FORM,
 } from "@ktrader/core/factory/settings"
@@ -144,6 +145,7 @@ async function work(mode: string, path: string): Promise<void> {
     numbersKey:
       job.numbersKey === null ? null : readFileSync(at(job.numbersKey), "utf8"),
     heldFrom: moment(job.heldFrom),
+    admits: FIRST_READING_ADMITS,
     share: job.share,
     now: Date.now(),
     judge: job.judge,

@@ -75,6 +75,11 @@ export interface ReadingLine extends Line {
   /** `sees` is the edge in cents that could be seen, from the pace on open days. */
   results: readonly { id: string; word: Word; sees: number | null }[]
   check: PlantCheck
+  /**
+   * Whether a word of this line can admit (`FIRST_READING_ADMITS`). It stands in the line, so that a later
+   * judge that admits never lets in who passed before.
+   */
+  admits: boolean
   numbers: unknown
 }
 
@@ -178,11 +183,6 @@ export function bookOf(
     ])
   )
   const candidates = new Map<string, Standing>()
-  const replays = new Set(
-    lines.flatMap((line) =>
-      line.kind === "started" && line.isReplay ? [line.at] : []
-    )
-  )
   let places = 0
   for (const [at, line] of lines.entries()) {
     if (line.kind === "freeze" && !candidates.has(line.id))
@@ -209,7 +209,7 @@ export function bookOf(
           word === "passed" &&
           isOn &&
           one.frozen.openUntil !== null &&
-          !replays.has(line.of)
+          line.admits
         if (isAdmitted && one.place === null) {
           one.place = ++places
           one.admittedAt = line.at

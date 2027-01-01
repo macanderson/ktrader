@@ -191,7 +191,7 @@ export async function readStarted(
   // What others began later is their concern: they count this one.
   const lines = whole.lines.slice(0, whole.lines.indexOf(started))
   const setup = { ...whole, lines }
-  const { now, judge, numbersKey, share, heldFrom } = setup
+  const { now, judge, numbersKey, share, heldFrom, admits } = setup
   const { at: of, days, seed, isReplay } = started
   if (!days.every((day) => hasEnded(day, now, RESULT_WAIT_MS)))
     throw new Error("A day is a whole UTC day that has ended.")
@@ -272,6 +272,7 @@ export async function readStarted(
     tries: read.tries,
     results,
     check: read.check,
+    admits: admits && !isReplay,
     numbers:
       numbersKey === null
         ? read.numbers

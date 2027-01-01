@@ -12,6 +12,7 @@ import type {
   StartedLine,
 } from "@ktrader/core/factory/book"
 import {
+  FIRST_READING_ADMITS,
   PROGRAM_BATCH,
   PROGRAM_JUDGE_FORM,
 } from "@ktrader/core/factory/settings"
@@ -200,6 +201,7 @@ beforeAll(async () => {
     secondsPerDay: 5,
     numbersKey: publicKey,
     heldFrom: FIRST,
+    admits: true,
     share: 0.8,
     now: FIRST + 40 * DAY,
     judge: "2".repeat(40),
@@ -337,6 +339,21 @@ describe("the first reading", () => {
     await expect(readFirst({ ...base, lines }, base.now - 1)).rejects.toThrow(
       "words already"
     )
+  })
+
+  it("admits nobody at all as the judge is set, and a later judge lets none of them in", async () => {
+    expect(FIRST_READING_ADMITS).toBe(false)
+    const line = started(base.now - 1, ["leader"], days)
+    const read = await readFirst(
+      { ...base, lines: [...base.lines, line], admits: FIRST_READING_ADMITS },
+      line.at
+    )
+    const { candidates } = bookOf([...base.lines, line, ...read], BOOK)
+    expect(candidates.get("leader")).toMatchObject({
+      state: "passed",
+      place: null,
+      isForward: false,
+    })
   })
 
   it("admits nobody through an open door", () => {

@@ -84,6 +84,7 @@ const reading = (
       plantsMissed: [],
       ...check,
     },
+    admits: true,
     numbers: null,
   },
 ]
@@ -153,8 +154,8 @@ describe("the book", () => {
     expect(
       triesOn([...open, { ...no, at: 2, hasRead: true }], daysFrom(0))
     ).toBe(2)
-    const replay = [...frozen, { ...started, isReplay: true }, answer]
-    expect(bookOf(replay, settings).candidates.get("a")).toMatchObject({
+    const shut = [...frozen, started, { ...answer, admits: false }]
+    expect(bookOf(shut, settings).candidates.get("a")).toMatchObject({
       state: "passed",
       place: null,
     })
