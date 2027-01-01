@@ -14,6 +14,9 @@ AUTHOR_PASSWORD=$(</etc/ktrader/login/author)
 JUDGE_PASSWORD=$(</etc/ktrader/login/judge)
 LOADER_PASSWORD=$(</etc/ktrader/login/loader)
 set +a
+# `set -a` has exported these already. The shellcheck of CI (0.9.0) does not see that and calls
+# each of them unused (SC2034), so they are named once more.
+export AWS_REGION CLICKHOUSE_USER CLICKHOUSE_PASSWORD AUTHOR_PASSWORD JUDGE_PASSWORD LOADER_PASSWORD
 for _ in {1..60}; do
   if clickhouse-client --query 'SELECT 1' &>/dev/null; then break; fi
   sleep 1
