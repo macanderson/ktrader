@@ -27,6 +27,7 @@ export interface WakeShown {
   isOver: boolean
   /** The titles of the alarms that woke it. Empty when the day did. */
   alarms: string[]
+  isResearch: boolean
   report: ReportPart[]
   problem: string | null
   /** Null when nobody can tell. */
@@ -44,7 +45,7 @@ export interface ShepherdReading {
   older: string | null
 }
 
-/** Wakes on one page: a week and a few alarms. */
+/** Wakes on one page: about two days with research every four hours. */
 const MOST = 10
 
 /** From the page's address. Anything that names no wake means the newest. */
@@ -86,6 +87,7 @@ export async function readShepherdPage(
             startedTs: null,
             isOver: true,
             alarms: [],
+            isResearch: false,
             report: [],
             problem: one.problem,
             changes: null,
@@ -100,6 +102,7 @@ const shown = (one: PlainWake): WakeShown => ({
   startedTs: moment(one.started),
   isOver: one.ended !== null || one.problem !== null,
   alarms: one.alarms.map(({ title }) => title),
+  isResearch: one.research,
   report: one.report === null ? [] : reportParts(one.report),
   problem: one.problem,
   changes:
