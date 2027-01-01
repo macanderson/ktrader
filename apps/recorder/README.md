@@ -594,8 +594,8 @@ that could not be checked. Look at each one on the first day.
 2. **Nine index names in one subscription.** Four were taken. If Kalshi does not
    accept nine within 20 seconds, the recorder goes on with the first four, then two,
    then `BRTI` alone, and says so in the log and in health.
-   Once Kalshi has accepted them all, a later refusal drops none of them: the
-   recorder goes on asking.
+   Once Kalshi has accepted a list, all nine or a shorter one, a later refusal drops
+   none of its names: the recorder goes on asking for them.
 3. **The series names.** `KXETH15M`, `KXSOL15M`, `KXXRP15M` and
    `KXCRYPTOLEAD15M` were checked against Kalshi's public API
    (`GET /series/<name>`): Kalshi knows each of them as a 15-minute series. Those

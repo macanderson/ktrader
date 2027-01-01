@@ -6,8 +6,8 @@
  * Kalshi takes a name that it sends nothing for without a word, so each coin is
  * watched by itself. If it ever turns the names down, the feed goes on with the
  * first half of them, down to Bitcoin's alone, and says so. Once it has accepted
- * them all, they are asked for from then on: a later refusal says nothing
- * about the names.
+ * a list, all of them or what was left, that list is asked for from then on: a
+ * later refusal says nothing about the names.
  *
  * A coin outside `COINS` without an index is a note in health and not a problem: its
  * order books are recorded all the same. An update at the server is taken back when
@@ -69,8 +69,8 @@ export class IndexFeed {
   private connection: Connection
   /** The coins whose names are asked for. Fewer than all after Kalshi turned the others down. */
   private asked: string[]
-  /** Kalshi took all the names once, so they are right. */
-  private acceptedAll = false
+  /** Kalshi took the names in `asked` once, so they are right. It ends the falling back for good. */
+  private accepted = false
   private unacceptedSince: number | null = null
   private startedTs = 0
   private paused = false
@@ -138,8 +138,7 @@ export class IndexFeed {
             now
           )
       }
-    if (connection.has(CHANNEL) && this.asked.length === this.coins.length)
-      this.acceptedAll = true
+    if (connection.has(CHANNEL)) this.accepted = true
     const waiting =
       connection.isOpen &&
       !connection.has(CHANNEL) &&
@@ -150,7 +149,7 @@ export class IndexFeed {
       this.unacceptedSince !== null &&
       now - this.unacceptedSince >= ACCEPT_WITHIN &&
       this.asked.length > 1 &&
-      !this.acceptedAll
+      !this.accepted
     )
       this.fallBack()
   }

@@ -295,6 +295,40 @@ describe("when the index does not come", () => {
     expect(test.logs).toEqual([])
   })
 
+  it("goes on asking for the names that were left once Kalshi has accepted those", async () => {
+    const test = await run({
+      before: ({ exchange }) => {
+        exchange.refuseCommand("subscribe", null)
+      },
+    })
+    await until(() => test.subscribed().length === 1, "the first try")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    test.clock.jump(21_000)
+    await until(() => test.subscribed().length === 2, "the second try")
+    const first = ["BRTI", "ETHUSD_RTI", "SOLUSD_RTI", "XRPUSD_RTI"]
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    for (const id of first) test.exchange.index(1, test.clock.now(), id)
+    await until(() => only(test.lines, "index").length === 4, "the readings")
+
+    for (let i = 0; i < 3; i++) test.exchange.refuseCommand("subscribe", 18)
+    test.exchange.disconnect()
+    await until(() => test.subscribed().length === 3, "the refused try")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    test.clock.jump(21_000)
+    await until(() => test.subscribed().length === 6, "the accepted try")
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    for (const id of first) test.exchange.index(2, test.clock.now(), id)
+    await until(() => only(test.lines, "index").length === 8, "new readings")
+
+    expect(test.subscribed()).toEqual([
+      Object.values(INDEX_IDS),
+      ...Array.from({ length: 5 }, () => first),
+    ])
+    // Only the first fall, from nine names to four.
+    expect(test.logs).toHaveLength(1)
+    expect(test.feed.status().problems).toEqual([])
+  })
+
   it("says plainly when the key may not read the index", async () => {
     const test = await run({ notAllowed: ["cfbenchmarks_value"] })
     await accepted(test)
