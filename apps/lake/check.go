@@ -224,16 +224,16 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 	return nil
 }
 
-// misplaced counts, for each table that names a market, the rows of the day that lie on the
+// misplaced counts, for each table whose rows can name a market, the rows of the day that lie on the
 // other side than the list says: shut rows in `lake`, and rows in `lake_sealed` that nothing
 // shuts. So a lake that was loaded with another list, or by a loader with another rule, is seen
-// before anybody reads it. Not `notes`: its rule needs the file of each row (`sealedRow`).
+// before anybody reads it.
 func (l *loader) misplaced(ctx context.Context, s *source, day time.Time, fastFrom map[string]time.Time) (found []string, err error) {
 	for _, t := range s.tables {
-		if t.name == "notes" || len(t.series) == 0 {
+		if len(t.series) == 0 {
 			continue
 		}
-		rule := sealedRow(l.seal, t, rawFile{source: s})
+		rule := sealedRow(l.seal, t, s)
 		for _, k := range kinds {
 			wrong, what := rule, "that the list keeps shut"
 			if k == sealed {
