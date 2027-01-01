@@ -753,7 +753,7 @@ test("the program on the server never asks as loader, and refuses a user without
   assert.ok(!existsSync(mark))
 })
 
-test("a question arrives as it was written, with its parameters, and writes no file on the server", async () => {
+test("a question arrives as it was written, with its parameters, and writes and reads no file on the server", async () => {
   // Nothing in a question or in a value means anything to a shell on the way.
   const odd = "it's $(id) `id` ; \" | > /tmp/x é"
   const arrived = await ask("author", [
@@ -791,6 +791,21 @@ test("a question arrives as it was written, with its parameters, and writes no f
     !existsSync(file) || readFileSync(file).length === 0,
     "INTO OUTFILE wrote a file on the server"
   )
+  // Nor does it read one. The client writes the answer in its format, and some formats take their form
+  // from a file of the machine: the server refuses the setting that names it, because the login is read-only.
+  const form = join(folder, "form.txt")
+  writeFileSync(form, "the file was read ${data}\n")
+  for (const [sql, format] of [
+    [`SELECT 1 SETTINGS format_template_resultset = '${form}'`, "Template"],
+    [`SET format_template_resultset = '${form}'; SELECT 1`, "Template"],
+    [`SELECT 1 SETTINGS format_template_row = '${form}'`, "Template"],
+    [`SELECT 1 SETTINGS format_schema = '${form}:x'`, "Protobuf"],
+  ]) {
+    const read = await ask("author", [sql, "--format", format])
+    assert.deepEqual([read.code, read.text], [1, ""], sql)
+    assert.match(read.err, /READONLY/, sql)
+    assert.doesNotMatch(read.err, /the file was read/, sql)
+  }
 })
 
 test("no purpose, question or value is taken as an option of ClickHouse's own program", async () => {
@@ -865,6 +880,13 @@ test("no purpose, question or value is taken as an option of ClickHouse's own pr
     assert.notEqual(empty.code, 2, `the question "${nothing}"`)
     assert.doesNotMatch(unpacked(empty.stdout), /the input was read/)
   }
+  // The client has signs of its own for a person at its prompt. In a question they run nothing.
+  for (const sign of [
+    `!touch ${mark}`,
+    `\\! touch ${mark}`,
+    `!touch ${mark}; SELECT 1`,
+  ])
+    assert.notEqual((await answer(logins, requestOf(sign))).code, 2, sign)
   // The same through the whole way, as both logins: `lake`, the session's document and the program.
   for (const may of ["author", "judge"]) {
     const purpose = hostile[0]
