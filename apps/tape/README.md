@@ -163,3 +163,22 @@ every pair: `missing` names each one with its reason. Each has an alarm (`coins.
 
 A pair that is misspelt or named twice ends the process with code 78. Never add an exchange that
 `apps/recorder/src/sources.ts` refuses.
+
+## Polymarket
+
+`tape poly` is a third recorder in the same program, on a machine of its own. `poly.go` has its streams, format and
+settings, `match/README.md` the list of markets that it follows.
+
+**Decision of the owner, 31 December 2026** (no ADR number: cloud session): "I want to get the polymarket data but only
+for markets that have an equivalent in Kalshi. I don't want to track offensive or violent things". The recordings are
+for studies. No order ever goes to Polymarket: orders stay on Kalshi. So nothing of a market without a twin is kept,
+and the recorder reads Polymarket's documented public API without a key.
+
+**When a recording ends.** The matcher lists only markets that can still trade, and Polymarket's result comes after
+Kalshi's close, so a row that leaves the list ends nothing (`heldAsset` in `poly_match.go`). A market leaves after its
+result, a day after its last `to_ts`, or when a row names it with the kind `no`.
+
+**How soon one begins.** Within 30 seconds after its row is in the list, while Polymarket takes connections
+(`TestAMarketIsOnTheTapeWithinHalfAMinuteOfItsRow`). How long after a market's opening its row is there is up to how
+often the matcher runs: for a market on the tape within a minute of its opening, its row has to be in the list within
+30 seconds of it, or before it.
