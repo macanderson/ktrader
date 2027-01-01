@@ -365,7 +365,10 @@ describe("ktrader-web", () => {
         fake("date", "echo 08")
         fake(
           "git",
-          `[[ $* == *rev-list* ]] && printf '%s\\n' ${NEWEST} ${MIDDLE} ${OLDEST}; exit 0`
+          // As long as the real list: git dies of a reader that stops at the first match.
+          `[[ $* == *rev-list* ]] || exit 0
+          printf '%s\\n' ${NEWEST} ${MIDDLE} ${OLDEST}
+          exec seq -f '%040.0f' 1 5000`
         )
         fake(
           "docker",

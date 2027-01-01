@@ -187,7 +187,8 @@ follow() {
   running=$(docker image inspect --format '{{index .Config.Labels "commit"}}' ktrader-web:latest 2>/dev/null) || return 0
   git -C "$CODE" fetch --quiet --depth 200 "$SOURCE" main || fail "GitHub does not answer. It is asked again in ten minutes."
   # A list without the version that runs could lead back to an older one.
-  git -C "$CODE" rev-list --first-parent FETCH_HEAD | grep -qx "$running" ||
+  # Not `grep -q`: it stops at the match, git dies of the closed pipe, and pipefail calls that "not found".
+  git -C "$CODE" rev-list --first-parent FETCH_HEAD | grep -x "$running" >/dev/null ||
     fail "$running runs, and it is not among the last commits of main. Move once by hand: ktrader-web update <commit>"
   for commit in $(git -C "$CODE" rev-list --first-parent FETCH_HEAD); do
     if [[ $commit == "$running" ]]; then return 0; fi
