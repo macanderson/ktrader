@@ -21,6 +21,7 @@ import {
   reviseExperimentPlan,
 } from "./experiments"
 import { importExperiments, planImport } from "./experiments-import"
+import { listLabRecords } from "./lab-records"
 import { MIGRATIONS } from "./migrations"
 import { ensureUser } from "./row-owner"
 import {
@@ -145,6 +146,7 @@ describe("before migrations 0016 and 0017", () => {
       () => registerExperiment(db, owner, experimentWish(), NOW),
       () => readExperiment(db, owner, experimentId),
       () => listExperiments(db, owner),
+      () => listLabRecords(db, owner),
       () => importExperiments(db, owner, record, NOW),
     ])
       expect(await ask()).toBe(NO_EXPERIMENT_REGISTRY)
@@ -197,6 +199,12 @@ describe("with migration 0016 and before 0017", () => {
     expect(stored).toMatchObject({ status: "done", killIf: null, origin: null })
     expect(done).toEqual({ recorded: true, experiment: stored })
     expect(await listExperiments(db, owner)).toMatchObject({ rows: [stored] })
+    expect(await listLabRecords(db, owner)).toMatchObject([
+      {
+        experiment: { id: experimentId, notBefore: null, waitsFor: null },
+        ...{ judge: null, nextStep: null },
+      },
+    ])
   })
 
   it("the old record is brought in, and repeats, lines and subjects are kept and counted", async () => {
