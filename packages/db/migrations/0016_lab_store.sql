@@ -8,6 +8,7 @@ CREATE TABLE "ktrader"."experiment_readings" (
 	"n" integer NOT NULL,
 	"kind" text NOT NULL,
 	"ts" timestamp with time zone NOT NULL,
+	"added_ts" timestamp with time zone DEFAULT now() NOT NULL,
 	"data_from" date,
 	"data_to" date,
 	"metric" text NOT NULL,
@@ -214,6 +215,8 @@ BEGIN
 		RAISE EXCEPTION 'there is no experiment %', NEW.experiment_id USING ERRCODE = 'foreign_key_violation', CONSTRAINT = 'experiment_readings_experiment';
 	END IF;
 	NEW.account_id := about.account_id;
+	-- An import says when a reading was taken. This says when it came in.
+	NEW.added_ts := now();
 	IF NEW.corrects IS NOT NULL AND NOT EXISTS (
 		SELECT FROM ktrader.experiment_readings r
 		WHERE r.user_id = NEW.user_id AND r.experiment_id = NEW.experiment_id AND r.n = NEW.corrects AND r.kind = NEW.kind

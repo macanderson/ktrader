@@ -5684,6 +5684,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "added_ts": {
+          "name": "added_ts",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
         "data_from": {
           "name": "data_from",
           "type": "date",

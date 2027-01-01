@@ -159,6 +159,10 @@ export const experimentReadings = ktrader.table(
     n: integer("n").notNull(),
     kind: text("kind").$type<ReadingKind>().notNull(),
     ts: moment("ts").notNull(),
+    /** `guard_reading` sets it, whatever an insert says. */
+    addedTs: moment("added_ts")
+      .notNull()
+      .default(sql`now()`),
     dataFrom: date("data_from", { mode: "string" }),
     dataTo: date("data_to", { mode: "string" }),
     metric: text("metric").notNull(),

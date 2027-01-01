@@ -52,6 +52,8 @@ Until the catalog is imported, bots and pages read the code catalog as before.
 
 ## Consequences
 
+- A reading or a finished step from before this store is imported with the time it had. The database
+  writes down when a reading was added (`added_ts`), so one with an earlier time always shows.
 - A reading that was wrong stays, and the one that corrects it says so.
 - An experiment that is done is set back to running before a judge reading against it is added.
 - An experiment, a strategy or a version with something hanging off it cannot be deleted. A

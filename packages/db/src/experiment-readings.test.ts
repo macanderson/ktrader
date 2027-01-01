@@ -23,6 +23,7 @@ import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
 const { id } = experimentWish()
+const addedTs = expect.any(Number) as number
 const PLAN = {
   mechanism: "Made-up sellers are in a hurry.",
   killIf: "It loses on both halves.",
@@ -168,12 +169,12 @@ describe("addReading", () => {
     } as const
     expect(await add(bare)).toEqual({
       added: true,
-      reading: { ...readingWish(bare), n: 1, ts: NOW },
+      reading: { ...readingWish(bare), n: 1, ts: NOW, addedTs },
     })
     await add({}, NOW + 1)
     expect(await listReadings(db, owner, id)).toEqual([
-      { ...readingWish(bare), n: 1, ts: NOW },
-      { ...readingWish(), n: 2, ts: NOW + 1 },
+      { ...readingWish(bare), n: 1, ts: NOW, addedTs },
+      { ...readingWish(), n: 2, ts: NOW + 1, addedTs },
     ])
     expect(await listReadings(db, owner, "none")).toEqual([])
   })
@@ -229,6 +230,41 @@ describe("addReading", () => {
         added: false,
         problem: "corrects_nothing",
       })
+  })
+
+  it("takes the time of a reading from before, numbers it in the order added, and shows when it came in", async () => {
+    const clock = async () => {
+      const { rows } = await test.postgres.query<{ ms: number }>(
+        "select floor(extract(epoch from now()) * 1000)::float8 as ms"
+      )
+      return rows[0]?.ms ?? NaN
+    }
+    const start = await clock()
+    await add({ kind: "learn" })
+    expect(await add({ ts: NOW - 86_400_000 })).toMatchObject({
+      added: true,
+      reading: { n: 2, ts: NOW - 86_400_000 },
+    })
+    // Not even an insert by hand can say that it was there earlier.
+    await test.postgres.exec(`
+      insert into ktrader.experiment_readings (user_id, experiment_id, n, kind, ts, added_ts, metric, unit, provenance, by)
+      values ('owner', '${id}', 3, 'learn', '2026-01-01', '2026-01-01', 'm', 'u', 'seen', 'tester')`)
+    const end = await clock()
+    const readings = await listReadings(db, owner, id)
+    if (typeof readings === "string") throw new Error(readings)
+    expect(readings.map(({ n }) => n)).toEqual([1, 2, 3])
+    for (const reading of readings) {
+      expect(reading.addedTs).toBeGreaterThanOrEqual(start)
+      expect(reading.addedTs).toBeLessThanOrEqual(end)
+    }
+  })
+
+  it("refuses a time in the future", async () => {
+    expect(await add({ ts: NOW + 1 })).toEqual({
+      added: false,
+      problem: "in_future",
+    })
+    expect(await listReadings(db, owner, id)).toEqual([])
   })
 
   it("says so when there is no such experiment", async () => {

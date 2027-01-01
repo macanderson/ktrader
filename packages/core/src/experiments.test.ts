@@ -243,6 +243,7 @@ describe("the judge reading that counts", () => {
     n,
     kind: "judge",
     ts: 1_000 + n,
+    addedTs: 1_000 + n,
     dataFrom: null,
     dataTo: null,
     metric: "net per contract",

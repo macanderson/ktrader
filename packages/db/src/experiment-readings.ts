@@ -52,12 +52,23 @@ export const listReadings = (
 ): Promise<ExperimentReading[] | NoExperimentRegistry> =>
   unlessMissing(readingsOf(db, viewer, experimentId), NO_EXPERIMENT_REGISTRY)
 
-/** A reading that somebody wants to add. Its number and its time are given to it. */
-export type ReadingWish = Omit<ExperimentReading, "n" | "ts">
+/** A reading that somebody wants to add. Its number is given to it. */
+export interface ReadingWish extends Omit<
+  ExperimentReading,
+  "n" | "ts" | "addedTs"
+> {
+  /**
+   * When it was taken. Only for the import of readings from before this store: left out, it
+   * is now. `addedTs` shows when it came in all the same.
+   */
+  ts?: number
+}
 
 export type ReadingAdded =
   | { added: true; reading: ExperimentReading }
   | { added: false; problem: "no_experiment" }
+  /** Its `ts` is later than now. */
+  | { added: false; problem: "in_future" }
   /** This run has this metric and kind already, so the same reading was sent twice. */
   | { added: false; problem: "repeated"; reading: ExperimentReading }
   /** There is a judge reading. Another one has to name it in `corrects`. */
@@ -95,6 +106,8 @@ export const addReading = (
         // Two readings at the same moment take turns, so each gets a number of its own.
         .for("update")
       if (!about) return { added: false, problem: "no_experiment" }
+      const { ts = now } = wish
+      if (ts > now) return { added: false, problem: "in_future" }
       const before = await readingsOf(tx, viewer, wish.experimentId)
       const same = before.find(
         ({ runUrl, metric, kind, corrects }) =>
@@ -131,7 +144,7 @@ export const addReading = (
         .values({
           ...wish,
           n: (before.at(-1)?.n ?? 0) + 1,
-          ts: now,
+          ts,
           userId: viewer.userId,
           accountId: accountOf(viewer),
         })

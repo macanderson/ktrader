@@ -199,11 +199,13 @@ export type ReadingProvenance = (typeof READING_PROVENANCES)[number]
 /** One measurement. It is only ever added. A number that was not measured is null. */
 export interface ExperimentReading {
   experimentId: string
-  /** Counts from 1 within the experiment. */
+  /** Counts from 1 within the experiment, in the order in which they were added. */
   n: number
   kind: ReadingKind
-  /** When it was written down, in epoch milliseconds. */
+  /** When it was taken, in epoch milliseconds. Earlier than `addedTs` for one that was imported. */
   ts: number
+  /** When its row was added. The database sets it, so a reading with an earlier `ts` always shows. */
+  addedTs: number
   /** The first and the last UTC day of the data, such as `2026-11-30`. */
   dataFrom: string | null
   dataTo: string | null

@@ -47,8 +47,6 @@ export const listSteps = (
 export interface StepWish {
   text: string
   notBefore?: string | null
-  /** Left out, a step with the same text as one that is done stays done. */
-  doneTs?: number | null
 }
 
 export type StepsSet =
@@ -57,7 +55,10 @@ export type StepsSet =
   /** These are done and not in the new list. */
   | { set: false; problem: "drops_done"; steps: ExperimentStep[] }
 
-/** Makes `wishes` the steps of an experiment, numbered from 1 in their order. */
+/**
+ * Makes `wishes` the steps of an experiment, numbered from 1 in their order. A step with the
+ * same text as one that is done stays done.
+ */
 export const setSteps = (
   db: Db,
   viewer: Viewer,
@@ -82,7 +83,7 @@ export const setSteps = (
         ({ doneTs }) => doneTs !== null
       )
       const steps = wishes.map(
-        ({ text, notBefore = null, doneTs }, index): ExperimentStep => {
+        ({ text, notBefore = null }, index): ExperimentStep => {
           const at = done.findIndex((step) => step.text === text)
           // Each done step stands for one step of the new list, also when two have one text.
           const [before] = at < 0 ? [] : done.splice(at, 1)
@@ -91,7 +92,7 @@ export const setSteps = (
             n: index + 1,
             text,
             notBefore,
-            doneTs: doneTs ?? before?.doneTs ?? null,
+            doneTs: before?.doneTs ?? null,
           }
         }
       )
@@ -114,17 +115,24 @@ export const setSteps = (
 export type StepFinished =
   | { finished: true; step: ExperimentStep }
   | { finished: false; problem: "no_step" }
+  /** Its `doneTs` is later than now. */
+  | { finished: false; problem: "in_future" }
 
-/** Marks a step as done. One that is done already keeps the time it has. */
+/**
+ * Marks a step as done. One that is done already keeps the time it has. `doneTs` is only for
+ * the import of steps that were done before this store was there: left out, it is now.
+ */
 export const finishStep = (
   db: Db,
   viewer: Viewer,
   experimentId: string,
   n: number,
-  now: number
+  now: number,
+  doneTs: number = now
 ): Promise<StepFinished | NoExperimentRegistry> =>
   unlessMissing(
     db.transaction(async (tx): Promise<StepFinished> => {
+      if (doneTs > now) return { finished: false, problem: "in_future" }
       const which = and(
         ofExperiment(viewer, experimentId),
         eq(experimentSteps.n, n)
@@ -136,8 +144,8 @@ export const finishStep = (
         .for("update")
       if (!step) return { finished: false, problem: "no_step" }
       if (step.doneTs !== null) return { finished: true, step }
-      await tx.update(experimentSteps).set({ doneTs: now }).where(which)
-      return { finished: true, step: { ...step, doneTs: now } }
+      await tx.update(experimentSteps).set({ doneTs }).where(which)
+      return { finished: true, step: { ...step, doneTs } }
     }),
     NO_EXPERIMENT_REGISTRY
   )

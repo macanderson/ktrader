@@ -88,6 +88,21 @@ it("are done once, and the first time is the one that counts", async () => {
   })
 })
 
+it("can have been done before they were written down, and never later than now", async () => {
+  await set({ text: "Collect" })
+  const finish = (doneTs: number) =>
+    finishStep(db, owner, experimentId, 1, NOW, doneTs)
+  expect(await finish(NOW + 1)).toEqual({
+    finished: false,
+    problem: "in_future",
+  })
+  expect(await list()).toEqual([step(1, "Collect")])
+  expect(await finish(NOW - 9)).toEqual({
+    finished: true,
+    step: step(1, "Collect", { doneTs: NOW - 9 }),
+  })
+})
+
 it("belong to an experiment that is there", async () => {
   expect(await setSteps(db, owner, "none", [{ text: "Collect" }])).toEqual({
     set: false,
