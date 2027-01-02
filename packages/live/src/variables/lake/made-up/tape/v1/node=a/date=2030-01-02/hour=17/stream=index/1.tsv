@@ -1,0 +1,74 @@
+1893604470000000003	{"type":"tape","event":"connected"}
+
+1893604470300000006	{"type":"subscribed","id":1,"msg":{"channel":"index","sid":1}}
+
+1893604471054000012	{"type":"cfbenchmarks_value","sid":1,"seq":1,"sending_ts_ms":1893604471049,"msg":{"index_id":"TESTI","received_at":1893604471003,"data":"{\"time\":1893604471000,\"value\":\"49999.74540639966\"}"}}
+
+1893604472048000026	{"type":"cfbenchmarks_value","sid":1,"seq":2,"sending_ts_ms":1893604472043,"msg":{"index_id":"TESTI","received_at":1893604472003,"data":"{\"time\":1893604472000,\"value\":\"50001.571077239045\"}"}}
+
+1893604473097000037	{"type":"cfbenchmarks_value","sid":1,"seq":3,"sending_ts_ms":1893604473092,"msg":{"index_id":"TESTI","received_at":1893604473003,"data":"{\"time\":1893604473000,\"value\":\"50005.22465505812\"}"}}
+
+1893604474093000042	{"type":"cfbenchmarks_value","sid":1,"seq":4,"sending_ts_ms":1893604474088,"msg":{"index_id":"TESTI","received_at":1893604474003,"data":"{\"time\":1893604474000,\"value\":\"50005.605660310874\"}"}}
+
+1893604475090000052	{"type":"cfbenchmarks_value","sid":1,"seq":5,"sending_ts_ms":1893604475085,"msg":{"index_id":"TESTI","received_at":1893604475003,"data":"{\"time\":1893604475000,\"value\":\"50002.03911725997\"}"}}
+
+1893604476059000056	{"type":"cfbenchmarks_value","sid":1,"seq":6,"sending_ts_ms":1893604476054,"msg":{"index_id":"TESTI","received_at":1893604476003,"data":"{\"time\":1893604476000,\"value\":\"50001.993937635794\"}"}}
+
+1893604477051000063	{"type":"cfbenchmarks_value","sid":1,"seq":7,"sending_ts_ms":1893604477046,"msg":{"index_id":"TESTI","received_at":1893604477003,"data":"{\"time\":1893604477000,\"value\":\"49997.255440548375\"}"}}
+
+1893604478056000071	{"type":"cfbenchmarks_value","sid":1,"seq":8,"sending_ts_ms":1893604478051,"msg":{"index_id":"TESTI","received_at":1893604478003,"data":"{\"time\":1893604478000,\"value\":\"49997.06173189655\"}"}}
+
+1893604479090000084	{"type":"cfbenchmarks_value","sid":1,"seq":9,"sending_ts_ms":1893604479085,"msg":{"index_id":"TESTI","received_at":1893604479003,"data":"{\"time\":1893604479000,\"value\":\"49995.44689511996\"}"}}
+
+1893604480027000087	{"type":"cfbenchmarks_value","sid":1,"seq":10,"sending_ts_ms":1893604480022,"msg":{"index_id":"TESTI","received_at":1893604480003,"data":"{\"time\":1893604480000,\"value\":\"49996.74388312978\"}"}}
+
+1893604481066000096	{"type":"cfbenchmarks_value","sid":1,"seq":11,"sending_ts_ms":1893604481061,"msg":{"index_id":"TESTI","received_at":1893604481003,"data":"{\"time\":1893604481000,\"value\":\"50000.07533295635\"}"}}
+
+1893604482056000102	{"type":"cfbenchmarks_value","sid":1,"seq":12,"sending_ts_ms":1893604482051,"msg":{"index_id":"TESTI","received_at":1893604482003,"data":"{\"time\":1893604482000,\"value\":\"49999.47284306868\"}"}}
+
+1893604483068000112	{"type":"cfbenchmarks_value","sid":1,"seq":13,"sending_ts_ms":1893604483063,"msg":{"index_id":"TESTI","received_at":1893604483003,"data":"{\"time\":1893604483000,\"value\":\"50000.21034071434\"}"}}
+
+1893604484061000120	{"type":"cfbenchmarks_value","sid":1,"seq":14,"sending_ts_ms":1893604484056,"msg":{"index_id":"TESTI","received_at":1893604484003,"data":"{\"time\":1893604484000,\"value\":\"50000.57212869425\"}"}}
+
+1893604485092000128	{"type":"cfbenchmarks_value","sid":1,"seq":15,"sending_ts_ms":1893604485087,"msg":{"index_id":"TESTI","received_at":1893604485003,"data":"{\"time\":1893604485000,\"value\":\"50001.17358795939\"}"}}
+
+1893604486029000137	{"type":"cfbenchmarks_value","sid":1,"seq":16,"sending_ts_ms":1893604486024,"msg":{"index_id":"TESTI","received_at":1893604486003,"data":"{\"time\":1893604486000,\"value\":\"49998.495818495\"}"}}
+
+1893604487041000142	{"type":"cfbenchmarks_value","sid":1,"seq":17,"sending_ts_ms":1893604487036,"msg":{"index_id":"TESTI","received_at":1893604487003,"data":"{\"time\":1893604487000,\"value\":\"50002.184933464865\"}"}}
+
+1893604488048000149	{"type":"cfbenchmarks_value","sid":1,"seq":18,"sending_ts_ms":1893604488043,"msg":{"index_id":"TESTI","received_at":1893604488003,"data":"{\"time\":1893604488000,\"value\":\"50002.55454828693\"}"}}
+
+1893604489099000156	{"type":"cfbenchmarks_value","sid":1,"seq":19,"sending_ts_ms":1893604489094,"msg":{"index_id":"TESTI","received_at":1893604489003,"data":"{\"time\":1893604489000,\"value\":\"50003.08305282596\"}"}}
+
+1893604490000000166	{"type":"tape","event":"disconnected"}
+
+1893604491000000169	{"type":"tape","event":"connected"}
+
+1893604491300000172	{"type":"subscribed","id":1,"msg":{"channel":"index","sid":1}}
+
+1893604492038000180	{"type":"cfbenchmarks_value","sid":1,"seq":1,"sending_ts_ms":1893604492033,"msg":{"index_id":"TESTI","received_at":1893604492003,"data":"{\"time\":1893604492000,\"value\":\"50001.546992769436\"}"}}
+
+1893604493048000186	{"type":"cfbenchmarks_value","sid":1,"seq":2,"sending_ts_ms":1893604493043,"msg":{"index_id":"TESTI","received_at":1893604493003,"data":"{\"time\":1893604493000,\"value\":\"50001.685746180505\"}"}}
+
+1893604494058000193	{"type":"cfbenchmarks_value","sid":1,"seq":3,"sending_ts_ms":1893604494053,"msg":{"index_id":"TESTI","received_at":1893604494003,"data":"{\"time\":1893604494000,\"value\":\"50004.04394999766\"}"}}
+
+1893604495042000199	{"type":"cfbenchmarks_value","sid":1,"seq":4,"sending_ts_ms":1893604495037,"msg":{"index_id":"TESTI","received_at":1893604495003,"data":"{\"time\":1893604495000,\"value\":\"50005.50524092118\"}"}}
+
+1893604496086000207	{"type":"cfbenchmarks_value","sid":1,"seq":5,"sending_ts_ms":1893604496081,"msg":{"index_id":"TESTI","received_at":1893604496003,"data":"{\"time\":1893604496000,\"value\":\"50001.7474552476\"}"}}
+
+1893604497038000213	{"type":"cfbenchmarks_value","sid":1,"seq":6,"sending_ts_ms":1893604497033,"msg":{"index_id":"TESTI","received_at":1893604497003,"data":"{\"time\":1893604497000,\"value\":\"49998.74757990085\"}"}}
+
+1893604498053000223	{"type":"cfbenchmarks_value","sid":1,"seq":7,"sending_ts_ms":1893604498048,"msg":{"index_id":"TESTI","received_at":1893604498003,"data":"{\"time\":1893604498000,\"value\":\"50001.63075230385\"}"}}
+
+1893604499033000232	{"type":"cfbenchmarks_value","sid":1,"seq":8,"sending_ts_ms":1893604499028,"msg":{"index_id":"TESTI","received_at":1893604499003,"data":"{\"time\":1893604499000,\"value\":\"50003.90286154948\"}"}}
+
+1893604500022000240	{"type":"cfbenchmarks_value","sid":1,"seq":9,"sending_ts_ms":1893604500017,"msg":{"index_id":"TESTI","received_at":1893604500003,"data":"{\"time\":1893604500000,\"value\":\"50005.04149614648\"}"}}
+
+1893604501027000250	{"type":"cfbenchmarks_value","sid":1,"seq":10,"sending_ts_ms":1893604501022,"msg":{"index_id":"TESTI","received_at":1893604501003,"data":"{\"time\":1893604501000,\"value\":\"50008.96621525737\"}"}}
+
+1893604502034000259	{"type":"cfbenchmarks_value","sid":1,"seq":11,"sending_ts_ms":1893604502029,"msg":{"index_id":"TESTI","received_at":1893604502003,"data":"{\"time\":1893604502000,\"value\":\"50013.30640635117\"}"}}
+
+1893604503047000263	{"type":"cfbenchmarks_value","sid":1,"seq":12,"sending_ts_ms":1893604503042,"msg":{"index_id":"TESTI","received_at":1893604503003,"data":"{\"time\":1893604503000,\"value\":\"50012.60375396451\"}"}}
+
+1893604504097000270	{"type":"cfbenchmarks_value","sid":1,"seq":13,"sending_ts_ms":1893604504092,"msg":{"index_id":"TESTI","received_at":1893604504003,"data":"{\"time\":1893604504000,\"value\":\"50009.00889207558\"}"}}
+

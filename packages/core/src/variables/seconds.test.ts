@@ -18,7 +18,11 @@ import {
 const registry = createRegistry(TEST_SETTINGS)
 
 function run(events: readonly MarketEvent[], untilS: number) {
-  const seconds = createSeconds({ registry, tallies: () => [], closeOf: neverCloses })
+  const seconds = createSeconds({
+    registry,
+    tallies: () => [],
+    closeOf: neverCloses,
+  })
   const rows: SecondRow[] = []
   for (const event of events) rows.push(...seconds.hear(event))
   rows.push(...seconds.advance(NOON + untilS * 1_000 + 1))
@@ -46,7 +50,11 @@ describe("the seconds", () => {
   })
 
   it("are the same however the time between two events is cut", () => {
-    const seconds = createSeconds({ registry, tallies: () => [], closeOf: neverCloses })
+    const seconds = createSeconds({
+      registry,
+      tallies: () => [],
+      closeOf: neverCloses,
+    })
     const rows: SecondRow[] = []
     let before = NOON
     for (const event of events) {
@@ -241,7 +249,11 @@ describe("a second counts for usual", () => {
 
   /** The hours of the series after `untilS` seconds: what "usual" is made of. */
   function hoursOf(events: readonly MarketEvent[], untilS = LATER) {
-    const seconds = createSeconds({ registry: short, tallies: () => [], closeOf: neverCloses })
+    const seconds = createSeconds({
+      registry: short,
+      tallies: () => [],
+      closeOf: neverCloses,
+    })
     for (const event of inOrder(events)) seconds.hear(event)
     seconds.advance(NOON + untilS * 1_000 + 1)
     return seconds.tallies("KXTEST15M").map(({ hours }) => hours)
@@ -345,7 +357,11 @@ describe("a second counts for usual", () => {
       seconds: 120,
     })
     const until = (end: number) => {
-      const seconds = createSeconds({ registry: short, tallies: () => [], closeOf: neverCloses })
+      const seconds = createSeconds({
+        registry: short,
+        tallies: () => [],
+        closeOf: neverCloses,
+      })
       for (const event of events) if (event.seenTs <= end) seconds.hear(event)
       seconds.advance(end + 1)
       return seconds.tallies("KXTEST15M")
@@ -364,7 +380,11 @@ describe("a second counts for usual", () => {
     /** Changes at these seconds after midnight. What each day then counts, hour by hour. */
     const around = (...changes: readonly number[]) => {
       const from = midnight - 60_000
-      const seconds = createSeconds({ registry: short, tallies: () => [], closeOf: neverCloses })
+      const seconds = createSeconds({
+        registry: short,
+        tallies: () => [],
+        closeOf: neverCloses,
+      })
       const events = thin(
         changes.map((s) => ({ s: s + 60, side: "bid", delta: 500 })),
         from

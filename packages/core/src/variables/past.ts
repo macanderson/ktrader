@@ -33,7 +33,8 @@ export const hourOf = (ts: number): number =>
  * It is a part of `Registry.id`, so that no past mixes days counted in two ways. Another rule needs
  * other words here.
  */
-export const COUNTING = "from the first change or trade to the last before the close"
+export const COUNTING =
+  "from the first change or trade to the last before the close"
 
 interface Mean {
   /** The sizes added up, without their signs. */

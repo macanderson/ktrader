@@ -5,7 +5,11 @@
  *   pnpm --silent --filter @ktrader/live variables fill --settings settings.json \
  *     --from 2030-01-01 --until 2030-01-02 --tallies old.json --save-tallies new.json < rows > second
  *
- * Rows come in and go out as one JSON object a line (`JSONEachRow`). It reaches no store by itself.
+ *   DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variables nightly --days 3
+ *
+ * `nightly` keeps the tallies of finished days in the document store (`nightly.ts`), and asks the lake by itself with the
+ * role of the judge. It ends with 1 when something is wrong. The others reach no store.
+ * Rows come in and go out as one JSON object a line (`JSONEachRow`).
  * Rows of sealed markets are left out (`without-sealed.ts`), and `sealedRowsLeftOut` counts them.
  */
 import { once } from "node:events"
@@ -16,8 +20,12 @@ import { parseArgs } from "node:util"
 import type { DayTally } from "@ktrader/core/variables/past"
 import { createRegistry } from "@ktrader/core/variables/registry"
 import type { VariableSettings } from "@ktrader/core/variables/settings"
+import { openDocuments } from "@ktrader/db"
 
+import { lakeAt } from "./ask-lake"
+import { parseLakeRow } from "./lake-events"
 import type { LakeRow } from "./lake-events"
+import { keepTallies } from "./nightly"
 import { describe, fillSecondTable } from "./second-table"
 import { withoutSealed } from "./without-sealed"
 
@@ -29,6 +37,7 @@ const { positionals, values } = parseArgs({
     until: { type: "string" },
     tallies: { type: "string" },
     "save-tallies": { type: "string" },
+    days: { type: "string" },
   },
 })
 
@@ -47,21 +56,38 @@ const midnight = (day: string): number => {
 
 async function* rowsOf(input: NodeJS.ReadableStream): AsyncGenerator<LakeRow> {
   for await (const line of createInterface({ input, crlfDelay: Infinity }))
-    if (line !== "") yield JSON.parse(line) as LakeRow
+    if (line !== "") yield parseLakeRow(line)
+}
+
+async function nightly(): Promise<void> {
+  const store = openDocuments(process.env)
+  if (store.kind === "memory")
+    throw new Error("Set DOCUMENTS_BUCKET and AWS_REGION: tallies are kept.")
+  const most = Number(values.days ?? "3")
+  if (!Number.isInteger(most) || most < 1)
+    throw new Error("--days is a whole number above 0.")
+  const kept = await keepTallies(
+    { store, lake: lakeAt() },
+    { now: Date.now(), most, say: (line) => process.stderr.write(`${line}\n`) }
+  )
+  process.stdout.write(`${JSON.stringify(kept)}\n`)
+  if (kept !== "off" && kept.problems.length > 0) process.exitCode = 1
 }
 
 async function main(): Promise<void> {
+  const [command] = positionals
+  if (command === "nightly") return nightly()
   // `createRegistry` checks what the file holds.
   const registry = createRegistry(
     readJson(need("settings")) as VariableSettings
   )
-  const [command] = positionals
   if (command === "describe") {
     for (const one of describe(registry))
       process.stdout.write(`${JSON.stringify(one)}\n`)
     return
   }
-  if (command !== "fill") throw new Error("Say `describe` or `fill`.")
+  if (command !== "fill")
+    throw new Error("Say `describe`, `fill` or `nightly`.")
   const out = need("save-tallies")
   let sealedRowsLeftOut = 0
   const rows = withoutSealed(rowsOf(process.stdin), "agent", () => {

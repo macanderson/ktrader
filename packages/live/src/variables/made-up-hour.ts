@@ -201,6 +201,52 @@ const STREAM_OF: Record<Channel, string> = {
   cfbenchmarks_value: "index",
 }
 
+/** As `rowsOf` counts them: within the millisecond, in the order of arrival. */
+const recvNs = (at: number, line: number): string =>
+  `${at}${String(line % 1_000_000).padStart(6, "0")}`
+
+/**
+ * The raw files that the tape has of it, by name: what the lake's own SQL turns into rows (`lake/made-up`). Every
+ * second line of a real one is empty, too. The recorder keeps a message first and then notes that one before it is missing.
+ */
+export function tapeOf(steps: readonly Step[]): Map<string, string> {
+  const files = new Map<string, string>()
+  const last = new Map<Channel, number>()
+  let line = 0
+  const write = (stream: string, at: number, frame: unknown): void => {
+    line += 1
+    const [date, hour] = new Date(steps[0]?.at ?? 0).toISOString().split(/[T:]/)
+    const name = `tape/v1/node=a/date=${date}/hour=${hour}/stream=${stream}/1.tsv`
+    files.set(
+      name,
+      `${files.get(name) ?? ""}${recvNs(at, line)}\t${JSON.stringify(frame)}\n\n`
+    )
+  }
+  for (const step of steps) {
+    const { at } = step
+    if (step.type !== "message") {
+      last.clear()
+      for (const stream of Object.values(STREAM_OF))
+        write(
+          stream,
+          at,
+          step.type === "subscribed"
+            ? { type: "subscribed", id: 1, msg: { channel: stream, sid: 1 } }
+            : { type: "tape", event: step.type }
+        )
+      continue
+    }
+    const { channel, kind, seq, msg, sentTs, isOwn } = step
+    const stream = STREAM_OF[channel]
+    write(stream, at, { type: kind, sid: 1, seq, sending_ts_ms: sentTs, msg })
+    if (isOwn) continue
+    if (seq > (last.get(channel) ?? 0) + 1)
+      write(stream, at, { type: "tape", event: "gap", sid: 1, seq })
+    last.set(channel, seq)
+  }
+  return files
+}
+
 /** The rows that the lake has of it. */
 export function rowsOf(steps: readonly Step[]): LakeRow[] {
   const rows: LakeRow[] = []
@@ -214,8 +260,7 @@ export function rowsOf(steps: readonly Step[]): LakeRow[] {
     line += 1
     rows.push({
       table,
-      // Within the millisecond, in the order of arrival.
-      recv_ns: `${at}${String(line % 1_000_000).padStart(6, "0")}`,
+      recv_ns: recvNs(at, line),
       node: "a",
       src_key: `tape/v1/node=a/stream=${stream}/1.tsv.zst`,
       src_line: line,

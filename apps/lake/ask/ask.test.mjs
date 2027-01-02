@@ -1318,3 +1318,64 @@ test("the eleven questions of ../README.md run as author on the made-up rows, an
     })
   )
 })
+
+test("the questions of the variables run as judge, who gets the held rows, and say which login asks", async () => {
+  const folderOf = join(lake, "../../packages/live/src/variables/lake")
+  const question = (name, parameters) =>
+    ask(
+      "judge",
+      [
+        ...["-", "--format", "JSONEachRow"],
+        ...Object.entries(parameters).map(
+          ([key, value]) => `--param_${key}=${value}`
+        ),
+      ],
+      { input: readFileSync(join(folderOf, `${name}.sql`), "utf8") }
+    )
+  const hour = {
+    from_ns: `${Date.UTC(2030, 0, 1)}000000`,
+    until_ns: `${Date.UTC(2030, 0, 1, 1)}000000`,
+  }
+  for (const [name, asset, tables] of [
+    [
+      "market-rows",
+      "KXMADEUP",
+      ["book_changes", "book_full", "notes", "trades"],
+    ],
+    ["index-rows", "MADEUP_RTI", ["index_1s"]],
+  ]) {
+    const got = await question(name, { asset, ...hour })
+    assert.equal(got.code, 0, `${name}\n${got.err}`)
+    const rows = got.text
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    assert.deepEqual(
+      [...new Set(rows.map(({ table }) => table))].toSorted(),
+      tables
+    )
+    // Numbers of 64 bits come as numbers: `parseLakeRow` is there for that.
+    assert.equal(typeof rows[0].recv_ns, "number")
+  }
+  const check = async () => {
+    const got = await question("day-check", {
+      day: "2030-01-01",
+      day_before: "2029-12-31",
+    })
+    assert.equal(got.code, 0, got.err)
+    return JSON.parse(got.text)
+  }
+  assert.deepEqual(await check(), { login: "judge", hidden: 0 })
+  const hide = (day) =>
+    boss(
+      `INSERT INTO lake_load.unsorted VALUES ('tape/v1/node=a/date=${day}/hour=00/stream=trades/1.tsv.zst')`
+    )
+  try {
+    await hide("2030-01-02")
+    assert.equal((await check()).hidden, 0)
+    await hide("2029-12-31")
+    assert.equal((await check()).hidden, 1)
+  } finally {
+    await boss("TRUNCATE TABLE lake_load.unsorted")
+  }
+})
