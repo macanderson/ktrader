@@ -5,6 +5,7 @@
  * from a bot that is too old to tell its turns, or that has just started again.
  */
 import type { BotTurn, SignalEntry, SignalLine } from "../bot"
+import { isSaleSignal } from "../bot"
 import type { Side } from "../market"
 import { bestOffer, onYesScale } from "../rules/side"
 import { sinceTurn } from "../sim/rule-engine"
@@ -180,7 +181,7 @@ export function decisionsOf(
   // A rule that bids first sends two orders in one turn (`order.bidFirst`), each with a line of its own.
   const ordered = new Map<string, Decision>()
   for (const { seq, line } of log.toSorted((a, b) => a.seq - b.seq)) {
-    if (line.kind !== "signal") continue
+    if (line.kind !== "signal" || isSaleSignal(line)) continue
     if (!isOfMarket(line.ticker, market) || !isIts(line)) continue
     const decision = {
       ...decisionOfSignal(line, everyMs),

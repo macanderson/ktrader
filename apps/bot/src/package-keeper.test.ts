@@ -1,5 +1,5 @@
 /** Who makes, keeps and brings the memory of a package's model, with made-up packages, clock and past. */
-import { gzipSync } from "node:zlib"
+import { gunzipSync, gzipSync } from "node:zlib"
 
 import { createRegistry } from "@ktrader/contracts/registry"
 import { contracts } from "@ktrader/contracts/sample"
@@ -316,7 +316,7 @@ describe("when making it fails", () => {
     await store.write(memoryDocument(type), broken)
     const one = keeper(type)
     await one.wants()
-    await one.say({ kind: "state", ...one.about, memory: 1 })
+    await one.say({ kind: "state", ...one.about, memory: 1, saidTs: START })
     expect(one.sent).toEqual([])
     expect(one.lines.join(" ")).toContain("is damaged")
     const found = await store.read(memoryDocument(type))
@@ -436,7 +436,12 @@ describe("when saving it fails", () => {
     const type = typeWith({ memory: undefined })
     const one = keeper(type)
     saving()
-    await one.say({ kind: "state", ...one.about, memory: { sum: 7 } })
+    await one.say({
+      kind: "state",
+      ...one.about,
+      memory: { sum: 7 },
+      saidTs: START,
+    })
     expect(one.lines.join(" ")).toContain("It was not saved. No room.")
     isSaved.no = false
     await one.wait(TRY_AGAIN_MS)
@@ -482,13 +487,61 @@ it("saves what a model hands back, and brings that after a restart", async () =>
   const one = keeper(type)
   await one.wants()
   expect(one.sent).toEqual([])
-  await one.say({ kind: "state", ...one.about, memory: { sum: 7, ts: START } })
+  await one.say({
+    kind: "state",
+    ...one.about,
+    memory: { sum: 7, ts: START },
+    saidTs: START,
+  })
   // It has it already.
   expect(one.sent).toEqual([])
   clock.runUntil(START + HOUR)
   const again = keeper(type)
   await again.wants()
   expect(again.sent).toMatchObject([{ memory: { sum: 7 } }])
+})
+
+it("says with a memory which state of the model is in it, and saves nothing of that", async () => {
+  // It has something to make only when the model has said a state, and then it takes its time.
+  let isMade = (): void => undefined
+  const slow: MemoryMaker = {
+    async make(before, _past, now) {
+      if (before?.memory) await new Promise<void>((done) => (isMade = done))
+      const last = before?.memory as { sum: number } | undefined
+      return {
+        ...{ memory: last ? { sum: last.sum + 1 } : null, kept: null },
+        ...{ sinceTs: now, nextTs: now + HOUR, problem: null },
+      }
+    },
+  }
+  const type = typeWith({ memory: slow })
+  const one = keeper(type)
+  const state = { kind: "state", ...one.about } as const
+  await one.wants()
+  await one.say({ ...state, memory: { sum: 7 }, saidTs: START + 1 })
+  expect(one.sent).toEqual([])
+  await one.wait(HOUR)
+  // What is said while one is made is not in it.
+  await one.say({ ...state, memory: { sum: 20 }, saidTs: START + 2 })
+  isMade()
+  await settle()
+  expect(one.sent).toMatchObject([{ memory: { sum: 8 }, stateTs: START + 1 }])
+  await one.wait(HOUR)
+  isMade()
+  await settle()
+  expect(one.sent[1]).toMatchObject({ memory: { sum: 21 }, stateTs: START + 2 })
+  // A bot with an older image reads the same document.
+  const { body } = (await store.read(memoryDocument(type)))!
+  const saved = JSON.parse(gunzipSync(body).toString("utf8")) as object
+  expect(Object.keys(saved).sort()).toEqual([
+    ...["contractTypeId", "made", "modelVersion", "savedTs"],
+  ])
+  // Whoever begins anew has heard no state.
+  one.stop()
+  const again = keeper(typeWith({ memory: { make: notNow } }))
+  await again.wants()
+  expect(again.sent[0]).toMatchObject({ memory: { sum: 21 } })
+  expect(again.sent[0]).not.toHaveProperty("stateTs")
 })
 
 it("never gives the memory of one version to another", async () => {
@@ -499,7 +552,7 @@ it("never gives the memory of one version to another", async () => {
   const one = keeper(other)
   await one.wants()
   expect(one.sent).toEqual([])
-  await one.say({ kind: "state", ...one.about, memory: 2 })
+  await one.say({ kind: "state", ...one.about, memory: 2, saidTs: START })
   // Both lie side by side, so the first can go on where it was.
   expect((await store.list("memories/")).documents).toHaveLength(2)
   // One that lies under a wrong name is not taken either.

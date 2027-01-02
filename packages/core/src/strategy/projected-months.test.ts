@@ -137,6 +137,14 @@ describe("the months of a run against what its tests had projected", () => {
     expect(month?.edge?.none.middle).toBeCloseTo(-1 * CENT)
   })
 
+  it("counts a contract once that was set off against the other side", () => {
+    // 6¢ and 2¢ on the two sides of a market: one contract was held, as in the replay.
+    const both = [trade(1, 6), trade(1, 2, 1, { side: "no" })]
+    const month = months([part(evenDays())], both, 10).months[0]
+    expect(month?.markets.found).toBe(1)
+    expect(month?.edge?.made).toBeCloseTo(8 * CENT)
+  })
+
   it("works the range out at the markets that were found, more or fewer than projected", () => {
     const middle = (found: number) => {
       const month = months([part(evenDays())], many(found, 4), 10).months[0]

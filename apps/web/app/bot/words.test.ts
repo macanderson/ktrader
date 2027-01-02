@@ -26,6 +26,7 @@ import {
   PAPER_RUN_PLAN,
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
+import { WAITING_AT_TARGET } from "@ktrader/core/orders"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { bodyHash, versionOf } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
@@ -1206,6 +1207,22 @@ describe("a line of the signal log", () => {
       title: "Signal: buy NO of Bitcoin, 2:15 – 2:30 PM",
       detail:
         "The combined odds beat the price by 2.2¢ after the fee. Order for 10 contracts at 37¢.",
+    })
+  })
+
+  it("says what a sale offers that waits at the target, and not that it buys the other side", () => {
+    const sale = { ...SIGNAL, reason: WAITING_AT_TARGET }
+    expect(logWords(entryOf(9, sale))).toEqual({
+      title: "Signal: sell YES of Bitcoin, 2:15 – 2:30 PM",
+      detail: "Waiting at the profit target. Order for 10 contracts at 63¢.",
+    })
+    expect(
+      logWords(
+        entryOf(9, { ...sale, order: null, refused: "The market is closed." })
+      )
+    ).toEqual({
+      title: "Signal held back by a limit: sell YES of Bitcoin, 2:15 – 2:30 PM",
+      detail: "Waiting at the profit target. The market is closed.",
     })
   })
 

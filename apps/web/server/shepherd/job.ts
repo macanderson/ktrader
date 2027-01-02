@@ -98,7 +98,7 @@ export async function runShepherd(
     const state = await readShepherdState(store, viewer)
     const due = dueWake(
       state,
-      await readAlarms(store),
+      await readAlarms(store, clock.now()),
       clock.now(),
       power.researchEveryHours
     )

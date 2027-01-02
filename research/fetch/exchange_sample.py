@@ -25,6 +25,7 @@ import queue
 import signal
 import threading
 import time
+from pathlib import Path
 
 import httpx
 import numpy as np
@@ -33,6 +34,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 import tapes
+from kalshi_15m import whole_lines
 
 OUT = tapes.ROOT / "data/kalshi/exchange"
 START = pd.Timestamp("2026-08-01T00:00:00Z")
@@ -44,6 +46,29 @@ def series_of(ticker: pd.Series) -> pd.Series:
     """Series ticker; numbered parlay shards (KXMVE...0, ...1) are folded together."""
     s = ticker.astype(str).str.split("-", n=1).str[0]
     return s.where(~s.str.startswith("KXMVE"), "KXMVE (parlays)")
+
+
+def ended_lines(path: Path) -> list[str]:
+    """The lines of a file that another run may be writing right now: without the last one while it has no end, and the file stays as it is."""
+    return path.read_text().split("\n")[:-1]
+
+
+def slice_line(at: int, times: pd.Series) -> str:
+    """The line of an instant in the ledger of the slices, from the times of its trades."""
+    span = (times.max() - times.min()).total_seconds() if len(times) else 0
+    return json.dumps({"at": at, "prints": len(times), "seconds": span}) + "\n"
+
+
+def slices_on_disk(folder: Path) -> set[int]:
+    """The instants that are on disk, after those that only a part names have got their line in the ledger."""
+    ledger = folder / "ledger.jsonl"
+    done = tapes.listed(ledger, "at")
+    rows = tapes.unlisted(folder, "at", done)
+    if len(rows):
+        with ledger.open("a") as h:
+            h.writelines(slice_line(int(at), times) for at, times in rows.groupby("at")["time"])
+        done |= {int(at) for at in rows["at"].unique()}
+    return done
 
 
 def load_slices() -> pd.DataFrame:
@@ -88,7 +113,7 @@ def draw_results(per_series: int, match: str) -> list[str]:
 
 def leg_jobs(parlays: int, max_legs: int) -> list[tuple[str, str, int]]:
     """(parlay, leg, unix second of the parlay's first sampled print), for parlays of at most ``max_legs``."""
-    rows = [json.loads(x) for f in (OUT / "results").glob("parlays*.jsonl") for x in f.read_text().splitlines()]
+    rows = [json.loads(x) for f in (OUT / "results").glob("parlays*.jsonl") for x in ended_lines(f)]
     rows = [r for r in rows if r["result"] in ("yes", "no") and 0 < len(r.get("mve_selected_legs") or []) <= max_legs][:parlays]
     first = load_slices().query("series == 'KXMVE (parlays)'").sort_values("time").drop_duplicates("ticker").set_index("ticker")["time"]
     return [(r["ticker"], leg["market_ticker"], int(first[r["ticker"]].timestamp())) for r in rows for leg in r["mve_selected_legs"]]
@@ -163,7 +188,7 @@ def main() -> int:
 
     if args.stage == "slices":
         ledger = folder / "ledger.jsonl"
-        done = {json.loads(x)["at"] for x in ledger.read_text().splitlines()} if ledger.exists() else set()
+        done = slices_on_disk(folder)
         rng = np.random.default_rng(SEED)
         instants = rng.integers(int(START.timestamp()), int(END.timestamp()), size=20_000)[: args.count]
         jobs = [int(t) for t in instants if int(t) not in done]
@@ -180,13 +205,12 @@ def main() -> int:
             pq.write_table(pa.Table.from_pandas(f, preserve_index=False), str(name) + ".tmp", compression="zstd")
             os.replace(str(name) + ".tmp", name)
             with ledger.open("a") as h:
-                for at, trades in items:
-                    span = (pd.Timestamp(trades[0]["created_time"]) - pd.Timestamp(trades[-1]["created_time"])).total_seconds() if trades else 0
-                    h.write(json.dumps({"at": at, "prints": len(trades), "seconds": span}) + "\n")
+                h.writelines(slice_line(at, f.loc[f["at"] == at, "time"]) for at, _ in items)
 
     elif args.stage == "legs":
         store = folder / f"{args.tag}.jsonl"
-        seen = {(x["parlay"], x["leg"]) for f in folder.glob("*.jsonl") for x in map(json.loads, f.read_text().splitlines())}
+        whole_lines(store)
+        seen = {(x["parlay"], x["leg"]) for f in folder.glob("*.jsonl") for x in map(json.loads, ended_lines(f))}
         jobs = [j for j in leg_jobs(args.count, args.max_legs) if j[:2] not in seen]
 
         def handle(job: tuple):
@@ -202,7 +226,8 @@ def main() -> int:
 
     else:
         store = folder / f"{args.tag}.jsonl"  # parallel runs need separate tags
-        seen = {json.loads(x)["ticker"] for f in folder.glob("*.jsonl") for x in f.read_text().splitlines()}
+        whole_lines(store)
+        seen = {json.loads(x)["ticker"] for f in folder.glob("*.jsonl") for x in ended_lines(f)}
         if args.stage == "series":
             n = load_slices()["series"].value_counts()
             names = [s for s in n[n >= args.min_prints].index if not s.startswith("KXMVE")]

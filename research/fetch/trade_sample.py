@@ -44,6 +44,7 @@ import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kalshi_trades as kt  # noqa: E402
+from kalshi_15m import whole_lines  # noqa: E402
 from sealed import SEALED  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -110,7 +111,7 @@ def main() -> int:
 
     OUT.mkdir(parents=True, exist_ok=True)
     ledger_path = OUT / "_ledger.jsonl"
-    done = {json.loads(line)["ticker"] for line in ledger_path.read_text().splitlines()} if ledger_path.exists() else set()
+    done = {json.loads(line)["ticker"] for line in whole_lines(ledger_path)}
     queue = draw_order(pd.read_parquet(MARKETS, filters=[("close_time", "<=", END)]))
     todo = queue[~queue["ticker"].isin(done)]
     log.info("queue %d markets (%s), %d done", len(queue), queue["stratum"].value_counts().to_dict(), len(done))

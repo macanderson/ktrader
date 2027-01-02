@@ -84,8 +84,18 @@ describe("the strategies of a run", () => {
       ]
     )
     expect(runs).toEqual([
-      { id: "r1/btc", rule: LEARNED_ODDS, startedTs: 7 },
-      { id: "r1/eth", rule: EVERY_MINUTE, startedTs: 7 },
+      {
+        id: "r1/btc",
+        rule: LEARNED_ODDS,
+        startedTs: 7,
+        account: "paper paper",
+      },
+      {
+        id: "r1/eth",
+        rule: EVERY_MINUTE,
+        startedTs: 7,
+        account: "paper paper",
+      },
     ])
     expect(told(tallies)).toEqual({
       "r1/btc BTC": { bought: [3, 60], sold: [0, 0], fees: 3 },
@@ -117,7 +127,9 @@ describe("the strategies of a run", () => {
         tally("m1", null, ETHER, { bought: [1, 50] }),
       ]
     )
-    expect(runs).toEqual([{ id: "m1", rule: EVERY_MINUTE, startedTs: 3 }])
+    expect(runs).toEqual([
+      { id: "m1", rule: EVERY_MINUTE, startedTs: 3, account: "live real" },
+    ])
     expect(told(tallies)).toEqual({
       "m1 BTC": { bought: [3, 60], sold: [3, 80], fees: 6 },
       "m1 ETH": { bought: [1, 50], sold: [0, 0], fees: 1 },

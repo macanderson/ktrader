@@ -6,13 +6,13 @@
  * Trades are counted as markets, because a rule can buy several times in one: a contract, or
  * for a ladder rule its hour, as `DayTally.markets` counts them.
  */
-import type { BacktestStats } from "../backtest"
+import type { BacktestStats, BacktestTrade } from "../backtest"
 import type { LedgerTrade } from "../records/run-ledger"
 import type { RuleMarket } from "../rule"
-import { type DayTally, summarizeDays } from "../sim/stats"
+import { type DayTally, summarize, summarizeDays } from "../sim/stats"
 import { newYorkDay } from "../time"
 import type { Micros, Qty } from "../units"
-import { compareWithTest, type Comparison, ledgerStats } from "./compare"
+import { compareWithTest, type Comparison, replayedLedger } from "./compare"
 
 const DAY = 86_400_000
 /** With fewer expected trades than this, one more or less changes the ratio too much to say anything. */
@@ -139,12 +139,14 @@ export function againstTest(
   const compared = traded.flatMap((part) => {
     const before = part.test && daysBefore(part.test, startedTs)
     const test = before && summarizeDays(before.days)
-    const over = part.trades.filter(({ pnl }) => pnl !== null)
+    const over = replayedLedger(part.trades)
     return test && test.trades > 0 ? [{ test, over }] : []
   })
-  const qtyOf = (over: readonly LedgerTrade[]): Qty =>
-    over.reduce((sum, { bought }) => sum + bought.qty, 0)
-  const all = compared.flatMap(({ over }) => over)
+  const qtyOf = (over: readonly BacktestTrade[]): Qty =>
+    over.reduce((sum, { qty }) => sum + qty, 0)
+  const all = compared
+    .flatMap(({ over }) => over)
+    .sort((a, b) => a.entryTs - b.entryTs)
   const qty = qtyOf(all)
   const test = mixOf(
     compared.map((one) => ({
@@ -153,10 +155,10 @@ export function againstTest(
       share: qty === 0 ? 1 / compared.length : qtyOf(one.over) / qty,
     }))
   )
-  const made = all.reduce((sum, { pnl }) => sum + (pnl ?? 0), 0)
+  const made = all.reduce((sum, { pnl }) => sum + pnl, 0)
   return {
     trades: ratioOf(traded, startedTs, untilTs),
-    profit: compareWithTest(all.length > 0 ? ledgerStats(all) : null, test),
+    profit: compareWithTest(all.length > 0 ? summarize(all) : null, test),
     money:
       test === null || all.length === 0
         ? null

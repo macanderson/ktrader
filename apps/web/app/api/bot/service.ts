@@ -961,7 +961,7 @@ export async function deleteRun(
     return DATABASE_DOWN
   }
   try {
-    await forgetRun(tools.store, found.value.id)
+    await forgetRun(tools.store, found.value.id, tools.now())
   } catch (error) {
     // The run is gone all the same, and the watch job forgets it with the next round.
     logError("taking a deleted run out of the watch", error)

@@ -34,6 +34,7 @@ import {
   RATIO_TRADES,
   type TestedPart,
 } from "./against-test"
+import { replayedLedger } from "./compare"
 
 const DAY = 86_400_000
 
@@ -346,12 +347,12 @@ export function projectedMonths(
   const tradedOf = (own: typeof over): Traded[] =>
     known.flatMap((one) => {
       const markets = new Map<string, { qty: number; made: number }>()
-      for (const { trade, made, one: its } of own) {
-        if (its !== one) continue
-        const name = marketOf(trade.ticker, one.part.market)
+      const its = own.flatMap((each) => (each.one === one ? each.trade : []))
+      for (const { ticker, qty, pnl } of replayedLedger(its)) {
+        const name = marketOf(ticker, one.part.market)
         const sum = markets.get(name) ?? { qty: 0, made: 0 }
-        sum.qty += trade.bought.qty
-        sum.made += made
+        sum.qty += qty
+        sum.made += pnl
         markets.set(name, sum)
       }
       const all = [...markets.values()]

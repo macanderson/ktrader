@@ -254,6 +254,8 @@ jobs:
           pnpm --filter web exec playwright install-deps chromium > "$RUNNER_TEMP/deps.txt" 2>&1 & deps=$!
           pnpm --filter web build
           wait "$deps" || { cat "$RUNNER_TEMP/deps.txt"; exit 1; }
+      - name: Start an empty database for the test that commits a rule
+        run: bash .github/ci/throwaway-postgres.sh >> "$GITHUB_ENV"
       - name: Test
         env:
           E2E_BUILT: "1"
