@@ -20,7 +20,7 @@ does not reopen them.
 | D2 Trading access  | The customer makes a Kalshi key with only the `read` and `write::trade` scopes, locked to one numbered subaccount where their Kalshi tier allows it. ktrader stores it encrypted                                                                                                                                                                                    |
 | D3 Profit share    | Every contract type can have its own percentage, or none. Prices are set at the most detailed level. Each contract type has its own running total and its own statement, and a loss in one does not lower the fee of another                                                                                                                                        |
 | D4 What people buy | Three purchases for each contract type, each needing the one before it: signals, then bot trading, then a bot trading strategy. A contract type can have several strategies, each with its own price. A customer's own private rule needs signals and bot trading, and no strategy. A marketplace for customers' strategies comes later, on the same package format |
-| D5 Sign-in         | Customers sign in with Auth0. Users, accounts and members stay in the ktrader Postgres database on Neon. See [ADR 0006](adr/0006-use-auth0-to-sign-customers-in.md)                                                                                                                                                                                                 |
+| D5 Sign-in         | Customers sign in with Auth0. Users, accounts and members stay in the ktrader Postgres database, which runs on our own server. See [ADR 0006](adr/0006-use-auth0-to-sign-customers-in.md)                                                                                                                                                                           |
 | D6 Payments        | Stripe Billing for cards, subscriptions and invoices, with ktrader's own catalog, access grants and profit statements                                                                                                                                                                                                                                               |
 | D7 Sale rule       | Nothing goes on sale until its recorded live signals cover at least 30 trading days and the low end of the 95% range of profit after fees is above zero                                                                                                                                                                                                             |
 | D8 The code        | `macanderson/ktrader` stays public. ktrader's models and strategies move to a private repository that publishes a private package                                                                                                                                                                                                                                   |
@@ -53,7 +53,7 @@ flowchart LR
   subgraph vercel["Vercel"]
     web["apps/web<br/>pages, sign-in, checkout, admin"]
   end
-  pg[("Neon Postgres<br/>the record")]
+  pg[("Our own Postgres<br/>the record")]
   engine -->|first saves each signal| pg
   engine -->|then publishes it| valkey
   valkey --> stream
@@ -76,7 +76,7 @@ flowchart LR
 | `apps/stream`   | AWS           | Sends each signed-in customer the signals they pay for, as server-sent events. The only part on AWS that takes connections from the internet        |
 | `apps/bot`      | AWS           | A group of workers. Each worker runs many bots, with one isolated trader for each bot. The only part that places orders                             |
 | `apps/recorder` | AWS or Vercel | Records order books, trades and the index, as today. It has its own stack and is not part of the customer half                                      |
-| Postgres        | Neon          | The record of everything that matters                                                                                                               |
+| Postgres        | AWS           | The record of everything that matters                                                                                                               |
 | Valkey          | AWS           | An in-memory message store for live messages. It can be emptied at any moment without losing anything, because what it carries is in Postgres first |
 
 Everything on AWS runs in us-east-2, in the owner's own ktrader account and never in an Oxagen account. `infra`
@@ -144,7 +144,7 @@ stream and the bots all call it. No other code decides who may have what.
 
 ## 6. Accounts
 
-The customer is an **account** with one or more members, so a team can come later without moving data. The owner is
+`docs/tenants.md` says how the web app keeps them apart. The customer is an **account** with one or more members, so a team can come later without moving data. The owner is
 one more account.
 
 - Every customer row carries `account_id`. Postgres row-level security refuses the rows of another account, even

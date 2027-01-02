@@ -376,6 +376,26 @@ The command names the strategy (`version:learned-odds@2`, `saved:<id>`, `run:<id
 bot or `trial:<id>` of a backtest), and the server looks its rule up. `run:<id>/<leg>` is
 one strategy of a run that traded several. A page never sends a rule.
 
+**No button undoes a change that its page has not seen.** The editor of the strategies, "Assign",
+the setups with real money and the proposals name the plan that its page read (`onPlan`, by `planKey` in
+`apps/web/app/bot/plan-set.ts`). Once the bot has another plan, the server refuses the command
+with `plan_changed`, leaves the plan as it is, and answers with the bot as it stands (`botNow`).
+The page shows that plan beside what the person had entered, asks again about it, and the next
+press is made for it (`madeFor`). A proposal fits one plan only, so there the page brings new
+proposals instead. The paper run has a name of its own, also when its rule was assigned before.
+
+A press that is repeated because its answer was lost finds the plan that it asks for in place. It
+is done then, and nothing changes: a paper run that began on that rule since goes on.
+
+**One way in does not check yet**: a strategy that is picked while both bots move to a new version
+(`move`) is assigned by the new version itself, minutes later, whatever the bot has by then
+(`assignPicks` in `apps/bot/src/release.ts`). Issue 472 is for that.
+
+Two commands name no plan, both on paper, because they replace everything on purpose:
+`start_over`, and `paper_run`, which puts its frozen rule, its limits and a new account in place
+of whatever the bot trades (one that is under way goes on). An agent may leave `onPlan` out, and
+then its command replaces any plan.
+
 ### Money and trade size
 
 The strategy decides what to buy, at what price and when. Everything about the
@@ -473,8 +493,8 @@ smallest trade, and it names the limit that cut it.
 - **A run keeps the way in which it sizes.** The owner's start writes into the run how a
   stake becomes an order (`SizeChoices` in `packages/core/src/money.ts`): to the hundredth
   of a contract, by the measured edge, with the largest trade counted at the most that the
-  order may pay, for no more than the book offers, and with one stake for all strategies of a
-  set on one market. A choice that is absent means that the run does without it. So a run that
+  order may pay, for no more than the book offers, with one stake for all strategies of a
+  set on one market, and without what a person traded there by hand. A choice that is absent means that the run does without it. So a run that
   an older bot started goes on with its old sizes when a newer bot takes it over, and the
   status says `oldSizes` until the owner's next start. A new way to size is a new field there.
   What a field means never changes.
@@ -1595,7 +1615,7 @@ is over still gets an answer until Kalshi archives it. The socket says nothing o
 the budget for reads, and orders and cancels spend another budget. The bot asks only while half of its own read
 budget is left and no other read waits (`Call.spare` in `packages/kalshi/src/rest.ts`), and tries once.
 
-Three traps for who reads it:
+Four traps for who reads it:
 
 - `seq` is Kalshi's number of the last message in the book. It counts within one subscription of one connection, so
   the recorder has another number for the same message. Match by `ts`, which is Kalshi's.
@@ -1604,6 +1624,9 @@ Three traps for who reads it:
 - On paper `ahead` is what the pretend exchange assumes: the whole size at the price when the order arrived, less
   the trades there and what a newer book shows to be gone. It is `null` where the market came without a book and the
   order stands behind the best price.
+- A bot of a version from before pull request 459 wrote an `answeredTs` also where no answer came. Leave it out in a
+  reading with the error "Kalshi did not answer in time." or "The connection to Kalshi failed.". Such a bot also wrote
+  an `askedTs` with "Not asked: the rate limit is near.", and no `answeredTs` with an error that begins with 429.
 
 Decided on 2 January 2027 by the agent that built it, no ADR number: cloud session. The notes have files of their
 own and are no field in `turns/<hour>.json`: that document is written whole every minute, and with the inputs in it
@@ -1700,8 +1723,13 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   trade they count what the bot's orders of all its runs made together (`ownOfBooked`).
 - **The size of the account measures nothing.** A percentage of success divides by what the
   bot's contracts cost (`returnOnPaid`), never by the account.
-- **A stake by the edge** counts everything that the account holds on that market, whoever
-  bought it.
+- **A stake by the edge** counts what the bot's own orders bought on that market, and no trade
+  by hand: what a person buys there leaves the bot its whole stake, and what a person sells
+  of the bot's is not bought again (the owner's decision of 2 January 2027, `ownOnly` in
+  `SizeChoices`). A run that started before this counts what the account holds, whoever
+  bought it, until the next start. The account is worth the same to the stake before and
+  after such a buy, less its fee, and the limit for the loss on one market still counts all
+  that the account holds there.
 
 Kalshi keeps the cash of an account apart for each of its exchanges, and an order can use only
 what is on the exchange of its market. The bot counts the cash on that one and brings the rest there, as
@@ -1742,17 +1770,15 @@ account. Nothing in this repository asks Kalshi to pay money out.
 - **When nobody knows what came of it**, the live log says so at once, and the page after a minute: Kalshi
   answered a move with an error of its own or not at all, has had a transfer on its way for more than a minute,
   or does not give out its lists. The bot asks for the same move again, and after an hour for a new one.
-- **What somebody else moved to another exchange stays there for a day**: to pay it out, or for a trade by hand.
-  After that it is cash like any other. The ids of the bot's moves begin with "ktrd" in hexadecimal, so every
-  other transfer in the list is somebody else's. The first look goes back one day too.
+- **All of it, whoever moved it away** (the owner's decision of 2 January 2027: the bot leaves no cash alone).
+  Only the exchange where another bot of the account trades keeps its cash. The ids of the bot's moves begin
+  with "ktrd" in hexadecimal, so the list tells them from everybody else's.
 - **Kalshi moves cash by itself as well.** For an order that a person places in its app or on its page it
   [moves what is missing](https://docs.kalshi.com/getting_started/exchange_sharding) to the exchange of that
   market, from the bot's exchange too. What the order does not use, as after a bid that was canceled, stays
-  there. Kalshi's list does not say who asked for a transfer, so this cash stays for a day like the rest.
-  A person who needs it sooner moves it back on Kalshi's page.
+  there until the bot brings it back, within half a minute.
 - **Kalshi's automatic rebalancing** is off until somebody switches it on. It then moves cash every 10 seconds to
-  the shares that were set there, away from the bot's exchange too. The bot does not work against it: use one of
-  the two.
+  the shares that were set there, away from the bot's exchange too. The bot brings it back each time, so leave it off.
 - **The setting** is "Use the cash in every part of the account" on the Bot page, `moveCash` in the money
   settings, and `movesCash` for `bot_set_money`. It is on until somebody switches it off.
 - **The key** needs the scope `write` or `write::transfer`. With `write::trade` alone Kalshi refuses, and the

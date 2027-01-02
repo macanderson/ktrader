@@ -2,7 +2,12 @@ import type * as Db from "@ktrader/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { noKey, SIGNED_OUT, VERCEL_SIGNS } from "../lib/owner/lock"
-import { makeSession, SESSION_COOKIE, SESSION_MS } from "../lib/owner/session"
+import {
+  makeMemberSession,
+  makeSession,
+  SESSION_COOKIE,
+  SESSION_MS,
+} from "../lib/owner/session"
 import {
   MADE_UP_JOB_SECRET,
   MADE_UP_KEY,
@@ -75,7 +80,10 @@ describe.each<[string, Record<string, string>]>([
     expect(await owner.ownerRefusal()).toBeNull()
     expect(await owner.requireOwner()).toBeNull()
     expect(await owner.requireOwnerOrJob()).toBeNull()
-    await expect(owner.requireOwnerPage()).resolves.toBeUndefined()
+    await expect(owner.requireUserPage()).resolves.toMatchObject({
+      userId: "owner",
+      role: "owner",
+    })
     expect(cookies).not.toHaveBeenCalled()
     expect(headers).not.toHaveBeenCalled()
   })
@@ -91,7 +99,10 @@ describe("locked with a key", () => {
     expect(await owner.ownerRefusal()).toBeNull()
     expect(await owner.requireOwner()).toBeNull()
     expect(await owner.requireOwnerOrJob()).toBeNull()
-    await expect(owner.requireOwnerPage()).resolves.toBeUndefined()
+    await expect(owner.requireUserPage()).resolves.toMatchObject({
+      userId: "owner",
+      role: "owner",
+    })
   })
 
   it.each([
@@ -115,7 +126,7 @@ describe("locked with a key", () => {
       error:
         "You are signed out. Sign in again, then repeat what you were doing.",
     })
-    await expect(owner.requireOwnerPage()).rejects.toThrow(
+    await expect(owner.requireUserPage()).rejects.toThrow(
       "redirect to /sign-in"
     )
   })
@@ -150,12 +161,24 @@ describe("the secret of the scheduled jobs", () => {
     CRON_SECRET: MADE_UP_JOB_SECRET,
   }
 
+  const expectShut = async (owner: Awaited<ReturnType<typeof startedWith>>) => {
+    expect((await owner.requireOwnerOrJob())?.status).toBe(401)
+    expect(await owner.requireSession({ monitors: true })).toMatchObject({
+      status: 401,
+    })
+  }
+
   it("opens what a monitor may ask, and nothing else", async () => {
     const owner = await startedWith(settings)
     carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
     expect(await owner.requireOwnerOrJob()).toBeNull()
+    expect(await owner.requireSession({ monitors: true })).toEqual({
+      who: "owner",
+    })
+    for (const doors of [{}, { widgets: true }, { programs: "mcp" }] as const)
+      expect(await owner.requireSession(doors)).toMatchObject({ status: 401 })
     expect((await owner.requireOwner())?.status).toBe(401)
-    await expect(owner.requireOwnerPage()).rejects.toThrow("redirect")
+    await expect(owner.requireUserPage()).rejects.toThrow("redirect")
   })
 
   it("is refused when it is wrong, missing or not set", async () => {
@@ -167,13 +190,13 @@ describe("the secret of the scheduled jobs", () => {
       "Bearer ",
     ]) {
       carry(null, authorization)
-      expect((await owner.requireOwnerOrJob())?.status).toBe(401)
+      await expectShut(owner)
     }
     vi.stubEnv("CRON_SECRET", "")
     carry(null, "Bearer ")
-    expect((await owner.requireOwnerOrJob())?.status).toBe(401)
+    await expectShut(owner)
     carry(null, "Bearer undefined")
-    expect((await owner.requireOwnerOrJob())?.status).toBe(401)
+    await expectShut(owner)
   })
 })
 
@@ -232,7 +255,7 @@ describe.each<[string, Record<string, string>, boolean]>([
       onVercel ? "on Vercel, then deploy again" : "then restart the server"
     )
     expect(answer.error).not.toContain("OWNER_LOCK")
-    await expect(owner.requireOwnerPage()).rejects.toThrow(
+    await expect(owner.requireUserPage()).rejects.toThrow(
       "redirect to /sign-in"
     )
     // No cookie can be right, so none is looked at.
@@ -259,6 +282,9 @@ describe.each<[string, Record<string, string>, boolean]>([
     carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
     expect((await owner.requireOwner())?.status).toBe(401)
     expect(await owner.requireOwnerOrJob()).toBeNull()
+    expect(await owner.requireSession({ monitors: true })).toEqual({
+      who: "owner",
+    })
   })
 })
 
@@ -312,16 +338,22 @@ describe("what an account includes", () => {
     expect(await owner.requireViewerPage("journal")).toMatchObject({
       userId: "owner",
     })
-    expect(await owner.viewerWith("real_money")).not.toBeNull()
+    expect(await owner.requireViewerPage("real_money")).not.toBeNull()
+    expect(await owner.requireViewerPage("system")).not.toBeNull()
   })
 
   it("leaves out what the account does not have, and tells that from a stranger", async () => {
     vi.doMock("@ktrader/db", async (original) => ({
       ...(await original<typeof Db>()),
-      getViewer: () => Promise.resolve({ userId: "someone", role: "member" }),
+      getViewer: () =>
+        Promise.resolve({
+          userId: "someone",
+          role: "member",
+          accountId: "someones",
+        }),
     }))
     const owner = await startedWith({})
-    for (const feature of ["live", "journal", "real_money"] as const)
+    for (const feature of ["live", "journal", "real_money", "system"] as const)
       expect(await owner.requireViewerPage(feature), feature).toBeNull()
     expect(await owner.requireViewerPage("signed_in")).toMatchObject({
       userId: "someone",
@@ -335,5 +367,80 @@ describe("what an account includes", () => {
     await expect(owner.requireViewerPage("live")).rejects.toThrow(
       "redirect to /sign-in"
     )
+  })
+})
+
+describe("a member who is signed in", () => {
+  const WHO = { accountId: "tenant-a", userId: "user-a" }
+  const MEMBER = { ...WHO, role: "member" } as const
+  const lookUp = vi.fn<() => Promise<typeof MEMBER | null>>()
+  const started = async (settings: Record<string, string> = {}) => {
+    vi.doMock("../server/storage", () => ({ memberNow: lookUp }))
+    const owner = await startedWith({
+      OWNER_ACCESS_KEY: MADE_UP_KEY,
+      CRON_SECRET: MADE_UP_JOB_SECRET,
+      ...settings,
+    })
+    carry(await makeMemberSession(MADE_UP_KEY, WHO, NOW + SESSION_MS))
+    return owner
+  }
+  beforeEach(() => {
+    lookUp.mockReset().mockResolvedValue(MEMBER)
+  })
+  afterEach(() => {
+    vi.doUnmock("../server/storage")
+  })
+
+  it("works for the tenant of the session", async () => {
+    const owner = await started()
+    expect(await owner.requireUser()).toEqual(MEMBER)
+    expect(await owner.requireUserPage()).toEqual(MEMBER)
+    expect(await owner.isSignedIn()).toBe(true)
+    expect(await owner.requireViewerPage("signed_in")).toEqual(MEMBER)
+    expect(await owner.requireViewerPage("system")).toBeNull()
+  })
+
+  it("is not the owner: 403 wherever only the owner may be", async () => {
+    const owner = await started()
+    expect((await owner.requireOwner())?.status).toBe(403)
+    expect((await owner.requireOwnerOrJob())?.status).toBe(403)
+    // Their own session counts first, also beside the secret of the jobs: `route` then asks for `system`.
+    carry(
+      await makeMemberSession(MADE_UP_KEY, WHO, NOW + SESSION_MS),
+      `Bearer ${MADE_UP_JOB_SECRET}`
+    )
+    expect(await owner.requireSession({ monitors: true })).toEqual({
+      who: "member",
+      ...WHO,
+    })
+    expect(await owner.ownerRefusal()).toMatchObject({ reason: "not_allowed" })
+    expect(lookUp).not.toHaveBeenCalled()
+  })
+
+  it("is signed out once they have no account any more", async () => {
+    const owner = await started()
+    lookUp.mockResolvedValue(null)
+    const answer = await owner.requireUser()
+    expect(answer).toBeInstanceOf(Response)
+    expect((answer as Response).status).toBe(401)
+    await expect(owner.requireUserPage()).rejects.toThrow("/sign-in")
+    expect(await owner.isSignedIn()).toBe(false)
+  })
+
+  it("is let in nowhere while the database cannot say who they are", async () => {
+    const quiet = vi.spyOn(console, "error").mockReturnValue()
+    const owner = await started()
+    lookUp.mockRejectedValue(new Error("no answer"))
+    const answer = await owner.requireUser()
+    expect((answer as Response).status).toBe(503)
+    expect(quiet).toHaveBeenCalled()
+    quiet.mockRestore()
+  })
+
+  it("is looked up by the backend, not by a frontend", async () => {
+    const owner = await started({ BACKEND_URL: "https://backend.test" })
+    expect(await owner.requireSessionPage()).toEqual({ who: "member", ...WHO })
+    expect(await owner.isSignedIn()).toBe(true)
+    expect(lookUp).not.toHaveBeenCalled()
   })
 })

@@ -7,6 +7,7 @@
  * Real-money mode against the stand-in exchange on this computer. No order of
  * these tests leaves it.
  */
+import type { BotControl, SizeChoices } from "@ktrader/core"
 import { CONTRACT, tradeFee } from "@ktrader/core"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
 import { afterEach, describe, expect, it } from "vitest"
@@ -17,6 +18,7 @@ import {
   BID_FIRST,
   contracts,
   dollars,
+  FAVORITE,
   NO_LIMITS,
   ownContracts,
   PLENTY,
@@ -150,6 +152,101 @@ describe.each([
     })
   }
 )
+
+describe("the stake by the edge and the trades of a person", () => {
+  const BY_EDGE = { kind: "kelly", fraction: 0.5 } as const
+  const ONE = { kind: "rule", rule: FAVORITE, counted: false, checksum: null }
+  const SET = {
+    kind: "set",
+    legs: [
+      {
+        id: "x",
+        rule: FAVORITE,
+        markets: [{ series: first.seriesTicker, share: 1 }],
+      },
+    ],
+  }
+  const STATE = "state.json"
+
+  /** A run with half of the Kelly stake. At odds of 95% that is $27.80 of $100, for contracts at 88 cents and their fee. */
+  const byEdge = async (plan: typeof ONE | typeof SET) => {
+    const money = { ...contracts(0), sizing: BY_EDGE }
+    const made = await started(dollars(100), {
+      money,
+      plan: plan as BotControl["plan"],
+    })
+    made.desk.setOdds(A, 0.95)
+    return made
+  }
+
+  /** Another process goes on with the run as a bot from before `ownOnly` started it. */
+  const fromBefore = async (desk: Desk, old: Trader): Promise<Trader> => {
+    desk.kill(old)
+    const { documents } = await desk.store.list("bot/")
+    const name = documents.find((one) => one.name.endsWith(STATE))?.name ?? ""
+    const saved = await desk.store.read(name)
+    const state = JSON.parse(new TextDecoder().decode(saved?.body)) as {
+      run: { sizes: SizeChoices }
+    }
+    expect(state.run.sizes.ownOnly).toBe(true)
+    delete state.run.sizes.ownOnly
+    await desk.store.write(name, JSON.stringify(state))
+    return desk.trader("b")
+  }
+
+  it.each([
+    // $27.78 of the $99.93 that the account is worth after the person's fee.
+    { name: "one strategy", plan: ONE, isOld: false, buys: 31.3 },
+    { name: "a set", plan: SET, isOld: false, buys: 31.3 },
+    // The same less the $8.80 that the person paid.
+    { name: "one strategy", plan: ONE, isOld: true, buys: 21.38 },
+    { name: "a set", plan: SET, isOld: true, buys: 21.38 },
+  ])(
+    "$name buys $buys beside ten contracts bought by hand. In a run from before `ownOnly`: $isOld",
+    async ({ plan, isOld, buys }) => {
+      const { desk, trader: old } = await byEdge(plan)
+      const runId = old.state?.run?.id
+      const trader = isOld ? await fromBefore(desk, old) : old
+      byHand(desk, "buys", 10)
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(10 * CONTRACT)
+      })
+      await turn(desk, 13, 86, 88)
+      await desk.until(() => {
+        expect(sent(desk)).toHaveLength(1)
+      })
+      await settled(desk, trader)
+      expect(sent(desk)).toEqual([{ contracts: buys, cents: 98 }])
+      await stillRunning(desk, runId)
+      // The page says that the next start sizes in another way.
+      expect((await desk.status())?.oldSizes).toBe(isOld ? true : undefined)
+    }
+  )
+
+  it.each([
+    { name: "one strategy", plan: ONE },
+    { name: "a set", plan: SET },
+  ])(
+    "$name does not buy again what a person sold of it by hand",
+    async ({ plan }) => {
+      const { desk, trader } = await byEdge(plan)
+      await turn(desk, 13, 86, 88)
+      await desk.until(() => {
+        expect(sent(desk)).toHaveLength(1)
+      })
+      await settled(desk, trader)
+      const bought = ownContracts(trader, A)
+      expect(bought).toBe(31.32)
+      byHand(desk, "sells", bought)
+      await desk.until(() => {
+        expect(positionOf(trader, A)).toBe(0)
+      })
+      await turn(desk, 12, 86, 88)
+      await seconds(desk, 6)
+      expect(sent(desk)).toHaveLength(1)
+    }
+  )
+})
 
 describe("a person trades by hand", () => {
   it.each(["yes", "no"] as const)(

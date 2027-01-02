@@ -43,7 +43,7 @@ function emptyWords({ missing, problems }: BacktestSetup) {
     return {
       title: "No data to test on",
       description:
-        "A test replays a rule over past contracts. They are kept in file storage, and this deployment has none. Connect a Blob store to the project on Vercel and deploy again: the history job then adds the finished days by itself.",
+        "A test replays a rule over past contracts. They are kept in file storage, and this server has none. Set DOCUMENTS_BUCKET on the server and restart it: the history job then adds the finished days by itself.",
     }
   if (problem)
     return { title: "The data could not be read", description: problem }
@@ -87,6 +87,7 @@ function dataOf(
           ? `${run.locked ? "the locked weeks, " : ""}${daysWords(first, last)}`
           : undefined,
     },
+    daysRead: traded.map(({ day }) => day),
     result,
     strategy: strategyOf(run.rule, rules),
     missing: run.missing,

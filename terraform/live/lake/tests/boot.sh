@@ -87,6 +87,7 @@ printf '[Service]\nEnvironment=AWS_ACCESS_KEY_ID=made-up AWS_SECRET_ACCESS_KEY=m
 # It would ask Kalshi itself. Its own tests are in apps/lake/reference.
 printf '[Service]\nExecStart=\nExecStart=/usr/bin/sleep infinity\n' >"$work/units/reference.conf"
 printf '[Service]\nReadWritePaths=/s3\n' >"$work/units/door.conf"
+printf '[Service]\nReadWritePaths=/s3\n' >"$work/units/state.conf"
 cat >"$work/units/s3.xml" <<'X'
 <clickhouse><s3><made_up><endpoint>http://127.0.0.1:9100/</endpoint><region>us-east-2</region><use_environment_credentials>true</use_environment_credentials></made_up></s3></clickhouse>
 X
@@ -102,6 +103,7 @@ docker run --detach --name "$name" --privileged --cgroupns=host "${network[@]}" 
   --volume "$s3:/s3" --volume "$work/units/ktrader-made-up.service:/etc/systemd/system/ktrader-made-up.service:ro" \
   --volume "$work/units/clickhouse.conf:/etc/systemd/system/clickhouse-server.service.d/test.conf:ro" \
   --volume "$work/units/door.conf:/etc/systemd/system/ktrader-lake-door.service.d/test.conf:ro" \
+  --volume "$work/units/state.conf:/etc/systemd/system/ktrader-lake-state.service.d/test.conf:ro" \
   --volume "$work/units/reference.conf:/etc/systemd/system/ktrader-lake-reference.service.d/test.conf:ro" \
   ktrader-lake-boot >/dev/null
 for _ in {1..60}; do
@@ -304,7 +306,7 @@ inside systemctl start ktrader-lake
 # The loader for real, on a day and some minutes of made-up frames, and what ../up.mjs asks of the server then.
 inside systemctl stop ktrader-lake
 ask "DROP TABLE lake.quotes"
-inside bash -c "printf 'LAKE_S3=http://127.0.0.1:9100\nLAKE_SINCE=%s\n' $yesterday >>/etc/ktrader/lake.conf"
+inside bash -c "printf 'LAKE_S3=http://127.0.0.1:9100\nLAKE_SINCE=%s\nLAKE_BOTS_SINCE=%s\n' $yesterday $yesterday >>/etc/ktrader/lake.conf"
 docker cp --quiet "$work/units/s3.xml" "$name:/etc/clickhouse-server/config.d/made-up-s3.xml"
 inside chmod 0644 /etc/clickhouse-server/config.d/made-up-s3.xml
 inside systemctl start ktrader-made-up
@@ -365,10 +367,28 @@ all() {
 }
 all
 cat "$work/said"
+# What the app reads of the lake, before and after a day was counted against its raw files.
+# Read on the machine: the file belongs to a user of its own, and nobody else here may open it.
+written() { inside cat /s3/ktrader-documents-123456789012/lake/health.json; }
+told() {
+  inside systemctl start ktrader-lake-state || fail "state.sh failed: $(inside journalctl --unit ktrader-lake-state --lines 10 --no-pager)"
+  written | jq --exit-status "$1" >/dev/null || fail "lake/health.json has to hold $1: $(written)"
+}
+told ".version == 1 and .health.ok and .first == \"$yesterday\" and .loaded[0].day == \"$yesterday\" and .loaded[0].rows > 0"
+# Before three in the morning yesterday is not counted yet, so the test says which day is the newest.
+inside sed -i "s/^newest=.*/newest=$yesterday/" /usr/local/bin/ktrader-lake-days
+inside systemctl start ktrader-lake-days || fail "The count of a day failed: $(inside journalctl --unit ktrader-lake-days --lines 10 --no-pager)"
+told ".counted[0].day == \"$yesterday\" and .counted[0].state == \"verified\""
 # A file of another source, of a day before the tape's, says nothing of how far the loader has come back.
 ask "INSERT INTO lake.loaded_fast (src_key) VALUES ('poly/v1/date=2026-01-01/hour=00/stream=poly-match/1.tsv.zst')"
 [[ $(code verify backlog 2026-01-01)$(code verify backlog 2026-01-01) == 33 ]] || fail "A file of Polymarket's list passed for a backlog that is done."
 ask "ALTER TABLE lake.loaded_fast DROP PARTITION ID '20260101'"
+# A file that is to be sorted again is read by nobody, and the backlog is not done before it is.
+ask "INSERT INTO lake_load.unsorted SELECT src_key FROM lake.loaded_fast"
+[[ $(count author lake.trades_heard) == 0 && $(count judge lake.trades_heard) == 0 ]] || fail "author and judge read rows of files that are to be sorted again."
+[[ $(code verify backlog "$yesterday")$(code verify backlog "$yesterday") == 33 ]] || fail "The backlog passed with files that are to be sorted again."
+ask "TRUNCATE TABLE lake_load.unsorted"
+[[ $(count author lake.trades_heard) =~ ^[1-9][0-9]*$ ]] || fail "author reads no trade after every file is sorted."
 [[ $(code verify list 0) == 1 ]] || fail "Another list than the one that was applied passed."
 [[ $(code verify speed 2026-01-01) == 1 ]] || fail "A day without a trade passed as a fast one."
 [[ $(code verify log "$purpose, the log")  == 1 ]] || fail "A purpose that nobody gave is not in the log."

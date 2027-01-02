@@ -22,6 +22,7 @@ import {
   findSetting,
   validSettings,
 } from "../../../lib/settings/values"
+import { accountOf } from "../../../server/http"
 import { logError, logRefusal } from "../../../server/log"
 
 export interface SettingsTools {
@@ -97,7 +98,7 @@ export async function saveAccount(
       )
     if (!mayUse(tools.viewer, field)) {
       // The route asks for `signed_in` only, so the line of this refusal is written here.
-      logRefusal("not_allowed", tools.viewer.userId)
+      logRefusal("not_allowed", accountOf(tools.viewer))
       return refuse(
         403,
         "not_allowed",
@@ -129,7 +130,7 @@ export async function saveAccount(
   return readAccount({ ...tools, openDb: () => Promise.resolve(db) })
 }
 
-/** Has the watch go by what is saved now. The watch is the owner's, and only the owner has its settings (`needs`). */
+/** Has the watch go by what is saved now. The watch is the super user's, and so are its settings: they need `system`. */
 async function tellWatch(
   { store, viewer }: SettingsTools,
   db: Db

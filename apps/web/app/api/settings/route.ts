@@ -1,18 +1,16 @@
 import { randomUUID } from "node:crypto"
 
-import { getDb, getDocuments } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 
 import { isObject, route } from "../../../server/http"
 import { recorded } from "../../../server/record/account"
+import { storageOf } from "../../../server/storage"
 
 import { readAccount, saveAccount } from "./service"
 import type { SettingsTools } from "./service"
 
 const toolsFor = (viewer: Viewer): SettingsTools => ({
-  viewer,
-  store: getDocuments(),
-  openDb: getDb,
+  ...storageOf(viewer),
   now: () => Date.now(),
 })
 

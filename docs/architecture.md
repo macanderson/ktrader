@@ -17,7 +17,7 @@ flowchart LR
   live["@ktrader/live<br/>one normalized stream"] --> sse["/api/stream"]
   live --> bot["apps/bot<br/>always on, optional"]
   sse --> worker["Browser worker<br/>runs the engine"] --> ui["Pages"]
-  cron["/api/cron/*"] --> store[("Blob + Neon")]
+  cron["/api/cron/*"] --> store[("S3 + Postgres")]
   store --> ui
   bot --> store
   bot -->|orders| K
@@ -30,13 +30,15 @@ flowchart LR
 | `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                                            |
 | `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                                            |
 | `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db                         |
-| `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                                            |
+| `packages/db`           | Storage: Postgres tables, the private store of documents, who is looking              | core                                            |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)                     |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                                            |
+| `packages/charts`       | Draws charts for the agent: in a page, in an isolated report and on paper             | core, ui, capabilities                          |
 | `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                                         |
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, billing, vault                |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db, contracts, vault |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db                   |
+| `apps/gap-scan`         | Groups of contracts that pay more than they cost, watched and tried on paper          | core, kalshi, live, db                          |
 | `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                                         |
 | `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                                           |
 
@@ -637,15 +639,16 @@ Every minute a scheduled job writes a `Prediction` for each contract being
 followed, before the result is known. When a contract settles it writes the
 `Outcome` and a `TierResult` for each order size. Predictions are never edited.
 
-- **Private Blob store**: what was learned, the strategies' results and the last hours of
+- **Private document store**, which these docs also call the Blob store. It is an S3 bucket
+  (`DOCUMENTS_BUCKET`): what was learned, the strategies' results and the last hours of
   the journal. Checked every minute.
 - **Private Blob store, `journal-archive/`**: every prediction since the archive began, one
   file an hour.
 - **Private Blob store, `underlyings/`**: the prices that Kalshi settles its currency, index,
   yield, metal and oil contracts on. For studies: no page and no bot reads them (`docs/jobs.md`,
   "The underlying-values job").
-- **Neon Postgres**: the predictions that pages read, all results and everything
-  personal. Written in batches every 15 minutes, so the database can sleep in between.
+- **Our own Postgres** (`terraform/live/data`): the predictions that pages read, all results and
+  everything personal. The journal is written in batches every 15 minutes.
   Old days of the predictions, size classes and big orders can move to `journal-packed/` in
   the Blob store: `packages/db/src/journal-packed.ts`.
 
@@ -688,8 +691,8 @@ time and keeps nothing (`docs/reports.md`).
 
 The app is for one person: without a source right Kalshi's data may be shown to nobody but the account
 holder (`docs/platform.md`), and the Bot page gives commands to the owner's bot. So the app is locked
-with one secret, `OWNER_ACCESS_KEY`. It is a lock for one owner, not accounts
-for many people. There is no outside service and no table of users.
+with one secret, `OWNER_ACCESS_KEY`, which signs in the owner. A member has a session of another kind, and a tenant of
+their own: `docs/tenants.md`.
 
 **When it is locked.** `lockOf` in `apps/web/lib/owner/lock.ts` decides. The app
 is shut unless something says otherwise, and it does not have to recognise its
@@ -729,6 +732,8 @@ on `localhost`), `SameSite=Lax`, `Path=/`, 30 days. Its value is
 HMAC of a fixed label under the access key, so a new access key signs everybody
 out. Nothing is stored on the server. `POST /api/session/sign-out` ends the
 cookie. One session cannot be ended alone from elsewhere: only a new key does that, and it ends all of them.
+A member's session names them: `v2.<tenant>.<user>.<expiry>.<signature>`, signed under another label of the same key
+(`makeMemberSession`). Each request looks up whether that member still has an account.
 `GET /api/session` says whether the session still stands. The pure
 parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 
@@ -765,20 +770,21 @@ export const GET = route({ feature: "live" }, async ({ viewer }) => ({
 // server/pages/readings.ts. The page: await connection(), then pageReading("news", null).
 news: reading(isNothing, async () => {
   const viewer = await requireViewerPage("live")
-  return viewer && readNews(getDocuments())
+  return viewer && readNews(storageOf(viewer).store)
 }),
 ```
 
-`apps/web/app/api/owner-check.test.ts` fails for a route or a file that reaches storage without
-asking. Some older ones ask only for the owner (`requireOwner`, `requireOwnerPage`): that test
-lists them, and a new one does not join them.
+`apps/web/app/api/owner-check.test.ts` fails for a route that is made in another way, and for a
+file that reaches storage without asking. Some older readers of pages ask only who is signed in
+(`requireUserPage`): that test lists them with the place that asks for the feature, and a new one
+does not join them. `app/api/tenants.test.ts` beside it asks each route as two other people.
 
 **What needs no session:** the sign-in page, `/api/session` and
 `/api/session/sign-out`, Next's built files, the files listed in
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: they are called with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` and
-`/api/jobs/health` need a session or `CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
+`/api/jobs/health` need the owner's session or `CRON_SECRET` (`monitors: true`), so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
 `AGENT_ACCESS_TOKEN` (`docs/agent.md`), and `/api/mcp` also `KTRADER_MCP_TOKEN`, which opens nothing else. `/api/bots/summary` takes a session or
 `KTRADER_WIDGET_TOKEN`, which opens nothing else (`apps/widget/README.md`). The sample gallery under `/kit` does
 not exist on the production site: it answers `404` there, with a session too.
@@ -796,15 +802,14 @@ afterwards (`apps/web/lib/owner/leave.ts`). When there is a lock, the account
 menu has "Sign out". Without JavaScript the menu cannot open, so a plain "Sign
 out" button stands in its place.
 
-`getViewer()` in `packages/db` is unchanged: it says who the owner is, for the
-jobs and the bot. The lock says whether the request at hand comes from them.
+`getViewer()` in `packages/db` says who the owner is, for the jobs and the bot. Who the request at hand comes from
+is for `app/owner.ts` to say, and their storage comes from `server/storage.ts`.
 
 ## Customers
 
-Everything in this document is for one owner. ktrader is becoming a paid product for many customers:
+Most of this document is about the owner's own account. ktrader is becoming a paid product for many customers:
 `docs/platform.md` has the design, the source rights and the launch gates that decide when a customer may see real data.
-Until then the seams for it are `getViewer()`, `can(viewer, feature)` and the `CredentialVault` in `packages/db/src/viewer.ts`:
-who is looking, what they may use and where their keys are is decided there and nowhere else.
+What belongs to whom, and how it is kept apart, is in `docs/tenants.md`.
 
 ## Screens and their frames
 
@@ -844,6 +849,7 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 | `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`        |
 | `/lab/changes`          | Every change to the trading, with its reason and what came of it                           |
 | `/lab/strategies`       | The strategies of the code catalog, and the versions of each on `/lab/strategies/<id>`     |
+| `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                   |
 | `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                             |
 
 `contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as
@@ -1026,6 +1032,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `DATABASE_OWNER_URL`                                  | web      | The login of the deploy step (`packages/db/scripts/README.md`)      |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |
 | `BLOB_READ_WRITE_TOKEN`                               | bot      | The same store, from outside Vercel                                 |
+| `CONTENT_POLICY`                                      | web      | `block` makes the content policy block (`docs/web-on-aws.md`)       |
 | `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store                             |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                                      |
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                                  |

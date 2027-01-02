@@ -8,6 +8,7 @@ import type {
   ChartPoint,
   ChartSeries,
   Hue,
+  Money,
   SeriesAsked,
   Unit,
 } from "@ktrader/capabilities/chart"
@@ -24,6 +25,7 @@ import {
   relativeStrength,
   volatility,
 } from "@ktrader/core/charts/series"
+import { sideOf } from "../../app/bot/side"
 import { BITCOIN, coinOf } from "@ktrader/kalshi/coins"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
 import {
@@ -35,7 +37,11 @@ import {
 
 import { type BotTools, readHistory } from "../../app/api/bot/service"
 import type { Answer } from "../http"
+import { NO_SIGNALS } from "../storage"
 
+import { Missing } from "./chart-missing"
+import { nameOfBot } from "./figure-trades"
+import { drawFigure } from "./figures"
 import { type Context, no, yes } from "./handler"
 import { inCents, inContracts, inDollars, NO_SUCH_COIN } from "./plain"
 
@@ -60,8 +66,8 @@ const UNITS: Record<SeriesAsked["data"], Unit> = {
   ktrader_odds: "cents",
   kalshi_odds: "cents",
   blended_odds: "cents",
-  bot_profit: "dollars",
-  bot_daily_profit: "dollars",
+  bot_profit: "profit",
+  bot_daily_profit: "profit",
 }
 const pricedIn = (one: SeriesAsked): string | null =>
   "coin" in one ? one.coin : null
@@ -70,7 +76,7 @@ const pricedIn = (one: SeriesAsked): string | null =>
 export function unitOf(series: readonly SeriesAsked[]): Unit | null {
   const [first] = series
   if (!first) return null
-  // Two coins, or a coin and a bot's profit, are all in dollars, and no scale fits them both.
+  // Two coins are both in dollars, and no scale fits them both.
   return series.every(
     (one) =>
       UNITS[one.data] === UNITS[first.data] &&
@@ -100,11 +106,11 @@ export function huesOf(
   })
 }
 
-/** "Profit on paper", or "Profit of Bitcoin hourly". */
-const ofBot = ({ name, viewer }: BotTools): string =>
-  name !== undefined
-    ? `of ${name}`
-    : viewer.side === "real"
+/** "Profit on paper", or "Profit of Bitcoin hourly, paper": whose money it is stands in every name. */
+const ofBot = (bot: BotTools): string =>
+  bot.name !== undefined
+    ? `of ${nameOfBot(bot)}`
+    : sideOf(bot.viewer) === "real"
       ? "with real money"
       : "on paper"
 const ODDS = {
@@ -144,25 +150,86 @@ type Drawn = ChartSeries extends infer One
     : never
   : never
 
-/** Something about the data that the owner should know, said once. */
-class Missing extends Error {}
+/** Whether a chart has nothing at all to show. */
+const isBlank = (one: ChartSeries): boolean => {
+  switch (one.style) {
+    case "candles":
+      return one.bars.length === 0
+    case "line":
+    case "steps":
+    case "area":
+    case "columns":
+      return one.points.length === 0
+    case "dots":
+      return one.dots.length === 0
+    case "bins":
+      return one.bins.length === 0
+    case "bars":
+    case "joined":
+      return one.values.every((value) => value === null)
+    case "cells":
+      return one.values.every((row) => row.every((value) => value === null))
+  }
+}
 
+/** A chart over time has panes, and every other kind a figure. */
 export async function buildChart(
   asked: ChartAsked,
-  { tools }: Context
+  context: Context
 ): Promise<Answer<Chart>> {
+  const { figure, panes } = asked
+  if ((figure === undefined) === (panes.length === 0))
+    return no(
+      400,
+      "bad_input",
+      "Send either panes, for a chart over time, or figure, for the other kinds."
+    )
+  try {
+    const sources = new Set<string>()
+    const drawn =
+      figure === undefined
+        ? await drawPanes(asked, context, sources)
+        : await drawFigure(figure, context.tools, sources)
+    if (drawn.panes.every(({ series }) => series.every(isBlank)))
+      return no(
+        404,
+        "no_data",
+        figure === undefined
+          ? "There is nothing to draw for this time. Check the ticker, or go further back."
+          : "There is nothing to draw for this yet."
+      )
+    return yes({
+      title: asked.title,
+      note: asked.note ?? null,
+      ...drawn,
+      sources: [...sources],
+      ts: context.tools.now(),
+    })
+  } catch (error) {
+    if (error instanceof Missing)
+      return error.isAsked
+        ? no(400, "bad_input", error.message)
+        : no(409, "no_data", error.message)
+    throw error
+  }
+}
+
+async function drawPanes(
+  asked: ChartAsked,
+  { tools }: Context,
+  sources: Set<string>
+): Promise<Pick<Chart, "panes" | "money">> {
   const now = tools.now()
   const units = asked.panes.map(({ series }) => unitOf(series))
   const odd = units.indexOf(null)
   if (odd !== -1)
-    return no(
-      400,
-      "mixed_units",
-      `Pane ${odd + 1} mixes data that has no common scale. Give each its own pane.`
+    throw new Missing(
+      `Pane ${odd + 1} mixes data that has no common scale. Give each its own pane.`,
+      true
     )
   const barMinutes = asked.barMinutes ?? barMinutesFor(asked.minutes)
   const from = now - asked.minutes * MINUTE
-  const sources = new Set<string>()
+  const money = new Set<Money>()
 
   const coinBars = once(async (id: string) => {
     const coin = coinOf(id)
@@ -205,8 +272,10 @@ export async function buildChart(
     sources.add("Odds: ktrader's own journal, once a minute.")
     if (asked.minutes > ODDS_BACK)
       sources.add("Odds go back 8 hours here. Older ones are in the journal.")
+    const from = await tools.signals()
+    if (!from) throw new Missing(NO_SIGNALS)
     const { entries } = await loadRecentJournal(
-      tools.store,
+      from.store,
       now,
       "agent",
       Math.min(asked.minutes, ODDS_BACK)
@@ -233,6 +302,7 @@ export async function buildChart(
     if (run !== null && orders.runId !== run)
       throw new Missing(`There is no run called ${run} among the newest runs.`)
     const words = ofBot(found.value)
+    money.add(sideOf(found.value.viewer))
     sources.add(`Profit: the bot's own books ${words}, after fees.`)
     return { books: orders.equity, words }
   })
@@ -410,49 +480,25 @@ export async function buildChart(
     }
   }
 
-  try {
-    const panes = await Promise.all(
-      asked.panes.map(async ({ series, levels }, index) => ({
-        unit: units[index] ?? "index",
-        series: (await Promise.all(series.map(draw))).flatMap((lines, place) =>
-          // The three lines of a band are one thing and share a colour.
-          lines.map((line): ChartSeries => ({
-            ...line,
-            hue: huesOf(series)[place] ?? "main",
-          }))
-        ),
-        // Where a reading counts as high or low by custom.
-        levels:
-          levels.length === 0 && series[0]?.data === "coin_rsi"
-            ? [
-                { value: 70, label: "High" },
-                { value: 30, label: "Low" },
-              ]
-            : levels,
-      }))
-    )
-    const isEmpty = panes.every(({ series }) =>
-      series.every((one) =>
-        one.style === "candles"
-          ? one.bars.length === 0
-          : one.points.length === 0
-      )
-    )
-    if (isEmpty)
-      return no(
-        404,
-        "no_data",
-        "There is nothing to draw for this time. Check the ticker, or go further back."
-      )
-    return yes({
-      title: asked.title,
-      note: asked.note ?? null,
-      panes,
-      sources: [...sources],
-      ts: now,
-    })
-  } catch (error) {
-    if (error instanceof Missing) return no(409, "no_data", error.message)
-    throw error
-  }
+  const panes = await Promise.all(
+    asked.panes.map(async ({ series, levels }, index) => ({
+      unit: units[index] ?? "index",
+      series: (await Promise.all(series.map(draw))).flatMap((lines, place) =>
+        // The three lines of a band are one thing and share a colour.
+        lines.map((line): ChartSeries => ({
+          ...line,
+          hue: huesOf(series)[place] ?? "main",
+        }))
+      ),
+      // Where a reading counts as high or low by custom.
+      levels:
+        levels.length === 0 && series[0]?.data === "coin_rsi"
+          ? [
+              { value: 70, label: "High" },
+              { value: 30, label: "Low" },
+            ]
+          : levels,
+    }))
+  )
+  return { panes, ...(money.size > 0 && { money: [...money] }) }
 }

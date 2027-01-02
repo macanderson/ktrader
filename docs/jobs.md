@@ -18,6 +18,7 @@ with its report.
 | `/api/cron/books`             | at 18 past every hour  | 800 s | Compares each finished day of all bots with Kalshi       |
 | `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days  |
 | `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test      |
+| `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake             |
 | `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days   |
 | `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since       |
 | `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm         |
@@ -43,7 +44,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
     job: string
     startedTs: number
     tookMs: number
-    /** "file_storage" (the Blob store) or "database" (Neon), when not connected. */
+    /** "file_storage" (the document store) or "database" (Postgres), when not connected. */
     missing: Missing[]
     /** What it did. Each job has its own fields. */
     did: Did
@@ -67,6 +68,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   | shepherd          | the last wake ended without a report, until one ends with it                                     |
   | books             | the books with real money, those on paper or the cash could not be compared                      |
   | track             | the database or the store did not answer                                                         |
+  | bot-records       | the database or the store did not answer, or the list of the bots is damaged                     |
   | scores            | something went wrong before a single strategy or setup was tested                                |
   | watch             | a sign could not be fed, also when others were                                                   |
   | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
@@ -91,7 +93,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
 
 - **Nothing has to be connected.** Without the Blob store the minute and news jobs
   keep what they write in memory, where it lasts as long as the process. The
-  others read nothing and say so. Without Neon the journal waits in the Blob
+  others read nothing and say so. Without Postgres the journal waits in the Blob
   store. Without Kalshi a job reports the problem and the next run carries on.
 - **Twice at once, or again after a crash.** Every row has a natural key and the
   first one written stands. State documents are changed with compare-and-swap.
@@ -135,14 +137,14 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   job. A run that Vercel kills is in neither. Not counted are the
   live prices of a page and of the minute job's desk, the exchange's state and schedule that the
   news job reads, and the check of the key (`kalshi_check`).
-- **Neon.** Six jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
+- **Postgres.** Seven jobs touch it by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, the books job two minutes later, and the watch job four minutes after
-  the copy, twice an hour, while Neon is still awake. The watch asks it only when a round of a bot
+  the copy, twice an hour. The watch asks it only when a round of a bot
   has closed since. The track job reads the bots' runs and trades at minute 31 of every hour, a
-  minute after the copy of the half hour. The scores job reads which runs were deleted
+  minute after the copy of the half hour. The bot-records job asks which runs were deleted two minutes later. The scores job reads which runs were deleted
   (`book-offers.ts`), at minutes 27 and 57, but only when a test is due. Those are the minutes right
-  before a copy. The shepherd can read it too while it is awake, through the capabilities.
+  before a copy. The shepherd can read it too, through the capabilities.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
   `packages/live/src/bars.ts`. Kalshi's weekly maintenance takes two. Learning waits
   that long for a market that Kalshi lists without a result, and one hour for one
@@ -266,7 +268,7 @@ The engine runs with a bankroll of $1,000 and a tenth of the Kelly stake, so tha
 
 `runNews` in `jobs/news.ts`. It runs `pollNews` every minute and `loadCalendar`
 every six hours, or every hour while one of the offices did not answer. New
-headlines go into the journal first (`recordMinute`, so they reach Neon with the
+headlines go into the journal first (`recordMinute`, so they reach Postgres with the
 next flush). Then the page's document is replaced. When nothing changed, nothing is
 written.
 
@@ -549,9 +551,9 @@ and then the gap signs. It changes nothing that a bot reads, and an alarm stops 
 **The signs that read the bots** (`feedResults` in `jobs/watch-results.ts`):
 
 - **What it reads.** Each bot's signal log from the line that the last run came to, the rules
-  of its runs from Neon, and from Kalshi how the markets ended. A run without a closed round
+  of its runs from Postgres, and from Kalshi how the markets ended. A run without a closed round
   that is new asks neither. `result-signs.ts` says when a round is taken, and once.
-- **When something does not answer.** While Neon or Kalshi is away, no round is taken and the run
+- **When something does not answer.** While Postgres or Kalshi is away, no round is taken and the run
   has failed: the next one finds the same rounds. Without a database the report names it in
   `missing`, and that is no failure. When the time is up, the rounds whose results are in are
   taken, oldest first, and the run is `behind`.
@@ -732,17 +734,17 @@ past the oldest minute of the journal that is not in the database yet. It sees t
 contracts that have a prediction in the database (see "What is stored where").
 
 **Room in the database.** Then it moves the days of the journal that are older than
-`JOURNAL_KEEP_DAYS` out of Neon, the oldest first: the `predictions`, `tier_results` and
+`JOURNAL_KEEP_DAYS` out of Postgres, the oldest first: the `predictions`, `tier_results` and
 `whale_orders` of one UTC day become one file in `journal-packed/`, and `packed_days` says
-so. Without that setting every row stays in Neon. `packages/db/src/journal-packed.ts` says
+so. Without that setting every row stays in Postgres. `packages/db/src/journal-packed.ts` says
 how no row is lost and how the readers join both. `did.packed` in the answer names the days
 that were moved. When it cannot make room, the job has failed and says why.
 
-- **When to set it.** Neon does not get smaller, it only fills the space again. So set it
+- **When to set it.** Postgres does not get smaller, it only fills the space again. So set it
   long before the 70%: with 32 the three tables stop growing after about a month. Where it
   came too late, the copying stays stopped although there is room. After the job has moved
   the old days, `vacuum full` of the three tables, by hand as their owner, gives their space
-  back to Neon.
+  back to the disk.
 - **What still grows:** `outcomes`, `news_items`, the calls to buy in `predictions`, and
   everything of the bots: `bot_equity` gets a row a minute for each run, besides the orders
   and fills. The results stay because the bots' trades of all time are counted with them, and
@@ -883,6 +885,19 @@ There is one Blob store, so the archive is not a second copy of anything else.
 Kalshi's data is for the owner's own use: the store is private and nothing in it
 may be shown to anyone else.
 
+## The bot-records job
+
+`runBotRecords` in `jobs/bot-records.ts` copies each line of the bots' signal logs, what became of each turn and
+the notes for studies into hourly files, which the lake loads as its table `bot_log` (`apps/lake/sql/bot_log.sql`). So a question can join an order with the order book of its moment.
+
+- **A copy.** The bots' own documents stay what counts, and no bot reads the copy. Remove `lake/bots.json` and the
+  next run makes every file again, the same.
+- **An hour late.** An hour is copied once it is over, and looked at again for two more hours. What a bot could
+  save only later goes into the first hour that is still open.
+- **Deleted runs.** They are left out, and taken out of files that hold them already ("Run data" in `AGENTS.md`). The
+  lake then loads those files again. So without the database nothing is copied.
+- **Sealed days.** Each record names its market, and the lake keeps it shut as it does any other row of that market.
+
 ## The underlying-values job
 
 `runUnderlyingValues` in `jobs/underlying-values.ts`. Kalshi settles its contracts on
@@ -1006,7 +1021,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, books, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, books, bot-records, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -1084,9 +1099,9 @@ Private Blob store. Every document is JSON unless said otherwise.
 | ------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `journal/<yyyy-mm-dd>/<hh-mm>.json`         | minute, news             | `Minute` (`@ktrader/db`): the rows of one minute. Kept 8 hours                                                                                   |
 | `journal-archive/<day>/<hh>.json.gz`        | minute                   | Every minute of one hour, gzip (`readArchivedHour`). Kept for good                                                                               |
-| `journal-packed/<day>.json.gz`              | repair                   | The rows of one old UTC day that are no longer in Neon, gzip (`PackedDay`). Kept for good, the only copy in this form                            |
-| `journal-progress.json`                     | minute                   | Which minutes are in Neon, and how full it is (`readJournalState`)                                                                               |
-| `journal-payouts.json`                      | minute                   | What markets paid that settled between yes and no, until Neon has it                                                                             |
+| `journal-packed/<day>.json.gz`              | repair                   | The rows of one old UTC day that are no longer in Postgres, gzip (`PackedDay`). Kept for good, the only copy in this form                        |
+| `journal-progress.json`                     | minute                   | Which minutes are in Postgres, and how full it is (`readJournalState`)                                                                           |
+| `journal-payouts.json`                      | minute                   | What markets paid that settled between yes and no, until Postgres has it                                                                         |
 | `journal-damaged/<day>/<hh-mm>.json`        | minute                   | Minutes that could not be copied. Removed after 30 days                                                                                          |
 | `jobs/minute.json`                          | minute                   | `ResultsState`: events waiting for a result, order sizes by series, and what was given up in the last day                                        |
 | `jobs/tapes/<ticker>/<to>-<from>.json`      | minute                   | Trades of a contract that is not counted yet. Removed once it is                                                                                 |
@@ -1101,6 +1116,9 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/scores/offers.json`    | scores                   | What the best price offered at the newest signals of the bots, by series, each with its runs. Read it with `readOffers`                          |
 | `strategies/<userId>/deleted.json`          | the owner                | What the owner deleted from the lists. The Strategies page and two capabilities write it, no job reads it (`apps/web/app/strategies/deleted.ts`) |
 | `strategies/<userId>/track/<month>.json`    | track                    | `TrackMonth`: `{ lines }`, a `TrackLine` for each bot, strategy, series and day with a trade. Read it with `readTrack`                           |
+| `lake/v1/date=…/hour=…/stream=bots/*`       | bot-records              | One hour of all bots' records, zstd, in the recorders' line format. `apps/lake/sql/bot_frames.sql` reads it                                      |
+| `lake/bots.json`                            | bot-records              | How far the copy has come: `Copied` in `jobs/bot-records.ts`                                                                                     |
+| `lake/health.json`                          | the lake's server        | How the lake is, for `system_health`: `terraform/live/lake/server/state.sh`                                                                      |
 | `news/latest.json`                          | news                     | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                                           |
 | `jobs/news.json`                            | news                     | What the poller remembers between runs                                                                                                           |
 | `news/days/<yyyy-mm-dd>.json`               | news                     | `NewsDay`: `{ readings: { ts, events }[] }`, what the calendar said of the day and from when. Never removed                                      |
@@ -1136,7 +1154,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `agent/<userId>/shepherd/wakes/<name>.json` | shepherd                 | `ShepherdWake`: why it woke, what it knew and asked, its report and its cost. The newest name comes first. Never removed                         |
 | `jobs/leases/shepherd.json`                 | shepherd                 | `{ holder, until }`: which run is awake right now                                                                                                |
 
-Neon Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
+Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.
 
 | Table            | Rows                                            |
@@ -1160,16 +1178,16 @@ the calls. The Blob store has all of them, in `journal-archive/`.
 `flushJournal` stops copying when the database holds `JOURNAL_LIMIT_MB` (900 when it is
 not set) and reports `database_full`. Then the minutes wait in the Blob store and the
 minute job answers `500` each time it tries. From 70% on every copy says so in the
-minute job's `problems`, and `/api/jobs/health` answers `503`. 900 is below
-the 1 GB of Neon's free plan, so that the bots can still write their runs when the journal
-may not. That holds for a while only: the tables of the bots grow without an end, and at 1 GB
-Neon refuses their rows too. A bot then goes on trading and keeps the newest 2,000 rows of
+minute job's `problems`, and `/api/jobs/health` answers `503`. The limit is below
+what the disk holds, so that the bots can still write their runs when the journal
+may not. That holds for a while only: the tables of the bots grow without an end, and a full disk
+refuses their rows too. A bot then goes on trading and keeps the newest 2,000 rows of
 each kind for later (`MOST_UNSAVED` in `apps/bot/src/trader.ts`), and what is older is missing in its
 history. Learning and trading do not read these tables: they go on. "The repair job" says how
 to make room.
 
-900 is for Neon. Our own Postgres (`terraform/live/data`) has a disk that holds far more, and an alarm
-when that disk is 80% full (`server/health.sh`). A backend that writes there needs `JOURNAL_LIMIT_MB`
+900 is for a small database. Our own (`terraform/live/data`) has a disk that holds far more, and an alarm
+when that disk is 80% full (`server/health.sh`). The backend needs `JOURNAL_LIMIT_MB`
 set, or the journal stops at 900 MB with almost all of the disk free. `50000` leaves the warning, at 70%
 of it, well before the disk's alarm.
 
@@ -1180,16 +1198,16 @@ plain functions, ready for a GET handler or a server component. A page or handle
 that uses one has to `await connection()` first.
 
 A reader that takes `store` (`getDocuments()`) reads the Blob store. A reader that
-takes `db` (`getDb()`, null when there is none) reads Neon: keep its answer for a
+takes `db` (`getDb()`, null when there is none) reads Postgres: keep its answer for a
 quarter of an hour, the data does not change faster. One that takes both reads old days
 from the Blob store, where the repair job put them. It asks the Blob store for nothing that
-Neon still has, so while that is down only old days are missing.
+Postgres still has, so while that is down only old days are missing.
 
 - The sums of a page go back 30 days and open no file.
 - A page of a list opens the file of each day that it reaches into: none for the newest page.
 - The list of the calls to buy opens none, however far it goes back.
 - A new list with a filter that few rows pass would open the files of every day. Keep its rows
-  in Neon as the calls are (`LEAVES`), or end a page early, as `listPredictions` does for chosen
+  in Postgres as the calls are (`LEAVES`), or end a page early, as `listPredictions` does for chosen
   series (`MOST_OPENED`): the page may be empty then and still have a next one.
 
 | Reader                                            | For                | Reads | Returns                                                                                |
@@ -1223,7 +1241,7 @@ Notes for whoever wires a page:
   for another moment, `days` for another stretch (30 by default) and `entries` for
   which predictions to list. In the scores and the calibration the predictions about
   one event (a window, or all price levels of an hour) count as one result between
-  them (`Resolved.weight`); `n` and `scored` count predictions. For the newest minutes, which Neon does not have yet,
+  them (`Resolved.weight`); `n` and `scored` count predictions. For the newest minutes, which Postgres does not have yet,
   add `loadRecentJournal`.
 - **Flow.** `sumTiers` (in `packages/db/src/tier-totals.ts`) adds a size class
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
@@ -1269,7 +1287,7 @@ Notes for whoever wires a page:
   when, for the page to say it. A page that keeps an answer must keep it by the
   `now` it was read for: Flow keeps one per quarter of an hour
   (`apps/web/app/flow/kept.ts`).
-- **The sealed weeks in Neon.** The journal's rows of the sealed weeks are in
+- **The sealed weeks in Postgres.** The journal's rows of the sealed weeks are in
   Postgres like any others. `listPredictions`, `sumTiers`, `listTierDays` and
   `listWhaleOrders` take `leftOut`: by series, the moment after which its markets
   are left out (`packages/db/src/left-out.ts`). `sealedSeries(now, caller)` in
@@ -1282,22 +1300,22 @@ Notes for whoever wires a page:
 
 ## Settings
 
-| Variable                                  | Needed for                                                                                         |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `CRON_SECRET`                             | Every job. Vercel sends it by itself once it is set                                                |
-| `KTRADER_JOBS`                            | Which jobs this server runs. All when not set                                                      |
-| `BLOB_STORE_ID`                           | Everything the jobs keep                                                                           |
-| `DOCUMENTS_BUCKET`, `AWS_REGION`          | The same in an S3 bucket, in place of the Blob store                                               |
-| `DATABASE_URL`                            | The permanent journal, with the login `ktrader_runtime` (`packages/db/scripts/README.md`)          |
-| `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set                                                    |
-| `JOURNAL_KEEP_DAYS`                       | How many days of the journal stay in Neon, at least 31. Not set: all of them. See "The repair job" |
-| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled                                             |
-|                                           | The books job, once a bot has traded with real money                                               |
-| `KALSHI_TRADE_SUBACCOUNT`                 | The books job, for a bot that does not name its own                                                |
-| `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md`                                             |
-| `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"                                                |
-| `SHEPHERD_WAKE_LIMIT_USD`                 | The shepherd, see "The shepherd's job"                                                             |
-| `SHEPHERD_RESEARCH_HOURS`                 | Its research around the clock, see the same                                                        |
+| Variable                                  | Needed for                                                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `CRON_SECRET`                             | Every job. Vercel sends it by itself once it is set                                                    |
+| `KTRADER_JOBS`                            | Which jobs this server runs. All when not set                                                          |
+| `BLOB_STORE_ID`                           | Everything the jobs keep                                                                               |
+| `DOCUMENTS_BUCKET`, `AWS_REGION`          | The same in an S3 bucket, in place of the Blob store                                                   |
+| `DATABASE_URL`                            | The permanent journal, with the login `ktrader_runtime` (`packages/db/scripts/README.md`)              |
+| `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set                                                        |
+| `JOURNAL_KEEP_DAYS`                       | How many days of the journal stay in Postgres, at least 31. Not set: all of them. See "The repair job" |
+| `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled                                                 |
+|                                           | The books job, once a bot has traded with real money                                                   |
+| `KALSHI_TRADE_SUBACCOUNT`                 | The books job, for a bot that does not name its own                                                    |
+| `RECORDER_*`                              | The record and pack jobs: `docs/recorder-on-vercel.md`                                                 |
+| `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"                                                    |
+| `SHEPHERD_WAKE_LIMIT_USD`                 | The shepherd, see "The shepherd's job"                                                                 |
+| `SHEPHERD_RESEARCH_HOURS`                 | Its research around the clock, see the same                                                            |
 
 To run a job by hand:
 

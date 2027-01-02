@@ -3,7 +3,6 @@
 import { DEFAULT_ACCOUNT, FAIR_SCORE, GOOD_SCORE } from "@ktrader/core/account"
 import { Button } from "@ktrader/ui/components/button"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
-import { Folded } from "@ktrader/ui/kit/folded"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { Segmented } from "@ktrader/ui/kit/segmented"
 import { plainDollars } from "@ktrader/ui/lib/format"
@@ -175,15 +174,11 @@ export function StrategiesView({
         scores={scores}
       />
       <Own rows={own} />
-      {proposals.length > 0 && (
-        <Folded title={`Suggestions (${proposals.length})`}>
-          <Proposals
-            proposals={proposals}
-            paperRunEnds={paperRunEnds}
-            scores={scores}
-          />
-        </Folded>
-      )}
+      <Proposals
+        proposals={proposals}
+        paperRunEnds={paperRunEnds}
+        scores={scores}
+      />
       <NoProposals noProposals={noProposals} proposals={proposals} />
       <DeletedStrategies rows={deleted} deleting={deleting} />
       <DeletingBar rows={[...listed]} deleting={deleting} />

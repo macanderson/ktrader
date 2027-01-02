@@ -1,13 +1,14 @@
 /**
- * The statement of the owner's account at Kalshi for a choice of days: reads the ledger
+ * The statement of a tenant's account at Kalshi for a choice of days: reads the ledger
  * (`ledger.ts`), keeps it for a minute, and lets `statementOf` of the core count.
  *
  * The ledger is the same for every choice, so a change of the days or of an option asks
- * Kalshi nothing while the minute lasts. It is kept in this process alone.
+ * Kalshi nothing while the minute lasts. It is kept in this process alone, for each tenant.
  */
 import { newYorkDay } from "@ktrader/core"
 import { statementOf } from "@ktrader/core/records/statement"
 import type { AccountLedger } from "@ktrader/core/records/statement-cash"
+import { isSuperUser, tenantOf } from "@ktrader/db"
 import type { Db, Viewer } from "@ktrader/db"
 import { listBookedOrders } from "@ktrader/db/books-check"
 import { openAccount } from "@ktrader/live/jobs/books-account"
@@ -30,8 +31,8 @@ export interface StatementTools {
   /** The database, or null when none is connected. */
   openDb: () => Promise<Db | null>
   now: () => number
-  /** The read key of this deployment. */
-  readKey: () => Promise<ReadKey>
+  /** The read key of `viewer`'s tenant: `readKeyOf` of `server/read-key.ts`. */
+  key: () => Promise<ReadKey>
   /** A ledger to show in place of the account's, for a browser test. */
   sample?: AccountLedger
 }
@@ -40,18 +41,26 @@ type Read =
   | { ledger: AccountLedger; readTs: number }
   | { state: "no_key"; problem: string }
 
-let kept: { userId: string; ts: number; read: Promise<Read> } | null = null
+/** By tenant: a ledger is never shown to another. */
+const kept = new Map<string, { ts: number; read: Promise<Read> }>()
 
 /** For tests: the next reading asks Kalshi again. */
-export const forgetLedger = (): void => void (kept = null)
+export const forgetLedger = (): void => kept.clear()
+
+const NOT_CONNECTED =
+  "Your account at Kalshi is not connected to ktrader, so there is no statement of it."
 
 async function readNow({
   viewer,
   openDb,
   now,
-  readKey,
+  key,
 }: StatementTools): Promise<Read> {
-  const account = openAccount(await readKey(), process.env)
+  const found = await key()
+  // What `openAccount` says then is for whoever sets the keys of this deployment.
+  if (!found.credentials && !isSuperUser(viewer))
+    return { state: "no_key", problem: NOT_CONNECTED }
+  const account = openAccount(found, process.env)
   if ("problem" in account) return { state: "no_key", problem: account.problem }
   const ledger = await readLedger({
     account: account.rest,
@@ -69,13 +78,16 @@ async function readNow({
 function readKept(tools: StatementTools): Promise<Read> {
   const { viewer, now, sample } = tools
   if (sample) return Promise.resolve({ ledger: sample, readTs: now() })
-  if (kept?.userId === viewer.userId && now() - kept.ts < KEPT_MS)
-    return kept.read
+  const tenant = tenantOf(viewer)
+  for (const [whose, { ts }] of kept)
+    if (now() - ts >= KEPT_MS) kept.delete(whose)
+  const last = kept.get(tenant)
+  if (last) return last.read
   const read = readNow(tools)
-  kept = { userId: viewer.userId, ts: now(), read }
+  kept.set(tenant, { ts: now(), read })
   // A reading that failed or found no key is not kept: the next one tries again.
   const forget = (): void => {
-    if (kept?.read === read) kept = null
+    if (kept.get(tenant)?.read === read) kept.delete(tenant)
   }
   read.then((found) => "state" in found && forget(), forget)
   return read

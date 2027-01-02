@@ -10,20 +10,15 @@
 import { randomUUID } from "node:crypto"
 
 import { isBotId } from "@ktrader/core/bots/list"
-import {
-  getDb,
-  getDocuments,
-  getViewer,
-  ownerOfBot,
-  readBotList,
-} from "@ktrader/db"
+import { ownerOfBot, readBotList } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 import { cookies } from "next/headers"
 
 import { askedBot, type BotSide } from "../../bot/side"
 import { SAMPLE_COOKIE, samplesAllowed } from "../../journal/sources"
-import { requireOwnerPage } from "../../owner"
+import { requireUserPage } from "../../owner"
 
+import { storageOf } from "../../../server/storage"
 import { NO_SUCH_BOT } from "../../bot/words"
 import type { Answer, BotTools } from "./service"
 
@@ -55,15 +50,15 @@ export const deployedCommit = (
 
 /**
  * The storage for the request at hand, and which of the two bots from before the list it
- * is about. A route passes on whom it let in. A page passes nobody, and then only the owner gets it: anybody else is sent to the
- * sign-in page. Call `await connection()` first in a page. Only `openTools` of the
- * capabilities makes an agent of who asks.
+ * is about. A route passes on whom it let in. A page passes nobody, and then it is whoever is
+ * signed in: anybody else is sent to the sign-in page. Call `await connection()` first in a
+ * page. Only `openTools` of the capabilities makes an agent of who asks.
  */
 export async function botTools(
   side: BotSide,
   knownViewer?: Viewer
 ): Promise<BotTools> {
-  if (!knownViewer) await requireOwnerPage()
+  const who = knownViewer ?? (await requireUserPage())
   const sample = samplesAllowed()
     ? ((await cookies()).get(SAMPLE_COOKIE)?.value ?? null)
     : null
@@ -72,12 +67,13 @@ export async function botTools(
     const { sampleBotTools } = await import("../../../e2e/bot-samples")
     return sampleBotTools(sample, side)
   }
+  const { store, openDb } = storageOf(who)
   return {
     sample: null,
-    viewer: { ...(knownViewer ?? (await getViewer())), side },
+    viewer: { ...who, side },
     caller: "person",
-    store: getDocuments(),
-    openDb: getDb,
+    store,
+    openDb,
     commit: deployedCommit(),
     now: () => Date.now(),
     newId: randomUUID,

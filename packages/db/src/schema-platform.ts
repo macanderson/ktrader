@@ -91,6 +91,67 @@ export const members = ktrader.table(
   ]
 )
 
+/**
+ * What a user is called and where their mail goes. Apart from `users`, which the login of
+ * the app reads without naming a tenant. An address belongs to one user of one tenant.
+ */
+export const userProfiles = ktrader.table(
+  "user_profiles",
+  {
+    accountId: accountId(),
+    userId: text("user_id").notNull(),
+    /** In lower case, so that one address is one user. Null until somebody gives it. */
+    email: text("email"),
+    firstName: text("first_name").notNull(),
+    lastName: text("last_name").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.userId] }),
+    foreignKey({
+      name: "user_profiles_member",
+      columns: [t.accountId, t.userId],
+      foreignColumns: [members.accountId, members.userId],
+    }).onDelete("cascade"),
+    uniqueIndex("user_profiles_email").on(t.email),
+    check(
+      "user_profiles_email_form",
+      sql`${t.email} = lower(${t.email}) and ${t.email} ~ '^[^[:space:]@]+@[^[:space:]@]+$'`
+    ),
+    ...ownedBy(t.accountId),
+  ]
+)
+
+/**
+ * Which version of a strategy the super user gave to which user. A tenant reads its own
+ * rows, and only an operator writes one. No row means no: nothing is shared by itself.
+ */
+export const strategyShares = ktrader.table(
+  "strategy_shares",
+  {
+    /** The tenant that it is given to. */
+    accountId: accountId(),
+    userId: text("user_id").notNull(),
+    /** As `CatalogVersion.id` and `strategy_versions.id` have it: `name@1`. */
+    versionId: text("version_id").notNull(),
+    sharedTs: moment("shared_ts").notNull(),
+    /** Null while the user may use it. */
+    endedTs: moment("ended_ts"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.userId, t.versionId] }),
+    foreignKey({
+      name: "strategy_shares_member",
+      columns: [t.accountId, t.userId],
+      foreignColumns: [members.accountId, members.userId],
+    }).onDelete("cascade"),
+    check(
+      "strategy_shares_version",
+      sql`${t.versionId} ~ '^[^@]+@[1-9][0-9]*$'`
+    ),
+    ...ownedBy(t.accountId),
+  ]
+)
+
 /** Who agreed to which version of which document. Only added to. */
 export const consents = ktrader.table(
   "consents",

@@ -477,7 +477,11 @@ describe("a change of the list", () => {
 
   it("is refused for an account that has no bot", async () => {
     const tools = await bench()
-    const viewer = { ...tools.viewer, role: "member" as const }
+    const viewer = {
+      ...tools.viewer,
+      role: "member" as const,
+      accountId: "someones",
+    }
     expect((await refusal({ ...tools, viewer }, PAPER))[0]).toBe(403)
   })
 })

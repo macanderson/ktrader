@@ -94,7 +94,7 @@ export const shownWhen = (condition: SQL) => [
 /** The one account there was before there were accounts. The rows from that time belong to it. */
 export const OWNER_ACCOUNT = "owner"
 
-/** A customer. Everything a customer has points here. */
+/** A tenant: a customer, or the owner. Everything that a tenant has points here. */
 export const accounts = ktrader.table(
   "accounts",
   {
@@ -115,7 +115,10 @@ export const accounts = ktrader.table(
   ]
 )
 
-/** Somebody who owns things. Holds no name, address or anything else about them. */
+/**
+ * Somebody who signs in. Holds no name or address: `user_profiles` does. `owner` is the
+ * super user, and there is one. What somebody is in their own tenant is in `members`.
+ */
 export const users = ktrader.table(
   "users",
   {
@@ -130,6 +133,11 @@ export const users = ktrader.table(
       owner: true,
       member: true,
     }),
+    // `tenantOf` counts on it: nobody else can be made the super user, by mistake or otherwise.
+    check(
+      "users_one_super_user",
+      sql`${t.role} <> 'owner' or ${t.id} = 'owner'`
+    ),
     ...shownWhen(
       sql`exists (select 1 from ktrader.members m where m.user_id = ${t.id} and m.account_id = ${currentAccount})`
     ),

@@ -28,6 +28,8 @@ const (
 	lakeBucket = "made-up-lake"
 	// Where every source but the tape has its files.
 	marketBucket = "made-up-market"
+	// What our own bots wrote down.
+	documentsBucket = "made-up-documents"
 	// The first line of every file in ../testdata was received then: 1 January 2030, 00:00 UTC.
 	testdataStart = uint64(1893456000000000000)
 )
@@ -62,9 +64,10 @@ func newWorld(t *testing.T) *world {
 	address := startClickHouse(t, s3.URL)
 	return &world{t: t, s3: s3, seal: madeUpSeal, only: []string{"tape"},
 		clock: time.Unix(0, int64(testdataStart)).UTC().Add(2*time.Hour + 10*time.Minute),
-		set: settings{clickhouseURL: address, user: "loader", password: "made-up", lakeBucket: lakeBucket, tapeBucket: rawBucket, marketBucket: marketBucket,
+		set: settings{clickhouseURL: address, user: "loader", password: "made-up", lakeBucket: lakeBucket, tapeBucket: rawBucket, marketBucket: marketBucket, documentsBucket: documentsBucket,
 			region: "made-up", s3: s3.URL, nodes: []string{"a", "b"}, since: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
 			pastSince: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
+			botsSince: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
 			workers:   1, fastDays: 92, fastBookDays: 14}}
 }
 
@@ -93,7 +96,7 @@ func everything(ctx context.Context, l *loader) (worked bool, err error) {
 			first = l.set.pastSince
 		}
 		for day := l.today(); !day.Before(first); day = day.AddDate(0, 0, -1) {
-			did, failures, err := l.pass(ctx, scope{day, -1})
+			did, failures, err := l.pass(ctx, scope{day: day, hour: -1})
 			if err != nil {
 				return worked, err
 			}
@@ -191,8 +194,8 @@ func (w *world) putAs(node, stream string, minute int, end string, body []byte) 
 func (w *world) putOn(days int, node, stream string, minute int, end string, body []byte) rawFile {
 	w.t.Helper()
 	ns := testdataStart + uint64(time.Duration(days)*24*time.Hour+time.Duration(minute)*time.Minute) + 7
-	day := time.Unix(0, int64(ns)).UTC().Format(time.DateOnly)
-	key := fmt.Sprintf("tape/v1/node=%s/date=%s/hour=00/stream=%s/%d%s", node, day, stream, ns, end)
+	at := time.Unix(0, int64(ns)).UTC()
+	key := fmt.Sprintf("tape/v1/node=%s/date=%s/hour=%02d/stream=%s/%d%s", node, at.Format(time.DateOnly), at.Hour(), stream, ns, end)
 	w.s3.put(rawBucket+"/"+key, body)
 	f, ok := sources(w.set)[0].parse(key)
 	if !ok {
@@ -254,6 +257,7 @@ func (w *world) picture() string {
 		out = append(out, "loaded"+part+"\n"+w.ask("SELECT src_key, etag, lines, blank, rows, unknown_fields, version FROM lake."+name("loaded"+part)+" ORDER BY src_key"))
 	}
 	out = append(out, "began and not ended\t"+w.ask("SELECT count() FROM (SELECT src_key FROM lake_load.began GROUP BY src_key HAVING argMax(state, at) = 'began')"))
+	out = append(out, "hidden until they are sorted again\t"+w.ask("SELECT count() FROM lake_load.unsorted WHERE src_key != ''"))
 	out = append(out, w.s3.names(lakeBucket+"/")...)
 	return strings.Join(out, "\n")
 }
@@ -336,7 +340,7 @@ func (w *world) corpus() (lines map[string]uint64) {
 func (w *world) empty() {
 	w.t.Helper()
 	statements := []string{"DROP DATABASE IF EXISTS " + open.database + " SYNC", "DROP DATABASE IF EXISTS " + sealed.database + " SYNC", "DROP DATABASE IF EXISTS " + workDB(0) + " SYNC"}
-	for _, table := range []string{"began", "seen", "pass", "fast_from", "markets", "frames", "under_frames", "poly_items", "past_frames", "raw_lines"} {
+	for _, table := range []string{"began", "seen", "pass", "fast_from", "markets", "unsorted", "lists", "frames", "under_frames", "poly_items", "past_frames", "raw_lines"} {
 		statements = append(statements, "DROP TABLE IF EXISTS "+ownDB+"."+table+" SYNC")
 	}
 	for _, statement := range statements {

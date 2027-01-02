@@ -1,36 +1,41 @@
 /**
  * Where conversations with the agent are kept, and the only place that decides whose they are.
  *
- * The owner is the viewer of the signed-in session, never anything that a browser sent. It is in
- * the name of each document and in the document, and every read and write here checks it. Once
- * ktrader has tenants, `ownerOf` is the one function to change.
+ * The owner of a conversation is the tenant of the signed-in session (`tenantOf`), never anything
+ * that a browser sent. It is in the name of each document and in the document, and every read and
+ * write here checks it (`own-document.ts`).
  *
- * | Below `agent/<owner>/` | |
+ * | Below `agent/<tenant>/` | |
  * |---|---|
  * | `chats/<chat>.json` | `Chat`: the messages, in order |
  * | `chats/<chat>/<turn>.json` | `Answer`: one answer as far as it got |
  * | `running/<chat>/<turn>.json` | There while that answer is not over, for `startSweeping` in `deployed.ts` |
  * | `latest-chat.json` | The conversation that the last message went to |
+ * | `sessions.json` | The list with titles, states and topics: `session-book.ts` |
  *
  * All are changed by compare-and-swap only. The parsers let fields pass that they do not know:
  * two versions of the app run side by side during an update.
  */
 import type { Effort } from "@ktrader/agent/provider"
 import type { DocumentStore, Viewer } from "@ktrader/db"
-import {
-  type JsonDocument,
-  jsonDocument,
-  type Loaded,
-  updateDocument,
-} from "@ktrader/db/documents"
+import { type Loaded, updateDocument } from "@ktrader/db/documents"
+import { tenantOf } from "@ktrader/db/tenant"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 
 import {
   isChatId,
   type MessageAsked,
   type Said,
+  type Transcript,
   type TurnSent,
 } from "../../lib/agent/conversation"
+import type { BranchPoint } from "../../lib/agent/sessions"
+import { START } from "../../lib/agent/thread"
+import { logError } from "../log"
 
+import { ownDocument } from "./own-document"
+import { sessionBookOf } from "./session-book"
+import { endingOf } from "./session-status"
 import { wake } from "./wake"
 
 export interface ChatTurn {
@@ -43,11 +48,14 @@ export interface ChatTurn {
 }
 
 export interface Chat {
+  /** The tenant. */
   owner: string
   id: string
   /** What was said before conversations were kept here, as the browser had it. */
   before: Said[]
   turns: ChatTurn[]
+  /** The conversation that it was branched from, with the title that it had then. */
+  from?: { id: string; title: string }
 }
 
 export interface Call {
@@ -88,8 +96,6 @@ export interface AnswerKey {
   turn: string
 }
 
-const ownerOf = (viewer: Viewer): string => viewer.userId
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -128,43 +134,48 @@ export type Begun =
   /** `isNew` is false for a message that had arrived before. */
   { ok: true; isNew: boolean } | { ok: false; why: "busy" }
 
+export type Branched =
+  | { ok: true }
+  | { ok: false; why: "no_conversation" | "no_answer" | "not_over" }
+
 export type Chats = ReturnType<typeof chatsOf>
 
-/** The conversations of one viewer. Nobody else's can be reached through it. */
+/** The conversations of one tenant. Nobody else's can be reached through it. */
 export function chatsOf(store: DocumentStore, viewer: Viewer) {
-  const owner = ownerOf(viewer)
-  const folder = `agent/${owner}/`
+  const owner = tenantOf(viewer)
+  const folder = tenantFolder("agent", viewer)
   const named = (id: string): string => {
     if (!isChatId(id)) throw new Error("That is not the id of a conversation.")
     return id
   }
 
-  /** The same document, which refuses whatever is not this owner's or cannot be read. */
-  function own<T extends { owner: string }>(
-    name: string,
-    parse: (saved: unknown) => T | null
-  ): JsonDocument<T> {
-    const document = jsonDocument(name, parse)
-    return {
-      ...document,
-      async load(from): Promise<Loaded<T>> {
-        const found = await document.load(from)
-        if (found.etag !== null && found.value?.owner !== owner)
-          throw new Error(
-            "A saved conversation is damaged or belongs to somebody else."
-          )
-        return found
-      },
-    }
-  }
   const chatAt = (id: string) =>
-    own(`${folder}chats/${named(id)}.json`, parseChat)
+    ownDocument(owner, `${folder}chats/${named(id)}.json`, parseChat)
   const answerAt = ({ chat, turn }: AnswerKey) =>
-    own(`${folder}chats/${named(chat)}/${named(turn)}.json`, parseAnswer)
-  const latest = own(`${folder}latest-chat.json`, parseLatest)
+    ownDocument(
+      owner,
+      `${folder}chats/${named(chat)}/${named(turn)}.json`,
+      parseAnswer
+    )
+  const latest = ownDocument(owner, `${folder}latest-chat.json`, parseLatest)
   const running = `${folder}running/`
   const markerOf = ({ chat, turn }: AnswerKey): string =>
     `${running}${named(chat)}/${named(turn)}.json`
+
+  const book = sessionBookOf(store, viewer)
+  /** The list heals by itself (`session-list.ts`), so an answer never waits for it or fails with it. */
+  const list = (work: () => Promise<void>): Promise<void> =>
+    work().catch((error: unknown) =>
+      logError("writing a conversation into the list", error)
+    )
+  /** What is deleted cannot be listed again, so this always asks for the first page. */
+  async function removeBelow(prefix: string): Promise<void> {
+    for (;;) {
+      const { documents } = await store.list(prefix)
+      if (documents.length === 0) return
+      await store.remove(documents.map(({ name }) => name))
+    }
+  }
 
   const loadChat = async (id: string): Promise<Chat | null> =>
     (await chatAt(id).load(store)).value
@@ -225,6 +236,7 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
           // Without it the answer is still found by whoever follows or sends again.
           await store.write(markerOf(key), "{}")
           await latest.save(store, { owner, chat: conversation })
+          await list(() => book.began(conversation, turn, now))
           wake(this.wakeName(conversation))
         }
         return { ok: true, isNew }
@@ -274,7 +286,115 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
       } while (next !== null)
       return keys
     },
-    notRunning: (key: AnswerKey): Promise<void> =>
-      store.remove([markerOf(key)]),
+    /** An answer came to its end. Its marker goes, and the list says how it ended. */
+    async over(
+      { chat, turn }: AnswerKey,
+      answer: Pick<Answer, "state" | "events" | "aliveTs">
+    ): Promise<void> {
+      await store.remove([markerOf({ chat, turn })])
+      await list(() => book.ended(chat, turn, endingOf(answer), answer.aliveTs))
+    },
+
+    /** Keeps what only a browser had. Nothing happens when the conversation is there. */
+    async keep(id: string, before: Said[]): Promise<void> {
+      await chatAt(id).replace(store, { owner, id, before, turns: [] }, null)
+    },
+
+    /** The last `most` messages with their answers, and the place from which a page follows on. */
+    async read(id: string, most: number): Promise<Transcript | null> {
+      const chat = await loadChat(id)
+      if (chat === null) return null
+      const turns = chat.turns.slice(-most)
+      const earlier = chat.turns.length - turns.length
+      const answers = await Promise.all(
+        turns.map(({ id: turn }) => loadAnswer({ chat: id, turn }))
+      )
+      const newest = answers.at(-1)?.value?.events.length ?? 0
+      return {
+        id,
+        before: earlier > 0 ? [] : chat.before,
+        earlier,
+        from: chat.from ?? null,
+        turns: turns.map(({ id: turn, askedTs, message }, index) => ({
+          ...{ id: turn, askedTs, message },
+          events: answers[index]?.value?.events ?? [],
+        })),
+        // The message itself is the first part.
+        place:
+          turns.length === 0
+            ? START
+            : { turn: chat.turns.length - 1, parts: newest + 1 },
+      }
+    },
+
+    /**
+     * Copies what was said up to an answer into the new conversation `to`. Only what is saved is
+     * copied, so no tool runs again. The same copy twice is one.
+     */
+    async branch(
+      id: string,
+      after: BranchPoint,
+      to: string,
+      title: string
+    ): Promise<Branched> {
+      const chat = await loadChat(id)
+      if (chat === null) return { ok: false, why: "no_conversation" }
+      let copy: Pick<Chat, "before" | "turns">
+      if ("said" in after) {
+        if (chat.before[after.said - 1]?.role !== "agent")
+          return { ok: false, why: "no_answer" }
+        copy = { before: chat.before.slice(0, after.said), turns: [] }
+      } else {
+        const at = chat.turns.findIndex((turn) => turn.id === after.turn)
+        if (at === -1) return { ok: false, why: "no_answer" }
+        copy = { before: chat.before, turns: chat.turns.slice(0, at + 1) }
+      }
+      const answers = await Promise.all(
+        copy.turns.map(({ id: turn }) => loadAnswer({ chat: id, turn }))
+      )
+      const whole = answers.flatMap(({ value }) => value ?? [])
+      // A copy of one that runs would be worked on a second time.
+      if (
+        whole.length < answers.length ||
+        whole.some(({ state }) => state === "running")
+      )
+        return { ok: false, why: "not_over" }
+      // The answers first: a conversation that is there is whole.
+      await Promise.all(
+        copy.turns.map(({ id: turn }, index) =>
+          answerAt({ chat: to, turn }).save(store, whole[index] as Answer)
+        )
+      )
+      await chatAt(to).replace(
+        store,
+        { owner, id: to, ...copy, from: { id, title } },
+        null
+      )
+      return { ok: true }
+    },
+
+    /** Deletes every message and answer. */
+    async remove(id: string): Promise<void> {
+      await removeBelow(`${running}${named(id)}/`)
+      await removeBelow(`${folder}chats/${named(id)}/`)
+      await store.remove([`${folder}chats/${named(id)}.json`])
+    },
+
+    /** The id of every conversation. */
+    async listChats(): Promise<string[]> {
+      const prefix = `${folder}chats/`
+      const ids: string[] = []
+      let next: string | null = null
+      do {
+        const page = await store.list(prefix, next)
+        for (const { name } of page.documents) {
+          const id = name.slice(prefix.length).replace(/\.json$/, "")
+          // An answer lies one step deeper.
+          if (isChatId(id)) ids.push(id)
+        }
+        next = page.next
+      } while (next !== null)
+      return ids
+    },
   }
 }
