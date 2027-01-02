@@ -3,14 +3,15 @@ import type * as Db from "@ktrader/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { SESSION_COOKIE } from "../lib/owner/session"
-import { MADE_UP_KEY } from "../lib/owner/testing"
+import { MADE_UP_JOB_SECRET, MADE_UP_KEY } from "../lib/owner/testing"
 
 import { isObject, MOST_BYTES, openRoute, route } from "./http"
 import type { AskedBy, RouteHandler } from "./http"
 import { memoryLimiter } from "./limits"
 import { loggedLines } from "./testing"
 
-const { getViewer, cookies } = vi.hoisted(() => ({
+const { getViewer, cookies, headers } = vi.hoisted(() => ({
+  headers: vi.fn<() => Promise<Headers>>(),
   getViewer: vi.fn<typeof Db.getViewer>(),
   cookies:
     vi.fn<
@@ -20,7 +21,7 @@ const { getViewer, cookies } = vi.hoisted(() => ({
 vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
 vi.mock("next/headers", () => ({
   cookies,
-  headers: () => Promise.resolve(new Headers()),
+  headers,
 }))
 vi.mock("@ktrader/db", async (original) => ({
   ...(await original<typeof Db>()),
@@ -81,6 +82,7 @@ beforeEach(() => {
   vi.stubEnv("OWNER_ACCESS_KEY", "")
   getViewer.mockReset().mockResolvedValue(owner)
   cookies.mockReset().mockResolvedValue({ get: () => undefined })
+  headers.mockReset().mockResolvedValue(new Headers())
   done.mockReset().mockReturnValue({ ok: true, value: "done" })
 })
 
@@ -114,6 +116,27 @@ describe("route", () => {
     await expectRefused(await change(request), 401, "signed_out")
     expect(getViewer).not.toHaveBeenCalled()
     expect(request.bodyUsed).toBe(false)
+  })
+
+  it("takes the jobs' secret for a session only where a monitor may read", async () => {
+    vi.stubEnv("OWNER_ACCESS_KEY", MADE_UP_KEY)
+    vi.stubEnv("CRON_SECRET", MADE_UP_JOB_SECRET)
+    headers.mockResolvedValue(
+      new Headers({ authorization: `Bearer ${MADE_UP_JOB_SECRET}` })
+    )
+    const monitors = true
+    const read = route({ feature: "signed_in", monitors }, done)
+    expect((await read()).status).toBe(200)
+    await expectRefused(
+      await route({ feature: "signed_in" }, done)(),
+      401,
+      "signed_out"
+    )
+    const write = route({ feature: "signed_in", changes: true, monitors }, done)
+    await expectRefused(await write(post("{}")), 401, "signed_out")
+    expect(done).toHaveBeenCalledTimes(1)
+    headers.mockResolvedValue(new Headers({ authorization: "Bearer wrong" }))
+    await expectRefused(await read(), 401, "signed_out")
   })
 
   it("refuses a change from another site, and lets it read", async () => {

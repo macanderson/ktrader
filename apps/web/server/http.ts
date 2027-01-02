@@ -103,6 +103,8 @@ export interface Checks<B> {
   programs?: ProgramDoor
   /** Whether the widgets may ask too, with a token that opens nothing else. Only for a route that reads. */
   widgets?: boolean
+  /** Whether a monitor may ask too, with the secret of the scheduled jobs. Only for a route that reads. */
+  monitors?: boolean
   /** The most that this route takes. `MOST_BYTES` unless it needs more. */
   mostBytes?: number
   /** The shape of the body. Without it the route gets whatever was sent. */
@@ -241,6 +243,7 @@ export function route<B = unknown>(
     const session = await requireSession({
       programs: checks.programs,
       widgets: checks.widgets && !checks.changes,
+      monitors: checks.monitors && !checks.changes,
     })
     if (session instanceof Response) return session
     if (checks.changes && senderOf(request.headers) === "other_site")

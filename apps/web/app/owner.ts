@@ -11,7 +11,8 @@
  * Being signed in is not enough: a page or a route also names the feature that
  * the account has to include. A route does so through `route` in
  * `server/http.ts`, a page through `requireViewerPage`. What is the super user's alone asks
- * for the feature `system`.
+ * for the feature `system`. `requireUserPage` alone is for the readers that
+ * `api/owner-check.test.ts` lists with the place that asks for the feature.
  */
 import { getViewer } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
@@ -83,6 +84,8 @@ export interface Doors {
   programs?: ProgramDoor
   /** The widgets on the owner's phone and Mac, with `KTRADER_WIDGET_TOKEN`. */
   widgets?: boolean
+  /** A monitor, with the secret of the scheduled jobs, sent the way Vercel sends it. */
+  monitors?: boolean
 }
 
 /**
@@ -92,22 +95,28 @@ export interface Doors {
 export async function requireSession({
   programs,
   widgets,
+  monitors,
 }: Doors = {}): Promise<Session | Response> {
   const session = await sessionHere()
   if (!("reason" in session)) return session
-  if (!programs && !widgets) return refuse(session)
+  if (!programs && !widgets && !monitors) return refuse(session)
   const authorization = (await headers()).get("authorization")
   const isKnown =
     (programs !== undefined &&
       (await carriesAgentToken(authorization, process.env, programs))) ||
-    (widgets === true && (await carriesWidgetToken(authorization, process.env)))
+    (widgets === true &&
+      (await carriesWidgetToken(authorization, process.env))) ||
+    (monitors === true && (await carriesJobSecret(authorization, process.env)))
   return isKnown ? { who: "owner" } : refuse(session)
 }
 
 /** The answer to a session whose member has no account any more. */
 export const signedOut = (): Response => refuse(SIGNED_OUT)
 
-/** For a route handler without `route` of `server/http.ts`: who is asking, or the answer to send in place of the data. */
+/**
+ * Who is asking, or the answer to send in place of the data. It names no feature, so no route
+ * is made with it or with the two below: `route` of `server/http.ts` is the one front door.
+ */
 export async function requireUser(): Promise<Viewer | Response> {
   const session = await requireSession()
   if (session instanceof Response) return session
@@ -120,12 +129,7 @@ export async function requireUser(): Promise<Viewer | Response> {
   }
 }
 
-/**
- * For a route handler of the super user alone: null when they are asking, and otherwise the
- * answer to send in place of the data.
- *
- *   return (await requireOwner()) ?? answer(...)
- */
+/** Null when the super user is asking, and otherwise the answer to send in place of the data. */
 export async function requireOwner(): Promise<Response | null> {
   const refusal = await ownerRefusal()
   return refusal && refuse(refusal)
