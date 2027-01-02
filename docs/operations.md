@@ -263,6 +263,8 @@ With another lock, the keys that are saved already no longer open, and everybody
 | ------------------------------------------------ | ------------------ | ----------------------------------------------------------------------- |
 | Updates of the server's system                   | Every month        | "Security updates" in `docs/bot-on-aws.md`                              |
 | Updates of the packages and of Node              | Every month        | A pull request, CI, then an update of the bot and the recorder          |
+| A newer Node (`.nvmrc`), before its updates end  | By 30 April 2029   | One pull request. `.github/checks/repository.test.mjs` names the places |
+| A newer system, before Amazon Linux 2023 ends    | By 30 June 2029    | `ImageId` of the stacks of the bot and the recorder, and `terraform`    |
 | A try of the alarm                               | Every three months | "The alarm" in `docs/bot-on-aws.md`                                     |
 | The payment cards at AWS and Vercel              | Before they expire | On each provider's billing page                                         |
 | A new key for Kalshi or the store                | When it changes    | Parameter Store and Vercel's settings, then a restart of both processes |

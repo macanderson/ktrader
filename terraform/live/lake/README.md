@@ -38,7 +38,7 @@ node terraform/live/lake/up.mjs check          # only the checks
 
 **It needs**
 
-- `aws`, `session-manager-plugin`, `terraform` 1.17, `jq`, `git` and Node 22 on this computer. It says which is missing.
+- `aws`, `session-manager-plugin`, `terraform` 1.17, `jq`, `git` and Node (`.nvmrc`) on this computer. It says which is missing.
 - AWS: the profile `ktrader` or keys in the environment, with the rights of an administrator of the account
   (it makes roles, a machine, a bucket, documents and alarms). `aws login --profile ktrader` signs in. As the
   account's root user all works but the two roles, which root cannot take: it then says so in the check.
