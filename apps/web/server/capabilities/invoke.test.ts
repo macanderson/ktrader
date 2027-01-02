@@ -387,6 +387,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
   strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
   strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
+  gap_scan_switch: [{ isOn: true }, null],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {

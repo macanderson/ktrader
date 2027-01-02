@@ -302,6 +302,77 @@ describe("ktrader-web", () => {
     })
   })
 
+  describe("the gap scanner", () => {
+    const UNIT = "ktrader-gap-scan.service"
+    const version = (text: string): void =>
+      writeFileSync(at("files/gap-scan.version"), text)
+    /** `setup` of the files in `files`. Says what it did with the scanner. */
+    const setup = (): string[] => {
+      rmSync(at("calls"), { force: true })
+      const { status } = spawnSync(
+        "bash",
+        [at("files/ktrader-web.sh"), "setup"],
+        {
+          env: {
+            NODE_ENV: "test",
+            PATH: `${at("bin")}:${process.env.PATH}`,
+            KTRADER_ETC: at("etc"),
+            KTRADER_RUN: at("run"),
+            KTRADER_PROGRAMS: at("programs"),
+            KTRADER_UNITS: at("units"),
+          },
+        }
+      )
+      expect(status).toBe(0)
+      return calls()
+        .split("\n")
+        .filter((call) => call.includes(UNIT))
+    }
+    beforeEach(() => {
+      cpSync(AWS, at("files"), { recursive: true })
+      version("one")
+      writeFileSync(at("etc/web.env"), "KTRADER_JOBS=off\n")
+    })
+
+    it("starts beside the app, and again only when its own code is new", () => {
+      const started = [
+        `systemctl enable ${UNIT}`,
+        `systemctl restart --no-block ${UNIT}`,
+      ]
+      expect(setup()).toEqual(started)
+      expect(setup()).toEqual([])
+      version("two")
+      expect(setup()).toEqual(started)
+    })
+
+    it("is not on the server with the jobs, and leaves it when they move there", () => {
+      setup()
+      writeFileSync(at("etc/web.env"), "KTRADER_JOBS=on\n")
+      expect(setup()).toEqual([`systemctl disable --now ${UNIT}`])
+      expect(existsSync(at(`units/${UNIT}`))).toBe(false)
+      expect(setup()).toEqual([])
+    })
+
+    it("leaves when the app goes back to a version without it", () => {
+      setup()
+      rmSync(at(`files/${UNIT}`))
+      expect(setup()).toEqual([`systemctl disable --now ${UNIT}`])
+    })
+
+    it("does not hold up the app when it cannot start", () => {
+      fake("systemctl", `[[ $* != *${UNIT}* ]]`)
+      // `setup` ends well all the same.
+      setup()
+    })
+
+    it("has a bound on what it may take, and no key of its own", () => {
+      const unit = read(`aws/${UNIT}`)
+      expect(unit).toMatch(/--cpus 0\.\d --cpu-shares \d+ --memory 1g/)
+      expect(unit).not.toContain("KALSHI")
+      expect(unit).toContain("--read-only")
+    })
+  })
+
   describe("before it stops", () => {
     const unit = read("aws/ktrader-web.service")
 

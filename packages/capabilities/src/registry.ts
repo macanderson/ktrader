@@ -808,6 +808,29 @@ export const CAPABILITIES = {
         ),
     }),
   }),
+  gap_scan_read: capability({
+    title: "Read the gap scanner",
+    description:
+      "What the gap scanner found: groups of contracts that together pay at least a fixed amount and could be bought for less after all fees. It trades on paper alone and no bot knows it. health and status: whether it runs, which books it watches and how many it leaves out and why, what it takes of its server. today and all: gaps by relation and by how sure the relation is, how long the middle one was open, how many contracts could be bought, and what the tries on paper made with $100 and with $1,000, at the pace of the bot and at a slower one. aDay is the number that counts: dollars a day of whole groups less what legs that were filled alone lost. What was on offer is no proof of a fill. log: the newest gaps that closed and the newest tries. Never add sure, nearly_sure and unconfirmed together. All amounts are in millionths of a dollar and contracts in hundredths.",
+    needs: "system",
+    effect: "read",
+    input: z.strictObject({
+      most: z
+        .int()
+        .min(0)
+        .max(200)
+        .default(10)
+        .describe("How many of the newest gaps, and as many tries."),
+    }),
+  }),
+  gap_scan_switch: capability({
+    title: "Switch the gap scanner on or off",
+    description:
+      "Switches the gap scanner on or off. It only watches Kalshi and writes down what it finds: it never places an order, and no bot changes. Off, it saves what it has and lets go of its books within half a minute. gap_scan_read says how it stands.",
+    needs: "system",
+    effect: "setting",
+    input: z.strictObject({ ...why, isOn: z.boolean() }),
+  }),
   experiments_list: capability({
     title: "List experiments",
     description:

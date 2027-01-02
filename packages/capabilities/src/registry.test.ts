@@ -31,6 +31,7 @@ const CHANGES = [
   "rule_delete",
   "strategy_delete",
   "strategy_restore",
+  "gap_scan_switch",
   "backtest_look",
   "candidate_write",
   "experiment_register",

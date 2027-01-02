@@ -414,6 +414,7 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
 /** For the super user, or for a job with its secret. A member is turned away before anything is read. */
 const SYSTEM_ROUTES = [
   "bot/watch",
+  "gap-scan",
   "jobs/health",
   "kalshi/check",
   "recorder/health",
@@ -542,10 +543,11 @@ describe("every route", () => {
   it.each(CASES(SYSTEM_ROUTES))(
     "%s turns %s away and reads nothing",
     async (path, mark) => {
-      const { GET } = await load(path)
-      const [answer] = await expectKeptApart(who(mark), async () =>
-        GET ? [await send(GET, { query: "?bot=real" })] : []
-      )
+      const { GET, POST } = await load(path)
+      const [answer] = await expectKeptApart(who(mark), async () => {
+        if (GET) return [await send(GET, { query: "?bot=real" })]
+        return POST ? [await send(POST, { method: "POST", body: {} })] : []
+      })
       expect(answer?.status).toBe(403)
       expect([...watched.touched]).toEqual([])
     }
@@ -588,7 +590,7 @@ const ASKED: Partial<Record<ReadingName, (ids: Ids) => unknown[]>> = {
 const SYSTEM_READINGS: readonly ReadingName[] = [
   ...(["missing", "strategies", "strategy", "wakes", "candidates"] as const),
   ...(["labResults", "experiments", "experiment", "changes"] as const),
-  ...(["labStrategies", "labStrategy"] as const),
+  ...(["labStrategies", "labStrategy", "labGaps"] as const),
 ]
 
 describe("every reading of a page", () => {
