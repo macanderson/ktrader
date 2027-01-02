@@ -78,8 +78,12 @@ const BUILD = "web#build"
 
 /** Seconds of work that one of the shared machines should get, so that it ends with the browser tests. */
 const TARGET = 300
-/** How many of them there are at most, with that of the job `rules`. Then they get more. */
-const MOST = 3
+/**
+ * How many machines a run may have at once, so that one is left for another run
+ * (.github/required-checks.md, section 4). The shared ones, with that of the job `rules`, are as
+ * many as the rest leaves: then they get more than TARGET.
+ */
+const MOST = 16
 /** What the job `rules` does in any case. */
 const RULES = 110
 /** Seconds of a task that nobody has measured. */
@@ -173,12 +177,22 @@ export function planOf(all, { isMain, secondsOf }) {
   const here = ids.filter(
     (id) => !elsewhere.some(({ tasks }) => tasks.includes(id))
   )
+  /** @param {typeof split} parts */
+  const dueOf = (parts) => parts.filter(({ tasks }) => tasks.some(isDue))
+  // On main they are always built: `release` hands them to the servers.
+  const images = IMAGES.filter((name) =>
+    all.images.some((task) => task.taskId === name && (isMain || isDue(task)))
+  )
+  const others =
+    dueOf(split).length +
+    elsewhere.filter(({ tasks }) => tasks.length > 0).length +
+    (images.length > 0 ? 1 : 0)
   const before = RULES + (isBuildDue ? secondsOf(BUILD) : 0)
   const work = here.reduce((sum, id) => sum + secondsOf(id), before)
   const [rules = [], ...machines] = shareOut(
     here,
     pieceOf,
-    Math.min(MOST, Math.max(1, Math.ceil(work / TARGET))),
+    Math.max(1, Math.min(MOST - others, Math.ceil(work / TARGET))),
     before
   )
   /** @param {readonly string[]} tasks The longest first. */
@@ -192,8 +206,6 @@ export function planOf(all, { isMain, secondsOf }) {
     // The tasks of the repository itself need no package of a workspace.
     only: / [^/-]/.test(` ${run.split(" -- ")[0]}`) ? "" : "ktrader",
   })
-  /** @param {typeof split} parts */
-  const dueOf = (parts) => parts.filter(({ tasks }) => tasks.some(isDue))
   return {
     /** Tasks for the job `rules`, which has a machine in any case. */
     rules: rules.join(" "),
@@ -208,10 +220,7 @@ export function planOf(all, { isMain, secondsOf }) {
       ...dueOf(all.split).map(({ run, name }) => part(run, name)),
     ],
     browser: dueOf(all.browser).map(({ run, name }) => ({ run, name })),
-    // On main they are always built: `release` hands them to the servers.
-    images: IMAGES.filter((name) =>
-      all.images.some((task) => task.taskId === name && (isMain || isDue(task)))
-    ).join(" "),
+    images: images.join(" "),
   }
 }
 

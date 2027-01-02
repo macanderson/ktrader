@@ -4,13 +4,13 @@ import {
   addressOf,
   ALONE_PORT,
   BARE_PORT,
+  FIRST,
   FRONTEND_DIR,
   FRONTEND_PORT,
   LOCKED_PORT,
   MADE_UP_KEY,
   MADE_UP_TOKEN,
   NO_KEY_PORT,
-  NO_LOCK,
   NOBODY,
   NOT_ON_VERCEL,
   PORT,
@@ -87,12 +87,7 @@ export default defineConfig({
   ],
   webServer: [
     {
-      ...server(PORT, {
-        // Lets a test ask for made-up records by name: see `app/journal/sources.ts`.
-        KTRADER_SAMPLE_RECORDS: "1",
-        // No key, and the lock taken off: the tests of the pages need no sign-in.
-        ...NO_LOCK,
-      }),
+      ...server(PORT, FIRST),
       command: `${build}${next} start -p ${PORT}`,
     },
     {

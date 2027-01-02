@@ -23,6 +23,7 @@ import { promisify } from "node:util"
 
 import { loaderTests } from "./loader-part.mjs"
 import { testsFound } from "../../apps/web/e2e/part.mjs"
+import { FIRST } from "../../apps/web/e2e/servers.ts"
 import { browserSeconds, readLogs } from "../ci/measure.mjs"
 import { everything, keptHashes, planned, planOf, TASKS } from "../ci/plan.mjs"
 
@@ -179,11 +180,20 @@ describe("the plan of a run", () => {
       const atOnce = parts.length + browser.length + 2
       assert.ok(
         atOnce <= 16,
-        `${atOnce} machines at once. Give a machine more in ${PLAN} (TARGET), or make fewer parts.`
+        `${atOnce} machines at once. Give a machine more in ${PLAN} (SPLIT), or make fewer parts.`
       )
       // As many as every pull request started when there was no plan.
       assert.ok(1 + atOnce + 2 < 21)
     }
+  })
+
+  it("gives the shared tasks the machines that the rest leaves", () => {
+    const shared = (/** @type {(id: string) => boolean} */ isDue) =>
+      plan(isDue).parts.filter(
+        ({ os, run }) => os === "ubuntu-latest" && !run.includes(" -- ")
+      ).length
+    const whole = shared(() => true)
+    assert.ok(shared((id) => id !== "//#lake-loader") > whole)
   })
 
   it("does not go on with a task that it has no place for", () => {
@@ -717,6 +727,22 @@ const SCRIPTS = tracked
   .filter((file) => /^\.github\/checks\/[\w-]+\.sh$/.test(file))
   .map((file) => readFileSync(join(ROOT, file), "utf8"))
   .join("\n")
+
+describe("the build of the browser tests", () => {
+  it("has the settings of the first server, which Playwright gives to a build of its own", () => {
+    const [, step = ""] = job("browser").split("- name: Build the app")
+    const [, env = ""] = step.split(/\n {8}(?:env|run):/)
+    const given = Object.fromEntries(
+      [...env.matchAll(/^ {10}(\w+): "?([^"\n]*)"?$/gm)].map(
+        ([, name, value]) => [name, value]
+      )
+    )
+    assert.deepEqual(given, {
+      E2E_NO_TYPES: "1",
+      ...Object.fromEntries(Object.entries(FIRST).filter(([, value]) => value)),
+    })
+  })
+})
 
 describe("no test file", () => {
   /**

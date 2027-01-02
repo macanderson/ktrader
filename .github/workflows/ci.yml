@@ -244,9 +244,10 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ steps.browser.outputs.cache-primary-key }}
       - name: Build the app, and beside that install the fonts and libraries of the browser
-        # With the settings that apps/web/playwright.config.ts gives to its own build.
+        # With the settings of `FIRST` in apps/web/e2e/servers.ts.
         env:
           E2E_NO_TYPES: "1"
+          CONTENT_POLICY: block
           KTRADER_SAMPLE_RECORDS: "1"
           OWNER_LOCK: "off"
         run: |
