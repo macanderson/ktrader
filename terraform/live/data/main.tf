@@ -32,7 +32,7 @@ locals {
   parameters = "/ktrader/database"
   # The commit on GitHub whose server/ the machine installs on its first boot. It has to be the server/
   # beside this file: .github/checks/database-commit.sh. README.md says how a machine that runs gets a newer one.
-  commit = "270b997068163a6bdcc17222bcb66fba46793309"
+  commit = "d8538d7c98419f038cfc27fb62895c59bec383e0"
 }
 
 variable "alarm_topic" {

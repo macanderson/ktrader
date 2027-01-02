@@ -31,6 +31,19 @@ run "the_app_is_reached_only_through_the_load_balancer_with_tls" {
   }
 }
 
+run "the_app_reaches_our_own_database_and_no_other" {
+  command = plan
+  assert {
+    condition = (
+      toset(keys(aws_vpc_security_group_egress_rule.out)) == toset(["80", "443"]) &&
+      aws_vpc_security_group_egress_rule.database.cidr_ipv4 == null &&
+      aws_vpc_security_group_egress_rule.database.from_port == 5432 &&
+      aws_vpc_security_group_egress_rule.database.to_port == 5432
+    )
+    error_message = "Without the rule to the group ktrader-database the app has no database, and an open 5432 lets it send data to any."
+  }
+}
+
 run "the_jobs_run_nowhere_until_someone_says_so" {
   command = plan
   assert {

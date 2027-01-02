@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test"
+import { expect } from "@playwright/test"
+
+import { watched as test } from "./support"
 
 test.use({ serviceWorkers: "allow" })
 

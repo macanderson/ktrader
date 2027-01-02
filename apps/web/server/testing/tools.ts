@@ -53,6 +53,7 @@ export function testTools(
     goingOn,
     store,
     openDb,
+    signals: () => Promise.resolve({ store, openDb }),
     now,
     newId,
     env: {},

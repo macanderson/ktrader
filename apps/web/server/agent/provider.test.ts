@@ -561,3 +561,28 @@ describe("the agent itself", () => {
     ).toMatchObject({ ok: false, refusal: { reason: "no_key" } })
   })
 })
+
+describe("another tenant", () => {
+  const as = (name: string): ProviderTools => ({
+    ...withEnv({ ANTHROPIC_API_KEY: key, OPENROUTER_API_KEY: OTHER_KEY }),
+    viewer: { userId: `user-${name}`, role: "member", accountId: name },
+  })
+
+  it("never talks with the keys of the server, which are the owner's", async () => {
+    const shown = await showAgent(as("tenant-a"))
+    expect(shown.credentials).toEqual([])
+    expect(JSON.stringify(shown)).not.toContain(key.slice(-4))
+    expect(await connectAgent(as("tenant-a"), {})).toMatchObject({ ok: false })
+  })
+
+  it("has keys of its own, which nobody else sees or uses", async () => {
+    const id = await add(as("tenant-a"), "anthropic")
+    expect((await showAgent(as("tenant-a"))).credentials).toHaveLength(1)
+    for (const other of [as("tenant-b"), withEnv({})]) {
+      expect((await showAgent(other)).credentials).toEqual([])
+      expect((await connectAgent(other, {})).ok).toBe(false)
+      await removeCredential(other, id)
+    }
+    expect(await connected(as("tenant-a"), {})).toHaveLength(1)
+  })
+})

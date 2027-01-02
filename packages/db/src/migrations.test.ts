@@ -165,6 +165,9 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
     },
   ],
   strategy_versions_withdrawn: ["strategy_versions", { withdrawn_ts: TS }],
+  users_one_super_user: ["users", { id: "'second'", role: "'owner'" }],
+  user_profiles_email_form: ["user_profiles", { email: "'A@example.com'" }],
+  strategy_shares_version: ["strategy_shares", { version_id: "'above-98'" }],
   experiment_strategies_role: ["experiment_strategies", { role: "'likes'" }],
 }
 

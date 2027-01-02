@@ -50,6 +50,13 @@ const { privateKey } = generateKeyPairSync("rsa", {
   publicKeyEncoding: { type: "spki", format: "pem" },
 })
 
+/** Somebody with a tenant of their own. */
+const MEMBER: BotOwner = {
+  userId: "user-b",
+  role: "member",
+  accountId: "tenant-b",
+}
+
 /** Armed on paper, with an order that waits in the book. */
 async function trading(env: Env): Promise<Started> {
   const bot = processWith(env)
@@ -194,6 +201,40 @@ describe("the start", () => {
     await bot.run(3_000)
     const real = { ...OWNER, side: "real" } as const
     expect(await readBotStatus(bot.store, real)).toBeNull()
+  })
+
+  it("has no key for real money for another tenant, whatever keys the process was given", async () => {
+    const keys = Object.fromEntries(
+      ["KALSHI", "KALSHI_TRADE", "KALSHI_DEMO"].flatMap((name) => [
+        [`${name}_API_KEY_ID`, "the owner's"],
+        [`${name}_PRIVATE_KEY`, privateKey],
+      ])
+    )
+    expect((await findTradeKey(keys, OWNER)).credentials).not.toBeNull()
+    expect((await findTradeKey(keys, MEMBER)).credentials).toBeNull()
+  })
+
+  it("leaves a bot of another tenant alone, also one that is armed", async () => {
+    const store = sharedStore()
+    const bot = processWith({}, {}, { store })
+    await bot.arm()
+    // What the owner's bot was told stands in the folder of the other tenant, and only there.
+    const { documents } = await store.list("bot/owner/", null)
+    for (const { name } of documents) {
+      const saved = await store.read(name)
+      if (!saved) throw new Error(`${name} is gone.`)
+      await store.write(
+        name.replace("bot/owner/", "bot/tenant-b/"),
+        new TextDecoder().decode(saved.body)
+      )
+    }
+    await store.remove(documents.map(({ name }) => name))
+    const before = (await store.list("bot/tenant-b/", null)).documents
+    expect(before.length).toBeGreaterThan(0)
+    await bot.run(10_000)
+    expect(bot.events()).not.toContain("run_started")
+    expect(await readBotStatus(store, MEMBER)).toBeNull()
+    expect((await store.list("bot/tenant-b/", null)).documents).toEqual(before)
   })
 
   it("trades real money with the key that reads the prices, unless there is one of its own", async () => {

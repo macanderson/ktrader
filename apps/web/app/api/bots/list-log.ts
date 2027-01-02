@@ -12,6 +12,7 @@
  * `list-changes/<year>-<month>.json`. Those are read as they are and never written any more.
  */
 import { type DocumentStore, jsonDocument, type Viewer } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   isId,
   isMoment,
@@ -62,13 +63,14 @@ const isEntry = shape<ListLogEntry>({
 const isLog = shape<{ entries: ListLogEntry[] }>({ entries: listOf(isEntry) })
 
 /** The documents of a month from before the record. */
-const monthsOf = ({ userId }: Viewer): string => `bot/${userId}/list-changes/`
+const monthsOf = (viewer: Viewer): string =>
+  `${tenantFolder("bot", viewer)}list-changes/`
 const monthOf = (name: string) =>
   jsonDocument(name, (saved) => (isLog(saved) ? saved : null))
 
 /** Where the record of the list is. */
-export const listRecord = ({ userId }: Viewer): string =>
-  `bot/${userId}/list-record/`
+export const listRecord = (viewer: Viewer): string =>
+  `${tenantFolder("bot", viewer)}list-record/`
 
 /** Writes a change down before it is made. Throws when it cannot: then nobody may make it. */
 export async function recordListChange(

@@ -61,7 +61,11 @@ import {
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import { ignoredWords } from "@/lib/backtest/calendar"
 import type { MissingEvents } from "@/lib/backtest/api"
-import { missingCount, missingWords } from "@/lib/backtest/missing"
+import {
+  daysReadWords,
+  missingCount,
+  missingWords,
+} from "@/lib/backtest/missing"
 import type { StrategyName } from "@/lib/backtest/results"
 import {
   bidsWords,
@@ -76,6 +80,8 @@ export interface BacktestData {
     /** The days of the run in words, when they are not all of the dataset. */
     days?: string
   }
+  /** The UTC days that the run was tested on, oldest first, as "2026-11-30". */
+  daysRead?: readonly string[]
   result: BacktestResult
   /** Which strategy the result belongs to. Worked out from the rule alone when it is left out. */
   strategy?: StrategyName
@@ -103,7 +109,7 @@ export interface TriedRun {
   locked: boolean
   /** The events that its days lacked. */
   missing?: MissingEvents
-  /** Null for a run whose page never said how it ended. */
+  /** Null while the run is at work, in another tab or on the server, and for one that broke off. Nobody can tell them apart here. */
   outcome:
     | (Pick<TrialRecord, "stats" | "verdict"> & {
         /** What it made of a sum of money, when that was worked out. */
@@ -214,6 +220,7 @@ export function BacktestView({
     )
   const { dataset, result, missing, bar } = data
   const { account } = result
+  const daysRead = daysReadWords(data.daysRead ?? [], missing)
   const traded = result.all.trades > 0
   const period = `${dataset.title}, ${dataset.days ?? `${fullDate(dataset.from)} to ${fullDate(dataset.to)}`}`
   return (
@@ -225,6 +232,7 @@ export function BacktestView({
           bar={bar}
           strategy={data.strategy ?? strategyOf(result.rule)}
           missing={missing}
+          daysRead={daysRead}
           noMoney={data.noMoney}
           sizesLeftOut={data.sizesLeftOut}
           fewerDays={data.fewerDays}
@@ -254,6 +262,7 @@ export function BacktestView({
             unfilled={result.unfilled}
             missed={result.missed}
             missing={missing}
+            daysRead={daysRead}
             fewerDays={data.fewerDays}
           />
         )}
@@ -318,11 +327,13 @@ function NeverTraded({
   unfilled,
   missed = 0,
   missing,
+  daysRead,
   fewerDays,
 }: {
   unfilled: number
   missed?: number
   missing?: MissingEvents
+  daysRead: string | null
   fewerDays?: string
 }) {
   const words =
@@ -338,6 +349,7 @@ function NeverTraded({
       title="It never traded"
       description={[
         words,
+        ...(daysRead ? [daysRead] : []),
         ...(fewerDays ? [fewerDays] : []),
         ...missingWords(missing),
       ].join(" ")}
@@ -354,6 +366,7 @@ function Verdict({
   bar,
   strategy,
   missing,
+  daysRead,
   noMoney,
   sizesLeftOut,
   fewerDays,
@@ -368,6 +381,8 @@ function Verdict({
   fewerDays?: string
   hasLocked?: boolean
   missing?: MissingEvents
+  /** `daysReadWords`. */
+  daysRead: string | null
 }) {
   const { all, account, verdict, locked } = result
   const isSure = verdict === "promising" || verdict === "loses"
@@ -403,6 +418,7 @@ function Verdict({
           <p className="mt-1 max-w-[60ch]">{moneyMeaning(result, bar)}</p>
           {[
             ...(locked ? ["This was the one look at the locked weeks."] : []),
+            ...(daysRead ? [daysRead] : []),
             ...(fewerDays ? [fewerDays] : []),
             ...(noMoney ? [noMoney] : []),
             ...(account && sizesLeftOut ? [sizesLeftOut] : []),
@@ -729,7 +745,7 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
                 {dayOfYear(ts)},{" "}
                 {outcome
                   ? BACKTEST_WORDS[outcome.verdict].title
-                  : "No result came back"}
+                  : "No result so far"}
                 {outcome?.account && outcome.stats.trades > 0 && (
                   <span>{perContract(outcome.stats.net)}</span>
                 )}

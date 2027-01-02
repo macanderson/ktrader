@@ -67,7 +67,7 @@ function declarations(css: string, selector: string): Map<string, string> {
 
 /** Every colour of one theme by name, references followed. Dark starts from light, exactly as in CSS. */
 export function readTheme(css: string, mode: "light" | "dark"): Theme {
-  const names = declarations(css, ":root")
+  const names = declarations(css, ":root,\n.paper")
   if (mode === "dark")
     for (const [name, value] of declarations(css, ".dark"))
       names.set(name, value)

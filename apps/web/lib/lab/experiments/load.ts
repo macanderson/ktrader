@@ -1,6 +1,6 @@
 /** What the results, the experiments and the changes of the Lab show: what `lab_overview`, `experiments_list`, `experiment_read` and `changes_list` answer, for the owner as a person. */
 import type { LabOverview } from "@ktrader/core/lab-overview"
-import { type DocumentStore, getDb, getDocuments } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
 
 import { requireViewerPage } from "@/app/owner"
 import {
@@ -17,6 +17,7 @@ import {
 import { overviewOf } from "@/server/capabilities/lab-overview"
 import type { Answer } from "@/server/http"
 import { logError } from "@/server/log"
+import { storageOf } from "@/server/storage"
 
 import { type ExperimentsAsked, isVerdict, REPEATED } from "./address"
 
@@ -50,19 +51,16 @@ export interface ChangesPage {
 
 /** For the request at hand. Null when the account does not include what these capabilities ask for. */
 export async function requestLab(): Promise<LabContext | null> {
-  // `practice_bot` is what `changes_list` asks for, `backtest` what the registry does.
-  const viewer =
-    (await requireViewerPage("practice_bot")) &&
-    (await requireViewerPage("backtest"))
-  return (
-    viewer && {
-      viewer,
-      tools: { openDb: getDb },
-      caller: "person",
-      store: getDocuments(),
-      now: Date.now(),
-    }
-  )
+  const viewer = await requireViewerPage("system")
+  if (!viewer) return null
+  const { store, openDb } = storageOf(viewer)
+  return {
+    viewer,
+    tools: { openDb },
+    caller: "person",
+    store,
+    now: Date.now(),
+  }
 }
 
 const NO_ANSWER: Told<never> = {

@@ -1,7 +1,7 @@
 # Reports: the statement of the account at Kalshi
 
 The Reports page (`/reports`), its PDF and the capability `account_statement` show one thing: the
-statement of the owner's account at Kalshi for a period. All three read it with `readStatement`
+statement of the account at Kalshi of whoever asks for a period. All three read it with `readStatement`
 in `apps/web/app/reports/load.ts`, and `statementOf` in `packages/core/src/records/statement.ts`
 does every sum.
 

@@ -14,6 +14,7 @@ export default [
     ignores: [
       ...(rules.ignores ?? []),
       "src/main.ts",
+      "src/fast/main.ts",
       "src/cli/**",
       "src/testing/**",
     ],

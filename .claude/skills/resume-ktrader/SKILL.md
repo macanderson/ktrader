@@ -17,7 +17,7 @@ The owner's sentence "Resume delivering Ktrader autonomously" asks for exactly t
 Rules that hold here above all:
 
 - Never touch a busy lane. Never work on a lane without `P take`, because two accounts can do this at the same time.
-- A pull request that says the owner wants to decide on it is not merged by an agent, green or not. The sentence that started you is not that decision. Put it on the list for the owner, with the question it asks.
+- A pull request that says "the owner merges it" or "the owner decides" is yours to decide and to merge, like every other ("First: you are in charge" in `AGENTS.md`). Read why it was held back, and settle that first.
 - A lane is given back in every case: `P done <lane> "what came out"`, or `P free <lane> "what is missing"`. `done` is refused while work of the lane is not on GitHub or something in it changed. Do what its answer says. Add `--drop` only for work that you have read and that nobody needs. Then delete the folders that it names: a few checkouts of ktrader-data fill a disk. Never use `done` to try something out: it takes the lane out of everybody's list.
 - Nothing starts, stops or moves a bot, places an order, or opens the sealed weeks.
 - You can run out at any second. That is fine: the saver has your work, and the next account says the same sentence.

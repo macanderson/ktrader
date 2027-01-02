@@ -23,6 +23,7 @@ import {
 import {
   type Db,
   type DocumentStore,
+  isSuperUser,
   ownerOfBot,
   type Page,
   type Position,
@@ -290,7 +291,9 @@ export async function readChangeLog(
       problems.add(damagedWords("A month of changes of the list of bots"))
     return read.state === "ready" ? read.entries.map(byList) : []
   })
-  const versions = STRATEGY_VERSIONS.flatMap((version) => {
+  // Who published what is the super user's alone. Everything else here is the tenant's own.
+  const catalog = isSuperUser(viewer) ? STRATEGY_VERSIONS : []
+  const versions = catalog.flatMap((version) => {
     const published = PUBLISHED[version.id]
     return published === undefined ? [] : [byPublishing(version, published)]
   })

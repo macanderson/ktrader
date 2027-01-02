@@ -15,6 +15,9 @@ import type { KalshiRest } from "@ktrader/kalshi/rest"
 import type { Clock } from "@ktrader/live/clock"
 
 import { Archive } from "./archive"
+import { Arrivals } from "./clock/arrivals"
+import { ClockWatch } from "./clock/watch"
+import type { ClockSource } from "./clock/watch"
 import type { Config } from "./config"
 import { isDiskFull } from "./disk"
 import { inMaintenance, INDEX_STREAM, SPOT_STREAM } from "./families"
@@ -32,7 +35,12 @@ import {
 } from "./format"
 import type { GapCause, Line } from "./format"
 import { serveHealth, writeHealth } from "./health"
-import type { Health, HealthServer, PublishedHealth } from "./health"
+import type {
+  FastReport,
+  Health,
+  HealthServer,
+  PublishedHealth,
+} from "./health"
 import { IndexFeed } from "./index-feed"
 import { Journal } from "./journal"
 import type { ClosedHour } from "./journal"
@@ -56,6 +64,8 @@ export interface RecorderOptions {
   socketUrl: string
   rest: Pick<KalshiRest, "list" | "candles" | "trades">
   clock: Clock
+  /** Says how far `clock` is off and gives its microseconds. Without it no file says anything of the clock. */
+  clockSource?: ClockSource
   log: Log
   /** Free bytes on the disk that holds a folder. Null when unknown. */
   freeBytes: (dir: string) => Promise<number | null>
@@ -67,6 +77,8 @@ export interface RecorderOptions {
   /** For Kraken and Bitstamp. The platform's own unless given. */
   WebSocket?: SocketConstructor
   spotExchanges?: (coin: Coin) => Exchange[]
+  /** What the fast feeds say, which run in a process of their own. Never makes `ok` false. */
+  fast?: () => FastReport
   /** For networks that need a proxy to reach Kalshi. */
   agent?: Agent
   timing?: Partial<Timing>
@@ -94,7 +106,8 @@ export class Recorder {
   private readonly cancels: (() => void)[] = []
   private readonly streams: string[]
   private readonly startedTs: number
-  private lastNow = 0
+  private readonly arrivals: Arrivals
+  private readonly clockWatch: ClockWatch | null
   private journal!: Journal
   private archive!: Archive
   private kalshi!: KalshiFeed
@@ -131,6 +144,19 @@ export class Recorder {
       this.resolveStopped = resolve
     })
     this.streams = [...options.config.families, INDEX_STREAM, SPOT_STREAM]
+    this.arrivals = new Arrivals(options.clock, options.clockSource)
+    this.clockWatch =
+      options.clockSource === undefined
+        ? null
+        : new ClockWatch(options.clockSource, (reading) => {
+            // Nothing is written while recording has stopped, and a file says so by its gap.
+            if (this.paused !== null || this.stopping.signal.aborted)
+              return false
+            const stamp = { ts: null, seenTs: this.now() }
+            for (const stream of this.streams)
+              this.write(stream, { t: "clock", ...stamp, ...reading })
+            return true
+          })
     this.startedTs = this.now()
     const status = join(options.config.dataDir, "status")
     this.room = new Room(join(status, "disk.json"))
@@ -155,9 +181,7 @@ export class Recorder {
     return recorder
   }
 
-  /** The recorder's clock never runs backwards, so the lines of a file are always in order. */
-  private readonly now = (): number =>
-    (this.lastNow = Math.max(this.lastNow, this.options.clock.now()))
+  private readonly now = (): number => this.arrivals.now()
 
   /** Every line goes through here on its way to the write-ahead file. */
   private readonly write = (stream: string, line: Line): void => {
@@ -172,7 +196,7 @@ export class Recorder {
       return
     }
     try {
-      this.journal.write(stream, line)
+      this.journal.write(stream, this.arrivals.stamped(line))
     } catch (error) {
       this.onWriteError(error)
     }
@@ -183,6 +207,8 @@ export class Recorder {
     const { config, clock, log, agent, timing } = options
     const { dataDir, credentials, families } = config
     mkdirSync(join(dataDir, "status"), { recursive: true })
+    // Before there is a file, so that each one begins with it. It takes about 2 ms, and a second at most.
+    await this.clockWatch?.start()
 
     this.archive = await Archive.open({
       dir: join(dataDir, "spool"),
@@ -217,7 +243,14 @@ export class Recorder {
         `Found the files of an earlier run. The time since then is marked as a gap${cut > 0 ? `, and ${cut} bytes of a half-written line were cut off` : ""}.`
       )
 
-    const link = { credentials, url: options.socketUrl, agent, timing }
+    const { onArrival } = this.arrivals
+    const link = {
+      credentials,
+      url: options.socketUrl,
+      agent,
+      timing,
+      onArrival,
+    }
     this.kalshi = new KalshiFeed({
       ...link,
       rest: options.rest,
@@ -239,18 +272,21 @@ export class Recorder {
       coins: config.coins,
       write,
       now,
-      WebSocket: options.WebSocket,
+      WebSocket: this.arrivals.socket(options.WebSocket ?? WebSocket),
       exchanges: options.spotExchanges,
     })
     this.made.feeds = true
     for (const family of families)
       journal.add(family, () => {
+        this.startHour(family)
         this.kalshi.contracts.startHour(family)
       })
     journal.add(INDEX_STREAM, () => {
+      this.startHour(INDEX_STREAM)
       this.index.startHour()
     })
     journal.add(SPOT_STREAM, () => {
+      this.startHour(SPOT_STREAM)
       this.spot.startHour()
     })
     // Every file gets its header before the feeds say anything.
@@ -282,6 +318,18 @@ export class Recorder {
       `Recording ${families.join(", ")}, the official index and prices from Kraken and Bitstamp. Copies go to the ${config.primary.label}${config.second ? ` and the ${config.second.label}` : ". There is no second copy"}.`
     )
     this.tick()
+  }
+
+  /** The top of a new file, right after its header. */
+  private startHour(stream: string): void {
+    const reading = this.clockWatch?.repeated()
+    if (reading && this.paused === null)
+      this.write(stream, {
+        t: "clock",
+        ts: null,
+        seenTs: this.now(),
+        ...reading,
+      })
   }
 
   /** How many things are held in memory, for the memory check. */
@@ -317,7 +365,9 @@ export class Recorder {
     const kalshi = this.kalshi.status()
     const index = this.index.status()
     const spot = this.spot.status()
+    const extra = this.options.fast?.()
     const copies = this.archive.status()
+    const clock = this.clockWatch?.status()
     const problems: string[] = []
     if (this.stopping.signal.aborted) problems.push("The recorder is stopping.")
     if (this.paused === "disk full")
@@ -349,13 +399,15 @@ export class Recorder {
       startedTs: this.startedTs,
       recording: this.paused === null && !this.stopping.signal.aborted,
       problems,
-      warnings: full === null ? [] : [full],
+      warnings: [...(clock?.warnings ?? []), ...(full === null ? [] : [full])],
       notes: [
         ...(inMaintenance(now)
           ? ["Kalshi is down for its weekly maintenance. That is expected."]
           : []),
         ...index.notes,
+        ...(extra?.notes ?? []),
       ],
+      ...(clock && { clock: clock.health }),
       kalshi: {
         connected: kalshi.isOpen,
         markets: kalshi.markets,
@@ -363,7 +415,8 @@ export class Recorder {
         delayMs: kalshi.delayMs,
       },
       index: index.lastTs,
-      spot,
+      spot: { ...spot, ...extra?.spot },
+      ...(extra && { fast: extra.fast }),
       disk: { freeMb: this.freeMb },
       copies,
       nightly: this.nightly,
@@ -510,6 +563,7 @@ export class Recorder {
     }
     try {
       this.journal.roll(now)
+      this.clockWatch?.tick()
       this.kalshi.tick()
       if (now - this.secondTs >= SECOND) {
         this.secondTs = now

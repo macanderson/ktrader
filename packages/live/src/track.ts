@@ -8,6 +8,7 @@ import { SCORING } from "@ktrader/core/sim/scoring"
 import type { KnownTest, TrackLine } from "@ktrader/core/strategy/track"
 import { jsonDocument } from "@ktrader/db"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   isAmount,
   isCount,
@@ -49,7 +50,8 @@ const isMonth = shape<TrackMonth>({
   ),
 })
 
-const folderOf = ({ userId }: Viewer): string => `strategies/${userId}/track/`
+const folderOf = (viewer: Viewer): string =>
+  `${tenantFolder("strategies", viewer)}track/`
 
 /** @param month "2026-12" */
 export const trackDocument = (

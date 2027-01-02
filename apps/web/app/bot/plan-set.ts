@@ -29,6 +29,7 @@ import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import { marketName } from "../strategies/markets"
 
+import type { BotCommand } from "./api"
 import { legName } from "./plan-words"
 
 /** One strategy of a plan, as the page names it to the server. */
@@ -43,16 +44,36 @@ export interface SetLeg {
   markets: PlanMarket[]
 }
 
-/**
- * Names a plan as it stands. A command that was made for one plan carries it (`onPlan`), so
- * that it is refused once the bot has another plan. Null is a bot that was assigned nothing.
- */
-export const planKey = (plan: BotPlan | null): string =>
+const rulesKey = (plan: BotPlan | null): string =>
   plan === null
     ? "none"
     : plan.kind === "set"
       ? `set-${legsKey(plan.legs)}`
       : `rule-${ruleChecksum(plan.rule)}`
+
+/**
+ * Names a plan as it stands. A command that was made for one plan carries it (`onPlan`), so
+ * that it is refused once the bot has another plan. Null is a bot that was assigned nothing.
+ * The paper run has a name of its own: any change ends it for good, so a page that saw its
+ * rule assigned in the ordinary way does not know of it.
+ */
+export const planKey = (plan: BotPlan | null): string =>
+  plan?.kind === "rule" && plan.counted
+    ? `counted-${ruleChecksum(plan.rule)}`
+    : rulesKey(plan)
+
+/** Whether a bot with this plan trades what is wanted already, on the paper run or not. */
+export const tradesAlready = (plan: BotPlan | null, wanted: BotPlan): boolean =>
+  rulesKey(plan) === rulesKey(wanted)
+
+/**
+ * The same change, made for this plan. For the press after a refusal with `botNow`: the
+ * person has seen by then what the change replaces.
+ */
+export const madeFor = <T extends BotCommand>(
+  command: T,
+  plan: BotPlan | null
+): T & { onPlan: string } => ({ ...command, onPlan: planKey(plan) })
 
 const KEPT = "plan:"
 const VERSION = "version:"
