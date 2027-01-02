@@ -11,8 +11,8 @@ import {
   noteInvited,
   sessionsFrom,
   type UserRef,
-  useSignInCode,
-  useSignInLink,
+  takeSignInCode,
+  pressSignInLink,
 } from "./sign-in-links"
 import { type OperatorScope, withAccount, withOperator } from "./tenancy"
 import { createTenant, listUsers, memberOfSession } from "./tenant-users"
@@ -73,7 +73,7 @@ const add = (letter: string, who = user(1), browserHash = HERE) =>
   )
 const press = (letter: string, browserHash: string | null, now = NOW) =>
   asOperator((scope) =>
-    useSignInLink(
+    pressSignInLink(
       scope,
       {
         linkHash: hash(letter),
@@ -84,7 +84,7 @@ const press = (letter: string, browserHash: string | null, now = NOW) =>
     )
   )
 const type = (codeHash: string, browserHash = HERE, now = NOW) =>
-  asOperator((scope) => useSignInCode(scope, { browserHash, codeHash }, now))
+  asOperator((scope) => takeSignInCode(scope, { browserHash, codeHash }, now))
 const OVER = { kind: "over" }
 
 describe("a link", () => {

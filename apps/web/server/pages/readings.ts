@@ -7,7 +7,7 @@
  * is null for an account without it, and `system` is the super user alone. What it answers has to be plain data: see `plain.ts`.
  */
 import { inUse, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
-import { can, readBotList } from "@ktrader/db"
+import { can, isSuperUser, readBotList } from "@ktrader/db"
 import {
   type Check,
   exactly,
@@ -138,7 +138,7 @@ export const READINGS = {
   /** What the menu calls whoever is using the app. */
   account: reading(isNothing, async () => {
     const viewer = await requireUserPage()
-    return profileOf(viewer)
+    return { ...(await profileOf(viewer)), isSuperUser: isSuperUser(viewer) }
   }),
 
   /** What the instance that holds the data is missing. Only the super user can add it, so nobody else is told. */
@@ -154,7 +154,8 @@ export const READINGS = {
   settings: reading(isId, async (slug) => {
     const viewer = await requireUserPage()
     const page = findPage(slug)
-    if (!page) return null
+    // For somebody who may not have it, a page does not exist.
+    if (!page || (page.needs && !can(viewer, page.needs))) return null
     return {
       locked: lockedFields(viewer, fieldsOf(page)),
       profile: await profileOf(viewer),

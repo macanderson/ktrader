@@ -10,7 +10,7 @@ import { signIn } from "@/lib/owner/sign-in"
 const NOTHING_TYPED = "Type the access key first."
 
 /** One field and one button. On success the page that was asked for is loaded anew, with the session. */
-export function SignInForm({
+export function KeyForm({
   next,
 }: {
   /** Where to go afterwards: a page of this site, checked on the server. */

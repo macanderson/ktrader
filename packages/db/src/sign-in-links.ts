@@ -1,9 +1,9 @@
 /**
  * The links that sign somebody in by mail, and how far each user has come with it.
  *
- * ONE LINK, FOUR STEPS. `addSignInLink` keeps the hash of a new one. `useSignInLink` is the press
+ * ONE LINK, FOUR STEPS. `addSignInLink` keeps the hash of a new one. `pressSignInLink` is the press
  * on the page behind it: in the browser that asked for the mail it signs in, in any other one it
- * leaves a code. `useSignInCode` takes that code in the first browser. Each step is one `update`
+ * leaves a code. `takeSignInCode` takes that code in the first browser. Each step is one `update`
  * that names the state it needs, so two at the same moment cannot both succeed.
  *
  * Times and hashes are arguments. Only an operator has the rows: `withOperator`.
@@ -56,7 +56,7 @@ const isActive = sql`exists (select 1 from ${accounts} where ${accounts.id} = ${
  * The press on the button behind a link. It works once.
  * @param code What the other browser has to type, made before: whether it is needed shows here.
  */
-export async function useSignInLink(
+export async function pressSignInLink(
   scope: OperatorScope,
   {
     linkHash,
@@ -93,7 +93,7 @@ export async function useSignInLink(
 }
 
 /** The code, typed in the browser that asked for the mail. Null when it is not right, or the link is over. */
-export async function useSignInCode(
+export async function takeSignInCode(
   scope: OperatorScope,
   { browserHash, codeHash }: { browserHash: string; codeHash: string },
   now: number
