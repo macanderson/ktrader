@@ -11,8 +11,8 @@ import type { PackageWire } from "./package-odds"
 
 /** The file of the process that it writes its messages to. */
 export const PIPE = 3
-/** The longest message that the bot takes: a memory with its readings is a few million characters. It ends a process that sends a longer one. */
-export const SAID_MOST = 32_000_000
+/** The longest message that the bot takes: a memory with three days of readings is about a million characters for each underlying. The first thread of the bot reads it, and stands still for about 15 ms a million. It ends a process that sends a longer one. */
+export const SAID_MOST = 16_000_000
 
 /**
  * Hands on each whole line of `stream`. A line longer than `max` characters is never held

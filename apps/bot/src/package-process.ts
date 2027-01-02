@@ -27,13 +27,12 @@ export const STEADY_MS = 10 * 60_000
 /** The same reason is said again after this long. */
 const SAY_AGAIN_MS = 60 * 60_000
 
-/** A channel that every thread of this process can open by its name. It keeps no thread alive unless that thread lives for it. */
+/** A channel that every thread of this process can open by its name. It keeps no thread alive. */
 export function packageWire<News = PackageNews>(
-  name: string,
-  { keepsAlive = false } = {}
+  name: string
 ): PackageWire<News> {
   const channel = new BroadcastChannel(name)
-  if (!keepsAlive) channel.unref()
+  channel.unref()
   const listeners: ((news: News) => void)[] = []
   return {
     post: (news) => {

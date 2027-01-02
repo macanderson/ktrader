@@ -1,4 +1,4 @@
-/** When the thread with the packages is started, ended and started again. The real one runs in `deploy/bundle.test.mjs`. */
+/** When the process with the packages is started, ended and started again. The real one runs in `deploy/bundle.test.mjs`. */
 import { expect, it } from "vitest"
 
 import type { Log } from "./log"
@@ -101,7 +101,7 @@ it("starts one again that ended by itself, and not at every question", async () 
   expect(first.threads).toHaveLength(2)
 })
 
-it("starts the thread that keeps memories when a model wants one and not before, and again after it ended", async () => {
+it("starts the process that keeps memories when a model wants one and not before, and again after it ended", async () => {
   const starts: {
     wanted: readonly WantsMemory[]
     end: (how: string) => void

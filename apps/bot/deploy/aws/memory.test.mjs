@@ -15,10 +15,10 @@ const [PAPER_THREAD, PAPER_THREADS] = [100, 5]
 const THREAD = 40
 /** `HEAP_MB` in src/self-learning-process.ts says what is in it. */
 const LEARNER = 330
-/** The process with the packages of contract types: `HEAP_MB` in src/package-bridge.ts, and about 70 for Node and its code. It runs only while a strategy goes by one. */
-const PACKAGES = 330
+/** The process with the packages of contract types: `HEAP_MB` in src/package-bridge.ts, and at most about 110 for Node and its code just before it runs out. It runs only while a strategy goes by one. */
+const PACKAGES = 370
 /** The process that keeps what their models remember, as large. It begins when a model first wants its memory. */
-const MEMORIES = 330
+const MEMORIES = 370
 /** For so many bots with real money the docs promise that it is enough. */
 const BOTS = 12
 /** What one bot process takes for the bots that the docs promise, without the learner. */

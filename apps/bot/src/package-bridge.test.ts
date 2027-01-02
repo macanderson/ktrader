@@ -240,6 +240,14 @@ describe("the process of a package", () => {
     expect(lines.filter((line) => line.includes("took longer"))).toHaveLength(1)
   })
 
+  it("may not even start, and the bot goes on", async () => {
+    // Like too little memory for another process, this is thrown and comes as no event.
+    const PATH = "x".repeat(200_000)
+    const process = startPackageProcess("odds", STAND_IN, { PATH })
+    process.end()
+    expect(await process.ended).toMatch(/^It did not run: .*E2BIG/)
+  })
+
   it("says how large a message is that it cannot send, and goes on", async () => {
     const process = start("large")
     const one = trader()
@@ -247,7 +255,7 @@ describe("the process of a package", () => {
       const answer = one.hears<Answer>("answer")
       one.channel.postMessage(question)
       expect((await answer).says.problem).toMatch(
-        /^A message of 40000\d{3} characters was not sent: the most is 32000000\.$/
+        /^A message of 40000\d{3} characters was not sent: the most is 16000000\.$/
       )
     }
     process.end()

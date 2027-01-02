@@ -10,7 +10,8 @@
  *   is no wall: code that the same user runs can read the bot's memory and files.
  * - It ends with the bot: when its input closes, and when the bot ends in good order.
  * - The bot holds little for it. While more than `WAITING_MOST` waits to be read, what
- *   comes is dropped: a question is asked again, and a model asks for its memory again.
+ *   comes is dropped: a question is asked again, and so is a memory that a model has none of.
+ *   Any other memory or state is lost then, and the next one takes its place.
  *   What it says is bounded by `SAID_MOST` and checked before any thread hears it.
  */
 import { spawn } from "node:child_process"
@@ -201,16 +202,25 @@ export function startPackageProcess(
     waiting,
   }: BridgeOptions = {}
 ): PackageProcess {
-  const child: ChildProcess = spawn(
-    "/bin/sh",
-    [
-      ...["-c", lastInLine(PAPER_NICE), process.execPath],
-      `--max-old-space-size=${heapMb}`,
-      ...(main.endsWith(".ts") ? ["--import", tsxLoader()] : []),
-      main,
-    ],
-    { env, stdio: ["pipe", "inherit", "pipe", "pipe"] }
-  )
+  let child: ChildProcess
+  try {
+    child = spawn(
+      "/bin/sh",
+      [
+        ...["-c", lastInLine(PAPER_NICE), process.execPath],
+        `--max-old-space-size=${heapMb}`,
+        ...(main.endsWith(".ts") ? ["--import", tsxLoader()] : []),
+        main,
+      ],
+      { env, stdio: ["pipe", "inherit", "pipe", "pipe"] }
+    )
+  } catch (error) {
+    // Most of what can go wrong comes as an event. Too little memory for another process is thrown, and would end the bot.
+    return {
+      ended: Promise.resolve(`It did not run: ${String(error)}`),
+      end: () => undefined,
+    }
+  }
   const input = child.stdin
   const errors = child.stderr
   // There are no pipes when the bot cannot open another file.

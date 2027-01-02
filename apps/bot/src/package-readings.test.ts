@@ -1,4 +1,4 @@
-/** What the thread with the packages keeps of the prices of underlyings. */
+/** What the process with the packages keeps of the prices of underlyings. */
 import { describe, expect, it } from "vitest"
 
 import {

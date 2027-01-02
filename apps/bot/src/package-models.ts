@@ -25,6 +25,8 @@ import type { IndexEvent } from "./package-readings"
 export const NEW_MODEL_MS = 60_000
 /** So long a model that lacks its memory waits before it asks for it again. */
 export const WANTS_AGAIN_MS = 60_000
+/** So long after a gap a model waits before it asks: Kalshi's charts have the newest minute only some seconds after it ended, and it asks once. */
+export const GAP_SETTLES_MS = 10_000
 /** A contract that has closed stays this long, so that a model sees its result. */
 const TAIL_MS = 180_000
 /** The clocks of two threads can differ by this much without one of them having been set. */
@@ -41,9 +43,11 @@ interface Kept {
   memory: unknown
   /** When a memory was last asked for. */
   wantedTs: number
-  /** Readings are missing that nobody here can hear any more: a live price brings the last hour and nothing from before. */
-  hasGap: boolean
-  /** The model has said a state of its own since it asked, so what it is brought for that is older. */
+  /** When readings were last found missing that nobody here can hear any more: a live price brings the last hour and nothing from before. Null once they were asked for. */
+  gapTs: number | null
+  /** A memory was asked for and has not come. */
+  isWaiting: boolean
+  /** The model has said a state of its own while it waited, so what it is brought for that is older. */
   hasNewer: boolean
 }
 
@@ -76,8 +80,8 @@ export function packageModels(
     const one: Kept = kept.get(id) ?? {
       ...{ model: null, failed: null, now: -Infinity },
       ...{ specs: new Map(), quotes: new Map() },
-      ...{ memory: undefined, wantedTs: -Infinity, hasGap: false },
-      hasNewer: false,
+      ...{ memory: undefined, wantedTs: -Infinity, gapTs: null },
+      ...{ isWaiting: false, hasNewer: false },
     }
     kept.set(id, one)
     return one
@@ -130,7 +134,7 @@ export function packageModels(
     })
     for (const [id, one] of kept) {
       const { underlyings = [] } = registry.contractType(id) ?? {}
-      if (underlyings.some((name) => gaps.has(name))) one.hasGap = true
+      if (underlyings.some((name) => gaps.has(name))) one.gapTs = now
       const { model } = one
       if (model)
         attempt(one, now, () => {
@@ -150,21 +154,25 @@ export function packageModels(
     model: SignalModel
   ): void => {
     const about = { contractTypeId: type.id, modelVersion: type.modelVersion }
+    const isSettled =
+      one.gapTs !== null && Math.abs(one.now - one.gapTs) >= GAP_SETTLES_MS
     if (
       model.remember &&
-      (one.memory === undefined || one.hasGap) &&
+      (one.memory === undefined || isSettled) &&
       Math.abs(one.now - one.wantedTs) >= WANTS_AGAIN_MS
     ) {
       one.wantedTs = one.now
-      // Once: whoever keeps the memory tries until it has brought it.
-      one.hasGap = false
+      // Once: what Kalshi does not have by now it never will.
+      if (isSettled) one.gapTs = null
+      one.isWaiting = true
       one.hasNewer = false
       tell({ kind: "wants", ...about })
     }
     const memory = model.toSave?.() ?? null
     if (memory === null) return
     one.memory = memory
-    one.hasNewer = true
+    // One that comes unasked was made from what was saved before it, so it is newer.
+    one.hasNewer = one.isWaiting
     tell({ kind: "state", ...about, memory })
   }
 
@@ -176,6 +184,7 @@ export function packageModels(
       const one = keptOf(type)
       // The readings that come with it count all the same.
       if (!one.hasNewer) one.memory = memory
+      one.isWaiting = false
       one.hasNewer = false
       const isNews = older.filter((event) => readings.add(event)).length > 0
       const { model } = one
@@ -215,7 +224,8 @@ export function packageModels(
           modelVersion: type.modelVersion,
           model: oddsIn(found?.score.model),
           blended: oddsIn(found?.score.blended),
-          ...(found?.why !== undefined && { why: found.why }),
+          // A package is plain JavaScript, and the bot ends a process whose answer has another shape.
+          ...(typeof found?.why === "string" && { why: found.why }),
         }
       })
       return says ?? { problem: one.failed?.why ?? "" }
