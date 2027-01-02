@@ -22,7 +22,9 @@ import type {
 import { askCoding } from "../capabilities/coding-server"
 import { type Context, no, yes } from "../capabilities/handler"
 import type { Answer } from "../http"
+import { toJson } from "../secrets"
 
+import { chatsOf } from "./chats"
 import {
   type ChatEntry,
   codingTopic,
@@ -30,8 +32,8 @@ import {
   sessionBookOf,
 } from "./session-book"
 import { groupsOf } from "./session-groups"
+import { wholeBook } from "./session-scan"
 import { isPutAway, standingOfChat, standingOfCoding } from "./session-status"
-import { transcriptsOf } from "./transcripts"
 
 /** The list does not wait longer for the other server. It says then that a part is missing. */
 const CODING_WITHIN_MS = 8_000
@@ -49,8 +51,7 @@ const NOT_THERE = no(
 
 const openBook = ({ tools, viewer }: Context) =>
   sessionBookOf(tools.store, viewer)
-const openTranscripts = ({ tools, viewer }: Context) =>
-  transcriptsOf(tools.store, viewer)
+const openChats = ({ tools, viewer }: Context) => chatsOf(tools.store, viewer)
 
 const withOrigin = (
   from: ChatEntry["from"],
@@ -62,13 +63,19 @@ const withOrigin = (
     isThere: book.chats[from.id] !== undefined,
   }
 
-const chatRow = (
+/** Only one that works is looked at, so a list of many costs one read for each that does. */
+async function chatRow(
   id: string,
   entry: ChatEntry,
   book: SessionBook,
-  now: number
-): SessionRow => {
-  const standing = standingOfChat(entry, now)
+  context: Context
+): Promise<SessionRow> {
+  const answer =
+    entry.status === "working" && entry.turn !== null
+      ? (await openChats(context).loadAnswer({ chat: id, turn: entry.turn }))
+          .value
+      : null
+  const standing = standingOfChat(entry, answer, context.tools.now())
   return {
     kind: "chat",
     id,
@@ -166,15 +173,14 @@ export async function allRows(context: Context): Promise<{
 }> {
   const { sessions, problem } = await codingSessions(context)
   const coding = await codingRows(sessions ?? [], context)
-  const book = await openBook(context).load()
-  const now = context.tools.now()
+  const book = await wholeBook(context)
+  const chats = await Promise.all(
+    Object.entries(book.chats).map(([id, entry]) =>
+      chatRow(id, entry, book, context)
+    )
+  )
   return {
-    rows: [
-      ...Object.entries(book.chats).map(([id, entry]) =>
-        chatRow(id, entry, book, now)
-      ),
-      ...coding.rows,
-    ],
+    rows: [...chats, ...coding.rows],
     coding: sessions && totalCost(sessions, coding.gone),
     problem,
   }
@@ -188,7 +194,10 @@ export async function listSessions(
   return { ...groupsOf(rows, asked, context.tools.now()), coding, problem }
 }
 
-/** The last `most` messages of a conversation with their answers. */
+/**
+ * The last `most` messages of a conversation with their answers. An answer can hold the words of a
+ * provider's error, so nothing secret of this deployment leaves with it, for a page or an agent.
+ */
 export async function readConversation(
   id: string,
   most: number,
@@ -196,17 +205,13 @@ export async function readConversation(
 ): Promise<Answer<Transcript & { row: SessionRow }>> {
   const [book, read] = await Promise.all([
     openBook(context).load(),
-    openTranscripts(context).read(id, most),
+    openChats(context).read(id, most),
   ])
   const entry = book.chats[id]
   if (!entry || read === null) return NOT_THERE
-  const row = chatRow(id, entry, book, context.tools.now())
-  return yes({
-    ...read,
-    from: row.from,
-    isWorking: row.status === "working",
-    row,
-  })
+  const row = await chatRow(id, entry, book, context)
+  const shown = { ...read, from: row.from, row }
+  return yes(JSON.parse(toJson(shown)) as typeof shown)
 }
 
 /** What is newer than `after`, or the newest `last`, or the last of those before `before`. */
@@ -274,7 +279,7 @@ export async function findSession(
   }
   const book = await openBook(context).load()
   const entry = book.chats[id]
-  return entry ? yes(chatRow(id, entry, book, context.tools.now())) : NOT_THERE
+  return entry ? yes(await chatRow(id, entry, book, context)) : NOT_THERE
 }
 
 export async function archiveSession(
@@ -321,7 +326,7 @@ export async function deleteSession(
         "working",
         "The agent is still answering in this conversation. Stop the answer first, then delete it."
       )
-    await openTranscripts(context).remove(id)
+    await openChats(context).remove(id)
     await book.removeChat(id)
     return yes("Deleted the conversation.")
   }
@@ -367,14 +372,9 @@ export async function branchConversation(
   context: Context
 ): Promise<Answer<string>> {
   const book = openBook(context)
-  const before = await book.load()
-  if (!before.chats[id]) return NOT_THERE
-  const branched = await openTranscripts(context).branch(
-    id,
-    after,
-    to,
-    context.tools.now()
-  )
+  const origin = (await book.load()).chats[id]
+  if (!origin) return NOT_THERE
+  const branched = await openChats(context).branch(id, after, to, origin.title)
   if (!branched.ok) return WHY_NO_BRANCH[branched.why]
   await book.branched(to, id, context.tools.now())
   return yes(to)
@@ -386,9 +386,15 @@ export async function keepConversation(
   said: Said[],
   context: Context
 ): Promise<Answer<string>> {
+  const first = said.find(({ role }) => role === "user")?.text ?? ""
   if (!(await openBook(context).load()).chats[id]) {
-    await openTranscripts(context).keep(id, said)
-    await openBook(context).keep(id, said, context.tools.now())
+    await openChats(context).keep(id, said)
+    await openBook(context).add(
+      id,
+      context.tools.now(),
+      { status: "done" },
+      first
+    )
   }
   return yes("Kept the conversation.")
 }

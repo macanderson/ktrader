@@ -143,12 +143,17 @@ export function createSessionStore({
       const cursor = state.shown?.groups.find(({ id }) => id === group)?.next
       if (!cursor || state.loading !== null) return
       set({ loading: group })
+      const { view } = state
       const reply = await read(query({ group, cursor }))
-      if (!reply.ok || state.shown === null)
-        return set({ loading: null, problem: problemOf(reply) })
+      // They belong to another choice than the one that is shown now.
+      if (state.view !== view || state.shown === null)
+        return set({ loading: null })
+      if (!reply.ok) return set({ loading: null, problem: problemOf(reply) })
       const shown = withMore(state.shown, reply.value)
       rows = rowsShown(shown, state.view)
       set({ shown, loading: null, problem: null })
+      // An answer that was asked for before holds fewer rows, and would take these away again.
+      poll?.again()
     },
   }
 }

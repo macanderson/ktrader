@@ -97,10 +97,10 @@ it("asks the guard of agents where a change comes in", () => {
 })
 
 it("refuses programs and other sites where the owner writes to the agent", () => {
-  for (const route of ["turn", "sessions"]) {
-    const text = texts.get(`apps/web/app/api/agent/${route}/route.ts`) ?? ""
-    expect(text, route).toContain('senderOf(request.headers) !== "this_site"')
-    expect(text, route).not.toContain("programs:")
+  for (const name of ["message", "stop", "sessions"]) {
+    const text = texts.get(`apps/web/app/api/agent/${name}/route.ts`) ?? ""
+    expect(text).toContain('senderOf(request.headers) !== "this_site"')
+    expect(text).not.toContain("programs:")
   }
 })
 

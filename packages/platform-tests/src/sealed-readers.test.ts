@@ -121,7 +121,7 @@ const READERS: Readonly<
     uses: ["listTrials", "readOffers"],
     seal: "sealed",
   },
-  "apps/web/server/agent/transcripts.ts": {
+  "apps/web/server/agent/chats.ts": {
     uses: ["store.list"],
     seal: "open: the owner's own conversations. What an answer holds of a market came through a capability",
   },

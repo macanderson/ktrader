@@ -1,14 +1,16 @@
 import { StellaError } from "@ktrader/agent/stella"
 import type { Viewer } from "@ktrader/db"
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
 
 import type { TurnSent } from "../../lib/agent/conversation"
 import type { SessionRow, SessionsAsked } from "../../lib/agent/sessions"
 import type { Context } from "../capabilities/handler"
+import { ended as end, saveTalk } from "../testing/chats"
 import { codingSession, testCoding } from "../testing/coding"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { keepingAnswer } from "./kept-answer"
+import { chatsOf } from "./chats"
+import { sessionBookOf } from "./session-book"
 import {
   archiveSession,
   branchConversation,
@@ -34,30 +36,14 @@ beforeEach(() => {
   context = { viewer: OWNER, tools }
 })
 
-const end = (more: Partial<Extract<TurnSent, { type: "end" }>> = {}) =>
-  ({
-    ...{ type: "end", ok: true, text: "", costUsd: 0.01, models: ["m"] },
-    ...more,
-  }) as TurnSent
-
-/** One message and the answer to it, as the route keeps them. */
-async function talk(
-  conversation: string,
-  id: string,
+const talk = (
+  chat: string,
+  turn: string,
   message: string,
-  events: TurnSent[] = [{ type: "text", text: `Re: ${message}` }, end()],
+  events?: TurnSent[],
   of = context
-): Promise<void> {
-  await keepingAnswer(
-    { conversation, id, message, history: [] },
-    of,
-    { show: () => undefined, signal: new AbortController().signal },
-    (send) => {
-      for (const event of events) send(event)
-      return Promise.resolve()
-    }
-  )
-}
+): Promise<void> =>
+  saveTalk(of, { chat, turn, message, ...(events && { events }) })
 async function rows(
   asked: Partial<SessionsAsked> = {},
   of = context
@@ -136,15 +122,9 @@ it("says what an answer left behind", async () => {
   expect(await row("asks")).toMatchObject({ status: "done", note: null })
 })
 
-it("is at work while an answer is written, and failed when its server died", async () => {
-  let finish = (): void => undefined
-  const work = keepingAnswer(
-    { conversation: "talk1", id: "t1", message: "Hello", history: [] },
-    context,
-    { show: () => undefined, signal: new AbortController().signal },
-    () => new Promise<void>((resolve) => (finish = resolve))
-  )
-  await expect.poll(async () => (await row("talk1"))?.status).toBe("working")
+it("is at work while an answer is written, and failed when nobody goes on with it", async () => {
+  await talk("talk1", "t1", "Hello", [{ type: "text", text: "I am" }])
+  expect(await row("talk1")).toMatchObject({ status: "working" })
   expect(
     await problemOf(deleteSession({ kind: "chat", id: "talk1" }, context))
   ).toBe("working")
@@ -155,40 +135,83 @@ it("is at work while an answer is written, and failed when its server died", asy
   ).toBe("not_over")
   tools.clock.now += GONE_AFTER_MS
   expect(await row("talk1")).toMatchObject({ status: "failed" })
-  finish()
-  await work
+  // Another server took it up after all.
+  const chats = chatsOf(tools.store, OWNER)
+  const key = { chat: "talk1", turn: "t1" }
+  const { value, etag } = await chats.loadAnswer(key)
+  if (value)
+    await chats.replaceAnswer(key, { ...value, aliveTs: tools.now() }, etag)
+  expect(await row("talk1")).toMatchObject({ status: "working" })
 })
 
 it("calls an answer that the owner stopped neither done nor failed", async () => {
-  const stop = new AbortController()
-  await keepingAnswer(
-    { conversation: "talk1", id: "t1", message: "Hello", history: [] },
-    context,
-    { show: () => undefined, signal: stop.signal },
-    (send) => {
-      send({ type: "text", text: "I am" })
-      stop.abort()
-      send(end({ ok: false, text: "The answer was stopped." }))
-      return Promise.resolve()
-    }
-  )
+  await talk("talk1", "t1", "Hello", [
+    end({ ok: false, text: "Stopped.", isStopped: true }),
+  ])
   expect(await row("talk1")).toMatchObject({ status: "stopped", note: null })
 })
 
-it("answers also when nothing can be written down", async () => {
-  const shown: TurnSent[] = []
-  const broken = () => Promise.reject(new Error("The storage is away."))
-  tools.store = { ...tools.store, read: broken, write: broken }
-  await keepingAnswer(
-    { conversation: "talk1", id: "t1", message: "Hello", history: [] },
-    context,
-    {
-      show: (event) => shown.push(event),
-      signal: new AbortController().signal,
-    },
-    (send) => Promise.resolve(send(end()))
+it("says how an answer ended also when that was lost on its way to the list", async () => {
+  await talk("talk1", "t1", "Hello", [{ type: "text", text: "I am" }])
+  const chats = chatsOf(tools.store, OWNER)
+  const key = { chat: "talk1", turn: "t1" }
+  const { value, etag } = await chats.loadAnswer(key)
+  if (!value) throw new Error("There is no answer.")
+  const events = [end({ ok: false, text: "No credit." })]
+  await chats.replaceAnswer(key, { ...value, state: "failed", events }, etag)
+  expect(await row("talk1")).toMatchObject({
+    status: "failed",
+    note: "No credit.",
+  })
+})
+
+it("does not take the end of an answer for the end of the next one", async () => {
+  await talk("talk1", "t1", "One")
+  await talk("talk1", "t2", "Two", [{ type: "text", text: "I am" }])
+  await sessionBookOf(tools.store, OWNER).ended(
+    "talk1",
+    "t1",
+    { status: "failed", note: "Late." },
+    NOW
   )
-  expect(shown).toHaveLength(1)
+  expect(await row("talk1")).toMatchObject({ status: "working" })
+})
+
+it("lists conversations from before there was a list, as they stand", async () => {
+  await talk("talk1", "t1", "How are the bots doing?")
+  await talk("talk2", "t1", "And the prices?", [{ type: "text", text: "I" }])
+  await tools.store.remove(["agent/owner/sessions.json"])
+  expect(await rows()).toMatchObject([
+    { id: "talk1", title: "How are the bots doing?", status: "done" },
+    { id: "talk2", status: "working" },
+  ])
+  // Once a day is enough.
+  const { list } = tools.store
+  let looks = 0
+  tools.store = {
+    ...tools.store,
+    list: (...asked) => (looks++, list(...asked)),
+  }
+  context = { ...context, tools }
+  await rows()
+  expect(looks).toBe(0)
+  tools.clock.now += 25 * 60 * 60_000
+  await rows()
+  expect(looks).toBe(1)
+})
+
+it("hands no secret of the deployment on with the words of an error", async () => {
+  vi.stubEnv("OPENROUTER_API_KEY", "sk-or-made-up-key")
+  await talk("talk1", "t1", "Hello", [
+    end({ ok: false, text: "The key sk-or-made-up-key is wrong." }),
+  ])
+  const shown = JSON.stringify([
+    await readConversation("talk1", 30, context),
+    await rows(),
+  ])
+  vi.unstubAllEnvs()
+  expect(shown).toContain("The key [hidden] is wrong.")
+  expect(shown).not.toContain("made-up-key")
 })
 
 it("keeps what was archived out of the list until it fails or is written to", async () => {
@@ -249,6 +272,8 @@ it("branches from an answer, with what was said up to it and nothing after", asy
     value: {
       from: { id: "talk1", title: "One", isThere: true },
       turns: [{}, { events: [{ type: "text", text: "Re: Two" }, {}] }],
+      // A page follows on behind the last part.
+      place: { turn: 1, parts: 3 },
     },
   })
   // They go separate ways.
@@ -296,6 +321,7 @@ it("deletes a conversation with all that is stored of it", async () => {
   expect(documents.map(({ name }) => name)).toEqual([
     "agent/owner/chats/talk10.json",
     "agent/owner/chats/talk10/t1.json",
+    "agent/owner/latest-chat.json",
     "agent/owner/sessions.json",
   ])
   expect(

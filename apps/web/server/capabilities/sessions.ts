@@ -6,7 +6,7 @@ import type { ChangeName, ReaderName } from "@ktrader/capabilities/registry"
 
 import type { TurnSent } from "../../lib/agent/conversation"
 import { TOPIC_NAMES } from "../../lib/agent/sessions"
-import { pageOf } from "../agent/session-groups"
+import { newestFirst, pageOf } from "../agent/session-groups"
 import {
   allRows,
   archiveSession,
@@ -53,7 +53,7 @@ export const sessionReaders: Pick<Readers, SessionReader> = {
             (kind === "all" || row.kind === kind) &&
             (topic === undefined || row.topic === topic)
         )
-        .sort((a, b) => b.updatedTs - a.updatedTs || (a.id < b.id ? -1 : 1)),
+        .sort(newestFirst),
       limit,
       cursor
     )

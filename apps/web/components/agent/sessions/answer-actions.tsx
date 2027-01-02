@@ -15,7 +15,7 @@ export function AnswerActions({
   onBranch,
 }: {
   answer: WholeAnswer
-  /** A branch is being made, or an answer is being written: another one would break it off. */
+  /** A branch is being made, or a message is on its way. */
   isBranching: boolean
   onBranch: (after: WholeAnswer["after"]) => void
 }) {

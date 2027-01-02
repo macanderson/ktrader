@@ -4,6 +4,7 @@ import { expect, it } from "vitest"
 import { isTurnAsked, type TurnSent } from "./conversation"
 import {
   answersOf,
+  arrive,
   ask,
   historyOf,
   parseThread,
@@ -141,7 +142,7 @@ it("starts anew when what was stored is not a conversation", () => {
 
 it("shows what the server kept as it was, and runs nothing", () => {
   const thread = threadOf({
-    ...{ id: "talk", earlier: 2, isWorking: false },
+    ...{ id: "talk", earlier: 2, place: { turn: 3, parts: 2 } },
     from: { id: "old", title: "Before", isThere: true },
     before: [
       { role: "user", text: "Hi" },
@@ -161,11 +162,16 @@ it("shows what the server kept as it was, and runs nothing", () => {
       },
       {
         ...{ id: "t2", askedTs: 2, message: "No" },
-        events: [{ ...end, text: "", ok: false, isStopped: true }],
+        events: [
+          { ...end, text: "Stopped.", ok: false, isStopped: true, models: [] },
+        ],
       },
     ],
   })
-  expect(thread).toMatchObject({ from: { id: "old" }, earlier: 2 })
+  expect(thread).toMatchObject({
+    ...{ from: { id: "old" }, earlier: 2, place: { turn: 3, parts: 2 } },
+  })
+  expect(thread).not.toHaveProperty("running")
   expect(thread.items.slice(3)).toMatchObject([
     { kind: "user", text: "Draw it", turn: "t1" },
     { kind: "agent", text: "Here." },
@@ -191,8 +197,38 @@ it("knows each whole answer, and where a branch from it ends", () => {
     { kind: "user", text: "Three", turn: "t3" },
     { kind: "question", text: "Which?" },
   ]
-  expect([...answersOf({ id: "talk", items })]).toEqual([
+  expect([...answersOf({ items })]).toEqual([
     [3, { text: "First.\n\nSecond.", after: { said: 3 } }],
     [8, { text: "Which?", after: { turn: "t3" } }],
+  ])
+})
+
+it("takes each part once, also from two connections", () => {
+  const at = (parts: number) => ({ turn: 0, parts })
+  const parts = [
+    { type: "asked", id: "m", text: "Hello" },
+    { type: "text", text: "Hi" },
+    { ...end, text: "Hi" },
+  ] as const
+  let thread: Thread = { ...EMPTY, pending: { id: "m", text: "Hello" } }
+  for (const [index, part] of [...parts.entries(), ...parts.entries()])
+    thread = arrive(thread, part, at(index + 1))
+  expect(thread.items.map(({ kind }) => kind)).toEqual([
+    "user",
+    "agent",
+    "cost",
+  ])
+  expect(thread).not.toHaveProperty("pending")
+  expect(thread).not.toHaveProperty("running")
+  expect(thread.place).toEqual(at(3))
+})
+
+it("tells the model of a change that an answer made and never spoke of", () => {
+  const thread = after(EMPTY, {
+    type: "approval",
+    approval: { ...card, state: "done", outcome: "Started the bot." },
+  })
+  expect(historyOf(thread)).toEqual([
+    { role: "event", text: "Start the bot: Started the bot." },
   ])
 })

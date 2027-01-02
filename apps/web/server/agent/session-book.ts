@@ -9,7 +9,6 @@ import type { CodingSession } from "@ktrader/agent/sessions"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import { updateDocument } from "@ktrader/db/documents"
 
-import type { Said } from "../../lib/agent/conversation"
 import {
   type SessionKind,
   type SessionStatus,
@@ -18,8 +17,8 @@ import {
   topicOf,
 } from "../../lib/agent/sessions"
 
-import { noteOf } from "./session-status"
-import { ownDocument } from "./transcripts"
+import { ownDocument, ownerOf } from "./own-document"
+import type { Ending } from "./session-status"
 
 export interface ChatEntry {
   title: string
@@ -27,11 +26,15 @@ export interface ChatEntry {
   createdTs: number
   /** When it last changed, for its place in the list. */
   updatedTs: number
-  /** As it was when it was last written down. `standingOfChat` says what it is now. */
+  /**
+   * As it was when it was last written down. While it says `working`, the saved answer to `turn`
+   * says how it stands (`standingOfChat`).
+   */
   status: Exclude<SessionStatus, "queued">
   /** What it asks, or why it failed. */
   note: string | null
-  aliveTs: number
+  /** The last message. Null for a conversation that only has what a browser handed over. */
+  turn: string | null
   archivedTs: number | null
   from: { id: string; title: string } | null
 }
@@ -45,7 +48,11 @@ export interface SessionBook {
   coding: Record<string, CodingEntry>
   /** The coding sessions that were deleted, so that the total of the costs stays true. */
   gone: { count: number; costUsd: number; isCostReported: boolean }
+  /** When the stored conversations were last compared with this list (`session-scan.ts`). */
+  scannedTs?: number
 }
+/** A message, as far as the list needs it. */
+type Asked = Pick<{ id: string; message: string }, "id" | "message">
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -58,18 +65,14 @@ const parseBook = (saved: unknown): SessionBook | null =>
     ? (saved as unknown as SessionBook)
     : null
 
-/** How an answer ended. */
-export type Ending =
-  | { status: "done" | "stopped" }
-  | { status: "waiting" | "failed"; note: string }
-
 export const codingTopic = ({
   title,
   repository,
 }: Pick<CodingSession, "title" | "repository">): Topic =>
   topicOf(title, repository.endsWith("-data") ? "research" : "app")
 
-export function sessionBookOf(store: DocumentStore, { userId: owner }: Viewer) {
+export function sessionBookOf(store: DocumentStore, viewer: Viewer) {
+  const owner = ownerOf(viewer)
   const document = ownDocument(owner, `agent/${owner}/sessions.json`, parseBook)
   const empty = (): SessionBook => ({
     owner,
@@ -93,7 +96,9 @@ export function sessionBookOf(store: DocumentStore, { userId: owner }: Viewer) {
   const add = (
     id: string,
     now: number,
-    entry: Pick<ChatEntry, "title" | "topic" | "status"> & Partial<ChatEntry>
+    entry: Pick<ChatEntry, "status"> & Partial<ChatEntry>,
+    /** What it is called after. */
+    message: string
   ) =>
     change((book) =>
       book.chats[id]
@@ -103,7 +108,8 @@ export function sessionBookOf(store: DocumentStore, { userId: owner }: Viewer) {
             chats: {
               ...book.chats,
               [id]: {
-                ...{ createdTs: now, updatedTs: now, aliveTs: now },
+                ...{ title: titleOf(message), topic: topicOf(message) },
+                ...{ createdTs: now, updatedTs: now, turn: null },
                 ...{ note: null, archivedTs: null, from: null },
                 ...entry,
               },
@@ -116,35 +122,29 @@ export function sessionBookOf(store: DocumentStore, { userId: owner }: Viewer) {
       (await document.load(store)).value ?? empty(),
 
     /** A message of the owner: a new conversation, or the next step of one. It answers what was asked. */
-    async began(id: string, message: string, now: number): Promise<void> {
-      const working = { status: "working", note: null } as const
-      const title = titleOf(message)
-      await add(id, now, { title, topic: topicOf(message), ...working })
+    async began(
+      id: string,
+      { id: turn, message }: Asked,
+      now: number
+    ): Promise<void> {
+      const working = { status: "working", note: null, turn } as const
+      await add(id, now, working, message)
       await changeChat(id, () => ({
         ...working,
-        ...{ updatedTs: now, aliveTs: now, archivedTs: null },
+        ...{ updatedTs: now, archivedTs: null },
       }))
     },
-    alive: (id: string, now: number) =>
-      changeChat(id, ({ status }) =>
-        status === "working" ? { aliveTs: now } : null
+    /** How the answer to `turn` ended. Nothing happens when the next message was sent meanwhile. */
+    ended: (id: string, turn: string, ending: Ending, now: number) =>
+      changeChat(id, (entry) =>
+        entry.turn === turn && entry.status === "working"
+          ? { ...ending, updatedTs: now }
+          : null
       ),
-    ended: (id: string, ending: Ending, now: number) =>
-      changeChat(id, () => ({
-        status: ending.status,
-        note: "note" in ending ? noteOf(ending.note) : null,
-        ...{ updatedTs: now, aliveTs: now },
-      })),
 
-    /** A conversation that only a browser had. */
-    keep: (id: string, said: readonly Said[], now: number) => {
-      const first = said.find(({ role }) => role === "user")?.text ?? ""
-      return add(id, now, {
-        title: titleOf(first),
-        topic: topicOf(first),
-        status: "done",
-      })
-    },
+    /** One that is stored and not in the list: only a browser had it, or the list missed it. */
+    add,
+    scanned: (now: number) => change((book) => ({ ...book, scannedTs: now })),
     /** A branch is called like what it came from, and lies in the same topic. */
     branched: (id: string, from: string, now: number) =>
       change((book) => {
@@ -152,7 +152,7 @@ export function sessionBookOf(store: DocumentStore, { userId: owner }: Viewer) {
         if (!origin || book.chats[id]) return null
         const entry: ChatEntry = {
           ...origin,
-          ...{ createdTs: now, updatedTs: now, aliveTs: now },
+          ...{ createdTs: now, updatedTs: now, turn: null },
           ...{ status: "done", note: null, archivedTs: null },
           from: { id: from, title: origin.title },
         }

@@ -8,10 +8,15 @@
 import type { CodingSession } from "@ktrader/agent/sessions"
 
 import type { SessionStatus } from "../../lib/agent/sessions"
+import { withoutSecrets } from "../secrets"
 
-/** How often whoever writes an answer says that it is still there. */
-export const ALIVE_EVERY_MS = 45_000
-/** After that long without a sign of life, the server that wrote the answer is gone. */
+import type { Answer } from "./chats"
+import type { ChatEntry } from "./session-book"
+
+/**
+ * Whoever works on an answer saves it at least every 10 seconds, and another server goes on with it
+ * within about a minute when that stops (`run.ts`). After this long nobody does.
+ */
 export const GONE_AFTER_MS = 3 * 60_000
 const SERVER_GONE = "The server stopped in the middle of this answer."
 
@@ -32,24 +37,41 @@ export interface Standing {
   sinceTs: number
 }
 
+/** What an answer that is over leaves behind: a question that nobody has answered, a failure, or nothing. */
+export type Ending =
+  | { status: "done" | "stopped"; note: null }
+  | { status: "waiting" | "failed"; note: string | null }
+
+/** A provider's error can name what is secret, so a note is clean before it is stored. */
+const cleanNote = (text: string): string | null => noteOf(withoutSecrets(text))
+
+export function endingOf({
+  state,
+  events,
+}: Pick<Answer, "state" | "events">): Ending {
+  if (state === "stopped") return { status: "stopped", note: null }
+  const end = events.findLast((event) => event.type === "end")
+  if (state === "failed")
+    return { status: "failed", note: cleanNote(end?.text ?? "") }
+  const question = events.findLast((event) => event.type === "question")
+  return question
+    ? { status: "waiting", note: cleanNote(question.text) }
+    : { status: "done", note: null }
+}
+
+/** `answer` is the saved answer to the last message. It counts only while the list says `working`. */
 export function standingOfChat(
-  {
-    status,
-    note,
-    updatedTs,
-    aliveTs,
-  }: {
-    status: Exclude<SessionStatus, "queued">
-    note: string | null
-    updatedTs: number
-    aliveTs: number
-  },
+  { status, note, updatedTs }: Pick<ChatEntry, "status" | "note" | "updatedTs">,
+  answer: Pick<Answer, "state" | "events" | "aliveTs"> | null,
   now: number
 ): Standing {
-  const goneTs = aliveTs + GONE_AFTER_MS
-  return status === "working" && now >= goneTs
+  if (status !== "working") return { status, note, sinceTs: updatedTs }
+  if (answer && answer.state !== "running")
+    return { ...endingOf(answer), sinceTs: answer.aliveTs }
+  const goneTs = Math.max(answer?.aliveTs ?? 0, updatedTs) + GONE_AFTER_MS
+  return now >= goneTs
     ? { status: "failed", note: SERVER_GONE, sinceTs: goneTs }
-    : { status, note, sinceTs: updatedTs }
+    : { status, note: null, sinceTs: updatedTs }
 }
 
 export function standingOfCoding({

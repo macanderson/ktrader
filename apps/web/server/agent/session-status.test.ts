@@ -1,9 +1,11 @@
 import type { CodingState } from "@ktrader/agent/sessions"
 import { expect, it } from "vitest"
 
+import type { TurnSent } from "../../lib/agent/conversation"
 import { SESSION_STATUSES } from "../../lib/agent/sessions"
 
 import {
+  endingOf,
   GONE_AFTER_MS,
   isPutAway,
   noteOf,
@@ -41,17 +43,43 @@ it("waits only for a stored question, once the session rests", () => {
   expect(coding("done", { question: null }).status).toBe("done")
 })
 
-it("does not show an answer as at work for ever when its server died", () => {
-  const entry = { status: "working", note: null, updatedTs: 1_000 } as const
-  const alive = { ...entry, aliveTs: 5_000 }
-  expect(standingOfChat(alive, 5_000 + GONE_AFTER_MS - 1)).toMatchObject({
-    status: "working",
+const end = (ok: boolean, text = ""): TurnSent => ({
+  ...{ type: "end", ok, text, costUsd: null, models: [] },
+})
+const QUESTION: TurnSent = { type: "question", text: "Which one?" }
+
+it("says how an answer ended, and nothing of it is guessed from words", () => {
+  const done = (...events: TurnSent[]) => endingOf({ state: "done", events })
+  expect(done(end(true, "Which one?")).status).toBe("done")
+  expect(done(QUESTION, end(true))).toEqual({
+    status: "waiting",
+    note: "Which one?",
   })
-  expect(standingOfChat(alive, 5_000 + GONE_AFTER_MS)).toEqual({
+  // A question whose answer then failed is a failure.
+  expect(
+    endingOf({ state: "failed", events: [QUESTION, end(false, "No credit.")] })
+  ).toEqual({ status: "failed", note: "No credit." })
+  expect(endingOf({ state: "stopped", events: [QUESTION] }).status).toBe(
+    "stopped"
+  )
+})
+
+it("does not show an answer as at work for ever when nobody goes on with it", () => {
+  const entry = { status: "working", note: null, updatedTs: 1_000 } as const
+  const answer = { state: "running", events: [], aliveTs: 5_000 } as const
+  const at = (now: number, of: Parameters<typeof standingOfChat>[1]) =>
+    standingOfChat(entry, of, now)
+  expect(at(5_000 + GONE_AFTER_MS - 1, { ...answer, events: [] }).status).toBe(
+    "working"
+  )
+  expect(at(5_000 + GONE_AFTER_MS, { ...answer, events: [] })).toEqual({
     status: "failed",
     note: "The server stopped in the middle of this answer.",
     sinceTs: 5_000 + GONE_AFTER_MS,
   })
+  // Nobody has begun with it.
+  expect(at(1_000, null).status).toBe("working")
+  expect(at(1_000 + GONE_AFTER_MS, null).status).toBe("failed")
 })
 
 it("brings an archived session back when it fails or asks after that", () => {

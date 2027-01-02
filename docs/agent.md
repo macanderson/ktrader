@@ -7,7 +7,10 @@ One guard binds it: it cannot send money to anybody else.
 
 ```mermaid
 flowchart LR
-  panel["Panel in the web app"] -->|message| turn["/api/agent/turn"]
+  panel["Panel in the web app"] -->|message, stop| doors["/api/agent/message<br/>/api/agent/stop"]
+  doors --> turn["runAnswer(), tied to no request"]
+  turn -->|each part as it comes| chats[("Conversations")]
+  chats -->|"/api/agent/chat: what is new since the page's place"| panel
   turn <-->|"loop: what to do next"| stella["Stella server"]
   turn -->|"the first key that answers, with its model and effort"| provider["Anthropic, OpenRouter<br/>or another provider"]
   turn --> invoke
@@ -20,15 +23,53 @@ flowchart LR
   card --> carry["carry()"] --> data
 ```
 
-| Part                              | Its one job                                                                                             |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `packages/capabilities`           | The contracts: name, words, input, effect. The log of changes (`approval.ts`). No storage               |
-| `packages/agent`                  | One turn: Stella's protocol and the APIs of Anthropic and OpenAI. Knows nothing of trading or storage   |
-| `apps/web/server/capabilities`    | What each contract does (`handlers.ts`), the one way in (`invoke.ts`), the one way through (`carry.ts`) |
-| `apps/web/server/agent`           | The prompt, the provider with its key, and a turn put together                                          |
-| `apps/web/{lib,components}/agent` | The panel, the cards and the charts                                                                     |
-| `apps/web/server/shepherd`        | The agent that wakes by itself and looks after ktrader: `docs/shepherd.md`, section 4                   |
-| `apps/cli`                        | The `ktrader` command. It reads the list of capabilities from the web app                               |
+| Part                              | Its one job                                                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `packages/capabilities`           | The contracts: name, words, input, effect. The log of changes (`approval.ts`). No storage                |
+| `packages/agent`                  | One turn: Stella's protocol and the APIs of Anthropic and OpenAI. Knows nothing of trading or storage    |
+| `apps/web/server/capabilities`    | What each contract does (`handlers.ts`), the one way in (`invoke.ts`), the one way through (`carry.ts`)  |
+| `apps/web/server/agent`           | The prompt, the provider with its key, a turn put together, and the conversations ("How an answer runs") |
+| `apps/web/{lib,components}/agent` | The panel, the cards and the charts                                                                      |
+| `apps/web/server/shepherd`        | The agent that wakes by itself and looks after ktrader: `docs/shepherd.md`, section 4                    |
+| `apps/cli`                        | The `ktrader` command. It reads the list of capabilities from the web app                                |
+
+## How an answer runs
+
+**An answer belongs to the server and not to a page.** `/api/agent/message` writes the message down and returns. From
+then on `runAnswer` works the answer out to its end, whoever reads it or nobody. A page that is closed, a phone that
+sleeps or a network that is gone ends nothing. Only Stop, the limits of a message and a failure do.
+
+| File in `apps/web`                  | Its one job                                                                                          |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `server/agent/chats.ts`             | Where conversations lie, and how they are read, copied and deleted                                   |
+| `server/agent/own-document.ts`      | The only place that decides whose a conversation is (`ownerOf`), checked at each read                |
+| `server/agent/run.ts`               | Works one answer out, saves each part, hands it on, and holds "no change twice"                      |
+| `server/agent/follow.ts`            | Sends a page what is saved after its place, and then what is added                                   |
+| `server/agent/deployed.ts`          | The agent of this deployment, and the timer that finds answers whose server is gone                  |
+| `lib/agent/link.ts`                 | The page's end: connects again by itself, sends again by itself, stops                               |
+| `lib/agent/thread.ts`               | What a conversation looks like after each event. The server builds the model's history with it too   |
+| `app/api/agent/{message,chat,stop}` | The three doors. All three need the owner's session, and the two that change need ktrader's own page |
+
+- **The place.** Each saved event has a place, such as `2.14`: part 14 of message 2. A page asks for what comes after the
+  place that it has, and drops what it has already. So nothing is missing and nothing is doubled, in two tabs as well.
+- **One writer.** Whoever works on an answer has its name in it and saves by compare-and-swap, at least every 10
+  seconds. After 45 seconds without that it counts as dead. Then a page that follows, or the timer of any server within 30 seconds, takes
+  the answer over. It tells the model what was said and called before. After five runs or ten minutes the answer fails instead.
+- **No change twice.** A change is made only after "started" was saved for it. Whoever takes the answer over and finds one
+  that never ended writes down that its outcome is unknown, shows that on the page, and refuses every change until the agent
+  has read how things stand in ktrader (`mustLook`, `NO_LOOK` in `run.ts`). A read that had begun before does not count. A change
+  that was done is not made again either.
+- **Words of others** that a tool brought, such as a page of the web, are not told to whoever goes on with an answer: what was
+  done so far goes into the owner's message, where only the owner and ktrader speak (`FROM_OUTSIDE` in `run.ts`).
+- **The same message twice** has the same id, which the page makes up once, and is one message. While an answer runs, the
+  conversation takes no other message.
+- **Stop** is written into the answer, so it works from any page and any server. A change that began comes to its end first.
+- **An update of the server.** On SIGTERM an answer has 60 more seconds and is then handed on to the other server. On Vercel
+  the same happens a minute before the function is cut off.
+- **Whose it is.** The owner comes from the session, never from the page. It is in the name of each document and in the document,
+  and is checked at each read and each new connection.
+
+`run.test.ts` has all of this with a page that loses its connection, two tabs, and a server that dies.
 
 ## Add something the backend can do
 
@@ -157,11 +198,15 @@ The button with the lines in the drawer opens one list of conversations and codi
 | `server/agent/session-groups.ts` | Groups by time (days of New York) or topic, and which rows an answer holds             |
 | `server/agent/session-list.ts`   | The list, and every read and change of one session. Each goes by the viewer            |
 | `server/agent/session-book.ts`   | `agent/<owner>/sessions.json`: a line for each conversation, what was put away, topics |
-| `server/agent/transcripts.ts`    | The conversations themselves, a document for each and one for each answer              |
+| `server/agent/session-scan.ts`   | Once a day, puts stored conversations into the list that it does not have              |
 | `app/api/agent/sessions`         | The doors of the page                                                                  |
 
-- **State comes from what is stored,** never from the words of a session. A conversation works while its answer
-  says so and is saved at least every `ALIVE_EVERY_MS`. After `GONE_AFTER_MS` without that it has failed.
+- **State comes from what is stored,** never from the words of a session. While the list says that a
+  conversation works, its saved answer decides (`standingOfChat`). One that nobody saves for `GONE_AFTER_MS` has failed.
+- **The list never holds up an answer.** A line that could not be written is in the log of the server, and what is stored
+  puts it right: the answer for the state, `session-scan.ts` for a line that is missing.
+- **Another conversation can be opened** while an answer runs, which goes on by itself. Only a message on its way keeps the
+  page where it is, because nobody else knows of it yet.
 - **Waiting has to be said.** The agent calls its tool `ask_owner`, and a coding session runs
   `coding-session ask < question.md`. The next message of the owner clears it. News of CI does not.
 - **Never the whole list.** An answer holds about ten rows, each "Read more" ten more of one group, and no answer more

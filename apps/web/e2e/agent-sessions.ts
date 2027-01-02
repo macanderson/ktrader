@@ -5,7 +5,7 @@
 import type { CodingEntry } from "@ktrader/agent/sessions"
 import type { Page } from "@playwright/test"
 
-import type { Transcript } from "../lib/agent/conversation"
+import type { ChatSent, Transcript } from "../lib/agent/conversation"
 import type {
   CodingShown,
   SessionChange,
@@ -30,6 +30,12 @@ export interface FakeSessions {
 
 /** Ten entries a page, so that a short session has earlier ones. */
 const ENTRIES = 10
+
+/** The place behind the last part of a conversation that is over. */
+export const placeOf = (turns: Transcript["turns"]): Transcript["place"] => ({
+  turn: turns.length - 1,
+  parts: (turns.at(-1)?.events.length ?? 0) + 1,
+})
 
 export async function fakeSessions(
   page: Page,
@@ -72,9 +78,10 @@ export async function fakeSessions(
         const end = chat?.turns.findIndex(
           ({ id }) => "turn" in after && id === after.turn
         )
+        const turns = chat?.turns.slice(0, (end ?? 0) + 1) ?? []
         fake.chats[asked.to] = {
-          ...{ before: chat?.before ?? [], earlier: 0, from, isWorking: false },
-          turns: chat?.turns.slice(0, (end ?? 0) + 1) ?? [],
+          ...{ before: chat?.before ?? [], earlier: 0, from, turns },
+          place: placeOf(turns),
         }
         return "Branched."
       }
@@ -92,6 +99,16 @@ export async function fakeSessions(
         return "Kept."
     }
   }
+  // Nothing more is said in one that was opened. Every other one is not known.
+  await page.route("**/api/agent/chat?*", (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const isKnown = (query.get("conversation") ?? "") in fake.chats
+    const sent: ChatSent = { type: isKnown ? "here" : "none" }
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: `data: ${JSON.stringify(sent)}\n\n`,
+    })
+  })
   await page.route("**/api/agent/sessions**", async (route) => {
     const { pathname, searchParams } = new URL(route.request().url())
     const id = pathname.split("/agent/sessions/")[1]

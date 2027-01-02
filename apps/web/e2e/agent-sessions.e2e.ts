@@ -1,9 +1,9 @@
 import { expect } from "@playwright/test"
 import type { Page } from "@playwright/test"
 
-import type { TurnSent } from "../lib/agent/conversation"
+import type { Transcript, TurnSent } from "../lib/agent/conversation"
 import type { SessionRow, SessionStatus } from "../lib/agent/sessions"
-import { type FakeSessions, fakeSessions } from "./agent-sessions"
+import { type FakeSessions, fakeSessions, placeOf } from "./agent-sessions"
 import {
   accessibilityProblems,
   buttons,
@@ -68,30 +68,24 @@ const rows = (): SessionRow[] => [
 const end = (text: string): TurnSent => ({
   ...{ type: "end", ok: true, text, costUsd: 0.002, models: ["maker/small"] },
 })
-const chats = (): FakeSessions["chats"] => ({
-  c1: {
-    ...{ before: [], earlier: 0, from: null, isWorking: false },
-    turns: [
-      {
-        ...{
-          id: "t1",
-          askedTs: 1,
-          message: "How does Bitcoin look right now?",
-        },
-        events: [
-          { type: "tool", id: "1", title: "Read the price", state: "done" },
-          end("It rose a little."),
-        ],
-      },
-      {
-        ...{ id: "t2", askedTs: 2, message: "And since yesterday?" },
-        events: [
-          { type: "question", text: "From the close or from the open?" },
-          end("From the close or from the open?"),
-        ],
-      },
+const turns: Transcript["turns"] = [
+  {
+    ...{ id: "t1", askedTs: 1, message: "How does Bitcoin look right now?" },
+    events: [
+      { type: "tool", id: "1", title: "Read the price", state: "done" },
+      end("It rose a little."),
     ],
   },
+  {
+    ...{ id: "t2", askedTs: 2, message: "And since yesterday?" },
+    events: [
+      { type: "question", text: "From the close or from the open?" },
+      end("From the close or from the open?"),
+    ],
+  },
+]
+const chats = (): FakeSessions["chats"] => ({
+  c1: { before: [], earlier: 0, from: null, turns, place: placeOf(turns) },
 })
 
 const open = async (page: Page): Promise<void> => {

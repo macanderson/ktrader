@@ -78,13 +78,15 @@ function useCoding(id: string) {
     const reply = await readCodingSession(id, { before: shown.from })
     setProblem(problemOf(reply))
     if (reply.ok)
-      setShown(
-        (now) =>
-          now && {
-            ...now,
-            from: reply.value.from,
-            entries: [...reply.value.entries, ...now.entries],
-          }
+      setShown((now) =>
+        // Pressed twice, the same entries come twice.
+        now?.from !== shown.from
+          ? now
+          : {
+              ...now,
+              from: reply.value.from,
+              entries: [...reply.value.entries, ...now.entries],
+            }
       )
   }
   return { shown, problem, setProblem, again, loadOlder }

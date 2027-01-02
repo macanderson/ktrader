@@ -19,7 +19,7 @@ import {
   stopCoding,
   totalCost,
 } from "../agent/session-list"
-import { pageOf } from "../agent/session-groups"
+import { newestFirst, pageOf } from "../agent/session-groups"
 import type { Answer } from "../http"
 import { detail, plan } from "./change-words"
 import { askCoding } from "./coding-server"
@@ -65,7 +65,7 @@ export const codingReaders: Pick<
     const shown = pageOf(
       rows
         .filter(({ isArchived }) => isArchived === archived)
-        .sort((a, b) => b.updatedTs - a.updatedTs || (a.id < b.id ? -1 : 1)),
+        .sort(newestFirst),
       limit,
       cursor
     )

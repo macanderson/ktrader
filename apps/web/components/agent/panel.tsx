@@ -15,7 +15,13 @@ import {
   LoadingMark,
   LoadingSteps,
 } from "@ktrader/ui/kit/brand"
-import { CheckIcon, GitBranchIcon, SquarePenIcon, XIcon } from "lucide-react"
+import {
+  CheckIcon,
+  CircleHelpIcon,
+  GitBranchIcon,
+  SquarePenIcon,
+  XIcon,
+} from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
@@ -24,17 +30,15 @@ import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
 import { AnswerActions } from "@/components/agent/sessions/answer-actions"
 import { useSessionDrawer } from "@/components/agent/sessions/drawer"
-import { readAgentSettings, sendMessage, wordsOf } from "@/lib/agent/client"
+import { ask, readAgentSettings } from "@/lib/agent/client"
+import { type Link as ChatLink, openLink } from "@/lib/agent/link"
 import { type AgentSettingsShown, answering } from "@/lib/agent/provider"
 import {
   answersOf,
-  ask,
-  finished,
-  historyOf,
+  isAnswering,
+  isSending,
   type Item,
   parseThread,
-  receive,
-  say,
   type Thread,
 } from "@/lib/agent/thread"
 import { settingsPath } from "@/lib/settings/registry"
@@ -48,7 +52,47 @@ const IDEAS = [
   "Is everything running?",
 ]
 
-const newThread = (): Thread => ({ id: crypto.randomUUID(), items: [] })
+/** A tab that has no conversation yet shows the newest one of the account. */
+const newThread = (): Thread => ({
+  id: crypto.randomUUID(),
+  items: [],
+  isFresh: true,
+})
+
+/** The conversation of this tab, followed while the panel is open. The answer never depends on it. */
+function useChat(): ChatLink {
+  const [chat] = React.useState(() =>
+    openLink({
+      ask,
+      thread: parseThread(sessionStorage.getItem(STORED)) ?? newThread(),
+      keep(thread) {
+        try {
+          sessionStorage.setItem(STORED, JSON.stringify(thread))
+        } catch {
+          // The tab's storage is full or shut. The server has the conversation.
+        }
+      },
+      newId: () => crypto.randomUUID(),
+    })
+  )
+  React.useEffect(() => {
+    // A browser lets a hidden tab sleep, and cuts its connections.
+    const wakeUp = (): void => {
+      if (document.visibilityState === "visible") chat.wakeUp()
+    }
+    chat.open()
+    document.addEventListener("visibilitychange", wakeUp)
+    window.addEventListener("pageshow", wakeUp)
+    window.addEventListener("online", wakeUp)
+    return () => {
+      document.removeEventListener("visibilitychange", wakeUp)
+      window.removeEventListener("pageshow", wakeUp)
+      window.removeEventListener("online", wakeUp)
+      chat.close()
+    }
+  }, [chat])
+  return chat
+}
 
 /** The agent, one button away on every page. */
 export function AgentPanel() {
@@ -82,32 +126,30 @@ export function AgentPanel() {
 
 /** Mounted only while the panel is open. */
 function Conversation() {
-  const [thread, setThread] = React.useState<Thread>(
-    () => parseThread(sessionStorage.getItem(STORED)) ?? newThread()
+  const chat = useChat()
+  const { thread, isCutOff, stopProblem } = React.useSyncExternalStore(
+    chat.subscribe,
+    chat.get
   )
+  const { pending } = thread
+  const isBusy = isAnswering(thread)
   const [settings, setSettings] = React.useState<AgentSettingsShown | null>(
     null
   )
-  const [isBusy, setBusy] = React.useState(false)
-  const turn = React.useRef<AbortController | null>(null)
   const end = React.useRef<HTMLDivElement>(null)
 
-  React.useEffect(() => {
-    try {
-      sessionStorage.setItem(STORED, JSON.stringify(thread))
-    } catch {
-      // The tab's storage is full or shut. The conversation then ends with the panel.
-    }
-  }, [thread])
-
-  const items = thread.items.length
+  const items = thread.items.length + (pending ? 1 : 0)
   const last = thread.items.at(-1)
   const length = last && "text" in last ? last.text.length : 0
+  const answers = React.useMemo(() => answersOf(thread), [thread])
+  const lastAsked = thread.items.findLastIndex(({ kind }) => kind === "user")
+  // Counted from the last message on, so that older ones, which come in above, move nothing.
+  const sinceAsked = items - lastAsked
+  const asked = thread.items[lastAsked]
+  const turn = asked?.kind === "user" ? asked.turn : undefined
   React.useEffect(() => {
     end.current?.scrollIntoView({ block: "end" })
-  }, [items, length])
-
-  React.useEffect(() => () => turn.current?.abort(), [])
+  }, [thread.id, turn, sinceAsked, length])
 
   React.useEffect(() => {
     // Without them the message still goes out, and the server says what is wrong.
@@ -116,48 +158,12 @@ function Conversation() {
 
   const drawer = useSessionDrawer({
     thread,
-    isBusy,
-    show: (next) =>
-      setThread((before) => ({
-        ...next,
-        ...(before.id === next.id &&
-          before.picked && { picked: before.picked }),
-      })),
-    startNew: () => setThread(newThread()),
+    show: chat.enter,
+    startNew: chat.startNew,
   })
-  const answers = React.useMemo(() => answersOf(thread), [thread])
-  const lastAsked = thread.items.findLastIndex(({ kind }) => kind === "user")
-
-  async function send(text: string): Promise<void> {
-    const message = text.trim()
-    if (message === "" || isBusy) return
-    const id = crypto.randomUUID()
-    const stop = new AbortController()
-    turn.current = stop
-    setBusy(true)
-    setThread((before) => ask(before, message, id))
-    try {
-      await drawer.whenKept()
-      await sendMessage(
-        {
-          conversation: thread.id,
-          id,
-          message,
-          history: historyOf(thread),
-          ...thread.picked,
-        },
-        (sent) => setThread((before) => receive(before, sent)),
-        stop.signal
-      )
-    } catch (error) {
-      setThread((before) =>
-        stop.signal.aborted
-          ? finished(before)
-          : say(finished(before), "problem", wordsOf(error))
-      )
-    } finally {
-      setBusy(false)
-    }
+  const send = (text: string): void => {
+    drawer.leave()
+    void chat.send(text)
   }
 
   return (
@@ -182,8 +188,11 @@ function Conversation() {
                 size="icon"
                 aria-label="Start a new conversation"
                 className="touch-target"
-                disabled={isBusy}
-                onClick={() => setThread(newThread())}
+                disabled={isSending(thread)}
+                onClick={() => {
+                  drawer.leave()
+                  chat.startNew()
+                }}
               >
                 <SquarePenIcon aria-hidden="true" />
               </Button>
@@ -208,7 +217,7 @@ function Conversation() {
                   key={idea}
                   variant="outline"
                   className="h-auto min-h-9 justify-start py-2 text-left whitespace-normal pointer-coarse:min-h-11"
-                  onClick={() => void send(idea)}
+                  onClick={() => send(idea)}
                 >
                   {idea}
                 </Button>
@@ -219,14 +228,14 @@ function Conversation() {
             <Origin
               from={thread.from}
               onOpen={drawer.openChat}
-              isBusy={isBusy}
+              isBusy={isSending(thread) || drawer.isOpening}
             />
           )}
           {(thread.earlier ?? 0) > 0 && (
             <Button
               variant="ghost"
               size="sm"
-              disabled={isBusy || drawer.isOpening}
+              disabled={isSending(thread) || drawer.isOpening}
               className="self-center text-muted-foreground touch-target"
               onClick={() => void drawer.showEarlier()}
             >
@@ -242,20 +251,41 @@ function Conversation() {
                 {answer && !(isBusy && index > lastAsked) && (
                   <AnswerActions
                     answer={answer}
-                    isBranching={isBusy || drawer.isOpening}
+                    isBranching={isSending(thread) || drawer.isOpening}
                     onBranch={(after) => void drawer.branch(after)}
                   />
                 )}
               </React.Fragment>
             )
           })}
+          {pending && <Entry item={{ kind: "user", text: pending.text }} />}
+          {pending?.problem !== undefined && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 rounded-lg bg-warn-wash px-3 py-2 text-ui"
+            >
+              {pending.problem}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => void chat.sendAgain()}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
+          {stopProblem !== null && (
+            <Entry item={{ kind: "problem", text: stopProblem }} />
+          )}
           {drawer.problem !== null && (
             <Entry item={{ kind: "problem", text: drawer.problem }} />
           )}
-          {drawer.isElsewhere && (
+          {isCutOff && (
             <p role="status" className="text-ui text-muted-foreground">
-              The agent is answering in another window. The answer shows here as
-              it comes.
+              {isBusy
+                ? "No connection. The agent goes on, and its answer shows here once the connection is back."
+                : "No connection. Trying again."}
             </p>
           )}
           {isBusy &&
@@ -272,10 +302,10 @@ function Conversation() {
         <Composer
           settings={settings}
           picked={thread.picked ?? {}}
-          onPick={(picked) => setThread((before) => ({ ...before, picked }))}
-          isBusy={isBusy || drawer.isElsewhere}
-          onSend={(text) => void send(text)}
-          onStop={() => turn.current?.abort()}
+          onPick={chat.pick}
+          isBusy={isBusy}
+          onSend={send}
+          onStop={() => void chat.stop()}
         />
       </div>
       {drawer.cover}
@@ -297,7 +327,9 @@ function Origin({
     <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
       <GitBranchIcon aria-hidden="true" className="size-3.5" />
       Branched from
-      {isThere ? (
+      {isThere === false ? (
+        <span>“{title}”, which was deleted</span>
+      ) : (
         <button
           type="button"
           disabled={isBusy}
@@ -306,8 +338,6 @@ function Origin({
         >
           {title}
         </button>
-      ) : (
-        <span>“{title}”, which was deleted</span>
       )}
     </p>
   )
@@ -332,8 +362,13 @@ function Missing({ settings }: { settings: AgentSettingsShown }) {
   )
 }
 
-const TOOL_ICONS = { done: CheckIcon, failed: XIcon }
-const TOOL_WORDS = { started: "", done: "", failed: ", did not work" }
+const TOOL_ICONS = { done: CheckIcon, failed: XIcon, unknown: CircleHelpIcon }
+const TOOL_WORDS = {
+  started: "",
+  done: "",
+  failed: ", did not work",
+  unknown: ", outcome unknown",
+}
 
 function Entry({ item }: { item: Item }) {
   switch (item.kind) {

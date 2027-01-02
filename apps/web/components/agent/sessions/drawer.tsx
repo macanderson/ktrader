@@ -2,7 +2,8 @@
 
 /**
  * What lies over the conversation in the drawer: the list of sessions, or one coding session. The
- * conversation stays mounted below it, so an answer that is being written goes on.
+ * conversation stays mounted below it. An answer goes on by itself, so another conversation can be
+ * opened at any time but one: while a message is on its way, this page alone knows of it.
  */
 import { Button } from "@ktrader/ui/components/button"
 import { ListIcon } from "lucide-react"
@@ -19,37 +20,38 @@ import {
   readChat,
   readSessions,
 } from "@/lib/agent/sessions-client"
-import { historyOf, type Thread, threadOf } from "@/lib/agent/thread"
+import {
+  historyOf,
+  isAnswering,
+  isSending,
+  type Thread,
+  threadOf,
+} from "@/lib/agent/thread"
 import { pageSeen } from "@/lib/poll"
 
 /** While the list is open, and while only the dot on its button shows something of it. */
 const LIST_EVERY_MS = 5_000
 const DOT_EVERY_MS = 30_000
-/** How often an answer that another window writes is read again. */
-const ELSEWHERE_EVERY_MS = 4_000
 const EARLIER_TURNS = 30
 /** As many as the server takes of a conversation that only this tab has. */
 const MOST_KEPT = 400
+const ON_ITS_WAY = "Your message is still on its way. Try again in a moment."
 
 type Place = { at: "chat" } | { at: "list" } | { at: "coding"; id: string }
 
 export function useSessionDrawer({
   thread,
-  isBusy,
   show,
   startNew,
 }: {
   thread: Thread
-  /** An answer is being written here. Another conversation would break it off. */
-  isBusy: boolean
   show: (thread: Thread) => void
   startNew: () => void
 }) {
+  const isBusy = isAnswering(thread)
   const [place, setPlace] = React.useState<Place>({ at: "chat" })
   const [opening, setOpening] = React.useState<string | null>(null)
   const [problem, setProblem] = React.useState<string | null>(null)
-  /** The conversation whose answer another window writes. */
-  const [elsewhere, setElsewhere] = React.useState<string | null>(null)
   const [store] = React.useState(() =>
     createSessionStore({
       read: readSessions,
@@ -82,60 +84,57 @@ export function useSessionDrawer({
   const first = React.useRef(thread)
   const kept = React.useRef<Promise<unknown>>(Promise.resolve())
   React.useEffect(() => {
-    const { id, items } = first.current
-    if (!items.some((item) => item.kind === "user" && item.turn === undefined))
-      return
+    const { id, items, place } = first.current
+    if (place || !items.some(({ kind }) => kind === "user")) return
     const said = historyOf(first.current, MOST_KEPT)
     kept.current = changeSession({ do: "keep", id, said }).then(store.again)
   }, [store])
 
+  // What the page shows when an answer of the server arrives, which can be later than the question.
+  const now = React.useRef(thread)
+  React.useEffect(() => {
+    now.current = thread
+  })
+  const asked = React.useRef(0)
+  /** Loads a conversation and shows it, unless something else was chosen meanwhile. */
   async function open(id: string, turns?: number): Promise<string | null> {
+    const mine = ++asked.current
     setOpening(id)
     const reply = await readChat(id, turns)
+    if (mine !== asked.current) return null
     setOpening(null)
     if (!reply.ok) return problemOf(reply)
+    if (isSending(now.current)) return ON_ITS_WAY
     show(threadOf(reply.value))
-    setElsewhere(reply.value.isWorking ? id : null)
     return null
   }
+  /** Whatever is being loaded is not wanted any more. */
+  const leave = (): void => {
+    asked.current++
+    setOpening(null)
+  }
   const openFromList = async (id: string): Promise<void> => {
-    if (id !== thread.id && isBusy)
-      return setProblem(
-        "The agent is still answering in the open conversation. Wait for the end, or stop it first."
-      )
-    const why = id === thread.id && isBusy ? null : await open(id)
+    if (id === thread.id) {
+      leave()
+      setProblem(null)
+      return setPlace({ at: "chat" })
+    }
+    const before = asked.current + 1
+    const why = await open(id)
+    if (before !== asked.current) return
     setProblem(why)
     if (why === null) setPlace({ at: "chat" })
   }
 
-  const isElsewhere = elsewhere !== null && elsewhere === thread.id && !isBusy
-  const showNow = React.useRef(show)
-  React.useEffect(() => {
-    showNow.current = show
-  })
-  React.useEffect(() => {
-    if (!isElsewhere || elsewhere === null) return
-    const timer = setInterval(() => {
-      if (!pageSeen.isSeen()) return
-      void readChat(elsewhere).then((reply) => {
-        if (!reply.ok) return
-        showNow.current(threadOf(reply.value))
-        if (!reply.value.isWorking) setElsewhere(null)
-      })
-    }, ELSEWHERE_EVERY_MS)
-    return () => clearInterval(timer)
-  }, [isElsewhere, elsewhere])
-
   return {
     /** Whether something lies over the conversation. */
     isCovered,
-    isElsewhere,
     isOpening: opening !== null,
     /** Why a branch or older messages did not come. Said in the conversation. */
     problem: place.at === "chat" ? problem : null,
-    /** Once what only this tab had is on the server. Never rejects. */
-    whenKept: () => kept.current,
     openChat: async (id: string) => setProblem(await open(id)),
+    /** A message goes out here, so nothing else comes in its place. */
+    leave,
     showEarlier: async () =>
       setProblem(
         await open(
@@ -146,6 +145,7 @@ export function useSessionDrawer({
       ),
     async branch(after: BranchPoint): Promise<void> {
       const to = crypto.randomUUID()
+      const mine = ++asked.current
       setOpening(to)
       await kept.current
       const reply = await changeSession({
@@ -154,9 +154,11 @@ export function useSessionDrawer({
         to,
         after,
       })
-      setProblem(reply.ok ? await open(to) : problemOf(reply))
-      setOpening(null)
       store.again()
+      // Something else was chosen meanwhile. The branch is in the list.
+      if (mine !== asked.current) return
+      setOpening(null)
+      setProblem(reply.ok ? await open(to) : problemOf(reply))
     },
     button: (
       <Button
@@ -188,18 +190,20 @@ export function useSessionDrawer({
         opening={opening}
         openProblem={problem}
         actions={{
-          onBack: () => setPlace({ at: "chat" }),
+          onBack() {
+            leave()
+            setPlace({ at: "chat" })
+          },
           onNew() {
-            if (isBusy)
-              return setProblem(
-                "The agent is still answering. Wait for the end, or stop it first."
-              )
+            leave()
+            if (isSending(thread)) return setProblem(ON_ITS_WAY)
             startNew()
             setPlace({ at: "chat" })
           },
           onOpen(row) {
-            if (row.kind === "coding") setPlace({ at: "coding", id: row.id })
-            else void openFromList(row.id)
+            if (row.kind === "chat") return void openFromList(row.id)
+            leave()
+            setPlace({ at: "coding", id: row.id })
           },
           onDeleted(row) {
             if (row.kind === "chat" && row.id === thread.id) startNew()

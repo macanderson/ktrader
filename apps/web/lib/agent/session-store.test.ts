@@ -54,17 +54,40 @@ it("reads the list while somebody looks, and not after the drawer closed", async
   expect(asked).toEqual(["by=time"])
 })
 
-it("adds the next rows, and keeps them when it asks again", async () => {
-  const { store, read, asked } = bench(list(group("today", 10, "c1")))
+it("adds the next rows, and no answer from before takes them away", async () => {
+  const { store, read, asked } = bench(list(group("today", 20, "c2")))
+  read.mockResolvedValueOnce(list(group("today", 10, "c1")))
   store.start(60_000)
   await settled()
+  // The list is asked for again, and that answer comes late.
+  let late = (_: Heard<SessionsShown>): void => undefined
+  read.mockReturnValueOnce(new Promise((resolve) => (late = resolve)))
+  store.again()
   read.mockResolvedValueOnce(list(group("today", 10, "c2")))
   await store.more("today")
-  expect(store.get().shown?.groups[0]?.rows).toHaveLength(20)
-  store.again()
+  const held = () => store.get().shown?.groups[0]?.rows.length
+  expect(held()).toBe(20)
+  const seen: (number | undefined)[] = []
+  store.subscribe(() => seen.push(held()))
+  late(list(group("today", 10, "c1")))
   await settled()
   expect(asked.at(-1)).toBe("by=time&rows=today:20")
-  expect(read).toHaveBeenCalledTimes(3)
+  expect(seen).toEqual([20])
+})
+
+it("drops the next rows when something else was chosen meanwhile", async () => {
+  const { store, read } = bench(list(group("today", 10, "c1")))
+  store.start(60_000)
+  await settled()
+  let late = (_: Heard<SessionsShown>): void => undefined
+  read.mockReturnValueOnce(new Promise((resolve) => (late = resolve)))
+  const more = store.more("today")
+  store.choose({ kind: "chat" })
+  await settled()
+  late(list(group("today", 10, "c2")))
+  await more
+  expect(store.get().shown?.groups[0]?.rows).toHaveLength(10)
+  expect(store.get().loading).toBeNull()
 })
 
 it("closes a group at once and remembers it, and says why more rows did not come", async () => {

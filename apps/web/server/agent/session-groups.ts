@@ -45,7 +45,8 @@ export function timeGroupOf(
 }
 
 const keyOf = ({ kind, id }: SessionRow): string => `${kind}.${id}`
-const newestFirst = (a: SessionRow, b: SessionRow): number =>
+/** The one order of every list. `pageOf` takes rows that are in it. */
+export const newestFirst = (a: SessionRow, b: SessionRow): number =>
   b.updatedTs - a.updatedTs || (keyOf(a) < keyOf(b) ? -1 : 1)
 const isAfter =
   ({ ts, id }: { ts: number; id: string }) =>

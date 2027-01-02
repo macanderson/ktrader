@@ -1,8 +1,7 @@
 /** The list of sessions for agents, through the one way in. `session-list.test.ts` has the rest. */
 import { beforeEach, expect, it } from "vitest"
 
-import { sessionBookOf } from "../agent/session-book"
-import { transcriptsOf } from "../agent/transcripts"
+import { ended, saveTalk } from "../testing/chats"
 import { codingSession, testCoding } from "../testing/coding"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
@@ -14,22 +13,15 @@ let asker: Asker
 beforeEach(async () => {
   tools = testTools()
   asker = { viewer: OWNER, tools, via: "cli", conversation: null }
-  const transcripts = transcriptsOf(tools.store, OWNER)
-  await transcripts.addMessage("talk1", [], {
-    ...{ id: "t1", askedTs: NOW, message: "Draw Bitcoin" },
-  })
-  await transcripts.saveAnswer("talk1", "t1", {
-    state: "done",
-    aliveTs: NOW,
+  await saveTalk(asker, {
+    ...{ chat: "talk1", turn: "t1", message: "Draw Bitcoin" },
     events: [
       { type: "answer", again: false },
       { type: "text", text: "Here it is." },
       { type: "tool", id: "x", title: "Draw a chart", state: "done" },
+      ended(),
     ],
   })
-  const book = sessionBookOf(tools.store, OWNER)
-  await book.began("talk1", "Draw Bitcoin", NOW)
-  await book.ended("talk1", { status: "done" }, NOW)
 })
 const done = async (name: string, input: object): Promise<unknown> => {
   const answer = await invoke(name, input, asker)
@@ -40,7 +32,7 @@ const done = async (name: string, input: object): Promise<unknown> => {
 it("lists, archives, moves, branches and deletes, and writes each change down", async () => {
   tools.coding = testCoding([codingSession()]).server
   expect(await done("session_list", { limit: 1 })).toMatchObject({
-    sessions: [{ id: "code1", kind: "coding" }],
+    sessions: [{ id: "talk1", kind: "chat" }],
     next: expect.any(String) as string,
     codingCost: { count: 1, costUsd: 0.25 },
   })
