@@ -1,6 +1,7 @@
 /** Every capability with what does its work. The types see to it that none is missing. */
 import { searchArxiv } from "./arxiv"
 import { backtestReaders } from "./backtests"
+import { readStrategyBench } from "./bench"
 import { botListChanges, botListReaders } from "./bot-list"
 import { candidateChanges } from "./candidates"
 import { candidateReaders } from "./candidates-read"
@@ -44,6 +45,7 @@ export const READERS: Readers = {
   ...experimentReaders,
   lab_overview: readOverview,
   ...searchReaders,
+  bench_read: readStrategyBench,
   gap_scan_read: readGapScan,
   ...changeReaders,
   ...codingReaders,

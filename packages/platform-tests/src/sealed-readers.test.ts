@@ -133,6 +133,10 @@ const READERS: Readonly<
     uses: ["store.list"],
     seal: "open: the owner's own conversations. What an answer holds of a market came through a capability",
   },
+  "apps/web/server/capabilities/bench-legs.ts": {
+    uses: ["readCandidatesStanding"],
+    seal: "sealed",
+  },
   "apps/web/server/capabilities/candidates-read.ts": {
     uses: ["readCandidatesStanding"],
     seal: "sealed",

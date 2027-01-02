@@ -570,7 +570,7 @@ export interface OnDuty {
 }
 
 /** Everything that a bot trades or will trade, in the order of its plan. A strategy that only the run under way has comes last. */
-function onDutyOf(reading: BotReading | null): OnDuty[] {
+export function onDutyOf(reading: BotReading | null): OnDuty[] {
   const plan = assignedPlan(reading)
   const status = runningStatus(reading)
   const planned = (plan ? legsOf(plan, DEFAULT_SERIES) : []).flatMap(
@@ -607,7 +607,7 @@ function onDutyOf(reading: BotReading | null): OnDuty[] {
 }
 
 /** What the bot says of its run while it is on one. Null else, and while the bot is silent. */
-function runningStatus(reading: BotReading | null): BotReading["status"] {
+export function runningStatus(reading: BotReading | null): BotReading["status"] {
   const status = reading?.status
   return reading &&
     status?.state === "running" &&

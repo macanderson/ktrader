@@ -6,6 +6,7 @@
  * type checker insists), and say in `apps/web/server/capabilities/parity.test.ts` which
  * route or reader it covers. Nothing else has to change.
  */
+import { BENCH_STATES } from "@ktrader/core/bench/leg-state"
 import {
   EXPERIMENT_FOLLOWED,
   EXPERIMENT_STATUSES,
@@ -822,6 +823,32 @@ export const CAPABILITIES = {
         .describe(
           "How many experiments of each group, and twice as many subjects. The default is about 2,000 tokens."
         ),
+    }),
+  }),
+  bench_read: capability({
+    title: "Read the bench of strategies",
+    description:
+      "Every leg, a strategy version on one series of contracts, with its state, why it has it and what it needs for the next one, the furthest first. live: a bot with real money that is on has it. resting: the same, and its results took its stake below a tenth of a whole one. ready: the judge of the candidates said yes. candidate: it is on the list of the judge. paper: a paper bot has it. retired: given up, and no bot trades it. idle: on no bot. because names the condition with its numbers, and also tells what else is true. needs has what is missing: a have of null was never worked out, and is not zero. expected is what its test makes one expect, arrived what bots made with it, paper and real money apart: never add them up. totals counts every leg, whatever you ask for, and aboveZero those whose average stays above zero at the low end of its margin. It only reads and changes nothing. A state is worked out as you ask, so it has no date. strategy_read has every number of one version, under ref.",
+    needs: "system",
+    effect: "read",
+    input: z.strictObject({
+      state: z
+        .enum(BENCH_STATES)
+        .nullable()
+        .default(null)
+        .describe("Only the legs in this state."),
+      series: z
+        .string()
+        .regex(/^[A-Z0-9]{2,40}$/)
+        .nullable()
+        .default(null)
+        .describe("Only the legs on this series, such as KXETH15M."),
+      most: z
+        .int()
+        .min(0)
+        .max(500)
+        .default(10)
+        .describe("How many legs. found says how many there are."),
     }),
   }),
   gap_scan_read: capability({
