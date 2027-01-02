@@ -1069,8 +1069,10 @@ function parseCommand(
     }
     case "move": {
       const { commit, strategies, onPlan } = sent
+      const asked: unknown = sent.package
       if (
         !isCommit(commit) ||
+        !(asked === undefined || asked === null || isId(asked)) ||
         !isStrategyPicks(strategies) ||
         !isPicksOn(onPlan)
       )
@@ -1079,6 +1081,7 @@ function parseCommand(
       return {
         kind: "move",
         commit,
+        ...(asked !== undefined && { package: asked }),
         strategies: { paper, real },
         ...(onPlan !== undefined && { onPlan: onlyPicksOn(onPlan) }),
       }

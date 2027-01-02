@@ -3,7 +3,9 @@
  * reads. `ktrader-bot releases` runs this in a container of its own, next to the bot's:
  *
  * - `look` takes what the server found as JSON, writes it down, and prints what the
- *   owner asked for: nothing, `move <commit> <id>` or `finish <commit> <id>`.
+ *   owner asked for: nothing, `move <commit> <id>` or `finish <commit> <id>`. The version
+ *   of the private package, when the move is to one that has it, is on a second line, which
+ *   a script from before packages does not read.
  * - `finish <id>` is for a version that trades now. It puts the strategies on duty that
  *   the owner picked, unless the bot has other ones since, and says that the move is done.
  * - `fail <id> <why>` says that the old version goes on.
@@ -69,6 +71,10 @@ export async function look(
   // The last try is the one that was saved.
   return steps.at(-1) ?? null
 }
+
+/** What `look` prints for `ktrader-bot.sh`. */
+export const stepLines = ({ kind, move }: ReleaseStep): string =>
+  `${kind} ${move.commit} ${move.id}\n${move.package ? `${move.package}\n` : ""}`
 
 /** Thrown inside an assignment that is not made, so that the bot's plan stays as it is. */
 class LeftAlone extends Error {
@@ -211,10 +217,7 @@ async function run([command = "", id = "", why = ""]: string[]): Promise<void> {
     case "look": {
       const facts = JSON.parse(await text(process.stdin)) as ServerFacts
       const step = await look(store, facts, Date.now())
-      if (step)
-        process.stdout.write(
-          `${step.kind} ${step.move.commit} ${step.move.id}\n`
-        )
+      if (step) process.stdout.write(stepLines(step))
       return
     }
     case "finish":

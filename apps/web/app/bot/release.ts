@@ -4,8 +4,10 @@
  */
 import { planKey } from "@ktrader/core/plan-key"
 import {
+  type AskedVersion,
   type BotRelease,
   type BotVersion,
+  isMoveTo,
   isMoving,
   MOVE_ASK_MS,
   newStrategies,
@@ -28,9 +30,13 @@ const moment = (ts: number): string => `${dayOfYear(ts)}, ${timeOfDay(ts)}`
 /** The commit the way people name it: its first seven characters. */
 export const shortCommit = (commit: string): string => commit.slice(0, 7)
 
-/** "a919017 from Dec 28, 2:30 PM". */
-export const versionWords = ({ commit, ts }: BotVersion): string =>
-  `${shortCommit(commit)} from ${moment(ts)}`
+/** "a919017 from Dec 28, 2:30 PM", and ", package 1.2.0" for one with the private package. */
+export const versionWords = ({
+  commit,
+  ts,
+  package: version,
+}: BotVersion): string =>
+  `${shortCommit(commit)} from ${moment(ts)}${version === undefined ? "" : `, package ${version}`}`
 
 export interface ReleaseNews {
   title: string
@@ -48,6 +54,17 @@ const changesWords = (count: number): string =>
 
 const WAITS = "Both bots trade on with the old one until you move them."
 
+/** What changes about the private package with a move to `ready`. Null when nothing does. */
+export function packageNews(
+  ready: Pick<BotVersion, "package">,
+  current: Pick<BotVersion, "package">
+): string | null {
+  if (ready.package === current.package) return null
+  return ready.package === undefined
+    ? "It does not have the private package."
+    : `It has version ${ready.package} of the private package.`
+}
+
 /** What to say above the bot's status. Null while there is nothing new. */
 export function releaseNews(
   release: BotRelease | null,
@@ -59,11 +76,11 @@ export function releaseNews(
   const button =
     ready === null
       ? null
-      : move?.commit === ready.commit
+      : move && isMoveTo(move, ready)
         ? "Try again"
         : "See what is new"
   if (isMoving(move, now)) {
-    const isBack = move.commit === release.previous?.commit
+    const isBack = release.previous !== null && isMoveTo(move, release.previous)
     return {
       title: isBack
         ? "Going back to the version before"
@@ -114,7 +131,12 @@ export function releaseNews(
   if (ready)
     return {
       title: "A new version is ready",
-      lines: [changesWords(ready.count), WAITS],
+      lines: [
+        // A new package alone changes nothing in the code.
+        ready.count === 0 ? null : changesWords(ready.count),
+        packageNews(ready, current),
+        WAITS,
+      ].filter((line) => line !== null),
       isProblem: false,
       button: "See what is new",
     }
@@ -151,7 +173,9 @@ export function strategiesToPick(release: BotRelease): NewStrategy[] {
 export function moveTo(
   commit: string,
   strategies: StrategyPicks,
-  plans: BotReading["plans"] = {}
+  plans: BotReading["plans"] = {},
+  /** `askedPackage`: which of the versions of the commit, where that has to be said. */
+  asked: Pick<AskedVersion, "package"> = {}
 ): Extract<BotCommand, { kind: "move" }> {
   const named = SIDES.flatMap(({ value: side }) => {
     const plan = plans[side]
@@ -162,6 +186,7 @@ export function moveTo(
   return {
     kind: "move",
     commit,
+    ...asked,
     strategies,
     ...(named.length > 0 && { onPlan: Object.fromEntries(named) }),
   }
