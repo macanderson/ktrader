@@ -7,7 +7,6 @@
  * account without it. What it answers has to be plain data: see `plain.ts`.
  */
 import { inUse, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
-import type { ExperimentStatus } from "@ktrader/core/experiments"
 import {
   can,
   getDocuments,
@@ -18,6 +17,7 @@ import {
 import {
   type Check,
   exactly,
+  isBoolean,
   isCount,
   isId,
   isText,
@@ -43,12 +43,17 @@ import { readNews } from "@/app/news/load"
 import { requireOwnerPage, requireViewerPage } from "@/app/owner"
 import {
   type ChangesAsked,
-  readResearchChanges,
-  readResearchExperiment,
-  readResearchExperiments,
-  requestResearch,
-} from "@/app/research/load"
-import type { ExperimentsAsked } from "@/app/research/address"
+  readLabChanges,
+  readLabExperiment,
+  readLabExperiments,
+  readLabResults,
+  requestLab,
+  type ResultsAsked,
+} from "@/lib/lab/experiments/load"
+import type {
+  AskedStatus,
+  ExperimentsAsked,
+} from "@/lib/lab/experiments/address"
 import { readCandidates, requestCandidates } from "@/app/shepherd/candidates"
 import { beforeOf, readShepherdPage, requestWakes } from "@/app/shepherd/load"
 import { readDeletedStrategies } from "@/app/strategies/deleted"
@@ -60,6 +65,7 @@ import { readContract, readTrading } from "@/app/trading/load"
 import { readSetup } from "@/lib/backtest/server/service"
 import { lockedFields } from "@/lib/settings/access"
 import { fieldsOf, findPage } from "@/lib/settings/registry"
+import { readLabStrategies, readLabStrategy } from "@/lib/lab/strategies/load"
 import { missingSettings, type SettingId } from "@/lib/setup"
 
 import type { MissingSetting } from "@ktrader/ui/kit/setup-notice"
@@ -85,11 +91,15 @@ const isShow = oneOf<JournalRequest["show"]>({
   calls: true,
   all: true,
 })
-const isStatus = oneOf<ExperimentStatus>({
+const isStatus = oneOf<AskedStatus>({
   planned: true,
   running: true,
   done: true,
   abandoned: true,
+  passes: true,
+  fails: true,
+  unclear: true,
+  repeated: true,
 })
 const isSetting = oneOf<SettingId>({
   prices: true,
@@ -259,6 +269,15 @@ export const READINGS = {
     return { page }
   }),
 
+  /** What the research has found so far. Null for an account without it. */
+  labResults: reading(
+    exactly<ResultsAsked>({ isUnusedWhole: isBoolean }),
+    async (asked) => {
+      const context = await requestLab()
+      return context && readLabResults(asked, context)
+    }
+  ),
+
   /** The experiment registry. Null for an account without it. */
   experiments: reading(
     exactly<ExperimentsAsked>({
@@ -269,23 +288,23 @@ export const READINGS = {
       before: orNull(isId),
     }),
     async (asked) => {
-      const context = await requestResearch()
-      return context && readResearchExperiments(asked, context)
+      const context = await requestLab()
+      return context && readLabExperiments(asked, context)
     }
   ),
 
   /** One experiment, whole. */
   experiment: reading(isId, async (id) => {
-    const context = await requestResearch()
-    return context && readResearchExperiment(id, context)
+    const context = await requestLab()
+    return context && readLabExperiment(id, context)
   }),
 
   /** What was changed about the trading, by anybody. */
   changes: reading(
     exactly<ChangesAsked>({ before: orNull(isId) }),
     async (asked) => {
-      const context = await requestResearch()
-      return context && readResearchChanges(asked, context)
+      const context = await requestLab()
+      return context && readLabChanges(asked, context)
     }
   ),
 
@@ -321,6 +340,20 @@ export const READINGS = {
       cachedScores(sample, quarter)
     )
     return { sample, read }
+  }),
+
+  /** The strategies of the catalog for the Lab. Null for an account without bots. */
+  labStrategies: reading(isNothing, async () => {
+    const tools = await botTools("paper")
+    if (!can(tools.viewer, "practice_bot")) return null
+    return { sample: tools.sample, ...(await readLabStrategies(tools)) }
+  }),
+
+  /** One of them. `found` is null when the catalog has none with this id. */
+  labStrategy: reading(isId, async (id) => {
+    const tools = await botTools("paper")
+    if (!can(tools.viewer, "practice_bot")) return null
+    return { sample: tools.sample, ...(await readLabStrategy(id, tools)) }
   }),
 
   news: reading(isNothing, async () => {

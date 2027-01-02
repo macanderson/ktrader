@@ -5,9 +5,10 @@
  * beside it. That no capability reads history past the seal:
  * `packages/platform-tests/src/sealed-readers.test.ts`.
  */
-import { ruleWith } from "@ktrader/core/sim/testing"
+import { market, ruleWith } from "@ktrader/core/sim/testing"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
+import { LEAST_LOOKS, looksDocument } from "@ktrader/live/book-offers"
 import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
@@ -17,6 +18,7 @@ import {
   readSetup,
   startRun,
 } from "../../lib/backtest/server/service"
+import { SIZES_LEFT_OUT } from "../../lib/backtest/left-out-sizes"
 import { publishSample, sampleDays } from "../../lib/backtest/testing"
 import { OWNER, testTools } from "../testing/tools"
 
@@ -44,12 +46,14 @@ const LEFT_OUT = { first: "2026-12-06", last: "2026-12-09", days: 4 }
 async function bench({
   dataset = BITCOIN,
   lockedFrom = END,
+  /** Open days before the ten. */
+  before = 0,
   openDb = undefined as Parameters<typeof testTools>[1],
 } = {}) {
   const tools = testTools(OWNER, openDb)
   const days = sampleDays({
-    firstDay: FIRST,
-    days: DAYS,
+    firstDay: FIRST - before * DAY,
+    days: DAYS + before,
     perDay: 24,
     withOdds: true,
   })
@@ -262,10 +266,51 @@ it("backtest_setup names the sealed days and shows no result of a run that read 
   // No count of a sealed day is in the total either.
   expect(shut).toMatchObject({ markets: 10 * 24 })
   // The newest first: the one that ended before the seal keeps its numbers.
+  // Beside its sum stands that the sizes of order books are left out.
+  const [before] = (ends ?? []) as { account: object }[]
+  expect(before).toHaveProperty("account.endDollars")
   expect(shut?.newestRuns.map(({ end }) => end)).toEqual([
-    ends?.[0],
+    {
+      ...before,
+      account: { sizesLeftOut: SIZES_LEFT_OUT, ...before?.account },
+    },
     SEALED_WORDS,
   ])
+})
+
+it("the sums of a run that bought from sealed order books are withheld, and nothing else of it", async () => {
+  const one = await bench({ before: 30 })
+  // The sample's markets have a series of their own, which has no seal, so this run gets looks as
+  // the runs on the morning of 1 January 2027 did. `book-offers.test.ts` has those that it must not get.
+  const look = { size: 300, runs: ["paper-1"], closeTs: SEALED + 1 }
+  await looksDocument(OWNER).save(one.tools.store, {
+    ts: 1,
+    looks: { TEST: Array.from({ length: LEAST_LOOKS }, () => look) },
+  })
+  const asked = { lastDay: "2026-12-05", lastDays: 40 }
+  const looksOf = (answer: unknown) =>
+    (
+      answer as {
+        account: { kScores: { restsOn: { looksAtOrderBooks: unknown } } }
+      }
+    ).account.kScores.restsOn.looksAtOrderBooks
+  lift()
+  const had = await run(one, asked)
+  expect(looksOf(had)).toBe(LEAST_LOOKS)
+  const input = { run: (had as { run: string }).run }
+  expect(looksOf(await one.ask("backtest_result", input))).toBe(LEAST_LOOKS)
+  seal.result = null
+  expect(await one.ask("backtest_result", input)).toEqual({
+    ...had,
+    account: SEALED_WORDS,
+    checks: SEALED_WORDS,
+  })
+  const { datasets } = (await one.ask("backtest_setup", {})) as {
+    datasets: { newestRuns: { end: { account: unknown } }[] }[]
+  }
+  expect(
+    datasets[0]?.newestRuns.map(({ end }) => end.account === SEALED_WORDS)
+  ).toEqual([true])
 })
 
 it("the journal, the lab and the strategies say that the weeks are left out, until they are open", async () => {
@@ -283,6 +328,29 @@ it("the journal, the lab and the strategies say that the weeks are left out, unt
   lift()
   for (const [name, input] of asked)
     expect(await one.ask(name, input), name).not.toHaveProperty("sealed")
+})
+
+it("a sum of money says that it is too large while order-book sizes are left out", async () => {
+  const one = await bench({ before: 30 })
+  const done = await run(one, { lastDay: "2026-12-05", lastDays: 40 })
+  const note = { sizesLeftOut: SIZES_LEFT_OUT }
+  expect(done).toMatchObject({ account: note })
+  const input = { run: (done as { run: string }).run }
+  expect(await one.ask("backtest_result", input)).toMatchObject({
+    account: note,
+  })
+  expect(await one.ask("backtest_setup", {})).toMatchObject({
+    datasets: [{ newestRuns: [{ end: { account: note } }] }],
+  })
+  // Another coin has its sizes, where they were measured.
+  const ether = await bench({ dataset: "eth-15m", before: 30 })
+  const other = await run(
+    ether,
+    { lastDay: "2026-12-05", lastDays: 40 },
+    "eth-15m"
+  )
+  expect(other).toHaveProperty("account.endDollars")
+  expect(other).not.toHaveProperty("account.sizesLeftOut")
 })
 
 describe("a contract by its ticker", () => {
@@ -324,5 +392,35 @@ describe("a contract by its ticker", () => {
     expect(
       await one.ask("market_read", { ticker: CLOSED, trades: 0 })
     ).toMatchObject({ refused: "no_market" })
+  })
+
+  it("is looked up when its name does not say that it was short, and is then kept too", async () => {
+    const one = await bench()
+    const { rest } = one.tools
+    // A made-up name. Only the times say that it ran for 15 minutes.
+    const ticker = "KXQUICKPICK-26DEC281415-X"
+    const closeTs = Date.UTC(2026, 11, 28, 19, 15)
+    const PRICES = { bid: 4_900, bidQty: 1, ask: 5_100, askQty: 1, last: null }
+    const open = (minutes: number) => ({
+      spec: market({ ticker, openTs: closeTs - minutes * 60_000, closeTs }),
+      quote: { ...PRICES, ticker, ts: closeTs },
+      volume: 0,
+      openInterest: 0,
+    })
+    const rows = vi.spyOn(rest, "markets")
+    const candles = vi.spyOn(rest, "candles")
+    rows.mockResolvedValue([open(15)])
+    for (const [name, input] of [
+      ["market_read", { ticker, trades: 0 }],
+      ["chart_draw", draw(ticker)],
+    ] as const)
+      expect(await one.ask(name, input), name).toMatchObject({
+        error: expect.stringContaining(SEALED_WORDS) as string,
+      })
+    expect(candles).not.toHaveBeenCalled()
+    rows.mockResolvedValue([open(60)])
+    expect(await one.ask("market_read", { ticker, trades: 0 })).toMatchObject({
+      ticker,
+    })
   })
 })

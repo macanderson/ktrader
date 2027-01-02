@@ -158,3 +158,18 @@ address goes back into the parameters.
 
 **A new password for one of them:** `\password` in `psql` on the machine of the database, then the
 parameters that hold the address, then restart what reads them.
+
+## On a real Postgres, before a merge
+
+Every test runs on PGlite, which has one session. CI's job `migrations` also runs
+`upgrade-check.ts` on a Postgres of the version of production, when a change touches this
+package: the database as the commit before left it, with rows and with both logins, takes the
+new migrations from two deploy steps at once. It fails with the name of the migration that does
+not apply. The top of the file says how to run it on a server of your own.
+
+A migration is only tried against the rows that are there, so every table has one in
+`sample-rows.ts`. A new table gets its row in the pull request that makes it:
+`src/upgrade-check.test.ts` fails with its name until then. The check takes each row from the
+commit before. So a new column is tried against the rows that are on main already, and a
+value that a migration has to survive (a word that a new rule refuses, say) is merged into
+`sample-rows.ts` before the migration: in the same pull request it is not used.

@@ -7,7 +7,10 @@
 #
 # Nothing secret goes into the image. Every setting comes from the environment
 # when the container starts: see apps/stream/README.md.
-FROM node:26-bookworm-slim
+#
+# The base is pinned, so that one commit always starts from the same one. To renew it:
+#   docker buildx imagetools inspect node:26-bookworm-slim
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 ENV CI=true
 

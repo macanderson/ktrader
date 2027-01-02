@@ -54,10 +54,13 @@ const old = (side: BotSide, name: string): ListedBot => ({
   archivedTs: null,
 })
 
+/** The id of the paper bot whose profit the app shows as that of paper. The others try out strategies. */
+export const MAIN_PAPER_BOT = "paper"
+
 /** The list of somebody who has never made a bot. */
 export const OLD_BOTS: BotList = [
   old("real", "Real money"),
-  old("paper", "Paper"),
+  old(MAIN_PAPER_BOT, "Paper"),
 ]
 
 export const inUse = (bots: BotList): ListedBot[] =>

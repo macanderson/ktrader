@@ -88,6 +88,7 @@ beforeAll(async () => {
         runMinute({
           ...tools,
           openHub: market.openHub,
+          watchExchanges: market.watchExchanges,
           rest: market.rest,
           load: learned.load,
           history: market.history,

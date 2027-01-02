@@ -403,6 +403,46 @@ describe("ktrader-web", () => {
       expect(steps()).toEqual(["migrate", "ktrader-web:next", "restart"])
     })
 
+    it("takes the names of the earlier ones away before it is fetched, so that none fills the disk", () => {
+      const named = ["a", "b"].map(
+        (one) => `ghcr.io/macanderson/ktrader-web:${one.repeat(40)}`
+      )
+      fake(
+        "docker",
+        `case "$1 $2" in
+        "image ls") printf '%s\\n' ${named.join(" ")} 'ghcr.io/macanderson/ktrader-web:<none>' ;;
+        "image inspect") echo ${COMMIT} ;;
+        ${takesFiles()}
+        esac`
+      )
+      fake("curl", "")
+      expect(run("update", COMMIT).status).toBe(0)
+      expect(
+        calls()
+          .split("\n")
+          .filter((call) => /^docker (rmi|pull|image prune)/.test(call))
+      ).toEqual([
+        `docker rmi ${named.join(" ")}`,
+        "docker image prune -f",
+        `docker pull --quiet ghcr.io/macanderson/ktrader-web:${COMMIT}`,
+        "docker image prune -f",
+      ])
+    })
+
+    it("goes live also when an earlier image cannot be taken away", () => {
+      fake(
+        "docker",
+        `case "$1 $2" in
+        "image ls") echo ghcr.io/macanderson/ktrader-web:old ;;
+        "rmi "* | "image prune") [[ -e ${at("tried")} ]] || { touch ${at("tried")}; exit 1; } ;;
+        "image inspect") echo ${COMMIT} ;;
+        ${takesFiles()}
+        esac`
+      )
+      fake("curl", "")
+      expect(run("update", COMMIT).status).toBe(0)
+    })
+
     it("is told of a new database by the word alone, and by nothing else", () => {
       docker(true)
       fake("curl", "")

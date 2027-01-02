@@ -1,9 +1,8 @@
 /** The readers of what is written down: the journal, the lab, the watch, the bots and the app itself. */
-import { type Approval, cardOf } from "@ktrader/capabilities/approval"
+import { cardOf } from "@ktrader/capabilities/approval"
 import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
-import { sealedAfterIn } from "@ktrader/live/jobs/backtest-history"
-import { type Caller, SEALED_WORDS, sealedNote } from "@ktrader/live/jobs/seal"
+import { sealedNote } from "@ktrader/live/jobs/seal"
 
 import {
   askedContracts,
@@ -16,6 +15,7 @@ import {
 } from "../../app/api/bot/service"
 import { readCapture } from "../../app/api/bot/capture"
 import { readDelays } from "../../app/api/bot/delays"
+import { readLook } from "../../app/api/bot/look"
 import { askedPeriod, readPeriodReport } from "../../app/api/bot/period"
 import { readAccount } from "../../app/api/settings/service"
 import type { BooksReading } from "../../app/bot/api"
@@ -31,6 +31,11 @@ import { type BotSide, sideOf } from "../../app/bot/side"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
+import {
+  ACCOUNT_KEYS,
+  DEFAULT_SETTINGS,
+  pickSettings,
+} from "../../lib/settings/values"
 import { readDeletedStrategies } from "../../app/strategies/deleted"
 import { missingSettings } from "../../lib/setup"
 
@@ -41,6 +46,7 @@ import { missingForAgent } from "../agent/settings"
 import { plainCapture } from "./capture"
 import { plainCommands } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
+import { plainLook } from "./look"
 import {
   at,
   contractWords,
@@ -57,8 +63,16 @@ import {
   plainTrade,
   stopWord,
 } from "./plain"
+import { changesForAgent } from "./sealed-changes"
 import { readChanges } from "./store"
-import { plainDelayDay, plainSpeed, plainTiming, signalTiming } from "./timings"
+import {
+  plainDelayDay,
+  plainEngine,
+  plainReaction,
+  plainSpeed,
+  plainTiming,
+  signalTiming,
+} from "./timings"
 import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
@@ -104,14 +118,6 @@ const plainBooks = (
     .slice(0, MOST_LINES),
 })
 
-/** A look at the locked weeks leaves its result in the log of changes. One that read days which are sealed for the caller is told without it. */
-export const withoutSealedLook = (one: Approval, caller: Caller): Approval =>
-  one.capability === "backtest_look" &&
-  one.outcome !== null &&
-  one.askedTs > sealedAfterIn(String(one.input.dataset), caller)
-    ? { ...one, outcome: SEALED_WORDS }
-    : one
-
 /** What a check answered, whatever its status: one that found a problem is an answer too. */
 const found = async (check: () => Promise<Response>): Promise<unknown> => {
   const response = await check()
@@ -130,6 +136,7 @@ export const recordReaders: Pick<
   | "bot_report"
   | "bot_delays"
   | "bot_capture"
+  | "bot_review"
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
@@ -389,6 +396,8 @@ export const recordReaders: Pick<
     if (!answer.ok) return answer
     return yes({
       time: at(now),
+      engine: plainEngine(answer.value.engine),
+      reaction: plainReaction(answer.value.reaction),
       days: answer.value.days.map(plainDelayDay),
       readToTheFirstDay: answer.value.isWhole,
     })
@@ -403,6 +412,18 @@ export const recordReaders: Pick<
       time: at(tools.now()),
       ...plainCapture(answer.value, { cause, most }),
     })
+  },
+
+  async bot_review({ bot, from = null, to = null, against }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const other = against === undefined ? null : await tools.listedBot(against)
+    if (other && !other.ok) return other
+    const answer = await readLook(listed.value, {
+      ...{ from, to, against: other && other.value },
+    })
+    if (!answer.ok) return answer
+    return yes({ time: at(tools.now()), ...plainLook(answer.value) })
   },
 
   async bot_activity({ bot, most }, { tools }) {
@@ -426,7 +447,12 @@ export const recordReaders: Pick<
     const answer = await readAccount({ ...tools, viewer })
     if (!answer.ok) return answer
     const { storage, values } = answer.value
-    return yes({ storage, saved: values, note: DEFAULTS_NOTE })
+    return yes({
+      storage,
+      saved: values,
+      defaults: pickSettings(DEFAULT_SETTINGS, ACCOUNT_KEYS),
+      note: DEFAULTS_NOTE,
+    })
   },
 
   async agent_settings_read(_, { viewer, tools }) {
@@ -486,11 +512,12 @@ export const recordReaders: Pick<
         'There is no such page. Take "older" from the answer before, as it is.'
       )
     const now = tools.now()
+    const shown = await changesForAgent(page.approvals, { viewer, tools })
     return yes({
       older: page.older,
-      approvals: [...page.approvals]
+      approvals: shown
         .reverse()
-        .map((one) => cardOf(withoutSealedLook(one, "agent"), now))
+        .map((one) => cardOf(one, now))
         .map(({ askedTs, ...card }) => ({ ...card, asked: at(askedTs) })),
     })
   },

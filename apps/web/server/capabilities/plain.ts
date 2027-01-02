@@ -83,6 +83,8 @@ import { marketName, nameInSentence } from "../../app/strategies/markets"
 import { projectionWords } from "../../components/strategy-results/projection-words"
 import type { RunMoney } from "@ktrader/core/account"
 
+import { sizesNote } from "../../lib/backtest/left-out-sizes"
+
 import { plainMarkets } from "./bot-sets"
 
 /** Cents, contracts and dollars all have two decimals in their stored units, or six. */
@@ -240,6 +242,12 @@ export const plainStats = (stats: BacktestStats) => ({
   bestDayDollars: inDollars(stats.bestDay),
 })
 
+/** What an account of this dataset says before its sums. Nothing where the sizes count. */
+export const sizesField = (datasetId: string): { sizesLeftOut?: string } => {
+  const note = sizesNote(datasetId)
+  return note === null ? {} : { sizesLeftOut: note }
+}
+
 const plainEnds = ({ low, middle, high }: ReplayEnds) => ({
   worstTwentiethDollars: inDollars(low),
   middleDollars: inDollars(middle),
@@ -289,8 +297,15 @@ const plainKScores = (scores: KScores | null | undefined) =>
       }
     : { none: scores === null ? "Too few days to score" : "Not scored yet" }
 
-/** What an account made of a run: the money at its start and at its end, and the K scores. */
-export const plainMoney = ({ start, end, days, kScores }: RunMoney) => ({
+/**
+ * What an account made of a run on this dataset: the money at its start and at its end, and the
+ * K scores. Where no sizes of real order books held the sums down, it says so first.
+ */
+export const plainMoney = (
+  { start, end, days, kScores }: RunMoney,
+  datasetId: string
+) => ({
+  ...sizesField(datasetId),
   startDollars: inDollars(start),
   endDollars: inDollars(end),
   days,

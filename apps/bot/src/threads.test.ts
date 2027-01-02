@@ -423,6 +423,17 @@ describe("eleven paper bots in two threads", () => {
     const healthy = ids.filter((id) => id !== "b00003")
     // With the paper bot that is always there they are eleven, so the last one has a second thread.
     expect(all.tasks.map(({ thread }) => thread)).toEqual(["real", "paper-2"])
+    // Each names its thread, so that the heartbeat can tell which ones hear Kalshi late.
+    for (const [id, side, thread] of [
+      ["real", "real", "real"],
+      ["paper", "paper", "paper-1"],
+      ["b00000", "paper", "paper-1"],
+      ["b00009", "paper", "paper-2"],
+    ] as const)
+      expect(
+        (await readBotStatus(store, ownerOf(id, side)))?.lateMessages?.thread,
+        id
+      ).toBe(thread)
     for (const id of healthy) {
       const books = await all.books(id, "paper")
       expect(books?.run?.id.slice(-6), id).toBe(id)

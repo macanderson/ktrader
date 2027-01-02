@@ -38,6 +38,25 @@ describe("EquityChart beside a table of its own", () => {
   })
 })
 
+describe("EquityChart of whole days", () => {
+  /** Noon in New York on 28 and 29 December 2026. */
+  const days = [28, 29].map((day, at) => ({
+    ts: Date.UTC(2026, 11, day, 17),
+    pnl: at * 1_000_000,
+  }))
+  const text = (isDaily: boolean) =>
+    renderToStaticMarkup(<EquityChart points={days} isDaily={isDaily} />)
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+
+  it("names the day alone, because the time of day says nothing about it", () => {
+    expect(text(true)).toContain("Dec 29, 2026 +$1.00")
+    expect(text(true)).not.toContain("12:00")
+    // A point in time keeps its time.
+    expect(text(false)).toContain("Dec 29, 2026, 12:00 PM +$1.00")
+  })
+})
+
 describe("EquityChart at zero", () => {
   const caption = (pnl: number, start?: number) =>
     /<figcaption.*?<\/figcaption>/.exec(

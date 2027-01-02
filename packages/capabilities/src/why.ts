@@ -1,6 +1,6 @@
 /**
  * Why a change is made and what it should bring. An agent gives both with every change to a
- * bot, a strategy or a setting, and the Research page shows them beside what came of it (the
+ * bot, a strategy or a setting, and the Lab shows them beside what came of it (the
  * owner's decision of 1 January 2027, no ADR number: cloud session). A person's click gives
  * neither.
  *
@@ -15,10 +15,10 @@ const words = (missing: string) =>
   z.string({ error: missing }).trim().min(1, missing).max(1_000)
 
 const reason = words(
-  "Say why you make this change. The owner reads it on the Research page."
+  "Say why you make this change. The owner reads it in the Lab."
 )
 const expected = words(
-  "Say what you expect of this change, with a number where you have one. The owner reads it on the Research page beside what came of it."
+  "Say what you expect of this change, with a number where you have one. The owner reads it in the Lab beside what came of it."
 )
 const expectedPercentADay = z.number().min(-100).max(1_000)
 const experiment = z.string().regex(EXPERIMENT_SLUG).max(80)

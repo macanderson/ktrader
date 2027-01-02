@@ -1,5 +1,6 @@
 "use client"
 
+import { MAIN_PAPER_BOT } from "@ktrader/core/bots/list"
 import {
   Collapsible,
   CollapsibleContent,
@@ -79,6 +80,8 @@ export function BotsView({
   const { bots, away, capital, taken, noNewBot, toMake } = value
   const real = bots.filter(({ bot }) => bot.side === "real")
   const paper = bots.filter(({ bot }) => bot.side === "paper")
+  const main = paper.filter(({ bot }) => bot.id === MAIN_PAPER_BOT)
+  const others = paper.filter(({ bot }) => bot.id !== MAIN_PAPER_BOT)
   return (
     <>
       <BotsHeader
@@ -127,7 +130,12 @@ export function BotsView({
             />
           }
         >
-          <BotTable side="paper" caption="Paper bots" bots={paper} />
+          <BotTable side="paper" caption="Main paper bot" bots={main} />
+          {others.length > 0 && (
+            <Folded words={`Other paper bots (${others.length})`}>
+              <BotTable side="paper" caption="Other paper bots" bots={others} />
+            </Folded>
+          )}
         </Panel>
         {away.length > 0 && <Away away={away} />}
       </div>
@@ -135,43 +143,54 @@ export function BotsView({
   )
 }
 
-/** Bots that were put away. Their runs stay, so their pages do too. */
-const Away = ({ away }: Pick<Bots, "away">) => (
+/** What is there for whoever looks for it. */
+const Folded = ({
+  words,
+  children,
+}: {
+  words: string
+  children: React.ReactNode
+}) => (
   <Collapsible>
     <CollapsibleTrigger className="group inline-flex min-h-6 items-center gap-1 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground">
-      Put away ({away.length})
+      {words}
       <ChevronDownIcon
         aria-hidden="true"
         className="size-4 transition-transform group-data-panel-open:rotate-180"
       />
     </CollapsibleTrigger>
-    <CollapsibleContent className="mt-3">
-      <DataTable
-        caption="Bots that were put away"
-        rows={away}
-        keyOf={({ bot }) => bot.id}
-        columns={[
-          {
-            head: "Bot",
-            cell: ({ bot }) => (
-              <>
-                <Link
-                  href={botPath(bot.id)}
-                  className="font-medium touch-target hover:underline"
-                >
-                  {bot.name}
-                </Link>
-                {bot.archivedTs !== null && (
-                  <span className="block text-xs font-normal text-muted-foreground">
-                    Since {momentWords(bot.archivedTs)}
-                  </span>
-                )}
-              </>
-            ),
-          },
-          ...resultColumns<Bots["away"][number]>(({ run }) => run),
-        ]}
-      />
-    </CollapsibleContent>
+    <CollapsibleContent className="mt-3">{children}</CollapsibleContent>
   </Collapsible>
+)
+
+/** Bots that were put away. Their runs stay, so their pages do too. */
+const Away = ({ away }: Pick<Bots, "away">) => (
+  <Folded words={`Put away (${away.length})`}>
+    <DataTable
+      caption="Bots that were put away"
+      rows={away}
+      keyOf={({ bot }) => bot.id}
+      columns={[
+        {
+          head: "Bot",
+          cell: ({ bot }) => (
+            <>
+              <Link
+                href={botPath(bot.id)}
+                className="font-medium touch-target hover:underline"
+              >
+                {bot.name}
+              </Link>
+              {bot.archivedTs !== null && (
+                <span className="block text-xs font-normal text-muted-foreground">
+                  Since {momentWords(bot.archivedTs)}
+                </span>
+              )}
+            </>
+          ),
+        },
+        ...resultColumns<Bots["away"][number]>(({ run }) => run),
+      ]}
+    />
+  </Folded>
 )

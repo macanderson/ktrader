@@ -79,6 +79,11 @@ export interface Call {
   timeoutMs?: number
   /** Goes out at once instead of waiting for the budget. For stopping, never for reading. */
   urgent?: boolean
+  /**
+   * Goes out only when nobody waits for the budget and so many tokens stay in it. Otherwise
+   * it is not sent, and the answer is `NOT_ASKED`. For notes that no order depends on.
+   */
+  spare?: number
 }
 
 /** What came back. Nothing is thrown for a refusal: the caller knows what it means. */
@@ -93,6 +98,16 @@ export interface Answer {
   retryAfterMs: number | null
   /** The time in the signature. Kalshi does not accept the request later than 30 seconds after it. */
   signedTs: number
+}
+
+/** The answer to a `Call.spare` that stayed here, because the rate limit is near. */
+export const NOT_ASKED: Answer = {
+  status: null,
+  body: null,
+  code: "not_asked",
+  message: "Not asked: the rate limit is near.",
+  retryAfterMs: null,
+  signedTs: 0,
 }
 
 /**
@@ -193,8 +208,10 @@ export class KalshiRest {
       throw new Error("Trading with real money is not allowed here.")
     const budget = reading ? this.budget : this.writeBudget
     const endpoint = `${method} ${call.path}`
-    if (!call.urgent)
-      await budget.take(this.costs.get(endpoint) ?? DEFAULT_COST, signal)
+    const cost = this.costs.get(endpoint) ?? DEFAULT_COST
+    if (call.spare !== undefined) {
+      if (!budget.tryTake(cost, call.spare)) return NOT_ASKED
+    } else if (!call.urgent) await budget.take(cost, signal)
 
     const signedTs = Math.trunc(this.now())
     const headers = {

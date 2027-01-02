@@ -84,10 +84,23 @@ export const renewalBody = (
 
 /** What Kalshi's answer to a new order means. */
 export type Verdict =
-  | { kind: "accepted"; orderId: string; filledQty: Qty; isOpen: boolean }
+  | {
+      kind: "accepted"
+      orderId: string
+      filledQty: Qty
+      isOpen: boolean
+      /** When Kalshi's matching engine took it in. Null when the answer does not say. */
+      exchangeTs: number | null
+    }
   | { kind: "refused" }
   /** The order may exist or not. */
   | { kind: "unknown" }
+
+/** Only measured, never traded on. So a time that cannot be read is no reason to doubt the answer. */
+const engineTs = ({ ts_ms }: Row): number | null =>
+  typeof ts_ms === "number" && Number.isSafeInteger(ts_ms) && ts_ms > 0
+    ? ts_ms
+    : null
 
 export function verdictOn(
   { status, code, body }: Pick<Answer, "status" | "code" | "body">,
@@ -108,6 +121,7 @@ export function verdictOn(
       orderId: readText(row, "order_id"),
       filledQty: readQty(row, "fill_count"),
       isOpen: readQty(row, "remaining_count") > 0,
+      exchangeTs: engineTs(row),
     }
   } catch (error) {
     if (!(error instanceof WireError)) throw error

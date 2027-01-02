@@ -10,11 +10,7 @@ import type { BacktestStats } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
 import { botsPositions } from "@ktrader/core/bot"
 import { mergeTallies, tradeOf } from "@ktrader/core/records/bot-trades"
-import {
-  profitByDay,
-  type Returns,
-  returnsOf,
-} from "@ktrader/core/records/returns"
+import { type Returns, returnsOf } from "@ktrader/core/records/returns"
 import {
   type Average,
   type Comparison,
@@ -23,6 +19,7 @@ import {
   liveDays,
 } from "@ktrader/core/strategy/compare"
 import type { LegTally } from "@ktrader/core/strategy/run-legs"
+import { newYorkDay } from "@ktrader/core/time"
 import type { Micros } from "@ktrader/core/units"
 import {
   factsOf,
@@ -41,6 +38,7 @@ import type { Everything, StrategyRow } from "../strategies/load"
 import type { StrategyRef } from "../strategies/names"
 import { scoreBook, type ScoreBook } from "../strategies/picked"
 import { byClass } from "./contracts"
+import { type Pulses, pulsesOf } from "./pulses"
 
 /** Real money first, as on every page. */
 export const BOTH: readonly BotSide[] = ["real", "paper"]
@@ -123,8 +121,8 @@ export interface BotTrading {
   returns: Returns
   /** Markets that it holds something of right now. */
   open: number
-  /** What it had made up to the end of each New York day with a trade. */
-  profit: { ts: number; pnl: number }[]
+  /** The numbers to watch for each period that ends today, against the period before. */
+  pulse: Pulses
 }
 
 export interface Trading {
@@ -275,9 +273,6 @@ export const loudest = (
 ): Comparison["kind"] | null =>
   LOUDEST.find((one) => comparisons.some(({ kind }) => kind === one)) ?? null
 
-/** Noon in New York, give or take an hour: a moment that every clock puts on that day. */
-const noonOf = (day: string): number => Date.parse(`${day}T17:00:00Z`)
-
 /** The fills of each series by themselves. */
 function bySeries(fills: readonly LegTally[]): Map<string, LegTally[]> {
   const found = new Map<string, LegTally[]>()
@@ -341,10 +336,7 @@ export function tradingOf(
       ...stateOf(readings[side]),
       returns: returnsOf(days, now),
       open: holding[side].length,
-      profit: profitByDay(days).map(({ day, pnl }) => ({
-        ts: noonOf(day),
-        pnl,
-      })),
+      pulse: pulsesOf(days, newYorkDay(now)),
     }
   }
   return {

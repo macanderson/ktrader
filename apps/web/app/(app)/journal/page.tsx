@@ -67,7 +67,7 @@ async function JournalBody({
   await connection()
   const request = journalRequest(await searchParams)
   const answer = await pageReading("journal", request)
-  if (!answer.ok) return <NoAnswer />
+  if (!answer.ok) return <NoAnswer why={answer.why} />
   if (!answer.value)
     return (
       <EmptyState

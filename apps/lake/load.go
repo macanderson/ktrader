@@ -6,7 +6,8 @@
 //	2 clean    only for a file that has a row in `loaded`: see `clean`
 //	3 stage    its lines into this worker's `raw_lines`
 //	4 convert  ../sql makes a table of rows for each table the stream feeds, each row marked open or shut
-//	5 count    lines that are not empty against rows. Not equal: the file is not loaded
+//	5 count    every line that is not empty has its rows, each once, in one table (`count`).
+//	           Else the file is not loaded
 //	6 Parquet  one object for each table and kind that has rows
 //	7 fast     the same rows into the fast tables, when the file's day lies on the fast disk
 //	8 loaded   its row as Parquet, then in lake.loaded_fast
@@ -36,11 +37,6 @@ import (
 	"time"
 )
 
-// conversion is raised when ../sql gives other rows for the same lines. The loader then converts
-// every file again, newest first. sql_test.go fails when ../sql changes, until somebody has said
-// here whether the rows change. Raised as well when `sealedRow` (seal.go) sorts rows otherwise.
-const conversion = 3
-
 type loader struct {
 	set     settings
 	db      *clickhouse
@@ -57,17 +53,33 @@ type loader struct {
 	day, drawn time.Time
 
 	// What `lake load` remembers from round to round: pass.go.
-	mu          sync.Mutex
-	failing     map[string]int
-	failed      map[string]string
-	checked     map[string]time.Time
-	warm        time.Time
-	newestRaw   uint64
-	newestKnown uint64
+	mu      sync.Mutex
+	failing map[string]int
+	failed  map[string]string
+	checked map[string]time.Time
+	warm    time.Time
+	// By the source's name: how far it is, and whether its `first` stream is loaded whole.
+	newest map[string]newest
+	ready  map[string]bool
+	// The same: rows of that stream came or went, and the days that hang on them are not found yet.
+	moved map[string]bool
+	// By the name of a source of the past: the days that it has files of, and when that was asked.
+	past   map[string][]time.Time
+	pastAt map[string]time.Time
 }
 
-func (l *loader) version(f rawFile) string {
-	return fmt.Sprintf("%d.%s", conversion, sealVersion(l.seal, f))
+// version names all that decides a file's rows beside its lines: the SQL, the list of what is kept
+// shut and, where rows are shut as Kalshi's twins are, what `match` says of the ids in the file
+// (`said`: twins.go, `twinsOf`). A file that is loaded with another version is converted again.
+func (l *loader) version(f rawFile, said map[string]string) string {
+	version := fmt.Sprintf("%d.%s", f.source.conversion, sealVersion(l.seal, f))
+	if !f.source.twins() || version == fmt.Sprintf("%d.open", f.source.conversion) {
+		return version
+	}
+	if twins := said[f.key]; twins != "" {
+		return version + "." + twins
+	}
+	return version + "." + noTwins
 }
 
 // endLeftovers ends the statements that an earlier loader left running.
@@ -165,6 +177,9 @@ func (l *loader) recover(ctx context.Context) error {
 // a stream that is moved to other tables needs its old rows taken out by hand.
 func (l *loader) clean(ctx context.Context, work string, f rawFile) error {
 	statements := []string{deleteRows(open.database, "loaded_fast", f)}
+	if f.source.twins() {
+		statements = append(statements, deleteRows(ownDB, "markets", f))
+	}
 	objects := []string{f.lakeKey(open.folder, "loaded")}
 	for _, table := range f.source.feeds(f.stream) {
 		for _, k := range kinds {
@@ -257,7 +272,7 @@ func (l *loader) stage(ctx context.Context, work string, f rawFile) (fileCount, 
 			return fileCount{}, err
 		}
 	} else if err := l.db.run(ctx, fmt.Sprintf("INSERT INTO %s.raw_lines SELECT %s, toUInt32(_row_number + 1), %s, line FROM %s",
-		work, text(f.key), text(f.node), l.readRaw(f))); err != nil {
+		work, text(f.key), text(f.label()), l.readRaw(f))); err != nil {
 		return fileCount{}, err
 	}
 	var counts []struct {
@@ -285,13 +300,15 @@ type tableCount struct {
 // unknownOf is SQL over a work table: the names of what nobody expected in its rows. For a
 // table with `extra` the fields that ../sql/frames.sql names as new (`lake_unknown`), for
 // `notes` the message types that no table takes and the numbers that no row gives back.
-func unknownOf(table string) string {
-	if table == "notes" {
+func unknownOf(t table) string {
+	if t.name == "notes" {
 		return `arrayConcat(
-            groupUniqArrayIf(concat('a message type that no table takes: ', JSONExtractString(body, 'type')), event = 'lake: unknown type'),
+            groupUniqArrayIf(concat('a message type that no table takes: ', arrayFirst(type -> type != '',
+                [JSONExtractString(body, 'type'), JSONExtractString(body, 'event_type'), JSONExtractString(body, 'event'), JSONExtractString(body, 'channel'), JSONExtractString(body, 'method')])),
+                event = 'lake: unknown type'),
             if(countIf(event = 'lake: inexact number') > 0, ['a number that no row gives back'], []))`
 	}
-	return fmt.Sprintf("groupUniqArrayArray(arrayMap(field -> concat(%s, field), lake_unknown(%s, extra)))", text(table+"."), text(table))
+	return fmt.Sprintf("groupUniqArrayArray(arrayMap(field -> concat(%s, field), lake_unknown(%s, extra)))", text(t.name+"."), text(t.file()))
 }
 
 // loadFile does the steps at the top of this file. `held`: the file has a row in `loaded`.
@@ -315,11 +332,11 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 	for _, table := range tables {
 		t := f.source.table(table)
 		if err := l.db.runIn(ctx, work, fmt.Sprintf("CREATE OR REPLACE TABLE %s ENGINE = Memory AS SELECT *, toUInt8(%s) AS lake_is_sealed FROM (\n%s\n)",
-			name("rows_"+table), sealedRow(l.seal, t, f.source), sqlOf(table+".sql"))); err != nil {
+			name("rows_"+table), sealedRow(l.seal, t, f.source), sqlOf(t.file()+".sql"))); err != nil {
 			return fmt.Errorf("%s into %s: %w", f.key, table, err)
 		}
 		counting = append(counting, fmt.Sprintf("SELECT %s AS name, lake_is_sealed AS sealed, count() AS rows, %s AS unknown FROM %s GROUP BY lake_is_sealed",
-			text(table), unknownOf(table), name("rows_"+table)))
+			text(table), unknownOf(t), name("rows_"+table)))
 	}
 	var counts []tableCount
 	if err := l.db.rows(ctx, work, strings.Join(counting, "\nUNION ALL\n"), &counts); err != nil {
@@ -338,10 +355,8 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 			unknown[field] = true
 		}
 	}
-	// ../sql promises one row for each line that is not empty. A file that breaks the promise is
-	// not loaded, and `lake health` says so until somebody has looked.
-	if rows != count.Lines-count.Blank {
-		return fmt.Errorf("%s: %d lines that are not empty became %d rows: nothing of it is loaded", f.key, count.Lines-count.Blank, rows)
+	if err := l.count(ctx, work, f, count.Lines-count.Blank, rows); err != nil {
+		return err
 	}
 	if len(unknown) > 0 {
 		names := make([]string, 0, len(unknown))
@@ -353,6 +368,15 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 			names = append(names[:6], fmt.Sprintf("and %d more", len(unknown)-6))
 		}
 		log.Printf("%s: nobody expected %s. Nothing is lost: apps/lake/sql/README.md, \"The alarm\"", f.key, strings.Join(names, ", "))
+	}
+	var said map[string]string
+	if f.source.twins() {
+		if err := l.noteMarkets(ctx, work, f); err != nil {
+			return err
+		}
+		if said, err = l.twinsOf(ctx, "src_key = "+text(f.key)); err != nil {
+			return err
+		}
 	}
 	kindOf := map[uint8]kind{0: open, 1: sealed}
 	for _, c := range counts {
@@ -372,7 +396,7 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 		}
 	}
 	row := fmt.Sprintf("SELECT %s AS src_key, %s AS etag, toUInt64(%d) AS lines, toUInt64(%d) AS blank, toUInt64(%d) AS rows, toUInt32(%d) AS unknown_fields, toUInt32(%d) AS ms, %s AS version",
-		text(f.key), text(f.etag), count.Lines, count.Blank, rows, len(unknown), min(time.Since(started).Milliseconds(), 1<<32-1), text(l.version(f)))
+		text(f.key), text(f.etag), count.Lines, count.Blank, rows, len(unknown), min(time.Since(started).Milliseconds(), 1<<32-1), text(l.version(f, said)))
 	if err := l.db.run(ctx, fmt.Sprintf("INSERT INTO FUNCTION s3(%s, 'Parquet') %s", text(l.set.url(l.set.lakeBucket, f.lakeKey(open.folder, "loaded"))), row)); err != nil {
 		return err
 	}
@@ -380,6 +404,54 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 		return err
 	}
 	return l.mark(ctx, f, "ended")
+}
+
+// count fails unless the work tables hold what ../sql promises. A file that breaks the promise is not
+// loaded, and `lake health` says so until somebody has looked:
+//
+//   - every line that is not empty has a row. A line can have several rows (`table.parts`), so
+//     lines are counted and not rows: `lines = distinct (src_key, src_line)` of the contract;
+//   - each of them lies in one table. Where a line is a list of things (`source.things`) the
+//     things are counted, for two of them can go to two tables;
+//   - no row is there twice.
+func (l *loader) count(ctx context.Context, work string, f rawFile, lines, rows uint64) error {
+	var counting, all []string
+	for _, table := range f.source.feeds(f.stream) {
+		t := f.source.table(table)
+		thing, row := "src_line", "src_line"
+		if t.parts != "" {
+			row += ", " + t.parts
+		}
+		if f.source.things != "" && t.parts != "" {
+			first, _, _ := strings.Cut(t.parts, ",")
+			thing += ", " + first
+		}
+		counting = append(counting, fmt.Sprintf("SELECT uniqExact((%s)) AS things, uniqExact((%s)) AS different FROM %s", thing, row, name("rows_"+table)))
+		all = append(all, "SELECT src_line FROM "+name("rows_"+table))
+	}
+	things := fmt.Sprintf("SELECT toUInt64(%d) AS n", lines)
+	if f.source.things != "" {
+		things = f.source.things
+	}
+	var found []struct {
+		Lines     uint64 `json:"lines"`
+		Things    uint64 `json:"things"`
+		Different uint64 `json:"different"`
+		Wanted    uint64 `json:"wanted"`
+	}
+	if err := l.db.rows(ctx, work, fmt.Sprintf("SELECT (SELECT uniqExact(src_line) FROM (%s)) AS lines, sum(things) AS things, sum(different) AS different, (%s) AS wanted FROM (%s)",
+		strings.Join(all, " UNION ALL "), things, strings.Join(counting, " UNION ALL ")), &found); err != nil {
+		return err
+	}
+	switch got := found[0]; {
+	case got.Lines != lines:
+		return fmt.Errorf("%s: %d lines that are not empty and %d of them became rows: nothing of it is loaded", f.key, lines, got.Lines)
+	case got.Things != got.Wanted:
+		return fmt.Errorf("%s: %d things on its lines became %d in all tables together: nothing of it is loaded", f.key, got.Wanted, got.Things)
+	case got.Different != rows:
+		return fmt.Errorf("%s: %d rows and %d different ones: nothing of it is loaded", f.key, rows, got.Different)
+	}
+	return nil
 }
 
 // killed says whether an error means that the loader itself is going down, and not one file.

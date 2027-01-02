@@ -3,7 +3,7 @@
 WITH
     -- Open whole, because anybody can get those days elsewhere. The contract names them:
     -- `notes/platform/all-data/SPEC.md` of ktrader-data, "The door". What is not in this list is held.
-    ['trades', 'perp_trades', 'under_trades', 'poly_trades', 'candles', 'index_1s', 'index_5hz', 'life',
+    ['trades', 'perp_trades', 'under_trades', 'poly_trades', 'candles_1m', 'index_1s', 'index_5hz', 'life',
         'poly_life', 'poly_markets', 'ref_series', 'ref_events', 'ref_markets', 'ref_milestones', 'ref_live',
         'match', 'loaded'] AS open_tables,
     -- A read says what it is for, or it ends with this message.

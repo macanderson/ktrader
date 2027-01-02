@@ -169,11 +169,13 @@ them and the recorder's check together against a Kalshi that refuses seven of ei
   coin was there, for whoever wants the nightly odds.
 - **Turns.** Whoever wants the lease stands in line in its document, and the one who came first is
   next (`jobs/lease.ts`). The history job and the archive hold it for two minutes at a time
-  (`TURN_MS`) and give it back between two parts when somebody waits. They, the nights, the books, the newest
-  prices of the underlyings and the recorder's nightly check wait up to five minutes for a turn. A job whose turn did not come
+  (`TURN_MS`) and give it back between two parts when somebody waits. They, the nights, the books and
+  the newest prices of the underlyings wait up to five minutes for a turn. The recorder's nightly check waits
+  as long as its run can, because it asks once an hour and one part takes another job more than six
+  minutes while Kalshi refuses most requests. A job whose turn did not come
   reports `busy`, or `behind` when it had one, and its next run within two hours counts as having
-  waited since then. So the check, which asks once an hour, gets its turn after a few hours at
-  the latest. A lease runs out by itself soon after its job's time is up. Each job has a name
+  waited since then. So the check, which
+  asks once an hour, gets its turn at the second try, also while Kalshi refuses seven of eight requests (`catch-up.test.ts`). A lease runs out by itself soon after its job's time is up. Each job has a name
   of its own in the line. Under the name of another one it would end that one's place.
 - **Learning comes a little earlier.** It asks once a minute, keeps its place until the next
   run, and stands before everybody who has waited for less than five minutes. So does the
@@ -275,6 +277,12 @@ these nobody could say of a finished day when a rule that skips news stayed out.
 that cannot be written fails the run and holds up nothing else: the page's document, which
 a bot goes by, is written all the same, and the next run asks the offices again.
 
+A day is known only with a reading from before its midnight. So before the job asks the offices
+again, it files the reading that held until then under each day that began meanwhile
+(`keepHeldReading`), as far as that reading reaches. A day whose calendar nobody can prove stays
+`no_calendar`. A backup of `jobs/news.json` made on such a day can prove it:
+`pnpm --filter @ktrader/live news-day <day> <file>` (`news-days-cli.ts`) checks the copy and files it.
+
 A run has failed when every source of headlines that has been asked failed the last
 time. The page still gets the dates and which sources are away. One source that
 answers makes it a good run, and `failing` in the report names the others.
@@ -336,7 +344,9 @@ results keep the decimals of the coin's row.
 - **Scheduled news.** The manifest keeps the scheduled news that touches a day with the day
   (`events`), out of the document of that day that the news job wrote (`readKnownEvents` in
   `news-days.ts`). So the shard and the version of the dataset stay as they are. A day whose
-  calendar nobody kept has no `events`, which is not the same as an empty list.
+  calendar nobody kept has no `events`, which is not the same as an empty list. When a document of
+  a finished day changes, the next run adds the `events` to the saved days that lack them
+  (`lacksNews`). `bot_capture` reads the document itself each time it is asked.
 - **Empty days.** When nothing at all comes back for a day, it stays open and every run
   asks again. The state of the report is `waiting` then. Once the next day is due, 27
   hours after the day ended, it is given up. The manifest lists it under `emptyDays`,
@@ -479,7 +489,7 @@ asks Kalshi for nothing, and it changes nothing that a bot reads. Before the fir
 measures what order books offered at the newest signals of all bots (`book-offers.ts`), and no
 order of a test buys more than that. Every look is saved with its runs, and whoever reads them
 leaves out the runs that were deleted since. While the list of deleted runs cannot be read,
-nothing is tested. The top of
+nothing is tested. Looks at sealed markets are left out ("The sealed weeks"). The top of
 `score-strategies.ts` says which days are tested and why only the newest ones of a very
 large dataset, and `isDue` in `jobs/score-days.ts` says when a test is made again.
 
@@ -901,6 +911,10 @@ keeps them. This job saves them, so that a later study of such contracts has the
   one that no contract settles on, so those values are left out, and the time is written
   down as closed. Open time without a value is a gap. A closing value that is worked out
   after the close is kept (`closingMs`). A holiday that a row does not know is read like any day.
+  `through` of its hours says up to which day they were looked up, and `documents` where.
+- **When the hours of a row change,** each saved day whose `closed` no longer agrees is gone
+  through again (`reopenDays` and `corrected`). Time that was taken for closed gets its
+  values, also from charts that were read before. Time that is closed now keeps the values that were saved of it.
 - **The newest first, then back.** A chart is asked for six minutes after its event closed
   (`readyTs`; the exception is below). When nothing is due the job goes back day by day, the
   newest day of all underlyings first, for seconds and for minutes until five trading days in a
@@ -1036,8 +1050,9 @@ interface JobsHealth {
   for a result, because the lookups fail or because Kalshi has none. An event is given
   up after three, so while no results come in there is always one that says so.
 - `news` is what the owner has to hear of and what is no fault of a job, so it does not change
-  `ok`. Each has an `id` that stays the same, and the bots' server mails each id once. That one
-  is no longer named says nothing. It has two sources:
+  `ok`. Each has an `id` that stays the same, and the bots' server mails each id once. What has
+  to be mailed again needs a new one. That one is no longer named says nothing. It has three
+  sources:
   - The books (`booksNews` in `jobs/books-news.ts`): a day whose books differ from Kalshi's, with
     real money or on paper, and the cash of a bot that does. Nothing says when a difference is
     over, and as one more problem under one name the first would hide the second. Each is named
@@ -1045,6 +1060,9 @@ interface JobsHealth {
     differs, and no amounts.
   - The watch (`readWatchNews` in `watch-state.ts`): an edge that may have faded, or a
     strategy's odds that may lie too far from the price. Each is named for a week.
+  - The calendars of the underlyings (`calendarNews` in `underlyings-kept.ts`): prices whose
+    holidays are not looked up for the next 14 days, with the document that has them. Its
+    `id` is another one each week, until they are there.
 - The underlying-values job is late as well when the newest saved price of an underlying is
   too old while its market is open (`lateUnderlyings` in `underlyings-kept.ts`): more than five
   hours of trading ago, and where charts draw minutes alone, what one chart covers on top. One
@@ -1174,29 +1192,29 @@ Neon still has, so while that is down only old days are missing.
   in Neon as the calls are (`LEAVES`), or end a page early, as `listPredictions` does for chosen
   series (`MOST_OPENED`): the page may be empty then and still have a next one.
 
-| Reader                                            | For           | Reads | Returns                                                                                |
-| ------------------------------------------------- | ------------- | ----- | -------------------------------------------------------------------------------------- |
-| `loadNews(store)`                                 | News          | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run                |
-| `loadRecentJournal(store, now, caller, minutes?)` | Journal, Flow | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes                        |
-| `loadJournal(db, store, now, caller, query?)`     | Journal       | both  | `JournalPage`: fits `JournalData`, plus `next`, `ts` and `oldDaysMissing`              |
-| `loadScores(db, store, now, caller, query?)`      | Lab, Journal  | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
-| `loadFlowHistory(db, store, now, caller, query?)` | Flow          | both  | `{ from, totals, days, whales }`, without the sealed weeks                             |
-| `loadWeights(store, now, caller)`                 | Lab           | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
-| `backtestHistory(store, caller)`                  | Backtest      | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
-| `loadArchive(store)`                              | no page yet   | Blob  | `ArchiveState`                                                                         |
-| `loadArchiveDay(store, series, day, now, caller)` | no page yet   | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
-| `loadFreshness(store)`                            | jobs' health  | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
+| Reader                                            | For                | Reads | Returns                                                                                |
+| ------------------------------------------------- | ------------------ | ----- | -------------------------------------------------------------------------------------- |
+| `loadNews(store)`                                 | News               | Blob  | `{ ts, page }`, `page` is exactly `NewsData`. Null before the first run                |
+| `loadRecentJournal(store, now, caller, minutes?)` | Journal, Flow      | Blob  | `{ entries, tierResults, whaleOrders, ts }` of the last minutes                        |
+| `loadJournal(db, store, now, caller, query?)`     | Journal            | both  | `JournalPage`: fits `JournalData`, plus `next`, `ts` and `oldDaysMissing`              |
+| `loadScores(db, store, now, caller, query?)`      | Lab, Odds; Journal | both  | `{ scores, score, bins, scored }`. `scores` fits `LabView`                             |
+| `loadFlowHistory(db, store, now, caller, query?)` | Flow               | both  | `{ from, totals, days, whales }`, without the sealed weeks                             |
+| `loadWeights(store, now, caller)`                 | Lab, Odds          | Blob  | `{ series, nights, held }[]`: the learner's trust, night by night                      |
+| `backtestHistory(store, caller)`                  | Backtest           | Blob  | `{ manifest, through, whole, isComplete }[]`, `whole` with the earlier days            |
+| `loadArchive(store)`                              | no page yet        | Blob  | `ArchiveState`                                                                         |
+| `loadArchiveDay(store, series, day, now, caller)` | no page yet        | Blob  | `ArchiveDay`. Null when missing or sealed                                              |
+| `loadFreshness(store)`                            | jobs' health       | Blob  | `Freshness`: how far each job has come, and how far back the earlier days were learned |
 
 Readers that existed before and that the jobs keep fresh:
 
-| Reader                                                                           | For           | Returns                                  |
-| -------------------------------------------------------------------------------- | ------------- | ---------------------------------------- |
-| `readLearned(store)` in `@ktrader/live/trust`                                    | Now, Lab      | What the engine needs, by series         |
-| `readTrust(store, series)`                                                       | Lab           | `TrustState` with the last 100 nights    |
-| `readStrategies(store, viewer, series, caller)`                                  | Strategies    | `StrategiesRecord`: each version's days  |
-| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                           | Backtest      | A dataset, a shard, whether it is locked |
-| `readUnderlyingValues(store, id, from, to)` in `@ktrader/live/underlying-values` | studies       | Values, others, closed time and gaps     |
-| `listPredictions`, `listTierDays`, `listWhaleOrders`, `sumTiers` (`@ktrader/db`) | Journal, Flow | Pages of rows, old days included         |
+| Reader                                                                           | For            | Returns                                  |
+| -------------------------------------------------------------------------------- | -------------- | ---------------------------------------- |
+| `readLearned(store)` in `@ktrader/live/trust`                                    | Now; Lab, Odds | What the engine needs, by series         |
+| `readTrust(store, series)`                                                       | Lab, Odds      | `TrustState` with the last 100 nights    |
+| `readStrategies(store, viewer, series, caller)`                                  | Strategies     | `StrategiesRecord`: each version's days  |
+| `loadDataset`, `readShard`, `isLocked` (`@ktrader/db`)                           | Backtest       | A dataset, a shard, whether it is locked |
+| `readUnderlyingValues(store, id, from, to)` in `@ktrader/live/underlying-values` | studies        | Values, others, closed time and gaps     |
+| `listPredictions`, `listTierDays`, `listWhaleOrders`, `sumTiers` (`@ktrader/db`) | Journal, Flow  | Pages of rows, old days included         |
 
 Notes for whoever wires a page:
 
@@ -1211,7 +1229,7 @@ Notes for whoever wires a page:
   up over any stretch of time, in Postgres, with the move after 60 seconds weighed
   by dollars. `loadFlowHistory` covers 30 New York trading days, today included,
   so its totals and its days are about the same markets.
-- **The sealed weeks.** Bitcoin's 15-minute markets that closed after 6 December 2026,
+- **The sealed weeks.** Markets on Bitcoin's price that run 15 minutes or less, also those with Bitcoin among several coins (`jobs/seal-series.ts`), that closed after 6 December 2026,
   00:00 UTC, are kept for one test of the strategy. The owner's decision of 1 January 2027:
   "Keep Bitcoin 15-minute data from 6 December sealed for all agents until the January test has
   run and its result is recorded." (No ADR number: cloud session.) `jobs/seal.ts` is the one
@@ -1221,6 +1239,10 @@ Notes for whoever wires a page:
     nothing of those weeks, and `sealed` in the answer says why. `backtest_run` ends before them
     and names the days under `sealedDaysLeftOut`; `backtest_look` is refused and the rule keeps
     its look; results, K scores and journal entries that rest on them are withheld.
+    What the bots saw offered in the order books of those markets is sealed too, and that holds for
+    every test, also a person's and a nightly one: `book-offers.ts` leaves it out, so that the page and
+    a program get the same result. Until the seal is lifted, a test on Bitcoin's 15 minutes cuts no order
+    to what a book offered, and says how many were larger than usual.
   - `"person"`: the pages of the signed-in owner, who opened those weeks there on 28 December 2026.
   - `"job"`: what a job or a bot works with. It hands nothing out.
   - A command that cannot tell who types it counts as an agent: `read` of the recorder and the
@@ -1229,6 +1251,11 @@ Notes for whoever wires a page:
     and made, the coin's index, and Bitcoin's hourly contracts.
   - **To lift it,** a pull request writes the result of the January test into
     `packages/live/src/jobs/seal-lifted.ts`. No date does it.
+  - Which series that is, a row of `series-rows.ts` says, and the name of the series where there is
+    none. A name that leaves it open counts as sealed. One that says neither a price nor a length is
+    looked up by `market_read` and `chart_draw`: a market that ran 15 minutes or less is refused.
+  - Beside a sum of money that lacks the sizes of order books, the Backtest page and the capabilities
+    say that it is too large (`apps/web/lib/backtest/left-out-sizes.ts`).
   - A new capability that reads history fails `packages/platform-tests/src/sealed-readers.test.ts`
     until it goes through the seal.
 - **How the readers leave them out.** `loadJournal`, `loadScores`, `loadRecentJournal`,
@@ -1261,7 +1288,7 @@ Notes for whoever wires a page:
 | `KTRADER_JOBS`                            | Which jobs this server runs. All when not set                                                      |
 | `BLOB_STORE_ID`                           | Everything the jobs keep                                                                           |
 | `DOCUMENTS_BUCKET`, `AWS_REGION`          | The same in an S3 bucket, in place of the Blob store                                               |
-| `DATABASE_URL`                            | The permanent journal                                                                              |
+| `DATABASE_URL`                            | The permanent journal, with the login `ktrader_runtime` (`packages/db/scripts/README.md`)          |
 | `JOURNAL_LIMIT_MB`                        | How far the database may fill. 900 when not set                                                    |
 | `JOURNAL_KEEP_DAYS`                       | How many days of the journal stay in Neon, at least 31. Not set: all of them. See "The repair job" |
 | `KALSHI_API_KEY_ID`, `KALSHI_PRIVATE_KEY` | Live prices for the desk. Without it prices are polled                                             |
@@ -1283,5 +1310,5 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<the app>/api/cron/minute
 `apps/web` is the project's root directory on Vercel, so the file is
 `apps/web/vercel.json`. It has no crons, the redirect from the old address, the time limit of
 every function (the same number each route exports as `maxDuration`), and
-`supportsCancellation` for `/api/stream` and `/api/agent/turn`, so each hears when its
-reader is gone.
+`supportsCancellation` for `/api/stream` and `/api/agent/chat`, so each hears when its
+reader is gone. Both only read: an answer of the agent goes on without a reader.

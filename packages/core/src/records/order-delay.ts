@@ -19,12 +19,18 @@ export interface OrderDelay {
   orderToAnswerMs: number | null
 }
 
-export interface DelayOf {
-  orders: number
+/** Many times of one thing, in milliseconds. */
+export interface TimeOf {
+  /** How many times it was measured. */
+  count: number
   /** Half of them took no longer than this. */
   middleMs: number
   /** The slowest tenth took at least this long. */
   slowMs: number
+}
+
+export interface DelayOf extends Omit<TimeOf, "count"> {
+  orders: number
 }
 
 export interface DelayDay {
@@ -52,17 +58,23 @@ export const delayOf = ({
   orderToAnswerMs: between(sentTs, answeredTs),
 })
 
-function sumUp(times: readonly (number | null)[]): DelayOf | null {
-  const sorted = times
-    .filter((ms): ms is number => ms !== null)
-    .sort((a, b) => a - b)
-  const orders = sorted.length
-  const middleMs = sorted[Math.ceil(orders / 2) - 1]
-  // The first of the slowest tenth, which is one order at least.
-  const slowMs = sorted[orders - Math.ceil(orders / 10)]
+/** Null when nothing was measured. */
+export function middleAndSlow(times: readonly number[]): TimeOf | null {
+  const sorted = [...times].sort((a, b) => a - b)
+  const count = sorted.length
+  const middleMs = sorted[Math.ceil(count / 2) - 1]
+  // The first of the slowest tenth, which is one time at least.
+  const slowMs = sorted[count - Math.ceil(count / 10)]
   return middleMs === undefined || slowMs === undefined
     ? null
-    : { orders, middleMs, slowMs }
+    : { count, middleMs, slowMs }
+}
+
+function sumUp(times: readonly (number | null)[]): DelayOf | null {
+  const sum = middleAndSlow(times.filter((ms): ms is number => ms !== null))
+  if (!sum) return null
+  const { count: orders, ...rest } = sum
+  return { orders, ...rest }
 }
 
 /** The days in which an order with times left, newest first. */

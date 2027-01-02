@@ -6,7 +6,7 @@
  *   primary key, so one person's rows can never collide with another's.
  * - Every row that belongs to a customer also says which account it is in, and
  *   the database keeps accounts apart (`schema-base.ts`). The tables that came
- *   with accounts are in `schema-platform.ts`.
+ *   with accounts are in `schema-platform.ts`, and the Lab's in `schema-lab.ts`.
  *
  * Primary keys are natural keys: writing the same thing twice finds the row that
  * is already there. Prices, quantities and cash are the integers of `units.ts`.
@@ -41,17 +41,6 @@ import type {
   SizeTier,
   StopReason,
 } from "@ktrader/core"
-import { EXPERIMENT_SLUG } from "@ktrader/core/experiments"
-import type {
-  ExperimentFollowed,
-  ExperimentImport,
-  ExperimentRepeat,
-  ExperimentData,
-  ExperimentLinks,
-  ExperimentStatus,
-  ExperimentVariation,
-  ExperimentVerdict,
-} from "@ktrader/core/experiments"
 import { sql, type SQLWrapper } from "drizzle-orm"
 import {
   bigint,
@@ -82,6 +71,7 @@ import {
 import { bots } from "./schema-platform"
 
 export * from "./schema-base"
+export * from "./schema-lab"
 export * from "./schema-platform"
 
 /** From nothing to a whole dollar, in units of a hundredth of a cent. */
@@ -134,6 +124,53 @@ export const settings = ktrader.table(
   (t) => [primaryKey({ columns: [t.userId, t.key] }), ...ownedBy(t.accountId)]
 )
 
+const predictionColumns = () => ({
+  ts: moment("ts").notNull(),
+  closeTs: moment("close_ts").notNull(),
+  floorStrike: doublePrecision("floor_strike"),
+  capStrike: doublePrecision("cap_strike"),
+  /** Empty when the reading was the licensed index, which may be used but not stored. */
+  indexValue: doublePrecision("index_value"),
+  // Both are empty for a series that ktrader has no odds for, in rows from after 0018.
+  model: doublePrecision("model"),
+  market: doublePrecision("market"),
+  blended: doublePrecision("blended"),
+  // `verdict` says "trade" or why not. These four and `side` are only filled for a trade.
+  edge: doublePrecision("edge"),
+  contracts: doublePrecision("contracts"),
+  price: integer("price"),
+  maxPrice: integer("max_price"),
+  bid: integer("bid"),
+  ask: integer("ask"),
+  featureVersion: integer("feature_version").notNull(),
+  /** Minutes since 1970. */
+  minute: integer("minute").notNull(),
+  verdict: text("verdict").$type<"trade" | NoTradeReason>().notNull(),
+  side: text("side").$type<Side>(),
+  ticker: text("ticker").notNull(),
+  eventTicker: text("event_ticker").notNull(),
+  seriesTicker: text("series_ticker").notNull(),
+  kind: text("kind").$type<MarketKind>().notNull(),
+  indexSource: text("index_source")
+    .$type<Prediction["indexSource"]>()
+    .notNull(),
+  modelVersion: text("model_version").notNull(),
+  features: doublePrecision("features").array().notNull(),
+  // What the card said, for rows from after 0003. Prices are those of `pick_side`.
+  pickBuyUpTo: integer("pick_buy_up_to"),
+  pickSellFrom: integer("pick_sell_from"),
+  pickFinish: text("pick_finish").$type<Side>(),
+  pickSide: text("pick_side").$type<Side>(),
+  pickConfidence: text("pick_confidence").$type<Confidence>(),
+})
+
+/**
+ * The same table without the columns of 0018, for a function and not for the migrations: an
+ * insert of drizzle names every column of its table, and a database from before has not got them.
+ */
+export const predictionsWithoutSpot = () =>
+  ktrader.table("predictions", predictionColumns())
+
 /**
  * One row a minute for every contract being followed: by far the largest table, so
  * space counts here. A prediction's id is its ticker and minute, and those are the
@@ -144,42 +181,11 @@ export const settings = ktrader.table(
 export const predictions = ktrader.table(
   "predictions",
   {
-    ts: moment("ts").notNull(),
-    closeTs: moment("close_ts").notNull(),
-    floorStrike: doublePrecision("floor_strike"),
-    capStrike: doublePrecision("cap_strike"),
-    /** Empty when the reading was the licensed index, which may be used but not stored. */
-    indexValue: doublePrecision("index_value"),
-    model: doublePrecision("model").notNull(),
-    market: doublePrecision("market"),
-    blended: doublePrecision("blended").notNull(),
-    // `verdict` says "trade" or why not. These four and `side` are only filled for a trade.
-    edge: doublePrecision("edge"),
-    contracts: doublePrecision("contracts"),
-    price: integer("price"),
-    maxPrice: integer("max_price"),
-    bid: integer("bid"),
-    ask: integer("ask"),
-    featureVersion: integer("feature_version").notNull(),
-    /** Minutes since 1970. */
-    minute: integer("minute").notNull(),
-    verdict: text("verdict").$type<"trade" | NoTradeReason>().notNull(),
-    side: text("side").$type<Side>(),
-    ticker: text("ticker").notNull(),
-    eventTicker: text("event_ticker").notNull(),
-    seriesTicker: text("series_ticker").notNull(),
-    kind: text("kind").$type<MarketKind>().notNull(),
-    indexSource: text("index_source")
-      .$type<Prediction["indexSource"]>()
-      .notNull(),
-    modelVersion: text("model_version").notNull(),
-    features: doublePrecision("features").array().notNull(),
-    // What the card said, for rows from after 0003. Prices are those of `pick_side`.
-    pickBuyUpTo: integer("pick_buy_up_to"),
-    pickSellFrom: integer("pick_sell_from"),
-    pickFinish: text("pick_finish").$type<Side>(),
-    pickSide: text("pick_side").$type<Side>(),
-    pickConfidence: text("pick_confidence").$type<Confidence>(),
+    ...predictionColumns(),
+    // The coin on an exchange, for rows from after 0018. All three or none.
+    spotPrice: doublePrecision("spot_price"),
+    spotVenue: text("spot_venue"),
+    spotTs: moment("spot_ts"),
   },
   (t) => [
     primaryKey({ columns: [t.ticker, t.minute] }),
@@ -413,69 +419,6 @@ export const trials = ktrader.table(
       could_be_luck: true,
       promising: true,
     }),
-    ...ownedBy(t.accountId),
-  ]
-)
-
-/** `EXPERIMENT_SLUG` as Postgres reads it. */
-const SLUG = sql.raw(`'${EXPERIMENT_SLUG.source}'`)
-
-/**
- * The experiment registry: one row is one research experiment, so that nothing is tested
- * twice. `experiments.ts` reads and writes it. `@ktrader/core/experiments` says what the
- * columns hold. Research results are private, so this repository has no row of it.
- */
-export const experiments = ktrader.table(
-  "experiments",
-  {
-    userId: owner(),
-    accountId: accountIdOrOwner(),
-    id: text("id").notNull(),
-    title: text("title").notNull(),
-    question: text("question").notNull(),
-    hypothesis: text("hypothesis").notNull(),
-    subject: text("subject").notNull(),
-    variation: jsonb("variation").$type<ExperimentVariation>().notNull(),
-    data: jsonb("data").$type<ExperimentData>().notNull(),
-    fingerprint: text("fingerprint").notNull(),
-    status: text("status").$type<ExperimentStatus>().notNull(),
-    verdict: text("verdict").$type<ExperimentVerdict>(),
-    result: text("result"),
-    luck: text("luck"),
-    percentADay: doublePrecision("percent_a_day"),
-    followed: jsonb("followed").$type<ExperimentFollowed>(),
-    links: jsonb("links").$type<ExperimentLinks>().notNull(),
-    registeredBy: text("registered_by"),
-    imported: jsonb("imported").$type<ExperimentImport>(),
-    repeats: jsonb("repeats").$type<ExperimentRepeat[]>(),
-    createdTs: moment("created_ts").notNull(),
-    updatedTs: moment("updated_ts").notNull(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.userId, t.id] }),
-    // The same thing on the same data is one experiment. The database is what makes sure of it.
-    // By person, as every query of a table from before accounts is: a refusal can then name the other one.
-    uniqueIndex("experiments_one_fingerprint").on(t.userId, t.fingerprint),
-    index("experiments_subject").on(t.userId, t.subject),
-    words<ExperimentStatus>("experiments_status", t.status, {
-      planned: true,
-      running: true,
-      done: true,
-      abandoned: true,
-    }),
-    words<ExperimentVerdict>("experiments_verdict", t.verdict, {
-      passes: true,
-      fails: true,
-      unclear: true,
-    }),
-    // Lower case with hyphens, so that one name is found with one search.
-    check("experiments_id", sql`${t.id} ~ ${SLUG}`),
-    check("experiments_subject", sql`${t.subject} ~ ${SLUG}`),
-    // Nobody learns from an experiment that ended without saying how.
-    check(
-      "experiments_done",
-      sql`${t.status} <> 'done' or (${t.verdict} is not null and ${t.result} is not null)`
-    ),
     ...ownedBy(t.accountId),
   ]
 )

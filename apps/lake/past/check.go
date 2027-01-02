@@ -155,7 +155,7 @@ func (d DayCheck) Print(out io.Writer) {
 
 // heldCount is a count that a column of the lake holds: JSON text with exactly two decimals
 // that the number gives back letter for letter, so without a zero in front ("07.00"), as
-// sql/past_trades.sql and sql/past_candles.sql ask of `count_fp` and of a volume. Anything else
+// ../sql/past_trades.sql and ../sql/past_candles.sql ask of `count_fp` and of a volume. Anything else
 // is in `extra` there and in no sum, so it is in no sum here either. A column also holds a count
 // below zero, and one above 4611686018427.38, where ParseCount ends: sql/check_day.sql leaves
 // both out.
@@ -188,7 +188,7 @@ type checkedLine struct {
 	NotListed []string `json:"not_listed"`
 }
 
-// textOf is a JSON text, and empty for anything else, as `text_of` in sql/past_trades.sql.
+// textOf is a JSON text, and empty for anything else, as `text_of` in ../sql/past_trades.sql.
 func textOf(raw json.RawMessage) string {
 	var text string
 	if json.Unmarshal(raw, &text) != nil {

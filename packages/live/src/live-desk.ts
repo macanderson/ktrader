@@ -20,6 +20,7 @@
  */
 import { confirmedTs } from "@ktrader/core"
 import type {
+  Book,
   FeedHealth,
   LiveEvent,
   LiveEventOf,
@@ -90,6 +91,8 @@ export interface Desk {
   view: Engine["view"]
   /** The same whatever the series' problem. For a caller that reads `problem` itself, to go on selling what it holds. */
   viewDespiteProblem: Engine["view"]
+  /** The whole order book of one contract at this moment: `Hub.book`. */
+  book(ticker: string): Book | null
   /** What the odds of one contract rest on. Null without odds of our own. */
   features(ticker: string, now: number): number[] | null
   /** Why nothing is opened on the contracts of a series right now, as one sentence. Null when nothing is in the way. */
@@ -319,6 +322,7 @@ export function createDesk(options: DeskOptions): Desk {
     },
     viewDespiteProblem: (...asked) =>
       listing(asked[0])?.engine.view(...asked) ?? null,
+    book: (ticker) => listing(ticker)?.hub.book?.(ticker) ?? null,
     features: (ticker, now) =>
       listing(ticker)?.engine.features(ticker, now) ?? null,
     problem(series, now) {

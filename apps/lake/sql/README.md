@@ -1,6 +1,7 @@
-# lake/sql: raw lines of the tape into rows
+# lake/sql: raw lines into rows
 
-One `SELECT` for each table that is filled from `apps/tape`'s files. ClickHouse runs them:
+One `SELECT` for each table that a recorder's files fill. What follows is about the tape (`apps/tape`), unless a
+source is named. ClickHouse runs them:
 the version in `clickhouse-version.txt`. The loader (`apps/lake`) is the only caller.
 
 Prove it: `node --test "apps/lake/sql/*.test.mjs"`, with `clickhouse` on the path or named in
@@ -53,16 +54,28 @@ Kraken, Bitstamp and Polymarket have frames files of their own: `frames.sql` giv
 its functions and no rows. `under_frames.sql` has their contract, where it differs: one
 line can be many rows.
 
-| Stream                               | Run first                                           | Tables                                                                                                                      |
-| ------------------------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `kraken-*`, `bitstamp-*` (`live/v1`) | `frames.sql`, `under_frames.sql`                    | `under_book`, `under_orders`, `under_trades`, `under_notes` into `notes`                                                    |
-| Polymarket's (`poly/v1`)             | `frames.sql`, `under_frames.sql`, `poly_frames.sql` | `poly_book_changes`, `poly_book_full`, `poly_trades`, `poly_quotes`, `poly_life`, `poly_markets`, `poly_notes` into `notes` |
+| Stream                               | Run first                                           | Tables                                                                                                                                                     |
+| ------------------------------------ | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kraken-*`, `bitstamp-*` (`live/v1`) | `frames.sql`, `under_frames.sql`                    | `under_book`, `under_orders`, `under_trades`, `under_notes` into `notes`                                                                                   |
+| Polymarket's (`poly/v1`)             | `frames.sql`, `under_frames.sql`, `poly_frames.sql` | `poly_book_changes`, `poly_book_full`, `poly_trades`, `poly_quotes`, `poly_life`, `poly_markets`, `match` (stream `poly-match`), `poly_notes` into `notes` |
 
 `poly_both.sql` makes the view `both` and belongs to no stream: run it once.
 
-**Every non-empty line is one row of one table.** `goes_to` in `frames.sql` decides, by
+The files over REST (`rest/v1`) have two writers. `apps/lake/reference` and `apps/lake/past` say what
+their lines hold, and test these files. Never run `notes.sql` over them: it would put every market into `notes`.
+
+| Stream                                              | Run first                       | Tables                                                                                                          |
+| --------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `series`, `events`, `markets`, `milestones`, `live` | `ref_frames.sql`                | `ref_series`, `ref_events`, `ref_markets`, `ref_milestones`, `ref_live`, one a stream, `ref_notes` into `notes` |
+| `past-trades`, `past-candles`                       | `frames.sql`, `past_frames.sql` | `past_trades` into `trades`, `past_candles` into `candles_1m`, `past_notes` into `notes`                        |
+
+`../sources.go` has the same as code, and its tests fail when a file here belongs to no source.
+
+**Every non-empty line of the tape is one row of one table.** `goes_to` in `frames.sql` decides, by
 the stream and then by the type, and `notes` takes what no other table does. So lines
-minus empty ones equals the rows of the stream's tables together, for any file.
+minus empty ones equals the rows of the stream's tables together, for any file. In the other
+sources a line can give several rows, and each line still has at least one: the loader counts
+lines, `distinct (src_key, src_line)`, and that no row is there twice (`count` in `../load.go`).
 
 ## What a row holds
 

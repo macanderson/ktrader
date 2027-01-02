@@ -166,7 +166,7 @@ const migrationLog = pgSchema("drizzle").table("ktrader_migrations", {
 })
 
 /** Any fixed number: whoever holds this lock is the one changing the tables. */
-const MIGRATION_LOCK = 5_842_917
+export const MIGRATION_LOCK = 5_842_917
 
 /** The database and this code do not agree on which migrations there are. The message names the first one that is wrong. */
 export class SchemaError extends Error {
@@ -234,6 +234,12 @@ const hashOf = ({ sql: text }: Migration): string =>
  * the registry is not there yet (`experiments.ts`).
  * 0016 adds to an experiment who registered it, its growth, what followed, and where an old one
  * stood. Until it is there they say the same.
+ * 0017 makes the Lab's store: plans, readings and steps of experiments, and strategies with
+ * their versions. Until it is there, experiments are registered, imported, read and judged as
+ * before without a plan, and what needs the new tables says so and throws nothing.
+ * 0018 adds the coin's price on an exchange to a prediction, and takes one without odds of our
+ * own. Until it is there, predictions are copied and read without that price (`journal.ts`,
+ * `journal-queries.ts`), and those without odds are only in the archive.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -247,6 +253,8 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0014_delete_ended_exchange_runs",
   "0015_experiments",
   "0016_experiment_origin",
+  "0017_lab_store",
+  "0018_prediction_spot",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

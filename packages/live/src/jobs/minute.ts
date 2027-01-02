@@ -9,7 +9,7 @@
  *
  * The database is only touched by `flushJournal`, once a quarter of an hour.
  */
-import type { ContractView, Desk, Prediction } from "@ktrader/core"
+import type { ContractView, Desk, Prediction, SavedSpot } from "@ktrader/core"
 import { DOLLAR } from "@ktrader/core"
 import { FEATURE_VERSION } from "@ktrader/core/learning/features"
 import { createEngine } from "@ktrader/core/live/engine"
@@ -19,6 +19,7 @@ import type { Db, FlushReport, Minute } from "@ktrader/db"
 import { flushJournal, notePayouts, recordMinute } from "@ktrader/db"
 import { isNearlyFull, spaceInWords } from "@ktrader/db/journal"
 import type { Viewer } from "@ktrader/db/viewer"
+import type { watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 
@@ -34,6 +35,7 @@ import type { JobReport, JobTools, Missing } from "./report"
 import { finishedBy, reportOf } from "./report"
 import { collectResults, followPredictions } from "./results"
 import type { ResultsReport, ResultsRest } from "./results"
+import { watchSpot } from "./spot"
 
 const SECOND = 1_000
 /** Bitcoin's move over the last ten seconds is one of the things the odds rest on. */
@@ -64,8 +66,9 @@ export const JOURNAL_SETTINGS: EngineSettings = {
 }
 
 export interface MinuteRequest extends JobTools {
-  /** A hub of its own that also estimates the index, ready to start. */
-  openHub: () => Hub
+  /** A hub of its own that also estimates the index from these exchanges, ready to start. */
+  openHub: (watch: typeof watchExchanges) => Hub
+  watchExchanges: typeof watchExchanges
   rest: ResultsRest
   /** Finished markets, for learning. Keep one: it remembers the charts it has read. */
   load: BarsLoader
@@ -234,7 +237,8 @@ async function predict(
   const { store, clock, signal } = request
   const now = clock.now()
   // The hub says whose contracts it lists. An engine of another coin would have no odds for them.
-  const hub = request.openHub()
+  const spot = watchSpot(request.watchExchanges)
+  const hub = request.openHub(spot.watchExchanges)
   const { coin } = hub.of ?? BITCOIN_15M
   const engine = createEngine({
     coin: coin.id,
@@ -279,7 +283,12 @@ async function predict(
     },
   })
   return {
-    rows: predictionsOf(reading.desk, engine, reading.ts),
+    rows: predictionsOf(
+      reading.desk,
+      engine,
+      reading.ts,
+      spot.read(reading.ts)
+    ),
     desk: reading.isWhole ? "whole" : "partial",
     hasHistory,
   }
@@ -306,7 +315,8 @@ const contractsOn = ({ current, next, hours }: Desk): ContractView[] => [
 export function predictionsOf(
   desk: Desk,
   engine: Pick<Engine, "features" | "view">,
-  now: number
+  now: number,
+  spot: SavedSpot | null
 ): Prediction[] {
   const { index } = desk
   if (!index) return []
@@ -319,6 +329,7 @@ export function predictionsOf(
       quote,
       plan,
       index,
+      spot,
       features,
       featureVersion: FEATURE_VERSION,
       modelVersion: MODEL_VERSION,

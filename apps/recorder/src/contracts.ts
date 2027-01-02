@@ -83,17 +83,36 @@ interface Market extends Followed {
   clock: number | null
   /** The moment of the last whole book, until a change comes that it lacks. */
   whole: WholeMoment | null
+  /** What was last found in Kalshi's whole book and in no change. Null while that never happened. */
+  onlyInBook: OnlyInBook | null
   /** The changes that came after we asked for the whole book. Null when none is on the way, or when they were too many. */
   sinceAsk: Change[] | null
 }
 
 /**
+ * Kalshi puts the newest change of a market into a whole book that we ask for,
+ * and does not send it again as a change. The clock of the book is then above
+ * the one of the last change, and nothing is lost: the book is in the file. Seen
+ * on 2 January 2027: two other connections got the same change, with exactly the
+ * clock that this book had.
+ */
+interface OnlyInBook {
+  /** When Kalshi had last sent the whole book before. */
+  fromTs: number | null
+  /** What `changes` was when that book came. */
+  changes: number
+}
+
+/**
  * A whole book that differed from ours and was not older. Changes that it holds
  * can still come: with them ours has to be the same book, or it was wrong. That
- * holds for the same clock too, which all changes of one action share.
+ * holds for the same clock too, which all changes of one action share. Of a book
+ * with a higher clock see `OnlyInBook`.
  */
 interface Pending {
   market: Market
+  /** Kalshi's clock on the fresh book is above that of our last change. */
+  isNewer: boolean
   /** Our book, which goes on without the fresh one. Null once a change did not fit. */
   ours: LiveBook | null
   /** When Kalshi had last sent the whole book before. */
@@ -124,6 +143,11 @@ const RESTART_AT_MOST_EVERY = 60 * SECOND
 const RESTART_FOR_ONE_EVERY = HOUR
 /** After a book that differs, changes are counted this long. */
 const COUNT_AFTER = SECOND
+/**
+ * One action changes few levels: 13 was the most in 180 books that held a change
+ * of their own. More than this is a loss.
+ */
+const MOST_LEVELS_OF_ONE_ACTION = 20
 /** More changes than this are not remembered while a whole book is on the way. */
 const MOST_SINCE_ASK = 2_000
 
@@ -138,6 +162,8 @@ export class ContractRecorder {
   /** Families whose list of markets was read since the news about them last broke off. */
   private readonly listedFamilies = new Set<string>()
   private mismatches: Mismatch[] = []
+  /** Books that held a change which Kalshi sent in no line of its own, since the last comparison. */
+  private onlyInBooks = 0
   /** Fresh books that differed and were not older than ours, by market. */
   private readonly pending = new Map<string, Pending>()
   /** Fresh books since the last comparison that differed only because they were from another moment. */
@@ -201,6 +227,7 @@ export class ContractRecorder {
         clock: null,
         whole: null,
         sinceAsk: null,
+        onlyInBook: null,
       })
       const stamp = { ts: null, seenTs: now }
       this.options.write(family, {
@@ -293,6 +320,7 @@ export class ContractRecorder {
       else
         this.pending.set(ticker, {
           market,
+          isNewer: (clock ?? 0) > (market.clock ?? 0),
           ours: market.book,
           fromTs: market.checkedTs,
           mismatch,
@@ -354,12 +382,28 @@ export class ContractRecorder {
     const pending = this.pending.get(ticker)
     if (!pending) return
     this.pending.delete(ticker)
-    const { market, ours, fromTs, mismatch } = pending
+    const { market, ours, mismatch } = pending
     const { book, family } = market
+    let { fromTs } = pending
     if (ours && sameBook(ours, book)) {
       this.otherMoment += 1
       return
     }
+    const { onlyInBook: before } = market
+    // Not one change since the last time: this market's changes do not reach us.
+    const isSilent = before?.changes === mismatch.changes
+    if (
+      pending.isNewer &&
+      ours &&
+      book &&
+      !isSilent &&
+      isOneAction(ours, book)
+    ) {
+      this.onlyInBooks += 1
+      market.onlyInBook = { fromTs, changes: mismatch.changes }
+      return
+    }
+    if (isSilent) fromTs = before.fromTs
     const gaps = this.gaps.get(family)
     gaps?.begin(ticker, "book mismatch", fromTs, now)
     // After the line of a gap a reader needs a whole book again, and ours is Kalshi's by now.
@@ -621,6 +665,12 @@ export class ContractRecorder {
         `${this.otherMoment} fresh order books were from another moment than ours, and the same once the changes in between were counted. No time is in doubt.`
       )
     this.otherMoment = 0
+    if (this.onlyInBooks > 0)
+      this.options.log(
+        "info",
+        `${this.onlyInBooks} fresh order books held the newest change, which Kalshi then sent in no line of its own. No time is in doubt.`
+      )
+    this.onlyInBooks = 0
   }
 
   /** Logs the counts of each book that differed, once the changes right after it are in. */
@@ -752,6 +802,12 @@ function describeMismatch(
     `Kalshi's number on the last change: ${changeSeq ?? "none"}, on this book: ${bookSeq ?? "none"}.`,
     `Kalshi's clock on the last change: ${clock ?? "none"}, on this book: ${bookClock ?? "none"}.`,
   ].join(" ")
+}
+
+/** Whether two books differ in so few levels that one action can be the reason. */
+function isOneAction(ours: LiveBook, theirs: LiveBook): boolean {
+  const { onlyOurs, onlyTheirs, otherSize } = compareLevels(ours, theirs)
+  return onlyOurs + onlyTheirs + otherSize <= MOST_LEVELS_OF_ONE_ACTION
 }
 
 /** How many price levels differ between two books, and in which way. */

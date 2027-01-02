@@ -129,10 +129,10 @@ func TestEveryStreamOfPolymarketIsInTheBucketUnderItsName(t *testing.T) {
 	}
 	check := func(streams map[string]string) {
 		t.Helper()
-		if len(streams) != 3 {
+		if len(streams) != 4 {
 			t.Fatalf("the bucket has the streams %v", streams)
 		}
-		for stream, want := range map[string]string{"poly-00": book(assetA1), polyEvents: event, "poly-whole-00": `"event":"stopped"`} {
+		for stream, want := range map[string]string{"poly-00": book(assetA1), polyEvents: event, polyMatch: `"kalshi_ticker":"KXMADEUP-1"`, "poly-whole-00": `"event":"stopped"`} {
 			if !strings.Contains(streams[stream], want) {
 				t.Fatalf("%s is not in %s: %q", want, stream, streams[stream])
 			}

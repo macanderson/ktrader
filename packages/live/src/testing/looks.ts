@@ -10,7 +10,8 @@ import {
   writeBotStatus,
 } from "@ktrader/db"
 
-const START = Date.parse("2026-12-20T00:00:00Z")
+/** Every look that a test writes ends before the weeks that are sealed for agents (`../jobs/seal.ts`). */
+const START = Date.parse("2026-11-20T00:00:00Z")
 const QUARTER_HOUR = 900_000
 
 type Look = Extract<SignalLine, { kind: "signal" }>

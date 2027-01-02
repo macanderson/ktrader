@@ -177,6 +177,7 @@ function rowsFor(
         floorStrike,
         index: null,
         indexSource: "official",
+        spot: { price: floorStrike + 12, venue: "kraken", ts },
         bid: offer - 200,
         ask: offer,
         model: clamp(model + drift),

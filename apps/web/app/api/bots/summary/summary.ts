@@ -3,11 +3,13 @@
  * what its open trades stand at. For the widgets of `apps/widget`, and for agents as
  * `bots_summary`. Only reads.
  *
- * Counted from the fills in the database, as on every page. A side also has what bots made
- * that were put away since, so its numbers can be more than those of `bots` together.
+ * Counted from the fills in the database, as on every page. Real money also has what bots made
+ * that were put away since, so its numbers can be more than those of `bots` together. Paper is
+ * the main paper bot alone (the owner's decision of 1 January 2027): the others try out
+ * strategies that often make the same trade, so a sum of them counts one bet many times.
  */
 import { botsPositions } from "@ktrader/core/bot"
-import { OLD_BOTS } from "@ktrader/core/bots/list"
+import { MAIN_PAPER_BOT, OLD_BOTS } from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import type { Quote } from "@ktrader/core/market"
 import type { Position, RunMode } from "@ktrader/core/orders"
@@ -50,6 +52,7 @@ export interface BotSummary {
   open: OpenProfit | null
 }
 
+/** All bots with real money, or the main paper bot alone. */
 export interface SideSummary {
   bots: number
   /** How many of them trade right now. */
@@ -62,7 +65,7 @@ export interface SideSummary {
 export interface BotsSummary {
   now: number
   sides: Record<BotSide, SideSummary>
-  /** Real money first, in the order of the list. None that was put away. */
+  /** Real money first, in the order of the list. None that was put away. Paper bots beside the main one only when they were asked for. */
   bots: BotSummary[]
   /** What could not be read, a sentence each. */
   problems: string[]
@@ -79,6 +82,10 @@ const LIST_DOWN =
 const holdingsDown = (names: readonly string[]): string =>
   `The open trades of ${names.join(", ")} cannot be read right now. Try again in a moment.`
 const SIDES: readonly BotSide[] = ["real", "paper"]
+
+/** Whether the numbers of its side count this bot. */
+const counts = ({ id, side }: { id: string; side: BotSide }): boolean =>
+  side === "real" || id === MAIN_PAPER_BOT
 
 type Rest = Pick<KalshiRest, "markets">
 
@@ -168,10 +175,11 @@ const together = (parts: readonly (OpenProfit | null)[]): OpenProfit | null => {
   }
 }
 
-/** `tools` may be those of any bot: this is about all of them. */
+/** `tools` may be those of any bot: this is about all of them. `everyPaperBot` lists the paper bots beside the main one too. The sums never have them. */
 export async function readBotsSummary(
   tools: BotTools,
-  rest: Rest
+  rest: Rest,
+  { everyPaperBot = false }: { everyPaperBot?: boolean } = {}
 ): Promise<Answer<BotsSummary>> {
   const { store, viewer } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
@@ -189,7 +197,7 @@ export async function readBotsSummary(
   ])
   const byBot = typeof tallies === "string" ? null : tallies
   const listed = (list ?? OLD_BOTS).filter(
-    ({ archivedTs }) => archivedTs === null
+    (bot) => bot.archivedTs === null && (everyPaperBot || counts(bot))
   )
   const read = await Promise.all(
     listed.map(async (bot) => {
@@ -234,11 +242,18 @@ export async function readBotsSummary(
     })
     .sort((a, b) => SIDES.indexOf(a.side) - SIDES.indexOf(b.side))
   const sideOf = (side: BotSide): SideSummary => {
-    const own = bots.filter((bot) => bot.side === side)
+    const own = bots.filter((bot) => bot.side === side && counts(bot))
     return {
       bots: own.length,
       trading: own.filter(({ isTrading }) => isTrading).length,
-      made: byBot && madeOf(byBot[side].values(), now),
+      made:
+        byBot &&
+        madeOf(
+          [...byBot[side]].flatMap(([id, tallies]) =>
+            counts({ id, side }) ? [tallies] : []
+          ),
+          now
+        ),
       open: together(own.map(({ open }) => open)),
     }
   }

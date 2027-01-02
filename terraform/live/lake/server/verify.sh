@@ -68,8 +68,9 @@ health)
   ;;
 backlog)
   a_day "${2:-}"
-  # The loader goes back a day a round and leaves a day when nothing is left to do there (pass.go).
-  oldest=$(ask "SELECT min(_partition_id) FROM lake.loaded_fast" 2>/dev/null || true)
+  # The loader goes back a day a round and leaves a day when nothing is left to do there (pass.go). Only the
+  # tape says how far it is: other sources have files of any day at any time (apps/lake/sources.go).
+  oldest=$(ask "SELECT if(count() = 0, '', min(_partition_id)) FROM lake.loaded_fast WHERE startsWith(src_key, 'tape/')" 2>/dev/null || true)
   [[ -n $oldest ]] || {
     echo "No file is loaded yet."
     exit 3
@@ -96,11 +97,11 @@ day)
   ;;
 fresh)
   minutes=${2:?}
-  # Three times the span, and then it has not been so.
+  # Three times the span, and then it has not been so. A trade over REST is received long after it happened.
   on_end=-1 worst=0 highest=0
   for ((waited = 0; waited <= 3 * minutes; waited++)); do
     age=$(ask "SELECT intDiv(toUnixTimestamp64Nano(now64(9)) - toInt64(greatest(
-        (SELECT max(recv_ns) FROM lake.trades_fast WHERE _partition_id >= toString(toYYYYMMDD(now('UTC') - INTERVAL 1 DAY))),
+        (SELECT max(recv_ns) FROM lake.trades_fast WHERE node != 'rest' AND _partition_id >= toString(toYYYYMMDD(now('UTC') - INTERVAL 1 DAY))),
         (SELECT max(recv_ns) FROM lake.index_1s_fast WHERE _partition_id >= toString(toYYYYMMDD(now('UTC') - INTERVAL 1 DAY))))), 1000000000)")
     ((age <= highest)) || highest=$age
     if ((age < 900)); then

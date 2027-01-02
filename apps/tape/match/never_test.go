@@ -162,3 +162,46 @@ func TestNeverBlocksPluralsPossessivesAndThePlainWordsOfATopic(t *testing.T) {
 		}
 	}
 }
+
+// Plain violent wording that the first lists let through, and names of sports that they kept out.
+func TestNeverKnowsPlainViolentWordingAndLeavesNamesInSportsAlone(t *testing.T) {
+	violent := []string{
+		"Will Sylvania assault the harbour before March?",
+		"Will a Sylvanian soldier be wounded in Freedonia?",
+		"Will Sylvania detonate a nuclear device in 2027?",
+		"Will Sylvania launch drones at Freedonia?",
+		"Will Sylvania bombard Freedonia?",
+		"How many people will be hanged in Sylvania in 2027?",
+		"Will Russia enter Madeupville by June?",
+		"Will Sylvanian forces enter the capital?",
+		"Will there be a riot in the capital?",
+		"Will Sylvania launch a terror campaign?",
+	}
+	for _, question := range violent {
+		if _, blocked := Blocked(false, question); !blocked {
+			t.Errorf("%q has to be kept out", question)
+		}
+	}
+	for _, question := range []string{
+		"Pornpawee Chochuwong vs. An Se-young", "Terrors vs. Dons", "Will Nuke win the map?", "Fatality vs. Sentinels", "Invaders vs. Bulls",
+		"Will a player be the new Riot Games CEO?", "Military Bowl: Easton vs. Northfield",
+	} {
+		if word, blocked := Blocked(true, question); blocked {
+			t.Errorf("in sports %q is kept out for %q", question, word)
+		}
+	}
+	// Sports free a name, not the topic.
+	for _, question := range []string{
+		"Terrorist incident at the final?", "Will a terror attack stop the final?", "Will fans invade the pitch?", "Fatalities at the rally?",
+		"Will the player star in a porn film?", "Riots after the final?", "Will the player be charged with assault?",
+	} {
+		if _, blocked := Blocked(true, question); !blocked {
+			t.Errorf("%q has to be kept out in sports too", question)
+		}
+	}
+	for _, question := range []string{"Will Russia enter a recession in 2027?", "Will Marlow enter the race for mayor?", "Will Marlow deliver by drone in Easton?", "Will Marlow sing at Soldier Field?"} {
+		if word, blocked := Blocked(false, question); blocked {
+			t.Errorf("%q is kept out for %q", question, word)
+		}
+	}
+}

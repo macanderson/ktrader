@@ -3,6 +3,7 @@ package match
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -68,12 +69,19 @@ func TestKalshisListWaitsWhenToldTooManyRequests(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
-		if calls == 2 || calls == 3 {
+		status := r.URL.Query().Get("status")
+		// The events that are not open yet first, and then the open ones, of which the first page is the second call.
+		if want := map[bool]string{true: "unopened", false: "open"}[calls == 1]; r.URL.Path != "/events" || status != want || r.URL.Query().Get("with_nested_markets") != "true" {
+			t.Errorf("question %d is %s", calls, r.URL)
+		}
+		if calls == 3 || calls == 4 {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		if r.URL.Path != "/events" || r.URL.Query().Get("status") != "open" || r.URL.Query().Get("with_nested_markets") != "true" {
-			t.Errorf("asked for %s", r.URL)
+		if status == "unopened" {
+			// It opens while the pages are read, so the open events name it again. One market stays one.
+			fmt.Fprint(w, `{"cursor":"","events":[{"event_ticker":"KXT-27JAN02","markets":[{"ticker":"KXT-27JAN02-T49","status":"initialized","open_time":"2027-01-01T15:00:00Z","close_time":"2027-01-03T04:59:00Z"}]}]}`)
+			return
 		}
 		if r.URL.Query().Get("cursor") == "" {
 			fmt.Fprint(w, `{"cursor":"next","events":[{"event_ticker":"KXT-27JAN02","category":"Climate and Weather","title":"Highest temperature","sub_title":"On Jan 2","markets":[
@@ -90,8 +98,8 @@ func TestKalshisListWaitsWhenToldTooManyRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// One second between the pages, then one and two seconds after the two refusals.
-	if calls != 4 || len(waits) != 3 || waits[1] != time.Second || waits[2] != 2*time.Second {
+	// A second at most between the pages, then one and two seconds after the two refusals.
+	if calls != 5 || len(waits) != 4 || waits[0] > time.Second || waits[1] > 2*time.Second || waits[2] != time.Second || waits[3] != 2*time.Second {
 		t.Fatalf("%d calls, waits %v", calls, waits)
 	}
 	if len(kalshis) != 2 {
@@ -107,16 +115,93 @@ func TestKalshisListWaitsWhenToldTooManyRequests(t *testing.T) {
 	}
 }
 
-func TestAListThatKeepsRefusingIsAnError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }))
+// A refusal says to wait, and a list that gave up would lose every page before it.
+func TestAListOutlastsEveryRefusalAndWaitsAsLongAsItIsTold(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls <= 40 {
+			if calls == 1 {
+				w.Header().Set("X-RateLimit-Reset", "2.5")
+			}
+			if calls == 40 {
+				w.Header().Set("Retry-After", "45")
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprintf(w, `{"events":[{"event_ticker":"KXA","markets":[{"ticker":"KXA-%s","close_time":"2027-01-03T04:59:00Z"}]}]}`, r.URL.Query().Get("status"))
+	}))
 	defer server.Close()
 	var waits []time.Duration
-	_, err := Source{KalshiURL: server.URL, Pause: noWait(&waits)}.ListKalshi(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "429") || len(waits) != triesAPage-1 || waits[len(waits)-1] != longestWait {
-		t.Fatalf("error %v after waits %v", err, waits)
+	kalshis, err := Source{KalshiURL: server.URL, Pause: noWait(&waits)}.ListKalshi(context.Background())
+	if err != nil || len(kalshis) != 2 {
+		t.Fatalf("%d markets, error %v", len(kalshis), err)
 	}
-	if strings.Contains(err.Error(), "?") {
-		t.Fatalf("the error names the address without the query: %v", err)
+	if waits[0] != 2500*time.Millisecond || waits[1] != 5*time.Second || waits[20] != longestWait || waits[39] != 45*time.Second {
+		t.Fatalf("waits %v: what the venue says, then twice as long each time up to the longest, or longer when it says so", waits)
+	}
+	// Only the caller ends it.
+	calls = -1000
+	ctx, stop := context.WithCancel(context.Background())
+	asked := 0
+	_, err = Source{KalshiURL: server.URL, Pause: func(ctx context.Context, _ time.Duration) error {
+		if asked++; asked == 100 {
+			stop()
+		}
+		return ctx.Err()
+	}}.ListKalshi(ctx)
+	if !errors.Is(err, context.Canceled) || asked != 100 {
+		t.Fatalf("after %d waits: %v", asked, err)
+	}
+}
+
+// A venue that is down ends the list after a few tries, a question that it does not know at once, and no error names
+// the question: it is printed, and can name a market.
+func TestAListOfAVenueThatIsDownIsAnError(t *testing.T) {
+	for status, tries := range map[int]int{http.StatusBadGateway: triesAPage, http.StatusNotFound: 1, http.StatusOK: triesAPage} {
+		calls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.WriteHeader(status)
+			fmt.Fprint(w, `{"events":[{"half`)
+		}))
+		var waits []time.Duration
+		for name, list := range map[string]func(Source) error{
+			"Kalshi":     func(s Source) error { _, err := s.ListKalshi(context.Background()); return err },
+			"Polymarket": func(s Source) error { _, err := s.ListPoly(context.Background()); return err },
+		} {
+			calls = 0
+			if err := list(Source{KalshiURL: server.URL, PolyURL: server.URL, Pause: noWait(&waits)}); err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "?") || calls != tries {
+				t.Errorf("%s with %d: %d calls, error %v", name, status, calls, err)
+			}
+		}
+		server.Close()
+	}
+}
+
+// The pace is learned from the refusals: twice as slow after each, faster again after ten answers, never faster than
+// half of what Kalshi gives an address.
+func TestThePaceIsLearnedFromRefusals(t *testing.T) {
+	var p Pace
+	now := time.Unix(1798752600, 0)
+	if first, second := p.turn(now), p.turn(now); first != 0 || second != kalshiPause {
+		t.Fatalf("the first question waits %s, the second %s", first, second)
+	}
+	p.refused(now, 3*time.Second)
+	if wait := p.turn(now); wait != 3*time.Second+2*kalshiPause {
+		t.Fatalf("after a refusal the next question of anybody waits %s", wait)
+	}
+	for range 9 {
+		p.refused(now, time.Second)
+	}
+	if p.pause != longestPause {
+		t.Fatalf("after ten refusals the pause is %s", p.pause)
+	}
+	for range 10 * fasterAfter {
+		p.took()
+	}
+	if p.pause != kalshiPause {
+		t.Fatalf("after many answers the pause is %s", p.pause)
 	}
 }
 

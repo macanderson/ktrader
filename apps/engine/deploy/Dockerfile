@@ -11,7 +11,10 @@
 # ktrader's own contract types are not in it either. The private repository adds
 # their package on top of this image, at
 # /app/node_modules/@macanderson/ktrader-contracts.
-FROM node:26-bookworm-slim
+#
+# The base is pinned, so that one commit always starts from the same one. To renew it:
+#   docker buildx imagetools inspect node:26-bookworm-slim
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 
 ENV CI=true
 

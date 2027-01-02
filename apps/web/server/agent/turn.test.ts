@@ -1,6 +1,7 @@
 import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
 import { type FakeEngine, fakeEngine } from "@ktrader/agent/testing/engine"
+import { openPurse } from "@ktrader/agent/purse"
 import { fakeOpenAi, type Said as Answer } from "@ktrader/agent/testing/openai"
 import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
@@ -11,7 +12,13 @@ import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 import { withWhy } from "../testing/invoke"
 
 import type { Said, TurnSent } from "../../lib/agent/conversation"
-import { answerMessage } from "./turn"
+import { answerMessage, type CallBook } from "./turn"
+
+/** Lets every call through. `run.test.ts` has the real one. */
+const NO_BOOK: CallBook = {
+  begin: () => Promise.resolve(null),
+  end: () => Promise.resolve(),
+}
 
 const REAL = { ...OWNER, side: "real" } as const
 let engine: FakeEngine
@@ -48,7 +55,9 @@ async function say(message: string, answers: Answer[], history: Said[] = []) {
           }),
         },
       ],
-      limitUsd: 1,
+      purse: openPurse(1),
+      book: NO_BOOK,
+      soFar: null,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
     }
@@ -163,11 +172,53 @@ it("says why when the agent's server cannot be reached", async () => {
           ask: askModel({ provider: AT_OPENROUTER, key: "key" }),
         },
       ],
-      limitUsd: 1,
+      purse: openPurse(1),
+      book: NO_BOOK,
+      soFar: null,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
     }
   )
   expect(sent.at(-1)).toMatchObject({ type: "end", ok: false })
   quiet.mockRestore()
+})
+
+it("searches the web for what ktrader does not know, answers with links and counts the cost", async () => {
+  const url = "https://example.com/feed"
+  Object.assign(tools, {
+    env: { ...tools.env, OPENROUTER_API_KEY: "a-made-up-router-key" },
+  })
+  const sent: string[] = []
+  tools.askProvider = (_, init) => {
+    sent.push(init?.body as string)
+    return Promise.resolve(
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: "A direct feed is the fastest.",
+              annotations: [{ url_citation: { title: "Feed", url } }],
+            },
+          },
+        ],
+        usage: { cost: 0.02 },
+      })
+    )
+  }
+  const search = "fastest bitcoin price data feed"
+  const { asked, end } = await say(
+    "Where can I get the fastest Bitcoin price data?",
+    [
+      { calls: [{ name: "web_search", input: { search } }] },
+      { text: `A direct feed.\nFeed: ${url}` },
+    ],
+    [{ role: "user", text: "My balance is 5000 dollars." }]
+  )
+  expect(JSON.stringify(asked[1]?.messages)).toContain(url)
+  expect(end).toMatchObject({ ok: true, text: `A direct feed.\nFeed: ${url}` })
+  expect(end?.type === "end" && end.costUsd).toBeCloseTo(0.022, 10)
+  // The one who searches hears nothing of the conversation.
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain(search)
+  expect(sent[0]).not.toContain("5000")
 })

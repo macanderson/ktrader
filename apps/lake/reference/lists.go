@@ -3,7 +3,7 @@
 // A line is `{"type":<kind>,"from":<path>,"sent_ms":<Kalshi's Date header>,"msg":<object>}`.
 // `msg` is one object of Kalshi's answer, byte for byte: nothing is parsed, renamed or left
 // out, so a field that Kalshi adds tomorrow is kept. `type` is "series", "event", "market",
-// "milestone" or "live_data", and names the table `ref_*` that `sql/` makes of it.
+// "milestone" or "live_data", and names the table `ref_*` that `../sql` makes of it.
 // What an answer holds beside its list and its cursor is kept too, in a note (`besideLine`).
 //
 // Sources, all of them documented at docs.kalshi.com/api-reference: `market/get-series-list`,
@@ -57,6 +57,8 @@ var (
 	seriesQuery    = values("include_product_metadata", "true", "include_volume", "true")
 	eventsQuery    = values("limit", "200")
 	marketsQuery   = values("limit", "1000")
+	noCombosQuery  = values("limit", "1000", "mve_filter", "exclude")
+	combosQuery    = values("limit", "1000", "mve_filter", "only")
 	milestoneQuery = values("limit", "500")
 )
 
@@ -65,26 +67,37 @@ var (
 var wholeLists = []list{
 	{name: "series", kind: "series", path: "/series", field: "series", query: seriesQuery, again: true},
 	{name: "events", kind: "event", path: "/events", field: "events", query: eventsQuery, again: true},
-	{name: "markets", kind: "market", path: "/markets", field: "markets", query: values("limit", "1000", "mve_filter", "exclude"), again: true},
+	{name: "markets", kind: "market", path: "/markets", field: "markets", query: noCombosQuery, again: true},
 	{name: "milestones", kind: "milestone", path: "/milestones", field: "milestones", query: milestoneQuery, again: true},
-	{name: "markets-combos", kind: "market", path: "/markets", field: "markets", query: values("limit", "1000", "mve_filter", "only"), again: true},
+	{name: "markets-combos", kind: "market", path: "/markets", field: "markets", query: combosQuery, again: true},
 	{name: "events-combos", kind: "event", path: "/events/multivariate", field: "events", query: eventsQuery, again: true},
 	// Markets that settled before Kalshi's historical cutoff are in no other list.
 	{name: "markets-old", kind: "market", path: "/historical/markets", field: "markets", query: marketsQuery},
 }
 
 // changeLists are asked every round. `min_updated_ts` of the markets "tracks non-trading
-// changes only" and takes no other filter, combos included. Whether it names a market that
-// was only just made or only just settled, the documentation does not say, so those two are
-// asked for by their own times. Combo events have no such parameter: a new one is found by
-// the next whole pass, and its market by `markets-new`.
+// changes only". Whether it names a market that was only just made or only just settled, the
+// documentation does not say, so those two are asked for by their own times.
+//
+// Combos are in `comboLists`: Kalshi makes up to 1.4 million of them an hour, and 4,000 other
+// markets. When they stood in these lists too, one round took more than seven hours, and no
+// result, strike or event of any other market came in all that time.
 var changeLists = []list{
 	{name: "series-changed", kind: "series", path: "/series", field: "series", query: seriesQuery, since: "min_updated_ts"},
 	{name: "events-changed", kind: "event", path: "/events", field: "events", query: eventsQuery, since: "min_updated_ts"},
-	{name: "markets-changed", kind: "market", path: "/markets", field: "markets", query: marketsQuery, since: "min_updated_ts"},
-	{name: "markets-new", kind: "market", path: "/markets", field: "markets", query: marketsQuery, since: "min_created_ts"},
-	{name: "markets-settled", kind: "market", path: "/markets", field: "markets", query: marketsQuery, since: "min_settled_ts"},
+	{name: "markets-changed", kind: "market", path: "/markets", field: "markets", query: noCombosQuery, since: "min_updated_ts"},
+	{name: "markets-new", kind: "market", path: "/markets", field: "markets", query: noCombosQuery, since: "min_created_ts"},
+	{name: "markets-settled", kind: "market", path: "/markets", field: "markets", query: noCombosQuery, since: "min_settled_ts"},
 	{name: "milestones-changed", kind: "milestone", path: "/milestones", field: "milestones", query: milestoneQuery, since: "min_updated_ts"},
+}
+
+// comboLists are asked in rounds of their own, which may be long. `min_updated_ts` cannot be
+// asked for combos alone, so another change of a combo waits for the next whole pass: the tape
+// has it at once (`life-combos`). Combo events have no such parameter either: a new one is
+// found by the next whole pass, and its market by `combos-new`.
+var comboLists = []list{
+	{name: "combos-new", kind: "market", path: "/markets", field: "markets", query: combosQuery, since: "min_created_ts"},
+	{name: "combos-settled", kind: "market", path: "/markets", field: "markets", query: combosQuery, since: "min_settled_ts"},
 }
 
 // Markets by name, for those that a trade names and no list gave. With `tickers` as the only
@@ -131,7 +144,7 @@ func readPage(body []byte, field string) (page, error) {
 // when there is nothing to keep.
 //
 // Nobody knows what such a field holds. It may be markets, sealed ones too, so this line goes
-// to no open table: `sql/notes_sealed.sql` takes it, and `/health` and the log give names of
+// to no open table: `ref_open_note` (../sql/ref_frames.sql) does not name it, and `/health` and the log give names of
 // fields alone.
 func besideLine(l list, query string, beside map[string]json.RawMessage) []byte {
 	if len(beside) == 0 {
