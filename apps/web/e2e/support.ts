@@ -46,18 +46,30 @@ export const watched = base.extend<{ blocked: string[]; mustBlock: boolean }>({
 })
 
 /**
- * Whether a request began in a document that the page has left since, by a link or a reload. The
- * browser ends what is still open then, such as the live stream. Chromium 161 reports that, and 159
- * did not. A request that the app drops while its document stays is none of these.
+ * Whether a request is of a document that the page has left since, by a link or a reload. The
+ * browser ends what is still open then and reports it, from Chromium 161 on also where an answer
+ * had begun, as with the live stream. The old document goes on asking until the new one takes its
+ * place, so what begins in between is the old one's too. A request that the app drops while its
+ * document stays is none of these.
  */
 function endedByLeaving(page: Page): (request: Request) => boolean {
   const ofThisDocument = new Set<Request>()
   const left = new WeakSet<Request>()
+  /** The request for the next document, until that one is there or does not come. */
+  let next: Request | null = null
   page.on("request", (request) => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       for (const earlier of ofThisDocument) left.add(earlier)
       ofThisDocument.clear()
-    } else ofThisDocument.add(request)
+      next = request
+    } else if (next) left.add(request)
+    else ofThisDocument.add(request)
+  })
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) next = null
+  })
+  page.on("requestfailed", (request) => {
+    if (request === next) next = null
   })
   return (request) => left.has(request)
 }

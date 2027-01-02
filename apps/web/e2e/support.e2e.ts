@@ -1,4 +1,5 @@
 import { createServer } from "node:http"
+import type { ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import { expect } from "@playwright/test"
@@ -45,18 +46,38 @@ test("a request that ends with its page is no fault, and one that the page drops
   page,
   problems,
 }) => {
-  // Answers everything but `/open`, which stays open until the browser ends it.
-  const server = createServer(({ url }, answer) => {
+  // `/open` stays open until the browser ends it, `/silent` is never answered, and `/next` when
+  // the test says so.
+  const held = new Map<string, ServerResponse>()
+  const server = createServer(({ url = "" }, answer) => {
+    held.set(url, answer)
+    if (url === "/silent" || url === "/next") return
     answer.writeHead(200, { "content-type": "text/html" })
     if (url === "/open") answer.write("more follows")
     else answer.end(PAGE)
   })
+  const asked = (url: string): Promise<void> =>
+    expect.poll(() => held.has(url), url).toBe(true)
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   try {
     await page.goto(origin)
     await page.evaluate(async () => void (await fetch("/open")))
     await page.reload()
+
+    // The page asks for something more when the next one is on its way.
+    await page.evaluate(() => {
+      const link = document.createElement("a")
+      link.href = "/next"
+      setTimeout(() => link.click())
+      setTimeout(() => void fetch("/silent").catch(() => undefined), 100)
+    })
+    await asked("/next")
+    await asked("/silent")
+    held.get("/next")?.end(PAGE)
+    await page.waitForURL(`${origin}/next`)
+    expect(problems).toEqual([])
+
     await page.evaluate(async () => {
       const control = new AbortController()
       await fetch("/open", { signal: control.signal })
