@@ -4,7 +4,7 @@
  * `change-meter.test.ts` have the parts, and `sim/pace.test.ts` of the core the rule alone.
  */
 import { CONTRACT } from "@ktrader/core"
-import type { Book, Rule } from "@ktrader/core"
+import type { Book, Order, OrderRequest, Rule } from "@ktrader/core"
 import { replayDecision } from "@ktrader/core/records/decision-log"
 import type { SavedDecision } from "@ktrader/core/records/decision-log"
 import {
@@ -18,6 +18,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ChangeMeter } from "./change-meter"
 import { LiveInputs } from "./live-inputs"
+import { createPaperGateway } from "./paper-gateway"
+import type { PaperGateway } from "./paper-gateway"
 import { bench, LIMITS, market, OPEN } from "./testing/bench"
 import type { Bench } from "./testing/bench"
 import { A, positionOf, setUp, stopAll } from "./testing/exchange-desk"
@@ -156,37 +158,41 @@ describe("a bot with a rule that follows every change", () => {
     expect(desk.sends).toHaveLength(1)
   })
 
-  it("sends one order however many changes come while it is on its way", async () => {
+  /** The orders of two minutes of good offers, where the book changes twice a second. A run ends over an order without an answer after that, and a new one begins. */
+  const ordersOf = async (isAnswered: boolean): Promise<string[]> => {
     const sent: string[] = []
     const { desk, show } = await paced(
       usual({ ...ENTRIES_BY_CHANGE, maxEntries: 9 }),
       {
-        open: () => ({
-          gateway: {
-            mode: "paper",
-            problem: null,
-            start: () => Promise.resolve([]),
-            stop: () => undefined,
-            // The answer never comes.
-            place: (request: { clientId: string }) => {
-              sent.push(request.clientId)
-              return new Promise(() => undefined)
-            },
-            cancel: () => Promise.resolve(),
-            renew: () => new Promise(() => undefined),
-            positions: () => Promise.resolve([]),
-            balance: () => Promise.resolve(1_000_000_000),
-            onFill: () => () => undefined,
-            onOrder: () => () => undefined,
-          } as never,
-        }),
+        open: (_mode, account, now) => {
+          const gateway = createPaperGateway({ account, id: "paper", now })
+          const place = (request: OrderRequest): Promise<Order> => {
+            sent.push(request.clientId)
+            return isAnswered
+              ? gateway.place(request)
+              : new Promise(() => undefined)
+          }
+          return {
+            gateway: Object.assign(Object.create(gateway) as PaperGateway, {
+              place,
+            }),
+            hear: (event, ts) => gateway.hear(event, ts),
+            advance: (ts) => gateway.advance(ts),
+          }
+        },
       }
     )
-    for (let n = 0; n < 40; n++) {
+    for (let n = 0; n < 250; n++) {
       show(80, 5, 100 + n)
       await desk.run(500)
     }
-    expect(sent.length).toBeLessThanOrEqual(1)
+    return sent
+  }
+
+  it("sends one order however many changes and turns come while it has no answer", async () => {
+    // The same minutes with answers bring an order a turn, so it is the missing answer that holds it back.
+    expect((await ordersOf(true)).length).toBeGreaterThanOrEqual(2)
+    expect(await ordersOf(false)).toHaveLength(1)
   })
 
   it("writes down what it saw, and the same code decides the same on it again", async () => {

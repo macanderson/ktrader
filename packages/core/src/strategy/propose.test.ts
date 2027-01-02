@@ -8,6 +8,8 @@ import {
   type ProposalEvidence,
   type ProposalVersion,
   type ProposeInput,
+  judgePlaces,
+  PROPOSAL_DAYS,
   proposeSwaps,
 } from "./propose"
 import type { RecentEdge } from "./recent"
@@ -255,5 +257,161 @@ describe("what the last days propose", () => {
         places: [onTwo, { legId: "sol", ...BETTER, series: ["KXSOL15M"] }],
       }).map(({ legId }) => legId)
     ).toEqual([])
+  })
+})
+
+describe("why nothing is proposed for a place", () => {
+  const AT = "KXBTC15M"
+  const why = (more: Partial<ProposeInput>) =>
+    judgePlaces({
+      places: [{ legId: "btc", ...ON_DUTY, series: [AT] }],
+      catalog: CATALOG,
+      evidence: () => null,
+      canTrade: () => true,
+      ...more,
+    }).map((one) => one.why)
+  const same = { from: test(), to: test(), held: 90 }
+  const better = { from: WEAKER, to: test(), held: 90 }
+  /** What the other version is compared by, for each of the two in the catalog. */
+  const each =
+    (ofBetter: ReturnType<ProposalEvidence>, ofBest: typeof ofBetter) =>
+    (_: string, to: string) => (to === BETTER.hash ? ofBetter : ofBest)
+
+  it("gives a place its proposal or its reason, in the order of the plan", () => {
+    const places = [
+      { legId: "own", ...ON_DUTY, hash: "the owner's own", series: ["KXETH"] },
+      { legId: "btc", ...ON_DUTY, series: [AT] },
+    ]
+    const verdicts = judgePlaces({
+      places,
+      catalog: CATALOG,
+      evidence: () => better,
+      canTrade: () => true,
+    })
+    expect(
+      verdicts.map(({ place, swap, why: reason }) => [
+        place.legId,
+        swap?.to.id,
+        reason?.kind,
+      ])
+    ).toEqual([
+      ["own", undefined, "not_in_catalog"],
+      ["btc", "learned-odds@2", undefined],
+    ])
+  })
+
+  it("says that a rule without other versions, or without a series, has nothing to be compared with", () => {
+    const place = { legId: "btc", ...ON_DUTY, series: [AT] }
+    expect(why({ places: [{ ...place, hash: "the owner's own" }] })).toEqual([
+      { kind: "not_in_catalog" },
+    ])
+    expect(why({ places: [{ ...place, series: [] }] })).toEqual([
+      { kind: "no_series" },
+    ])
+    // Its only neighbour is of another strategy.
+    expect(why({ catalog: [ON_DUTY, OTHER], evidence: () => better })).toEqual([
+      { kind: "no_other_version" },
+    ])
+    // The owner deleted both others.
+    expect(
+      why({ evidence: () => better, isDeleted: ({ id }) => id !== ON_DUTY.id })
+    ).toEqual([{ kind: "no_other_version" }])
+    // Both others would buy what a copy of the rule buys beside it.
+    const beside = { ...place, legId: "own", hash: "the owner's own" }
+    expect(why({ evidence: () => better, places: [place, beside] })[0]).toEqual(
+      { kind: "no_other_version" }
+    )
+  })
+
+  it("counts those that were compared, and those that could not be yet", () => {
+    expect(why({ evidence: () => same })).toEqual([
+      { kind: "none_better", compared: 2, notCompared: 0 },
+    ])
+    for (const open of [null, "too_old", { ...better, held: 27 }] as const)
+      expect(why({ evidence: each(same, open) })).toEqual([
+        { kind: "none_better", compared: 1, notCompared: 1 },
+      ])
+  })
+
+  it("says how many of the days the nearest version shares", () => {
+    expect(PROPOSAL_DAYS.bar).toBe(28)
+    expect(why({})).toEqual([{ kind: "too_few_days", held: 0, series: AT }])
+    expect(
+      why({
+        evidence: each({ ...better, held: 12 }, { ...better, held: 27 }),
+      })
+    ).toEqual([{ kind: "too_few_days", held: 27, series: AT }])
+  })
+
+  it("says that the tests are too old, also when another version has no test or a short one", () => {
+    for (const other of ["too_old", null, { ...better, held: 5 }] as const) {
+      const old = [{ kind: "tests_too_old", series: AT }]
+      expect(why({ evidence: each("too_old", other) })).toEqual(old)
+      expect(why({ evidence: each(other, "too_old") })).toEqual(old)
+    }
+  })
+
+  it("says that the newer days are kept unseen before it speaks of an old or a short test", () => {
+    for (const other of [
+      "sealed",
+      "too_old",
+      null,
+      { ...better, held: 5 },
+    ] as const) {
+      const sealed = [{ kind: "tests_sealed", series: AT }]
+      expect(why({ evidence: each("sealed", other) })).toEqual(sealed)
+      expect(why({ evidence: each(other, "sealed") })).toEqual(sealed)
+    }
+    expect(why({ evidence: each(same, "sealed") })).toEqual([
+      { kind: "none_better", compared: 1, notCompared: 1 },
+    ])
+  })
+
+  it("names the better version that the engine of the bot cannot trade", () => {
+    const canTrade = (rule: Rule) => rule !== BETTER.rule
+    expect(why({ evidence: each(better, same), canTrade })).toEqual([
+      { kind: "bot_too_old", better: BETTER },
+    ])
+    // One that it cannot trade and that is no better is nothing to update for.
+    expect(why({ evidence: () => same, canTrade })).toEqual([
+      { kind: "none_better", compared: 2, notCompared: 0 },
+    ])
+    // Another one that it can trade is proposed all the same.
+    expect(why({ evidence: () => better, canTrade })).toEqual([null])
+  })
+
+  it("names the series that the comparison waits for, and takes one that falls short for an answer", () => {
+    const places = [{ legId: "both", ...ON_DUTY, series: [AT, "KXSOL15M"] }]
+    const onSol =
+      (btc: ReturnType<ProposalEvidence>, sol: typeof btc): ProposalEvidence =>
+      (_from, _to, series) =>
+        series === AT ? btc : sol
+    const reason = (...on: Parameters<typeof onSol>) =>
+      why({ places, evidence: onSol(...on) })[0]
+    const short = (held: number) => ({ ...better, held })
+    expect(reason(better, short(14))).toEqual({
+      kind: "too_few_days",
+      held: 14,
+      series: "KXSOL15M",
+    })
+    // The one with the fewest days decides when all of them can be compared.
+    expect(reason(short(9), short(14))).toMatchObject({ held: 9, series: AT })
+    expect(reason(short(9), "too_old")).toEqual({
+      kind: "tests_too_old",
+      series: "KXSOL15M",
+    })
+    expect(reason("too_old", short(9))).toMatchObject({ series: AT })
+    for (const other of ["too_old", short(9), better] as const) {
+      const kind = "tests_sealed"
+      expect(reason("sealed", other)).toEqual({ kind, series: AT })
+      expect(reason(other, "sealed")).toEqual({ kind, series: "KXSOL15M" })
+    }
+    // Solana cannot make up for Bitcoin any more.
+    for (const sol of [short(14), "too_old", better] as const)
+      expect(reason(same, sol)).toEqual({
+        kind: "none_better",
+        compared: 2,
+        notCompared: 0,
+      })
   })
 })

@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest"
 
 import type { DayTally } from "../sim/stats"
 import { CONTRACT, DOLLAR } from "../units"
-import { edgeOf, RECENT_DAYS, recentEdges, recentPair } from "./recent"
+import {
+  areTooOld,
+  edgeOf,
+  RECENT_DAYS,
+  recentEdges,
+  recentPair,
+} from "./recent"
 
 /** Noon in New York on 30 December 2026. */
 const NOON = Date.UTC(2026, 11, 30, 17)
@@ -85,6 +91,22 @@ describe("the edge of the last days", () => {
     )
     const young = { ...until("2026-12-30"), from: NOON - 86_400_000 }
     expect(recentPair(young, until("2026-12-30"), NOON)).toBe(null)
+  })
+
+  it("tells tests that stopped days ago from tests that are too short", () => {
+    const until = (name: string) => ({
+      from: Date.parse("2026-10-01T17:00:00Z"),
+      through: Date.parse(`${name}T17:00:00Z`),
+      days: [],
+    })
+    const today = until("2026-12-30")
+    expect(areTooOld(until("2026-12-28"), today, NOON)).toBe(false)
+    expect(areTooOld(until("2026-12-27"), today, NOON)).toBe(true)
+    expect(areTooOld(today, until("2026-12-27"), NOON)).toBe(true)
+    // They share no whole day, and only because one of them has just begun.
+    const young = { ...today, from: NOON - 86_400_000 }
+    expect(recentPair(young, today, NOON)).toBeNull()
+    expect(areTooOld(young, today, NOON)).toBe(false)
   })
 
   it("holds seven dates also in the week in which the clocks change", () => {
