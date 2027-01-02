@@ -196,10 +196,50 @@ const without = (stream: Stream, isGone: (ts: number) => boolean) =>
     return ts === null || !isGone(ts)
   })
 
-/** Nothing of the stream but one loud event, half a second after `edge`: what looks for the newest one finds it. */
-const withOneLeft = (stream: Stream, edge: number): MarketEvent[][] => {
+/** One order of each side half a second after `edge`, with a trade at every whole cent, the best prices too. */
+const everyPrice = (ts: number): MarketEvent[] =>
+  (["yes", "no"] as const).flatMap((taker) =>
+    Array.from({ length: 99 }, (_, i): MarketEvent => ({
+      type: "print",
+      print: {
+        ...{ id: `every-${ts}-${taker}-${i}`, ticker: TICKER, ts, taker },
+        ...{ price: 100 * (i + 1), qty: 7_777_700, block: false },
+      },
+      seenTs: ts,
+    }))
+  )
+
+/** Much that comes to both sides and goes again a millisecond later: the book is the same as before it. */
+const comesAndGoes = (ts: number): MarketEvent[] =>
+  ([7_777_700, -7_777_700] as const).flatMap((delta, i) =>
+    (
+      [
+        ["bid", 200],
+        ["ask", 9_800],
+      ] as const
+    ).map(([side, price]): MarketEvent => ({
+      ...{ type: "change", ticker: TICKER, side, price, delta },
+      ...{ ts: ts + i, seenTs: ts + i },
+    }))
+  )
+
+/**
+ * Pairs of worlds with nothing of the stream, and with one loud event half a second after `edge`: what looks for the
+ * newest one finds it. What a book says stays true until it changes, so the event of a book leaves it as it was: only
+ * who reads back to that moment can tell the two apart.
+ */
+const withOneLeft = (stream: Stream, edge: number): MarketEvent[][][] => {
   const others = without(stream, () => true)
-  return [others, inOrder([...others, ...loud(stream, edge + 500)])]
+  const [ts, before] = [edge + 500, edge - SECOND]
+  const pair = (one: MarketEvent[], both: MarketEvent[] = []) => [
+    inOrder([...both, ...others]),
+    inOrder([...both, ...others, ...one]),
+  ]
+  if (stream === "book") return [pair(comesAndGoes(ts), loud("book", before))]
+  return [
+    pair(loud(stream, ts)),
+    ...(stream === "trades" ? [pair(everyPrice(ts))] : []),
+  ]
 }
 
 /** The columns that read a stream as far back as each other: they can share the runs. */
@@ -240,12 +280,11 @@ describe("a column that reads", () => {
           withOtherPast(stream, edge + SECOND),
           without(stream, (ts) => ts <= edge + SECOND),
         ].flatMap((some) => differing(at(some, t), truth.get(t)))
-        const [none, one] = withOneLeft(stream, edge).map((some) => at(some, t))
-        for (const column of [
-          ...shorter,
-          ...differing(one ?? new Map<string, null>(), none),
-        ])
-          found.add(column)
+        const alone = withOneLeft(stream, edge).flatMap((pair) => {
+          const [none, one] = pair.map((some) => at(some, t))
+          return differing(one ?? new Map<string, null>(), none)
+        })
+        for (const column of [...shorter, ...alone]) found.add(column)
       }
       expect(of.filter((column) => !found.has(column))).toEqual([])
     }
