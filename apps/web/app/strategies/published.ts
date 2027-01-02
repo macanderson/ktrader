@@ -14,8 +14,8 @@ export interface Published extends Partial<Why> {
 
 /** The two questions of the side-by-side test of the pace (`packages/core/src/rules/pace-test.ts`). */
 const [ENTRIES, EXITS] = [
-  "pace-entries-at-every-change",
-  "pace-exits-at-every-change",
+  "pace-entries-by-change",
+  "pace-exits-by-change",
 ] as const
 
 /** From before a reason was asked for (1 January 2027). Add none here. */
