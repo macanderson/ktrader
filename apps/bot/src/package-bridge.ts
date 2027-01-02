@@ -49,8 +49,13 @@ export const MAKING_WIRE = "making"
  * `apps/bot/deploy/aws/memory.test.mjs` checks that the container has room for both.
  */
 export const HEAP_MB = 256
-/** A `make` that takes longer is ended. One that is days behind reads them from Kalshi, which takes minutes. */
-export const MAKE_MS = 30 * 60_000
+/**
+ * A `make` that takes longer is ended, and the next one begins again from nothing. So this has
+ * to be enough for the longest past that a first start reads from Kalshi at `BULK_PACE`. A
+ * package of five series read 25,200 tokens from a memory two weeks old, and about 1,200 more
+ * for each further day (`package-bridge.test.ts`).
+ */
+export const MAKE_MS = 60 * 60_000
 /** What may wait to be read by the process before more is dropped. One message beyond it can be large. */
 export const WAITING_MOST = 8_000_000
 /** Of what it writes to its error output, the end is kept: how it crashed. */

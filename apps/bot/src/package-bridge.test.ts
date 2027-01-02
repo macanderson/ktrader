@@ -4,10 +4,11 @@ import { once } from "node:events"
 import { fileURLToPath } from "node:url"
 import { BroadcastChannel, Worker } from "node:worker_threads"
 
+import { BULK_PACE } from "@ktrader/live/jobs/kalshi"
 import { describe, expect, it } from "vitest"
 
 import type { Log } from "./log"
-import { startPackageProcess, WAITING_MOST } from "./package-bridge"
+import { MAKE_MS, startPackageProcess, WAITING_MOST } from "./package-bridge"
 import type { BridgeOptions, PackageProcess } from "./package-bridge"
 import type { WantsMemory } from "./package-memory"
 import { MEMORY_WIRE, PACKAGE_WIRE } from "./package-odds"
@@ -70,6 +71,14 @@ const ownOf = (env: object): string[] =>
   Object.keys(env)
     .filter((name) => !SHELLS_OWN.includes(name))
     .sort()
+
+describe("MAKE_MS", () => {
+  it("is twice what a first start from a memory two weeks old reads from Kalshi", () => {
+    // Counted for a package of five series with a contract every 15 minutes, 14 days behind.
+    const tokens = 25_200
+    expect((MAKE_MS / 1_000) * BULK_PACE.perSecond).toBeGreaterThan(2 * tokens)
+  })
+})
 
 describe("the process of a package", () => {
   const settings = {

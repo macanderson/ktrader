@@ -71,7 +71,7 @@ the time, and gives the new memory and when to call it next, such as after the c
 - **When saving it fails,** the models get the new one all the same. The log says that it is not saved, and only the
   saving is tried again every minute.
 - **What it can do to the bot.** No bot goes with a package that needs too much memory, hangs or crashes: its process
-  ends alone, and is started again (`package-bridge.ts`). A `make` that takes longer than 30 minutes (`MAKE_MS`) is
+  ends alone, and is started again (`package-bridge.ts`). A `make` that takes longer than an hour (`MAKE_MS`) is
   ended with it, said in the log, and tried again. Until then no model gets newer numbers. So keep `make` small, and
   test it on the longest past that it can be given. The list of what a process gets holds no key for Kalshi, but it is
   no wall against code that sets out to read the bot's own memory or files.
