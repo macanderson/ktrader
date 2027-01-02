@@ -24,8 +24,8 @@ Those without a secret stand in `/etc/ktrader/web.env`, one `NAME=value` a line,
 | `KTRADER_JOBS`       | `off` until no other server runs the jobs, then `on`: all but `record` and `pack`. The image says `off`                                                                                     |
 | `KTRADER_BALANCER`   | `on` when every request comes through AWS's load balancer. The last `x-forwarded-for` is then the caller. Without it all callers count as one, and one who guesses keys locks out everybody |
 | `KTRADER_MCP_HOST`   | The one host for MCP, such as `mcp.ktrader.app`. It has to begin with `mcp.`. It answers at `/`, `/mcp` and `/api/mcp`, everything else there is 404, and so is `/api/mcp` on other hosts   |
-| `DATABASE_POOL_SIZE` | How many connections to keep to a Postgres of our own, 1 to 50. 10 is plenty. Not set: Neon's limits                                                                                        |
-| `JOURNAL_LIMIT_MB`   | How far our own Postgres may fill before the journal is no longer copied: 50000. Not set: 900, for Neon (`docs/jobs.md`)                                                                    |
+| `DATABASE_POOL_SIZE` | How many connections to keep to a Postgres of our own, 1 to 50. 10 is plenty. Not set: 3, for a function                                                                                    |
+| `JOURNAL_LIMIT_MB`   | How far our own Postgres may fill before the journal is no longer copied: 50000. Not set: 900 (`docs/jobs.md`)                                                                              |
 | `KTRADER_ADDRESS`    | The server that runs the jobs, for a second one with `KTRADER_JOBS=off`: a job that somebody starts by hand is started there. Not set: itself                                               |
 | `PORT`               | 3000 when not set                                                                                                                                                                           |
 | `AWS_REGION`         | The region of `DOCUMENTS_BUCKET`. Named by the Kalshi check on the settings page too                                                                                                        |
@@ -162,6 +162,27 @@ With `BACKEND_URL` a build of the same app is a frontend: it serves the pages an
 | `OWNER_ACCESS_KEY`       | The same as at the backend. Another one signs nobody in                                     |
 | `KTRADER_FORWARD_SECRET` | The same as at the backend. Without it one who guesses keys locks out everybody             |
 
-It needs no other setting: no database, no store, no key of Kalshi, no `CRON_SECRET`. Vercel builds it from
+It needs no other setting: no database, no store, no key of Kalshi, no `CRON_SECRET`. One more it may have:
+`CONTENT_POLICY=block`, see "What a page may load" below. Vercel builds it from
 `main` with `apps/web/vercel.json`, which starts no job and migrates nothing. Vercel ends a request that is
 silent for 120 seconds, so programs ask the backend at its own address.
+
+## What a page may load
+
+Every answer carries the content policy of `apps/web/server/headers.ts`: what a page and its workers may load
+and talk to. `CONTENT_POLICY` says what a browser does with the rest, and counts when the app is **built**:
+
+| Value                | The browser                                                             |
+| -------------------- | ----------------------------------------------------------------------- |
+| not set, or `report` | Lets it happen and reports it                                           |
+| `block`              | Stops it and reports it. Anything else than these values ends the build |
+
+- People get their pages from Vercel, so the setting belongs there, for production, and the next deployment has
+  it. The image of the backend is built without it, so its own pages, such as `/sign-in` there, only report.
+- A report goes to `/api/session/csp`, which the frontend passes on, and becomes a line in the log of the server
+  that got it: `journalctl -u ktrader-web | grep "content policy:"`, on both servers. Only somebody who is signed in can report.
+- To go back, remove the setting and deploy again.
+- The browser tests run with `block`, and every one fails when the browser stopped something (`watched` in
+  `apps/web/e2e/support.ts`), signed in or not, at the backend and at the frontend. They see only what they open. Most
+  pages run on made-up prices there; `apps/web/e2e/content-policy.e2e.ts` opens the exchanges' sockets.
+- Code made out of text (`eval`) is not listed. A new worker that uses zod imports `apps/web/lib/no-eval.ts` first.

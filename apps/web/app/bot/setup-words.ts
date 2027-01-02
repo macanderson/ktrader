@@ -371,7 +371,7 @@ export function setupWords(
       ),
       has: hasWords(reading, plan, now),
       plan,
-      command: commandOfSetup(found, side),
+      command: commandOfSetup(found, side, control.plan),
     }
   })
   if (choices.length === 0) return null

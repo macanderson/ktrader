@@ -1,11 +1,11 @@
 /**
  * Where conversations with the agent are kept, and the only place that decides whose they are.
  *
- * The owner is the viewer of the signed-in session, never anything that a browser sent. It is in
- * the name of each document and in the document, and every read and write here checks it. Once
- * ktrader has tenants, `ownerOf` is the one function to change.
+ * The owner of a conversation is the tenant of the signed-in session (`tenantOf`), never anything
+ * that a browser sent. It is in the name of each document and in the document, and every read and
+ * write here checks it.
  *
- * | Below `agent/<owner>/` | |
+ * | Below `agent/<tenant>/` | |
  * |---|---|
  * | `chats/<chat>.json` | `Chat`: the messages, in order |
  * | `chats/<chat>/<turn>.json` | `Answer`: one answer as far as it got |
@@ -23,6 +23,8 @@ import {
   type Loaded,
   updateDocument,
 } from "@ktrader/db/documents"
+import { tenantOf } from "@ktrader/db/tenant"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 
 import {
   isChatId,
@@ -43,6 +45,7 @@ export interface ChatTurn {
 }
 
 export interface Chat {
+  /** The tenant. */
   owner: string
   id: string
   /** What was said before conversations were kept here, as the browser had it. */
@@ -88,8 +91,6 @@ export interface AnswerKey {
   turn: string
 }
 
-const ownerOf = (viewer: Viewer): string => viewer.userId
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
@@ -130,10 +131,10 @@ export type Begun =
 
 export type Chats = ReturnType<typeof chatsOf>
 
-/** The conversations of one viewer. Nobody else's can be reached through it. */
+/** The conversations of one tenant. Nobody else's can be reached through it. */
 export function chatsOf(store: DocumentStore, viewer: Viewer) {
-  const owner = ownerOf(viewer)
-  const folder = `agent/${owner}/`
+  const owner = tenantOf(viewer)
+  const folder = tenantFolder("agent", viewer)
   const named = (id: string): string => {
     if (!isChatId(id)) throw new Error("That is not the id of a conversation.")
     return id

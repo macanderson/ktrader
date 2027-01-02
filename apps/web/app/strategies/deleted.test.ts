@@ -87,7 +87,7 @@ it("keeps the lists of two people apart", async () => {
 })
 
 it("takes a saved rule out of the database for good", async () => {
-  const tools = toolsFor("saver")
+  const tools = toolsFor("owner")
   const { viewer, store } = tools
   const own = { ...EVERY_MINUTE, cooldown: 120 }
   await saveRule(test.db, viewer, { id: "own", name: "Mine", rule: own }, NOW)

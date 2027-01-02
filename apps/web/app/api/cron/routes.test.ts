@@ -8,7 +8,7 @@
  * 4. /api/cron/news
  * 5. /api/cron/repair
  * 6. /api/cron/books
- * 7. /api/cron/scores and /api/cron/track
+ * 7. /api/cron/scores, /api/cron/track and /api/cron/bot-records
  * 8. /api/cron/candidates
  * 9. /api/cron/watch
  * 10. /api/cron/shepherd
@@ -36,6 +36,7 @@ import type { RepairDid } from "@ktrader/live/jobs/repair"
 import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
 import { ALWAYS, wish, writeDown } from "@ktrader/live/jobs/testing/candidates"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
+import type { BotRecordsDid } from "@ktrader/live/jobs/bot-records"
 import type { TrackDid } from "@ktrader/live/jobs/track"
 import type { UnderlyingValuesDid } from "@ktrader/live/jobs/underlying-values"
 import type { WatchDid } from "@ktrader/live/jobs/watch"
@@ -80,6 +81,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   archive: () => import("./archive/route"),
   scores: () => import("./scores/route"),
   track: () => import("./track/route"),
+  "bot-records": () => import("./bot-records/route"),
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
   shepherd: () => import("./shepherd/route"),
@@ -316,6 +318,16 @@ describe("GET /api/cron/track", () => {
   })
 })
 
+describe("GET /api/cron/bot-records", () => {
+  it("copies nothing without a database: nobody could say which runs were deleted", async () => {
+    connect(blobLike())
+    const { status, report } = await call<BotRecordsDid>("bot-records")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toMatchObject({ state: "no_database", written: [] })
+  })
+})
+
 describe("GET /api/cron/candidates", () => {
   it("has nothing to judge while no candidate is written down", async () => {
     const store = blobLike()
@@ -507,6 +519,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
       "nights",
       "scores",
       "track",
+      "bot-records",
       "watch",
       "candidates",
     ]) {
@@ -516,6 +529,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
         | NightsDid
         | ScoreStrategiesDid
         | TrackDid
+        | BotRecordsDid
         | WatchDid
         | CandidatesDid
       >(job)

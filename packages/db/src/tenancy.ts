@@ -1,5 +1,6 @@
 /**
- * The two ways to the rows of customers.
+ * The two ways to the rows of customers. A customer is a tenant: `tenant.ts` says who works
+ * for which, and `tenant-storage.ts` opens everything that a tenant has.
  *
  * `withAccount` works for one account. Postgres itself then refuses the rows of
  * every other one, also when a query forgets to ask for its own.
@@ -103,6 +104,10 @@ export const actorOf = (who: AccountViewer | Operator): string =>
 /** The mark exists for the compiler only. */
 const scoped = <T extends Scope>(parts: Omit<T, typeof opened>): T =>
   parts as unknown as T
+
+/** For `tenant-db.ts` alone: makes the rest of a transaction the work of one tenant. */
+export const asTenant = (tx: Db, tenant: string): Promise<void> =>
+  enter(tx, app.name, tenant)
 
 async function enter(tx: Db, role: string, accountId: string): Promise<void> {
   await tx.execute(

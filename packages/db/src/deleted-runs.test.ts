@@ -14,6 +14,7 @@ import {
   saveBotHistory,
 } from "./personal"
 import { botFills, botRuns } from "./schema"
+import { addTenant } from "./testing/accounts"
 import {
   openTestDatabase,
   startOver,
@@ -23,7 +24,11 @@ import { fill, NOW, order, run } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
 const ME: Viewer = { userId: "owner", role: "owner" }
-const OTHER: Viewer = { userId: "other", role: "member" }
+const OTHER: Viewer = {
+  userId: "other",
+  role: "member",
+  accountId: "other",
+}
 
 let test: TestDatabase
 let db: Db
@@ -33,7 +38,10 @@ beforeAll(async () => {
   await ensureSchema(db)
 })
 afterAll(() => test.close())
-beforeEach(() => startOver(test))
+beforeEach(async () => {
+  await startOver(test)
+  await addTenant(db, OTHER)
+})
 
 const historyOf = (id: string, changes: Parameters<typeof run>[0] = {}) => ({
   run: run({ id, ...changes }),

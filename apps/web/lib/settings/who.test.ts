@@ -6,6 +6,7 @@ import {
   accountCookie,
   accountHere,
   accountIn,
+  chatKey,
   keepOnly,
   settingsKey,
   unsavedKey,
@@ -68,6 +69,25 @@ describe("whose settings the browser holds", () => {
       [settingsKey("b"), "settings of b"],
       ["theme", "dark"],
     ])
+  })
+
+  it("keeps the conversation of a tab for its own account alone", () => {
+    const kept = new Map([
+      [chatKey("a"), "what a said"],
+      [chatKey("b"), "what b said"],
+    ])
+    keepOnly(fakeStorage(kept), "b")
+    expect([...kept]).toEqual([[chatKey("b"), "what b said"]])
+    // From before there were accounts: it was the owner's.
+    const before = () => new Map([["ktrader-agent", "an old talk"]])
+    for (const [account, left] of [
+      ["owner", [[chatKey("owner"), "an old talk"]]],
+      ["b", []],
+    ] as const) {
+      const old = before()
+      keepOnly(fakeStorage(old), account)
+      expect([...old]).toEqual(left)
+    }
   })
 
   it("keeps nobody's after signing out", () => {

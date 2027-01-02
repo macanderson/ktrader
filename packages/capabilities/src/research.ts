@@ -49,7 +49,7 @@ export const researchCapabilities = {
     title: "Change the plan of an experiment",
     description:
       "Changes the plan, the question or the hypothesis of an experiment that has no reading yet. What is left out stays, and null clears a field of the plan. Once there is a reading the plan is fixed: register a new experiment with followsId instead. Its subject, variation and data never change, because they say which test it is.",
-    needs: "backtest",
+    needs: "system",
     effect: "record",
     input: z
       .strictObject({
@@ -71,7 +71,7 @@ export const researchCapabilities = {
     title: "Add a reading to an experiment",
     description:
       "Adds one measured number to an experiment. The first reading fixes the plan. kind says what it is for: learn looks at data to form an idea, judge is the one that decides, repeat measures the same once more, and live comes from a bot's trades. Every other number you looked at is a reading too. A reading is never changed or removed: a wrong one gets another of its kind with its number in corrects. The same runUrl, metric, kind and days sent again add nothing, so you can repeat a call that got no answer. After the judge, end the experiment with experiment_record_result.",
-    needs: "backtest",
+    needs: "system",
     effect: "record",
     input: z
       .strictObject({
@@ -157,7 +157,7 @@ export const researchCapabilities = {
     title: "Write the steps of an experiment",
     description:
       'Writes down what is still to do on the way to an answer, in order, and marks steps as done. steps takes the place of the whole list, and a step that is done has to stay in it with the same text. done marks steps by their number, and needs no list: {"id":"its-id","done":[1]}. experiment_read shows them.',
-    needs: "backtest",
+    needs: "system",
     effect: "record",
     input: z
       .strictObject({
@@ -193,7 +193,7 @@ export const researchCapabilities = {
     title: "Run the study of an experiment",
     description:
       "Runs a study program on GitHub with the Study workflow of macanderson/ktrader-data, sets the experiment to running and answers with the address of the run. The program has to be pushed there, with a PLAN.md above it that names the experiment in a line Experiment: `its-id` and holds its hypothesis word for word. It is refused otherwise. To have the program written first, use coding_start with experiment. When the run is over, send its numbers with experiment_reading_add and the address as runUrl.",
-    needs: "backtest",
+    needs: "system",
     effect: "power",
     input: z.strictObject({
       id: experimentId,
@@ -244,7 +244,7 @@ export const researchCapabilities = {
     title: "Read a strategy with its versions",
     description:
       "Without id: every strategy of the store in a line, with its newest version. With the id of a version, such as above-98@2: that one with its body as data. With the id of a strategy: the strategy, what it bets on, its versions in order with their rule in words, the experiments that speak for or against each, and the newest results of each from the nightly test, backtests and bots. strategy_read has every number of one rule.",
-    needs: "backtest",
+    needs: "system",
     effect: "read",
     input: z.strictObject({
       id: strategyOrVersionId
@@ -266,7 +266,7 @@ export const researchCapabilities = {
     title: "Register a strategy",
     description:
       "Adds a strategy to the store: what it bets on and who pays. It has no version yet and trades nowhere. Add its first one with strategy_version_add. Look with strategy_history_read first: another rule for the same bet is a version, not a new strategy.",
-    needs: "backtest",
+    needs: "system",
     effect: "record",
     input: z.strictObject({
       id: experimentSlug("A short name of your choice for this strategy."),
@@ -289,7 +289,7 @@ export const researchCapabilities = {
     title: "Add a version to a strategy",
     description:
       "Adds the next version of a strategy, not published yet. The body is the rule as data: what strategy_read shows under rule, without size, and with schemaVersion 1 and contractTypeId. strategy_history_read with the id of a version shows its body, to change and send. A body that cannot trade is refused with every bad field by name. The same body again adds nothing. experimentId links the version to the experiment that it came out of.",
-    needs: "backtest",
+    needs: "system",
     effect: "record",
     input: z.strictObject({
       strategyId,
@@ -310,7 +310,7 @@ export const researchCapabilities = {
     title: "Publish a version of a strategy",
     description:
       "Marks a version as published, so that it can be chosen. It changes no bot and starts nothing. A published version never changes: another rule is a new version.",
-    needs: "backtest",
+    needs: "system",
     effect: "record",
     input: z.strictObject({
       versionId: versionId("The version, as strategy_history_read shows it."),
@@ -321,7 +321,7 @@ export const researchCapabilities = {
     title: "Retire a strategy or one version of it",
     description:
       "Takes something out of use for everybody who does not have it yet. With the id of a version, such as above-98@2, that version is withdrawn. With the id of a strategy, all of it is retired. Nothing is removed, and a bot that trades it goes on.",
-    needs: "backtest",
+    needs: "system",
     effect: "record",
     input: z.strictObject({
       id: strategyOrVersionId,

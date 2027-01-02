@@ -3,17 +3,11 @@
  * it asks `pageReading` in `ask.ts`, which reads here or, on a frontend
  * (`BACKEND_URL`), at `/api/pages/<name>` of the backend.
  *
- * Every reading asks for the person itself. One that needs a feature is null for an
- * account without it. What it answers has to be plain data: see `plain.ts`.
+ * Every reading asks for the person itself and reads in their tenant. One that needs a feature
+ * is null for an account without it, and `system` is the super user alone. What it answers has to be plain data: see `plain.ts`.
  */
 import { inUse, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
-import {
-  can,
-  getDocuments,
-  getProfile,
-  getViewer,
-  readBotList,
-} from "@ktrader/db"
+import { can, readBotList } from "@ktrader/db"
 import {
   type Check,
   exactly,
@@ -40,7 +34,7 @@ import { readJournal } from "@/app/journal/load"
 import { requestSources } from "@/app/journal/sources"
 import { readLab } from "@/app/lab/load"
 import { readNews } from "@/app/news/load"
-import { requireOwnerPage, requireViewerPage } from "@/app/owner"
+import { requireUserPage, requireViewerPage } from "@/app/owner"
 import { readLabGaps } from "@/lib/lab/gaps/load"
 import {
   type ChangesAsked,
@@ -72,6 +66,8 @@ import { missingSettings, type SettingId } from "@/lib/setup"
 import type { MissingSetting } from "@ktrader/ui/kit/setup-notice"
 
 import { logError } from "../log"
+import { profileOf } from "../profile"
+import { storageOf } from "../storage"
 
 import type { Plain } from "./plain"
 
@@ -141,28 +137,27 @@ async function bothBots() {
 export const READINGS = {
   /** What the menu calls whoever is using the app. */
   account: reading(isNothing, async () => {
-    await requireOwnerPage()
-    return getProfile(await getViewer())
+    const viewer = await requireUserPage()
+    return profileOf(viewer)
   }),
 
-  /** What the instance that holds the data is missing. */
+  /** What the instance that holds the data is missing. Only the super user can add it, so nobody else is told. */
   missing: reading<readonly SettingId[], MissingSetting[]>(
     listOf(isSetting),
     async (only) => {
-      await requireOwnerPage()
-      return missingSettings(process.env, only)
+      const viewer = await requireViewerPage("system")
+      return viewer ? missingSettings(process.env, only) : []
     }
   ),
 
   /** Null for a page of settings that does not exist. */
   settings: reading(isId, async (slug) => {
-    await requireOwnerPage()
+    const viewer = await requireUserPage()
     const page = findPage(slug)
     if (!page) return null
-    const viewer = await getViewer()
     return {
       locked: lockedFields(viewer, fieldsOf(page)),
-      profile: await getProfile(viewer),
+      profile: await profileOf(viewer),
     }
   }),
 
@@ -185,8 +180,10 @@ export const READINGS = {
     }
   }),
 
+  /** Every strategy there is, so it is for the super user: what they share with somebody is in `strategy-shares.ts` of `@ktrader/db`. */
   strategies: reading(isNothing, async () => {
-    const bots = await bothBots()
+    const viewer = await requireViewerPage("system")
+    const bots = viewer && (await bothBots())
     return (
       bots && {
         sample: bots.paper.sample,
@@ -197,7 +194,8 @@ export const READINGS = {
 
   /** One strategy by its name of `app/strategies/names.ts`. `result` is null when there is none. */
   strategy: reading(isText, async (ref) => {
-    const bots = await bothBots()
+    const viewer = await requireViewerPage("system")
+    const bots = viewer && (await bothBots())
     if (!bots) return null
     const { sample } = bots.paper
     const rule = isStrategyRef(ref) ? await ruleOf(ref, bots.paper) : null
@@ -351,21 +349,23 @@ export const READINGS = {
 
   /** The strategies of the catalog for the Lab. Null for an account without bots. */
   labStrategies: reading(isNothing, async () => {
-    const tools = await botTools("paper")
-    if (!can(tools.viewer, "practice_bot")) return null
+    const viewer = await requireViewerPage("system")
+    if (!viewer) return null
+    const tools = await botTools("paper", viewer)
     return { sample: tools.sample, ...(await readLabStrategies(tools)) }
   }),
 
   /** One of them. `found` is null when the catalog has none with this id. */
   labStrategy: reading(isId, async (id) => {
-    const tools = await botTools("paper")
-    if (!can(tools.viewer, "practice_bot")) return null
+    const viewer = await requireViewerPage("system")
+    if (!viewer) return null
+    const tools = await botTools("paper", viewer)
     return { sample: tools.sample, ...(await readLabStrategy(id, tools)) }
   }),
 
   news: reading(isNothing, async () => {
     const viewer = await requireViewerPage("live")
-    return viewer && readNews(getDocuments())
+    return viewer && readNews(storageOf(viewer).store)
   }),
 
   /** These are the records that the Journal shows too, so it asks for the same feature. */

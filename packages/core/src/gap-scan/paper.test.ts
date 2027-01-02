@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { Paper } from "./paper"
 import type { PurseSize, Try } from "./record"
 import { Bench, type Cents, ladder, lineOf } from "./testing"
 
@@ -132,6 +133,35 @@ describe("a try on paper", () => {
       )
     ).toBe(true)
     expect(bench.scanner.awaited()).toEqual([])
+  })
+
+  it("frees the money of a try that the end of the program cut off", () => {
+    const bench = withGap(1_000)
+    const cut = bench.scanner.paperState()
+    const tied = ({ purses }: typeof cut) =>
+      Object.values(purses).flatMap((purse) => Object.keys(purse.tied))
+    expect(tied(cut)).toHaveLength(4)
+    const events = { onTry: () => undefined, onPaid: () => undefined }
+    expect(tied(new Paper(events, cut).state())).toEqual([])
+
+    // What waits for its result stays tied up.
+    bench.pass(5_000)
+    const whole = bench.scanner.paperState()
+    expect(tied(new Paper(events, whole).state())).toEqual(tied(whole))
+    expect(tied(whole)).toHaveLength(4)
+  })
+
+  it("forgets what it took of an offer once the contract has paid", () => {
+    const bench = withGap()
+    bench.pass(5_000)
+    const taken = () =>
+      Object.values(bench.scanner.paperState().purses).flatMap((purse) =>
+        Object.keys(purse.taken)
+      )
+    expect(taken().some((key) => key.startsWith(LOW))).toBe(true)
+    bench.scanner.paid(LOW, 10_000)
+    expect(taken().some((key) => key.startsWith(LOW))).toBe(false)
+    expect(taken().some((key) => key.startsWith(HIGH))).toBe(true)
   })
 
   it("tries nothing that pays in a long time or whose rules nobody checked", () => {

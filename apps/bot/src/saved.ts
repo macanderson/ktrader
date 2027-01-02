@@ -31,7 +31,7 @@ import type { BotHistory, BotSaved, SavedRun } from "@ktrader/db"
 import { CRYPTO_SHARD } from "@ktrader/kalshi/portfolio"
 
 import type { Shares } from "./books"
-import type { CashBooks, LeftCash } from "./cash-lists"
+import type { CashBooks } from "./cash-lists"
 import type { VenueSwitches } from "./config"
 import { gainsOf, isOrderOf, partsOf } from "./legs"
 import type { LegGains, Parts } from "./legs"
@@ -225,20 +225,11 @@ const isOpenMove = (value: unknown): value is CashBooks["open"] =>
   [value.from, value.to].every(isShard) &&
   [value.amount, value.decidedTs].every(Number.isSafeInteger)
 
-const isLeftCash = (value: unknown): value is LeftCash =>
-  isRecord(value) &&
-  isShard(value.shard) &&
-  [value.amount, value.ts].every(Number.isSafeInteger)
-
-/** What the bot noted about moves of cash. A note that cannot be read is left out: Kalshi's list of the transfers says what happened. */
+/** What the bot noted about moves of cash. A note that cannot be read is left out: Kalshi's list of the transfers says what happened. A version from before 2 January 2027 also kept `seen` and `left`, and reads a note without them. */
 function cashBooksOf(value: unknown): CashBooks | null {
   if (!isRecord(value)) return null
-  const { open, seen, left } = value
-  return {
-    open: isOpenMove(open) ? open : null,
-    seen: isText(seen) ? seen : null,
-    left: Array.isArray(left) ? left.filter(isLeftCash) : [],
-  }
+  const { open } = value
+  return { open: isOpenMove(open) ? open : null }
 }
 
 const isLimitChange = (value: unknown): value is LimitChange =>

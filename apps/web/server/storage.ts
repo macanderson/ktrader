@@ -1,0 +1,50 @@
+/**
+ * Where a request gets its storage. This is the one file of the web app that may open the
+ * stores for somebody who is signed in, and `scripts/check-tenants.mjs` fails on any other:
+ * a scheduled job opens them itself, because it works for nobody who is signed in.
+ */
+import {
+  getDb,
+  getDocuments,
+  getViewer,
+  type TenantStorage,
+  tenantStorage,
+  type Viewer,
+} from "@ktrader/db"
+import { type AccountScope, withAccount } from "@ktrader/db/tenancy"
+import { tenantOf } from "@ktrader/db/tenant"
+import { memberOfSession } from "@ktrader/db/tenant-users"
+
+/** The documents and rows of whoever asks, and market data to read. Nothing of another tenant. */
+export const storageOf = (viewer: Viewer): TenantStorage =>
+  tenantStorage(viewer, { store: getDocuments(), openDb: getDb })
+
+/**
+ * For what is the same for everybody who may ask: how often somebody tried something
+ * (`limits/`), and market data and signals that are kept between requests. Never hand it a
+ * name that came with the request, and never answer with what is a tenant's.
+ */
+export const systemDocuments = getDocuments
+
+/** The same as the super user sees it, for what `"use cache"` keeps: it may not know who asks. */
+export const systemStorage = async (): Promise<TenantStorage> =>
+  storageOf(await getViewer())
+
+const database = async () => (await getDb()) ?? undefined
+
+/** The member that a session names, while they still have an account. Rejects when the database does not answer. */
+export const memberNow = async (
+  session: Parameters<typeof memberOfSession>[0]
+): ReturnType<typeof memberOfSession> =>
+  memberOfSession(session, await database())
+
+/** Work on a member's own rows with what takes a scope, such as `readOwnProfile`. */
+export const withOwnRows = async <T>(
+  viewer: Viewer,
+  work: (scope: AccountScope) => Promise<T>
+): Promise<T> =>
+  withAccount(
+    { ...viewer, accountId: tenantOf(viewer) },
+    work,
+    await database()
+  )

@@ -24,6 +24,23 @@ export interface TurnAsked {
   effort?: Effort
 }
 
+/** One call of a tool. What is optional is missing in a conversation from before it was sent. */
+export interface ToolStep {
+  id: string
+  title: string
+  /** `unknown`: the server died while it ran, and nobody knows what came of it. */
+  state: "started" | "done" | "failed" | "unknown"
+  /** JSON, without secrets (`server/agent/shown.ts`). It comes with `started`. */
+  input?: string
+  /** JSON, without secrets: the answer, or why there is none. */
+  output?: string
+  /** The output was longer than what was sent. */
+  isCut?: boolean
+  ms?: number
+  /** It changes something, so the owner has to see when it fails. */
+  isChange?: boolean
+}
+
 /** One message, as the page sends it. */
 export interface MessageAsked extends TurnAsked {
   /** Made up by the page once for each message, and the same when it is sent again: then it is still one message. */
@@ -41,13 +58,9 @@ export type TurnSent =
   /** A new answer begins. The text of this step so far is replaced when `again`. */
   | { type: "answer"; again: boolean }
   | { type: "text"; text: string }
-  | {
-      type: "tool"
-      id: string
-      title: string
-      /** `unknown`: the server died while it ran, and nobody knows what came of it. */
-      state: "started" | "done" | "failed" | "unknown"
-    }
+  /** More of what the model thinks before it answers, without secrets. Only some providers give that out. */
+  | { type: "thinking"; text: string }
+  | ({ type: "tool" } & ToolStep)
   /** Something that the owner has to know in the middle of an answer. */
   | { type: "notice"; text: string }
   | { type: "chart"; chart: Chart }

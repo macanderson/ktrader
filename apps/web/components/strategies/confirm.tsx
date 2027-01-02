@@ -14,9 +14,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@ktrader/ui/components/dialog"
-import { percent } from "@ktrader/ui/lib/format"
+import * as React from "react"
 
 import { NotNow, Problem, Words } from "@/app/bot/actions"
+import type { Sent } from "@/app/bot/store"
 import {
   pickedOf,
   type ScoreBook,
@@ -63,7 +64,7 @@ export function PickedStrategies({
               {of.name}
             </th>
           </tr>
-          {lines.map(({ key, strategy, contracts, share, scores }) => (
+          {lines.map(({ key, strategy, contracts, share, stake, scores }) => (
             <tr key={key} className="align-top [&>*]:py-2.5">
               <th scope="row" className="text-left font-normal">
                 <span className="block font-medium text-pretty">
@@ -71,7 +72,7 @@ export function PickedStrategies({
                 </span>
                 <span className="block text-pretty text-soft">
                   {strategy}
-                  {share !== 1 && `, ${percent(share)} of the stake`}
+                  {share !== 1 && `, ${stake}`}
                 </span>
               </th>
               {scores === null ? (
@@ -96,6 +97,46 @@ export function PickedStrategies({
   )
 }
 
+/** What a bot trades now, after a change was refused because its page did not know of that plan. */
+export function TradesNow({
+  plan,
+  bot = "bot",
+}: {
+  plan: BotPlan | null
+  /** Its name for the middle of a sentence, where nothing around this says which bot it is. */
+  bot?: string
+}) {
+  const id = React.useId()
+  return (
+    <section
+      aria-labelledby={id}
+      className="grid gap-1.5 rounded-xl border bg-card p-4 text-ui"
+    >
+      <h3 id={id} className="font-medium">
+        What the {bot} trades now
+      </h3>
+      {plan === null ? (
+        <p>Nothing is assigned to it.</p>
+      ) : (
+        <>
+          {plan.kind === "rule" && plan.counted && (
+            <p>It is on the paper run.</p>
+          )}
+          <ul className="grid list-disc gap-1 pl-5">
+            {pickedOf(plan, {})
+              .flatMap(({ lines }) => lines)
+              .map(({ key, strategy, contracts, stake }) => (
+                <li key={key}>
+                  {contracts}: {strategy}, {stake}
+                </li>
+              ))}
+          </ul>
+        </>
+      )}
+    </section>
+  )
+}
+
 /** What is asked before a plan goes to a bot. */
 export interface StrategiesAsk {
   title: string
@@ -117,6 +158,7 @@ export function ConfirmStrategies({
   isOpen,
   isBusy,
   problem,
+  botNow,
   close,
   onYes,
   other,
@@ -127,6 +169,8 @@ export function ConfirmStrategies({
   isBusy: boolean
   /** Why the command did not work, as a sentence. */
   problem: string | null
+  /** `Sent.botNow` of the last press. What it trades stands above what it would trade then. */
+  botNow?: Sent["botNow"]
   close: () => void
   onYes: () => void
   /** Another way to go on, between the two buttons. */
@@ -152,6 +196,7 @@ export function ConfirmStrategies({
             tabIndex={0}
             className="grid min-h-0 content-start gap-4 overflow-y-auto rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
+            {botNow !== undefined && <TradesNow plan={botNow.control.plan} />}
             {ask.together && (
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 rounded-xl border bg-card p-4">
                 <p className="font-medium">All of them in one account</p>

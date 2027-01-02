@@ -15,7 +15,7 @@ export const POST = route(
       return no(
         403,
         "not_a_page",
-        "Only the owner can stop the agent, on ktrader's own pages."
+        "Only the owner can stop K Agent, on ktrader's own pages."
       )
     const runner = deployedRunner(viewer)
     const key = { chat: body.conversation, turn: body.turn }

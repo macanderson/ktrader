@@ -533,7 +533,7 @@ jobs:
           echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
       - run: node --test "apps/lake/sql/*.test.mjs"
       - run: node --test "apps/lake/door/*.test.mjs"
-      # The ten questions of apps/lake/README.md run here too, on made-up rows.
+      # The eleven questions of apps/lake/README.md run here too, on made-up rows.
       - run: node --test "apps/lake/ask/*.test.mjs"
       # The one command that switches the lake on, with a made-up aws and terraform.
       - run: node --test "terraform/live/lake/tests/*.test.mjs"

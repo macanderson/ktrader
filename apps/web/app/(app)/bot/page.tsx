@@ -81,7 +81,7 @@ async function Bot({ searchParams }: Asked) {
         empty={{
           title: "File storage is not connected",
           description:
-            "This page gives its commands to the bot through file storage, and reads the bot's status from there. Without it there is nothing to read and no way to tell the bot anything. Connect a Blob store to the project on Vercel, give the bot the same store, and deploy again.",
+            "This page gives its commands to the bot through file storage, and reads the bot's status from there. Without it there is nothing to read and no way to tell the bot anything. Set DOCUMENTS_BUCKET on the server, give the bot the same store, and restart the server.",
         }}
         setup={<SetupStatus only={["storage"]} />}
       />

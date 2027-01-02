@@ -20,16 +20,17 @@ import {
   isBackendItself,
   POINTS_AT_ITSELF,
 } from "./lib/backend/address"
-import { decide, routeClassOf } from "./lib/owner/gate"
+import { decide, routeClassOf, SIGN_IN_PATH } from "./lib/owner/gate"
 import { deploymentLock } from "./lib/owner/deployment"
 import {
   carriesAgentToken,
   carriesJobSecret,
   carriesWidgetToken,
   needsSecureCookie,
+  readSession,
   SESSION_COOKIE,
-  verifySession,
 } from "./lib/owner/session"
+import type { Session } from "./lib/owner/session"
 import { withForwardedAddress } from "./server/forwarded"
 import type { Refusal } from "./server/http"
 import { ACCOUNT_COOKIE, accountCookie } from "./lib/settings/who"
@@ -72,10 +73,13 @@ const passedOn = (request: NextRequest): { headers: Headers } => ({
  * to show, see `lib/settings/who.ts`. Only somebody who may see a page gets here
  * with one.
  */
-async function pass(request: NextRequest): Promise<NextResponse> {
+async function pass(
+  request: NextRequest,
+  session: Session | null
+): Promise<NextResponse> {
   const response = NextResponse.next()
   if (routeClassOf(request.nextUrl.pathname) !== "page") return response
-  const { userId } = await getViewer()
+  const { userId } = session?.who === "member" ? session : await getViewer()
   if (request.cookies.get(ACCOUNT_COOKIE)?.value !== userId)
     response.headers.append(
       "Set-Cookie",
@@ -114,18 +118,24 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     backend !== null &&
     lock.state === "locked" &&
     request.headers.has("authorization")
+  const session =
+    lock.state === "locked"
+      ? await readSession(
+          lock.key,
+          request.cookies.get(SESSION_COOKIE)?.value,
+          Date.now()
+        )
+      : null
   const decision = decide({
     pathname,
     search,
     method: request.method,
     lock,
+    // Only the database knows whether a member still has an account, so the sign-in page looks
+    // for itself. Sending them on from here would send a closed account round in circles.
     hasSession:
-      lock.state === "locked" &&
-      (await verifySession(
-        lock.key,
-        request.cookies.get(SESSION_COOKIE)?.value,
-        Date.now()
-      )),
+      session !== null &&
+      !(session.who === "member" && pathname === SIGN_IN_PATH),
     hasJobSecret:
       showsToBackend ||
       (backend === null &&
@@ -163,7 +173,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     pathname.startsWith("/api/")
   )
     return NextResponse.next({ request: passedOn(request) })
-  if (decision.do === "pass") return pass(request)
+  if (decision.do === "pass") return pass(request, session)
   if (decision.do === "go")
     return NextResponse.redirect(new URL(decision.to, request.url), {
       headers: HEADERS,

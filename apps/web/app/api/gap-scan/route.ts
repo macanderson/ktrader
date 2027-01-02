@@ -1,23 +1,23 @@
 import { randomUUID } from "node:crypto"
 
-import { getDocuments } from "@ktrader/db"
 import { isBoolean, shape } from "@ktrader/db/check"
 
 import { switchGapScan } from "../../../server/capabilities/gap-scan"
 import { route } from "../../../server/http"
 import { recorded } from "../../../server/record/account"
+import { storageOf } from "../../../server/storage"
 
 /** Switches the gap scanner on or off. It trades on paper alone, and no bot changes. */
 export const POST = route(
   {
-    feature: "backtest",
+    feature: "system",
     changes: true,
     body: shape<{ isOn: boolean }>({ isOn: isBoolean }),
   },
   ({ viewer, body: { isOn } }) => {
     const tools = {
       viewer,
-      store: getDocuments(),
+      store: storageOf(viewer).store,
       now: () => Date.now(),
       newId: randomUUID,
     }

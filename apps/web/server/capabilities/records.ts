@@ -46,6 +46,7 @@ import { missingForAgent } from "../agent/settings"
 import { plainCapture } from "./capture"
 import { plainCommands } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
+import { readLakeHealth } from "./lake"
 import { plainLook } from "./look"
 import {
   at,
@@ -478,14 +479,16 @@ export const recordReaders: Pick<
 
   async system_health(_, { viewer, tools }) {
     const { checks, env } = tools
-    const [jobs, recorder, agent] = await Promise.all([
+    const [jobs, recorder, lake, agent] = await Promise.all([
       found(checks.jobs),
       found(checks.recorder),
+      readLakeHealth(tools.store, tools.now()),
       readCredentials({ ...tools, viewer }),
     ])
     return yes({
       jobs,
       recorder,
+      lake,
       agentLacks: [
         ...missingForAgent(env),
         ...(agent.every(({ key }) => key === null)

@@ -165,15 +165,34 @@ describe("a test that reads outside its package", () => {
         Object.entries(task.inputs).filter(([name]) => !name.startsWith("../"))
       ),
     }))
-    const found = problems(without)
+    const all = problems(without)
+    // Each package with a store or an account has the same config (tests-stay-here.test.mjs).
+    const guard = "scripts/tests-stay-here.mjs"
+    const guarded = [
+      "apps/bot/vitest.config.mjs",
+      "apps/cli/vitest.config.mjs",
+      "apps/engine/vitest.config.mjs",
+      "apps/recorder/vitest.config.mjs",
+      "apps/stella/vitest.config.mjs",
+      "apps/stream/vitest.config.mjs",
+      "apps/web/vitest.config.ts",
+      "packages/db/vitest.config.mjs",
+      "packages/live/vitest.config.mjs",
+    ]
+    assert.deepEqual(
+      all
+        .filter(({ path }) => path === guard)
+        .map(({ file }) => file)
+        .sort(),
+      guarded
+    )
+    const found = all.filter(({ path }) => path !== guard)
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
       "apps/bot/deploy/aws/memory.test.mjs",
-      "apps/bot/vitest.config.mjs",
       "apps/web/app/api/bots/summary/summary.test.ts",
       "apps/web/deploy/deploy.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
-      "apps/web/vitest.config.ts",
       "packages/db/src/migrate-live.test.ts",
       "packages/db/src/restore-documents.test.ts",
       "packages/ui/src/unused.test.ts",
@@ -188,13 +207,11 @@ describe("a test that reads outside its package", () => {
       'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
       'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/ktrader-recorder.service. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/ktrader-recorder.service" to the "inputs" of "bot#test".',
       'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/stack.yaml. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml" to the "inputs" of "bot#test".',
-      'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
       'apps/web/app/api/bots/summary/summary.test.ts reads apps/widget/Tests/summary.json. Add "$TURBO_ROOT$/apps/widget/Tests/summary.json" to the "inputs" of "web#test".',
       'apps/web/deploy/deploy.test.ts reads terraform/live/backend/door.tf. Add "$TURBO_ROOT$/terraform/live/backend/door.tf" to the "inputs" of "web#test".',
       'apps/web/deploy/deploy.test.ts reads terraform/live/backend/main.tf. Add "$TURBO_ROOT$/terraform/live/backend/main.tf" to the "inputs" of "web#test".',
       'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
       'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
-      'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
     ])
   })
 

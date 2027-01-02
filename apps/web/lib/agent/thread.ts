@@ -13,17 +13,14 @@ import {
   parsePlace,
   type Place,
   type Said,
+  type ToolStep,
 } from "./conversation"
 import type { Picked } from "./provider"
 
 export type Item =
-  | { kind: "user" | "agent" | "event" | "problem"; text: string }
-  | {
-      kind: "tool"
-      id: string
-      title: string
-      state: "started" | "done" | "failed" | "unknown"
-    }
+  | { kind: "user" | "event" | "problem"; text: string }
+  | { kind: "agent"; text: string; thinking?: string }
+  | ({ kind: "tool" } & ToolStep)
   | { kind: "chart"; chart: Chart }
   | { kind: "approval"; approval: ApprovalCard }
   | { kind: "cost"; costUsd: number | null; models: string[] }
@@ -104,7 +101,10 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
     case "answer": {
       const last = thread.items.at(-1)
       // The words of an attempt that broke off give way to the next one's.
-      if (last?.kind === "agent" && (sent.again || last.text === ""))
+      if (
+        last?.kind === "agent" &&
+        (sent.again || (last.text === "" && !last.thinking))
+      )
         return {
           ...thread,
           items: thread.items.with(-1, { kind: "agent", text: "" }),
@@ -117,21 +117,33 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
         ? {
             ...thread,
             items: thread.items.with(-1, {
-              kind: "agent",
+              ...last,
               text: last.text + sent.text,
             }),
           }
         : add(thread, { kind: "agent", text: sent.text })
     }
+    case "thinking": {
+      const last = thread.items.at(-1)
+      return last?.kind === "agent"
+        ? {
+            ...thread,
+            items: thread.items.with(-1, {
+              ...last,
+              thinking: (last.thinking ?? "") + sent.text,
+            }),
+          }
+        : add(thread, { kind: "agent", text: "", thinking: sent.text })
+    }
     case "tool": {
-      const { id, title, state } = sent
+      const { type: kind, ...step } = sent
       const at = thread.items.findIndex(
-        (item) => item.kind === "tool" && item.id === id
+        (item) => item.kind === "tool" && item.id === step.id
       )
-      const item: Item = { kind: "tool", id, title, state }
-      return at === -1
-        ? add(thread, item)
-        : { ...thread, items: thread.items.with(at, item) }
+      if (at === -1) return add(thread, { kind, ...step })
+      // What the end of a call leaves out, such as its input, was said at its start.
+      const item = { ...thread.items[at], kind, ...step }
+      return { ...thread, items: withRoom(thread.items.with(at, item)) }
     }
     case "chart":
       return add(thread, { kind: "chart", chart: sent.chart })
@@ -160,11 +172,34 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
   }
 }
 
+/** The letters of inputs, outputs and thoughts that a conversation keeps. The tab's storage holds about five million in all. */
+const MOST_SHOWN = 300_000
+
+/** Without the inputs, outputs and thoughts of the oldest steps, once there are too many to store. */
+function withRoom(items: Item[]): Item[] {
+  let left = MOST_SHOWN
+  return items
+    .toReversed()
+    .map((item): Item => {
+      if (item.kind === "agent" && item.thinking) {
+        left -= item.thinking.length
+        return left >= 0 ? item : { kind: "agent", text: item.text }
+      }
+      if (item.kind !== "tool") return item
+      left -= (item.input?.length ?? 0) + (item.output?.length ?? 0)
+      if (left >= 0) return item
+      const { input: _input, output: _output, ...rest } = item
+      return rest
+    })
+    .toReversed()
+}
+
 /** Without what a turn that is over left behind: empty answers and tools that never ended. */
 export const finished = (thread: Thread): Thread => ({
   ...thread,
   items: thread.items.flatMap((item): Item[] => {
-    if (item.kind === "agent" && item.text.trim() === "") return []
+    if (item.kind === "agent" && item.text.trim() === "" && !item.thinking)
+      return []
     return item.kind === "tool" && item.state === "started"
       ? [{ ...item, state: "failed" }]
       : [item]
@@ -223,7 +258,7 @@ export const historyOf = ({ items }: Thread): Said[] =>
             ? [
                 {
                   role: "event",
-                  text: `${item.title}: the server stopped in the middle of it, so nobody knows whether it happened.`,
+                  text: `${item.title}: it broke off in the middle, so nobody knows whether it happened.`,
                 },
               ]
             : []

@@ -162,7 +162,7 @@ describe("the pack job", () => {
     expect(calls).toEqual([])
     expect(report.missing).toEqual(["file_storage"])
     expect(report.left).toBe(
-      "Nothing is packed: the Blob store is not connected, so there are no parts to join. Connect a private Blob store to the project on Vercel and deploy again."
+      "Nothing is packed: the document store is not connected, so there are no parts to join. Set DOCUMENTS_BUCKET on the server and restart it."
     )
   })
 

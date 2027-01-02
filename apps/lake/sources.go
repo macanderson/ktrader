@@ -9,6 +9,7 @@
 //	poly       poly/v1/   Polymarket's twins of Kalshi's markets (apps/tape, `tape poly`)
 //	reference  rest/v1/   what Kalshi tells only over REST (apps/lake/reference)
 //	past       rest/v1/   past trades and candles, the streams `past-*` (apps/lake/past)
+//	bots       lake/v1/   what our own bots wrote down (packages/live/src/jobs/bot-records.ts)
 //
 // Several sources can fill one table of the lake: `notes` all of them, `trades` two. Each has
 // its own SQL and its own rule of what is kept shut, and the table is made once (`loader.tables`).
@@ -340,8 +341,20 @@ func pastFeeds(stream string) []string {
 	return []string{"notes"}
 }
 
+// Our own bots: their decisions, orders, fills and turns. Not in `open_tables` of door/door.sql, so held like the books.
+func botTables() []table {
+	// These hold settings and times, and nothing of a market. A run names the series that it trades.
+	const noMarket = "kind IN ('run', 'limits', 'stop', 'frame', 'lost')"
+	return []table{
+		{name: "bot_log", order: "ticker, recv_ns", series: byTicker,
+			named:  "if(" + noMarket + ", [], " + inBody + ")",
+			untold: "ticker = '' AND NOT " + noMarket},
+		{name: "notes", sql: "bot_notes", order: notesOrder, untold: "JSONExtractString(body, 'type') != 'tape'"},
+	}
+}
+
 func sources(set settings) []*source {
-	return []*source{
+	all := []*source{
 		{
 			name: "tape", bucket: set.tapeBucket, prefix: "tape/v1/", nodes: set.nodes,
 			frames: []string{"frames"}, tables: tapeTables(), feeds: tapeFeeds, since: set.since, live: true, conversion: 3,
@@ -373,6 +386,15 @@ func sources(set settings) []*source {
 			streams: isPast + "*",
 		},
 	}
+	// A machine whose settings name no such bucket loads the rest.
+	if set.documentsBucket == "" {
+		return all
+	}
+	return append(all, &source{
+		name: "bots", bucket: set.documentsBucket, prefix: "lake/v1/", label: "bot",
+		frames: []string{"frames", "bot_frames"}, tables: botTables(), since: set.botsSince, live: true, conversion: 1,
+		feeds: func(string) []string { return names(botTables()) },
+	})
 }
 
 // The stream of `tape poly` with the rows of its match list (apps/tape/poly_match.go).

@@ -13,15 +13,17 @@ import {
 } from "@ktrader/agent/turn"
 import type { Message } from "@ktrader/agent/wire"
 import type { Chart } from "@ktrader/capabilities/chart"
+import { chartSummary } from "@ktrader/capabilities/chart-summary"
 import {
   CAPABILITIES,
   isCapabilityName,
   isChange,
-  listAll,
 } from "@ktrader/capabilities/registry"
+import type { Viewer } from "@ktrader/db"
 
 import type { Context } from "../capabilities/handler"
 import { forModel, invoke } from "../capabilities/invoke"
+import { listFor } from "../capabilities/may-call"
 import { openVisit } from "../capabilities/web"
 import { logError } from "../log"
 import { toJson } from "../secrets"
@@ -35,6 +37,7 @@ import {
   type TurnSent,
 } from "../../lib/agent/conversation"
 import { PROMPT } from "./prompt"
+import { openRoom, openThoughts, shownOf } from "./shown"
 
 export interface Parts {
   stella: Stella
@@ -72,14 +75,16 @@ export interface CallBook {
 const LOOK_FIRST =
   "It may or may not have happened: look before you ask for it again."
 
-const TOOLS: readonly Tool[] = listAll().map(
-  ({ name, description, input, effect }) => ({
-    name,
-    description,
-    input,
-    readOnly: effect === "read",
-  })
-)
+/** What the agent of this tenant may use. `invoke` refuses it all the others. */
+const toolsOf = (viewer: Viewer): readonly Tool[] =>
+  listFor({ viewer, via: "app" }).map(
+    ({ name, description, input, effect }) => ({
+      name,
+      description,
+      input,
+      readOnly: effect === "read",
+    })
+  )
 
 const reported = (text: string): string => `[ktrader: ${text}]`
 
@@ -101,8 +106,18 @@ export const eventLine = (event: ChatSent, place?: Place): string =>
 export async function answerMessage(
   asked: TurnAsked,
   context: Context,
-  { stella, askers, purse, book, soFar, send, signal }: Parts
+  { stella, askers, purse, book, soFar, send: sendNow, signal }: Parts
 ): Promise<void> {
+  const room = openRoom()
+  const thoughts = openThoughts((text) => {
+    if (room.isFull) return
+    room.take(text)
+    sendNow({ type: "thinking", text })
+  })
+  const send = (event: TurnSent): void => {
+    thoughts.end()
+    sendNow(event)
+  }
   const asker = {
     ...context,
     web: openVisit(purse, [
@@ -129,6 +144,7 @@ export async function answerMessage(
     })
     if (refused) return refused
     const answer = await call(name, input, over)
+    if (answer.isUnknown) unknown.add(id)
     await book.end(id, answer)
     return answer
   }
@@ -149,7 +165,13 @@ export async function answerMessage(
         send({ type: "approval", approval: outcome.approval })
       if (name === "chart_draw")
         send({ type: "chart", chart: outcome.value as Chart })
-      return { ok: true, text: forModel(name, outcome) }
+      const shown =
+        name === "chart_draw"
+          ? chartSummary(outcome.value as Chart)
+          : outcome.value
+      const { json, isCut } = shownOf(shown, room.letters)
+      if (isCut) cut.add(json)
+      return { ok: true, text: forModel(name, outcome), shown: json }
     } catch (error) {
       logError(`answering the agent's ${name}`, error)
       const text = "The storage or Kalshi did not answer."
@@ -159,6 +181,12 @@ export async function answerMessage(
     }
   }
 
+  /** When each call of a tool began, by its id. */
+  const began = new Map<string, number>()
+  /** The calls that broke off in the middle, by their id. */
+  const unknown = new Set<string>()
+  /** The outputs that are shown in part. */
+  const cut = new Set<string>()
   const titles = (name: string): string =>
     isCapabilityName(name) ? CAPABILITIES[name].title : name
   const time = `It is ${NEW_YORK.format(context.tools.now())} in New York.`
@@ -174,14 +202,40 @@ export async function answerMessage(
           content: `${asked.message}\n\n${reported(time)}${soFar === null ? "" : `\n\n${reported(soFar)}`}`,
         },
       ],
-      tools: TOOLS,
+      tools: toolsOf(context.viewer),
       callTool,
       emit(event) {
         if (event.type === "tool") {
           const { id, name, state } = event
-          send({ type: "tool", id, title: titles(name), state })
-        } else send(event)
+          const step = { type: "tool", id, title: titles(name), state } as const
+          const now = context.tools.now()
+          if (event.state === "started") {
+            began.set(id, now)
+            const isChange =
+              isCapabilityName(name) && CAPABILITIES[name].effect !== "read"
+            const { json } = shownOf(event.input, room.letters)
+            room.take(json)
+            send({
+              ...step,
+              input: json,
+              ...(isChange && { isChange }),
+            })
+            return
+          }
+          const { text, shown = shownOf(text, room.letters).json } =
+            event.answer
+          room.take(shown)
+          send({
+            ...step,
+            ...(unknown.has(id) && { state: "unknown" }),
+            output: shown,
+            ...(cut.has(shown) && { isCut: true }),
+            ms: now - (began.get(id) ?? now),
+          })
+        } else if (event.type === "thinking") thoughts.add(event.text)
+        else send(event)
       },
+      showsThinking: true,
       signal,
       purse,
     })
@@ -197,7 +251,7 @@ export async function answerMessage(
       text:
         error instanceof StellaError || error instanceof ModelError
           ? error.message
-          : "The agent stopped in the middle. What it did until then is above.",
+          : "K Agent stopped in the middle. What it did until then is above.",
       costUsd: 0,
       models: [],
     })

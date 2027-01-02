@@ -299,7 +299,7 @@ describe("a person who trades the same hour by hand", () => {
     { where: "the strike that the bot buys", strike: 59_900 },
     { where: "another strike", strike: 60_100 },
   ])(
-    "leaves less of the stake to the bot, on $where, and stays out of its trades",
+    "changes no stake of the bot, on $where, and stays out of its trades",
     async ({ strike }) => {
       const { desk, trader } = await started()
       const ticker = strikeAt(strike)
@@ -316,17 +316,17 @@ describe("a person who trades the same hour by hand", () => {
         expect(sent(desk)).toHaveLength(1)
       })
       await settled(desk, trader)
-      // The person paid $9 and a fee of 6.3 cents. $39.23 less the $9 buys this.
-      expect(sent(desk)).toEqual([{ contracts: 30.51, cents: 99 }])
+      // The person paid $9, and a fee of 6.3 cents that the account has less. The stake is $39.23, and all of it is the bot's.
+      expect(sent(desk)).toEqual([{ contracts: 39.59, cents: 99 }])
       expect(desk.held(strikeAt(59_900))).toBe(
-        3_051 + (strike === 59_900 ? 10 * CONTRACT : 0)
+        3_959 + (strike === 59_900 ? 10 * CONTRACT : 0)
       )
 
       for (const one of STRIKES) desk.settle(strikeAt(one), "yes")
       await desk.until(async () => {
         // A cent less the fee on each of its own contracts, and nothing of the person's.
         expect((await desk.status())?.legs?.[0]?.pnl).toBeCloseTo(
-          dollars(30.51 * (0.01 - 0.000693)),
+          dollars(39.59 * (0.01 - 0.000693)),
           -3
         )
       })

@@ -7,7 +7,7 @@ import { at } from "./plain"
 
 const GIVERS: Record<Giver, string> = {
   page: "the owner, on the Bot page",
-  app: "the owner, through the agent in the app",
+  app: "the owner, through K Agent",
   mcp: "another agent, over MCP",
   cli: "the owner or another agent, with the command line",
   http: "a program, over HTTP",
