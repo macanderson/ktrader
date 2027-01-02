@@ -75,6 +75,14 @@ until it holds every book too. Then it does the other. The lake fills what each 
 version that knows a new kind of file before the recorders write it. For this root
 `run.sh apply` takes a saved plan and nothing else, and refuses one that touches both recorders.
 
+**When the first machine goes wrong:** `up.mjs` ends with the reason, and the other machine was not touched and goes on
+recording. What the first one misses the lake takes from the other, so there is time to mend it. To go back, put the commit
+from before into `tape.tf` and run `up.mjs go` again: it makes only the machine anew that runs another commit. A commit from
+before `/health/whole` was there cannot be judged and is refused. For that one, take `live/platform` of the commit on main
+from before the change and replace the one machine with it: `plan -target='aws_instance.tape["a"]' -out=back.plan`, then
+`apply back.plan`. A backlog of the lake does not hold up an upgrade: raw files wait in the bucket, and gaps are filled when
+the lake gets to them.
+
 ## When a recorder is silent
 
 Each of the two recorders of a node, `tape` and `coins`, has two alarms. What follows says 8788 and
