@@ -3,7 +3,7 @@
  * cents and as log-odds, which side waits with more, how deep it is, and which way orders that come and go push it.
  *
  * All of them are null while the book is not known: before it came whole, after a gap until it comes whole again, and for
- * the moment in which the best bid is not below the best ask.
+ * the moment in which the best bid is not below the best ask: one of the two has gone, and its change is on the way.
  */
 import { logit } from "../learning/odds"
 import { CONTRACT, PRICE_ONE } from "../units"
@@ -119,10 +119,11 @@ export function moreBookOf({
       unit: "usual",
       // A better price brings all that waits there and a best price that goes takes all of it, so these sums are the
       // order flow imbalance of Cont, Kukanov and Stoikov (2014).
-      meaning: `Order flow imbalance over the last ${span} s, in contracts a second: what came to the best bid and what went from the best ask, less what went from the best bid and what came to the best ask. What trades ate went, too. Above zero pushes the price up.`,
+      meaning: `Order flow imbalance over the last ${span} s, in contracts a second: what came to the best bid and what went from the best ask, less what went from the best bid and what came to the best ask. What trades ate went, too. Above zero pushes the price up. Null while the best bid is not below the best ask.`,
       raw(view) {
         const flow = view.topFlow(age + span, age)
-        if (!flow) return null
+        // While the book is crossed a half of what happened is missing. Once it is not, both halves are in the sums.
+        if (!flow || !view.top(age)) return null
         const { came, gone } = flow
         const pushed = came.bid - gone.bid - (came.ask - gone.ask)
         return pushed / CONTRACT / span

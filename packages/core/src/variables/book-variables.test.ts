@@ -224,9 +224,14 @@ it("is null, every one of them, whenever the book is not whole", () => {
   expect(isKnown([...some, change(20, "ask", 4_700, -9_900)], 22)).toEqual([])
   // For a moment the best bid is not below the best ask: one of the two has gone.
   const crossed = [...some, change(20, "bid", 4_700, 100)]
-  expect(
-    isKnown(crossed, 22).filter((name) => !name.startsWith("order_flow"))
-  ).toEqual([])
+  expect(isKnown(crossed, 22)).toEqual([])
+  // Its change comes: 1 contract came to the bid and 20 went from the ask, and both count.
+  const settled = [...crossed, change(21.7, "ask", 4_700, -2_000)]
+  expect(isKnown(settled, 22)).toEqual([])
+  expect(valuesAt(settled, 23)).toMatchObject({
+    ...{ book_middle: 4_750, order_flow_imbalance_per_s_5s: (1 + 20) / 5 },
+    ...{ order_flow_imbalance_per_s_1s: 20 },
+  })
 })
 
 describe("no look-ahead", () => {
