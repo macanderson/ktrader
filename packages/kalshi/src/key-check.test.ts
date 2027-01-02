@@ -32,8 +32,8 @@ describe("the check of a key", () => {
       await checkKey({ keyId, privateKey }, ask)
       expect(ask).toHaveBeenCalledOnce()
       const [url, init] = ask.mock.calls[0] ?? []
-      expect(String(url)).toBe(
-        "https://external-api-read.kalshi.com/trade-api/v2/api_keys"
+      expect(url).toEqual(
+        new URL("https://external-api-read.kalshi.com/trade-api/v2/api_keys")
       )
       expect(init?.method ?? "GET").toBe("GET")
       expect(init?.body).toBeUndefined()

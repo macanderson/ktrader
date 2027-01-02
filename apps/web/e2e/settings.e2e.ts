@@ -15,6 +15,7 @@ import {
 const PAGES = [
   { name: "Alerts", path: "/settings/alerts" },
   { name: "Profile", path: "/settings/profile" },
+  { name: "Kalshi", path: "/settings/kalshi" },
   { name: "Agent", path: "/settings/agent" },
   { name: "Appearance", path: "/settings/appearance" },
 ] as const
