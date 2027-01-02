@@ -38,6 +38,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/agent/message/route.ts": () => import("../agent/message/route"),
   "app/api/agent/queue/route.ts": () => import("../agent/queue/route"),
   "app/api/agent/stop/route.ts": () => import("../agent/stop/route"),
+  "app/api/backtest/jobs/route.ts": () => import("../backtest/jobs/route"),
   "app/api/capabilities/[name]/route.ts": () =>
     import("../capabilities/[name]/route"),
   "app/api/mcp/route.ts": () => import("../mcp/route"),
@@ -235,9 +236,10 @@ describe("vercel.json and jobs.json", () => {
     }
   })
 
-  it("gives the two ways in that run a backtest as a job all the time there is", async () => {
+  it("gives the three ways in that run a backtest as a job all the time there is", async () => {
     // The job goes on in the function that answered. `cutOffTs` in `server/capabilities/tools.ts` counts on the same.
     for (const route of [
+      "app/api/backtest/jobs/route.ts",
       "app/api/capabilities/[name]/route.ts",
       "app/api/mcp/route.ts",
     ])

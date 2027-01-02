@@ -42,7 +42,9 @@ import {
 import type { Answer } from "../http"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
+import { readJob, startJob } from "./backtest-jobs"
 import { plainResult } from "./backtests"
+import { yes } from "./handler"
 import { invoke } from "./invoke"
 
 /** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */
@@ -164,10 +166,15 @@ async function openWorker(tools: TestTools): Promise<WorkerLike> {
   return worker
 }
 
-/** The page: its form, its bench and its worker, with the service in place of the routes. */
+/**
+ * The page: its form, its bench and its worker, with the service in place of the routes.
+ *
+ * @param isJob Whether the page hands the test to the server, and only waits for it.
+ */
 async function onThePage(
   tools: TestTools,
-  typed: Partial<Settings>
+  typed: Partial<Settings>,
+  isJob = false
 ): Promise<Outcome> {
   const backtest = ofThePage(tools)
   const setup = await readSetup(backtest)
@@ -181,16 +188,27 @@ async function onThePage(
     if (!one.ok) throw new Error(one.refusal.error)
     return one
   }
-  const worker = await openWorker(tools)
+  const worker = isJob ? null : await openWorker(tools)
+  const context = { viewer: OWNER, tools: { ...tools, backtest } }
+  /** As it comes out of a response. */
+  const sent = async <T>(answer: Promise<Answer<T>>) =>
+    JSON.parse(JSON.stringify(await reply(answer))) as Reply<T>
   const page = createBench({
     setup,
     api: {
+      setup: () => reply(readSetup(backtest).then(yes)),
+      startJob: (request) => sent(startJob(request, context)),
+      readJob: (run) => sent(readJob(run, context)),
       start: (request) => reply(startRun(backtest, request)),
       finish: (run, request) => reply(finishRun(backtest, run, request)),
       commit: (request) => reply(commit(backtest, request)),
     } as Parameters<typeof createBench>[0]["api"],
-    createWorker: () => worker,
+    createWorker: () => {
+      if (!worker) throw new Error("The server runs this test.")
+      return worker
+    },
     origin: () => ORIGIN,
+    wait: () => Promise.all(tools.goingOn),
   })
   const ended = new Promise<Outcome>((resolve, reject) => {
     page.subscribe(() => {
@@ -200,7 +218,10 @@ async function onThePage(
         resolve(outcome)
     })
   })
-  await page.start(asked.request, asked.account)
+  if (asked.request.locked) throw new Error("This is no look.")
+  await (isJob
+    ? page.startOnServer(asked.request, asked.account)
+    : page.start(asked.request, asked.account))
   return ended
 }
 
@@ -301,7 +322,7 @@ it.each(CASES)(
     })
     // And in the engine's own units: what was asked, and what the record keeps of the result.
     expect(run?.end).toMatchObject({ kind: "result" })
-    expect(server.run).toEqual(run)
+    expect(server.run).toEqual({ ...run, onServer: true })
     // Every trade, in the same order: when it was bought and sold, at what price, and what it made.
     expect(inputs).toHaveLength(2)
     const [page = [], program] = inputs.map((input) => replayRun(input).trades)
@@ -313,6 +334,45 @@ it.each(CASES)(
     expect(outcome.result.account?.trades).toBeGreaterThan(50)
     if (sent.firstDay === day(40 + EARLIER))
       expect(outcome.ticket.days).toHaveLength(EARLIER + 30)
+  },
+  60_000
+)
+
+/** JSON has no minus zero. Any other number that gets lost on the way has to fail the test. */
+const withoutMinusZero = <T>(value: T): T =>
+  (typeof value === "number"
+    ? value + 0
+    : Array.isArray(value)
+      ? value.map(withoutMinusZero)
+      : typeof value === "object" && value !== null
+        ? Object.fromEntries(
+            Object.entries(value).map(([key, one]) => [
+              key,
+              withoutMinusZero(one),
+            ])
+          )
+        : value) as T
+
+it.each(CASES)(
+  "shows the same when the page hands the test to the server: $name",
+  async ({ typed }) => {
+    const here = withoutMinusZero(await onThePage(await bench(), typed))
+    const tools = await bench()
+    const there = await onThePage(tools, typed, true)
+    expect(there).toEqual({
+      ...here,
+      ticket: {
+        ...here.ticket,
+        run: {
+          ...here.ticket.run,
+          onServer: true,
+          end: expect.any(Object) as object,
+        },
+      },
+    })
+    expect(there.ticket.run).toEqual(await recorded(tools))
+    expect(there.result.account?.trades).toBeGreaterThan(50)
+    expect(there.checks).toMatchObject({ real: there.result.all })
   },
   60_000
 )

@@ -42,6 +42,7 @@ import { ruleOf } from "../../app/strategies/names"
 import type {
   DatasetView,
   EndReport,
+  PageResult,
   RunTicket,
   SavedRuleView,
 } from "../../lib/backtest/api"
@@ -352,7 +353,16 @@ export function plainResult(
   }
 }
 
-type Asked = Pick<InputOf<"backtest_run">, "account" | "checks" | "asJob">
+type Asked = Pick<InputOf<"backtest_run">, "checks" | "asJob"> & {
+  /** As the engine reads it: `accountOf` of what a program sent, or what the page sent. */
+  account: AccountSettings
+}
+
+/** What a run came to: for a program, and for the page where there is a result. */
+interface CameTo {
+  answer: Answer<object>
+  page?: PageResult
+}
 
 /**
  * Replays a run that the service said yes to, and reports how it ended.
@@ -365,8 +375,8 @@ async function replay(
   { account, checks }: Asked,
   { tools: { backtest } }: Context,
   leftOut: object | null,
-  keepUnchecked: (answer: Answer<object>) => Promise<unknown>
-): Promise<Answer<object>> {
+  keepUnchecked: (one: CameTo) => Promise<unknown>
+): Promise<CameTo> {
   const { run, dataset } = ticket
   /**
    * Whether the record of runs has the end. The run counts without it, so whoever waits gets
@@ -387,8 +397,8 @@ async function replay(
   let problem = "The run ended without a result."
   let checked: Checks | null | undefined = checks ? null : undefined
   /** The answer with what is known of the checks. One entry once there is a result. */
-  const answers: ((known: Checks | null | undefined) => Answer<object>)[] = []
-  await runTicket(ticket, accountOf(account), {
+  const answers: ((known: Checks | null | undefined) => CameTo)[] = []
+  await runTicket(ticket, account, {
     checks,
     async loadDay({ name }) {
       const day = await readDay(backtest, dataset.id, name, run.id)
@@ -402,8 +412,22 @@ async function replay(
       // The result counts from here on, so it is written down before anybody sees it. And before
       // the checks: they take as long again or longer, and being cut off then must not lose it.
       const isSaved = await report(reportOf(message.result))
-      const answerWith = (known: Checks | null | undefined) =>
-        yes({ ...plainResult(ticket, message, known), ...leftOut, isSaved })
+      const { result, bar, noMoney, fewerDays } = message
+      // The looks at order books are left out: a run of a bot can be deleted, and its looks with it.
+      const { offers: _, ...loaded } = ticket
+      const answerWith = (known: Checks | null | undefined): CameTo => ({
+        answer: yes({
+          ...plainResult(ticket, message, known),
+          ...leftOut,
+          isSaved,
+        }),
+        page: {
+          ticket: loaded,
+          ...{ result, bar, noMoney, fewerDays },
+          checks: known ?? null,
+          isSaved,
+        },
+      })
       answers.push(answerWith)
       if (checks) await keepUnchecked(answerWith(null))
     },
@@ -411,7 +435,7 @@ async function replay(
   const [answerWith] = answers
   if (answerWith) return answerWith(checked)
   await report({ kind: "problem", problem })
-  return no(422, "no_result", problem)
+  return { answer: no(422, "no_result", problem) }
 }
 
 /**
@@ -426,14 +450,14 @@ export async function runHere(
 ): Promise<Answer<object>> {
   const { viewer, tools } = context
   const { store } = tools.backtest
-  const { minTradeDollars, maxTradeDollars } = asked.account
-  if (maxTradeDollars !== null && maxTradeDollars < minTradeDollars)
+  const { minTrade, maxTrade } = asked.account.money
+  if (maxTrade !== null && maxTrade < minTrade)
     return no(
       400,
       "bad_sizes",
       "The largest trade is below the smallest one. Raise the one or lower the other."
     )
-  const started = await startRun(tools.backtest, request)
+  const started = await startRun(tools.backtest, request, true)
   if (!started.ok) return started
   const { run, dataset, tried } = started.value
   const about = {
@@ -449,11 +473,15 @@ export async function runHere(
    * when this fails.
    */
   const keep = async (
-    answer: Answer<object> | null,
+    one: CameTo | null,
     now: Partial<Pick<RunAnswer, "cutOffTs" | "isChecking">> = {}
   ): Promise<boolean> => {
     try {
-      await saveAnswer(store, viewer, { ...about, ...now, answer })
+      await saveAnswer(store, viewer, {
+        ...about,
+        ...now,
+        ...(one ?? { answer: null }),
+      })
       return true
     } catch (error) {
       logError("keeping the answer of a backtest", error)
@@ -461,20 +489,20 @@ export async function runHere(
     }
   }
   const work = async (): Promise<Answer<object>> => {
-    let unchecked: Answer<object> | null = null
+    let unchecked: CameTo | null = null
     try {
-      const answer = await replay(
+      const one = await replay(
         started.value,
         asked,
         context,
         leftOut,
-        (one) => {
-          unchecked = one
-          return keep(one, { isChecking: true })
+        (withoutChecks) => {
+          unchecked = withoutChecks
+          return keep(withoutChecks, { isChecking: true })
         }
       )
-      await keep(answer)
-      return answer
+      await keep(one)
+      return one.answer
     } catch (error) {
       // Nobody works on it any more. `readAnswer` says what that means.
       await keep(unchecked, { cutOffTs: tools.now() })
@@ -530,7 +558,7 @@ export const backtestReaders: Pick<
         reaction: reactionOf(input),
         ...period.value,
       },
-      input,
+      { ...input, account: accountOf(input.account) },
       context,
       sealedDaysLeftOut && { sealedDaysLeftOut }
     )

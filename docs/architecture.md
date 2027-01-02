@@ -346,6 +346,13 @@ and compares the results, so an input that is added to the page has to be added 
   new try. The answers are in `backtest/<userId>/answers/<run>.json` (`backtest-answers.ts`).
   The command line waits as long as the function may run (`apps/cli/src/send.ts`). An MCP client
   waits as long as it was set to, so over MCP a long run is a job.
+- **A long test from the page.** "Run on the server" is the same job, asked for by a person:
+  `POST /api/backtest/jobs` starts it and `GET /api/backtest/jobs/<run>` has its result
+  (`backtest-jobs.ts`). It has routes of its own because a capability runs as an agent, for whom
+  sealed days are left out. The whole result lies as `page` in the answer of the run, and only the
+  page gets that part. It holds no looks at order books: they are read again each time, so those of
+  a deleted run do not come back. A run with `onServer` in the record can be opened under "Rules
+  tried", one of an agent too. A look at the locked weeks is no job.
 - **The checks.** They come after the result and take as long again or longer. The result is in the
   record, and the answer without the checks is kept, before they begin (`runTicket` waits for
   that). A run that is cut off during them loses only them.
