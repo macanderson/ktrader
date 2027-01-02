@@ -4,10 +4,10 @@
  *
  * It holds a `createSeconds` and what that needs: the saved tallies of each series and index, which
  * are read before an asset is let in and again before the next day needs them. Only events of assets
- * that are let in reach it. The leading indexes are let in like any other, wanted or not. An asset
- * whose day lacks a tally is left out before the runner asks for its past, so that it comes back
- * without a new runner: a runner keeps the past that it asked for all day. It throws nothing: a runner that fails is dropped and made anew with the next
- * market, and `why` says what is in the way.
+ * that are let in reach it, leading indexes among them, wanted or not. An asset whose day lacks a
+ * tally is left out before the runner asks for its past, so that it comes back without a new runner:
+ * a runner keeps the past that it asked for all day. It throws nothing: a runner that fails is
+ * dropped and made anew with the next market, and `why` says what is in the way.
  *
  * The parts, in this order: `RunnerOptions` and the times, then `VariablesRunner` with `want`,
  * `hear`, `advance` (reads, admission, days), `why`, `unheard` and `latest`, and what fails.
