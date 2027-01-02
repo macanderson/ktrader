@@ -1028,7 +1028,12 @@ no limit and no gate.
 - _Signals_: `startMarket` replays the saved minute bars for each published strategy, and each order
   that opens a position is a signal, at one contract and after fees. What the bot wrote down and the
   bars did not show counts too. Each signal is taken or has one cause. `causes.ts` maps every outcome of a turn
-  to a cause, and a new outcome does not compile until it is there.
+  to a cause, and a new outcome does not compile until it is there. Of a bid and the order for the rest the last one
+  that left says why, and an order that was turned down goes by that (`causeOfLine`).
+- _Too slow_: the price was too old, the order came when the offer was gone or its own time was over, or the bot did
+  not get it out in time. `orderDelays` has the middle and the slowest tenth of these orders beside those of each
+  order that bought, from the same `times` as `bot_delays`. An order that never left has no times and is in
+  neither. Where both took as long, the seconds alone do not explain the miss.
 - _Turns_: the signal log has only the turns that wanted an order, so the bot keeps the rest in
   `turns/<hour>.json` (`apps/bot/src/turn-log.ts`), about once a minute, and no trade waits for it. For
   a bot from before that, a signal that is not in its log is `filtered_out` and counted in `assumed`.
