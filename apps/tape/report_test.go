@@ -77,3 +77,28 @@ func TestABucketThatTakesNothingShowsInHealth(t *testing.T) {
 		}
 	}
 }
+
+// The upgrade of one node waits for this of the other.
+func TestThePageSaysWhichConnectionsLackBooks(t *testing.T) {
+	trades, books := newLine("trades", credentials{}, &pacer{}), newLine("books-00", credentials{}, &pacer{})
+	trades.stats.connected.Store(true)
+	books.stats.connected.Store(true)
+	books.follow("A")
+	page := func() []string { return look(settings{}, time.Now(), []*line{trades, books}, &store{}).Lacking }
+	if got := page(); !slices.Equal(got, []string{"books-00"}) {
+		t.Errorf("before every book is there: %v lack some, wanted books-00", got)
+	}
+	books.whole = true
+	if got := page(); len(got) != 0 {
+		t.Errorf("with every book: %v lack some", got)
+	}
+	trades.stats.channelsRefused.Store(1)
+	if got := page(); !slices.Equal(got, []string{"trades"}) {
+		t.Errorf("with a channel that Kalshi does not give: %v, wanted trades", got)
+	}
+	trades.stats.channelsRefused.Store(0)
+	trades.stats.connected.Store(false)
+	if got := page(); !slices.Equal(got, []string{"trades"}) {
+		t.Errorf("with a connection down: %v, wanted trades", got)
+	}
+}

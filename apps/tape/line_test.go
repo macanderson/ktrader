@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -334,4 +335,94 @@ func TestEveryChannelAndEveryBookHasAConnection(t *testing.T) {
 	if _, follows := of.books.want["A"]; follows {
 		t.Fatal("an ended market is still followed")
 	}
+}
+
+// The lake fills a break from the other node up to this note, so it may not come before every book is asked for.
+func TestALineSaysOnceWhenItHasEveryBook(t *testing.T) {
+	l := newLine("books-00", credentials{}, &pacer{})
+	var unlisted atomic.Int32
+	unlisted.Store(1)
+	l.unlisted, l.lackingEvery, l.settle = &unlisted, 10*time.Millisecond, 0
+	l.follow("A", "B")
+	f, stop := start(t, l)
+	whole := func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.whole }
+	c := f.next()
+	want(t, c, "subscribe", "", "A", "B")
+	f.subscribed(c)
+	f.heard(l)
+	until(t, func() bool { return l.stats.have.Load() == 2 })
+	if whole() || l.isWhole() {
+		t.Error("the line says it has every book while a list of markets has not been read")
+	}
+	until(t, func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return time.Since(l.lacked) < time.Second && !l.lacked.IsZero()
+	})
+	time.Sleep(20 * time.Millisecond)
+	l.follow("C")
+	c = f.next()
+	unlisted.Store(0)
+	if whole() {
+		t.Error("the line says it has every book while it waits for one")
+	}
+	f.ok(c)
+	until(t, whole)
+	l.follow("D")
+	f.ok(f.next())
+	until(t, func() bool { return l.stats.have.Load() == 4 })
+	said := 0
+	tape := stop()
+	lacks := func(line string) bool { return strings.Contains(line, `"event":"lacking"`) }
+	first := slices.IndexFunc(tape, lacks)
+	if first < 0 || !strings.Contains(tape[first], `"lists_unread":1`) {
+		t.Error("the tape does not say that books were missing and a list was not read")
+	}
+	after := slices.IndexFunc(tape, func(line string) bool { return strings.Contains(line, `"event":"whole"`) })
+	if slices.ContainsFunc(tape[after+1:], lacks) {
+		t.Error("a line that had every book says it lacks some")
+	}
+	for _, line := range tape {
+		if strings.Contains(line, `"event":"whole"`) {
+			said++
+			if !strings.Contains(line, `"markets":3`) {
+				t.Errorf("the note says %s, wanted 3 markets", line)
+			}
+		}
+	}
+	if said != 1 {
+		t.Errorf("said %d times for one connection, wanted once", said)
+	}
+}
+
+// Kalshi's ok comes before the books, and after a gap each book is wrong until it came again. Nobody may restart the other node then.
+func TestALineIsNotWholeBeforeItsBooksCameNorAfterAGap(t *testing.T) {
+	l := newLine("books-00", credentials{}, &pacer{})
+	l.settle = time.Hour
+	l.follow("A")
+	f, stop := start(t, l)
+	defer stop()
+	f.subscribed(f.next())
+	until(t, func() bool { l.mu.Lock(); defer l.mu.Unlock(); return !l.askedAll.IsZero() })
+	if l.isWhole() {
+		t.Error("whole as soon as the books were asked for")
+	}
+	l.mu.Lock()
+	l.settle = 0
+	l.mu.Unlock()
+	until(t, l.isWhole)
+	l.mu.Lock()
+	l.settle = time.Hour
+	l.mu.Unlock()
+	f.say(`{"type":"orderbook_delta","sid":7,"seq":1,"msg":{"market_ticker":"A"}}`)
+	f.say(`{"type":"orderbook_delta","sid":7,"seq":5,"msg":{"market_ticker":"A"}}`)
+	until(t, func() bool { return l.stats.missed.Load() == 3 })
+	want(t, f.next(), "update_subscription", "get_snapshot", "A")
+	if l.isWhole() {
+		t.Error("whole with a book that lacks messages")
+	}
+	l.mu.Lock()
+	l.settle = 0
+	l.mu.Unlock()
+	until(t, l.isWhole)
 }

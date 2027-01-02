@@ -1,7 +1,7 @@
 // `tape coins` records what the price sources say in public: every change of the order book and every trade
-// of each pair on Kraken and Bitstamp. Coins, currencies, gold, and the stocks and funds that Kraken lists as
-// tokens. No key, reads only. It shares the files and the bucket code with the recorder of Kalshi and runs on
-// a machine of its own. README.md, "The coins".
+// of each pair on Kraken, Bitstamp and Coinbase (coinbase.go). Coins, currencies, gold, and the stocks and funds that Kraken lists as
+// tokens. No key, reads only. It shares the files and the bucket code with the recorder of Kalshi, and can
+// run beside it on the same machine. README.md, "The coins".
 //
 // The parts, in this order: `source` (one connection, one stream) and what Kraken and Bitstamp want to
 // hear. `run` and `connect`. `heed` and the pairs that an exchange refuses. The whole book over REST.
@@ -75,6 +75,10 @@ type source struct {
 	// In every frame that has an order, for an exchange whose heartbeat does not say that orders still come.
 	// Empty: it does (`watchOrders`).
 	orders string
+	// What has to come within `owedWithin` of connecting and of each `again`, for an exchange that does not say when it
+	// refuses: text that stands near the start of a whole book and of nothing else. Empty: nothing.
+	owed       []string
+	owedWithin time.Duration
 	// Runs at every full hour. Tests strike the hour themselves.
 	hour func(ctx context.Context, run func())
 	// Shared by all connections to one exchange, each with a rank of its own: the lowest goes first.
@@ -282,10 +286,18 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		}
 		return nil
 	}
+	// When the book was asked for that has not come. 0: none is owed.
+	var owedSince atomic.Int64
+	owe := func() {
+		if len(s.owed) > 0 {
+			owedSince.Store(time.Now().UnixNano())
+		}
+	}
 	s.mu.Lock()
 	s.held, s.trading, s.refused = wanted, nil, map[string]string{}
 	s.order, s.orderAt = nil, time.Now()
 	s.mu.Unlock()
+	owe()
 	if err := say(s.subscribe(wanted)); err != nil {
 		return err
 	}
@@ -296,6 +308,7 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		defer asking.Unlock()
 		held, trading, wanted := pairs()
 		if s.again != nil && (s.pairs == nil || len(wanted) > 0) {
+			owe()
 			if say(s.again(held, trading, wanted)) != nil {
 				conn.CloseNow()
 			}
@@ -329,6 +342,18 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			}
 		})
 	}
+	if len(s.owed) > 0 {
+		workers.Go(func() {
+			for sleep(ctx, min(time.Second, s.owedWithin/4)) {
+				if since := owedSince.Load(); since > 0 && time.Since(time.Unix(0, since)) > s.owedWithin {
+					s.refusal.Store("no book came")
+					giveUp(fmt.Errorf("no %s within %s: the exchange may not know the pair", strings.Join(s.owed, " with "), s.owedWithin))
+					return
+				}
+			}
+		})
+	}
+	came := len(s.owed) == 0
 	if s.orders != "" {
 		for _, pair := range wanted {
 			workers.Go(func() {
@@ -363,6 +388,10 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			s.order, s.orderAt, s.orderless = data, time.Now(), ""
 			s.mu.Unlock()
 		}
+		if owedSince.Load() > 0 && s.isOwed(data) {
+			came = true
+			owedSince.Store(0)
+		}
 		why, pair, leave := heed(data)
 		if pair != "" {
 			leave = s.refuse(pair, why)
@@ -377,11 +406,17 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			return errors.New(why)
 		}
 		// A refusal comes within a second. Until then nothing says that this connection is good.
-		if at-began.UnixNano() > int64(s.settling) {
+		if came && at-began.UnixNano() > int64(s.settling) {
 			s.refusal.Store("")
 			s.stats.connected.Store(true)
 		}
 	}
+}
+
+// isOwed is true for a whole book. Only the start of it is read: a book has megabytes.
+func (s *source) isOwed(data []byte) bool {
+	head := data[:min(len(data), 500)]
+	return !slices.ContainsFunc(s.owed, func(part string) bool { return !bytes.Contains(head, []byte(part)) })
 }
 
 // nextHour says which pairs have a book on this connection, which have their trades on it, and which are
@@ -455,15 +490,19 @@ func (s *source) missing() (all []string) {
 // subscribe, so that the others of its connection go on. leave: connect again.
 func heed(data []byte) (why, pair string, leave bool) {
 	// Nearly every message is a price, and none of those is this short.
-	if len(data) > 2000 || !(bytes.Contains(data, []byte(`"success":false`)) || bytes.Contains(data, []byte(`"bts:error"`)) || bytes.Contains(data, []byte(`"bts:request_reconnect"`))) {
+	if len(data) > 2000 || !(bytes.Contains(data, []byte(`"success":false`)) || bytes.Contains(data, []byte(`"bts:error"`)) || bytes.Contains(data, []byte(`"bts:request_reconnect"`)) || bytes.HasPrefix(data, []byte(`{"type":"error"`))) {
 		return "", "", false
 	}
 	var said struct {
-		Event  string `json:"event"`
-		Error  string `json:"error"`
-		Method string `json:"method"`
-		Symbol string `json:"symbol"`
-		Data   struct {
+		// Coinbase: `{"type":"error","message":…,"reason":…}`. It holds one pair a connection.
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Reason  string `json:"reason"`
+		Event   string `json:"event"`
+		Error   string `json:"error"`
+		Method  string `json:"method"`
+		Symbol  string `json:"symbol"`
+		Data    struct {
 			Message string `json:"message"`
 		} `json:"data"`
 	}
@@ -472,6 +511,9 @@ func heed(data []byte) (why, pair string, leave bool) {
 	}
 	if said.Event == "bts:request_reconnect" {
 		return "the exchange asked for a new connection", "", true
+	}
+	if said.Type == "error" {
+		return strings.TrimSpace("refused: " + said.Message + " " + said.Reason), "", true
 	}
 	why = "refused: " + said.Error + said.Data.Message
 	// Seen on Kraken: these two say that the connection holds something else than the recorder thinks, and
@@ -687,10 +729,14 @@ func followTokens(ctx context.Context, set coinSettings, address string) *tokenL
 
 type coinSettings struct {
 	bucket, region, dir string
+	// This recorder among those that write the same. Empty: it is the only one, and its keys have no `node=`.
+	node string
 	// Pairs as Kraken's WebSocket v2 spells them: BTC/USD, USD/JPY, DOGE/USD and not XDG/USD.
 	kraken []string
 	// Pairs as Bitstamp spells them: btcusd, eurusd.
 	bitstamp []string
+	// Products as Coinbase spells them: BTC-USD on its Exchange, BIP-20DEC30-CDE among its futures.
+	coinbase, coinbaseFutures []string
 	// How many connections share all the stocks and funds that Kraken lists as tokens. 0: none of them.
 	tokenConnections int
 	port             int
@@ -699,6 +745,7 @@ type coinSettings struct {
 var (
 	krakenPair   = regexp.MustCompile(`^[A-Za-z0-9.]+/[A-Z0-9]+$`)
 	bitstampPair = regexp.MustCompile(`^[a-z0-9]+$`)
+	nodeName     = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
 )
 
 func readCoinSettings(env func(string) string) (coinSettings, error) {
@@ -707,6 +754,16 @@ func readCoinSettings(env func(string) string) (coinSettings, error) {
 		if value == "" {
 			return s, fmt.Errorf("%s is missing", name)
 		}
+	}
+	if s.node = env("TAPE_NODE"); !nodeName.MatchString(s.node) {
+		return s, fmt.Errorf("TAPE_NODE is %q, want letters and digits", s.node)
+	}
+	if text := env("TAPE_HEALTH_PORT"); text != "" {
+		port, err := strconv.Atoi(text)
+		if err != nil || port < 1 || port > 65535 {
+			return s, fmt.Errorf("TAPE_HEALTH_PORT is %q, want a number from 1 to 65535", text)
+		}
+		s.port = port
 	}
 	if env("TAPE_COINS") != "" {
 		return s, errors.New("TAPE_COINS is no setting any more: name the pairs in TAPE_KRAKEN_PAIRS (BTC/USD,USD/JPY) and TAPE_BITSTAMP_PAIRS (btcusd,eurusd)")
@@ -737,13 +794,19 @@ func readCoinSettings(env func(string) string) (coinSettings, error) {
 	if s.bitstamp, err = list("TAPE_BITSTAMP_PAIRS", bitstampPair, strings.ToLower, bitstampName); err != nil {
 		return s, err
 	}
+	if s.coinbase, err = list("TAPE_COINBASE_PAIRS", coinbasePair, strings.ToUpper, coinbaseName); err != nil {
+		return s, err
+	}
+	if s.coinbaseFutures, err = list("TAPE_COINBASE_FUTURES", coinbaseFuture, strings.ToUpper, coinbaseName); err != nil {
+		return s, err
+	}
 	if text := env("TAPE_KRAKEN_TOKEN_CONNECTIONS"); text != "" {
 		if s.tokenConnections, err = strconv.Atoi(text); err != nil || s.tokenConnections < 0 || s.tokenConnections > 99 {
 			return s, fmt.Errorf("TAPE_KRAKEN_TOKEN_CONNECTIONS is %q, want a number from 0 to 99", text)
 		}
 	}
-	if len(s.kraken)+len(s.bitstamp)+s.tokenConnections == 0 {
-		return s, errors.New("nothing to record: name pairs in TAPE_KRAKEN_PAIRS (BTC/USD,USD/JPY) or TAPE_BITSTAMP_PAIRS (btcusd,eurusd), or set TAPE_KRAKEN_TOKEN_CONNECTIONS")
+	if len(s.kraken)+len(s.bitstamp)+len(s.coinbase)+len(s.coinbaseFutures)+s.tokenConnections == 0 {
+		return s, errors.New("nothing to record: name pairs in TAPE_KRAKEN_PAIRS (BTC/USD,USD/JPY) or TAPE_BITSTAMP_PAIRS (btcusd,eurusd) or TAPE_COINBASE_PAIRS (BTC-USD), or set TAPE_KRAKEN_TOKEN_CONNECTIONS")
 	}
 	return s, nil
 }
@@ -766,13 +829,28 @@ func coinSources(set coinSettings, tokens *tokenList) (all []*source) {
 	for _, pair := range set.bitstamp {
 		bitstamp = append(bitstamp, bitstampSource(pair))
 	}
-	for _, exchange := range [][]*source{all, bitstamp} {
+	var coinbase, futures []*source
+	for _, product := range set.coinbase {
+		coinbase = append(coinbase, coinbaseSource(product))
+	}
+	for _, product := range set.coinbaseFutures {
+		futures = append(futures, coinbaseFutureSource(product))
+	}
+	for _, exchange := range [][]*source{all, bitstamp, coinbase, futures} {
 		gate := newDialGate(len(exchange))
 		for rank, s := range exchange {
 			s.gate, s.rank = gate, rank
 		}
 	}
-	return append(all, bitstamp...)
+	return slices.Concat(all, bitstamp, coinbase, futures)
+}
+
+// prefix is where the files go. apps/lake/sources.go reads both forms.
+func (s coinSettings) prefix() string {
+	if s.node == "" {
+		return "live/v1/"
+	}
+	return "live/v1/node=" + s.node + "/"
 }
 
 func recordCoins(set coinSettings) error {
@@ -786,7 +864,7 @@ func recordCoins(set coinSettings) error {
 	if err != nil {
 		return err
 	}
-	bucket := &store{client: s3.NewFromConfig(aws), bucket: set.bucket, dir: set.dir, prefix: "live/v1/", queue: make(chan string, 1<<16)}
+	bucket := &store{client: s3.NewFromConfig(aws), bucket: set.bucket, dir: set.dir, prefix: set.prefix(), queue: make(chan string, 1<<16)}
 	// The last files are sent after ctx has ended.
 	sending, giveUp := context.WithCancel(context.Background())
 	defer giveUp()
@@ -799,12 +877,17 @@ func recordCoins(set coinSettings) error {
 	}
 	tokens := followTokens(ctx, set, krakenTokensURL)
 	sources := coinSources(set, tokens)
+	clock := watchClock(ctx, chronyAddress, clockEvery)
 	var running sync.WaitGroup
 	broken := make(chan error, len(sources))
-	for _, s := range sources {
+	for i, s := range sources {
 		running.Go(func() { s.run(ctx) })
 		running.Go(func() {
-			if err := drain(s.frames, &tapeWriter{dir: set.dir, stream: s.name, closed: bucket.add}); err != nil {
+			w := &tapeWriter{dir: set.dir, stream: s.name, closed: bucket.add}
+			if i == 0 {
+				w.notes = clock
+			}
+			if err := drain(s.frames, w); err != nil {
 				broken <- fmt.Errorf("%s cannot be written: %w", s.name, err)
 				stop()
 				// Keeps the source from hanging on a full queue while it ends.
@@ -832,19 +915,25 @@ func recordCoins(set coinSettings) error {
 // something is lost. `/health/complete` is 503 while `complete` is false: the connections record, but not
 // every pair: an exchange refuses one, a whole book does not come, or Kraken's list of tokens cannot be read.
 type coinHealth struct {
-	OK       bool         `json:"ok"`
-	Problems []string     `json:"problems"`
-	Complete bool         `json:"complete"`
-	Missing  []string     `json:"missing"`
-	Waiting  int64        `json:"filesWaiting"`
-	Sent     int64        `json:"filesSent"`
-	Stored   int64        `json:"bytesStored"`
-	Lines    []lineReport `json:"lines"`
+	OK       bool     `json:"ok"`
+	Problems []string `json:"problems"`
+	Complete bool     `json:"complete"`
+	Missing  []string `json:"missing"`
+	// The connections that have not given what they begin with. For `/health/whole`: the upgrade of the other machine waits for it.
+	Lacking []string     `json:"lacking"`
+	Waiting int64        `json:"filesWaiting"`
+	Sent    int64        `json:"filesSent"`
+	Stored  int64        `json:"bytesStored"`
+	Lines   []lineReport `json:"lines"`
 }
+
+// settledAfter: every exchange sends its whole books within seconds of a subscription, and a minute is the longest that
+// a pair of Kraken's tokens waits for its turn.
+const settledAfter = 3 * time.Minute
 
 // lookAtCoins: `tokens` is nil when no token is wanted.
 func lookAtCoins(now, started time.Time, sources []*source, tokens *tokenList, waiting, took int64) coinHealth {
-	h := coinHealth{Problems: []string{}, Missing: []string{}, Waiting: waiting}
+	h := coinHealth{Problems: []string{}, Missing: []string{}, Lacking: []string{}, Waiting: waiting}
 	if tokens != nil {
 		switch pairs, why := tokens.state(); {
 		case pairs == 0:
@@ -874,6 +963,10 @@ func lookAtCoins(now, started time.Time, sources []*source, tokens *tokenList, w
 			if age := now.Sub(since); age > bookWithin {
 				h.Problems = append(h.Problems, fmt.Sprintf("%s has had no full book for %d minutes", s.name, int(age.Minutes())))
 			}
+		}
+		// A pair that is refused stands in `missing`. It holds up no upgrade, or nobody could take it out of the list.
+		if (s.pairs == nil || len(wanted) > 0) && (!r.Connected || now.Sub(started) < settledAfter || s.stats.heard.Load() == 0 || s.book != nil && s.booked.Load() == 0) {
+			h.Lacking = append(h.Lacking, s.name)
 		}
 		h.Missing = append(h.Missing, missing...)
 		h.Lines = append(h.Lines, r)
@@ -909,6 +1002,7 @@ func reportCoins(ctx context.Context, set coinSettings, sources []*source, token
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", page(func(h coinHealth) bool { return h.OK }))
 	mux.HandleFunc("GET /health/complete", page(func(h coinHealth) bool { return h.Complete }))
+	mux.HandleFunc("GET /health/whole", page(func(h coinHealth) bool { return h.OK && len(h.Lacking) == 0 }))
 	server := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", set.port), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && ctx.Err() == nil {
