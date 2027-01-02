@@ -932,6 +932,8 @@ export async function readEverything(
     unnamed(hash, `run:${newestRun}`, rule)
   for (const [hash, { id, rule }] of backtests)
     unnamed(hash, `trial:${id}`, rule)
+  const onPaper = heldBy(readings.paper)
+  const withMoney = heldBy(readings.real)
   const evidence: ProposalEvidence | null =
     days &&
     ((from, to, series) => {
@@ -945,8 +947,6 @@ export async function readEverything(
           : "too_old"
       return recentPair(one, other, now)
     })
-  const onPaper = heldBy(readings.paper)
-  const withMoney = heldBy(readings.real)
   return {
     strategies,
     own,

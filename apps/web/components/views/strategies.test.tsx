@@ -332,6 +332,22 @@ describe("why nothing is proposed for a bot", () => {
     expect(noProposals.filter(({ side }) => side === "paper")).toEqual([])
   })
 
+  it("leaves the line out while the backend is still on the version before", async () => {
+    await followed([ON_DUTY.id, BETTER.id])
+    await onDuty(["eth", ON_DUTY.rule, "KXETH15M"])
+    const [paper, real] = await Promise.all([
+      tools.bot("paper"),
+      tools.bot("real"),
+    ])
+    const { noProposals, ...older } = await readStrategiesPage({ paper, real })
+    expect(noProposals).not.toEqual([])
+    const page = renderToStaticMarkup(
+      <StrategiesView {...(older as Parameters<typeof StrategiesView>[0])} />
+    )
+    expect(page).not.toContain("Bots without a suggestion")
+    expect(page).toContain("Ethereum")
+  })
+
   it("keeps what has to be done in sight beside other reasons", async () => {
     await followed([ON_DUTY.id, BETTER.id])
     await onDuty(
