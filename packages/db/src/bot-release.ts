@@ -48,7 +48,11 @@ const isPicksOn = shape<PicksOn>({
   real: orMissing(isText),
 })
 
-const isVersion = shape<BotVersion>({ commit: isCommit, ts: isMoment })
+const isVersion = shape<BotVersion>({
+  commit: isCommit,
+  ts: isMoment,
+  package: orMissing(isText),
+})
 
 const isRelease = shape<BotRelease>({
   checkedTs: isMoment,
@@ -57,6 +61,7 @@ const isRelease = shape<BotRelease>({
     shape<ReadyVersion>({
       commit: isCommit,
       ts: isMoment,
+      package: orMissing(isText),
       readyTs: isMoment,
       changes: listOf(isText),
       count: isCount,
@@ -69,6 +74,7 @@ const isRelease = shape<BotRelease>({
     shape<BotMove>({
       id: isId,
       commit: isCommit,
+      package: orMissing(orNull(isText)),
       strategies: isStrategyPicks,
       onPlan: orMissing(isPicksOn),
       askedTs: isMoment,

@@ -74,6 +74,28 @@ class OwnParametersOnly(unittest.TestCase):
             self.assertRegex(script, rf"(?m)^PARAMETERS=/ktrader/{app}$")
 
 
+class PrivateImage(unittest.TestCase):
+    """A server that the bot runs on may fetch its private image, and do nothing else with a registry."""
+
+    def test_it_reads_one_repository_and_pushes_nothing(self):
+        repository = {"Sub": "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/ktrader/bot"}
+        for app in RUNS_ON:
+            with self.subTest(app):
+                resources = stack(app)["Resources"]
+                self.assertEqual(resources["PrivateImage"]["Properties"]["Roles"], [{"Ref": "Role"}])
+                policies = [*statements(stack(app))]
+                for one in resources.values():
+                    if one["Type"] == "AWS::IAM::Policy":
+                        policies += one["Properties"]["PolicyDocument"]["Statement"]
+                rules = [one for one in policies if any(a.startswith("ecr:") for a in as_list(one["Action"]))]
+                self.assertEqual([one["Resource"] for one in rules], ["*", repository])
+                self.assertEqual(rules[0]["Action"], "ecr:GetAuthorizationToken")
+                self.assertEqual(
+                    set(rules[1]["Action"]),
+                    {"ecr:BatchGetImage", "ecr:DescribeImages", "ecr:GetDownloadUrlForLayer"},
+                )
+
+
 class HeartbeatAlarm(unittest.TestCase):
     """The bot can run on either server, so both stacks can raise the alarm."""
 

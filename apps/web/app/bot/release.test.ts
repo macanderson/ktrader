@@ -190,3 +190,45 @@ describe("the press that moves both bots", () => {
       expect(pressed(strategies, plans)).toEqual({ real: "not-told" })
   })
 })
+
+describe("a version with the private package", () => {
+  const withIt = release({
+    ready: {
+      ...CURRENT,
+      package: "0.2.0",
+      readyTs: NOW,
+      changes: [],
+      count: 0,
+    },
+  })
+
+  it("is told apart from the one of the same commit without it", () => {
+    expect(said(withIt)).toBe(
+      "A new version is ready. It has version 0.2.0 of the private package. Both bots trade on with the old one until you move them."
+    )
+    expect(versionWords({ ...CURRENT, package: "0.2.0" })).toMatch(
+      /^bbbbbbb from .*, package 0\.2\.0$/
+    )
+  })
+
+  it("is named by the press that moves to it", () => {
+    const keep = { paper: null, real: null }
+    expect(moveTo(NEW.commit, keep)).not.toHaveProperty("package")
+    expect(
+      moveTo(CURRENT.commit, keep, {}, { package: "0.2.0" })
+    ).toMatchObject({ commit: CURRENT.commit, package: "0.2.0" })
+  })
+
+  it("does not call a failed move to another package of the commit the same", () => {
+    const failed = move({
+      commit: CURRENT.commit,
+      package: "0.1.0",
+      state: "failed",
+    })
+    const button = (package_: string) =>
+      releaseNews({ ...withIt, move: { ...failed, package: package_ } }, NOW)
+        ?.button
+    expect(button("0.2.0")).toBe("Try again")
+    expect(button("0.1.0")).toBe("See what is new")
+  })
+})
