@@ -39,7 +39,7 @@ import type {
 } from "@ktrader/db"
 import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import type { MarketEvent } from "@ktrader/core/variables/events"
-import { seriesOf, upDownOfTicker } from "@ktrader/kalshi/coins"
+import { seriesOf, upDownOf, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 import { DEMO_HOSTS, LIVE_HOSTS } from "@ktrader/kalshi/hosts"
 import type { IndexListOptions } from "@ktrader/kalshi/index-list"
@@ -94,6 +94,8 @@ import { nightNews } from "./nights"
 import { OrderNotes } from "./order-notes"
 import { OrderTimes, timesWords } from "./order-times"
 import type { OrderClock } from "./order-times"
+import { PackageOdds } from "./package-odds"
+import type { PackageWire } from "./package-odds"
 import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import { kalshiAccountOf } from "./saved"
@@ -164,6 +166,8 @@ export interface BotClients {
   signals: Pick<NodeJS.EventEmitter, "on">
   /** Starts a process that learns once in place of the web app: see `self-learning.ts`. The first thread calls it for all. Without it no bot of this process ever learns. */
   startSelfLearning?: (order: SelfLearningOrder) => SelfLearningProcess
+  /** Opens the way to the thread with the packages of contract types: see `package-odds.ts`. Called once a rule of this thread wants their odds, and never before. Left out, such a rule has none. */
+  packageWire?: () => PackageWire
   /** Takes one line of the log. Standard output unless told otherwise. */
   write?: (line: string) => void
 }
@@ -525,6 +529,9 @@ export async function runBot(
           wake()
         }
     }
+    /** Null while no rule of this thread has asked a package for odds: then nothing of it exists here. */
+    let packageOdds: PackageOdds | null = null
+    const { packageWire } = clients
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -546,6 +553,7 @@ export async function runBot(
         }),
       onIndex: (event) => {
         orderTimes.hear(event, clock.now())
+        packageOdds?.hear(event)
       },
       // Every connection, not only the home coin's that the listeners hear of.
       onHealth: (series, feeds) => {
@@ -619,15 +627,18 @@ export async function runBot(
       }
       await Promise.all([
         // Each coin's odds rest on its own last hours, and each series on what was learned about it.
-        ...desk.followed().map(({ series, coin }) =>
-          read(
-            tellOf(`${coin.name}'s last hours`),
-            clients.readMinutes(now, coin).then((history) => {
-              const { closes } = history
-              if (closes.length > 0) desk.addCloses(series, closes)
-              return hoursNews(history, coin, now)
-            })
-          )
+        // Not for a series of `PACKAGE_SERIES`: Kalshi draws no such chart, and no odds of ours rest on one.
+        ...desk.followed().flatMap(({ series, coin }) =>
+          upDownOf(series) === null
+            ? []
+            : read(
+                tellOf(`${coin.name}'s last hours`),
+                clients.readMinutes(now, coin).then((history) => {
+                  const { closes } = history
+                  if (closes.length > 0) desk.addCloses(series, closes)
+                  return hoursNews(history, coin, now)
+                })
+              )
         ),
         read(
           tellOfInputs.learned,
@@ -770,6 +781,14 @@ export async function runBot(
         shiftEndsTs,
         // The trader sees every contract that is listed, and asks for itself whether it may open anything there: what it holds it sells either way.
         engine: { view: desk.viewDespiteProblem },
+        ...(packageWire && {
+          packageOdds: (view, modelVersion) => {
+            packageOdds ??= new PackageOdds(packageWire(), randomUUID())
+            return packageOdds.oddsOf(view, modelVersion, () => {
+              bots.get(bot.id)?.wake()
+            })
+          },
+        }),
         learnedThrough: (series, numbers) =>
           learnedThrough[numbers ?? "usual"][series],
         seriesProblem: (series, now) =>

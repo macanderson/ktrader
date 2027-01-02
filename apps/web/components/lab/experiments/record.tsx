@@ -13,8 +13,9 @@ import {
 import Link from "next/link"
 import * as React from "react"
 
+import { labStrategyPath } from "@/lib/lab/address"
 import { experimentPath } from "@/lib/lab/experiments/address"
-import { daysWords } from "@/lib/lab/experiments/words"
+import { daysWords, ROLE_WORDS } from "@/lib/lab/experiments/words"
 import {
   barWords,
   dayWords,
@@ -221,6 +222,37 @@ export function ReadingsPart({
           </li>
         ))}
       </ol>
+    </section>
+  )
+}
+
+/** The versions that it tests, that came out of it or that it speaks against. */
+export function StrategiesPart({
+  experiment: { strategies = [] },
+  isPractice,
+}: {
+  experiment: WholeExperiment
+  isPractice: boolean
+}) {
+  if (strategies.length === 0) return null
+  return (
+    <section>
+      <h3 className="font-semibold">Strategy versions</h3>
+      <ul className="mt-1 grid gap-1 text-ui">
+        {strategies.map(({ versionId, role }) => (
+          <li key={`${versionId} ${role}`} className="break-words tabular-nums">
+            <Link
+              href={labStrategyPath(versionId.split("@")[0] ?? "", isPractice)}
+              className="rounded-md underline underline-offset-4 touch-target"
+            >
+              {versionId}
+            </Link>
+            {role !== null && (
+              <span className="text-muted-foreground"> {ROLE_WORDS[role]}</span>
+            )}
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }

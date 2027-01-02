@@ -67,8 +67,9 @@
  * changed since any day.
  *
  * How long a candidate needs: `roundsToSee(edge above its line, spread, its bar)` in
- * evidence.ts. A candidate that is far past that without its bar can be dropped. That
- * costs nothing: a test may stop at any time.
+ * evidence.ts. One that has not reached its bar on a day that was fixed at its entry is
+ * dropped (`dropOverdue` in candidate-judge.ts). That costs nothing: a test may stop at
+ * any time.
  *
  * Not the same as `packages/core/src/tries.ts`. That one counts the tries of a backtest
  * on days that already exist, and asks more of the best of them. It is the screen

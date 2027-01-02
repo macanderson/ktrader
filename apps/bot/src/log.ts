@@ -67,6 +67,7 @@ export type LogEvent =
   | "inputs_failed"
   | "inputs_read"
   | "self_learning"
+  | "packages"
   | "settings"
   | "books_copied"
   | "books_not_copied"

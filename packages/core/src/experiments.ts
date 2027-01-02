@@ -314,6 +314,9 @@ export const contradictsReading = (
   (verdict === "fails" && passed === true)
 
 /** One step on the way to an answer. */
+/** As many steps as one experiment takes. */
+export const MOST_STEPS = 100
+
 export interface ExperimentStep {
   experimentId: string
   /** Counts from 1, in the order in which they are taken. */

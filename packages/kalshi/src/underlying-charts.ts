@@ -130,8 +130,8 @@ const CURRENCY_DAYS: Omit<PriceCalendar, "week"> = {
   documents: [PYTH],
 }
 
-/** Currencies: from Sunday 5 PM to Friday 5 PM without a stop. */
-const CURRENCIES: PriceCalendar = {
+/** Currencies: from Sunday 5 PM to Friday 5 PM without a stop. The currency rows of `series-rows.ts` take it too. */
+export const CURRENCIES: PriceCalendar = {
   week: weekOf([[FIVE_PM, MIDNIGHT]], ALL_DAY, UNTIL_FIVE),
   ...CURRENCY_DAYS,
 }

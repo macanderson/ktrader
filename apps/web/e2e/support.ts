@@ -183,6 +183,23 @@ export const wordsOf = (page: Page): Promise<string> =>
   })
 
 /**
+ * Waits until nothing moves on the page any more. Call it before you measure or photograph
+ * what is in a drawer: it is visible from the first frame on, and slides in for 450 ms more.
+ */
+export const atRest = (page: Page): Promise<unknown> =>
+  page.evaluate(() =>
+    // One that is taken away while it runs rejects, and one that repeats for ever never ends.
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((one) =>
+          Number.isFinite(one.effect?.getComputedTiming().endTime)
+        )
+        .map(({ finished }) => finished)
+    )
+  )
+
+/**
  * What the accessibility checker finds wrong, one line each. Empty when all is well.
  *
  * Transitions are off while it looks. A new call fades a button from one colour to

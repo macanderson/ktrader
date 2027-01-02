@@ -12,7 +12,11 @@
  * Every change here needs its line in `RESEARCH_LOG` of
  * `apps/web/server/capabilities/research-log.ts`: what the log may show an agent of it.
  */
-import { READING_KINDS, READING_PROVENANCES } from "@ktrader/core/experiments"
+import {
+  MOST_STEPS,
+  READING_KINDS,
+  READING_PROVENANCES,
+} from "@ktrader/core/experiments"
 import { z } from "zod"
 
 import { capability, type CapabilityContract } from "./capability"
@@ -38,6 +42,15 @@ const dataDay = (what: string) =>
     .describe(
       `${what} A UTC day, as 2026-11-30. Left out, it is the day of the experiment's own data, and nothing for a live reading.`
     )
+
+const newStep = z.strictObject({
+  text: experimentText(1_000),
+  notBefore: z.iso
+    .date()
+    .nullable()
+    .default(null)
+    .describe("A UTC day before which it cannot be done."),
+})
 
 /** As `study.yml` in macanderson/ktrader-data asks it of each folder. */
 const isDataFolder = (folder: string): boolean =>
@@ -156,35 +169,29 @@ export const researchCapabilities = {
   experiment_steps_set: capability({
     title: "Write the steps of an experiment",
     description:
-      'Writes down what is still to do on the way to an answer, in order, and marks steps as done. steps takes the place of the whole list, and a step that is done has to stay in it with the same text. done marks steps by their number, and needs no list: {"id":"its-id","done":[1]}. experiment_read shows them.',
+      'Writes down what is still to do on the way to an answer, in order, and marks steps as done. add puts new ones behind those that are there, and sent twice it adds them twice. steps takes the place of the whole list, and a step that is done has to stay in it with the same text. done marks steps by their number, and needs no list: {"id":"its-id","done":[1]}. experiment_read shows them.',
     needs: "system",
     effect: "record",
     input: z
       .strictObject({
         id: experimentId,
-        steps: z
-          .array(
-            z.strictObject({
-              text: experimentText(1_000),
-              notBefore: z.iso
-                .date()
-                .nullable()
-                .default(null)
-                .describe("A UTC day before which it cannot be done."),
-            })
-          )
-          .max(100)
-          .optional(),
+        add: z.array(newStep).min(1).max(MOST_STEPS).optional(),
+        steps: z.array(newStep).max(MOST_STEPS).optional(),
         done: z
-          .array(z.int().min(1).max(100))
+          .array(z.int().min(1).max(MOST_STEPS))
           .min(1)
-          .max(100)
+          .max(MOST_STEPS)
           .optional()
           .describe("The numbers of steps that are done, counted from 1."),
       })
       .refine(
-        ({ steps, done }) => steps !== undefined || done !== undefined,
-        "Send steps, done or both."
+        ({ add, steps, done }) =>
+          add !== undefined || steps !== undefined || done !== undefined,
+        "Send add, steps or done."
+      )
+      .refine(
+        ({ add, steps }) => add === undefined || steps === undefined,
+        "Send add or steps, not both: steps is the whole list."
       ),
   }),
 

@@ -15,6 +15,7 @@
     { "path": "/api/cron/watch", "schedule": "4,34 * * * *" },
     { "path": "/api/cron/candidates", "schedule": "19,49 * * * *" },
     { "path": "/api/cron/shepherd", "schedule": "9,24,39,54 * * * *" },
-    { "path": "/api/cron/underlying-values", "schedule": "26,56 * * * *" }
+    { "path": "/api/cron/underlying-values", "schedule": "26,56 * * * *" },
+    { "path": "/api/cron/search", "schedule": "12,42 * * * *" }
   ]
 }

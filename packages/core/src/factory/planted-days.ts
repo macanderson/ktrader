@@ -227,6 +227,29 @@ export const worthlessMarkets = (
   copiesOf(markets, bands, seedsFrom(seed)).map(({ market }) => market)
 
 /**
+ * The same without what a trade costs: bid and ask are the fair price, a hundredth of a cent
+ * apart. So with no fee a rule earns nothing on average and not less, which is the hardest
+ * test of whoever looks for the best of many. Most of these prices are between two ticks.
+ */
+export const costFreeMarkets = (
+  markets: readonly MarketBars[],
+  seed: number
+): MarketBars[] =>
+  copiesOf(markets, undefined, seedsFrom(seed)).map(({ market, middles }) => {
+    const isQuoted = (bar: number): boolean =>
+      (market.bid[bar] ?? 0) > 0 || (market.ask[bar] ?? 0) > 0
+    // Twice a price, so halved down: one of the two is the fair price itself, or both are half a unit off.
+    const bid = Uint16Array.from(middles, (twice, bar) =>
+      isQuoted(bar) ? Math.max(0, Math.floor((twice - 1) / 2)) : 0
+    )
+    // What is certain nobody offers: at the last price below a dollar it would be a gift.
+    const ask = bid.map((one, bar) =>
+      isQuoted(bar) && one + 1 < PRICE_ONE ? one + 1 : 0
+    )
+    return { ...market, bid, ask }
+  })
+
+/**
  * The markets of a run as days on which its rule is worth nothing, and any other rule that takes its
  * prices too. The same seed makes the same days.
  */

@@ -15,6 +15,7 @@ import type {
   Rule,
 } from "@ktrader/core"
 import { edgeFollowing } from "@ktrader/core"
+import { isSaleOrder } from "@ktrader/core/orders"
 import { rulesOf } from "@ktrader/core/plan-legs"
 import type { Tally } from "@ktrader/core/records/turn-counts"
 import { openAccount } from "@ktrader/core/risk/account"
@@ -188,7 +189,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
           book: request.book,
           price: request.price,
           qty: request.qty,
-          isSale: request.reduceOnly,
+          isSale: isSaleOrder(request),
           filledQty: 0,
           filledAt: null,
           fee: 0,

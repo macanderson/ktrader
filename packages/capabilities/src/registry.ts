@@ -39,6 +39,7 @@ import {
 import { bot } from "./bot-input"
 import { chartInput, coin } from "./chart"
 import { researchCapabilities } from "./research"
+import { searchCapabilities } from "./search"
 import {
   experimentData,
   experimentImport,
@@ -538,7 +539,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "Every strategy for each kind of contract, best first, with its K Profit Score and K Safety Score of the nightly test, whether it improves, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot it is assigned to. The owner picks strategies alone: say which is most likely the best only when asked. Under deleted stands what strategy_restore puts back. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. Under noProposals stands why there is none, for every strategy without one: compared and none better is not the same as not compared yet, and versions counts both. The two lists are only about the first two bots, real and paper: that they are silent about a bot made with bot_create says nothing about it. strategy_read has every number of one strategy, week by week.",
+      "Every strategy for each kind of contract, best first, with its K Profit Score and K Safety Score of the nightly test, whether it improves, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot it is assigned to. The owner picks strategies alone: say which is most likely the best only when asked. Under deleted stands what strategy_restore puts back. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. Under noProposals stands why there is none, for every strategy without one: compared and none better is not the same as not compared yet, and versions counts both, and apart from them those that no daily test ever follows. The two lists are only about the first two bots, real and paper: that they are silent about a bot made with bot_create says nothing about it. strategy_read has every number of one strategy, week by week.",
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -576,7 +577,7 @@ export const CAPABILITIES = {
   strategy_catalog: capability({
     title: "List the catalog's strategies",
     description:
-      "What the Strategies tab of the Lab shows: the strategies of the code catalog, with every version, its rule in words and whether the owner deleted it, and no result. strategies_list ranks them by results, and strategy_read has those of one version.",
+      "What the Strategies tab of the Lab shows: the strategies of the code catalog and those of the store alone, with every version, its rule in words and whether the owner deleted it, and no result. A bot can trade only a version with isInCode. With an id each version also says when it was published or withdrawn, what is new since the version before and which experiments stand beside it. strategies_list ranks them by results, and strategy_read has those of one version.",
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -757,7 +758,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be trusted, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
+      'Every rule written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned one or why its test ended, and the days without a round. "dropsAt" is when a rule without a place is dropped for good. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be used, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -773,7 +774,7 @@ export const CAPABILITIES = {
   candidate_write: capability({
     title: "Write a candidate rule down",
     description:
-      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. Give either strategy or rule.",
+      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. It has a year to earn its place, then it is dropped. Give either strategy or rule.",
     needs: "system",
     effect: "record",
     input: z.strictObject({
@@ -1035,6 +1036,7 @@ export const CAPABILITIES = {
   }),
   /* Plans, readings, steps and runs of experiments, and the strategies with their versions */
   ...researchCapabilities,
+  ...searchCapabilities,
 
   /* The bots */
   trading_overview: capability({
@@ -1321,7 +1323,7 @@ export const CAPABILITIES = {
   bot_capture: capability({
     title: "Read what a bot caught of a day, and why it missed the rest",
     description:
-      "The capture ledger of one day. First the growth of the bot's own trades: the sum over the results of the day of the log of 1 + what its orders on that result made as a part of what the account was worth before, beside the goal. Money paid in or taken out does not change it. Then every signal of every published strategy on the open series: taken, or missed with one cause (not_watched, no_model, filtered_out, too_slow, not_filled, no_cash), what each cause cost, and the largest. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that a published strategy could price. A day is one in UTC, by the close of the markets. Of sealed days of Bitcoin's 15-minute markets it has the bot's own trades alone, and says so under sealed. Of series of no coin it has the names. Series and strategies that could not be worked out are named and are in no sum. parts and signals begin with what cost most.",
+      "The capture ledger of one day. First the growth of the bot's own trades: the sum over the day's results of the log of 1 + what its orders on that result made as a part of the account before, beside the goal. Money paid in or out does not change it. Then every signal of every published strategy on the open series: taken, or missed with one cause (not_watched, no_model, filtered_out, too_slow, not_filled, no_cash), what each cause cost, and the largest. orderDelays: the times of bot_delays, for what was taken and for too_slow. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that a published strategy could price. Days are in UTC, by the close of the markets. Of sealed days of Bitcoin's 15-minute markets it has the bot's own trades alone, and says so under sealed. Of series of no coin it has the names. Series and strategies not worked out are named and in no sum. parts and signals begin with what cost most.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -2007,6 +2009,7 @@ export const CAPABILITIES = {
         "candidates",
         "shepherd",
         "underlying-values",
+        "search",
       ]),
     }),
   }),

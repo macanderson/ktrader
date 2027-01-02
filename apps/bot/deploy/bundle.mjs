@@ -3,6 +3,10 @@
  * when it is there, and into parts next to it. Only the image builds it (`Dockerfile`):
  * anywhere else it would hide what changes in the source.
  *
+ * The thread that loads the packages of contract types (`src/package-odds-main.ts`) is a
+ * file of its own and shares no part with them: what a thread that trades holds is the same
+ * with it and without it.
+ *
  * A path that is made from `import.meta.url` starts from `bundle/` then, and not from `src/`.
  */
 import { realpathSync } from "node:fs"
@@ -35,6 +39,14 @@ export const BUNDLE = {
   logLevel: "warning",
 }
 
+/** @satisfies {import("esbuild").BuildOptions} */
+export const PACKAGE_BUNDLE = {
+  ...BUNDLE,
+  entryPoints: { "package-odds-main": "src/package-odds-main.ts" },
+  splitting: false,
+}
+
 // A test takes the settings alone.
 const started = process.argv[1] && realpathSync(process.argv[1])
-if (started === fileURLToPath(import.meta.url)) await build(BUNDLE)
+if (started === fileURLToPath(import.meta.url))
+  await Promise.all([build(BUNDLE), build(PACKAGE_BUNDLE)])

@@ -15,6 +15,8 @@ const [PAPER_THREAD, PAPER_THREADS] = [100, 5]
 const THREAD = 40
 /** `HEAP_MB` in src/self-learning-process.ts says what is in it. */
 const LEARNER = 330
+/** The thread with the packages of contract types: `HEAP_MB` in src/package-thread.ts, and about 50 for its code. It runs only while a strategy goes by one. */
+const PACKAGES = 310
 /** For so many bots with real money the docs promise that it is enough. */
 const BOTS = 12
 /** What one bot process takes for the bots that the docs promise, without the learner. */
@@ -32,10 +34,10 @@ const limitsIn = (text) =>
     ([, size, unit]) => Number(size) * (unit === "g" ? 1_024 : 1)
   )
 
-it("has room for a dozen bots with real money and fifty paper bots beside the process that learns", async () => {
+it("has room for a dozen bots with real money and fifty paper bots beside the process that learns and the packages", async () => {
   const [limit, ...more] = limitsIn(await read("ktrader-bot@.service"))
   expect(more).toEqual([])
-  expect(limit).toBeGreaterThanOrEqual(ONE_BOT + LEARNER)
+  expect(limit).toBeGreaterThanOrEqual(ONE_BOT + LEARNER + PACKAGES)
 
   // The recorder may share the server, the sign of life runs once a minute, and all of it fits.
   const [heartbeat = NaN] = limitsIn(await read("ktrader-bot.sh"))

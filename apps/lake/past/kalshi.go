@@ -41,6 +41,8 @@ type Kalshi struct {
 	// Sleep is false when ctx ended first.
 	Sleep func(ctx context.Context, d time.Duration) bool
 	Log   func(format string, args ...any)
+	// Answered is called after each answer that the walk goes on with. May be nil.
+	Answered func()
 
 	mu sync.Mutex
 	// Tokens in the bucket at `at`. Below zero after an answer that cost more than was planned.
@@ -135,6 +137,9 @@ func (k *Kalshi) get(ctx context.Context, kind, path string, query url.Values, u
 			} else if seconds, bad := strconv.ParseFloat(res.Header.Get("X-RateLimit-Reset"), 64); bad == nil && seconds > 0 && seconds <= 60 {
 				tokensBack = time.Duration(seconds * float64(time.Second))
 			}
+		}
+		if err == nil && (status == http.StatusOK || status == http.StatusNotFound) && k.Answered != nil {
+			k.Answered()
 		}
 		switch {
 		case ctx.Err() != nil:

@@ -325,12 +325,70 @@ describe("why nothing is proposed for a place", () => {
 
   it("counts those that were compared, and those that could not be yet", () => {
     expect(why({ evidence: () => same })).toEqual([
-      { kind: "none_better", compared: 2, notCompared: 0 },
+      { kind: "none_better", compared: 2, notCompared: 0, neverCompared: 0 },
     ])
     for (const open of [null, "too_old", { ...better, held: 27 }] as const)
       expect(why({ evidence: each(same, open) })).toEqual([
-        { kind: "none_better", compared: 1, notCompared: 1 },
+        { kind: "none_better", compared: 1, notCompared: 1, neverCompared: 0 },
       ])
+    expect(why({ evidence: each(same, "never") })).toEqual([
+      { kind: "none_better", compared: 1, notCompared: 0, neverCompared: 1 },
+    ])
+  })
+
+  it("says that nothing is ever compared only when that holds for every other version", () => {
+    const never = [{ kind: "never_tested", series: AT }]
+    expect(why({ evidence: () => "never" })).toEqual(never)
+    for (const other of [null, "too_old", "sealed"] as const) {
+      const alone = why({ evidence: () => other })
+      expect(alone).not.toEqual(never)
+      expect(why({ evidence: each("never", other) })).toEqual(alone)
+      expect(why({ evidence: each(other, "never") })).toEqual(alone)
+    }
+  })
+
+  it("proposes the same whether a missing test can still come or not", () => {
+    const places = [{ legId: "both", ...ON_DUTY, series: [AT, "KXSOL15M"] }]
+    const found = ["never", null, "too_old", better, same] as const
+    const kinds = new Set<string | undefined>()
+    for (const btc of found)
+      for (const sol of found)
+        for (const best of found) {
+          const swapsWith = (missing: "never" | null) =>
+            judgePlaces({
+              places,
+              catalog: CATALOG,
+              canTrade: () => true,
+              evidence: (_, to, series) => {
+                const pair =
+                  to !== BETTER.hash ? best : series === AT ? btc : sol
+                return pair === "never" ? missing : pair
+              },
+            }).map(({ swap }) => swap)
+          expect(swapsWith("never")).toEqual(swapsWith(null))
+          kinds.add(swapsWith("never")[0]?.to.id)
+        }
+    // Some of these do propose something, and some do not.
+    expect(kinds.size).toBeGreaterThan(1)
+  })
+
+  it("names of two short tests on one place the shorter, in whichever order they stand", () => {
+    const shortest = [{ kind: "too_few_days", held: 9, series: AT }]
+    for (const series of [
+      [AT, "KXSOL15M"],
+      ["KXSOL15M", AT],
+    ])
+      expect(
+        judgePlaces({
+          places: [{ legId: "both", ...ON_DUTY, series }],
+          catalog: CATALOG,
+          canTrade: () => true,
+          evidence: (_from, _to, one) => ({
+            ...better,
+            held: one === AT ? 9 : 20,
+          }),
+        }).map(({ why }) => why)
+      ).toEqual(shortest)
   })
 
   it("says how many of the days the nearest version shares", () => {
@@ -363,7 +421,7 @@ describe("why nothing is proposed for a place", () => {
       expect(why({ evidence: each(other, "sealed") })).toEqual(sealed)
     }
     expect(why({ evidence: each(same, "sealed") })).toEqual([
-      { kind: "none_better", compared: 1, notCompared: 1 },
+      { kind: "none_better", compared: 1, notCompared: 1, neverCompared: 0 },
     ])
   })
 
@@ -374,7 +432,7 @@ describe("why nothing is proposed for a place", () => {
     ])
     // One that it cannot trade and that is no better is nothing to update for.
     expect(why({ evidence: () => same, canTrade })).toEqual([
-      { kind: "none_better", compared: 2, notCompared: 0 },
+      { kind: "none_better", compared: 2, notCompared: 0, neverCompared: 0 },
     ])
     // Another one that it can trade is proposed all the same.
     expect(why({ evidence: () => better, canTrade })).toEqual([null])
@@ -406,12 +464,24 @@ describe("why nothing is proposed for a place", () => {
       expect(reason("sealed", other)).toEqual({ kind, series: AT })
       expect(reason(other, "sealed")).toEqual({ kind, series: "KXSOL15M" })
     }
+    for (const other of [
+      "sealed",
+      "too_old",
+      short(9),
+      null,
+      better,
+    ] as const) {
+      const kind = "never_tested"
+      expect(reason("never", other)).toEqual({ kind, series: AT })
+      expect(reason(other, "never")).toEqual({ kind, series: "KXSOL15M" })
+    }
     // Solana cannot make up for Bitcoin any more.
-    for (const sol of [short(14), "too_old", better] as const)
+    for (const sol of [short(14), "too_old", "never", better] as const)
       expect(reason(same, sol)).toEqual({
         kind: "none_better",
         compared: 2,
         notCompared: 0,
+        neverCompared: 0,
       })
   })
 })
