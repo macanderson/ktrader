@@ -25,7 +25,10 @@ import {
   versionOf,
 } from "@ktrader/core/strategy/catalog"
 import { candidateBar } from "@ktrader/core/watch/candidate"
-import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
+import {
+  candidateDropsAt,
+  startJudgedCandidate,
+} from "@ktrader/core/watch/candidate-judge"
 import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import { MOST_CLAIM_LENGTH } from "@ktrader/core/watch/candidate-list"
 import { LIST_COMES_FIRST } from "@ktrader/live/candidate-standing"
@@ -108,6 +111,7 @@ interface Listed {
     ruleHash: string
     series: string[]
     lineCents: number
+    dropsAt: string | null
     test: CandidateTestTold | null
   }[]
   older: number | null
@@ -218,7 +222,11 @@ it("says of a series that counts only from a later day when that is, and nothing
   seal.result = null
   tools.clock.now = FIRST
   const shut = (await list()).candidates[0]
-  expect(shut).toMatchObject({ test: null, whyNoTest: SEALED_WORDS })
+  // The day on which it is dropped follows from the entry, so it is no word about the test.
+  expect(shut).toMatchObject({
+    ...{ test: null, whyNoTest: SEALED_WORDS },
+    dropsAt: "2028-01-18T00:00:00.000Z",
+  })
   seal.result = "made up"
 
   tools.clock.now = FIRST
@@ -239,6 +247,7 @@ it("shows everything that the entry holds", async () => {
   ).toMatchObject({
     "Replayed on": [ONE, OTHER].sort().join(", "),
     "Counts from": "The moment it is written down",
+    Dropped: "365 days after that, unless it has earned its place by then",
     "Has to make": "More than 1.5¢ a contract after fees, on average",
     Claim: wish(FAVORITES).claim,
   })
@@ -248,6 +257,7 @@ it("shows everything that the entry holds", async () => {
     "Hash of the rule, whatever its size",
     "Replayed on",
     "Counts from",
+    "Dropped",
     "Has to make",
     "Claim",
   ])
@@ -361,6 +371,7 @@ it("lists the newest first, in plain words, a page at a time", async () => {
     ruleHash: bodyHash(FAVORITES),
     series: [ONE],
     lineCents: 0,
+    dropsAt: new Date(candidateDropsAt(NOW)).toISOString(),
     test: notMet(1, NOW),
   })
   expect(all.candidates.map(({ lineCents }) => lineCents)).toEqual([2, 1, 0])
@@ -693,6 +704,13 @@ it("tells each candidate its own test, newest first and on every page", async ()
   const all = await list()
 
   expect(shown(all)).toEqual(ALL)
+  // Who has earned a place is not dropped.
+  const dropsAt = new Date(candidateDropsAt(NOW)).toISOString()
+  expect(all.candidates.map((one) => one.dropsAt)).toEqual([
+    dropsAt,
+    null,
+    dropsAt,
+  ])
   expect(all.judged).toEqual({
     lastDay: "2026-12-29",
     acceptedFalseShare: CANDIDATES_ACCEPTED,

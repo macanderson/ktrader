@@ -757,7 +757,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be trusted, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
+      'Every rule written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned one or why its test ended, and the days without a round. "dropsAt" is when a rule without a place is dropped for good. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be used, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -773,7 +773,7 @@ export const CAPABILITIES = {
   candidate_write: capability({
     title: "Write a candidate rule down",
     description:
-      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. Give either strategy or rule.",
+      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. It has a year to earn its place, then it is dropped. Give either strategy or rule.",
     needs: "system",
     effect: "record",
     input: z.strictObject({

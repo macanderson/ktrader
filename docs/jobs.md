@@ -648,15 +648,17 @@ what a candidate is, what a round is and what an earned place shows.
   which now count, and those whose nights the trust no longer keeps, which now do not
   ("What a round cannot hold" below).
 - **A place that is earned** stays in the candidate's test with its moment and its numbers
-  (`CandidateEarned`), and the test goes on. A test that a round ended (`CandidateStop`)
+  (`CandidateEarned`), and the test goes on. A test that a round ended, or the
+  day on which a candidate without a place is dropped (`CandidateStop`),
   keeps its numbers and takes no round any more, and a place that it had earned proves
   nothing from then on. `found` and `stopped` in the report are the
   log of one run and no record. No message tells the owner of either: `candidates_list`
   shows them (`candidate-standing.ts`).
 - **One day has to fit into one run.** Candidates with one rule share its replay (what one
-  replay costs: the head of `jobs/candidates.ts`). No test ends with time, only by a round
-  that breaks it, so the work of a day and the document grow with the list, and the record
-  of the gaps grows by one line for each stretch of days.
+  replay costs: the head of `jobs/candidates.ts`). A candidate without a place is dropped
+  after a year (`dropOverdue`), so the work of a day grows with the candidates of one year
+  and with those that earned their place. The document grows with the whole list, and the
+  record of the gaps grows by one line for each stretch of days.
 - **What a round cannot hold.** A market that had no result when its day was saved is in no
   round. The trust keeps its newest nights only, so a judge that is far behind leaves the
   rules that read it out of the days whose nights are gone. A trust that was lost and learned

@@ -17,7 +17,10 @@
  * One day has to fit into one run: the replay of one rule in one 15-minute market
  * takes about a hundred-thousandth of a second of processor time.
  *
- * It tells and stops nothing, changes nothing that a bot reads, and writes nothing but
+ * After its rounds the day drops every candidate that had its time and has not earned its
+ * place (`dropOverdue`), so the work of a day does not grow with the whole list.
+ *
+ * It tells nobody and stops no bot, changes nothing that a bot reads, and writes nothing but
  * its own document and its lease.
  */
 import {
@@ -30,10 +33,13 @@ import type {
   CandidatePlan,
   SeriesDay,
 } from "@ktrader/core/watch/candidate-day"
-import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
+import {
+  dropOverdue,
+  startJudgedCandidate,
+} from "@ktrader/core/watch/candidate-judge"
 import type { DocumentStore } from "@ktrader/db"
 
-import { entryCountsFrom } from "../candidate-door"
+import { entryCountsFrom, entryDropsAt } from "../candidate-door"
 import { readCandidateList } from "../candidate-store"
 import {
   addCandidateGaps,
@@ -89,7 +95,7 @@ export interface CandidatesDid {
   days: number
   /** The places of the candidates that earned their place on those days. */
   found: number[]
-  /** The places of the candidates whose test a round ended on those days (`CandidateStop`). */
+  /** The places of the candidates whose test ended on those days, by a round or because their time was over (`CandidateStop`). */
   stopped: number[]
   /** Parts of a series that were left out on those days, each day counted (`CandidateGap`). */
   leftOut: number
@@ -119,6 +125,8 @@ interface Standing {
   etag: string | null
   /** By place, for every entry of the list. */
   planOf: ReadonlyMap<number, CandidatePlan>
+  /** `entryDropsAt`, by place. */
+  dropsAt: (place: number) => number
 }
 
 /**
@@ -181,6 +189,11 @@ async function standingOf(
     record: { ...kept, judged: [...kept.judged, ...met] },
     etag: tests.etag,
     planOf,
+    // A sound list has the entry of place 1 first, and so on.
+    dropsAt: (place) => {
+      const entry = list.entries[place - 1]
+      return entry ? entryDropsAt(entry) : Infinity
+    },
   }
 }
 
@@ -361,17 +374,22 @@ export async function runCandidates(
       }
       const day = await readDay(standing, place)
       if (!day) break
-      const { record, planOf } = standing
+      const { record, planOf, dropsAt } = standing
+      const through = (place + 1) * DAY
       const next: CandidateTestsRecord = {
         form: record.form,
         accepted: record.accepted,
-        through: (place + 1) * DAY,
-        judged: judged(
-          record.judged,
-          day.plans,
-          day.days,
-          record.accepted,
-          repeatsOf([...planOf.values()])
+        through,
+        judged: dropOverdue(
+          judged(
+            record.judged,
+            day.plans,
+            day.days,
+            record.accepted,
+            repeatsOf([...planOf.values()])
+          ),
+          through,
+          dropsAt
         ),
         gaps: addCandidateGaps(record.gaps, place, day.lacking),
       }

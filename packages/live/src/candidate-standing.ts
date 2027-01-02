@@ -21,6 +21,7 @@ import {
   repeatsOf,
 } from "@ktrader/core/watch/candidate-day"
 import {
+  CANDIDATE_DAYS,
   findsAmong,
   ideasFoundBefore,
   wayToItsPlace,
@@ -62,6 +63,7 @@ export const STOP_IN_WORDS: Readonly<Record<CandidateStopReason, string>> = {
   below_least:
     "A round fell further below its line than a round can, so the test was no longer fair.",
   no_number: "A trade of a round had no number for what it made.",
+  time_over: `It did not earn its place in the ${CANDIDATE_DAYS.toString()} days that it had.`,
 }
 
 /** Said after `STOP_IN_WORDS` of a test that had earned its place. */
@@ -87,10 +89,11 @@ export interface CandidateTestTold {
    *   earned its place. It is asked for it at the close of each round of its own.
    * - `earned`: it has earned its place. The test goes on, to show what the rule makes
    *   since.
-   * - `ended`: a round broke a limit that makes the test fair (`CandidateStopReason`),
-   *   so what the rounds before it said is no proof either. It takes no round any more
-   *   and can never earn a place. One that it had earned by then stands in `earned`,
-   *   and is no proof any more.
+   * - `ended`: it takes no round any more and can never earn a place
+   *   (`CandidateStopReason`). Either its time was over without a place, or a round broke
+   *   a limit that makes the test fair, so what the rounds before it said is no proof
+   *   either. A place that it had earned by then stands in `earned`, and is no proof any
+   *   more.
    */
   state: "not_met" | "running" | "earned" | "ended"
   /** A market counts when it opened at this moment or later: `JudgedCandidate.from`, or what the entry says while the judge has not met it (`entryCountsFrom`). */
