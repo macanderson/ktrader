@@ -65,7 +65,7 @@ function price(): Chart {
   return {
     ...base,
     title: "Bitcoin with its average",
-    note: "The price crossed the strike twice within the last hours.",
+    note: "The price stayed below the strike for most of the morning.",
     panes: [
       {
         unit: "dollars",
