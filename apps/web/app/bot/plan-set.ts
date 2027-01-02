@@ -11,12 +11,7 @@ import type {
   PlanLeg,
   PlanMarket,
 } from "@ktrader/core/plan-legs"
-import {
-  freeLegId,
-  legsOf,
-  rulesOf,
-  setProblem,
-} from "@ktrader/core/plan-legs"
+import { freeLegId, legsOf, rulesOf, setProblem } from "@ktrader/core/plan-legs"
 import {
   findStrategy,
   findVersion,
