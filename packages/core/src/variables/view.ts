@@ -3,7 +3,12 @@
  * view refuses whatever is fresher than the age that the variable states for that input. So a
  * variable cannot read what a bot would not have had yet: it fails.
  */
-import type { Stream } from "./events"
+import type {
+  FactsHistory,
+  MinuteHistory,
+  PriceRange,
+} from "./contract-history"
+import type { MarketFacts, MinuteBar, Stream } from "./events"
 import type {
   BookHistory,
   IndexHistory,
@@ -17,8 +22,8 @@ import type { ParentOrder } from "../flow"
 import type { Side } from "../market"
 import type { Qty } from "../units"
 
-/** The stated age of every input that a variable reads, in seconds. */
-export type Inputs = Readonly<Partial<Record<Stream, number>>>
+/** The stated age of every input that a variable reads, in seconds. The clock is an input too, and it is 0 seconds old. */
+export type Inputs = Readonly<Partial<Record<Stream | "clock", number>>>
 
 export interface OrderSum {
   orders: number
@@ -42,6 +47,19 @@ export interface LastTrades {
   lastPrice: number
 }
 
+/** What a variable may read of an order. The class, the direction and the time to the close are not known here. */
+export type SeenOrder = Pick<
+  ParentOrder,
+  "ts" | "taker" | "qty" | "worstPrice" | "prints" | "sweep"
+>
+
+/** The newest orders first, for as long as somebody asks. */
+export interface OrdersBack {
+  orders: Iterable<SeenOrder>
+  /** No trade is missing as far back as was asked for. Otherwise there may have been more before the last of them. */
+  isWhole: boolean
+}
+
 export interface View {
   top(ago: number): Top | null
   /** After `from` seconds ago, up to and including `to` seconds ago. */
@@ -49,7 +67,37 @@ export interface View {
   orders(from: number, to: number): OrderSums | null
   /** The last orders up to `to` seconds ago that hold `qty` contracts, none older than `reach` seconds before that. */
   lastTrades(qty: Qty, to: number, reach: number): LastTrades | null
+  /** The same orders one by one, oldest first. */
+  orderList(from: number, to: number): readonly SeenOrder[] | null
+  /** Those up to `to` seconds ago, none older than `reach` seconds before that and none from before a gap. */
+  ordersBack(to: number, reach: number): OrdersBack
+  /** Contracts of block trades, which are in none of the others. */
+  blockQty(from: number, to: number): Qty | null
+  /**
+   * All contracts of orders up to `to` seconds ago, of a market that did not trade before the moment `start`, its open.
+   * Null when one since then may be missing.
+   */
+  qtySince(start: number, to: number): Qty | null
+  /** What the contract says of itself, as it was known `ago` seconds before. */
+  facts(ago: number): MarketFacts | null
+  /** The newest minute that was over `ago` seconds before, or the one `back` minutes before that one. */
+  minute(ago: number, back?: number): MinuteBar | null
+  /** The contracts of the `count` newest minutes that were over `ago` seconds before. Null when a bar is missing. */
+  minuteQty(ago: number, count: number): Qty | null
+  /** The trades of all minutes after the moment `start` that were over `ago` seconds before. Null when a bar is missing. */
+  minuteRange(ago: number, start: number): PriceRange | null
+  /** The moment of this second, in ms. */
+  now(): number
+  /** How many seconds ago a time of the exchange was. */
+  secondsSince(ts: number): number
+  /** Of a market: the index that it settles on, as its facts say. Null beyond what is remembered. */
   index(ago: number): number | null
+  /** The index every `step` seconds from `from` seconds ago to `to` seconds ago, the oldest first. */
+  indexPath(from: number, to: number, step: number): readonly (number | null)[]
+  /** How many seconds ago the newest reading was that is at least `ago` seconds old. */
+  indexAge(ago: number): number | null
+  /** Another index, by its id. */
+  indexOf(id: string, ago: number): number | null
   /** The usual size of a variable at this hour, from the past days. */
   usual(variable: string): number | null
 }
@@ -63,7 +111,13 @@ export interface Seen {
   trades: TradeHistory
   /** Since when no trade is missing. Infinity while some may be. */
   tradesSince: number
+  /** Null for an index: it has none. */
+  facts: FactsHistory | null
+  minutes: MinuteHistory | null
   index: IndexHistory
+  /** How far back the index is remembered for sure. */
+  indexReachMs: number
+  indexOf: (id: string) => IndexHistory | null
 }
 
 export class TooFreshError extends Error {
@@ -122,13 +176,15 @@ function tradesOf(qty: Qty, back: Iterable<ParentOrder>): LastTrades | null {
 
 /** Makes the views of one second. Variables that ask for the same share the work. */
 export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
-  const { t, hour, past, book, trades, tradesSince, index } = seen
+  const { t, hour, past, book, trades, tradesSince, indexOf, indexReachMs } =
+    seen
   const at = (ago: number): number => t - Math.round(ago * 1_000)
   const orderSums = new Map<string, OrderSums | null>()
   const lastTrades = new Map<string, LastTrades | null>()
+  const orderLists = new Map<string, readonly SeenOrder[] | null>()
 
   return (name, inputs) => {
-    const check = (stream: Stream, ago: number): void => {
+    const check = (stream: Stream | "clock", ago: number): void => {
       const age = inputs[stream]
       if (age === undefined)
         throw new TooFreshError(
@@ -138,6 +194,13 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
         throw new TooFreshError(
           `The variable ${name} reads "${stream}" as it stood ${ago} seconds before and states an age of ${age}. A bot does not have it yet: read it at that age.`
         )
+    }
+    /** The facts name the index of a market, so they are an input of whatever reads that index. */
+    const ownIndex = (): IndexHistory | null => {
+      if (seen.facts === null) return seen.index
+      check("facts", inputs.facts ?? 0)
+      const id = seen.facts.at(at(inputs.facts ?? 0))?.index ?? null
+      return id === null ? null : indexOf(id)
     }
     return {
       top(ago) {
@@ -173,9 +236,78 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
         }
         return last
       },
+      orderList(from, to) {
+        check("trades", to)
+        const key = `${from} ${to}`
+        let list = orderLists.get(key)
+        if (list === undefined) {
+          list =
+            tradesSince <= at(from) ? trades.between(at(from), at(to)) : null
+          orderLists.set(key, list)
+        }
+        return list
+      },
+      ordersBack(to, reach) {
+        check("trades", to)
+        const from = at(to + reach)
+        return {
+          orders: trades.back(Math.max(from, tradesSince), at(to)),
+          isWhole: tradesSince <= from,
+        }
+      },
+      blockQty(from, to) {
+        check("trades", to)
+        return tradesSince <= at(from)
+          ? trades.blockQty(at(from), at(to))
+          : null
+      },
+      qtySince(start, to) {
+        check("trades", to)
+        return tradesSince <= start ? trades.qtyUntil(at(to)) : null
+      },
+      facts(ago) {
+        check("facts", ago)
+        return seen.facts?.at(at(ago)) ?? null
+      },
+      minute(ago, back) {
+        check("minutes", ago)
+        return seen.minutes?.at(at(ago), back) ?? null
+      },
+      minuteQty(ago, count) {
+        check("minutes", ago)
+        return seen.minutes?.qty(at(ago), count) ?? null
+      },
+      minuteRange(ago, start) {
+        check("minutes", ago)
+        return seen.minutes?.range(at(ago), start) ?? null
+      },
+      now() {
+        check("clock", 0)
+        return t
+      },
+      secondsSince: (ts) => (t - ts) / 1_000,
       index(ago) {
         check("index", ago)
-        return index.at(at(ago))
+        // What is older is forgotten at some moment, and two readers would not forget it at the same one.
+        return ago * 1_000 > indexReachMs
+          ? null
+          : (ownIndex()?.at(at(ago)) ?? null)
+      },
+      indexPath(from, to, step) {
+        check("index", to)
+        // In whole milliseconds: the ages are fractions, and one rounded up would add a reading fresher than `to`.
+        const [start, stepMs] = [at(from), Math.round(step * 1_000)]
+        const count = Math.floor((at(to) - start) / stepMs) + 1
+        return ownIndex()?.path(start, stepMs, count) ?? [null, null]
+      },
+      indexAge(ago) {
+        check("index", ago)
+        const ts = ownIndex()?.lastTs(at(ago), t) ?? null
+        return ts === null ? null : (t - ts) / 1_000
+      },
+      indexOf(id, ago) {
+        check("index", ago)
+        return indexOf(id)?.at(at(ago)) ?? null
       },
       usual: (variable) => past.usual(variable, hour),
     }
