@@ -153,15 +153,12 @@ func record(set settings) error {
 	for _, l := range books {
 		l.unlisted = &unlisted
 	}
-<<<<<<< HEAD
-=======
 	for _, l := range lines {
 		if l.name == perpsBooks {
 			l.unlisted = &atomic.Int32{}
 			l.unlisted.Store(1)
 		}
 	}
->>>>>>> pr/576
 	of := func(ticker string) *line { return books[shardOf(ticker, len(books))] }
 
 	var running sync.WaitGroup
@@ -284,11 +281,7 @@ func drain(frames <-chan frame, w *tapeWriter) error {
 				return err
 			}
 		case f := <-w.notes:
-<<<<<<< HEAD
-			if err := w.write(f); err != nil {
-=======
 			if err := w.aside(f); err != nil {
->>>>>>> pr/576
 				return err
 			}
 		case now := <-tick.C:
@@ -326,12 +319,8 @@ func keepListing(ctx context.Context, kalshi rest, mve string, every time.Durati
 				}
 			})
 			log.Printf("list %s %s: %d markets in %s, problem: %v", mve, status, count, time.Since(began).Round(time.Second), err)
-<<<<<<< HEAD
-			whole = whole && err == nil
-=======
 			// Kalshi always has open markets. A list without one is an answer that went wrong.
 			whole = whole && err == nil && (count > 0 || status != "open")
->>>>>>> pr/576
 		}
 		if whole && !read {
 			read = true

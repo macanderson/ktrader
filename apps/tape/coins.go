@@ -75,14 +75,9 @@ type source struct {
 	// In every frame that has an order, for an exchange whose heartbeat does not say that orders still come.
 	// Empty: it does (`watchOrders`).
 	orders string
-<<<<<<< HEAD
-	// What has to come within `owedWithin` of connecting, for an exchange that does not say when it refuses. Empty: nothing.
-	owed       string
-=======
 	// What has to come within `owedWithin` of connecting and of each `again`, for an exchange that does not say when it
 	// refuses: text that stands near the start of a whole book and of nothing else. Empty: nothing.
 	owed       []string
->>>>>>> pr/576
 	owedWithin time.Duration
 	// Runs at every full hour. Tests strike the hour themselves.
 	hour func(ctx context.Context, run func())
@@ -347,23 +342,6 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			}
 		})
 	}
-<<<<<<< HEAD
-	owed := make(chan struct{})
-	if s.owed != "" {
-		workers.Go(func() {
-			late := time.NewTimer(s.owedWithin)
-			defer late.Stop()
-			select {
-			case <-ctx.Done():
-			case <-owed:
-			case <-late.C:
-				s.refusal.Store("no book came")
-				giveUp(fmt.Errorf("no %s within %s: the exchange may not know the pair", s.owed, s.owedWithin))
-			}
-		})
-	}
-	came := s.owed == ""
-=======
 	if len(s.owed) > 0 {
 		workers.Go(func() {
 			for sleep(ctx, min(time.Second, s.owedWithin/4)) {
@@ -376,7 +354,6 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		})
 	}
 	came := len(s.owed) == 0
->>>>>>> pr/576
 	if s.orders != "" {
 		for _, pair := range wanted {
 			workers.Go(func() {
@@ -411,15 +388,9 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			s.order, s.orderAt, s.orderless = data, time.Now(), ""
 			s.mu.Unlock()
 		}
-<<<<<<< HEAD
-		if !came && bytes.Contains(data[:min(len(data), 500)], []byte(s.owed)) {
-			came = true
-			close(owed)
-=======
 		if owedSince.Load() > 0 && s.isOwed(data) {
 			came = true
 			owedSince.Store(0)
->>>>>>> pr/576
 		}
 		why, pair, leave := heed(data)
 		if pair != "" {

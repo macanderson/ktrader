@@ -30,11 +30,7 @@ func newCoinbase(product, url string) *source {
 	s := newSource(coinbaseName(product), url)
 	s.pairs = fixed(product)
 	// For a future that it does not know, Coinbase refuses nothing and goes on with its heartbeat.
-<<<<<<< HEAD
-	s.owed, s.owedWithin = `"snapshot"`, 30*time.Second
-=======
 	s.owed, s.owedWithin = []string{`"snapshot"`}, 30*time.Second
->>>>>>> pr/576
 	return s
 }
 
@@ -56,11 +52,8 @@ func coinbaseSource(product string) *source {
 
 func coinbaseFutureSource(product string) *source {
 	s := newCoinbase(product, coinbaseFutureURL)
-<<<<<<< HEAD
-=======
 	// The trades begin with a `snapshot` too, of the last ones.
 	s.owed = append(s.owed, `"l2_data"`)
->>>>>>> pr/576
 	say := func(kind, channel string, pairs []string) string {
 		products, _ := json.Marshal(pairs)
 		return fmt.Sprintf(`{"type":%q,"product_ids":%s,"channel":%q}`, kind, products, channel)

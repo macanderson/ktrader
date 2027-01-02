@@ -86,13 +86,9 @@ func (w *tapeWriter) put(f frame, counts bool) error {
 		return err
 	}
 	w.seg.unsaved++
-<<<<<<< HEAD
-	w.seg.last = f.at
-=======
 	if counts {
 		w.seg.last = f.at
 	}
->>>>>>> pr/576
 	return w.syncIfDue(f.at)
 }
 
@@ -131,15 +127,11 @@ func (w *tapeWriter) sync() error {
 	if w.now != nil {
 		now = w.now
 	}
-<<<<<<< HEAD
-	saved := note(now(), "saved", map[string]any{"upto": s.last, "lines": s.unsaved})
-=======
 	said := map[string]any{"lines": s.unsaved}
 	if s.last > 0 {
 		said["upto"] = s.last
 	}
 	saved := note(now(), "saved", said)
->>>>>>> pr/576
 	s.unsaved = 0
 	return s.add(saved)
 }

@@ -77,8 +77,6 @@ type line struct {
 	whole        bool
 	lacked       time.Time
 	lackingEvery time.Duration
-<<<<<<< HEAD
-=======
 	// Kalshi says ok to a subscription before it has sent the books. So "everything was asked for", which was at
 	// `askedAll`, counts after `settle`.
 	askedAll time.Time
@@ -87,7 +85,6 @@ type line struct {
 	// at `mended`. For `/health/whole` alone: on the tape stands the gap.
 	torn   bool
 	mended time.Time
->>>>>>> pr/576
 }
 
 type lineStats struct {
@@ -100,11 +97,7 @@ type lineStats struct {
 func newLine(name string, creds credentials, gate *pacer) *line {
 	return &line{name: name, creds: creds, url: socketURL, path: socketPath, gate: gate, spacing: commandSpacing,
 		pause: time.Second, part: rand.Float64,
-<<<<<<< HEAD
-		frames: make(chan frame, queueLength), books: newBooks(), asked: map[int64]map[string]struct{}{}, lackingEvery: time.Minute}
-=======
 		frames: make(chan frame, queueLength), books: newBooks(), asked: map[int64]map[string]struct{}{}, lackingEvery: time.Minute, settle: 30 * time.Second}
->>>>>>> pr/576
 }
 
 func (l *line) follow(tickers ...string) {
@@ -172,11 +165,7 @@ func (l *line) listsUnread() int32 {
 func (l *line) isWhole() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-<<<<<<< HEAD
-	return l.whole || (len(l.books.want) == 0 && l.unlisted == nil)
-=======
 	return (l.whole && !l.torn) || (len(l.books.want) == 0 && l.unlisted == nil)
->>>>>>> pr/576
 }
 
 func (l *line) note(event string, fields map[string]any) {
@@ -240,11 +229,7 @@ func (l *line) connect(parent context.Context) error {
 	l.books.disconnected()
 	l.patience = patience{}
 	l.stale = nil
-<<<<<<< HEAD
-	l.whole, l.lacked = false, time.Now()
-=======
 	l.whole, l.lacked, l.askedAll, l.torn = false, time.Now(), time.Time{}, false
->>>>>>> pr/576
 	clear(l.asked)
 	l.mu.Unlock()
 	l.awaiting.Store(0)

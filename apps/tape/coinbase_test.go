@@ -20,15 +20,11 @@ func answerAsCoinbase(asked chan<- string, knows bool) func(context.Context, *we
 			}
 			asked <- string(data)
 			if knows && strings.Contains(string(data), `"type":"subscribe"`) && strings.Contains(string(data), "level2") {
-<<<<<<< HEAD
-				say(ctx, conn, `{"type":"snapshot","product_id":"BTC-USD","asks":[["2","1"]],"bids":[["1","1"]]}`)
-=======
 				if strings.Contains(string(data), "level2_batch") {
 					say(ctx, conn, `{"type":"snapshot","product_id":"BTC-USD","asks":[["2","1"]],"bids":[["1","1"]]}`)
 				} else {
 					say(ctx, conn, `{"channel":"l2_data","events":[{"type":"snapshot","product_id":"BIP-20DEC30-CDE","updates":[]}]}`)
 				}
->>>>>>> pr/576
 			}
 			say(ctx, conn, `{"type":"heartbeat"}`)
 		}
@@ -95,8 +91,6 @@ func TestAProductThatCoinbaseDoesNotKnowIsAProblem(t *testing.T) {
 	}
 }
 
-<<<<<<< HEAD
-=======
 // The full hour gives the book up and asks for it again. When that is not answered the heartbeat goes on, and only a new connection
 // brings the book back. The last trades begin with a `snapshot` too, and they are no book.
 func TestABookThatDoesNotComeBackMakesTheConnectionAnew(t *testing.T) {
@@ -130,7 +124,6 @@ func TestABookThatDoesNotComeBackMakesTheConnectionAnew(t *testing.T) {
 	}
 }
 
->>>>>>> pr/576
 func TestSettingsOfARecorderThatHasATwin(t *testing.T) {
 	env := map[string]string{"TAPE_BUCKET": "b", "AWS_REGION": "r", "TAPE_DIR": "d", "TAPE_COINBASE_PAIRS": "btc-usd,ETH-USD", "TAPE_COINBASE_FUTURES": "BIP-20DEC30-CDE"}
 	read := func() (coinSettings, error) { return readCoinSettings(func(name string) string { return env[name] }) }

@@ -342,11 +342,7 @@ func TestALineSaysOnceWhenItHasEveryBook(t *testing.T) {
 	l := newLine("books-00", credentials{}, &pacer{})
 	var unlisted atomic.Int32
 	unlisted.Store(1)
-<<<<<<< HEAD
-	l.unlisted, l.lackingEvery = &unlisted, 10*time.Millisecond
-=======
 	l.unlisted, l.lackingEvery, l.settle = &unlisted, 10*time.Millisecond, 0
->>>>>>> pr/576
 	l.follow("A", "B")
 	f, stop := start(t, l)
 	whole := func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.whole }
@@ -398,8 +394,6 @@ func TestALineSaysOnceWhenItHasEveryBook(t *testing.T) {
 		t.Errorf("said %d times for one connection, wanted once", said)
 	}
 }
-<<<<<<< HEAD
-=======
 
 // Kalshi's ok comes before the books, and after a gap each book is wrong until it came again. Nobody may restart the other node then.
 func TestALineIsNotWholeBeforeItsBooksCameNorAfterAGap(t *testing.T) {
@@ -432,4 +426,3 @@ func TestALineIsNotWholeBeforeItsBooksCameNorAfterAGap(t *testing.T) {
 	l.mu.Unlock()
 	until(t, l.isWhole)
 }
->>>>>>> pr/576
