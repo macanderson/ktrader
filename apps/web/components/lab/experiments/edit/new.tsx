@@ -65,7 +65,9 @@ export function NewExperiment({
   const [draft, setDraft] = React.useState<Draft>(() =>
     follows ? draftAfter(follows) : {}
   )
+  /** Null until somebody asked for them. */
   const [beside, setBeside] = React.useState<Beside[] | null>(null)
+  const [isLooking, setLooking] = React.useState(false)
   const set = (name: string) => (value: string) => {
     setDraft((before) => ({ ...before, [name]: value }))
     if (name === "subject") setBeside(null)
@@ -73,29 +75,40 @@ export function NewExperiment({
   const title = draft.title ?? ""
   const id = draft.id || idOf(title)
   const subject = draft.subject ?? ""
+  const isShown = beside !== null && beside.length > 0
   const isListed = subjects.includes(subject)
 
-  async function register() {
-    const ended = await change(
-      "experiment_register",
-      registerInput(draft, beside?.map((one) => one.id) ?? []),
-      experimentPath(id)
-    )
-    if (ended.ok || ended.reason !== "unseen_experiments") return
+  /** The others on the subject, for a look at them. Null, and a problem, when the server does not say. */
+  async function lookFirst(): Promise<Beside[] | null> {
+    setLooking(true)
     const others = await onSubject(idOf(subject))
+    setLooking(false)
     setBeside(others)
     setProblem(
       others === null
         ? "The server did not say which experiments there are on this subject. Try again."
         : null
     )
+    return others
+  }
+
+  async function register() {
+    const wish = registerInput(draft, beside?.map((one) => one.id) ?? [])
+    if (wish.ok && beside === null) {
+      const others = await lookFirst()
+      if (others === null || others.length > 0) return
+    }
+    const ended = await change("experiment_register", wish, experimentPath(id))
+    // Somebody registered one on the same subject in the meantime.
+    if (!ended.ok && ended.reason === "unseen_experiments") await lookFirst()
   }
 
   return (
     <LabForm
       {...state}
+      isBusy={state.isBusy || isLooking}
       label="New experiment"
-      button={beside ? "It is another test, register it" : "Register"}
+      button={isShown ? "It is another test, register it" : "Register"}
       onSubmit={() => void register()}
     >
       <div className="grid gap-4 sm:grid-cols-2">
@@ -139,7 +152,7 @@ export function NewExperiment({
         draft={draft}
         onChange={setDraft}
       />
-      {beside && (
+      {isShown && (
         <section role="status" className="rounded-xl border bg-card px-4 py-4">
           <h3 className="font-semibold">Others on this subject</h3>
           <p className="mt-1 text-ui">

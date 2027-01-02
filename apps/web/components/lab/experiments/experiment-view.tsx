@@ -124,12 +124,7 @@ export function ExperimentView({
         </Part>
         <ReadingsPart experiment={one} />
         <StepsPart experiment={one} />
-        <ExperimentControls
-          // A form begins anew once the experiment is another than before.
-          key={one.changed}
-          experiment={one}
-          isPractice={isPractice}
-        />
+        <ExperimentControls experiment={one} isPractice={isPractice} />
         <section>
           <h3 className="font-semibold">Data</h3>
           <p className="mt-1 break-words tabular-nums">

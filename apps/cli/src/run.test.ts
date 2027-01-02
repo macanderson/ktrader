@@ -26,6 +26,12 @@ const LIST = {
       },
     },
     {
+      name: "sample_with_a_long_name",
+      title: "Do nothing",
+      description: "Does nothing.",
+      input: { type: "object", properties: {} },
+    },
+    {
       name: "news_read",
       title: "Read news",
       description: "Reads it.",
@@ -144,7 +150,7 @@ describe("ktrader", () => {
     expect((await type(["help"])).out).toMatch(/bot_start +Start the bot$/m)
     // The longest name too is set apart from what it does.
     expect((await type(["help"])).out).toMatch(
-      /experiment_record_result {2,}Write down/
+      /sample_with_a_long_name {2}Do nothing$/m
     )
     const { out } = await type(["help", "bot_start"])
     expect(out).toContain("--bot  real | paper  (needed)")

@@ -69,11 +69,12 @@ export function ExperimentControls({ experiment: one, isPractice }: Part) {
         )}
         {can.plan && (
           <Folded title="Change the plan">
-            <RevisePlan {...part} />
+            {/* It begins anew once the experiment is another than before. */}
+            <RevisePlan key={one.changed} {...part} />
           </Folded>
         )}
         {can.steps && (
-          <Folded title="Steps">
+          <Folded title="Add or finish steps">
             <Steps {...part} />
           </Folded>
         )}
@@ -84,9 +85,12 @@ export function ExperimentControls({ experiment: one, isPractice }: Part) {
         )}
         {can.end && (
           <Folded title="Write down how it stands">
-            <End {...part} />
+            <End key={one.changed} {...part} />
           </Folded>
         )}
+        <Folded title="Write down what followed">
+          <Followed {...part} />
+        </Folded>
         <Folded title="Link a strategy version">
           <LinkVersion {...part} />
         </Folded>
@@ -334,6 +338,53 @@ function End({ experiment: one, isPractice }: Part) {
       {status !== "running" && (
         <LabFields fields={OUTCOME} draft={draft} onChange={setDraft} />
       )}
+    </LabForm>
+  )
+}
+
+const FOLLOWED: readonly FieldSpec[] = [
+  {
+    ...{ name: "kind", label: "What followed", kind: "choice" },
+    choices: [
+      { value: "nothing", label: "Nothing" },
+      { value: "candidate", label: "A candidate" },
+      { value: "version", label: "A strategy version" },
+      { value: "change", label: "Another change" },
+    ],
+  },
+  {
+    ...{ name: "what", label: "Which one", kind: "line", most: 200 },
+    hint: "The name of the candidate, the version or the change, such as above-98@2.",
+  },
+]
+
+function Followed({ experiment: { id }, isPractice }: Part) {
+  const { change, ...state } = useChange(isPractice)
+  const [draft, setDraft] = React.useState<Draft>({})
+  const kind = draft.kind ?? "nothing"
+  const what = draft.what?.trim()
+  return (
+    <LabForm
+      {...state}
+      label="Write down what followed"
+      button="Save what followed"
+      onSubmit={() =>
+        void change("experiment_record_result", {
+          ok: true,
+          input: {
+            id,
+            followed: { kind, ...(what && kind !== "nothing" && { what }) },
+          },
+        }).then(({ ok }) => {
+          if (ok) setDraft({})
+        })
+      }
+    >
+      <LabFields
+        fields={kind === "nothing" ? FOLLOWED.slice(0, 1) : FOLLOWED}
+        draft={draft}
+        onChange={setDraft}
+      />
     </LabForm>
   )
 }

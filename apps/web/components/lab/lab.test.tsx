@@ -379,18 +379,20 @@ it("offers what can still be done with an experiment", async () => {
       "Change the plan",
       "Add a reading",
       "Write down how it stands",
+      "Write down what followed",
       "Link a strategy version",
     ].filter((name) => page.includes(name))
   }
   expect(
     await offered({ status: "planned", readings: undefined, imported: null })
-  ).toHaveLength(6)
+  ).toHaveLength(7)
   expect(await offered({ status: "done", imported: null })).toEqual([
     ...["Add a reading", "Write down how it stands"],
-    "Link a strategy version",
+    ...["Write down what followed", "Link a strategy version"],
   ])
   const imported = { file: "notes/sample.md", line: 1, date: "2026-12-30" }
   expect(await offered({ status: "done", imported })).toEqual([
+    "Write down what followed",
     "Link a strategy version",
   ])
 })
