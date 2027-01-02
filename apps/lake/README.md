@@ -84,13 +84,13 @@ One file for each raw file and table, sorted by ticker and time, zstd level 9, n
 `pass.go`). Files from before 2 January 2027 have level 3 and bloom filters: the same rows, so nothing converts them
 again. Tried on files of 1 January 2027, in bytes, with one processor:
 
-| Table                           | Level 3, bloom filters | Level 3    | Level 9    | Level 19         |
-| ------------------------------- | ---------------------- | ---------- | ---------- | ---------------- |
-| `book_changes`, five minutes    | 5,360,907              | 3,891,995  | 3,692,738  | 3,394,644, 1.7 s |
-| `quotes`, five minutes          | 16,580,397             | 12,754,187 | 11,929,674 | 11,087,257, 10 s |
-| `under_orders`, five minutes    | 2,841,362              | 2,084,664  | 2,021,717  |                  |
-| `book_changes`, an hour in one  | 60,749,478             | 38,301,118 | 36,373,756 | 32,827,565       |
-| The same hour in twelve files   | 70,730,265             |            |            |                  |
+| Table                          | Level 3, bloom filters | Level 3    | Level 9    | Level 19         |
+| ------------------------------ | ---------------------- | ---------- | ---------- | ---------------- |
+| `book_changes`, five minutes   | 5,360,907              | 3,891,995  | 3,692,738  | 3,394,644, 1.7 s |
+| `quotes`, five minutes         | 16,580,397             | 12,754,187 | 11,929,674 | 11,087,257, 10 s |
+| `under_orders`, five minutes   | 2,841,362              | 2,084,664  | 2,021,717  |                  |
+| `book_changes`, an hour in one | 60,749,478             | 38,301,118 | 36,373,756 | 32,827,565       |
+| The same hour in twelve files  | 70,730,265             |            |            |                  |
 
 A bloom filter says that a file lacks a market. The dictionary of the sorted column says so too: for a market that is
 not in a file, ClickHouse read 180 KB without the filter and 135 KB with it, in three requests either way. Level 19 takes
