@@ -153,4 +153,36 @@ describe("listModelFiles", () => {
       { hash: HASH, savedTs: null, problem: "damaged" },
     ])
   })
+
+  it("goes through every page of names", async () => {
+    const whole = memoryStore()
+    await saveModelFile(whole, EXAMPLE, NOW)
+    await saveModelFile(whole, other, NOW)
+    // A store that gives one name a page.
+    const store: DocumentStore = {
+      ...whole,
+      async list(prefix, next) {
+        const { documents } = await whole.list(prefix, null)
+        const at = Number(next ?? 0)
+        return {
+          documents: documents.slice(at, at + 1),
+          next: at + 1 < documents.length ? String(at + 1) : null,
+        }
+      },
+    }
+    expect(await listModelFiles(store, { most: 5 })).toMatchObject({ total: 2 })
+  })
+
+  it.each([
+    ["no JSON", "not"],
+    ["no number", '{"savedTs":"then"}'],
+  ])("lists one whose stamp holds %s, with no time", async (_, body) => {
+    const store = memoryStore()
+    await saveModelFile(store, EXAMPLE, NOW)
+    const [stamp] = (await store.list("variables/model-stamps/")).documents
+    await store.write(stamp?.name ?? "", body)
+    expect((await listModelFiles(store, { most: 5 })).models).toMatchObject([
+      { hash: HASH, savedTs: null, asset: EXAMPLE.asset },
+    ])
+  })
 })
