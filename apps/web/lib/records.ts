@@ -118,8 +118,15 @@ const LEVEL_TICKER =
 function levelMoment(ticker: string): string | null {
   const [, hour, level] = LEVEL_TICKER.exec(ticker) ?? []
   if (hour === undefined || level === undefined) return null
-  // An index has points, so there is no dollar sign. The strike lies a hair below the level it means.
-  const points = Number(Number(level).toFixed(2)).toLocaleString("en-US")
+  // No dollar sign: an index has points, and a currency is a rate. The strike lies a hair below
+  // the level it means, in whatever decimals it is written: 6,899.9999, or 1.16999 of a currency.
+  const places = level.split(".")[1]?.length ?? 0
+  const steps = Math.round(Number(level) * 10 ** places)
+  const isHairBelow = places > 0 && steps % 100 === 99
+  const points = (
+    (isHairBelow ? steps + 1 : steps) /
+    10 ** places
+  ).toLocaleString("en-US", { maximumFractionDigits: places })
   const clock = Number(hour)
   return `${((clock + 11) % 12) + 1} ${clock < 12 ? "AM" : "PM"} above ${points}`
 }

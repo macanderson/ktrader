@@ -172,6 +172,18 @@ describe("names of contracts", () => {
     )
   })
 
+  it.each([
+    ["1.16999", "1.17"],
+    ["1.16749", "1.16749"],
+    ["1.1675", "1.1675"],
+    ["1.16499", "1.165"],
+    ["1", "1"],
+  ])("keeps every decimal of a currency's level: %s", (written, level) => {
+    expect(tickerName(`KXEURUSDAH-26DEC09H1500-T${written}`)).toBe(
+      `Euro, 3 PM above ${level}`
+    )
+  })
+
   it("calls a window on something that nobody here knows by its ticker alone", () => {
     expect(tickerName("KXOIL15M-26DEC091500-00")).toBe(
       "KXOIL15M-26DEC091500-00"
