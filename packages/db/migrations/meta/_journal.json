@@ -148,6 +148,13 @@
       "when": 1798868370626,
       "tag": "0020_shared_market",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798870130207,
+      "tag": "0021_kalshi_key_facts",
+      "breakpoints": true
     }
   ]
 }

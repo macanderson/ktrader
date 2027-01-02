@@ -188,12 +188,8 @@ export function sessionCookie(value: string, secure: boolean): string {
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
 
-/**
- * Whether the cookie of this request has to be marked `Secure`. Always, except
- * for plain http to a developer's own machine, where such a cookie would never
- * come back.
- */
-export function needsSecureCookie(request: Request): boolean {
+/** How a request came in from outside, also behind a load balancer. */
+function wayOf(request: Request): { protocol: string; isLocal: boolean } {
   const url = new URL(request.url)
   const forwarded = request.headers.get("x-forwarded-proto")
   const protocol =
@@ -205,7 +201,23 @@ export function needsSecureCookie(request: Request): boolean {
     url.host
   const name = host.trim().toLowerCase().replace(/:\d+$/, "")
   const isLocal = LOCAL_HOSTS.has(name) || name.endsWith(".localhost")
+  return { protocol, isLocal }
+}
+
+/**
+ * Whether the cookie of this request has to be marked `Secure`. Always, except
+ * for plain http to a developer's own machine, where such a cookie would never
+ * come back.
+ */
+export function needsSecureCookie(request: Request): boolean {
+  const { protocol, isLocal } = wayOf(request)
   return !(protocol === "http" && isLocal)
+}
+
+/** Whether others on the way could read what was sent: plain http from another machine. */
+export function comesInTheOpen(request: Request): boolean {
+  const { protocol, isLocal } = wayOf(request)
+  return protocol === "http" && !isLocal
 }
 
 /** Whether a request carries the secret of the scheduled jobs, the way Vercel sends it. */

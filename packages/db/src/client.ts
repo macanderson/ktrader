@@ -244,6 +244,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * nobody but the owner has either, and nothing of the owner's asks for it.
  * 0020 lets a tenant read what markets paid. Until it is there a member's record of a bot
  * cannot be read. The owner's can: it is read without that role.
+ * 0021 writes down what kind of Kalshi key somebody saved. Until it is there the settings cannot
+ * show or save one, and no bot, price or job asks for it.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -261,6 +263,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0018_prediction_spot",
   "0019_tenants",
   "0020_shared_market",
+  "0021_kalshi_key_facts",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

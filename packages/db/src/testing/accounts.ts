@@ -218,6 +218,9 @@ export async function fillAccount(db: Db, n: number): Promise<AccountViewer> {
         keyName: `Key ${n}`,
         scopes: ["read"],
         checkedTs: null,
+        keyType: null,
+        keyHint: null,
+        addedTs: null,
       })
       await saveBot(scope, bot())
       const lease = { holder: `worker-${n}`, now: NOW, until: NOW + 1 }
