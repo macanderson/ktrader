@@ -3,8 +3,9 @@
  * trade confirmation, what each market made, the numbers of the period held against the
  * period before, and, when asked for, the cash with deposits, withdrawals and balances.
  *
- * Two choices, and `STATEMENT_DEFAULT` is the owner's (ADR 0072): without the trades that
- * were placed by hand, and without balances, so that only profit shows.
+ * Two choices, and `STATEMENT_DEFAULT` is the owner's (decision of 2 January 2027,
+ * `docs/reports.md`): without the trades that were placed by hand, and without balances, so
+ * that only profit shows.
  * Without balances no amount of cash is in the answer at all, not only on the page.
  *
  * A trade is one market, and it belongs to the New York day of its last fill, as on every

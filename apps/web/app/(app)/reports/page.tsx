@@ -35,7 +35,7 @@ const rightNow = async (): Promise<number> => Promise.resolve(Date.now())
 
 async function Reports() {
   await connection()
-  if ((await requireViewerPage("real_money")) === null)
+  if ((await requireViewerPage("practice_bot")) === null)
     return (
       <>
         <ReportsHeader />

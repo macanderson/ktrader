@@ -1208,6 +1208,35 @@ export const CAPABILITIES = {
       ...contracts,
     }),
   }),
+  account_statement: capability({
+    title: "Read the statement of the account at Kalshi",
+    description:
+      "The statement of the owner's account at Kalshi between two days, as on the Reports page and in its PDF: read from Kalshi's own lists of fills, settlements, deposits, withdrawals and credits, not from ktrader's record. As the owner wants it by default it counts only what ktrader's bots traded and shows profit alone. With manual it also counts the orders placed by hand at Kalshi. With balances it adds cash: the balance at the start and the end, deposits, withdrawals, credits, and every line that moved cash with the balance after it, all exchanges and subaccounts together. againstThePeriodBefore holds each number to watch against the same number of days before, with a verdict: better, worse, same, more or less. A trade is one market with all of its orders, counts on the New York day of its last fill, and has a profit once its market has a result. Profit is after fees. An order is a bot's when ktrader booked a fill of it or it carries a client order id. Without days it is about the whole account. bot_report has the same sums for one bot from ktrader's record, with its strategies.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      from: newYorkDay("The first day of the period."),
+      to: newYorkDay("The last day of the period."),
+      manual: z
+        .boolean()
+        .default(false)
+        .describe("Also count the trades placed by hand at Kalshi."),
+      balances: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Also show balances, deposits, withdrawals, credits and every line of the cash."
+        ),
+      most: z
+        .int()
+        .min(0)
+        .max(500)
+        .default(50)
+        .describe(
+          "How many of the newest trades, confirmations and cash lines to list."
+        ),
+    }),
+  }),
   bot_delays: capability({
     title: "Read how fast a bot's orders were",
     description:

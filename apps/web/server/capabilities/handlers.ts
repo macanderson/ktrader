@@ -20,6 +20,7 @@ import { marketReaders } from "./market"
 import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { readShepherd } from "./shepherd"
+import { statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
@@ -29,6 +30,7 @@ import { webReaders } from "./web"
 export const READERS: Readers = {
   ...marketReaders,
   ...recordReaders,
+  ...statementReaders,
   ...strategyReaders,
   ...strategyHistoryReaders,
   ...backtestReaders,

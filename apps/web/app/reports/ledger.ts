@@ -38,8 +38,11 @@ const ORDER_BEFORE_FILL_MS = 7 * 86_400_000
 export interface LedgerSources {
   /** Signed with the read key. */
   account: ReadOnlyRest
-  /** Kalshi's public markets, for the results. */
-  results: Pick<KalshiRest, "markets">
+  /**
+   * Kalshi's public markets, for the results of the markets that the account traded. Named
+   * `rest` so that `sealed-readers.test.ts` sees the reading and holds its reason.
+   */
+  rest: Pick<KalshiRest, "markets">
   /** The ids of the orders that ktrader booked a fill of. Null without a database. */
   bookedOrders(): Promise<ReadonlySet<string> | null>
   signal?: AbortSignal
@@ -67,7 +70,7 @@ const creditOf = ({ id, ts, amount, ...credit }: Credit): LedgerTransfer => ({
 
 /** How the markets ended that the list of settlements does not name: first among the new ones, then in the archive. */
 async function readEnds(
-  { results, signal }: Pick<LedgerSources, "results" | "signal">,
+  { rest, signal }: Pick<LedgerSources, "rest" | "signal">,
   tickers: readonly string[]
 ): Promise<Record<string, MarketEnd>> {
   const ends: Record<string, MarketEnd> = {}
@@ -75,7 +78,7 @@ async function readEnds(
     const open = tickers.filter((ticker) => !(ticker in ends))
     for (let at = 0; at < open.length; at += MARKETS_AT_ONCE) {
       const some = open.slice(at, at + MARKETS_AT_ONCE)
-      const found = await results.markets({ tickers: some, archive }, signal)
+      const found = await rest.markets({ tickers: some, archive }, signal)
       for (const { spec, settledTs } of found)
         ends[spec.ticker] = {
           result: endingOf(spec),

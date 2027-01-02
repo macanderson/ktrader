@@ -11,7 +11,7 @@ export const maxDuration = 60
  * Its name says the days: "ktrader-statement-2026-12-01-to-2026-12-31.pdf".
  */
 export const GET = route(
-  { feature: "real_money" },
+  { feature: "practice_bot" },
   async ({ viewer, query }) => {
     const ask = askedStatement(query)
     if ("problem" in ask)

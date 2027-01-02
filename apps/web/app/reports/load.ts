@@ -23,7 +23,7 @@ import { readLedger } from "./ledger"
 const KEPT_MS = 60_000
 
 /** For the results. It holds no key, and one is enough for the process. */
-const results = quickRest()
+const publicRest = quickRest()
 
 export interface StatementTools {
   viewer: Viewer
@@ -55,7 +55,7 @@ async function readNow({
   if ("problem" in account) return { state: "no_key", problem: account.problem }
   const ledger = await readLedger({
     account: account.rest,
-    results,
+    rest: publicRest,
     async bookedOrders() {
       const db = await openDb().catch(() => null)
       if (!db) return null
@@ -73,10 +73,11 @@ function readKept(tools: StatementTools): Promise<Read> {
     return kept.read
   const read = readNow(tools)
   kept = { userId: viewer.userId, ts: now(), read }
-  // A reading that failed is not kept: the next one tries again.
-  read.catch(() => {
+  // A reading that failed or found no key is not kept: the next one tries again.
+  const forget = (): void => {
     if (kept?.read === read) kept = null
-  })
+  }
+  read.then((found) => "state" in found && forget(), forget)
   return read
 }
 

@@ -680,6 +680,9 @@ nothing until they are there. With a night that is old the bot trades on.
 The app runs without either store: predictions are then kept in memory and the
 page says they are not being saved.
 
+The Reports page is apart from all of this: it reads the account's own lists at Kalshi each
+time and keeps nothing (`docs/reports.md`).
+
 ## The owner lock
 
 The app is for one person: without a source right Kalshi's data may be shown to nobody but the account

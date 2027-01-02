@@ -12,7 +12,7 @@ export const maxDuration = 60
  * deposits, withdrawals and balances: without them it is profit alone.
  */
 export const GET = route(
-  { feature: "real_money" },
+  { feature: "practice_bot" },
   async ({ viewer, query }) => {
     const ask = askedStatement(query)
     if ("problem" in ask)

@@ -109,6 +109,10 @@ const READERS: Readonly<
     uses: ["rest.markets"],
     seal: "open: the contracts that a bot holds now",
   },
+  "apps/web/app/reports/ledger.ts": {
+    uses: ["rest.markets"],
+    seal: "open: the results of the markets that the account itself traded, for what its trades made",
+  },
   "apps/web/app/strategies/load.ts": {
     uses: ["listTrials", "loadDataset"],
     seal: "sealed",

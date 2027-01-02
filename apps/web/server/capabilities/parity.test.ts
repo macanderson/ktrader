@@ -87,6 +87,9 @@ const ROUTES: Record<string, Entry> = {
   "jobs/health GET": ["system_health"],
   "kalshi/check GET": ["kalshi_check"],
   "recorder/health GET": ["system_health"],
+  "reports/statement GET": ["account_statement"],
+  "reports/statement/pdf GET":
+    "The same statement laid out as a PDF for a person to keep. account_statement has its numbers.",
   "session GET": "It says who is signed in to a browser.",
   "session POST": "Signing in takes the owner's key.",
   "session/csp POST": "Browsers report blocked content here.",
