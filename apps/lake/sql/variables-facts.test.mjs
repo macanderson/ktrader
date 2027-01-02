@@ -65,6 +65,7 @@ before(async () => {
   await local(
     [
       "CREATE DATABASE lake;",
+      "CREATE TABLE lake.loaded_fast (src_key String, version String) ENGINE = MergeTree ORDER BY src_key;",
       `CREATE VIEW raw_lines AS SELECT substring(_path, ${madeUp.length + 2}) AS src_key,
          toUInt32(_row_number + 1) AS src_line, extract(_path, 'node=([^/]+)') AS node, line
        FROM file('${madeUp}/{tape,rest}/v1/**/*.tsv', 'LineAsString');`,
@@ -145,4 +146,18 @@ test("the bars from before come of the contracts alone that are still open", asy
   )
   const all = { ...before, still_ns: before.from_ns }
   assert.equal(lines(await ask("minute-rows", all)).length, 2)
+})
+
+// The last one: it adds rows.
+test("what was filled in from the other recorder is left out", async () => {
+  const before = await ask("life-rows", today)
+  const filled = `SELECT * REPLACE ('tape/v1/node=b/stream=life/1.tsv' AS src_key, 'b' AS node)
+    FROM (SELECT * FROM lake.life WHERE src_line = 7 AND src_key LIKE '%/stream=life/%' AND recv_ns >= ${MIDNIGHT})`
+  await local(`INSERT INTO lake.life ${filled};`)
+  // Without the mark it is a row as any other, so the next question does leave it out by its mark.
+  assert.ok(lines(await ask("life-rows", today)).length > lines(before).length)
+  await local(
+    "INSERT INTO lake.loaded_fast VALUES ('tape/v1/node=b/stream=life/1.tsv', '1.0.fill-0123');"
+  )
+  assert.equal(await ask("life-rows", today), before)
 })
