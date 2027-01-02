@@ -304,6 +304,26 @@ it("sends a message again by itself while the network is gone, as the same one",
   expect(link.get().thread.pending).toBeUndefined()
 })
 
+it("keeps a message that was written before the newest conversation had come", async () => {
+  await begin("old", "Earlier")
+  const { runner } = server([
+    { say: { text: "One." } },
+    { say: { text: "Two." } },
+  ])
+  await runAnswer({ chat: "talk", turn: "old" }, runner)
+  const web = api(runner)
+  const late = gate()
+  let lists = 0
+  const { link } = page(async (path, init) => {
+    const answer = await web.ask(path, init)
+    if (path.startsWith("/api/agent/chat") && lists++ === 0) await late.opened
+    return answer
+  })
+  await link.send("New")
+  late.open()
+  await vi.waitFor(() => expect(words(link)).toBe("New|Two."))
+})
+
 it("takes one message at a time", async () => {
   await begin()
   expect(await begin("two")).toEqual({ ok: false, why: "busy" })

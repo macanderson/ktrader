@@ -169,11 +169,13 @@ export function openLink({
     const { id: conversation, pending, picked, place } = seen.thread
     if (!pending) return
     const { id, text } = pending
-    const { isFresh: _, ...chosen } = seen.thread
+    const { isFresh, ...chosen } = seen.thread
     show({
       thread: { ...chosen, pending: { id, text } },
       stopProblem: null,
     })
+    // It may be fetching the newest conversation, which must not take the place of this one now.
+    if (isFresh) connectAgain()
     const isStill = (): boolean =>
       seen.thread.id === conversation && seen.thread.pending?.id === id
     const startedMs = Date.now()
