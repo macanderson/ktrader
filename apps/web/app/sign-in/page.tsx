@@ -10,7 +10,7 @@ import { nextPath } from "@/lib/owner/gate"
 import { deploymentLock } from "@/lib/owner/deployment"
 import { howToUnlock } from "@/lib/owner/lock"
 
-import { ownerRefusal } from "../owner"
+import { isSignedIn } from "../owner"
 import { SignInForm } from "./form"
 
 export const metadata: Metadata = {
@@ -46,7 +46,7 @@ async function SignIn({
   await connection()
   const next = nextPath(first((await searchParams).next))
   // Nothing to sign in to, or signed in already: on to the page that was asked for.
-  if ((await ownerRefusal()) === null) redirect(next as Route)
+  if (await isSignedIn()) redirect(next as Route)
   const lock = deploymentLock()
   if (lock.state === "no_key")
     return (

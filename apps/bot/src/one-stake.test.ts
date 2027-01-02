@@ -99,8 +99,8 @@ describe("two strategies that buy the same side of one market", () => {
     })
   })
 
-  it("count what no strategy bought, once for all of them", async () => {
-    // A run of one rule bought 100 contracts for $50, as a person could by hand. Its fee leaves $998.25, and the stake is $85.34.
+  it("count what an earlier run of the bot bought, once for all of them", async () => {
+    // A run of one rule bought 100 contracts for $50. Its fee leaves $998.25, and the stake is $85.34.
     const before: Partial<BotControl> = {
       plan: {
         kind: "rule",

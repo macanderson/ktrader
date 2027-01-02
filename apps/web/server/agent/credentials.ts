@@ -20,6 +20,8 @@ import {
   readEndpoint,
 } from "@ktrader/agent/provider"
 import type { Viewer } from "@ktrader/db"
+import { isSuperUser, tenantOf } from "@ktrader/db/tenant"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   type Check,
   isMoment,
@@ -106,12 +108,12 @@ const isOlder = shape<{ version: 1; used: ProviderId; providers: SavedBefore }>(
   }
 )
 
-const listOfViewer = ({ userId }: Viewer) =>
-  jsonDocument(`agent/${userId}/credentials.json`, (saved) =>
+const listOfViewer = (viewer: Viewer) =>
+  jsonDocument(`${tenantFolder("agent", viewer)}credentials.json`, (saved) =>
     isList(saved) ? saved : null
   )
-const olderOf = ({ userId }: Viewer) =>
-  jsonDocument(`agent/${userId}/provider.json`, (saved) =>
+const olderOf = (viewer: Viewer) =>
+  jsonDocument(`${tenantFolder("agent", viewer)}provider.json`, (saved) =>
     isOlder(saved) ? saved : null
   )
 
@@ -137,12 +139,18 @@ const SERVER_IDS = {
   anthropic: "server-anthropic",
   openrouter: "server-openrouter",
 } as const
-const keyOfServer = (env: Tools["env"], of: ProviderId): string | null =>
-  (of === "anthropic"
-    ? env.ANTHROPIC_API_KEY?.trim()
-    : of === "openrouter"
-      ? env.OPENROUTER_API_KEY?.trim()
-      : "") || null
+/** Those keys are the super user's. A member has the keys that they saved, and nothing falls back to these. */
+const keyOfServer = (
+  { env, viewer }: Pick<CredentialTools, "env" | "viewer">,
+  of: ProviderId
+): string | null =>
+  isSuperUser(viewer)
+    ? (of === "anthropic"
+        ? env.ANTHROPIC_API_KEY?.trim()
+        : of === "openrouter"
+          ? env.OPENROUTER_API_KEY?.trim()
+          : "") || null
+    : null
 const idOfServer = (of: ProviderId): string | null =>
   of === "other" ? null : SERVER_IDS[of]
 export const isOfServer = (id: string): boolean =>
@@ -159,15 +167,12 @@ const ofServer = (
 })
 
 /** Whose key it is, and for which server. The path behind the server's name may be corrected without a new key. */
-const ownerOf = ({ userId }: Viewer, endpoint: string): string =>
-  `${userId} ${new URL(endpoint).origin}`
+const ownerOf = (viewer: Viewer, endpoint: string): string =>
+  `${tenantOf(viewer)} ${new URL(endpoint).origin}`
 
 /** What the older document held, as a list. */
-async function readOlder({
-  store,
-  viewer,
-  env,
-}: CredentialTools): Promise<Saved[]> {
+async function readOlder(tools: CredentialTools): Promise<Saved[]> {
+  const { store, viewer } = tools
   const { value } = await olderOf(viewer).load(store)
   if (!value) return []
   const { used, providers } = value
@@ -175,13 +180,16 @@ async function readOlder({
     const before = providers[of]
     if (before?.key)
       return [{ ...before, id: of, name: PROVIDER_NAMES[of], of }]
-    return keyOfServer(env, of) === null ? [] : [ofServer(of, before)]
+    return keyOfServer(tools, of) === null ? [] : [ofServer(of, before)]
   })
 }
 
 /** The list as it holds now: the server's own keys stand in it for as long as the server has them. */
-const withServer = (list: readonly Saved[], env: Tools["env"]): Saved[] => {
-  const there = PROVIDER_IDS.filter((of) => keyOfServer(env, of) !== null)
+const withServer = (
+  list: readonly Saved[],
+  tools: CredentialTools
+): Saved[] => {
+  const there = PROVIDER_IDS.filter((of) => keyOfServer(tools, of) !== null)
   return [
     ...list.filter(({ id, of }) => !isOfServer(id) || there.includes(of)),
     ...there
@@ -205,10 +213,10 @@ export async function readCredentials(
   const { store, viewer, env } = tools
   const { value } = await listOfViewer(viewer).load(store)
   const list = value?.credentials ?? (await readOlder(tools))
-  return withServer(list, env).map(({ key: sealed, ...rest }) => {
+  return withServer(list, tools).map(({ key: sealed, ...rest }) => {
     const key = sealed
       ? openKey(sealed, ownerOf(viewer, rest.endpoint), env)
-      : keyOfServer(env, rest.of)
+      : keyOfServer(tools, rest.of)
     return {
       ...rest,
       key,
@@ -231,7 +239,7 @@ async function changeList(
     tools.store,
     listOfViewer(tools.viewer),
     (saved): SavedList | null => {
-      const next = change(withServer(saved?.credentials ?? older, tools.env))
+      const next = change(withServer(saved?.credentials ?? older, tools))
       problem = Array.isArray(next) ? null : next
       return Array.isArray(next) ? { version: 1, credentials: next } : null
     }

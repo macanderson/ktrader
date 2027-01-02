@@ -63,6 +63,8 @@ export interface ServerFacts {
   /** What will go wrong if nobody acts, such as a disk that fills up. A recorder from before this has none. */
   warnings?: string[]
   notes: string[]
+  /** A recorder from before this does not say. */
+  clock?: ClockFacts
   kalshi: {
     connected: boolean
     markets: number
@@ -71,6 +73,19 @@ export interface ServerFacts {
   }
   index: Record<string, number | null>
   spot: Record<string, number | null>
+  /** The process of the fast feeds. An older recorder does not have it. */
+  fast?: {
+    running: boolean
+    starts: number
+    status: {
+      ts: number
+      feeds: Record<string, number | null>
+      paused: string | null
+      lastMinute: { messages: number; lines: number; bytes: number } | null
+      folderMb: number
+      copies: ServerFacts["copies"]
+    } | null
+  }
   disk: { freeMb: number | null }
   copies: {
     waiting: { primary: number; second: number }
@@ -81,6 +96,21 @@ export interface ServerFacts {
   secondCopy: boolean
   /** Which hours it stored. Missing from a recorder from before this, null while it cannot read its lists. */
   hours?: StoredHours[] | null
+}
+
+/**
+ * How far the clock of the server is off. `ClockHealth` in apps/recorder/src/clock/watch.ts
+ * says what each one means. An offset above zero: the server's clock is ahead.
+ */
+export interface ClockFacts {
+  measuredTs: number | null
+  offsetUs: number | null
+  errorUs: number | null
+  source: string | null
+  stratum: number | null
+  synchronised: boolean | null
+  unknown: string | null
+  lastStep: { ts: number; stepUs: number } | null
 }
 
 /** What `readHealth` of the recorder finds in the store. */
@@ -124,6 +154,8 @@ export interface RecorderHealth {
   shiftsAtOnce: number
   kalshiConnections: number
   secondCopy: boolean
+  /** The newest measurement of the server's clock and its age. Null while no server says one. */
+  clock: (ClockFacts & { ageMs: number | null }) | null
   shiftsAlive: number
   shifts: ShiftFacts[]
   streams: StreamFacts[]
@@ -210,6 +242,15 @@ function serverHealth(
     kalshiConnections:
       CONNECTIONS_PER_SHIFT * (shiftsAlive > 0 ? atOnce + 1 : 1),
     secondCopy: server.secondCopy,
+    clock: server.clock
+      ? {
+          ...server.clock,
+          ageMs:
+            server.clock.measuredTs === null
+              ? null
+              : Math.max(0, now - server.clock.measuredTs),
+        }
+      : null,
     shiftsAlive,
     shifts: facts.shifts,
     streams: server.hours
@@ -226,7 +267,7 @@ export function recorderHealth(input: HealthInput): RecorderHealth {
   const missing: string[] = []
   if (facts === null && !input.readProblem)
     missing.push(
-      "The Blob store is not connected, so nothing can be recorded. Connect a private Blob store to the project on Vercel and deploy again."
+      "The document store is not connected, so nothing can be recorded. Set DOCUMENTS_BUCKET on the server and restart it."
     )
   if (input.keyProblem !== null)
     missing.push(
@@ -289,6 +330,7 @@ export function recorderHealth(input: HealthInput): RecorderHealth {
     shiftsAtOnce: atOnce,
     kalshiConnections: atOnce * CONNECTIONS_PER_SHIFT,
     secondCopy: input.oneCopyWhy === null,
+    clock: null,
     shiftsAlive: alive.length,
     shifts,
     streams,

@@ -1,5 +1,3 @@
-import { getDocuments } from "@ktrader/db"
-
 import { isMessageAsked } from "../../../../lib/agent/conversation"
 import { senderOf } from "../../../../lib/owner/sender"
 import { chatsOf } from "../../../../server/agent/chats"
@@ -7,6 +5,7 @@ import { deployedRunner, goOn } from "../../../../server/agent/deployed"
 import { no, yes } from "../../../../server/capabilities/handler"
 import { route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
+import { systemDocuments } from "../../../../server/storage"
 
 /** On Vercel the answer has this long. On our server nothing cuts it off. */
 export const maxDuration = 800
@@ -19,7 +18,7 @@ const often = sharedLimiter({
   most: 20,
   withinMs: 60_000,
   now: () => Date.now(),
-  store: getDocuments,
+  store: systemDocuments,
 })
 
 /**
@@ -40,7 +39,7 @@ export const POST = route(
       return no(
         403,
         "not_a_page",
-        "Only the owner can talk to the agent, on ktrader's own pages."
+        "Only the owner can talk to K Agent, on ktrader's own pages."
       )
     const runner = deployedRunner(viewer)
     // Whoever has no key yet hears it at once, and nothing is saved.
@@ -52,7 +51,7 @@ export const POST = route(
       return no(
         409,
         "busy",
-        "The agent still answers the message before. Wait for it, or press Stop."
+        "K Agent still answers the message before. Wait for it, or press Stop."
       )
     goOn({ chat: body.conversation, turn: body.id }, runner)
     return yes({ conversation: body.conversation, turn: body.id })

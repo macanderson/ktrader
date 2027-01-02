@@ -164,7 +164,11 @@ it("goes by the number of false alarms that settings_save writes", async () => {
 })
 
 it("is for an account that may read the journal", async () => {
-  const member = { userId: "somebody", role: "member" } as const
+  const member = {
+    userId: "somebody",
+    role: "member",
+    accountId: "someones",
+  } as const
   expect(
     await invoke("watch_read", {}, { ...asker, viewer: member })
   ).toMatchObject({

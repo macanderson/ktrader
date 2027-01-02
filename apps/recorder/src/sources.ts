@@ -1,14 +1,19 @@
 /**
- * Where a recorded price may come from. Kraken, Bitstamp and Kalshi itself, and
- * nobody else: see "Price sources" in AGENTS.md. Coinbase is allowed there but has
- * no feed here: add it to `VENUES` together with one. The terms of Gemini,
+ * Where a recorded price may come from. Kraken, Bitstamp, Coinbase with its US
+ * futures exchange, and Kalshi itself, and nobody else: see "Price sources" in
+ * AGENTS.md. Add a name to `VENUES` together with its feed. The terms of Gemini,
  * Crypto.com and Bullish rule out what this project does with prices, so their
  * data is refused here in code, when a feed is set up, when a line is written
  * and when a file is read.
  */
 
 /** The only exchanges whose prices may be recorded. */
-export const VENUES = ["kraken", "bitstamp"] as const
+export const VENUES = [
+  "kraken",
+  "bitstamp",
+  "coinbase",
+  "coinbase-derivatives",
+] as const
 export type Venue = (typeof VENUES)[number]
 
 /** Never record or read these. A name or an address that contains one of them is refused. */

@@ -14,10 +14,11 @@ import { ensureSchema } from "@ktrader/db/client"
 import { outcomes } from "@ktrader/db/schema"
 import {
   openTestDatabase,
+  startOver,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
 import { fill, outcome, run } from "@ktrader/db/testing/samples"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { systemClock } from "../clock"
 import { scoresDocument } from "../scores"
@@ -43,10 +44,11 @@ beforeAll(async () => {
   await ensureSchema(test.db)
 })
 afterAll(() => test.close())
+beforeEach(() => startOver(test))
 
-/** Everything of one owner. Each test has its own. */
-function deskOf(userId: string, now = NOW) {
-  const viewer = { userId, role: "owner" } as const
+/** Everything of the owner. Each test begins with nothing. */
+function deskOf(now = NOW) {
+  const viewer = { userId: "owner", role: "owner" } as const
   const store = blobLike()
   const bought = (runId: string, ticker: string, ts: number): Fill =>
     fill({
@@ -102,7 +104,7 @@ function deskOf(userId: string, now = NOW) {
 
 describe("the track job", () => {
   it("writes a line for each bot and day, beside what the test had shown before that day", async () => {
-    const desk = deskOf("both")
+    const desk = deskOf()
     await desk.tested(10)
     await desk.trade("p1", "paper", [
       { ticker: "KXBTC15M-BOTH-1", ts: NOW - DAY, result: "yes" },
@@ -143,7 +145,7 @@ describe("the track job", () => {
   })
 
   it("writes nothing when nothing is new", async () => {
-    const desk = deskOf("quiet")
+    const desk = deskOf()
     await desk.trade("p2", "paper", [
       { ticker: "KXBTC15M-QUIET-1", ts: NOW - HOUR, result: "yes" },
     ])
@@ -158,7 +160,7 @@ describe("the track job", () => {
   })
 
   it("keeps the test that it wrote down, and takes a result that came late", async () => {
-    const desk = deskOf("late")
+    const desk = deskOf()
     await desk.tested(10)
     const ts = NOW - HOUR
     await desk.trade("p3", "paper", [
@@ -185,7 +187,7 @@ describe("the track job", () => {
   })
 
   it("fills in a test that was not there yet", async () => {
-    const desk = deskOf("untested")
+    const desk = deskOf()
     await desk.trade("p4", "paper", [
       { ticker: "KXBTC15M-UNTESTED-1", ts: NOW - HOUR, result: "yes" },
     ])
@@ -199,7 +201,7 @@ describe("the track job", () => {
   })
 
   it("shows no score of an older way of scoring, and puts the new one in its place", async () => {
-    const desk = deskOf("rescored")
+    const desk = deskOf()
     /** What is written down, with what nobody reads. */
     const kept = async () => {
       const { value } = await trackDocument(desk.viewer, "2026-12").load(
@@ -249,7 +251,7 @@ describe("the track job", () => {
   })
 
   it("leaves the score of an earlier day as it was, and never shows it again after the scoring changed", async () => {
-    const desk = deskOf("rescored-later")
+    const desk = deskOf()
     await desk.tested(10)
     await desk.trade("p9", "paper", [
       { ticker: "KXBTC15M-LATER-1", ts: NOW - HOUR, result: "yes" },
@@ -270,7 +272,7 @@ describe("the track job", () => {
   })
 
   it("leaves out a run that was deleted, at once and then for good", async () => {
-    const desk = deskOf("deleted")
+    const desk = deskOf()
     await desk.trade("p5", "paper", [
       { ticker: "KXBTC15M-DELETED-1", ts: NOW - 40 * DAY, result: "yes" },
     ])
@@ -290,7 +292,7 @@ describe("the track job", () => {
   })
 
   it("waits for a test that has not been through every day before", async () => {
-    const desk = deskOf("behind")
+    const desk = deskOf()
     await desk.trade("p7", "paper", [
       { ticker: "KXBTC15M-BEHIND-1", ts: NOW - HOUR, result: "yes" },
     ])
@@ -304,7 +306,7 @@ describe("the track job", () => {
   })
 
   it("keeps the runs of another paper bot out of the line of the old one", async () => {
-    const desk = deskOf("others")
+    const desk = deskOf()
     const both = { ticker: "KXBTC15M-OTHERS-1", ts: NOW - HOUR }
     await desk.trade("p8", "paper", [{ ...both, result: "yes" }])
     await desk.trade("rmjq2x0abb0000z", "paper", [both])
@@ -315,13 +317,12 @@ describe("the track job", () => {
   })
 
   it("mends a document that cannot be read", async () => {
-    const desk = deskOf("damaged")
+    const desk = deskOf()
     await desk.trade("p9", "paper", [
       { ticker: "KXBTC15M-DAMAGED-1", ts: NOW - HOUR, result: "yes" },
     ])
     await desk.look()
-    const [name] = (await desk.store.list("strategies/damaged/track/"))
-      .documents
+    const [name] = (await desk.store.list("strategies/owner/track/")).documents
     await desk.store.write(name?.name ?? "", "{ not json")
     expect(await desk.lines()).toEqual([])
     expect((await desk.look()).did.written).toEqual(["2026-12"])
@@ -329,7 +330,7 @@ describe("the track job", () => {
   })
 
   it("says what is missing, and fails when the database does not answer", async () => {
-    const desk = deskOf("away")
+    const desk = deskOf()
     const none = await desk.look({ openDb: () => Promise.resolve(null) })
     expect(none.did.state).toBe("no_database")
     expect(none.missing).toEqual(["database"])

@@ -26,7 +26,11 @@ import { NOW } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const other: Viewer = { userId: "other", role: "member" }
+const other: Viewer = {
+  userId: "other",
+  role: "member",
+  accountId: "other",
+}
 
 let store: DocumentStore
 beforeEach(() => {

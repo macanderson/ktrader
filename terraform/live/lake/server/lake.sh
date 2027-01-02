@@ -10,6 +10,9 @@ set -a
 . /etc/ktrader/lake.conf
 # shellcheck source=/dev/null
 . /etc/ktrader/fast-days.conf
+# Where the app keeps its documents, our bots' records for the lake among them: ../data/buckets.tf. lake.conf is
+# written once, at the first boot, so the name is made here.
+DOCUMENTS_BUCKET=${DOCUMENTS_BUCKET:-ktrader-documents-${LAKE_BUCKET#ktrader-lake-}}
 set +a
 # The login of the loader, in the names that ClickHouse's own programs read: apps/lake/door/README.md.
 [[ -r /etc/ktrader/login/loader ]] || {

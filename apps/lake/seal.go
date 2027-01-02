@@ -17,8 +17,9 @@
 //     wrong time in a frame then opens nothing. Of one that fetches the past only `ts_ms`
 //     counts, and a row without it is shut.
 //
-// A row that holds a whole message of Kalshi (`life`, `notes`) is shut by every series that the
-// message names, wherever in it: that of a combo names the markets it is made of.
+// A row is shut by every series that one of its texts names as well, wherever in it: the message of a
+// combo names the markets it is made of, and a field that is new can name any. And where a row has to
+// say whose it is and does not, it is shut in every file that a line touches.
 //
 // A market of Polymarket names no series. It is shut exactly as the Kalshi markets are whose twins
 // the table `match` says it is, and shut as well while `match` knows no twin of it: twins.go.
@@ -133,16 +134,24 @@ func (l sealLine) touches(f rawFile) bool {
 	return f.ns+uint64(reach) >= uint64(l.from.UnixNano())
 }
 
-// sealVersion names the lines that can shut a row of this file. Another list gives another name.
-func sealVersion(lines []sealLine, f rawFile) string {
-	var said []string
+// touching gives the lines that can shut a row of this file.
+func touching(lines []sealLine, f rawFile) (all []sealLine) {
 	for _, line := range lines {
 		if line.touches(f) {
-			said = append(said, line.name())
+			all = append(all, line)
 		}
 	}
+	return all
+}
+
+// The name of no line at all.
+const noList = "open"
+
+// sealVersion names the lines that can shut a row of this file. Another list gives another name.
+func sealVersion(lines []sealLine, f rawFile) string {
+	said := namesOf(touching(lines, f))
 	if len(said) == 0 {
-		return "open"
+		return noList
 	}
 	sum := sha256.Sum256([]byte(strings.Join(said, "\n")))
 	return hex.EncodeToString(sum[:4])
@@ -173,6 +182,22 @@ func shut(lines []sealLine, series string, live bool) string {
 		series, toldOf(live), strings.Join(list, ", "))
 }
 
+// shutByText is SQL over the common columns and `said`, a text: 1 for a row that is kept shut because the text
+// names a series of the list. Each series is looked for as it stands, in capitals or not and whatever comes before
+// it: in JSON that can be the letter of an escape (`\nKX…`). Behind it a letter or a digit would make it another
+// series, unless the line is for all that begin so.
+func shutByText(lines []sealLine, said string, live bool) []string {
+	var any []string
+	for _, line := range lines {
+		names := fmt.Sprintf("position(upper(%s), %s) > 0", said, text(line.series))
+		if !line.begins {
+			names += fmt.Sprintf(" AND match(upper(%s), %s)", said, text(line.series+"([^A-Z0-9]|$)"))
+		}
+		any = append(any, fmt.Sprintf("(%s >= %d AND %s)", toldOf(live), line.from.UnixMilli(), names))
+	}
+	return any
+}
+
 // touched is SQL over the common columns: 1 for a row of a file that a line of the list touches. In a
 // source that fetches the past it is always 1: what nobody can tell there is rare and stays shut, so
 // that a new line makes the loader read only those files again that can hold its days.
@@ -196,10 +221,9 @@ func touched(lines []sealLine, live bool) string {
 // sorts by it, and `lake check` once more, over the rows of a whole day. What a table's row says of
 // its market stands with the table in sources.go.
 //
-// A table with a market in its columns (`series`): by the series of that market and the moment. One
-// whose rows carry a whole message (`named`): by every series that the message names as well. A row
-// whose market nobody can tell (`untold`) is shut when a line of the list touches its file (`touched`):
-// it can be the half of a frame with a price.
+// A table with a market in its columns (`series`): by the series of that market and the moment. By every
+// series that the row's texts name as well (`texts`). A row whose market nobody can tell (`untold`) is shut
+// when a line of the list touches its file (`touched`): it can be the half of a frame with a price.
 func sealedRow(lines []sealLine, t table, s *source) string {
 	if len(lines) == 0 {
 		return "0"
@@ -214,8 +238,8 @@ func sealedRow(lines []sealLine, t table, s *source) string {
 	for _, series := range t.series {
 		any = append(any, shut(lines, series, s.live))
 	}
-	if t.named != "" {
-		any = append(any, fmt.Sprintf("arrayExists(named -> %s, %s)", shut(lines, "named", s.live), t.named))
+	for _, said := range t.texts {
+		any = append(any, shutByText(lines, said, s.live)...)
 	}
 	if t.ids != "" {
 		any = append(any, twinShut(lines, t, s)...)

@@ -8,7 +8,7 @@ export const toBytes = (body: string | Uint8Array): Uint8Array =>
 
 /** Plain segments only: a name can never climb out of its folder. */
 export function checked(name: string): string {
-  if (!/^[A-Za-z0-9_][\w.-]*(\/[A-Za-z0-9_][\w.-]*)*$/.test(name))
+  if (!/^[A-Za-z0-9_][\w.=-]*(\/[A-Za-z0-9_][\w.=-]*)*$/.test(name))
     throw new Error(`not a document name: ${JSON.stringify(name)}`)
   return name
 }

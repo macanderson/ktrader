@@ -13,7 +13,7 @@ import { setupsWithout } from "@/app/bot/setups"
 import { type BotSide, SIDES } from "@/app/bot/side"
 import { sendTo } from "@/app/strategies/actions"
 import type { ScoreBook } from "@/app/strategies/picked"
-import { useReading } from "@/app/strategies/use-reading"
+import { newestOf, useReading } from "@/app/strategies/use-reading"
 
 /** Strategies that were tested together in one account, and that a bot takes over with one press. */
 export function Setups({
@@ -31,7 +31,12 @@ export function Setups({
 }) {
   const router = useRouter()
   const [side, setSide] = React.useState<BotSide>("paper")
-  const reading = useReading(readings, side)
+  // What a refusal said of the bot. The question names what the next press replaces, so it follows at once.
+  const [told, setTold] = React.useState<BotReading | null>(null)
+  const reading = newestOf(
+    useReading(readings, side),
+    told?.side === side ? told : null
+  )
   const words =
     reading &&
     setupWords(reading, reading.now, tests, setupsWithout(gone, reading.status))
@@ -62,7 +67,8 @@ export function Setups({
           scores={scores}
           onCommand={async (command) => {
             const sent = await sendTo(side, command)
-            if (sent.ok) router.refresh()
+            if (sent.botNow !== undefined) setTold(sent.botNow)
+            if (sent.ok || sent.botNow !== undefined) router.refresh()
             return sent
           }}
         />

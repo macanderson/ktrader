@@ -77,13 +77,14 @@ const spansFor = (
 export function useSend(onCommand: SendCommand, onDone: (sent: Sent) => void) {
   const [isSending, setSending] = React.useState(false)
   const [problem, setProblem] = React.useState<string | null>(null)
-  async function send(command: SentCommand): Promise<void> {
+  async function send(command: SentCommand): Promise<Sent> {
     setSending(true)
     setProblem(null)
     const sent = await onCommand(command)
     setSending(false)
     if (sent.ok) onDone(sent)
     else setProblem(sent.text)
+    return sent
   }
   return { isSending, problem, send, forget: () => setProblem(null) }
 }

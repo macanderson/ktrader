@@ -6,9 +6,8 @@
  * is under way, the bot asks for the cash on the others and moves it. Money never
  * leaves the account by this: `CashMover` has no way to say so.
  *
- * What somebody else moved to another exchange stays there for a day (`LEAVE_MS`): to
- * pay it out, or for a trade by hand. `left` counts that. It grows with each transfer to
- * there that is not the bot's, and shrinks with those away and whenever less is there.
+ * It brings all of it, whoever moved it away: the owner, or Kalshi for an order in its app
+ * (the owner's decision of 2 January 2027: the bot leaves no cash alone).
  *
  * Never twice: a move is saved with its name before it is sent, and until Kalshi's
  * list says how it ended nothing else is moved. When its answer got lost, or the
@@ -25,10 +24,8 @@ import type { CashSplit, CashTransfer, Micros } from "@ktrader/core"
 import {
   cashWords,
   exchangeName,
-  freeOn,
   hearLists,
   LEAST,
-  leftAfter,
   LONGEST_LAG_MS,
   moveName,
   nextMove,
@@ -201,9 +198,7 @@ export class CashMoves {
     // Decided in the future: the clock has been set back since. Left so, the move would keep its hour until the old time came round again.
     const isAhead = open !== null && open.decidedTs > now
     const step: CashStep = {
-      books: isAhead
-        ? { ...before, open: { ...open, decidedTs: now } }
-        : before,
+      books: isAhead ? { open: { ...open, decidedTs: now } } : before,
       send: null,
       arrived: null,
       failed: null,
@@ -214,7 +209,7 @@ export class CashMoves {
       mayMove,
     }
     if (refusal !== null && refusal.move.id === open?.id) {
-      step.books = { ...before, open: null }
+      step.books = { open: null }
       this.fail(step, refusal.move, refusal.why)
     }
     if (lists !== null) this.takeLists(step, lists, here, now, uuid, kept)
@@ -234,7 +229,7 @@ export class CashMoves {
     uuid: string,
     kept: readonly number[]
   ): void {
-    const { books, ended, isClear } = hearLists(step.books, lists, here)
+    const { books, ended, isClear } = hearLists(step.books, lists)
     step.books = books
     if (ended?.status === "complete") step.arrived = ended
     else if (ended) this.fail(step, ended, "Kalshi did not carry the move out.")
@@ -249,7 +244,7 @@ export class CashMoves {
     if (next === "again") {
       if (open && this.maySend(open, now)) step.send = open
     } else if (next === "gone" || next === "no end") {
-      step.books = { ...books, open: null }
+      step.books = { open: null }
       if (open?.to === here && next === "gone")
         step.problem = `${cashWords(open.amount)} is no longer on ${exchangeName(open.from)}, and Kalshi's list shows no move of it. The bot stops asking for it.`
       else if (open && next === "no end")
@@ -261,7 +256,7 @@ export class CashMoves {
         )
     } else {
       step.send = { id: moveName(uuid), ...next, to: here, decidedTs: now }
-      step.books = { ...books, open: step.send }
+      step.books = { open: step.send }
     }
   }
 
@@ -301,10 +296,10 @@ export class CashMoves {
   }
 
   /** The cash of the account that no order can use where it is: on the other exchanges, and what the bot has on its way from there. */
-  elsewhere(books: CashBooks, here: number): Micros {
+  elsewhere(books: CashBooks): Micros {
     return (this.split?.elsewhere ?? []).reduce(
       (sum, { cash }) => sum + cash,
-      this.onItsWay(books, here)
+      this.onItsWay(books)
     )
   }
 
@@ -314,15 +309,11 @@ export class CashMoves {
    *
    * @param booked The cash here by the books. What they have more than Kalshi's one answer about all cash may have come from there since. So it is not counted twice. In the second between the end of a move and the next balance it is counted nowhere: too little is safe, twice is not.
    */
-  coming(books: CashBooks, here: number, booked: Micros): Micros {
+  coming(books: CashBooks, booked: Micros): Micros {
     const { split } = this
-    // Before the first list nobody knows what of it stays where it is.
+    // Before the first list nobody knows whether anything can be moved.
     if (split === null || this.newest === null) return 0
-    const left = this.leftNow(books, here)
-    const sum = split.elsewhere.reduce(
-      (total, place) => total + freeOn(place, left),
-      this.onItsWay(books, here) - Math.max(0, booked - split.here)
-    )
+    const sum = this.elsewhere(books) - Math.max(0, booked - split.here)
     return sum < LEAST ? 0 : sum
   }
 
@@ -332,13 +323,11 @@ export class CashMoves {
    */
   stuckWords(
     books: CashBooks,
-    here: number,
     now: number,
     kept: readonly number[] = []
   ): string | null {
     const trouble = this.trouble(books, now, PATIENCE_MS)
     if (trouble) return trouble.words
-    const left = this.leftNow(books, here)
     const all = (this.split?.elsewhere ?? []).filter(
       ({ cash }) => cash >= LEAST
     )
@@ -350,13 +339,7 @@ export class CashMoves {
       if (failure)
         return `The last move did not go through. ${failure.why} The bot tries again later.`
     }
-    const isLeft =
-      places.length > 0 &&
-      this.onItsWay(books, here) === 0 &&
-      places.every((place) => freeOn(place, left) < LEAST)
-    return isLeft
-      ? "Somebody else moved it there, by hand or with an order in Kalshi's app. The bot leaves it there for a day."
-      : null
+    return null
   }
 
   /** The clock of this computer was set back by `ms`. */
@@ -404,21 +387,15 @@ export class CashMoves {
     return this.newest?.transfers.find(({ clientId }) => clientId === id)
   }
 
-  /** What stays where somebody else moved it, by the newest lists. The books wait until the two lists fit together. */
-  private leftNow(books: CashBooks, here: number): CashBooks["left"] {
-    return this.newest ? leftAfter(books, this.newest, here) : books.left
-  }
-
   /** What Kalshi has taken in to bring here, has not brought yet and does not show where it was any more. */
-  private onItsWay(books: CashBooks, here: number): Micros {
+  private onItsWay(books: CashBooks): Micros {
     const { open } = books
     if (open === null) return 0
     const row = this.rowOf(open)
     const isTaken = row ? row.status === "pending" : this.taken === open.id
     if (!isTaken) return 0
-    const left = this.leftNow(books, here)
     const isStillThere = this.split?.elsewhere.some(
-      (place) => place.shard === open.from && freeOn(place, left) >= open.amount
+      ({ shard, cash }) => shard === open.from && cash >= open.amount
     )
     return isStillThere ? 0 : open.amount
   }

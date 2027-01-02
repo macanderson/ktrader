@@ -7,6 +7,7 @@
 import type { BotSide } from "@ktrader/core"
 import type { ListedBot } from "@ktrader/core/bots/list"
 
+import { tenantFolder } from "./tenant-documents"
 import type { Viewer } from "./viewer"
 
 export interface BotOwner extends Viewer {
@@ -17,18 +18,21 @@ export interface BotOwner extends Viewer {
 }
 
 /** The two old bots keep the folders that they always had, so that a bot from before the list still finds its documents. */
-export const botFolder = ({ userId, side, botId }: BotOwner): string => {
-  if (botId !== undefined) return `bot/${userId}/bots/${botId}/`
-  return side === "real" ? `bot/${userId}/real/` : `bot/${userId}/`
+export const botFolder = (owner: BotOwner): string => {
+  const { side, botId } = owner
+  const folder = tenantFolder("bot", owner)
+  if (botId !== undefined) return `${folder}bots/${botId}/`
+  return side === "real" ? `${folder}real/` : folder
 }
 
 /** The owner's bot on the list, for everything that takes a `BotOwner`. `viewer` may be the owner of another bot. */
 export const ownerOfBot = (
-  { userId, role }: Viewer,
+  { userId, role, accountId }: Viewer,
   { id, side }: Pick<ListedBot, "id" | "side">
 ): BotOwner => ({
   userId,
   role,
+  ...(accountId !== undefined && { accountId }),
   ...(side === "real" && { side }),
   ...(id !== "paper" && id !== "real" && { botId: id }),
 })

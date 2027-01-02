@@ -2,7 +2,12 @@
  * What a bot trades and from when: every start, another strategy, and another version.
  * Each of them can end a paper run for good, and then its card says so.
  */
-import { lateSettings, readBot } from "../../app/api/bot/service"
+import {
+  isForAnother,
+  lateSettings,
+  PLAN_CHANGED,
+  readBot,
+} from "../../app/api/bot/service"
 import { readingOf, send } from "./bot-command"
 import type { BotCommand, BotReading } from "../../app/bot/api"
 import type { BotControl, BotPlan } from "@ktrader/core"
@@ -122,6 +127,23 @@ const NO_SUCH_STRATEGY = no(
 )
 
 /** What starting over puts on duty, and the command for it. */
+/**
+ * What a call of `bot_assign_strategies` comes to on the bot as it stands. A rule or a market
+ * that only the older plan held is not found, and then the older plan is the reason.
+ */
+async function wantedFor(
+  strategies: Wanted,
+  onPlan: string | undefined,
+  { control, side, status }: BotReading,
+  { tools }: Context
+): ReturnType<typeof planOfWanted> {
+  const paper = await tools.bot("paper")
+  const made = await planOfWanted(strategies, control.plan, side, status, paper)
+  return !made.ok && isForAnother(onPlan, control)
+    ? no(409, "plan_changed", PLAN_CHANGED)
+    : made
+}
+
 async function startOverOn(
   { strategy, strategies }: { strategy?: string; strategies?: Wanted },
   { control, status }: BotReading,
@@ -293,17 +315,11 @@ export const botRuns: Pick<
   },
 
   bot_assign_strategies: {
-    async prepare({ bot, strategies }, context) {
+    async prepare({ bot, strategies, onPlan }, context) {
       const read = await readingOf(bot, context)
       if (!read.ok) return read
-      const { control, status } = read.value
-      const made = await planOfWanted(
-        strategies,
-        control.plan,
-        read.value.side,
-        status,
-        await context.tools.bot("paper")
-      )
+      const { control } = read.value
+      const made = await wantedFor(strategies, onPlan, read.value, context)
       if (!made.ok) return made
       return plan(
         `Put other strategies on duty for ${botWords(read.value)}, in place of all it has.`,
@@ -319,14 +335,7 @@ export const botRuns: Pick<
     async run({ bot, strategies, onPlan }, context) {
       const read = await readingOf(bot, context)
       if (!read.ok) return read
-      const { control, status } = read.value
-      const made = await planOfWanted(
-        strategies,
-        control.plan,
-        read.value.side,
-        status,
-        await context.tools.bot("paper")
-      )
+      const made = await wantedFor(strategies, onPlan, read.value, context)
       return made.ok
         ? send(
             bot,

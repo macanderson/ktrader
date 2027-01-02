@@ -52,7 +52,11 @@ export async function send(
   const found = await context.tools.listedBot(bot)
   if (!found.ok) return found
   const answer = await sendCommand(found.value, command, agentOf(context))
-  if (!answer.ok) return answer
+  if (!answer.ok) {
+    // `botNow` is for a page. An agent reads the bot with bot_status, in plain words.
+    const { reason, error } = answer.refusal
+    return no(answer.status, reason, error)
+  }
   const words = done(botWords(answer.value.reading))
   return yes(
     answer.value.logged

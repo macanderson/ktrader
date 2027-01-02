@@ -5,17 +5,16 @@
  */
 import type { Db } from "./client"
 import { users } from "./schema"
+import { tenantOf } from "./tenant"
 import type { Viewer } from "./viewer"
 
-/** Undefined leaves it to the database, which knows only one account without a name: the owner's. */
-export const accountOf = (viewer: Viewer): string | undefined =>
-  "accountId" in viewer && typeof viewer.accountId === "string"
-    ? viewer.accountId
-    : undefined
+/** The tenant that a row gets. Throws without one: the column has a default, and that is the owner. */
+export const accountOf = (viewer: Viewer): string => tenantOf(viewer)
 
 /** The first thing somebody saves creates their row. Whoever has an account got theirs with it. */
 export async function ensureUser(db: Db, viewer: Viewer): Promise<void> {
-  if (accountOf(viewer) !== undefined) return
+  if (viewer.accountId !== undefined) return
+  tenantOf(viewer)
   const { userId, role } = viewer
   await db.insert(users).values({ id: userId, role }).onConflictDoNothing()
 }

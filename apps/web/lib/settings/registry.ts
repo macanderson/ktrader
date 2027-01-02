@@ -147,7 +147,7 @@ const LISTED = [
                   detail: string
                 }[],
                 scope: "account",
-                needs: "journal",
+                needs: "system",
               },
               {
                 type: "switch",
@@ -156,7 +156,7 @@ const LISTED = [
                 help: "A sign is in doubt before it gives an alarm. By chance that comes up to ten times as often as an alarm.",
                 default: false,
                 scope: "account",
-                needs: "journal",
+                needs: "system",
               },
             ],
           },
