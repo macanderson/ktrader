@@ -16,7 +16,10 @@
  * `loadJournal`, `loadFlowHistory` and `loadWeights` give out
  * no score, total, order or history that rests on a sealed market, and no
  * result of one. `loadArchiveDay` gives out no sealed day. Each goes by the
- * `now` it is given, and asks `seal.ts` what is sealed then.
+ * `now` and the `caller` it is given, and asks `seal.ts` what is sealed then for them.
+ *
+ * A person sees a prediction about a sealed contract without its result. An agent does not
+ * get it at all: Kalshi's price in the last minutes tells the result.
  */
 import type {
   CalibrationBin,
@@ -32,6 +35,7 @@ import { calibrationBins } from "@ktrader/core/learning/calibration"
 import { scorePicks } from "@ktrader/core/learning/picks"
 import { scoreboard } from "@ktrader/core/learning/scoreboard"
 import type { Night } from "@ktrader/core/learning/trust"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { joinOutcomes } from "@ktrader/core/records/prediction"
 import type {
   Db,
@@ -59,18 +63,29 @@ import {
   isEveryContract,
   seriesChosen,
 } from "@ktrader/kalshi/contract-choice"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 
 import { PAST_SERIES } from "../bars"
 import type { PastSeries } from "../bars"
+import { readEarlierDays } from "../earlier-days"
+import type { EarlierDays } from "../earlier-days"
 import { readNightsState } from "../nights"
+import type { NightsState } from "../nights"
 import { readTrust } from "../trust"
+import type { TrustState } from "../trust"
 import { readArchiveDay, readArchiveState } from "./archive"
 import type { ArchiveDay, ArchiveState } from "./archive"
-import { readDatasets, readHistoryState } from "./history"
-import type { DatasetReading } from "./history"
+import { readHistoryState } from "./history"
 import { readNewsDocument } from "./news"
 import type { NewsPage } from "./news"
-import { isSealedMarket, sealedFrom, sealedSeries } from "./seal"
+import {
+  type Caller,
+  isSealedMarket,
+  sealedAfter,
+  sealedFor,
+  sealedFrom,
+  sealedSeries,
+} from "./seal"
 
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
@@ -118,12 +133,13 @@ export const withPayouts = (
 
 /** Takes the result off a prediction about a sealed contract. */
 const withoutSealed =
-  (now: number) =>
+  (now: number, caller: Caller) =>
   ({ prediction, outcome }: JournalEntry): JournalLine => {
     const held = isSealedMarket(
       prediction.seriesTicker,
       prediction.closeTs,
-      now
+      now,
+      caller
     )
     return { prediction, outcome: held ? null : outcome, held }
   }
@@ -150,16 +166,26 @@ export interface RecentJournal {
 export async function loadRecentJournal(
   store: DocumentStore,
   now: number,
+  caller: Caller,
   minutes = 60
 ): Promise<RecentJournal> {
   const found = await readMinutes(store, now - (minutes - 1) * MINUTE, now)
   const results = new Map(found.outcomes.map((one) => [one.ticker, one]))
+  // A market that is still open is no history: its odds are what a bot trades by.
+  const isShut = ({
+    seriesTicker,
+    closeTs,
+  }: {
+    seriesTicker: string
+    closeTs: number
+  }) => closeTs <= now && closeTs > sealedAfter(seriesTicker, caller)
   const entries = found.predictions
+    .filter((prediction) => !isShut(prediction))
     .map((prediction) => ({
       prediction,
       outcome: results.get(prediction.ticker) ?? null,
     }))
-    .map(withoutSealed(now))
+    .map(withoutSealed(now, caller))
     .sort(
       (a, b) =>
         b.prediction.ts - a.prediction.ts ||
@@ -168,13 +194,14 @@ export async function loadRecentJournal(
   return {
     entries,
     tierResults: found.tierResults.filter(
-      ({ ticker, closeTs }) => !isSealedMarket(seriesOf(ticker), closeTs, now)
+      ({ ticker, closeTs }) =>
+        !isSealedMarket(seriesOf(ticker), closeTs, now, caller)
     ),
     whaleOrders: found.whaleOrders
       // An order counts by the moment its market closes, not by when it was placed.
       .filter(
         ({ ticker, ts, msToClose }) =>
-          !isSealedMarket(seriesOf(ticker), ts + msToClose, now)
+          !isSealedMarket(seriesOf(ticker), ts + msToClose, now, caller)
       )
       .sort((a, b) => b.ts - a.ts),
     ts: entries[0]?.prediction.ts ?? null,
@@ -215,6 +242,7 @@ export async function loadScores(
   db: Db,
   store: DocumentStore,
   now: number,
+  caller: Caller,
   {
     days = 30,
     kind,
@@ -234,7 +262,7 @@ export async function loadScores(
       settled: true,
       features: false,
       secondsLeft,
-      leftOut: sealedSeries(now),
+      leftOut: sealedSeries(now, caller),
     })
     settled.push(...rows)
     cursor = next
@@ -286,6 +314,7 @@ export async function loadPicks(
   db: Db,
   store: DocumentStore,
   now: number,
+  caller: Caller,
   {
     days = 30,
     choice = EVERY_CONTRACT,
@@ -297,7 +326,7 @@ export async function loadPicks(
       kind: "updown",
       series: seriesIn(choice),
       secondsLeft: SCORED_SECONDS_LEFT,
-      leftOut: sealedSeries(now),
+      leftOut: sealedSeries(now, caller),
     })
   )
 }
@@ -338,27 +367,29 @@ export async function loadJournal(
   db: Db,
   store: DocumentStore,
   now: number,
+  caller: Caller,
   { entries, ...query }: JournalQuery = {}
 ): Promise<JournalPage> {
   const { days = 30, kind, choice = EVERY_CONTRACT } = query
   const series = seriesIn(choice)
   const [scores, picks, listed, tiers, newest] = await Promise.all([
-    loadScores(db, store, now, query),
-    loadPicks(db, store, now, { days, choice }),
+    loadScores(db, store, now, caller, query),
+    loadPicks(db, store, now, caller, { days, choice }),
     listPredictions(db, store, {
       ...{ limit: 200, features: false, kind, series },
       ...entries,
+      leftOut: sealedFor(caller),
     }).catch((error: unknown) => {
       if (error instanceof OldDaysError) return null
       throw error
     }),
     sumTiers(db, store, {
       ...{ from: now - days * DAY, kind, series },
-      leftOut: sealedSeries(now),
+      leftOut: sealedSeries(now, caller),
     }),
     listPredictions(db, store, { limit: 1, features: false }),
   ])
-  const lines = (listed?.rows ?? []).map(withoutSealed(now))
+  const lines = (listed?.rows ?? []).map(withoutSealed(now, caller))
   const open = lines.flatMap(({ prediction, outcome, held }) =>
     outcome || held ? [] : [prediction.ticker]
   )
@@ -400,13 +431,14 @@ export async function loadFlowHistory(
   db: Db,
   store: DocumentStore,
   now: number,
+  caller: Caller,
   {
     days = 30,
     orders = 50,
     kind,
   }: { days?: number; orders?: number; kind?: MarketKind } = {}
 ): Promise<FlowHistory> {
-  const leftOut = sealedSeries(now)
+  const leftOut = sealedSeries(now, caller)
   // From the middle of the day, so that a clock change cannot land it on the wrong side of midnight.
   const from = newYorkDayStart(
     newYorkDayStart(now) + DAY / 2 - (days - 1) * DAY
@@ -426,14 +458,6 @@ export async function loadFlowHistory(
   }
 }
 
-/**
- * Every backtest dataset with its shards, and how far the history job has come.
- * For the Backtest page. Read a shard with `readShard` and `unpackBars`, and ask
- * `isLocked` before a rule may see it. From file storage.
- */
-export const loadDatasets = (store: DocumentStore): Promise<DatasetReading[]> =>
-  readDatasets(store)
-
 /** How far the archive has come, series by series. One read from file storage. */
 export const loadArchive = (store: DocumentStore): Promise<ArchiveState> =>
   readArchiveState(store)
@@ -446,8 +470,9 @@ export const loadArchiveDay = (
   store: DocumentStore,
   series: string,
   day: string,
-  now: number
-): Promise<ArchiveDay | null> => readArchiveDay(store, series, day, now)
+  now: number,
+  caller: Caller
+): Promise<ArchiveDay | null> => readArchiveDay(store, series, day, now, caller)
 
 /** How fresh everything is. Every moment is in epoch ms, and null when the job has not written yet. */
 export interface Freshness {
@@ -455,43 +480,92 @@ export interface Freshness {
   news: number | null
   /** By series: what closed by then has been learned from. */
   learned: Record<string, number | null>
+  /**
+   * The same for the odds of the nightly numbers, by series whose coin has a night. Null
+   * until the history job has begun with it: a rule that needs this trust buys nothing then.
+   */
+  nightly: Record<string, number | null>
+  /** By series: when the trust in those odds began. Left out where nobody wrote it down. */
+  nightlyBegun: Record<string, number>
+  /** By series: how far back the nights job has gone through the days before learning began. */
+  earlierDays: Record<string, EarlierDays>
+  /** By series that has learned something: the UTC day of the newest market it took in (`isUntaught` in `trust.ts`). */
+  taughtDay: Record<string, number>
   /** By coin: midnight of the newest night whose numbers are there. */
   nights: Record<string, number>
+  /** By coin: when its last nights came (`NightsState`). */
+  came: NonNullable<NightsState["came"]>
   /** By dataset: every day that ended by then is in. */
   datasets: Record<string, number>
   /** By series: every day that ended by then is in the archive. */
   archive: Record<string, number>
   /**
-   * What the bot's server learned last in place of the minute job (by series) and the
-   * nights job (by coin): how far the job itself had come before.
+   * What the bot's server learned last in place of the minute job (`learned` and
+   * `nightly`, by series) and the nights job (by coin): how far the job itself had come
+   * before.
    */
-  standInFrom: Record<"learned" | "nights", Record<string, number>>
+  standInFrom: Record<"learned" | "nightly" | "nights", Record<string, number>>
 }
+
+const throughOf = (
+  trust: readonly (readonly [string, TrustState | null])[]
+): Record<string, number | null> =>
+  Object.fromEntries(
+    trust.map(([series, state]) => [series, state?.through ?? null])
+  )
+/** By series, where the document has it. */
+const momentsOf = (
+  field: "standInFrom" | "begunTs",
+  trust: readonly (readonly [string, TrustState | null])[]
+): Record<string, number> =>
+  Object.fromEntries(
+    trust.flatMap(([series, state]) => {
+      const ts = state?.[field]
+      return ts === undefined ? [] : [[series, ts]]
+    })
+  )
 
 /** One look at how far every job has come, for `/api/jobs/health`. A few small reads from file storage. */
 export async function loadFreshness(store: DocumentStore): Promise<Freshness> {
-  const [news, nights, history, archive, ...trust] = await Promise.all([
-    readNewsDocument(store),
-    readNightsState(store),
-    readHistoryState(store),
-    readArchiveState(store),
-    ...PAST_SERIES.map((series) => readTrust(store, series)),
-  ])
+  const readAll = (numbers?: Numbers) =>
+    Promise.all(
+      PAST_SERIES.map(
+        async (series) =>
+          [series, await readTrust(store, series, numbers)] as const
+      )
+    )
+  const [news, nights, history, archive, earlierDays, usual, every] =
+    await Promise.all([
+      readNewsDocument(store),
+      readNightsState(store),
+      readHistoryState(store),
+      readArchiveState(store),
+      readEarlierDays(store),
+      readAll(),
+      readAll("nightly"),
+    ])
+  const nightly = every.filter(
+    ([series]) => (coinOfTicker(series)?.id ?? "") in nights.nights
+  )
   return {
     news: news?.ts ?? null,
-    learned: Object.fromEntries(
-      PAST_SERIES.map((series, i) => [series, trust[i]?.through ?? null])
+    learned: throughOf(usual),
+    nightly: throughOf(nightly),
+    nightlyBegun: momentsOf("begunTs", nightly),
+    earlierDays,
+    taughtDay: Object.fromEntries(
+      usual.flatMap(([series, state]) => {
+        const day = state?.learned?.day
+        return day === undefined ? [] : [[series, day]]
+      })
     ),
     nights: nights.nights,
+    came: nights.came ?? {},
     datasets: history.through,
     archive: archive.through,
     standInFrom: {
-      learned: Object.fromEntries(
-        PAST_SERIES.flatMap((series, i) => {
-          const from = trust[i]?.standInFrom
-          return from === undefined ? [] : [[series, from]]
-        })
-      ),
+      learned: momentsOf("standInFrom", usual),
+      nightly: momentsOf("standInFrom", nightly),
       nights: nights.standInFrom ?? {},
     },
   }
@@ -518,7 +592,8 @@ export interface Weights {
  */
 export async function loadWeights(
   store: DocumentStore,
-  now: number
+  now: number,
+  caller: Caller
 ): Promise<Weights[]> {
   const found = await Promise.all(
     PAST_SERIES.map(async (series) => ({
@@ -528,7 +603,9 @@ export async function loadWeights(
   )
   return found.flatMap(({ series, state }) => {
     if (!state) return []
-    const nights = state.nights.filter(({ ts }) => ts < sealedFrom(series, now))
+    const nights = state.nights.filter(
+      ({ ts }) => ts < sealedFrom(series, now, caller)
+    )
     return [{ series, nights, held: state.nights.length - nights.length }]
   })
 }

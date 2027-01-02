@@ -35,6 +35,7 @@
     "E2E_*",
     "RECORDER_*",
     "SOURCE_CONTACT",
+    "JOURNAL_LIMIT_MB",
     "VERCEL",
     "VERCEL_*",
     "E2E_PORT"
@@ -73,13 +74,17 @@
     "@ktrader/db#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/terraform/live/data/buckets.tf"
+      ]
     },
     "web#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/widget/Tests/summary.json",
         "$TURBO_ROOT$/apps/cli/**",
         "!$TURBO_ROOT$/apps/cli/node_modules/**",
         "!$TURBO_ROOT$/apps/cli/.turbo/**",
@@ -87,14 +92,11 @@
         "!$TURBO_ROOT$/packages/*/node_modules/**",
         "!$TURBO_ROOT$/packages/*/.turbo/**",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs",
+        "$TURBO_ROOT$/terraform/live/backend/door.tf",
         "$TURBO_ROOT$/terraform/live/backend/main.tf"
       ]
     },
     "@ktrader/eslint-config#test": {
-      "dependsOn": ["transit"],
-      "cache": false
-    },
-    "@ktrader/platform-tests#lint": {
       "dependsOn": ["transit"],
       "cache": false
     },
@@ -111,7 +113,8 @@
       "env": ["SIM_SEEDS"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/.github/checks/bot-image.sh",
+        "$TURBO_ROOT$/apps/recorder/deploy/aws/ktrader-recorder.service",
+        "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
       ]
     },
@@ -141,10 +144,18 @@
         "$TURBO_ROOT$/packages/*/package.json"
       ]
     },
+    "migrations": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.github/checks/migrations.sh"]
+    },
     "//#tape": {
       "inputs": [
         ".github/checks/tape*.sh",
+        ".github/checks/go.sh",
         "apps/tape/**",
+        "apps/lake/ask/**",
+        "apps/lake/door/*.sh",
+        "apps/lake/sql/clickhouse-version.txt",
         "apps/stella/deploy/**",
         "terraform/**"
       ]
@@ -156,6 +167,58 @@
         "apps/bot/deploy/aws/**",
         "apps/recorder/deploy/aws/**"
       ]
+    },
+    "//#lake": {
+      "inputs": [
+        ".github/checks/lake.sh",
+        "apps/lake/README.md",
+        "apps/lake/ask/**",
+        "apps/lake/door/**",
+        "apps/lake/sql/**",
+        "apps/lake/testdata/**",
+        "terraform/live/lake/**",
+        "terraform/run.sh"
+      ]
+    },
+    "//#lake-loader": {
+      "inputs": [
+        ".github/checks/lake.sh",
+        ".github/checks/go.sh",
+        "apps/lake/*.go",
+        "apps/lake/go.*",
+        "apps/lake/ask/made-up-*.tsv",
+        "apps/lake/door/door.sh",
+        "apps/lake/sql/**",
+        "apps/lake/testdata/**"
+      ]
+    },
+    "//#lake-past": {
+      "inputs": [
+        ".github/checks/lake.sh",
+        ".github/checks/go.sh",
+        "apps/lake/past/**",
+        "apps/lake/sql/**"
+      ]
+    },
+    "//#lake-reference": {
+      "inputs": [
+        ".github/checks/lake.sh",
+        ".github/checks/go.sh",
+        "apps/lake/reference/**",
+        "apps/lake/sql/**"
+      ]
+    },
+    "//#lake-server": {
+      "inputs": ["apps/lake/**", "terraform/live/lake/**"]
+    },
+    "//#database-restore": {
+      "inputs": [".github/checks/database-commit.sh", "terraform/live/data/**"]
+    },
+    "//#research": {
+      "inputs": [".github/checks/research.sh", "research/**"]
+    },
+    "//#widgets": {
+      "inputs": [".github/checks/widgets.sh", "apps/widget/**"]
     }
   }
 }

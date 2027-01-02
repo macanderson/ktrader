@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest"
 
 import type { DayView, RunTicket } from "./api"
 import { postChecks } from "./checks-run"
+import { HeldDays } from "./held-days"
 import type { FromWorker } from "./messages"
 import { runTicket } from "./run"
 import { sampleDays } from "./testing"
@@ -473,6 +474,12 @@ describe("the checks of a run", () => {
     account: DEFAULT_ACCOUNT,
   })
 
+  async function heldFor({ run, dataset, days }: RunTicket): Promise<HeldDays> {
+    const held = new HeldDays({ ...run, dataset })
+    for (const day of days) await held.add(day.to, await loader().loadDay(day))
+    return held
+  }
+
   it("follow the result, worked out on the same days", async () => {
     const ticket = ticketFor(OPEN)
     const { posted } = await run(ticket, loader(), DEFAULT_ACCOUNT, true)
@@ -534,6 +541,7 @@ describe("the checks of a run", () => {
     await postChecks(
       "run-1",
       { ...inputFor(ticketFor(OPEN)), rule: needsOdds },
+      await heldFor(ticketFor(OPEN, { rule: needsOdds })),
       (message) => posted.push(message)
     )
     expect(posted).toEqual([{ type: "checks", runId: "run-1", checks: null }])
@@ -541,7 +549,9 @@ describe("the checks of a run", () => {
 
   it("leave the page a turn to show the result first", async () => {
     const posted: FromWorker[] = []
-    const ended = postChecks("run-1", inputFor(ticketFor(OPEN)), (message) =>
+    const ticket = ticketFor(OPEN)
+    const held = await heldFor(ticket)
+    const ended = postChecks("run-1", inputFor(ticket), held, (message) =>
       posted.push(message)
     )
     // Everything that was already waiting goes first.

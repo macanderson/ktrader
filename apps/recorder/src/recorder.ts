@@ -42,9 +42,12 @@ import type { Lock } from "./lock"
 import { reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import { runNightly } from "./nightly"
-import { sendLine } from "./notify"
+import { readNightlyLine, sendLine } from "./notify"
+import { Room } from "./room"
 import { checkVenueName } from "./sources"
 import { SpotFeed } from "./spot-feed"
+import { storedHours } from "./stored-hours"
+import type { StoredHours } from "./stored-hours"
 
 export interface RecorderOptions {
   config: Omit<Config, "credentials" | "secrets"> &
@@ -105,6 +108,7 @@ export class Recorder {
   private writeErrors = 0
   private freeMb: number | null = null
   private checkingDisk = false
+  private readonly room: Room
   private secondTs = -Infinity
   private beatTs = -Infinity
   private minuteTs = -Infinity
@@ -128,6 +132,9 @@ export class Recorder {
     })
     this.streams = [...options.config.families, INDEX_STREAM, SPOT_STREAM]
     this.startedTs = this.now()
+    const status = join(options.config.dataDir, "status")
+    this.room = new Room(join(status, "disk.json"))
+    this.nightly = readNightlyLine(status)
   }
 
   /**
@@ -332,15 +339,23 @@ export class Recorder {
     if (late.length > 0)
       problems.push(`No prices are arriving from ${late.join(", ")}.`)
     problems.push(...copies.problems)
+    const full = this.room.warning(now, {
+      lowBytes: config.lowFreeBytes,
+      needBytes: config.minFreeBytes,
+    })
     return {
       ok: problems.length === 0,
       ts: now,
       startedTs: this.startedTs,
       recording: this.paused === null && !this.stopping.signal.aborted,
       problems,
-      notes: inMaintenance(now)
-        ? ["Kalshi is down for its weekly maintenance. That is expected."]
-        : [],
+      warnings: full === null ? [] : [full],
+      notes: [
+        ...(inMaintenance(now)
+          ? ["Kalshi is down for its weekly maintenance. That is expected."]
+          : []),
+        ...index.notes,
+      ],
       kalshi: {
         connected: kalshi.isOpen,
         markets: kalshi.markets,
@@ -373,12 +388,13 @@ export class Recorder {
     const { made } = this
     try {
       if (made.feeds) {
-        const stamp = { ts: null, seenTs: this.now() }
-        for (const stream of this.streams)
-          this.write(stream, { t: "stop", ...stamp, reason })
+        // First the feeds: what they still settle about a book belongs before the line that says it is over.
         this.kalshi.stop()
         this.index.stop()
         this.spot.stop()
+        const stamp = { ts: null, seenTs: this.now() }
+        for (const stream of this.streams)
+          this.write(stream, { t: "stop", ...stamp, reason })
       }
       if (made.journal) await this.journal.close()
       if (made.archive) await this.archive.stop()
@@ -418,6 +434,7 @@ export class Recorder {
     const report: PublishedHealth = {
       ...this.health(),
       secondCopy: config.second !== null,
+      hours: await this.storedHours(),
     }
     try {
       await config.healthStore.put(
@@ -426,6 +443,21 @@ export class Recorder {
       )
     } catch {
       // Tried again within a minute. The web app says how old the last report is.
+    }
+  }
+
+  private async storedHours(): Promise<StoredHours[] | null> {
+    const now = this.now()
+    try {
+      const days = [dayAt(now - DAY), dayAt(now)]
+      return storedHours(
+        await Promise.all(days.map((day) => this.archive.manifest(day))),
+        this.streams,
+        now,
+        this.startedTs
+      )
+    } catch {
+      return null
     }
   }
 
@@ -497,7 +529,7 @@ export class Recorder {
         void this.checkDisk()
         const health = this.health()
         writeHealth(this.healthPath, health)
-        this.report(health.problems)
+        this.report(health)
       }
       if (now - this.minuteTs >= MINUTE) {
         this.minuteTs = now
@@ -522,19 +554,20 @@ export class Recorder {
    * Says in the log what health says, once: a problem when it has lasted from
    * one look to the next, and the moment everything is fine again.
    */
-  private report(problems: readonly string[]): void {
+  private report({ problems, warnings }: Health): void {
     const { log } = this.options
-    for (const problem of problems)
+    const wrong = [...problems, ...warnings]
+    for (const problem of wrong)
       if (this.seenProblems.has(problem) && !this.saidProblems.has(problem)) {
         this.saidProblems.add(problem)
         log("warn", problem)
       }
     for (const said of this.saidProblems)
-      if (!problems.includes(said)) this.saidProblems.delete(said)
+      if (!wrong.includes(said)) this.saidProblems.delete(said)
     if (this.troubled && problems.length === 0)
       log("info", "Everything is being recorded again.")
-    this.troubled = this.saidProblems.size > 0
-    this.seenProblems = new Set(problems)
+    this.troubled = problems.some((problem) => this.saidProblems.has(problem))
+    this.seenProblems = new Set(wrong)
   }
 
   private checkBacklog(): void {
@@ -553,6 +586,7 @@ export class Recorder {
       const free = await freeBytes(config.dataDir)
       if (free === null || this.stopping.signal.aborted) return
       this.freeMb = Math.floor(free / MB)
+      this.room.see(free, this.now())
       if (free < config.minFreeBytes) this.pause("disk full")
       // Some way above the line, so that it does not flip back and forth.
       else if (

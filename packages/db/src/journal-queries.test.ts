@@ -25,6 +25,7 @@ import {
   type PredictionQuery,
   type TierDay,
 } from "./journal-queries"
+import { MIGRATIONS } from "./migrations"
 import type { Page } from "./paging"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
@@ -101,6 +102,9 @@ describe("listPredictions", () => {
       ...(i % 5 === 0 ? { verdict: trade } : {}),
       ...(i % 4 === 0 ? { pick } : i % 4 === 1 ? { pick: null } : {}),
       ...(i % 7 === 0 ? { index: null, indexSource: "official" } : {}),
+      // As of a series without odds of our own, and as from before the spot price was saved.
+      ...(i % 5 === 0 ? { model: null, blended: null } : {}),
+      ...(i % 3 === 0 ? { spot: null } : {}),
     })
   })
   const newest = rows.toSorted(
@@ -266,6 +270,43 @@ describe("listPredictions", () => {
       expect(
         (await listPredictions(db, documents, { cursor })).rows
       ).toHaveLength(21)
+  })
+})
+
+describe("a database from before migration 0018", () => {
+  it("takes and gives predictions without the spot price, and has it in the rows from after", async () => {
+    const old = await openTestDatabase()
+    try {
+      const at = MIGRATIONS.findIndex(({ tag }) => tag.startsWith("0018"))
+      await ensureSchema(old.db, MIGRATIONS.slice(0, at))
+      const row = prediction()
+      const noOdds = {
+        ticker: "TEST-B",
+        model: null,
+        blended: null,
+        pick: null,
+      }
+      const rows = [row, prediction(noOdds)]
+      const minute = { predictions: rows, outcomes: [outcome()] }
+      const store = memoryStore()
+      await recordMinute(store, NOW, minute)
+      await insertMinute(old.db, await readMinutes(store, NOW, NOW), NOW)
+      const read = async () =>
+        (await listPredictions(old.db, documents)).rows.map(
+          (entry) => entry.prediction
+        )
+      expect(await read()).toEqual([{ ...row, spot: null }])
+
+      await ensureSchema(old.db)
+      expect(await read()).toEqual([{ ...row, spot: null }])
+      const later = prediction({ ticker: "TEST-C" })
+      await recordMinute(store, NOW + MINUTE, { predictions: [later] })
+      const next = NOW + MINUTE
+      await insertMinute(old.db, await readMinutes(store, next, next), next)
+      expect(await read()).toContainEqual(later)
+    } finally {
+      await old.close()
+    }
   })
 })
 

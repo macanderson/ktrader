@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { averageByDay, errorsFor95, tradingDay } from "./margins"
+import { averageByDay, errorsFor95, marginOf, tradingDay } from "./margins"
 
 describe("errorsFor95", () => {
   it("matches the table of Student's t", () => {
@@ -20,6 +20,36 @@ describe("errorsFor95", () => {
 
   it("is infinite when there is nothing to compare a day with", () => {
     expect(errorsFor95(1)).toBe(Number.POSITIVE_INFINITY)
+  })
+})
+
+describe("marginOf", () => {
+  const all = (...weights: number[]) =>
+    weights.map((weight, at) => ({ weight, off: (at % 2 ? 1 : -1) * weight }))
+
+  it("is the usual margin of an average while all observations count the same", () => {
+    // Four values, two at -1 and two at +1: a spread of 4 over 3, and a half of its root.
+    expect(marginOf(all(1, 1, 1, 1))).toBeCloseTo(
+      errorsFor95(4) * Math.sqrt(4 / 3 / 4),
+      9
+    )
+  })
+
+  it("takes observations of different weight for fewer of them", () => {
+    // (10 + 1 + 1 + 1 + 1)² / (100 + 4) is 1.9: one big day and four small ones are not even two.
+    expect(marginOf(all(10, 1, 1, 1, 1))).toBeNull()
+    // 12² / (3 * 16) is 3: twelve small ones would have been more.
+    expect(marginOf(all(4, 4, 4))).toBeCloseTo(
+      (errorsFor95(3) * Math.sqrt((48 * 3) / 2)) / 12,
+      9
+    )
+    const uneven = marginOf(all(4, 4, 2, 2)) ?? 0
+    expect(uneven).toBeCloseTo((errorsFor95(3) * Math.sqrt(60)) / 12, 9)
+  })
+
+  it("is unknown with one observation or none", () => {
+    expect(marginOf(all(1))).toBeNull()
+    expect(marginOf([])).toBeNull()
   })
 })
 

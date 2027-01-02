@@ -216,6 +216,9 @@ export async function runBot(run: BotRun): Promise<BotResult> {
         setBack: (ms) => {
           gateway.setBack(ms)
         },
+        settle: (ticker, result, at) => {
+          gateway.settle(ticker, result, at)
+        },
       }
     }
 

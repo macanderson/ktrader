@@ -6,16 +6,11 @@ repository `ktrader-data`.
 
 ## Next
 
-1. **Make the switch to AWS.** The server has run its trial since 28 December 2026. Check the trial, then follow step 4 in `docs/recorder-on-aws.md`, which
-   was never tried: [data #20](https://github.com/macanderson/ktrader-data/issues/20). The shifts on Vercel are what records until then, so do
-   not turn them off early.
-2. **Keep the pack job until it is done.** `/api/cron/pack` stays until no hour
-   waits to be packed. Until then an hour exists only as parts in the Blob store:
+1. **Pack the last two hours of the shifts**, 2026-12-31T22 and T23. The server stored both hours whole, so the
+   parts are a second copy of them. `/api/cron/pack` has no timer on AWS. Once it ran, the jobs `record` and `pack` can go:
    [data #75](https://github.com/macanderson/ktrader-data/issues/75).
-3. **Go through "Check on first run"** in `apps/recorder/README.md` for the server:
+2. **Go through "Check on first run"** in `apps/recorder/README.md` for the server:
    [data #110](https://github.com/macanderson/ktrader-data/issues/110).
-4. **Measure a full day's size** and correct the cost in
-   `docs/recorder-on-aws.md`: [data #62](https://github.com/macanderson/ktrader-data/issues/62).
 
 ## First deployment on Vercel
 
@@ -27,9 +22,6 @@ happens to them when recording on Vercel ends first.
 - **The pack.** The answer of `/api/cron/pack` lists eight hours under `packed`,
   and `removedParts` is above zero. The hour's folder under `recordings/parts` is
   empty. The pack job catches up with the hours that wait: [data #75](https://github.com/macanderson/ktrader-data/issues/75).
-- **Gaps from doubtful order books.** The cause of a `book mismatch` is not known.
-  `apps/recorder/README.md` explains the counts in the log under "When a book did
-  not match": [data #61](https://github.com/macanderson/ktrader-data/issues/61).
 - **Kalshi's allowance.** No answer of the record job or the minute job should
   speak of "too many requests". The client waits and tries again: [data #76](https://github.com/macanderson/ktrader-data/issues/76).
 

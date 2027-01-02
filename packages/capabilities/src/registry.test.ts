@@ -1,8 +1,10 @@
+import { inputProblems } from "./capability"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { expect, it } from "vitest"
 
 import { chartSummary } from "./chart"
 import { CAPABILITIES, isChange, listAll, NAMES } from "./registry"
+import { whyOf } from "./why"
 
 const CHANGES = [
   "bot_start",
@@ -31,9 +33,23 @@ const CHANGES = [
   "strategy_restore",
   "backtest_look",
   "candidate_write",
+  "experiment_register",
+  "experiment_record_result",
+  "experiment_import",
+  "experiment_plan_revise",
+  "experiment_reading_add",
+  "experiment_steps_set",
+  "experiment_run_start",
+  "strategy_register",
+  "strategy_version_add",
+  "strategy_version_publish",
+  "strategy_retire",
   "coding_start",
   "coding_send",
   "coding_stop",
+  "issue_create",
+  "issue_update",
+  "issue_comment",
 ]
 
 it("knows what changes something", () => {
@@ -44,6 +60,79 @@ it("knows what changes something", () => {
   for (const name of NAMES)
     if (name.split("_").some((word) => VERBS.test(word)))
       expect(isChange(name), name).toBe(name !== "backtest_run")
+})
+
+/** The changes that ask for no reason and no expected result (`why.ts`), each with what has it instead. */
+const WITHOUT_WHY: Readonly<Record<string, string>> = {
+  bot_rename: "a name changes nothing else",
+  own_price_save: "a note of what the owner paid",
+  job_run: "a job runs on its schedule anyway",
+  rule_commit: "saves a rule for a test, and the test is the reason",
+  backtest_look: "a test, which changes nothing that trades",
+  candidate_write: "has a claim of its own",
+  experiment_register: "has a hypothesis of its own",
+  experiment_record_result: "is what came of a hypothesis",
+  experiment_import: "copies an old record",
+  experiment_plan_revise: "the plan is the reason",
+  experiment_reading_add: "is what was measured",
+  experiment_steps_set: "a list of what is still to do",
+  experiment_run_start: "has the hypothesis of its experiment",
+  strategy_register: "has a thesis of its own",
+  strategy_version_add: "has a note, and the experiment that it came out of",
+  strategy_version_publish: "changes no bot",
+  strategy_retire: "has a field that says why",
+  coding_start: "has a task of its own",
+  coding_send: "belongs to a task",
+  coding_stop: "belongs to a task",
+  issue_create:
+    "is a text for people and agents, and changes nothing that trades",
+  issue_update: "changes a text, and nothing that trades",
+  issue_comment: "is a text, and changes nothing that trades",
+}
+
+it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {
+  for (const name of NAMES) {
+    const { required = [] } = listAll().find((one) => one.name === name)
+      ?.input as { required?: string[] }
+    const asks = ["reason", "expected"].filter((key) => required.includes(key))
+    expect(asks, `${name}: put \`...why\` into its input.`).toEqual(
+      isChange(name) && !Object.hasOwn(WITHOUT_WHY, name)
+        ? ["reason", "expected"]
+        : []
+    )
+  }
+})
+
+it("says in plain words that a reason is missing", () => {
+  const { input } = CAPABILITIES.bot_stop
+  const problems = (given: object): string => {
+    const read = input.safeParse({ bot: "paper", ...given })
+    return read.success ? "" : inputProblems(read.error)
+  }
+  expect(problems({ expected: "Nothing." })).toBe(
+    "reason: Say why you make this change. The owner reads it in the Lab."
+  )
+  expect(problems({ reason: "It loses.", expected: "  " })).toMatch(
+    /^expected: Say what you expect of this change/
+  )
+  expect(problems({ reason: "It loses.", expected: "No more loss." })).toBe("")
+})
+
+it("reads back from a written input why a change was made", () => {
+  const all = {
+    reason: "It loses.",
+    expected: "It earns.",
+    expectedPercentADay: 1.5,
+    experiment: "sample-exit",
+  }
+  expect(whyOf({ bot: "paper", ...all })).toEqual(all)
+  expect(whyOf({ reason: "It loses.", expected: "It earns." })).toEqual({
+    ...all,
+    expectedPercentADay: null,
+    experiment: null,
+  })
+  // From before anybody was asked.
+  expect(whyOf({ bot: "paper" })).toBeNull()
 })
 
 it("leaves the name output to the command line", () => {
@@ -76,6 +165,17 @@ it("says what an alarm of the watch means in the words of the sign: agents stop 
   const { description } = CAPABILITIES.watch_read
   for (const says of Object.values(RESULT_SIGN_SAYS))
     expect(description).toContain(says)
+  expect(description).toContain("those in signs can ring by chance more often")
+})
+
+it("calls the number of false alarms an aim wherever a model reads or saves it", () => {
+  const save = CAPABILITIES.settings_save
+  expect(CAPABILITIES.settings_read.description).toContain("the watch aims at")
+  expect(save.description).toContain("together aim at")
+  expect(save.description).toContain("can ring by chance more often")
+  expect(JSON.stringify(listAll())).not.toMatch(
+    /false alarms a year[^.]* may give|may ring by chance/
+  )
 })
 
 it("tells a model of no change that it has to be approved", () => {

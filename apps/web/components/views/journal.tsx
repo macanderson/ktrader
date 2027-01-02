@@ -460,23 +460,23 @@ function Predictions({ entries }: { entries: readonly Entry[] }) {
           ),
         },
         {
-          head: "ktrader",
+          // Kalshi's odds moved towards ktrader's: the number that the call goes by.
+          head: "Combined odds",
           numeric: true,
-          cell: ({ prediction }) => odds(prediction.blended),
+          cell: ({ prediction }) => chanceOfYes(prediction, prediction.blended),
         },
         {
           head: "Kalshi",
           numeric: true,
           wideOnly: true,
-          cell: ({ prediction }) =>
-            prediction.market === null ? "–" : odds(prediction.market),
+          cell: ({ prediction }) => chanceOfYes(prediction, prediction.market),
         },
         {
           head: "Call",
           cell: ({ prediction }) =>
             prediction.verdict.kind === "trade" ? (
               <span className="font-medium">
-                {callWord(prediction.kind, prediction.verdict.side)}
+                Buy {callWord(prediction.kind, prediction.verdict.side)}
               </span>
             ) : (
               <span className="text-muted-foreground">Wait</span>
@@ -487,6 +487,13 @@ function Predictions({ entries }: { entries: readonly Entry[] }) {
     />
   )
 }
+
+/** "UP 89%": every odds in the journal are those of UP or YES, whatever was called. */
+const chanceOfYes = (
+  { kind }: Pick<Prediction, "kind">,
+  chance: number | null
+): string =>
+  chance === null ? "–" : `${callWord(kind, "yes")} ${odds(chance)}`
 
 function Result({
   entry: { prediction, outcome, held, payout },
@@ -516,7 +523,7 @@ function Result({
       <span>
         {word}
         <span className="sr-only @min-[34rem]/table:not-sr-only">
-          , {right ? "right" : "wrong"}
+          , call {right ? "right" : "wrong"}
         </span>
       </span>
     </span>

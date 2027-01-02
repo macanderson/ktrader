@@ -41,6 +41,8 @@ public endpoints and continue where they stopped. They need `httpx`, `pandas`,
   answers than many impatient ones.
   `test_fetch.py` checks them without the network.
   `study/test_study.py` and `model/test_export_coins.py` do the same for single rules there.
+  CI runs all three when something in `research/` changes (`.github/checks/research.sh`),
+  so they use made-up data alone and never read `data/`.
 - `GET /historical/trades` reads `ticker` and ignores `series_ticker` without a word.
 - Batch candles reach back about 45 to 57 days. After that only the slower archive
   has them.

@@ -7,7 +7,7 @@
  * contracts, that coin's index. Bitcoin's 15-minute series comes with Bitcoin's
  * hourly ladders. For several series, see `live-desk.ts`.
  */
-import { confirmedTs, isMisdated, isOlder } from "@ktrader/core"
+import { confirmedTs, isMisdated, isOlder, quoteAge } from "@ktrader/core"
 import type {
   Book,
   CompleteFrom,
@@ -18,6 +18,7 @@ import type {
   LiveEventOf,
   Quote,
 } from "@ktrader/core"
+import { THRESHOLDS } from "@ktrader/core/decide"
 import { exchangesFor } from "@ktrader/feeds/exchanges/watch"
 import type {
   ExchangeWatch,
@@ -72,6 +73,12 @@ export interface Hub {
   on(listener: Listener): () => void
   /** How things stand, for a listener that joins late. Begins with `hello`. */
   snapshot(): LiveEvent[]
+  /**
+   * The whole order book of a contract at this moment, and not at the last `book` event, which
+   * comes a tenth of a second apart. Null while it is not known exactly: after a gap in the
+   * messages, and without a live feed. A stand-in without a feed may leave it out.
+   */
+  book?(ticker: string): Book | null
 }
 
 export type HubRest = Pick<KalshiRest, "event" | "books" | "list">
@@ -339,8 +346,18 @@ export function createHub(options: HubOptions): Hub {
     snapshot().forEach(emit)
   }
 
+  /**
+   * Makes our own estimate while the official index has no reading that is young
+   * enough for odds: it says nothing, or what it says arrives too late.
+   */
   function estimateIndex(now: number): void {
-    const reading = exchanges && estimator.read(now)
+    let reading = exchanges && estimator.read(now)
+    if (reading?.source === "official") {
+      // The estimator goes by when a reading arrived. Odds go by how old it is.
+      const last = index.findLast(({ source }) => source === "official")
+      if (last && quoteAge(last, now) > THRESHOLDS.maxIndexAgeMs)
+        reading = estimator.estimate(now)
+    }
     if (reading?.source !== "estimate") return
     const { ts, value, source, venues } = reading
     // On one line with the official readings, which carry the time of Kalshi's side.
@@ -468,6 +485,7 @@ export function createHub(options: HubOptions): Hub {
       return () => void listeners.delete(listener)
     },
     snapshot,
+    book: (ticker) => feed?.book?.(ticker) ?? null,
   }
 }
 

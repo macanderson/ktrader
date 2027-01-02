@@ -22,6 +22,25 @@ const nextConfig: NextConfig = {
   // Half of a build is the check of the types. The parts of the browser tests leave it out: the
   // same run of CI has it in "web#typecheck" and in "web#build". Every other build has it.
   typescript: { ignoreBuildErrors: process.env.E2E_NO_TYPES === "1" },
+  // For good: bookmarks and old records of the agents name the addresses that research had
+  // before the Lab was its one home. The query goes along by itself.
+  redirects: async () => [
+    {
+      source: "/research",
+      destination: "/lab/experiments",
+      permanent: true,
+    },
+    {
+      source: "/research/changes",
+      destination: "/lab/changes",
+      permanent: true,
+    },
+    {
+      source: "/research/experiments/:id",
+      destination: "/lab/experiments/:id",
+      permanent: true,
+    },
+  ],
   headers: async () => [
     // Every page, every address under /api and every file.
     { source: "/:path*", headers: [...SECURITY_HEADERS] },

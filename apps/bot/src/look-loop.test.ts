@@ -1,9 +1,15 @@
 /** When a trader looks: at once after an event, at the exact end of a turn, and never twice at a time. */
 import type { LiveEvent } from "@ktrader/core"
+import type { Pace } from "@ktrader/core/rule"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import { describe, expect, it } from "vitest"
 
-import { FollowedMarkets, LOOK_EVERY_MS, lookLoop } from "./look-loop"
+import {
+  FollowedMarkets,
+  LOOK_EVERY_MS,
+  lookLoop,
+  seriesAtChanges,
+} from "./look-loop"
 import { market, OPEN } from "./testing/bench"
 
 const settle = async (): Promise<void> => {
@@ -108,6 +114,52 @@ describe("the look loop", () => {
     expect(state.most).toBe(1)
   })
 
+  it("tells when a look would have begun, and begins none", async () => {
+    const { loop, looks, state, step, pass } = loopWith()
+    const told: number[] = []
+    const ask = (): void => {
+      loop.wouldLook(() => told.push(step.now() - OPEN))
+    }
+    await pass(5)
+    // Right after a look there is a short pause.
+    ask()
+    await pass(95)
+    expect(told).toEqual([20])
+    ask()
+    await pass(0)
+    expect(told).toEqual([20, 100])
+    await pass(150)
+    expect(looks).toEqual([0, 250])
+    // During a look the next one has to wait for its end.
+    state.takesMs = 60
+    await pass(250)
+    ask()
+    await pass(60)
+    expect(told).toEqual([20, 100, 560])
+    expect(looks).toEqual([0, 250, 500])
+  })
+
+  it("takes the look that begins anyway for the one that a price would have got", async () => {
+    const { loop, looks, state, step, pass } = loopWith()
+    const told: number[] = []
+    const ask = (): void => {
+      loop.wouldLook(() => told.push(step.now() - OPEN))
+    }
+    await pass(5)
+    ask()
+    loop.wake()
+    state.takesMs = 30
+    await pass(20)
+    expect(looks).toEqual([0, 20])
+    expect(told).toEqual([20])
+    // What is left over from the pause before answers nobody too early.
+    ask()
+    await pass(24)
+    expect(told).toEqual([20])
+    await pass(1)
+    expect(told).toEqual([20, 50])
+  })
+
   it("looks at the exact end of a turn", async () => {
     const { looks, pass } = loopWith((ts) =>
       ts < OPEN + 333 ? OPEN + 333 : null
@@ -181,4 +233,20 @@ describe("the followed markets", () => {
     own.forget(spec.closeTs + 60_001)
     expect(own.isAbout(quotes(spec.ticker), one)).toBe(false)
   })
+})
+
+it("only a rule with a pace at every change has its series woken by every change", () => {
+  const leg = (series: string, pace?: Pace) => ({
+    rule: { pace },
+    markets: [{ series }],
+  })
+  const turns: Pace = { entries: "turn", exits: "turn", perMinute: 20 }
+  expect([
+    ...seriesAtChanges([
+      leg("NONE"),
+      leg("TURNS", turns),
+      leg("ENTRIES", { ...turns, entries: "change" }),
+      leg("EXITS", { ...turns, exits: "change" }),
+    ]),
+  ]).toEqual(["ENTRIES", "EXITS"])
 })

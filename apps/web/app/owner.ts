@@ -25,9 +25,11 @@ import type { LockState, OwnerRefusal } from "../lib/owner/lock"
 import {
   carriesAgentToken,
   carriesJobSecret,
+  carriesWidgetToken,
   SESSION_COOKIE,
   verifySession,
 } from "../lib/owner/session"
+import type { ProgramDoor } from "../lib/owner/session"
 
 const HEADERS = { "Cache-Control": "no-store" }
 
@@ -92,13 +94,28 @@ export async function requireOwnerOrJob(): Promise<Response | null> {
 
 /**
  * The same for the capabilities, which the owner's own programs may also use with
- * `AGENT_ACCESS_TOKEN`: the CLI, and other agents over MCP.
+ * their token (`carriesAgentToken`): the CLI, and other agents over MCP.
  */
-export async function requireOwnerOrProgram(): Promise<Response | null> {
+export async function requireOwnerOrProgram(
+  door: ProgramDoor
+): Promise<Response | null> {
   const refusal = await ownerRefusal()
   if (refusal === null) return null
   const authorization = (await headers()).get("authorization")
-  return (await carriesAgentToken(authorization, process.env))
+  return (await carriesAgentToken(authorization, process.env, door))
+    ? null
+    : refuse(refusal)
+}
+
+/**
+ * The same for the summary of the bots, which the widgets on the owner's phone and Mac ask
+ * for with `KTRADER_WIDGET_TOKEN`.
+ */
+export async function requireOwnerOrWidget(): Promise<Response | null> {
+  const refusal = await ownerRefusal()
+  if (refusal === null) return null
+  const authorization = (await headers()).get("authorization")
+  return (await carriesWidgetToken(authorization, process.env))
     ? null
     : refuse(refusal)
 }

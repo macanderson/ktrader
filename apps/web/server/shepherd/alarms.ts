@@ -1,33 +1,23 @@
 /**
- * What rings for the shepherd: the alarms that the watch has written down
- * (`@ktrader/live/gap-signs`). An alarm keeps its id for ever, so that it wakes it once.
+ * What rings for the shepherd: every alarm that the watch has written down, of the gap signs
+ * and of the signs that read the bots, in the words of `watchNews`. An alarm keeps its id
+ * for ever, so that it wakes it once.
+ *
+ * It reads the documents of the signs and not the news of "watch/state.json": there a
+ * doubt stands beside the alarms when the owner wants to hear of it, and a doubt wakes nobody.
  */
 import type { DocumentStore } from "@ktrader/db"
-import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { readGapSigns } from "@ktrader/live/gap-signs"
+import { readResultSigns } from "@ktrader/live/result-signs"
+import { watchNews } from "@ktrader/live/watch-state"
 
 import type { WatchAlarm } from "./wake"
 
-const DAY = 86_400_000
-
-/** "Ethereum, 15 minutes". A dataset that is in no list is named by its id. */
-function contractsOf(dataset: string): string {
-  const known = UPDOWN_SERIES.find((one) => one.dataset === dataset)
-  return known ? `${known.coin.name}, ${known.minutes} minutes` : dataset
-}
-
-/** Every alarm that the watch still keeps, however old: `dueWake` says which of them can wake the shepherd. */
+/** The newest alarms of the watch, oldest first: `dueWake` says which of them can wake the shepherd. */
 export async function readAlarms(store: DocumentStore): Promise<WatchAlarm[]> {
-  const record = await readGapSigns(store)
-  return Object.entries(record?.signs ?? {}).flatMap(([dataset, { alarms }]) =>
-    alarms.map((place) => {
-      const ts = (place + 1) * DAY
-      return {
-        id: `faded-gap-${dataset}-${ts}`,
-        ts,
-        title: "an edge may have faded",
-        text: `Our odds lie closer to Kalshi's price than on days of the same kind in the weeks before (${contractsOf(dataset)}). Some alarms come by chance.`,
-      }
-    })
-  )
+  const [gaps, results] = await Promise.all([
+    readGapSigns(store),
+    readResultSigns(store),
+  ])
+  return watchNews(gaps, results, false)
 }

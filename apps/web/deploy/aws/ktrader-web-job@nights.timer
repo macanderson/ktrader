@@ -1,4 +1,4 @@
-# 2,17,32,47 * * * * in apps/web/vercel.json. deploy/deploy.test.ts compares the two.
+# 2,17,32,47 * * * * in apps/web/jobs.json. deploy/deploy.test.ts compares the two.
 
 [Unit]
 Description=ktrader scheduled job nights, on time

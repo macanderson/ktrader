@@ -73,6 +73,18 @@ export function isLostLook(why: TurnOutcome): boolean {
   return lost[why] === true
 }
 
+/**
+ * What the bot counted one turn as. The bot keeps it for the capture ledger, because its log
+ * has only the turns that wanted an order. It stands here and not in `capture/ledger.ts`:
+ * that replays days with code of the watch, which no bot loads.
+ */
+export interface KeptTurn {
+  leg: string | null
+  ticker: string
+  turn: number
+  outcome: TurnOutcome
+}
+
 /** Every reason, in the order in which a page lists those with the same count. */
 export const TURN_OUTCOMES: readonly TurnOutcome[] = [
   "bought",

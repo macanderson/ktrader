@@ -16,7 +16,7 @@
  */
 import type { BacktestStats, BacktestVerdict } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
-import type { PlanMarket } from "@ktrader/core/plan-legs"
+import { EVERY_SERIES, type PlanMarket } from "@ktrader/core/plan-legs"
 import { SCORING } from "@ktrader/core/sim/scoring"
 import {
   type DocumentStore,
@@ -37,6 +37,8 @@ import {
   shape,
 } from "@ktrader/db/check"
 
+import { DATASETS } from "./jobs/history"
+import { type Caller, SEALED_WORDS, sealedAfter, sealedFor } from "./jobs/seal"
 import { isRunMoney, isStats, isVerdict } from "./result-checks"
 
 /** Raise this when the same days would give a set other results than before. `SCORING` is that of a strategy by itself. */
@@ -169,14 +171,35 @@ export const scoresDocument = (
     isRecord(saved) ? saved : null
   )
 
-/** The scores that compare with one another: those of today's `SCORING`. Null while no test of this dataset was written down, or when the document is damaged. */
+/** The numbers of a test that read sealed days, taken off it. It keeps its place, with the reason. */
+function withoutNumbers(score: StrategyScore): StrategyScore {
+  const { parts, testedTs, version, scoring, from, through } = score
+  return {
+    ...{ parts, testedTs, version, scoring, from, through },
+    problem: SEALED_WORDS,
+  }
+}
+
+/**
+ * The scores that compare with one another: those of today's `SCORING`. Null while no test of this dataset was written down, or when the document is damaged.
+ *
+ * @param caller An agent gets no number of a test that read a sealed day (`jobs/seal.ts`).
+ */
 export const readScores = async (
   store: DocumentStore,
   viewer: Viewer,
-  datasetId: string
+  datasetId: string,
+  caller: Caller
 ): Promise<ScoresRecord | null> => {
   const { value } = await scoresDocument(viewer, datasetId).load(store)
-  return value && { ...value, strategies: madeBy(SCORING, value.strategies) }
+  if (!value) return null
+  const series = DATASETS.find(({ id }) => id === datasetId)?.series ?? ""
+  const sealed = sealedAfter(series, caller)
+  const strategies = Object.entries(madeBy(SCORING, value.strategies)).map(
+    ([key, score]) =>
+      [key, score.through > sealed ? withoutNumbers(score) : score] as const
+  )
+  return { ...value, strategies: Object.fromEntries(strategies) }
 }
 
 const setBase = {
@@ -220,11 +243,37 @@ export const setScoresDocument = ({
     isSetRecord(saved) ? saved : null
   )
 
+/** The same for a set: one of its parts is enough. */
+const withoutSealedSet = (score: SetScore, caller: Caller): SetScore => {
+  if ("problem" in score) return score
+  const { parts, testedTs, versions, scoring, through } = score
+  const sealed = Math.min(
+    ...parts.flatMap(({ series }) =>
+      series === EVERY_SERIES
+        ? Object.values(sealedFor(caller))
+        : sealedAfter(series, caller)
+    )
+  )
+  return through > sealed
+    ? { ...{ parts, testedTs, versions, scoring }, problem: SEALED_WORDS }
+    : score
+}
+
 /** Those of today's `SET_SCORING`, as in `readScores`. Null while no set was tested, or when the document is damaged. */
 export const readSetScores = async (
   store: DocumentStore,
-  viewer: Viewer
+  viewer: Viewer,
+  caller: Caller
 ): Promise<SetScoresRecord | null> => {
   const { value } = await setScoresDocument(viewer).load(store)
-  return value && { sets: madeBy(SET_SCORING, value.sets) }
+  return (
+    value && {
+      sets: Object.fromEntries(
+        Object.entries(madeBy(SET_SCORING, value.sets)).map(([key, score]) => [
+          key,
+          withoutSealedSet(score, caller),
+        ])
+      ),
+    }
+  )
 }

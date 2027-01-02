@@ -4,7 +4,7 @@
  * begin at the newest checkpoint: this one trusts none. It only reads the log. When
  * all is well it writes new checkpoints.
  *
- * On the server it runs in a container of its own: docs/bot.md has the command. It
+ * On the server `ktrader-bot check` runs it in a container of its own. It
  * ends with 1 when a log does not add up or cannot be read.
  */
 import process from "node:process"

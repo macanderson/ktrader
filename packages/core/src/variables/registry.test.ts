@@ -1,0 +1,384 @@
+import { describe, expect, it } from "vitest"
+
+import type { MarketEvent } from "./events"
+import { columnOf, createRegistry, registryOf } from "./registry"
+import type { Registry, Variable } from "./registry"
+import { createSeconds } from "./seconds"
+import {
+  columnsOf,
+  inOrder,
+  laterReads,
+  madeUpMarket,
+  NOON,
+  pastDay,
+  TEST_SETTINGS,
+  TICKER,
+} from "./testing"
+import { TooFreshError } from "./view"
+
+const DAY = 86_400_000
+const registry = createRegistry(TEST_SETTINGS)
+const events = madeUpMarket({ seed: 1, seconds: 200 })
+/** The two days before, at the same hour. A bar has a size from the first and a usual speed from the second. */
+const [twoAgo, yesterday] = [3, 2].map((seed) =>
+  madeUpMarket({ seed, seconds: 200, from: NOON - (seed - 1) * DAY })
+)
+function talliesOf(some: Registry) {
+  const first = pastDay(some, twoAgo ?? [])
+  return [...first, ...pastDay(some, yesterday ?? [], first)]
+}
+
+const honest: Variable = {
+  name: "index_now",
+  version: 1,
+  of: "index",
+  inputs: { index: 3 },
+  rawUnit: "dollars",
+  unit: "usual",
+  meaning: "The index.",
+  raw: (view) => view.index(3),
+}
+
+describe("no variable reads what a bot does not have yet", () => {
+  it("and every one of the registry is known at some of the moments that are tried", () => {
+    const seconds = createSeconds({
+      registry,
+      tallies: (asset) =>
+        talliesOf(registry).filter((one) => one.asset === asset),
+    })
+    const seen = new Set<string>()
+    for (const event of events)
+      for (const { kind, raw, value } of seconds.hear(event))
+        seconds.columns[kind].forEach((column, i) => {
+          if (raw[i] !== null && value[i] !== null) seen.add(column)
+        })
+    expect(columnsOf(registry).filter((column) => !seen.has(column))).toEqual(
+      []
+    )
+  })
+
+  it.each([20, 61, 119, 126, 133, 150, 178, 199])("%i seconds in", (at) => {
+    const t = NOON + at * 1_000
+    expect(laterReads(registry, events, talliesOf, t)).toEqual([])
+  })
+
+  it("a variable that asks for something fresher than it states fails", () => {
+    const run = (variable: Variable) => () =>
+      laterReads(
+        registryOf(TEST_SETTINGS, [variable]),
+        events,
+        () => [],
+        NOON + 60_000
+      )
+    expect(run(honest)).not.toThrow()
+    expect(run({ ...honest, raw: (view) => view.index(1) })).toThrow(
+      'The variable index_now_v1 reads "index" as it stood 1 seconds before and states an age of 3.'
+    )
+    for (const raw of [
+      (view) => view.top(5)?.bid?.qty ?? null,
+      (view) => view.topFlow(9, 5)?.came.bid ?? null,
+      (view) => view.orders(9, 5)?.buy.qty ?? null,
+      (view) => view.lastTrades(100, 5, 60)?.seconds ?? null,
+    ] satisfies Variable["raw"][])
+      expect(run({ ...honest, of: "market", raw })).toThrow(TooFreshError)
+  })
+
+  it("the check itself finds what is fresher than was said", () => {
+    const fresh = registryOf(TEST_SETTINGS, [
+      { ...honest, inputs: { index: 1 }, raw: (view) => view.index(1) },
+      { ...honest, name: "index_before" },
+    ])
+    const said = () => ({ index: 3 })
+    const t = NOON + 60_000
+    expect(laterReads(fresh, events, () => [], t)).toEqual([])
+    expect(laterReads(fresh, events, () => [], t, said)).toEqual([
+      "index_now_v1",
+    ])
+  })
+
+  it("the edge is exact: what is as old as stated counts", () => {
+    const t = NOON + 60_000
+    const reading = (ts: number): MarketEvent[] => [
+      { type: "index", index: "TESTI", ts, value: 7, seenTs: t },
+    ]
+    const at = (some: MarketEvent[]) => {
+      const seconds = createSeconds({
+        registry: registryOf(TEST_SETTINGS, [honest]),
+        tallies: () => [],
+      })
+      for (const event of some) seconds.hear(event)
+      seconds.advance(t + 1)
+      return seconds.latest("TESTI")?.raw[0]
+    }
+    expect(at(reading(t - 3_000))).toBe(7)
+    expect(at(reading(t - 2_999))).toBeNull()
+  })
+})
+
+/** What the variables say at `NOON` plus `at` seconds, by column. */
+function valuesAt(some: readonly MarketEvent[], at: number, given = registry) {
+  const seconds = createSeconds({ registry: given, tallies: () => [] })
+  for (const event of inOrder(some)) seconds.hear(event)
+  seconds.advance(NOON + at * 1_000 + 1)
+  const row = (of: string, kind: "market" | "index") =>
+    seconds.columns[kind].map((column, i) => [
+      column.replace(/_v1$/, ""),
+      seconds.latest(of)?.raw[i] ?? null,
+    ])
+  return Object.fromEntries([
+    ...row(TICKER, "market"),
+    ...row("TESTI", "index"),
+  ]) as Record<string, number | null>
+}
+
+/** Seconds after noon. Everything arrives a tenth of a second after it happened. */
+const ms = (seconds: number): number => NOON + Math.round(seconds * 1_000)
+const seen = (seconds: number) => ({ seenTs: ms(seconds) + 100 })
+const whole = (at: number, bid = 1_000, ask = 2_000): MarketEvent => ({
+  type: "book",
+  ticker: TICKER,
+  ts: ms(at),
+  bids: [
+    [4_500, bid],
+    [4_400, 900],
+  ],
+  asks: [
+    [4_700, ask],
+    [4_800, 700],
+  ],
+  ...seen(at),
+})
+const change = (
+  at: number,
+  side: "bid" | "ask",
+  price: number,
+  delta: number
+): MarketEvent => ({
+  type: "change",
+  ticker: TICKER,
+  ts: ms(at),
+  side,
+  price,
+  delta,
+  ...seen(at),
+})
+let trades = 0
+const trade = (
+  at: number,
+  taker: "yes" | "no",
+  price: number,
+  qty: number
+): MarketEvent => ({
+  type: "print",
+  print: {
+    id: `t${String(++trades).padStart(5, "0")}`,
+    ticker: TICKER,
+    ts: ms(at),
+    price,
+    qty,
+    taker,
+    block: false,
+  },
+  ...seen(at),
+})
+const complete: MarketEvent = {
+  type: "complete",
+  tickers: null,
+  seenTs: NOON,
+}
+
+describe("the first variables, counted by hand", () => {
+  it("volume and spread at the best prices", () => {
+    const some = [whole(0), change(2, "bid", 4_600, 300)]
+    // The change of second 2 is half a second old at 2.5, so second 3 is the first with it.
+    expect(valuesAt(some, 2)).toMatchObject({
+      bid_volume: 10,
+      ask_volume: 20,
+      spread: 200,
+    })
+    expect(valuesAt(some, 3)).toMatchObject({ bid_volume: 3, spread: 100 })
+    const empty = [whole(0), change(2, "bid", 4_500, -1_000)]
+    expect(
+      valuesAt([...empty, change(2.1, "bid", 4_400, -900)], 3)
+    ).toMatchObject({ bid_volume: 0, spread: null })
+  })
+
+  it("volume that comes and that is pulled, without what trades ate", () => {
+    const some = [
+      complete,
+      whole(0),
+      // Behind the best price: nobody sees it there.
+      change(7, "bid", 4_300, 500),
+      change(7, "bid", 4_500, 600),
+      // Sellers take 4 contracts, and 7 more are taken away.
+      trade(8, "no", 4_500, 400),
+      change(8, "bid", 4_500, -400),
+      change(8.1, "bid", 4_500, -700),
+      change(8.2, "ask", 4_700, -2_000),
+    ]
+    expect(valuesAt(some, 10)).toMatchObject({
+      bid_volume_came_per_s_5s: 6 / 5,
+      bid_volume_pulled_per_s_5s: 7 / 5,
+      // The next price is the best now. What waits there did not come just now.
+      ask_volume_came_per_s_5s: 0,
+      ask_volume_pulled_per_s_5s: 20 / 5,
+      ask_volume: 7,
+      // Nobody knows the book from before noon.
+      bid_volume_came_per_s_15s: null,
+    })
+  })
+
+  it("orders and contracts a second, buys and sells apart, and their change", () => {
+    const some = [
+      complete,
+      whole(0),
+      trade(1, "yes", 4_700, 100),
+      // One order that took two prices.
+      trade(7, "yes", 4_700, 200),
+      trade(7, "yes", 4_800, 300),
+      trade(8, "no", 4_500, 1_000),
+      // Too fresh at second 10.
+      trade(9.6, "no", 4_500, 5_000),
+    ]
+    expect(valuesAt(some, 11)).toMatchObject({
+      buy_orders_per_s_5s: 1 / 5,
+      buy_contracts_per_s_5s: 5 / 5,
+      buy_contracts_per_s_change_5s: 5 / 5 - 1 / 5,
+      sell_orders_per_s_5s: 2 / 5,
+      sell_contracts_per_s_5s: 60 / 5,
+    })
+    expect(valuesAt(some, 10)).toMatchObject({ sell_contracts_per_s_5s: 2 })
+  })
+
+  it("the speed of the index and its change", () => {
+    const some = [100, 100, 101, 102, 105].map((value, i): MarketEvent => ({
+      type: "index",
+      index: "TESTI",
+      ts: ms(i),
+      value,
+      ...seen(i),
+    }))
+    expect(valuesAt(some, 5)).toMatchObject({
+      index_move_per_s_1s: 105 / 102 - 1,
+      index_move_per_s_change_1s: 105 / 102 - 1 - (102 / 101 - 1),
+      index_move_per_s_5s: null,
+    })
+    // A reading that is missing is missing: the one before does not stand in for it.
+    const holed = some.filter((_, i) => i !== 4)
+    expect(valuesAt(holed, 5).index_move_per_s_1s).toBeNull()
+  })
+
+  it("large and small orders, by the sizes of the series' own past days", () => {
+    // Yesterday: 100 buys of 1 to 100 contracts at 50 cents.
+    const sizes = Array.from({ length: 100 }, (_, i) => ({
+      ...trade(i / 10, "yes", 5_000, 100 * (i + 1)),
+    })).map((event): MarketEvent =>
+      event.type === "print"
+        ? {
+            ...event,
+            print: { ...event.print, ts: event.print.ts - DAY },
+            seenTs: event.seenTs - DAY,
+          }
+        : event
+    )
+    const tallies = pastDay(registry, sizes)
+    const seconds = createSeconds({
+      registry,
+      tallies: (asset) => tallies.filter((one) => one.asset === asset),
+    })
+    const today = [
+      complete,
+      trade(1, "yes", 5_000, 9_900),
+      trade(1.1, "yes", 5_000, 100),
+      trade(1.2, "yes", 5_000, 7_000),
+    ]
+    for (const event of today) seconds.hear(event)
+    seconds.advance(ms(6) + 1)
+    const row = seconds.latest(TICKER)
+    const value = (name: string) =>
+      row?.value[seconds.columns.market.indexOf(`${name}_v1`)]
+    expect(value("buy_big_share_of_orders_5s")).toBe(1 / 3)
+    expect(value("buy_big_share_of_contracts_5s")).toBe(99 / 170)
+    expect(value("buy_small_share_of_orders_5s")).toBe(1 / 3)
+    expect(value("sell_big_share_of_orders_5s")).toBeNull()
+  })
+
+  it("volume bars: how long, which way and how far", () => {
+    // Yesterday, 60 seconds with a contract bought each second: a bar holds 15.
+    const steady = (shift: number): MarketEvent[] => [
+      { ...complete, seenTs: NOON + shift },
+      ...Array.from({ length: 60 }, (_, i) =>
+        trade(i + 0.5, "yes", 5_000, 100)
+      ).map((event): MarketEvent =>
+        event.type === "print"
+          ? {
+              ...event,
+              print: { ...event.print, ts: event.print.ts + shift },
+              seenTs: event.seenTs + shift,
+            }
+          : event
+      ),
+    ]
+    const tallies = pastDay(registry, steady(-DAY))
+    const usual = tallies[0]?.hours[12]?.["buy_contracts_per_s_1s_v1"]
+    expect(usual?.sum).toBe(58)
+    const seconds = createSeconds({
+      registry,
+      tallies: (asset) => tallies.filter((one) => one.asset === asset),
+    })
+    const perBar = Math.round((58 / (usual?.seconds ?? 0)) * 15 * 100)
+    for (const event of [
+      complete,
+      trade(1, "no", 4_000, 100_000),
+      trade(3, "yes", 5_000, 50),
+      trade(5, "yes", 5_200, 50),
+    ])
+      seconds.hear(event)
+    seconds.advance(ms(7) + 1)
+    const row = seconds.latest(TICKER)
+    const raw = (name: string) =>
+      row?.raw[seconds.columns.market.indexOf(`${name}_v1`)]
+    expect(raw("volume_bars_seconds_1")).toBe(4)
+    expect(raw("volume_bars_move_1")).toBe(1_200)
+    expect(raw("volume_bars_lean_1")).toBe((100 - (perBar - 100)) / perBar)
+  })
+})
+
+describe("the registry", () => {
+  it("has an id that changes with every setting, every name and every version", () => {
+    const ids = [
+      registry,
+      createRegistry({ ...TEST_SETTINGS, bigAbove: 0.9 }),
+      createRegistry({
+        ...TEST_SETTINGS,
+        ageSeconds: { ...TEST_SETTINGS.ageSeconds, index: 2 },
+      }),
+      registryOf(TEST_SETTINGS, registry.variables.slice(1)),
+      registryOf(TEST_SETTINGS, [
+        ...registry.variables.slice(1),
+        { ...honest, version: 2 },
+      ]),
+      registryOf(TEST_SETTINGS, [...registry.variables.slice(1), honest]),
+    ].map(({ id }) => id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(createRegistry(TEST_SETTINGS).id).toBe(registry.id)
+  })
+
+  it("refuses two of one name and version, and one that does not say what it reads", () => {
+    expect(() => registryOf(TEST_SETTINGS, [honest, honest])).toThrow(
+      columnOf(honest)
+    )
+    expect(() =>
+      registryOf(TEST_SETTINGS, [{ ...honest, inputs: {} }])
+    ).toThrow("does not say what it reads")
+  })
+
+  it("refuses settings that leave out an age", () => {
+    expect(() =>
+      createRegistry({
+        ...TEST_SETTINGS,
+        ageSeconds: { index: 1 } as typeof TEST_SETTINGS.ageSeconds,
+      })
+    ).toThrow("ageSeconds needs book, trades and index")
+  })
+})

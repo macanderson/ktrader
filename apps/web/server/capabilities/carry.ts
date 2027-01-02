@@ -13,15 +13,16 @@ import {
 } from "@ktrader/capabilities/registry"
 
 import { logError } from "../log"
+import { hasOtherRecord, isOnRecord, recorded } from "../record/account"
 
 import { mayUse } from "./access"
-import type { Change, ChangeContext } from "./handler"
+import { agentOf, type Change, type ChangeContext } from "./handler"
 import { CHANGES } from "./handlers"
 import { approvalWith, changeApprovals } from "./store"
 
 const CHANGED =
   "Something that this rests on has changed since it was asked, so nothing was done. Ask for it again to see how it stands now."
-const UNKNOWN =
+export const UNKNOWN =
   "The storage did not answer while this was carried out. It may or may not have happened: look before you ask for it again."
 
 /** The entry with what came of it. Null when it does not wait any more. */
@@ -82,7 +83,18 @@ async function carryOut(
     ])
   )
     return { ok: false, outcome: CHANGED }
-  const answer = await change.run(read.data as never, context)
+  const run = () =>
+    change.run(read.data as never, { ...context, change: one.id })
+  const answer = hasOtherRecord(name)
+    ? await run()
+    : await recorded(
+        { ...context.tools, viewer: context.viewer },
+        agentOf({ ...context, change: one.id }),
+        name,
+        // The others can hold a whole strategy or a task in words: the log of changes has them.
+        isOnRecord(name) ? one.input : undefined,
+        run
+      )
   return answer.ok
     ? { ok: true, outcome: answer.value }
     : { ok: false, outcome: answer.refusal.error }

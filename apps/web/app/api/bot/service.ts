@@ -24,7 +24,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
-import type { WayIn } from "@ktrader/capabilities/approval"
+import type { Caller } from "@ktrader/live/jobs/seal"
 import {
   type BotControl,
   defaultPlan,
@@ -81,6 +81,7 @@ import {
   withMove,
 } from "@ktrader/core/release"
 import { tradedParts } from "@ktrader/core/strategy/traded-parts"
+import { planPaceProblem } from "@ktrader/core/strategy/pace-gate"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
 import type { BotRun, Db, DeletedRun, DocumentStore } from "@ktrader/db"
@@ -123,7 +124,7 @@ import {
 } from "@ktrader/db"
 import { readBooksOf } from "@ktrader/db/books-check"
 import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
-import { isId, isPrice } from "@ktrader/db/check"
+import { isId, isInteger, isPrice, orMissing } from "@ktrader/db/check"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import {
   type ChoiceParams,
@@ -196,19 +197,22 @@ import {
 } from "../../bot/words"
 import { marketName, nameInSentence } from "../../strategies/markets"
 import { isStrategyRef, ruleOf } from "../../strategies/names"
+import { fieldsIn } from "../../../lib/settings/values"
 import { logError } from "../../../server/log"
 import {
-  commandsName,
-  readCommands,
-  recordCommand,
-  recordOutcome,
-} from "./audit"
+  type AgentGiver,
+  givenFields,
+  type Giver,
+} from "../../../server/record/giver"
+import { readCommands, recordCommand, recordOutcome } from "./audit"
 
 export interface BotTools {
   /** The stand-in that is read, by name. Null for the deployment's own storage. */
   sample: string | null
   /** Who asks, and which of their bots is meant. */
   viewer: BotOwner
+  /** An agent gets no result of a test that read sealed days (`@ktrader/live/jobs/seal`). What a bot itself did is shown to both. */
+  caller: Caller
   /** What a bot of the list is called. Left out for the two from before the list. */
   name?: string
   /** Whether it was put away: its past is still read, and it takes no command but a stop. Left out, it is in use. */
@@ -378,10 +382,10 @@ async function readCheck(
 }
 
 /** None while the database does not answer. */
-async function readDeleted({
+export async function readDeleted({
   openDb,
   viewer,
-}: BotTools): Promise<DeletedRun[]> {
+}: Pick<BotTools, "openDb" | "viewer">): Promise<DeletedRun[]> {
   try {
     const db = await openDb()
     return db ? await listDeletedRuns(db, viewer) : []
@@ -440,22 +444,29 @@ async function readLog(
       ),
       readDeleted(tools),
     ])
-    const known = linesAbout(
-      choice,
-      withoutRuns(
-        lines,
-        deleted.map(({ runId }) => runId)
-      )
+    const sound = withoutRuns(
+      lines,
+      deleted.map(({ runId }) => runId)
     )
+    const known = linesAbout(choice, sound)
     const isPaged = most !== undefined || beforeLine !== null
     const size = most ?? LOG_LINES
-    const entries = (
-      isPaged
-        ? known.filter(
+    const pageOf = (all: readonly SignalEntry[]) =>
+      (isPaged
+        ? all.filter(
             ({ seq }) => seq >= from && (beforeLine === null || seq <= end)
           )
-        : known
-    ).slice(-size)
+        : all
+      ).slice(-size)
+    const entries = pageOf(known)
+    const orderLines = isEveryContract(choice)
+      ? null
+      : pageOf(sound).filter(
+          ({ line }) =>
+            line.kind === "fill" ||
+            line.kind === "order" ||
+            (line.kind === "signal" && line.order !== null)
+        )
     // A page that lost lines to a deleted run or to the choice is shorter, or empty, and still leads to the next one.
     const oldest = (entries.length === size && entries[0]?.seq) || from
     return {
@@ -463,6 +474,7 @@ async function readLog(
       log: {
         state: "ready",
         entries: [...entries].reverse(),
+        ...(orderLines && { orderLines: [...orderLines].reverse() }),
         costs: signalCosts(isPaged ? known : entries),
         ...(isPaged && { older: oldest > 1 ? oldest : null }),
       },
@@ -674,6 +686,13 @@ export async function readRecord(
     return {
       state: "ready",
       mode,
+      series: [
+        ...new Set([
+          ...(control.plan ? seriesOfPlan(control.plan, DEFAULT_SERIES) : []),
+          ...orders.map(({ series }) => series),
+          ...tallies.map(({ ticker }) => seriesOf(ticker)),
+        ]),
+      ].sort(),
       all: viewOf(null, control.plan),
       run: newest ? viewOf(newest, newest.plan) : null,
       every: { all: sumsOf(null), run: newest ? sumsOf(newest.id) : null },
@@ -908,6 +927,8 @@ const isPlanKey = (value: unknown): value is string | undefined =>
   value === undefined ||
   (typeof value === "string" && /^[\w-]{1,100}$/.test(value))
 
+const isRevision = orMissing(isInteger)
+
 /** What the page sent as a command for this bot, or the answer that says why it is none. */
 function parseCommand(
   body: unknown,
@@ -1044,6 +1065,16 @@ const onlyOn =
         "The strategies of this bot have changed since this was proposed, so nothing was moved. Load the page again to see what fits now."
       )
   }
+
+/** Refuses a change that was made for commands that are not there any more. */
+const onlyAt =
+  (revision: number | undefined) =>
+  (current: BotControl): void => {
+    if (revision !== undefined && current.revision !== revision)
+      throw new Refused("settings_changed", SETTINGS_CHANGED)
+  }
+const SETTINGS_CHANGED =
+  "The settings of this bot have changed since this was opened, so nothing was changed. Close it and open it again to see how they stand now."
 
 /**
  * The last word of the bot, or, from a bot that was just made and has said nothing yet,
@@ -1191,6 +1222,15 @@ export function mustKnowPlan(
     throw new Refused("old_bot", OLD_FOR_GROWTH)
 }
 
+/**
+ * A rule that follows every change of the market trades real money only once its pace has
+ * passed its test: `strategy/pace-gate.ts`. The bot refuses it for itself too.
+ */
+export function mustHavePassed(side: BotSide, plan: BotPlan): void {
+  const problem = side === "real" ? planPaceProblem(plan, "live") : null
+  if (problem !== null) throw new Refused("bad_plan", problem)
+}
+
 /** The rule that a command names. */
 async function ruleNamed(strategy: string, tools: BotTools): Promise<Rule> {
   const rule = await ruleOf(strategy, tools)
@@ -1234,13 +1274,22 @@ function mustBeOnPaper({ mode }: BotControl, what: string): void {
 async function carryOut(
   tools: BotTools,
   command: BotCommand,
-  now: number
+  now: number,
+  onRevision?: number
 ): Promise<number> {
   const { store, viewer } = tools
+  // Every change below asks it again, of the very document that it replaces.
+  const isSame = onlyAt(onRevision)
+  if (onRevision !== undefined && command.kind !== "stop")
+    isSame(await controlNow(store, viewer))
   // A program from before the list never reads the commands of any other bot.
   if (viewer.botId !== undefined && command.kind !== "stop") {
     const status = await spokesmanOf(tools)
     if (!knowsList(status)) throw new Refused("old_bot", OLD_FOR_LIST)
+  }
+  const isStill = (current: BotControl): void => {
+    isSame(current)
+    if ("onPlan" in command) onlyOn(command.onPlan)(current)
   }
   switch (command.kind) {
     case "arm": {
@@ -1260,6 +1309,7 @@ async function carryOut(
         )
       const problem = plan === null ? null : planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
+      mustHavePassed(sideOf(viewer), plan ?? defaultPlan())
       await mustHaveSeries(tools, plan ?? defaultPlan())
       const status = await spokesmanOf(tools)
       const missing = noBotForReal(
@@ -1281,7 +1331,8 @@ async function carryOut(
         viewer,
         now,
         command.forMs,
-        knowsMoney(status)
+        knowsMoney(status),
+        isSame
       )
       if (lost.length > 0) throw new Refused("lost_settings", lostWords(lost))
       break
@@ -1296,7 +1347,13 @@ async function carryOut(
     }
     case "limits": {
       await mustKnowOpenLimits(tools, command.limits)
-      const isSet = await setBotLimits(store, viewer, now, command.limits)
+      const isSet = await setBotLimits(
+        store,
+        viewer,
+        now,
+        command.limits,
+        isSame
+      )
       if (!isSet) throw new Refused("paper_run", PAPER_RUN_LIMITS_FIXED)
       break
     }
@@ -1310,7 +1367,17 @@ async function carryOut(
       if (needsMoveCash(money) && !knowsMoveCash(status))
         throw new Refused("old_bot", OLD_FOR_MOVE_CASH)
       await mustKnowOpenLimits(tools, limits)
-      if (!(await setBotMoney(store, viewer, now, money, limits, newAccount)))
+      if (
+        !(await setBotMoney(
+          store,
+          viewer,
+          now,
+          money,
+          limits,
+          newAccount,
+          isSame
+        ))
+      )
         throw new Refused(
           "not_paper",
           "These settings are not used on the demo exchange, nor for a rule that is frozen as proof."
@@ -1331,16 +1398,18 @@ async function carryOut(
         now,
         // One that began with the lines of before is begun anew all the same.
         false,
-        knowsOpenEnds(status) ? null : OLD_LONGEST_ARM_MS
+        knowsOpenEnds(status) ? null : OLD_LONGEST_ARM_MS,
+        isSame
       )
       break
     }
     case "assign": {
       const rule = await ruleNamed(command.strategy, tools)
+      mustHavePassed(sideOf(viewer), planFor(rule))
       mustKnowRules(await spokesmanOf(tools), [rule])
       await mustHaveSeries(tools, planFor(rule))
       await controlNow(store, viewer)
-      await assignRule(store, viewer, now, rule, onlyOn(command.onPlan))
+      await assignRule(store, viewer, now, rule, isStill)
       break
     }
     case "start_over": {
@@ -1358,17 +1427,18 @@ async function carryOut(
       if (!knowsOpenEnds(status))
         throw new Refused("old_bot", OLD_FOR_OPEN_ENDS)
       mustKnowPlan(status, plan)
-      await startOver(store, viewer, now, plan)
+      await startOver(store, viewer, now, plan, isSame)
       break
     }
     case "assign_set": {
       const { plan: held } = await controlNow(store, viewer)
       const plan = await planNamed(command.legs, held, tools)
+      mustHavePassed(sideOf(viewer), plan)
       mustKnowPlan(await spokesmanOf(tools), plan)
       await mustHaveSeries(tools, plan)
       await (plan.kind === "rule"
-        ? assignRule(store, viewer, now, plan.rule, onlyOn(command.onPlan))
-        : assignSet(store, viewer, now, plan.legs, onlyOn(command.onPlan)))
+        ? assignRule(store, viewer, now, plan.rule, isStill)
+        : assignSet(store, viewer, now, plan.legs, isStill))
       break
     }
     case "kalshi_account": {
@@ -1387,7 +1457,7 @@ async function carryOut(
         subaccount
       )
       if (problem !== null) throw new Refused("bad_account", problem)
-      await setKalshiAccount(store, viewer, now, subaccount)
+      await setKalshiAccount(store, viewer, now, subaccount, isSame)
       break
     }
     case "clear": {
@@ -1408,7 +1478,7 @@ async function carryOut(
           "not_lost",
           "This order can still get an answer. It can be cleared once it has had none for two minutes after its last chance to trade."
         )
-      await clearBotOrder(store, viewer, now, clientId)
+      await clearBotOrder(store, viewer, now, clientId, isSame)
       break
     }
     case "move": {
@@ -1429,9 +1499,6 @@ async function carryOut(
   return (await controlNow(store, viewer)).revision
 }
 
-/** How a command is given today. `CommandEntry.by` holds it. */
-export type Giver = "page" | WayIn
-
 /**
  * Writes a command down, carries it out and writes down what came of it.
  * `body` is whatever the page sent.
@@ -1439,12 +1506,15 @@ export type Giver = "page" | WayIn
 export async function sendCommand(
   tools: BotTools,
   body: unknown,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<Answer<CommandAnswer>> {
   const { viewer, store } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const command = parseCommand(body, sideOf(viewer))
   if ("ok" in command) return command
+  const onRevision =
+    command.kind === "stop" ? undefined : fieldsIn(body).onRevision
+  if (!isRevision(onRevision)) return BAD_REQUEST
   // The bot's program runs only what is in use, so nothing would come of the command.
   if (tools.isAway && !TAKES_RISK_AWAY[command.kind])
     return no(409, "bad_bot", PUT_AWAY_BOT)
@@ -1454,7 +1524,7 @@ export async function sendCommand(
     id: tools.newId(),
     ts: now,
     userId: viewer.userId,
-    ...(by && { by }),
+    ...givenFields(by, viewer.userId),
     command,
     outcome: null,
   }
@@ -1462,23 +1532,23 @@ export async function sendCommand(
   const written = await recordCommand(store, viewer, entry).catch(
     (error: unknown) => {
       logError("writing a command down", error)
-      return "unreachable" as const
+      return { state: "unreachable" } as const
     }
   )
-  const logged = written === "saved"
+  const logged = written.state === "saved"
   if (!logged && !TAKES_RISK_AWAY[command.kind])
     return no(
-      written === "damaged" ? 409 : 503,
+      written.state === "damaged" ? 409 : 503,
       "not_written_down",
-      written === "damaged"
-        ? `The list of commands cannot be read, so this command could not be written down and was not carried out. Look at "${commandsName(viewer, now)}" in file storage and repair it, or move it away.`
+      written.state === "damaged"
+        ? `The list of commands cannot be read, so this command could not be written down and was not carried out. Look at "${written.name}" in file storage and repair it, or move it away.`
         : "The command could not be written to the list of commands, so it was not carried out. Try again in a moment."
     )
 
   let outcome: CommandOutcome
   let refusal: Answer<never> | null = null
   try {
-    const revision = await carryOut(tools, command, now)
+    const revision = await carryOut(tools, command, now, onRevision)
     outcome = { kind: "done", ts: tools.now(), revision }
   } catch (error) {
     if (error instanceof Refused) {

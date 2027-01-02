@@ -30,9 +30,9 @@ locals {
   account    = data.aws_caller_identity.this.account_id
   region     = "us-east-2"
   parameters = "/ktrader/database"
-  # The commit on GitHub whose server/ the machine installs on its first boot. README.md
-  # says how a machine that runs gets a newer one.
-  commit = "e396701bf78571f3e0302e18d36a1c8688f2fff3"
+  # The commit on GitHub whose server/ the machine installs on its first boot. It has to be the server/
+  # beside this file: .github/checks/database-commit.sh. README.md says how a machine that runs gets a newer one.
+  commit = "270b997068163a6bdcc17222bcb66fba46793309"
 }
 
 variable "alarm_topic" {

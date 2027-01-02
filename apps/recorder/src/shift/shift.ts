@@ -508,10 +508,11 @@ export class Shift {
    */
   async end(): Promise<ShiftReport> {
     if (this.ending) return this.done
-    this.ending = true
     const { clock, lastWriteTs, log } = this.options
     for (const cancel of this.cancels.splice(0)) cancel()
+    // It settles what is still open about a book, and those lines have to be written.
     this.kalshi.stop()
+    this.ending = true
     this.index.stop()
     this.spot.stop()
     // The feeds are silent now, so this millisecond is over too.

@@ -116,7 +116,7 @@ const writtenDown =
           book: order.book,
           price: order.price,
           qty,
-          isSale: false,
+          isSale: rule.every !== undefined && order.reduceOnly,
           filledQty: 0,
           filledAt: null,
           fee: 0,
@@ -138,9 +138,9 @@ const writtenDown =
           const order = sent.get(clientId)
           if (!order) continue
           const held = before.find((one) => one.ticker === ticker)?.qty ?? 0
-          // A rule that buys in turns never sells. Any other one holds one side, and what makes that less is a sale.
+          // Any rule without turns holds one side, and what makes that less is a sale. A rule that buys in turns sells at a stop line only: `fit` marked that order.
           const isLess = book === "bid" ? held < 0 : held > 0
-          order.isSale = rule.every === undefined && isLess
+          if (rule.every === undefined) order.isSale = isLess
           order.filledQty = qty
           order.filledAt = price
           order.fee = fee

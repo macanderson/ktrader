@@ -244,8 +244,9 @@ describe("the news about the nightly numbers", () => {
   /** @param nights By coin, midnight of its newest. @param lessons By series, the hours since the last one. */
   const read = (
     nights: Record<string, number>,
-    lessons: Record<string, number>
-  ): Pick<NightlyReading, "numbers" | "through"> => {
+    lessons: Record<string, number>,
+    untaught = 0
+  ): Pick<NightlyReading, "numbers" | "through" | "taughtDay"> => {
     const each = <A, B>(
       all: Record<string, A>,
       of: (one: A, key: string) => B
@@ -259,6 +260,10 @@ describe("the news about the nightly numbers", () => {
         learned: each(lessons, () => learnedWith(0.5, 0.02, NOW)),
       },
       through: each(lessons, (hours) => NOW - hours * HOUR),
+      taughtDay: each(
+        lessons,
+        (hours) => Math.floor((NOW - hours * HOUR) / DAY) - untaught
+      ),
     }
   }
   const lessons = { [BITCOIN]: 1, [ETHER]: 1 }
@@ -310,6 +315,13 @@ describe("the news about the nightly numbers", () => {
     const old = read({ BTC: TONIGHT - 9 * DAY }, lessons)
     const news = nightNews(old, [BITCOIN], NOW, ["KXBTCD"]) ?? ""
     expect(news.split("are 9 nights old")).toHaveLength(2)
+  })
+
+  it("says when no market with their odds comes to learn from", () => {
+    const untaught = read({ BTC: TONIGHT }, { [BITCOIN]: 1 }, 2)
+    expect(nightNews(untaught, [BITCOIN], NOW)).toContain(
+      "No finished market has taught anything about KXBTC15M since"
+    )
   })
 
   it("says when nobody learns from their odds any more", () => {

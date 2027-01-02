@@ -30,6 +30,7 @@ import {
   keptHashes,
   planned,
   planOf,
+  TASKS,
 } from "../ci/plan.mjs"
 
 const ROOT = join(import.meta.dirname, "../..")
@@ -100,11 +101,7 @@ describe("the plan of a run", () => {
       ...real.bot.map((_, i) => botPart(i + 1).replace(" -- ", " ")),
       ...real.browser.map((_, i) => browserPart(i + 1).replace(" -- ", " ")),
     ]
-    const whole = (
-      await planned(
-        "lint typecheck test build image e2e:part tape aws-templates"
-      )
-    )
+    const whole = (await planned(`${TASKS} build image e2e:part`))
       .map(({ taskId }) => taskId)
       .filter((id) => !shards.some((shard) => shard.startsWith(`${id} `)))
     assert.deepEqual(
@@ -114,26 +111,17 @@ describe("the plan of a run", () => {
     )
   })
 
-  it("leaves no kind of task out that a workspace has", () => {
+  it("leaves no kind of task out that turbo.json has", () => {
     // Started by hand, or by one of the others.
-    const byHand = ["dev", "start", "transit"]
+    const byHand = ["dev", "transit"]
     const { tasks } = json("turbo.json")
     const kinds = new Set(
       Object.keys(tasks).map((name) => name.split("#").at(-1))
     )
     assert.deepEqual(
       [...kinds].filter((kind) => !byHand.includes(kind)).sort(),
-      [
-        "aws-templates",
-        "build",
-        "e2e:part",
-        "image",
-        "lint",
-        "tape",
-        "test",
-        "typecheck",
-      ],
-      `CI runs what ${PLAN} asks turbo for. Add a new kind of task there and here.`
+      [...TASKS.split(" "), "build", "e2e:part", "image"].sort(),
+      `CI runs what ${PLAN} asks turbo for. Add a new kind of task to TASKS there.`
     )
   })
 
@@ -156,6 +144,40 @@ describe("the plan of a run", () => {
     const small = plan((id) => id === "cli#test" || id === "cli#lint")
     assert.deepEqual(small.rules.split(" ").sort(), ["cli#lint", "cli#test"])
     assert.deepEqual([small.parts, small.browser, small.images], [[], [], ""])
+  })
+
+  it("gives what needs another machine to one of that kind, and nothing else", () => {
+    const { rules, parts } = plan(() => true)
+    assert.ok(rules.length > 0)
+    assert.deepEqual(
+      parts.filter(({ os }) => os !== "ubuntu-latest"),
+      [
+        {
+          name: "//#lake-server and 1 more",
+          run: "//#lake-server //#database-restore",
+          os: "ubuntu-24.04-arm",
+          only: "ktrader",
+        },
+        {
+          name: "//#widgets",
+          run: "//#widgets",
+          os: "macos-26",
+          only: "ktrader",
+        },
+      ]
+    )
+    for (const { run, only } of parts)
+      assert.equal(only === "", /(^| )[^/]/.test(run), run)
+  })
+
+  it("does not spread the rest over more machines than end before the longest task", () => {
+    const names = new Set(["//#lake-loader", "//#lake-past", "//#lake"])
+    const { rules, parts } = plan((id) => names.has(id))
+    assert.deepEqual(rules, "//#lake-past //#lake")
+    assert.deepEqual(
+      parts.map(({ run }) => run),
+      ["//#lake-loader"]
+    )
   })
 
   it("leaves machines for another run, also when everything is due", () => {
@@ -356,13 +378,14 @@ describe("what makes a check due", () => {
       holds(task, [], [".github/workflows/", ".github/actions/", ".github/ci/"])
   })
 
-  it("the recorder of every market: its own folder and what it runs on", () => {
+  it("the recorder of every market and Terraform: their folders and what those read", () => {
     holds(
       "//#tape",
       [
         "apps/tape/",
         "terraform/",
         "apps/stella/deploy/",
+        "apps/lake/ask/",
         ".github/checks/tape",
       ],
       ["docs/", "apps/web/", "apps/bot/", "packages/"]
@@ -379,6 +402,49 @@ describe("what makes a check due", () => {
       ],
       ["docs/", "apps/web/", "apps/bot/src/", "packages/"]
     )
+  })
+
+  it("each part of the lake: its own folder and the SQL", () => {
+    const ELSE = ["docs/", "apps/web/", "packages/", "apps/tape/"]
+    holds(
+      "//#lake",
+      ["apps/lake/sql/", "apps/lake/door/", "apps/lake/ask/"],
+      [...ELSE, "apps/lake/past/", "apps/lake/reference/", "apps/lake/main.go"]
+    )
+    holds(
+      "//#lake-loader",
+      ["apps/lake/main.go", "apps/lake/sql/", "apps/lake/testdata/"],
+      [...ELSE, "apps/lake/past/", "apps/lake/reference/", "terraform/"]
+    )
+    for (const part of ["past", "reference"])
+      holds(
+        `//#lake-${part}`,
+        [`apps/lake/${part}/`, "apps/lake/sql/"],
+        [...ELSE, "apps/lake/main.go", "apps/lake/ask/", "terraform/"]
+      )
+    holds(
+      "//#lake-server",
+      ["apps/lake/", "terraform/live/lake/"],
+      [...ELSE, "terraform/live/data/"]
+    )
+  })
+
+  it("the database: its package for the migrations, its server for the restore", () => {
+    holds(
+      "@ktrader/db#migrations",
+      ["packages/db/", "packages/core/", ".github/checks/migrations.sh"],
+      ["docs/", "apps/", "terraform/"]
+    )
+    holds(
+      "//#database-restore",
+      ["terraform/live/data/", ".github/checks/database-commit.sh"],
+      ["docs/", "apps/", "packages/", "terraform/live/lake/"]
+    )
+  })
+
+  it("the research programs and the widgets: their folders", () => {
+    holds("//#research", ["research/"], ["docs/", "apps/", "packages/"])
+    holds("//#widgets", ["apps/widget/"], ["docs/", "apps/web/", "packages/"])
   })
 
   it("an image: its program, its packages, and the script that tests it", () => {
@@ -566,7 +632,10 @@ describe("the check of apps/tape and terraform", () => {
         mkdirSync(join(folder, path), { recursive: true })
       const script = join(folder, ".github/checks/tape.sh")
       copyFileSync(join(ROOT, ".github/checks/tape.sh"), script)
-      writeFileSync(join(folder, ".github/checks/tape-alarm.sh"), "")
+      const GO = ".github/checks/go.sh"
+      copyFileSync(join(ROOT, GO), join(folder, GO))
+      for (const other of ["tape-alarm.sh", "tape-coins-commit.sh"])
+        writeFileSync(join(folder, ".github/checks", other), "")
       const all = { go: "", gofmt: "", docker: "", shellcheck: "", ...tools }
       for (const [name, code] of Object.entries(all)) {
         writeFileSync(join(folder, "bin", name), `#!/bin/bash\n${code}\n`)
@@ -605,23 +674,74 @@ describe("the check of apps/tape and terraform", () => {
   })
 })
 
-it("no test file is without a script that runs it", () => {
-  const folders = new Set(
-    tracked
-      .join("\n")
-      .match(/^(apps|packages)\/[^/]+(?=\/.*\.test\.[cm]?[jt]sx?$)/gm)
-  )
-  const tested = real.shared
-    .filter(({ taskId }) => taskId.endsWith("#test"))
-    .map(({ taskId }) => taskId.split("#test")[0])
-  assert.ok(folders.size > 10)
-  assert.deepEqual(
-    [...folders].filter(
-      (folder) => !tested.includes(json(`${folder}/package.json`).name)
-    ),
-    [],
-    `These have tests, but no "test" script in their package.json, so nothing runs them.`
-  )
+/** The scripts that a machine of a plan starts for what is no workspace. */
+const SCRIPTS = tracked
+  .filter((file) => /^\.github\/checks\/[\w-]+\.sh$/.test(file))
+  .map((file) => readFileSync(join(ROOT, file), "utf8"))
+  .join("\n")
+
+describe("no test file", () => {
+  /**
+   * The folders whose test files nothing runs. A workspace needs a "test" script, which the plan
+   * then knows. A folder that is no workspace (a Go program with tests in JavaScript beside its
+   * SQL, as apps/lake) needs a line in a script that names the tests of each of its folders.
+   * @param {string} scripts
+   */
+  const forgotten = (scripts = SCRIPTS) => {
+    const files = tracked.filter((file) =>
+      /^(apps|packages)\/.*\.test\.[cm]?[jt]sx?$/.test(file)
+    )
+    const folders = new Set(
+      files.map((file) => /^[^/]+\/[^/]+/.exec(file)?.[0])
+    )
+    assert.ok(folders.size > 10)
+    const tested = real.shared
+      .filter(({ taskId }) => taskId.endsWith("#test"))
+      .map(({ taskId }) => taskId.split("#test")[0])
+    return [...folders].filter((folder) =>
+      existsSync(join(ROOT, `${folder}/package.json`))
+        ? !tested.includes(json(`${folder}/package.json`).name)
+        : files
+            .filter((test) => test.startsWith(`${folder}/`))
+            .some(
+              (test) =>
+                !scripts.includes(
+                  `  node --test "${dirname(test)}/*.test.mjs"\n`
+                ) || !test.endsWith(".test.mjs")
+            )
+    )
+  }
+
+  it("is without a script that runs it", () => {
+    assert.deepEqual(
+      forgotten(),
+      [],
+      `These have tests that nothing runs. A workspace: give its package.json a "test" script. Any other folder: give a script of .github/checks that a task of turbo runs the line: node --test "<folder of the tests>/*.test.mjs"`
+    )
+  })
+
+  it("is left out when its folder is no workspace", () => {
+    const line = '  node --test "apps/lake/sql/*.test.mjs"\n'
+    assert.ok(SCRIPTS.includes(line))
+    assert.deepEqual(forgotten(SCRIPTS.replace(line, "")), ["apps/lake"])
+  })
+
+  it("of the research programs has a name that pytest does not find", () => {
+    assert.match(SCRIPTS, /^ {2}pytest research$/m)
+    const withTests = execFileSync(
+      "git",
+      ["grep", "-lE", "^\\s*(async )?def test_", "--", "research"],
+      { cwd: ROOT, encoding: "utf8" }
+    )
+      .trim()
+      .split("\n")
+    assert.ok(withTests.length >= 3)
+    assert.deepEqual(
+      withTests.filter((file) => !/\/test_[^/]*\.py$|_test\.py$/.test(file)),
+      [],
+      "Name these test_*.py, or nothing runs their tests."
+    )
+  })
 })
 
 describe("the jobs of a run", () => {
@@ -641,6 +761,8 @@ describe("the jobs of a run", () => {
       job("images"),
       /IMAGES: \$\{\{ needs\.plan\.outputs\.images \}\}\n/
     )
+    assert.ok(job("part").includes("runs-on: ${{ matrix.part.os }}\n"))
+    assert.ok(job("part").includes("only: ${{ matrix.part.only }}\n"))
     for (const [name, list] of [
       ["part", "parts"],
       ["browser", "browser"],

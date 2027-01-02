@@ -64,6 +64,18 @@ export {
   readBotActivity,
   type SavedActivity,
 } from "./bot-activity"
+export {
+  hourOfTurn,
+  mergeTurns,
+  readFrames,
+  readDecisions,
+  readTurns,
+  type RunTurn,
+  type SavedTurns,
+  turnHourOf,
+  turnsKeptSince,
+} from "./bot-turns"
+export { readStudyLog, studyFileOf } from "./bot-study-log"
 export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,
@@ -94,6 +106,7 @@ export {
   type WatchedSignal,
 } from "./bot-state"
 export {
+  addToEarlierDataset,
   type DatasetManifest,
   type DatasetShard,
   type EmptyDay,
@@ -102,6 +115,7 @@ export {
   jsonDocument,
   listDatasets,
   loadDataset,
+  loadEarlierDataset,
   type Loaded,
   publishDataset,
   readShard,
@@ -136,7 +150,13 @@ export {
   type LostJournal,
 } from "./journal-store"
 export { readOwnTrades, saveOwnTrade } from "./own-trades"
-export type { Page, PageRequest } from "./paging"
+export {
+  type Page,
+  type PageRequest,
+  type Position,
+  readCursor,
+  toPage,
+} from "./paging"
 export { sumTiers, type TierTotal, type TierTotalsQuery } from "./tier-totals"
 export {
   type ApiCredential,
@@ -178,6 +198,71 @@ export {
   withoutDeleted,
   withoutRuns,
 } from "./deleted-runs"
+export {
+  type ExperimentClash,
+  type ExperimentQuery,
+  type ExperimentRecorded,
+  type ExperimentRegistered,
+  type ExperimentRevised,
+  type ExperimentRevision,
+  type ExperimentWish,
+  countExperimentLines,
+  countExperiments,
+  findExperimentClash,
+  listExperiments,
+  listExperimentSources,
+  NO_EXPERIMENT_REGISTRY,
+  type NoExperimentRegistry,
+  noteExperimentRepeat,
+  readExperiment,
+  recordExperimentResult,
+  registerExperiment,
+  reviseExperimentPlan,
+  type SubjectCount,
+} from "./experiments"
+export {
+  importExperiments,
+  type ImportPlan,
+  type ImportProblem,
+  type OldRecord,
+  planImport,
+} from "./experiments-import"
+export {
+  addReading,
+  listReadings,
+  type ReadingAdded,
+  type ReadingProblem,
+  type ReadingWish,
+} from "./experiment-readings"
+export {
+  finishStep,
+  listSteps,
+  setSteps,
+  type StepFinished,
+  type StepsSet,
+  type StepWish,
+} from "./experiment-steps"
+export { type LabRecord, listLabRecords } from "./lab-records"
+export {
+  addStrategyVersion,
+  type ExperimentLinked,
+  linkExperimentStrategy,
+  listExperimentStrategies,
+  listStrategies,
+  NO_STRATEGY_STORE,
+  type NoStrategyStore,
+  publishStrategyVersion,
+  readStrategyRecord,
+  registerStrategy,
+  retireStrategy,
+  type StrategyRegistered,
+  type StrategyRetired,
+  type StrategyWish,
+  type VersionAdded,
+  type VersionPublished,
+  type VersionWithdrawn,
+  withdrawStrategyVersion,
+} from "./strategies"
 export {
   type AccountScope,
   type Operator,

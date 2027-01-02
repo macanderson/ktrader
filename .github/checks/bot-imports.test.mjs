@@ -40,6 +40,7 @@ const WATCH = [
   /^packages\/live\/src\/candidate-standing\.ts$/,
   /^packages\/live\/src\/candidate-store\.ts$/,
   /^packages\/live\/src\/candidate-tests\.ts$/,
+  /^packages\/live\/src\/gap-sign-lean\.ts$/,
   /^packages\/live\/src\/gap-sign-standing\.ts$/,
   /^packages\/live\/src\/gap-signs\.ts$/,
   /^packages\/live\/src\/jobs\/candidate-series-day\.ts$/,
@@ -56,11 +57,13 @@ const WATCH_DOCUMENT = /["'`]watch\/[^"'`\n]*\.json/
 /**
  * Where the web app runs the watch and where it reads it: the job that feeds the signs,
  * the job that judges the candidates, the readers of the capabilities, the two
- * capabilities of the list of candidates, the deletion of a run and the settings. They
+ * capabilities of the list of candidates, the deletion of a run, the Bot page's signs and
+ * the settings. They
  * show that this walk can find the watch.
  */
 const USES_THE_WATCH = [
   "apps/web/app/api/bot/service.ts",
+  "apps/web/app/api/bot/watch/route.ts",
   "apps/web/app/api/cron/candidates/route.ts",
   "apps/web/app/api/cron/watch/route.ts",
   "apps/web/app/api/settings/service.ts",

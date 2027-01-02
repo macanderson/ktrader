@@ -1,7 +1,10 @@
 /**
- * Follows every strategy version of the catalog on Kalshi's real prices, day by day,
+ * Follows the strategy versions of the catalog on Kalshi's real prices, day by day,
  * so that the Strategies page can say what each one would have made. Every version
  * trades one contract at a time, as the bot would, whether or not a bot trades it.
+ *
+ * The prices here are one a minute. A version whose rule they cannot answer is not
+ * followed: the replay would trade it on another signal than the bot's.
  *
  * All it knows follows from the past. If its document is lost or damaged, it reads
  * the last weeks again. A version that is new in the catalog gets those weeks too, and
@@ -11,10 +14,11 @@
  * the trust in those odds is another one. So neither side ever waits for the other.
  */
 import type { MarketBars, RuleMarket } from "@ktrader/core"
-import { newYorkDay } from "@ktrader/core"
+import { newYorkDay, newYorkDayStart } from "@ktrader/core"
 import { trustOn } from "@ktrader/core/learning/trust"
 import { type Numbers, numbersOf } from "@ktrader/core/pricing/nightly"
 import { isLadder } from "@ktrader/core/rules/ladder"
+import { savedDaysProblem } from "@ktrader/core/sim/backtest"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { type DayTally, joinDays, tallyDays } from "@ktrader/core/sim/stats"
 import {
@@ -50,6 +54,7 @@ import {
   stepOf,
 } from "./bars"
 import { dayOfClose } from "./jobs/saved-days"
+import { type Caller, sealedAfter } from "./jobs/seal"
 import { type QuietTimes, readQuietTimes } from "./news-days"
 import { readTrust, type TrustState } from "./trust"
 
@@ -73,6 +78,15 @@ export const seriesOfMarket = (market: RuleMarket): readonly PastSeries[] =>
   SERIES[market]
 
 export type FollowedVersion = Pick<CatalogVersion, "hash" | "rule">
+
+/** Whether one price a minute can answer a rule. */
+const isAnswerable = ({ rule }: FollowedVersion): boolean =>
+  savedDaysProblem(rule) === null
+
+/** Versions of the catalog that are not followed. A document that was saved before can hold them. */
+const UNANSWERED: ReadonlySet<string> = new Set(
+  STRATEGY_VERSIONS.filter((one) => !isAnswerable(one)).map(({ hash }) => hash)
+)
 
 /** What one version did with one contract at a time. */
 export interface VersionRecord {
@@ -133,17 +147,42 @@ export const documentOf = (
 }
 
 /**
+ * A version without the days that hold sealed markets. A day here is one of New York, so
+ * the one in which the seal begins goes too.
+ */
+function beforeSeal(version: VersionRecord, sealed: number): VersionRecord {
+  const first = newYorkDay(sealed)
+  return {
+    ...version,
+    from: Math.min(version.from, newYorkDayStart(sealed)),
+    days: version.days.filter(({ day }) => day < first),
+  }
+}
+
+/**
  * What is known by now about the versions whose rule goes by these numbers. Null when
  * that is nothing. A version that is new in the catalog is not in it yet.
+ *
+ * @param caller An agent gets the days before the sealed weeks alone (`jobs/seal.ts`).
  */
 export async function readStrategies(
   store: DocumentStore,
   viewer: Viewer,
   series: PastSeries,
+  caller: Caller,
   numbers?: Numbers
 ): Promise<StrategiesRecord | null> {
   const { value } = await documentOf(viewer, series, numbers).load(store)
-  return value && { through: value.through, versions: value.versions }
+  if (!value) return null
+  const { through } = value
+  const versions = value.versions.filter(({ hash }) => !UNANSWERED.has(hash))
+  const sealed = sealedAfter(series, caller)
+  return through <= sealed
+    ? { through, versions }
+    : {
+        through: newYorkDayStart(sealed),
+        versions: versions.map((one) => beforeSeal(one, sealed)),
+      }
 }
 
 /**
@@ -166,9 +205,10 @@ export async function advanceStrategies(
   numbers?: Numbers
 ): Promise<boolean> {
   const followed = catalog.filter(
-    ({ rule }) =>
-      numbersOf(rule) === numbers &&
-      seriesOfMarket(rule.market).includes(series)
+    (one) =>
+      isAnswerable(one) &&
+      numbersOf(one.rule) === numbers &&
+      seriesOfMarket(one.rule.market).includes(series)
   )
   if (followed.length === 0) return false
   const document = documentOf(viewer, series, numbers)

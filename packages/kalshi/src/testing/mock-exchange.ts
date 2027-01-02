@@ -177,6 +177,8 @@ export class MockExchange {
   private readonly refusals: { action: string; code: number | null }[] = []
   private readonly skips = new Map<string, boolean>()
   private readonly server = createServer((request, response) => {
+    // Node would write this computer's time. It is right whatever the socket claims with `transitMs`.
+    response.setHeader("date", new Date(this.now()).toUTCString())
     void this.serve(request, response)
   })
   /** Answers pings itself, so that it can stop. */
@@ -690,6 +692,12 @@ export class MockExchange {
       floor.renew(amended, { price, qty, expiresTs }, own)
       return ok({ order_id: amended, ts_ms: this.now() })
     }
+
+    const queued = /^GET \/portfolio\/orders\/([^/]+)\/queue_position$/.exec(
+      call
+    )?.[1]
+    if (queued !== undefined)
+      return ok({ queue_position_fp: formatQtyWire(floor.aheadOf(queued)) })
 
     const where = parts.slice(0, -1).join("/")
     if (where === "GET /series") return ok({ series: this.seriesRow(id) })

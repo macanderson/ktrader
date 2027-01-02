@@ -20,7 +20,7 @@ describe("the headers of every answer", () => {
     "/flow",
     "/news",
     "/bot",
-    "/settings/position-size",
+    "/settings/alerts",
     "/sign-in",
     "/a-page-nobody-wrote",
     "/api/bot",
@@ -55,6 +55,27 @@ describe("the headers of every answer", () => {
       "no-cache, no-store, must-revalidate"
     )
     expect((await ask("/")).headers.get("cache-control")).toBeNull()
+  })
+})
+
+describe("the addresses that research had before the Lab", () => {
+  it.each([
+    ["/research", "/lab/experiments"],
+    [
+      "/research?subject=sample-rule&state=done",
+      "/lab/experiments?subject=sample-rule&state=done",
+    ],
+    ["/research/changes?before=MTIzOmE", "/lab/changes?before=MTIzOmE"],
+    [
+      "/research/experiments/sample-exit?practice=",
+      "/lab/experiments/sample-exit?practice=",
+    ],
+  ])("%s leads to %s for good, with its query", async (old, now) => {
+    const answer = await ask(old)
+    expect(answer.status).toBe(308)
+    expect(
+      new URL(answer.headers.get("location") ?? "", "https://ktrader.test").href
+    ).toBe(`https://ktrader.test${now}`)
   })
 })
 

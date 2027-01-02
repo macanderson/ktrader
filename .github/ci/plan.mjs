@@ -29,7 +29,15 @@ import { shareOut } from "../../packages/share-out/share-out.mjs"
 const ROOT = join(import.meta.dirname, "../..")
 
 /** The tasks of turbo that share machines. Turbo finds out who has them. */
-export const TASKS = "lint typecheck test tape aws-templates"
+export const TASKS =
+  "lint typecheck test migrations tape aws-templates research lake lake-loader lake-past lake-reference lake-server database-restore widgets"
+/** The machine that the others run on. */
+const USUAL = "ubuntu-latest"
+/** What needs another machine, by its name at GitHub. The servers in AWS have arm processors. */
+const ELSEWHERE = {
+  "ubuntu-24.04-arm": ["//#database-restore", "//#lake-server"],
+  "macos-26": ["//#widgets"],
+}
 /** The bot's tests, each part on a machine of its own. */
 const BOT = { task: "bot#test", parts: 3 }
 /**
@@ -119,17 +127,41 @@ export function planOf(all, { isMain, secondsOf }) {
   const due = all.shared.filter(
     (task) => task.taskId !== BOT.task && isDue(task)
   )
+  const ids = due.map(({ taskId }) => taskId)
+  /** @param {string} name */
+  const pieceOf = (name) => ({ name, seconds: secondsOf(name) })
+  const elsewhere = Object.entries(ELSEWHERE).map(([os, names]) => ({
+    os,
+    tasks: shareOut(
+      ids.filter((id) => names.includes(id)),
+      pieceOf,
+      1
+    ).flat(),
+  }))
+  const here = ids.filter(
+    (id) => !elsewhere.some(({ tasks }) => tasks.includes(id))
+  )
   const before = RULES + (isBuildDue ? secondsOf(BUILD) : 0)
-  const work = due.reduce((sum, { taskId }) => sum + secondsOf(taskId), before)
+  const work = here.reduce((sum, id) => sum + secondsOf(id), before)
+  // The run takes as long as its longest task, so the other machines may take as long as that.
+  const each = Math.max(TARGET, ...here.map(secondsOf))
   const [rules = [], ...machines] = shareOut(
-    due.map(({ taskId }) => taskId),
-    (name) => ({ name, seconds: secondsOf(name) }),
-    Math.max(1, Math.ceil(work / TARGET)),
+    here,
+    pieceOf,
+    Math.max(1, Math.ceil(work / each)),
     before
   )
   /** @param {readonly string[]} tasks The longest first. */
   const nameOf = ([longest = "", ...more]) =>
     more.length === 0 ? longest : `${longest} and ${more.length} more`
+  /** @param {readonly string[]} tasks */
+  const part = (tasks, os = USUAL) => ({
+    name: nameOf(tasks),
+    run: tasks.join(" "),
+    os,
+    // The tasks of the repository itself need no package of a workspace.
+    only: tasks.every((id) => id.startsWith("//#")) ? "ktrader" : "",
+  })
   return {
     /** Tasks for the job `rules`, which has a machine in any case. */
     rules: rules.join(" "),
@@ -137,10 +169,14 @@ export function planOf(all, { isMain, secondsOf }) {
     parts: [
       ...machines
         .filter((tasks) => tasks.length > 0)
-        .map((tasks) => ({ name: nameOf(tasks), run: tasks.join(" ") })),
+        .map((tasks) => part(tasks)),
+      ...elsewhere
+        .filter(({ tasks }) => tasks.length > 0)
+        .map(({ os, tasks }) => part(tasks, os)),
       ...all.bot.flatMap((tasks, i) =>
         tasks.some(isDue)
           ? {
+              ...part([BOT.task]),
               name: `Tests of the bot, ${i + 1} of ${BOT.parts}`,
               run: botPart(i + 1),
             }

@@ -25,6 +25,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { botStatus, NOW, OWNER, testTools } from "../../../server/testing/tools"
 import { stillMissing } from "../../bots/each-version"
+import type { RunAgainst } from "../../bots/api"
 import type { BotTools } from "../bot/service"
 import { readBots } from "./list"
 import { readRunLedger, readVersionRuns } from "./runs"
@@ -50,10 +51,16 @@ beforeAll(async () => {
 afterAll(() => database.close())
 beforeEach(async () => {
   await startOver(database)
-  tools = await testTools(OWNER, () => Promise.resolve(database.db)).bot(
+  const made = await testTools(OWNER, () => Promise.resolve(database.db)).bot(
     "paper"
   )
+  // As the page reads it. The stand-in is an agent, for whom weeks are sealed.
+  tools = { ...made, caller: "person" }
 })
+
+/** No run of these tests is narrowed to contracts. */
+const tested = (against: RunAgainst | undefined) =>
+  against === "no_strategy" ? undefined : against
 
 /** Ten contracts bought at 98 cents, and what became of them. */
 const bought = (runId: string, ticker: string, ts: number) => ({
@@ -159,13 +166,44 @@ describe("the ledger of a run", () => {
     await saveTests()
     const { run: read } = await ledger(RUN)
     // Five hours of 24 trades a day are five trades, and it made three.
-    expect(read?.against?.trades).toMatchObject({ found: 3, expected: 5 })
+    expect(tested(read?.against)?.trades).toMatchObject({
+      found: 3,
+      expected: 5,
+    })
     expect(read?.parts).toHaveLength(1)
     expect(read?.parts[0]).toMatchObject({
       series: "KXBTC15M",
       contracts: "Bitcoin",
       hash: bodyHash(RULE),
     })
+    // The month so far beside what the days before the run had projected for it.
+    const months = read?.months
+    if (!months || typeof months === "string")
+      throw new Error("Nothing projected.")
+    const month = months.months[0]
+    expect(month).toMatchObject({ trades: 2, made: -170_000 })
+    expect(month?.verdict).toBe("not_over")
+    expect(month?.markets.found).toBe(2)
+    expect(month?.projected?.low).toBeLessThan(month?.projected?.high ?? 0)
+    expect(months.basis.trades).toBeGreaterThan(24 * 50)
+
+    // For an agent the same months rest on the days before the sealed weeks alone.
+    const { run: told } = await ledger(RUN, { ...tools, caller: "agent" })
+    const open = told?.months
+    if (!open || typeof open === "string") throw new Error("Nothing projected.")
+    expect(open.basis.trades).toBeLessThan(24 * 40)
+    expect(open.months[0]).toMatchObject({ trades: 2, made: -170_000 })
+  })
+
+  it("says that no test came before the run, and nothing of the kind when the tests did not answer", async () => {
+    await saveRuns()
+    expect((await ledger(RUN)).run?.months).toBe("short_test")
+    const store = {
+      ...tools.store,
+      list: () => Promise.reject(new Error("down")),
+      read: () => Promise.reject(new Error("down")),
+    }
+    expect((await ledger(RUN, { ...tools, store })).run?.months).toBeNull()
   })
 
   it("counts a run that was cut off to the last sign of life of its bot", async () => {
@@ -176,9 +214,9 @@ describe("the ledger of a run", () => {
       heartbeatTs: NOW - 2 * HOUR,
     })
     const { run: read, runs } = await ledger(RUN)
-    expect(read?.against?.trades?.expected).toBeCloseTo(3, 1)
+    expect(tested(read?.against)?.trades?.expected).toBeCloseTo(3, 1)
     // The one before it ended when the next began.
-    expect(runs[1]?.against?.trades?.expected).toBeCloseTo(25, 1)
+    expect(tested(runs[1]?.against)?.trades?.expected).toBeCloseTo(25, 1)
   })
 
   it("ends a run that was cut off at the bot's next one, also when that is not among those listed", async () => {
@@ -192,7 +230,7 @@ describe("the ledger of a run", () => {
       })
     for (const hours of [100, 99, ...Array(25).keys()]) await start(hours)
     const { run: read } = await ledger(newRunId(false, NOW - 100 * HOUR))
-    expect(read?.against?.trades?.expected).toBeCloseTo(1, 1)
+    expect(tested(read?.against)?.trades?.expected).toBeCloseTo(1, 1)
   })
 
   it("is empty for a bot that never ran", async () => {
@@ -250,7 +288,9 @@ describe("the edge at the time of a trade", () => {
       read: () => Promise.reject(new Error("down")),
     }
     const { run: blind } = await ledger(RUN, { ...tools, store: readFails })
-    expect(blind).toMatchObject({ knowsEdges: false, against: null })
+    expect(blind).toMatchObject({
+      ...{ knowsEdges: false, against: null, months: null },
+    })
     expect(blind?.trades).toHaveLength(3)
   })
 })
@@ -276,7 +316,7 @@ describe("the runs of a strategy version", () => {
       [RUN, "Paper", "Bitcoin", 2],
       [OLDER, "Paper", "Bitcoin", 0],
     ])
-    expect(answer.value.runs[1]?.against?.trades?.found).toBe(3)
+    expect(tested(answer.value.runs[1]?.against)?.trades?.found).toBe(3)
   })
 
   it("end at the bot's next run, also when that traded another strategy", async () => {
@@ -295,7 +335,10 @@ describe("the runs of a strategy version", () => {
     })
     const first = await readVersionRuns(tools, "version:above-98@1")
     if (!first.ok) throw new Error(first.refusal.error)
-    expect(first.value.runs[0]?.against?.trades?.expected).toBeCloseTo(1, 1)
+    expect(tested(first.value.runs[0]?.against)?.trades?.expected).toBeCloseTo(
+      1,
+      1
+    )
 
     // A ladder strategy trades a part of the hour, and both answers say so.
     const second = await readVersionRuns(tools, "version:ladder-above-98@1")
@@ -351,7 +394,7 @@ describe("the list of bots", () => {
       ["paper", RUN, -170_000, 99 * DOLLAR],
       ["b00001", NEW_BOT, 180_000, null],
     ])
-    expect(bots[1]?.run?.against?.trades?.found).toBe(3)
+    expect(tested(bots[1]?.run?.against)?.trades?.found).toBe(3)
     expect(away.map(({ bot }) => bot.name)).toEqual(["Gone"])
     expect([noNewBot, problem]).toEqual([null, null])
   })

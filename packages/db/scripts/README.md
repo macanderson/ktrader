@@ -18,47 +18,45 @@ customers has to take `ktrader_operator` too.
 
 ## The deploy step
 
-**A merge to `main` runs it for you.** Every production build on Vercel first runs
-`migrate-live.ts` in this folder: `buildCommand` in `apps/web/vercel.json` starts it.
-It applies what is missing, and only then is the new version built and put live. When
-a migration fails, the build fails, its log says why, and the version before stays live.
-Correct the migration and merge again. If only the database did not answer, choose
-Redeploy in Vercel.
+**An update of the backend runs it for you.** `ktrader-web update <commit>`
+(`apps/web/deploy/aws/ktrader-web.sh`) runs `migrate-live.ts --server` in the image of the new
+version, before that version starts. The servers do it by themselves some minutes after a merge
+(`docs/web-on-aws.md`, "New versions"). When a migration fails, the version before stays live.
+Correct the migration, merge and update again. Only an image that was built from main changes
+the tables. The step needs a database and ends with 1 without one. A build on Vercel changes none.
 
-A preview applies nothing. It has no database. When you promote a preview of another
-branch to production, its build only looks, and fails when a migration is missing: merge
-the branch instead. The same goes for a deployment that was started with Vercel's command
-line, which may not say which branch it is.
-
-**On our own server** nothing builds before a version goes live. Run the step in the image
-of the new version, before that version starts: `ktrader-web migrate`, which is
-`migrate-live.ts --server` (`apps/web/deploy/aws/ktrader-web.sh`). Only an image that was
-built from main changes the tables. It needs a database and ends with 1 without one.
-
-**Going back.** Vercel's Instant Rollback keeps the new tables, and the older version
-works with them. From then on merges are built and still change the tables, but none goes
-live until you promote one. When you revert a pull request that had a migration, keep the
-migration's files: without them the next new migration fails every build.
+**Going back.** `ktrader-web update <older commit>` keeps the new tables, and the older version
+works with them. When you revert a pull request that had a migration, keep the
+migration's files: without them the next new migration stops every update.
 
 The version that is live must still work with the new tables, because it runs on until
-the new one is built. So take something away in two steps: first the code that uses it,
+the new one has started. So take something away in two steps: first the code that uses it,
 then the column, in a later pull request.
 
-Merging does not update the bot's server. Update it after the merge has gone live, so
+Merging does not update the bot's server. Update it after the backend, so
 that it finds the tables it needs.
 
-To run the step by hand, from the root of the repository, on the commit you want:
+By hand on the backend's server, `sudo ktrader-web migrate` applies the migrations of the version
+that runs there. For another database, from the root of the repository, on the commit you want,
+on a machine that reaches that database:
 
 ```bash
 read -rs DATABASE_OWNER_URL && export DATABASE_OWNER_URL
-pnpm --filter bot exec tsx ../../packages/db/scripts/migrate.ts --check
-pnpm --filter bot exec tsx ../../packages/db/scripts/migrate.ts
+pnpm --filter @ktrader/db migrate --check
+pnpm --filter @ktrader/db migrate
 unset DATABASE_OWNER_URL
 ```
 
 The first line waits for the connection string and does not show it: paste it and
 press Enter. `--check` only looks, and lists what is still to apply. The next line
-applies it. Running it twice does no harm.
+applies it. Running it twice does no harm. Both say first which database they are in.
+
+**A database without ktrader's migrations is refused**, by these two lines and by an update
+of the backend, and nothing in it is changed: a wrong connection string would else make
+ktrader's tables in a database that belongs to something else. Only for a database that is new
+and meant for ktrader, add `--new-database`, once: to both lines, or on the server
+`ktrader-web update <commit> --new-database`. Never add it to get past a refusal that you did
+not expect: check the connection string.
 
 It stops, and changes nothing, when the two lists do not agree. The message names
 the migration:
@@ -92,33 +90,56 @@ other one has to be in the database first.
 Do this in a quiet minute. Until step 5 nothing changes for the app.
 
 1. Run the deploy step above with today's connection string.
-2. In Neon, open the SQL editor of the database `ktrader-journal`, signed in as the
-   role that the app uses today. Paste all of `logins.sql` and run it. Today's login
-   goes on working.
-3. Give each login a password of its own. Make one with
-   `echo "Kt1-$(openssl rand -hex 24)"` and run, in the same editor:
+2. On the machine of the database (`terraform/live/data/README.md` says how to get there), open
+   `sudo -u postgres psql ktrader`. The tables are about to get another owner, so first let the
+   login that the app uses today go on working. Without the last three words it does not:
 
    ```sql
-   ALTER ROLE ktrader_migrator WITH LOGIN PASSWORD '<the first password>';
-   ALTER ROLE ktrader_runtime WITH LOGIN PASSWORD '<the second password>';
+   GRANT ktrader_migrator TO <today's login> WITH INHERIT TRUE;
    ```
 
-   Make both logins this way and not with Neon's "Add role" button: a role from that
-   button may do much more. Keep both passwords in your password manager.
+   Then paste all of `logins.sql` and run it.
+
+3. Give each login a password of its own. Make one with
+   `echo "Kt1-$(openssl rand -hex 24)"`. In the same `psql`, `\password` asks for it and
+   leaves it in no history:
+
+   ```
+   ALTER ROLE ktrader_migrator LOGIN;
+   \password ktrader_migrator
+   ALTER ROLE ktrader_runtime LOGIN;
+   \password ktrader_runtime
+   ```
+
+   Keep both passwords in your password manager.
 
 4. The connection strings are today's one with another name and password in front of
-   the `@`. The one of `ktrader_migrator` goes in your password manager. In Vercel,
-   add it as `DATABASE_OWNER_URL`, as a Secret and for production only, so that a merge
-   can go on applying migrations. The web app's functions can then read it too, but no
-   code of the app does. It never goes onto the bot's server.
-5. In Vercel, set `DATABASE_URL` to the string of `ktrader_runtime`. If Vercel does
-   not let you change it because the Neon store set it, disconnect the store from
-   the project and add `DATABASE_URL` yourself. That removes the settings with the
-   old login and leaves the database alone. Then redeploy, and look at the Journal page.
+   the `@`. The one of `ktrader_migrator` goes in your password manager, and into Parameter
+   Store as `/ktrader/web/DATABASE_OWNER_URL`, a `SecureString`, so that `ktrader-web update`
+   can go on applying migrations. The web app on that server can then read it too, but no
+   code of the app does. It never goes to the bot, and never into Vercel, where nothing uses it.
+5. Change `/ktrader/web/DATABASE_URL` in Parameter Store to the string of `ktrader_runtime`.
+   Then `sudo systemctl restart ktrader-web` on the backend's servers, one after the other, and
+   look at the Journal page.
 6. For the bot, change `/ktrader/bot/DATABASE_URL` in Parameter Store to the same
    string, then `sudo ktrader-bot restart` on the server.
-7. When both have worked for a day, reset the password of the old role in Neon, so
+7. When both have worked for a day, give the old login a new password with `\password`, so
    that no old copy of its connection string works any more.
 
-To go back, put the old connection string in `DATABASE_URL` again and redeploy.
+To go back, put the old connection string into both `DATABASE_URL` parameters again and restart both.
 It works until step 7.
+
+## On a real Postgres, before a merge
+
+Every test runs on PGlite, which has one session. CI's task `migrations` (`.github/checks/migrations.sh`) also runs
+`upgrade-check.ts` on a Postgres of the version of production, when a change touches this
+package: the database as the commit before left it, with rows and with both logins, takes the
+new migrations from two deploy steps at once. It fails with the name of the migration that does
+not apply. The top of the file says how to run it on a server of your own.
+
+A migration is only tried against the rows that are there, so every table has one in
+`sample-rows.ts`. A new table gets its row in the pull request that makes it:
+`src/upgrade-check.test.ts` fails with its name until then. The check takes each row from the
+commit before. So a new column is tried against the rows that are on main already, and a
+value that a migration has to survive (a word that a new rule refuses, say) is merged into
+`sample-rows.ts` before the migration: in the same pull request it is not used.

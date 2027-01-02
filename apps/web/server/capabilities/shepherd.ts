@@ -3,6 +3,7 @@
  * `newestWakes` for the page (`app/(app)/shepherd`), so that both say the same.
  */
 import { type Approval, stateAt } from "@ktrader/capabilities/approval"
+import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { Viewer } from "@ktrader/db"
 
 import { shepherdSwitch } from "../shepherd/settings"
@@ -17,6 +18,8 @@ import { logError } from "../log"
 
 import { no, type Reader, yes } from "./handler"
 import { at } from "./plain"
+import { callsForAgent, changesForAgent } from "./sealed-changes"
+import { canBeSealed, SEALED_TEXT } from "./sealed-experiments"
 import { changesBetween } from "./store"
 import type { Tools } from "./tools"
 
@@ -35,10 +38,14 @@ interface Changed {
   changesProblem: string | null
 }
 
+/** What of the log of changes the reader gets (`changesForAgent`). The owner's page gets all of it. */
+type Shown = (changes: Approval[]) => Promise<Approval[]>
+
 /** The log of changes has a wake's id as the conversation. */
 async function changesOf(
   wakes: readonly ShepherdWake[],
-  { tools, viewer }: WakesContext
+  { tools, viewer }: WakesContext,
+  shown: Shown
 ): Promise<Changed> {
   if (wakes.length === 0) return { changes: [], changesProblem: null }
   const starts = wakes.map(({ startedTs }) => startedTs)
@@ -49,7 +56,7 @@ async function changesOf(
       Math.min(...starts),
       Math.max(...starts) + OVER_AFTER_MS
     )
-    return { changes, changesProblem: null }
+    return { changes: await shown(changes), changesProblem: null }
   } catch (error) {
     logError("reading what the shepherd changed", error)
     return {
@@ -76,6 +83,7 @@ const plainWake = (
     title,
     text,
   })),
+  research: wake.why.research !== undefined,
   tries: wake.tries,
   report: wake.report,
   problem:
@@ -104,7 +112,8 @@ const inWholeCents = (usd: number | null): number | null =>
 /** Whether it is on, when it wakes next, and its newest `most` wakes, or those before `before`. */
 export async function newestWakes(
   { most, before }: { most: number; before: string | null },
-  context: WakesContext
+  context: WakesContext,
+  shown: Shown = (changes) => Promise.resolve(changes)
 ) {
   const { tools, viewer } = context
   const { store } = tools
@@ -115,13 +124,15 @@ export async function newestWakes(
   ])
   const { changes, changesProblem } = await changesOf(
     wakes.flatMap(({ wake }) => (wake ? [wake] : [])),
-    context
+    context,
+    shown
   )
   const power = shepherdSwitch(tools.env)
   return {
     isOn: power.isOn,
     whyOff: power.isOn ? null : power.why,
     mayCostDollarsAWake: power.isOn ? power.limitUsd : null,
+    researchEveryHours: power.isOn ? power.researchEveryHours : null,
     nextDayWakes: at(nextDayTs(now)),
     problem: state.problem,
     changesProblem,
@@ -134,6 +145,23 @@ export async function newestWakes(
   }
 }
 
+/** These answers tell of the log of changes, and a brief keeps them as they were, results from the sealed weeks too. */
+const TELLS_OF_CHANGES: ReadonlySet<string> = new Set<CapabilityName>([
+  "approvals_list",
+  "shepherd_read",
+])
+const briefForAgent = (brief: ShepherdWake["brief"]): ShepherdWake["brief"] =>
+  canBeSealed("agent")
+    ? brief.map((part) =>
+        TELLS_OF_CHANGES.has(part.capability)
+          ? {
+              ...part,
+              text: `${SEALED_TEXT} This answer can hold results from them. Ask ${part.capability} for what it says now.`,
+            }
+          : part
+      )
+    : brief
+
 export const readShepherd: Reader<"shepherd_read"> = async (
   { most, before, wake: name },
   context
@@ -141,6 +169,7 @@ export const readShepherd: Reader<"shepherd_read"> = async (
   const { tools, viewer } = context
   const { store } = tools
   const now = tools.now()
+  const shown: Shown = (changes) => changesForAgent(changes, context)
   if (name !== null) {
     const wake = await readWake(store, viewer, name)
     if (wake === null)
@@ -149,13 +178,13 @@ export const readShepherd: Reader<"shepherd_read"> = async (
         "no_wake",
         'There is no such wake, or it cannot be read. Take "wake" from the list, as it is.'
       )
-    const { changes, changesProblem } = await changesOf([wake], context)
+    const { changes, changesProblem } = await changesOf([wake], context, shown)
     return yes({
       ...plainWake(name, wake, changes, now),
       changesProblem,
-      asked: wake.asked,
-      brief: wake.brief,
+      asked: await callsForAgent(wake.asked, context),
+      brief: briefForAgent(wake.brief),
     })
   }
-  return yes(await newestWakes({ most, before }, context))
+  return yes(await newestWakes({ most, before }, context, shown))
 }

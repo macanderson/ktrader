@@ -74,7 +74,8 @@ function readsOutside(file, code, folder, paths = there) {
           run.replace(/["'](\s*,\s*)?/g, (_, comma) => (comma ? "/" : ""))
       )
     )
-  const names = strings.filter((string) => /^[^./]/.test(string))
+  // A folder's own name may begin with a dot (".github"). "./a" and "../a" are no names.
+  const names = strings.filter((string) => /^(?:[^./]|\.[^./])/.test(string))
   const found = new Set()
   for (const string of strings) {
     if (!string.startsWith(".") || !string.split("/").includes("..")) continue
@@ -145,14 +146,18 @@ function problems(plan) {
     })
 }
 
+/** Where no test that turbo keeps may read. The tests of apps/bot ran again for every change of ci.yml. */
+const WORKFLOWS = ".github"
 /** @param {{ taskId: string, file: string, path: string }} problem */
 const told = ({ taskId, file, path }) =>
-  path === "."
-    ? `${file} reads all of the repository. Give "${taskId}" "cache": false.`
-    : `${file} reads ${path}. Add "$TURBO_ROOT$/${path}${tracked.includes(path) ? "" : "/**"}" to the "inputs" of "${taskId}".`
+  isIn(path, WORKFLOWS)
+    ? `${file} reads ${path}. Move that check to .github/checks, which CI runs for every commit. Counted here, all of "${taskId}" would run again after every change there.`
+    : path === "."
+      ? `${file} reads all of the repository. Give "${taskId}" "cache": false.`
+      : `${file} reads ${path}. Add "$TURBO_ROOT$/${path}${tracked.includes(path) ? "" : "/**"}" to the "inputs" of "${taskId}".`
 
 const HOW =
-  'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. In turbo.json, copy "test" to "<package>#test" and give it "inputs": ["$TURBO_DEFAULT$", ...] with the lines below.'
+  'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. Do what each line says. A task gets "inputs" in turbo.json: copy "test" to "<package>#test" and add "inputs": ["$TURBO_DEFAULT$", ...].'
 
 describe("a test that reads outside its package", () => {
   it("names in turbo.json what it reads", () => {
@@ -171,26 +176,45 @@ describe("a test that reads outside its package", () => {
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
       "apps/bot/deploy/aws/memory.test.mjs",
       "apps/bot/vitest.config.mjs",
+      "apps/web/app/api/bots/summary/summary.test.ts",
       "apps/web/deploy/deploy.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
       "apps/web/vitest.config.ts",
-      "packages/db/src/migrate-live.test.ts",
+      "packages/db/src/restore-documents.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
     assert.deepEqual(found.map(told), [
-      'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
+      'packages/db/src/restore-documents.test.ts reads terraform/live/data/buckets.tf. Add "$TURBO_ROOT$/terraform/live/data/buckets.tf" to the "inputs" of "@ktrader/db#test".',
       ...["app", "components", "lib", "worker"].map(
         (name) =>
           `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
       ),
-      'apps/bot/deploy/aws/memory.test.mjs reads .github/checks/bot-image.sh. Add "$TURBO_ROOT$/.github/checks/bot-image.sh" to the "inputs" of "bot#test".',
+      'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/ktrader-recorder.service. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/ktrader-recorder.service" to the "inputs" of "bot#test".',
+      'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/stack.yaml. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml" to the "inputs" of "bot#test".',
       'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
+      'apps/web/app/api/bots/summary/summary.test.ts reads apps/widget/Tests/summary.json. Add "$TURBO_ROOT$/apps/widget/Tests/summary.json" to the "inputs" of "web#test".',
+      'apps/web/deploy/deploy.test.ts reads terraform/live/backend/door.tf. Add "$TURBO_ROOT$/terraform/live/backend/door.tf" to the "inputs" of "web#test".',
       'apps/web/deploy/deploy.test.ts reads terraform/live/backend/main.tf. Add "$TURBO_ROOT$/terraform/live/backend/main.tf" to the "inputs" of "web#test".',
       'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
       'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
       'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
     ])
+  })
+
+  it("counts nothing below .github", () => {
+    assert.deepEqual(
+      tasks
+        .filter(({ resolvedTaskDefinition }) => resolvedTaskDefinition.cache)
+        .flatMap(({ taskId, directory, inputs }) =>
+          Object.keys(inputs)
+            .map((name) => pathOf(directory, name))
+            .filter((path) => isIn(path, WORKFLOWS))
+            .map((path) => `${taskId} counts ${path}`)
+        ),
+      [],
+      `Take these out of turbo.json, and move the check that reads them to .github/checks.`
+    )
   })
 
   it("does not count what git ignores there", () => {
@@ -252,6 +276,11 @@ describe("the paths that lead out of a package", () => {
     "apps/b/src",
     "apps/b/lib",
     "apps/b/lib/y.ts",
+    "scripts",
+    "scripts/z.mjs",
+    ".github",
+    ".github/workflows",
+    ".github/workflows/ci.yml",
   ])
   /** @param {string} text */
   const read = (text) =>
@@ -297,6 +326,31 @@ describe("the paths that lead out of a package", () => {
     assert.deepEqual(read(`import { readFileSync } from "node:fs"\n${text}`), [
       "apps/b/lib",
     ])
+  })
+
+  it("may lie in a folder whose name begins with a dot, however the code gets there", () => {
+    const CI = ".github/workflows/ci.yml"
+    const text = `const ROOT = join(HERE, "../../../..")\njoin(ROOT, "${CI}")`
+    assert.deepEqual(read(text), [CI])
+    assert.deepEqual(read(`join(HERE, "../../../../${CI}")`), [CI])
+    assert.deepEqual(
+      read(`import "node:fs"\nconst ROOT = up(A, "..")\njoin(ROOT, "${CI}")`),
+      [CI]
+    )
+    assert.deepEqual(
+      read('join(HERE, "../../../..", ".github", "workflows", "ci.yml")'),
+      [".github"]
+    )
+    // Beside another path of the repository it is not passed over.
+    assert.deepEqual(read(`${text}\njoin(ROOT, "scripts/z.mjs")`), [
+      CI,
+      "scripts/z.mjs",
+    ])
+    for (const path of read(text))
+      assert.equal(
+        told({ taskId: "a#test", file: "apps/a/src/deep/one.test.ts", path }),
+        `apps/a/src/deep/one.test.ts reads ${CI}. Move that check to .github/checks, which CI runs for every commit. Counted here, all of "a#test" would run again after every change there.`
+      )
   })
 
   it("are not the paths in a comment", () => {

@@ -1,0 +1,10 @@
+[Unit]
+Description=ktrader studies: what a container may not reach
+After=docker.service
+Requires=docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/studies/wall.sh
+[Install]
+WantedBy=multi-user.target

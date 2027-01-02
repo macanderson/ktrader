@@ -11,6 +11,7 @@ import type { DocumentStore, Viewer } from "@ktrader/db"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import { PAST_SERIES } from "./bars"
+import type { Caller } from "./jobs/seal"
 import { readStrategies } from "./strategies"
 
 export interface VersionTest {
@@ -28,7 +29,8 @@ export type TestOn = (hash: string, series: string) => VersionTest | null
 export async function readVersionTests(
   store: DocumentStore,
   viewer: Viewer,
-  series: Iterable<string>
+  series: Iterable<string>,
+  caller: Caller
 ): Promise<TestOn> {
   const wanted = new Set(series)
   const found = new Map<string, VersionTest>()
@@ -36,7 +38,7 @@ export async function readVersionTests(
     PAST_SERIES.filter((one) => wanted.has(one)).flatMap((one) =>
       // A version is in one of the two documents, by the numbers that its rule goes by.
       ([undefined, "nightly"] as const).map(async (numbers) => {
-        const record = await readStrategies(store, viewer, one, numbers)
+        const record = await readStrategies(store, viewer, one, caller, numbers)
         for (const { hash, from, days } of record?.versions ?? [])
           found.set(`${hash} ${one}`, {
             from,

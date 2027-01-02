@@ -32,6 +32,23 @@ describe("createBudget", () => {
     expect(time.slept).toEqual([200, 2_000])
   })
 
+  it("goes by the pace of the moment when that changes", async () => {
+    const time = clock()
+    let perSecond = 50
+    const budget = createBudget({
+      capacity: 100,
+      perSecond: 1,
+      perSecondNow: () => perSecond,
+      ...time,
+    })
+    await budget.take(100)
+    await budget.take(100)
+    expect(time.slept).toEqual([2_000])
+    perSecond = 200
+    await budget.take(100)
+    expect(time.slept).toEqual([2_000, 500])
+  })
+
   it("holds savings back that are larger than what may go out at once", async () => {
     const time = clock()
     const budget = createBudget({
@@ -161,6 +178,22 @@ describe("createBudget", () => {
     budget.correct(0)
     await budget.take(50)
     expect(time.slept).toEqual([200, 1_000])
+  })
+
+  it("gives to whoever can do without only what the others do not need", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 100, perSecond: 50, ...time })
+    expect(budget.tryTake(10, 50)).toBe(true)
+    await budget.take(40)
+    // 50 are left, and 10 less would be too few.
+    expect(budget.tryTake(10, 50)).toBe(false)
+    time.advance(200)
+    expect(budget.tryTake(10, 50)).toBe(true)
+    const served = budget.take(10)
+    expect(budget.tryTake(1, 0)).toBe(false)
+    await served
+    expect(budget.tryTake(1, 0)).toBe(true)
+    expect(time.slept).toEqual([])
   })
 
   it("goes on at the same pace when the computer's clock is set back", async () => {

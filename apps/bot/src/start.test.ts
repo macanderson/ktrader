@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { CONTRACT, DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
+import type { Pace } from "@ktrader/core/rule"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
@@ -220,7 +221,7 @@ describe("the start", () => {
       {
         readMinutes(_now, coin) {
           coins.push(coin?.id)
-          return Promise.resolve({ closes: [] })
+          return Promise.resolve({ closes: [], statuses: [] })
         },
       }
     )
@@ -339,6 +340,91 @@ describe("the start", () => {
     expect(bot.events()).toContain("lease_taken")
   })
 
+  it("says when a coin's last hours came too short for odds because a source failed", async () => {
+    const failed = {
+      id: "bitstamp-history",
+      label: "Bitstamp price history",
+      okTs: null,
+      error: "No answer",
+    }
+    let minutes = 0
+    const bot = processWith(
+      {},
+      {
+        readMinutes: (now) =>
+          Promise.resolve({
+            closes: Array.from({ length: minutes }, (_, i) => ({
+              ts: now - (minutes - 1 - i) * 60_000,
+              close: 60_000 + (i % 2),
+            })),
+            statuses: [failed],
+          }),
+      }
+    )
+    const told = (): [string, string][] =>
+      bot.lines.flatMap(({ event, message }) =>
+        message.startsWith("Bitcoin's last hours") ? [[event, message]] : []
+      )
+    await bot.run(1_000)
+    expect(told()).toEqual([
+      ["inputs_failed", expect.stringContaining("Bitstamp price history")],
+    ])
+    // A day of minutes is enough, whatever one source says.
+    minutes = 1_500
+    await bot.run(120_000)
+    expect(told().map(([event]) => event)).toEqual([
+      "inputs_failed",
+      "inputs_read",
+    ])
+  })
+
+  it("goes by the news dates it has read while the calendar cannot be read, and says so", async () => {
+    const store = sharedStore()
+    const write = async (body: string): Promise<void> => {
+      await store.write("news/latest.json", new TextEncoder().encode(body))
+    }
+    const calendar = (events: unknown[]): Promise<void> =>
+      write(JSON.stringify({ ts: START, events, items: [], sources: [] }))
+    await calendar([
+      {
+        id: "cpi",
+        ts: START,
+        title: "Consumer Price Index",
+        source: "BLS",
+        url: null,
+        impact: 3,
+        topic: "inflation",
+        quietFrom: START - 60_000,
+        quietTo: START + 3_600_000,
+        exact: true,
+      },
+    ])
+    const bot = processWith({}, {}, { store })
+    const told = (): string[] =>
+      bot.lines.flatMap(({ event, message }) =>
+        message.startsWith("The news calendar") ? [event] : []
+      )
+    await bot.settle()
+    const rule = ruleWith({ filters: { skipNews: true } })
+    await bot.arm({
+      plan: { kind: "rule", rule, counted: false, checksum: null },
+    })
+    await bot.run(10_000)
+    expect((await bot.state())?.ledger).toEqual({})
+    expect(told()).toEqual([])
+
+    await write("not a calendar")
+    await bot.run(70_000)
+    expect((await bot.state())?.ledger).toEqual({})
+    expect(told()).toEqual(["inputs_failed"])
+
+    // A calendar that can be read counts again, also one with no dates.
+    await calendar([])
+    await bot.run(70_000)
+    expect((await bot.state())?.ledger).not.toEqual({})
+    expect(told()).toEqual(["inputs_failed", "inputs_read"])
+  })
+
   it("says when the learning of what it trades has stopped, and trades on", async () => {
     const bot = await trading({})
     await leaveLearning(bot.store, bot.now())
@@ -370,7 +456,7 @@ describe("the start", () => {
     }))
     const bot = processWith(
       {},
-      { readMinutes: () => Promise.resolve({ closes }) }
+      { readMinutes: () => Promise.resolve({ closes, statuses: [] }) }
     )
     bot.index.price = 2_970
     const rule = ruleWith({
@@ -656,6 +742,59 @@ describe("the clock of the bot's computer", () => {
     })
   })
 
+  it("tells how long the thread stood still", async () => {
+    const bot = wrongFrom({})
+    await start(bot)
+    await bot.run(5_000)
+    bot.stall(9_000)
+    await bot.run(70_000)
+    const pauseMs = (await status(bot))?.lateMessages?.longestPauseMs
+    // The pause began somewhere between two beats.
+    expect(pauseMs).toBeGreaterThanOrEqual(8_000)
+    expect(pauseMs).toBeLessThanOrEqual(9_000)
+    expect(bot.lines).toContainEqual(
+      expect.objectContaining({ level: "warn", event: "thread_paused" })
+    )
+  })
+
+  it("tells that messages came late on the connection of another coin alone", async () => {
+    const bot = wrongFrom({})
+    await bot.arm({ plan: onEther(ruleWith()) })
+    await bot.run(5_000)
+    expect(bot.followed()).toContain(ETHER)
+    for (let i = 0; i < 70; i++) {
+      bot.tellDelay(0, BITCOIN)
+      bot.tellDelay(20_000, ETHER)
+      await bot.run(1_000)
+    }
+    expect((await status(bot))?.lateMessages?.spell).toMatchObject({
+      worstMs: 20_000,
+    })
+    // It ends by the beat alone, when no connection says anything any more.
+    await bot.run(65_000)
+    expect(bot.events()).toContain("messages_late")
+  })
+
+  it("tells that messages came late, and saves nothing more for it", async () => {
+    const bot = wrongFrom({})
+    await start(bot)
+    await bot.run(1_000)
+    const before = await status(bot)
+    expect(before?.lateMessages).toEqual({
+      longestPauseMs: 0,
+      spell: null,
+      thread: "paper-1",
+    })
+    bot.tellDelay(35_000)
+    await bot.run(5_000)
+    expect(await status(bot)).toEqual(before)
+    await bot.run(60_000)
+    const after = await status(bot)
+    expect(after?.lateMessages?.spell).toMatchObject({ worstMs: 35_000 })
+    // The run goes on as it was, and only the prices say when it may trade.
+    expect(after).toMatchObject({ runId: before?.runId, state: before?.state })
+  })
+
   it("does not take a lease that still runs: the first look waits for Kalshi's time", async () => {
     const other = processWith({})
     await other.run(1_000)
@@ -670,6 +809,25 @@ describe("the clock of the bot's computer", () => {
     await bot.run(4_000)
     expect(bot.events()).toContain("lease_waiting")
     expect(await holder(other)).toBe(theirs)
+  })
+
+  it("waits ten seconds more at most when a first measurement far off the computer's clock has no second witness", async () => {
+    const bot = wrongFrom({
+      aheadMs: 10 * MINUTE,
+      isCompared: false,
+      isWitnessed: false,
+    })
+    await start(bot)
+    await bot.run(1_000)
+    bot.compareClocks()
+    await bot.run(9_750)
+    expect(bot.events()).not.toContain("lease_taken")
+    await bot.run(500)
+    expect(bot.events()).toContain("lease_taken")
+    await bot.run(120_000)
+    // The market was in its first minute at the start, and that turn is over after ten seconds.
+    expect(await minutes(bot)).toEqual([2, 3])
+    expect(bot.events()).not.toContain("clock_set_back")
   })
 
   it("looks after 5 seconds in any case, by the only clock that there is", async () => {
@@ -802,8 +960,8 @@ describe("the shutdown", () => {
 
   it("never takes the lease when it is told to stop while it still starts", async () => {
     let answer: () => void = () => undefined
-    const slow = new Promise<{ closes: [] }>((done) => {
-      answer = () => done({ closes: [] })
+    const slow = new Promise<{ closes: []; statuses: [] }>((done) => {
+      answer = () => done({ closes: [], statuses: [] })
     })
     const bot = processWith({}, { readMinutes: () => slow })
     await bot.settle()
@@ -984,6 +1142,20 @@ describe("a process that a service starts in the place of the last one", () => {
       () => one.run(LOOK_MS)
     )
   })
+
+  it("hears the coin of the run while it still waits for the lease", async () => {
+    const store = sharedStore()
+    const one = processWith({}, {}, { store })
+    await one.arm({ plan: onEther(ruleWith()) })
+    await one.run(10_000)
+    expect(one.followed()).toEqual([BITCOIN, ETHER])
+
+    const two = processWith({}, {}, { store })
+    await two.run(10_000)
+    expect(two.events()).toContain("lease_waiting")
+    expect(two.events()).not.toContain("lease_taken")
+    expect(two.followed()).toEqual([BITCOIN, ETHER])
+  })
 })
 
 describe("the way from a price to an order", () => {
@@ -1056,5 +1228,82 @@ describe("the way from a price to an order", () => {
     expect(times).toMatchObject({ priceTs: ts, decidedTs: ts })
     expect(times?.savedTs).toBe(ts + STORE_MS)
     expect(times?.sentTs).toBe(ts + 2 * STORE_MS)
+  })
+})
+
+describe("a bot with a rule that follows every change", () => {
+  const atPace = (entries: Pace["entries"]) => {
+    const rule = ruleWith({
+      every: 60,
+      filters: { price: { min: 10, max: 60 } },
+      pace: { entries, exits: "turn", perMinute: 30 },
+    })
+    return onEther(rule)
+  }
+  /** On since a turn that is long over, with a price that is no good. */
+  async function between(entries: Pace["entries"]): Promise<Started> {
+    const bot = processWith({})
+    bot.shown.ask = 8_000
+    await bot.arm({ plan: atPace(entries) })
+    await bot.run(20_000)
+    expect(bot.events()).toContain("run_started")
+    return bot
+  }
+  const hasSent = (bot: Started): boolean =>
+    bot.lines.some(({ message }) => message.includes("Sent: buy"))
+
+  it("acts on a change between two turns at once, and the same rule in turns does not", async () => {
+    const [fast, slow] = [await between("change"), await between("turn")]
+    for (const bot of [fast, slow]) {
+      bot.shown.ask = 5_000
+      bot.tellPrices(ETHER)
+      bot.tellChange(ETHER)
+      await bot.wait(LOOK_MS)
+    }
+    await until(() => hasSent(fast))
+    await slow.run(10_000)
+    expect(hasSent(slow)).toBe(false)
+    await slow.run(40_000)
+    expect(hasSent(slow)).toBe(true)
+  })
+
+  it("sends nothing while the connection does not know the whole book", async () => {
+    const bot = await between("change")
+    bot.shown.isBookWhole = false
+    bot.shown.ask = 5_000
+    bot.tellChange(ETHER)
+    await bot.run(10_000)
+    expect(hasSent(bot)).toBe(false)
+    bot.shown.isBookWhole = true
+    await bot.run(2 * LOOK_MS)
+    await until(() => hasSent(bot))
+  })
+
+  /** What the bot says of its first whole minute, in which `tell` happened. */
+  const minuteWith = async (tell: (bot: Started) => void) => {
+    const bot = await between("change")
+    tell(bot)
+    await bot.run(50_000)
+    const speed = (await readBotStatus(bot.store, OWNER))?.engineSpeed
+    if (!speed) throw new Error("It did not say how fast it is.")
+    return speed
+  }
+
+  it("answers a burst with one look on the newest state, and counts what it joined", async () => {
+    const quiet = await minuteWith(() => undefined)
+    const busy = await minuteWith((bot) => {
+      for (let n = 0; n < 5_000; n++) bot.tellChange(ETHER)
+    })
+    expect(busy.events - quiet.events).toBe(5_000)
+    expect(busy.looks - quiet.looks).toBeLessThanOrEqual(1)
+    expect(busy.joined - quiet.joined).toBeGreaterThanOrEqual(4_999)
+  })
+
+  it("is not started by what happens on contracts that it does not trade", async () => {
+    const quiet = await minuteWith(() => undefined)
+    const other = await minuteWith((bot) => {
+      bot.tellChange(BITCOIN)
+    })
+    expect(other.events).toBe(quiet.events)
   })
 })

@@ -37,6 +37,15 @@
  * made-up days that can change places, with a gap and without: fewer false alarms than
  * the promise allows. A count is no proof.
  *
+ * Days that lean on the day before cannot change places, and the plain sign then rings
+ * too often: a high day is followed by high days. `leanFactor` pays for that with a line
+ * that lies higher. How high it has to lie is counted for each series before its sign is
+ * set, and it grows with the run length: `gap-sign-lean.ts` in packages/live has the
+ * numbers of the gap signs, and day-sign.test.ts counts one lean with and without. That
+ * is about a lean on the day before alone. Where the level of the series moves over weeks
+ * by itself, the factor that is enough for the day before is not enough: the same test
+ * counts that too.
+ *
  * The first `fillDays` days with a reading only fill the past. After that every day
  * either gives evidence or is refused, and a day that was never fed counts as refused.
  * A day on which the market behind the series is closed is neither (`IsClosedDay`).
@@ -71,6 +80,11 @@ export interface DaySignRule {
   side: "up" | "down" | "both"
   /** Days until a false alarm, on average. Above 1. `daySignRunLength` works it out. */
   runLength: number
+  /**
+   * The sign rings at `runLength` times this, so that days which lean on the day before
+   * keep the promise of `runLength` too, as far as the header says. 1 or more. Left out: 1, for days that can change places.
+   */
+  leanFactor?: number
   /** Any whole number that stands for the series. Equal values share their places by it. */
   seed: number
 }
@@ -148,9 +162,17 @@ export interface DaySignStep {
 const isWhole = (one: number, least: number): boolean =>
   Number.isSafeInteger(one) && one >= least
 
+/** The level at which the sign rings. Every reader of its detector goes by this, and what it promises is `runLength`. */
+export const daySignLine = ({
+  runLength,
+  leanFactor = 1,
+}: Pick<DaySignRule, "runLength" | "leanFactor">): number =>
+  runLength * leanFactor
+
 /** What is wrong with a rule, in one sentence. Null when it can be used. */
 export function daySignRuleProblem(rule: DaySignRule): string | null {
   const { windowDays, gapDays, leastSame, fillDays, step, runLength } = rule
+  const { leanFactor = 1 } = rule
   if (!isWhole(windowDays, 1))
     return "windowDays has to be a whole number of 1 or more."
   if (!isWhole(gapDays, 0))
@@ -163,6 +185,8 @@ export function daySignRuleProblem(rule: DaySignRule): string | null {
     return "step has to be a number above zero."
   if (!(runLength > 1) || !Number.isFinite(runLength))
     return "runLength has to be a number above 1: it is the days until a false alarm."
+  if (!(leanFactor >= 1) || !Number.isFinite(leanFactor))
+    return "leanFactor has to be a number of 1 or more, or left out."
   if (!Number.isSafeInteger(rule.seed)) return "seed has to be a whole number."
   return null
 }
@@ -219,7 +243,7 @@ export function addSignDay(
     outcome,
     high: null,
     level: eDetectorLevel(sign.detector),
-    share: alarmShare(sign.detector, rule.runLength),
+    share: alarmShare(sign.detector, daySignLine(rule)),
     alarm: false,
   })
   if (daySignRuleProblem(rule) !== null) return unchanged("bad_rule")
@@ -258,7 +282,7 @@ export function addSignDay(
       outcome: isShut ? "closed" : "filling",
       high,
       level: eDetectorLevel(sign.detector),
-      share: alarmShare(sign.detector, rule.runLength),
+      share: alarmShare(sign.detector, daySignLine(rule)),
       alarm: false,
     }
 
@@ -270,7 +294,8 @@ export function addSignDay(
   // shiftEvidence gives null only for a place outside 0 to 1, which a place with a tie never is.
   const evidence = high === null ? null : shiftEvidence(high, rule.side)
   const fed = isShut ? sign.detector : addEvidence(sign.detector, evidence)
-  const alarm = isAlarm(fed, rule.runLength)
+  // A level that no evidence moved does not ring because the run length has changed.
+  const alarm = evidence !== null && isAlarm(fed, daySignLine(rule))
   return {
     sign: {
       ...base,
@@ -292,7 +317,7 @@ export function addSignDay(
             : "too_few_same",
     high,
     level: eDetectorLevel(fed),
-    share: alarmShare(fed, rule.runLength),
+    share: alarmShare(fed, daySignLine(rule)),
     alarm,
   }
 }

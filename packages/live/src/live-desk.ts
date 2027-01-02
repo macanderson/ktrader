@@ -19,7 +19,13 @@
  * the stand-in, and `problem` says why nothing is opened while the index is away.
  */
 import { confirmedTs } from "@ktrader/core"
-import type { FeedHealth, LiveEvent, MarketSpec } from "@ktrader/core"
+import type {
+  Book,
+  FeedHealth,
+  LiveEvent,
+  LiveEventOf,
+  MarketSpec,
+} from "@ktrader/core"
 import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine, EngineInputs } from "@ktrader/core/live/engine"
 import {
@@ -43,6 +49,13 @@ export interface DeskOptions {
   inputs: SharedInputs
   /** The series that is followed from the first moment to the last. Bitcoin's 15-minute contracts unless told otherwise. */
   home?: UpDownSeries
+  /**
+   * Hears every reading of the index that an engine goes by, of every coin, before the
+   * listeners hear anything of it. They hear the home coin's alone.
+   */
+  onIndex?(event: LiveEventOf<"index">): void
+  /** Hears what every hub says about its feeds, by the series of the hub. The listeners hear the home series' alone. */
+  onHealth?(series: string, feeds: readonly FeedHealth[]): void
 }
 
 export interface SeriesProblem {
@@ -78,6 +91,8 @@ export interface Desk {
   view: Engine["view"]
   /** The same whatever the series' problem. For a caller that reads `problem` itself, to go on selling what it holds. */
   viewDespiteProblem: Engine["view"]
+  /** The whole order book of one contract at this moment: `Hub.book`. */
+  book(ticker: string): Book | null
   /** What the odds of one contract rest on. Null without odds of our own. */
   features(ticker: string, now: number): number[] | null
   /** Why nothing is opened on the contracts of a series right now, as one sentence. Null when nothing is in the way. */
@@ -143,12 +158,17 @@ export function createDesk(options: DeskOptions): Desk {
   /** What the desk itself has to know of an event, and what the engine of the series hears. */
   function take(one: Following, event: LiveEvent): void {
     // An engine trades on what it hears. A stand-in that nobody checked is not for trading.
-    if (!isStandIn(event) || one.of.coin.estimateChecked) one.engine.push(event)
+    if (!isStandIn(event) || one.of.coin.estimateChecked) {
+      one.engine.push(event)
+      if (event.type === "index") options.onIndex?.(event)
+    }
     if (event.type === "markets") {
       one.markets = event.markets
       one.tickers = new Set(event.markets.map(({ ticker }) => ticker))
-    } else if (event.type === "health") one.feeds = event.feeds
-    else if (
+    } else if (event.type === "health") {
+      one.feeds = event.feeds
+      options.onHealth?.(one.of.series, event.feeds)
+    } else if (
       event.type === "index" &&
       event.tick.source === "official" &&
       // The engine drops a reading of another coin, so it does not count here either.
@@ -302,6 +322,7 @@ export function createDesk(options: DeskOptions): Desk {
     },
     viewDespiteProblem: (...asked) =>
       listing(asked[0])?.engine.view(...asked) ?? null,
+    book: (ticker) => listing(ticker)?.hub.book?.(ticker) ?? null,
     features: (ticker, now) =>
       listing(ticker)?.engine.features(ticker, now) ?? null,
     problem(series, now) {

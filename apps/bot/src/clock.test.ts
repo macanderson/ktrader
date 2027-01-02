@@ -70,6 +70,8 @@ function setUp(offMs = 0) {
   return { ...machine, clock: kalshiClock(machine.wall, machine.passed) }
 }
 
+const unwitnessed = setUp
+
 describe("the bot's clock before Kalshi's time is known", () => {
   it("is the computer's, and follows it when somebody sets it", () => {
     const { clock, wall, pass, set } = setUp()
@@ -105,7 +107,218 @@ describe("the bot's clock before Kalshi's time is known", () => {
   })
 })
 
+describe("the first measurement of a process", () => {
+  const HOUR = 60 * MINUTE
+  /** An answer over REST that says how far the clocks are apart, to the second. */
+  const answer = ({ clock }: ReturnType<typeof setUp>, ms: number): void => {
+    clock.measure.witness(ms - 400, ms + 700)
+  }
+
+  it.each([-5_000, -300, 0, 300, 5_000])(
+    "is followed at once when it is %i ms off the computer's clock, whatever REST says",
+    (ms) => {
+      const test = setUp()
+      answer(test, HOUR)
+      test.clock.measure.set(ms)
+      expect(test.clock.now()).toBe(NOON + ms)
+    }
+  )
+
+  it.each([-HOUR, -6_000, 6_000, HOUR])(
+    "is followed at once when it is %i ms off and REST says the same, whichever comes first",
+    async (ms) => {
+      for (const isFirst of [true, false]) {
+        const test = setUp()
+        const { clock } = test
+        const known = clock.known(5_000)
+        if (isFirst) answer(test, ms)
+        clock.measure.set(ms)
+        if (!isFirst) {
+          expect(clock.now()).toBe(NOON)
+          expect(clock.measure.ahead()).toBeNull()
+          answer(test, ms)
+        }
+        expect(clock.now()).toBe(NOON + ms)
+        // No time has passed.
+        await known
+      }
+    }
+  )
+
+  it("is never followed while REST and the computer's clock both contradict it", async () => {
+    const test = setUp()
+    const { clock, pass, truth } = test
+    let isKnown = false
+    void clock.known(5_000).then(() => (isKnown = true))
+    clock.measure.set(HOUR)
+    answer(test, 0)
+    for (let second = 0; second < 60; second++) {
+      pass(1_000)
+      clock.measure.set(HOUR)
+      expect(clock.now()).toBe(truth())
+      await Promise.resolve()
+      // Nothing better will come, so nobody waits for longer than asked.
+      expect(isKnown).toBe(second >= 4)
+      // The connection hears that the computer's clock counts.
+      expect(clock.measure.ahead()).toBe(0)
+    }
+    // A second connection says otherwise, and from then on the first one is an odd one like any other.
+    clock.measure.set(40)
+    clock.measure.set(HOUR)
+    expect(clock.now()).toBe(truth() + 40)
+  })
+
+  it.each([
+    { ms: -10_000, doubt: 10_000 },
+    { ms: -6_350, doubt: 1_500 },
+    { ms: 6_000, doubt: 5_000 },
+    // REST is less than five seconds from both, and nearer to the computer's clock.
+    { ms: -5_300, doubt: 0 },
+    { ms: 5_600, doubt: 90 },
+  ])(
+    "is never followed with $ms ms and a doubt of $doubt ms while REST is nearer to the computer's clock",
+    ({ ms, doubt }) => {
+      for (const isFirst of [true, false]) {
+        const test = setUp()
+        const { clock, pass, truth } = test
+        if (isFirst) answer(test, 0)
+        clock.measure.set(ms, doubt)
+        if (!isFirst) answer(test, 0)
+        for (let second = 0; second < 700; second++) {
+          expect(clock.now()).toBe(truth())
+          pass(1_000)
+          clock.measure.set(ms, doubt)
+        }
+      }
+    }
+  )
+
+  it.each([
+    { ms: -6_000, doubt: 3_000, truly: -9_000 },
+    { ms: -20_000, doubt: 40_000, truly: -60_000 },
+    { ms: 6_000, doubt: 3_000, truly: 9_000 },
+    { ms: 20_000, doubt: 40_000, truly: 60_000 },
+    // REST is less than five seconds from both, and nearer to the measurement.
+    { ms: -5_300, doubt: 0, truly: -5_300 },
+  ])(
+    "is followed at once with $ms ms and a doubt of $doubt ms when REST says $truly ms",
+    ({ ms, doubt, truly }) => {
+      const test = setUp()
+      answer(test, truly)
+      test.clock.measure.set(ms, doubt)
+      expect(test.clock.now()).toBe(NOON + ms)
+    }
+  )
+
+  it("is not followed as the wait of its messages gets shorter, until next to nothing is left of it", () => {
+    const test = setUp()
+    const { clock, pass, truth } = test
+    answer(test, 0)
+    for (let ms = -8_000; ms < -250; ms += 50) {
+      clock.measure.set(ms, 60)
+      expect(clock.now()).toBe(truth())
+      pass(100)
+    }
+    clock.measure.set(-200, 60)
+    expect(clock.measure.ahead()).toBe(-200)
+  })
+
+  it("gives way to one that is right on a computer whose clock is seconds off", () => {
+    const test = setUp()
+    answer(test, -3_000)
+    // This line waits for six seconds more, and the next one does not wait.
+    test.clock.measure.set(-9_000, 60)
+    expect(test.clock.measure.ahead()).toBe(0)
+    test.clock.measure.set(-3_000, 60)
+    expect(test.clock.measure.ahead()).toBe(-3_000)
+  })
+
+  it("keeps the time that REST has backed when somebody sets the computer's clock", () => {
+    const test = setUp()
+    const { clock, pass, set, truth, wall } = test
+    answer(test, 0)
+    clock.measure.set(-8_000)
+    set(HOUR)
+    for (let second = 0; second < 60; second++) {
+      pass(1_000)
+      clock.measure.set(-8_000)
+      expect(clock.now()).toBe(truth())
+      expect(clock.gapMs()).toBe(truth() - wall.now())
+    }
+  })
+
+  it("is followed after all when REST only backed the computer's clock with an old answer", () => {
+    const test = setUp()
+    const { clock, truth } = test
+    answer(test, 0)
+    clock.measure.set(MINUTE)
+    expect(clock.now()).toBe(truth())
+    answer(test, MINUTE)
+    expect(clock.now()).toBe(truth() + MINUTE)
+  })
+
+  it.each(["no answer", "an answer that agrees with neither clock"])(
+    "is followed after ten seconds with %s",
+    (words) => {
+      const test = setUp()
+      const { clock, pass, truth } = test
+      if (words !== "no answer") answer(test, -HOUR)
+      for (let second = 0; second < 10; second++) {
+        clock.measure.set(8_000)
+        expect(clock.now()).toBe(truth())
+        pass(1_000)
+      }
+      clock.measure.set(8_000)
+      expect(clock.now()).toBe(truth() + 8_000)
+    }
+  )
+
+  it("lets those wait who asked for the time, until it is followed", async () => {
+    const { clock, pass, truth } = setUp()
+    let isKnown = false
+    const known = clock.known(5_000).then(() => (isKnown = true))
+    pass(3_000)
+    clock.measure.set(MINUTE)
+    pass(9_900)
+    await Promise.resolve()
+    expect(isKnown).toBe(false)
+    expect(clock.now()).toBe(truth())
+    // It said so once and nothing since, as a line that Kalshi refused does.
+    pass(200)
+    await known
+    expect(clock.now()).toBe(truth() + MINUTE)
+  })
+
+  it("goes by the answer that puts Kalshi's clock furthest ahead, because one out of a cache is old", () => {
+    const test = setUp()
+    answer(test, MINUTE)
+    answer(test, 0)
+    test.clock.measure.set(MINUTE)
+    expect(test.clock.now()).toBe(NOON + MINUTE)
+  })
+
+  it("is the only one that REST has a say in", () => {
+    const test = setUp()
+    test.clock.measure.set(0)
+    answer(test, HOUR)
+    test.clock.measure.set(HOUR)
+    expect(test.clock.now()).toBe(NOON)
+  })
+})
+
 describe("the bot's clock once Kalshi's time is known", () => {
+  /** REST bears witness to what the first connection says. */
+  const setUp = (offMs = 0): ReturnType<typeof unwitnessed> => {
+    const test = unwitnessed(offMs)
+    const { measure } = test.clock
+    const { set } = measure
+    measure.set = (ms, doubtMs) => {
+      measure.witness(ms - 400, ms + 700)
+      set(ms, doubtMs)
+    }
+    return test
+  }
+
   it.each([-10 * MINUTE, -2_000, 0, 2_000, 10 * MINUTE])(
     "shows it on a computer whose clock is %i ms off",
     async (offMs) => {

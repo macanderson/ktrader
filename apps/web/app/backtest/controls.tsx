@@ -258,7 +258,7 @@ export function Controls({
           hint={
             first &&
             last &&
-            `Open days: ${daysWords(first, last)}, in UTC. The first and the last day are both part of the run.`
+            `Open days: ${daysWords(first, last)}, in UTC. The first and the last day are both part of the run.${dataset.isComplete === false ? " ktrader adds older days by itself." : ""}`
           }
           fact={!first && "This data has no open days yet"}
           onChange={(firstDay) => onSettings({ ...settings, firstDay })}
@@ -272,6 +272,19 @@ export function Controls({
           error={dayProblem("lastDay")}
           onChange={(lastDay) => onSettings({ ...settings, lastDay })}
         />
+        {first &&
+          last &&
+          (settings.firstDay !== first || settings.lastDay !== last) && (
+            <Button
+              variant="outline"
+              className="self-end justify-self-start touch-target"
+              onClick={() =>
+                onSettings({ ...settings, firstDay: first, lastDay: last })
+              }
+            >
+              Use all {open.length.toLocaleString("en-US")} open days
+            </Button>
+          )}
         <MoneyFields
           account={settings.account}
           onChange={(account) => onSettings({ ...settings, account })}

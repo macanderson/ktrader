@@ -10,10 +10,13 @@ Settings, Rules, Rulesets, New branch ruleset. Target: the default branch. Turn 
 - **Require a pull request before merging**, with 0 approvals. Nobody can approve their own.
 - **Require status checks to pass**, with these two names:
 
-| Check                           | What it proves                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Lint, type-check, test, build` | Everything but the browser tests: lint with the import rules, types, unit tests, the build, the rules in `.github/checks/`, no key in the new commits, no new package with a known serious hole, valid templates for the servers, the recorder of every market with its Terraform, and the images of the servers, which start and do nothing without their keys |
-| `Browser tests`                 | All parts of the browser tests passed, on the production build                                                                                                                                                                                                                                                                                                  |
+  - `Lint, type-check, test, build`: everything but the browser tests. Lint with the import rules,
+    types, unit tests, the build, the rules in `.github/checks/`, no key in the new commits, no new
+    package with a known serious hole, the migrations on a real Postgres, the images of the servers,
+    which start and do nothing without their keys, and what lies outside the pnpm workspace: the
+    recorder of every market, the lake, all of Terraform, the templates of the servers, the restore
+    of the database, the programs of `research/` and the widgets.
+  - `Browser tests`: all parts of the browser tests passed, on the production build.
 
 - **Require branches to be up to date before merging**. Two pull requests can each be green
   and break `main` together. With this on, the second one is tested again with the first in it.
@@ -30,9 +33,10 @@ that passed everything else.
 
 A check can only be chosen after it has run once, so merge the pull request that adds it first.
 
-No check here looks at the live database: CI has no login for it. A merge applies its own
-migrations in the production build on Vercel. When one fails, the build fails and the
-version before stays live. `packages/db/scripts/README.md` says more.
+No check here looks at the live database: CI has no login for it. A merge applies no
+migration, and neither does a build on Vercel: `ktrader-web update <commit>` on the backend's
+servers does, before that version starts. When one fails, the version before stays live.
+`packages/db/scripts/README.md` says more.
 
 ## 2. Turn on the dependency graph
 

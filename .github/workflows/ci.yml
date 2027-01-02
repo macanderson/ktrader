@@ -2,8 +2,10 @@ name: CI
 
 # The jobs, in their order. .github/ci/plan.mjs decides what is due and on how many machines.
 #   plan            what this run has to do
-#   rules           what is checked in every run: formatting, new keys, new packages, migrations
-#   part            lint, types and tests of every workspace, the Go recorder and Terraform
+#   rules           what is checked in every run: formatting, new keys, new packages, the order of
+#                   the migrations
+#   part            lint, types and tests of every workspace, and what lies outside the workspaces:
+#                   the recorder and the lake in Go, Terraform, the Python of research, Swift
 #   browser         the browser tests
 #   images          the images of the servers, on the processor that the servers have
 #   check           "Lint, type-check, test, build": all of it except the browser tests
@@ -78,7 +80,7 @@ jobs:
     name: The rules of the repository, new keys and new packages
     needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       # v8.30.1
       GITLEAKS: ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
@@ -141,10 +143,17 @@ jobs:
         if: github.event_name == 'pull_request' && !cancelled() && steps.setup.outcome == 'success'
         run: |
           git diff --name-only --diff-filter=d -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          xargs -0 -r pnpm exec prettier --check --ignore-unknown < "$RUNNER_TEMP/changed"
+          xargs -0 -r pnpm exec prettier --check --ignore-unknown < "$RUNNER_TEMP/changed" && exit 0
+          # The check names a file alone. Print the change that it asks for: `git apply` takes it.
+          xargs -0 -r pnpm exec prettier --write --log-level error --ignore-unknown < "$RUNNER_TEMP/changed"
+          git --no-pager diff
+          exit 1
       - name: The checks in .github/checks
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: node --test ".github/checks/*.test.mjs"
+      - name: The scripts of CI
+        if: ${{ !cancelled() }}
+        run: shellcheck .github/checks/*.sh .github/ci/*.sh
       # Tasks of turbo that are too small for a machine of their own.
       - name: What else is due
         if: ${{ needs.plan.outputs.rules != '' && !cancelled() && steps.setup.outcome == 'success' }}
@@ -171,15 +180,21 @@ jobs:
     name: ${{ matrix.part.name }}
     needs: plan
     if: needs.plan.outputs.parts != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ${{ matrix.part.os }}
+    # The tests of the lake's loader take half of it.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.parts) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The migrations start from the tables of the commit before.
+          fetch-depth: 2
       - uses: ./.github/actions/setup
+        with:
+          only: ${{ matrix.part.only }}
       # One package that fails does not end the others, so that one run names every red test.
       - name: Run
         env:
@@ -243,6 +258,15 @@ jobs:
           E2E_NO_TYPES: "1"
           RUN: ${{ matrix.part.run }}
         run: pnpm exec turbo run --ui=stream $RUN
+      # What the Lab looks like, in light and dark, for whoever reviews a change. All of it is made-up data.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success()
+        with:
+          name: lab-pictures-${{ strategy.job-index }}
+          path: apps/web/test-results/screens/*/lab-*.png
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
       # What the browser did in a test that failed. All of it is made-up data.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()

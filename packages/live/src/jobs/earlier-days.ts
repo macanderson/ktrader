@@ -11,6 +11,9 @@
  * least urgent of the jobs that read Kalshi's past. It gets what the nights leave of a
  * run, reads only while nobody else wants to, and goes on where it stopped.
  *
+ * The markets of each day are kept for backtests (`kept-days.ts`). Nothing that is learned
+ * goes by that, so a day that cannot be kept is learned from all the same.
+ *
  * "jobs/earlier-days.json" remembers how far each series has come (`EarlierDays`).
  */
 import type { ModelNight } from "@ktrader/core/pricing/nightly"
@@ -31,6 +34,7 @@ import { orNothing, saveIndexDay, withoutUnknown } from "../index-days"
 import type { ReadIndexDay } from "../index-days"
 import type { NightsOf } from "../nights"
 import { addEarlierDay, nightlyTrustFrom } from "../trust"
+import { keepEarlierDay } from "./kept-days"
 import { sentenceOf } from "./learn"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import type { Lease } from "./lease"
@@ -123,6 +127,8 @@ export async function learnEarlierDays(
   const hasTimeFor = (ms: number): boolean =>
     !signal.aborted && end - clock.now() >= ms
   const failed = new Map<string, string>()
+  /** Datasets that could not keep a day. `earlier-datasets.ts` reads it again. */
+  const unkept = new Map<string, string>()
   let nights: readonly ModelNight[] = []
   const load = openBars(() => Promise.resolve(nights))
   const readers = new Map<Coin, ReadIndexDay>()
@@ -193,6 +199,9 @@ export async function learnEarlierDays(
         failures: 0,
       })
       earlier[of.series] = (earlier[of.series] ?? 0) + 1
+      await keepEarlierDay(store, of.dataset, days.from, bars).catch(
+        (error: unknown) => unkept.set(of.dataset, sentenceOf(error))
+      )
     } catch (error) {
       if (signal.aborted) throw error
       failed.set(of.series, sentenceOf(error))
@@ -225,7 +234,10 @@ export async function learnEarlierDays(
   } finally {
     cancel()
   }
-  problem ??= problemOf(failed, Object.keys(earlier).length > 0)
+  problem ??= problemOf(
+    new Map([...failed, ...unkept]),
+    Object.keys(earlier).length > 0
+  )
   return {
     ...report,
     tookMs: clock.now() - report.startedTs,

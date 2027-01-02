@@ -58,14 +58,7 @@ describe("market data", () => {
 })
 
 describe("the images of the servers", () => {
-  // Not pinned yet. Nothing runs them so far. Take a line out when its file has the hash.
-  const notYet = [
-    "apps/engine/deploy/Dockerfile",
-    "apps/stream/deploy/Dockerfile",
-  ]
-  const files = tracked.filter(
-    (path) => /(^|\/)Dockerfile$/.test(path) && !notYet.includes(path)
-  )
+  const files = tracked.filter((path) => /(^|\/)Dockerfile$/.test(path))
 
   it("are found", () => assert.ok(files.length >= 2))
 
@@ -80,9 +73,30 @@ describe("the images of the servers", () => {
       for (const [, base] of stages)
         assert.ok(
           names.includes(base) || /@sha256:[0-9a-f]{64}$/.test(base),
-          `${base} can change from one day to the next. Add its hash, "@sha256:" and 64 characters.`
+          `${base} can change from one day to the next. Add its hash, "@sha256:" and 64 characters: docker buildx imagetools inspect ${base}`
         )
     })
+})
+
+describe("the migrations on a real Postgres", () => {
+  const MIGRATIONS = ".github/checks/migrations.sh"
+  const check = readFileSync(join(ROOT, MIGRATIONS), "utf8")
+
+  it("run on the version of production, in an image that is pinned by its hash", () => {
+    const [, version] =
+      /^version=(\d+)$/m.exec(
+        readFileSync(
+          join(ROOT, "terraform/live/data/server/install.sh"),
+          "utf8"
+        )
+      ) ?? []
+    assert.ok(version, "terraform/live/data/server/install.sh names no version")
+    assert.match(
+      check,
+      new RegExp(`^image=postgres:${version}@sha256:[0-9a-f]{64}$`, "m"),
+      `${MIGRATIONS} has to use postgres:${version}, as production does, with its hash.`
+    )
+  })
 })
 
 describe("the bot's server", () => {
@@ -184,5 +198,51 @@ describe("the build cache", () => {
   it("keeps a preview's build apart from production's", () => {
     assert.equal(buildFor("preview"), buildFor("preview"))
     assert.notEqual(buildFor("preview"), buildFor("production"))
+  })
+})
+
+describe("what the texts say about migrations", () => {
+  /** Sentences that let a merge or a build apply migrations, or put their login into Vercel. @param {string} text */
+  const wrong = (text) =>
+    text
+      // A row of a table and a paragraph end a sentence too.
+      .split(/\n\s*\n|\|\n/)
+      .flatMap((part) => part.replace(/\s+/g, " ").split(/(?<=[.:;]) /))
+      .filter(
+        (sentence) =>
+          (/\b(merge|build)\b.*\bappl(y|ies|ying)\b.*\bmigration/i.test(
+            sentence
+          ) ||
+            /Vercel.*DATABASE_OWNER_URL|DATABASE_OWNER_URL.*Vercel/.test(
+              sentence
+            )) &&
+          !/\b(no|not|never|neither)\b/i.test(sentence)
+      )
+
+  it("is that an update of the backend applies them, never a merge or Vercel", () => {
+    const found = tracked
+      // A decision record is never changed.
+      .filter((file) => file.endsWith(".md") && !file.startsWith("docs/adr/"))
+      .flatMap((file) =>
+        wrong(readFileSync(join(ROOT, file), "utf8")).map(
+          (sentence) => `${file}: ${sentence}`
+        )
+      )
+    assert.deepEqual(
+      found,
+      [],
+      "Only `ktrader-web update <commit>` applies migrations. Correct these: packages/db/scripts/README.md says how it is."
+    )
+  })
+
+  it("is found when it is wrong", () => {
+    for (const sentence of [
+      "A merge applies its own\nmigrations in the production build on Vercel.",
+      "A merge to `main` applies\nthe migration;",
+      "In Vercel,\n   add it as `DATABASE_OWNER_URL`, so that a merge can go on applying migrations.",
+      "In Vercel, add it as `DATABASE_OWNER_URL`.",
+    ])
+      assert.equal(wrong(sentence).length, 1, sentence)
+    assert.deepEqual(wrong("A merge alone applies no migration."), [])
   })
 })

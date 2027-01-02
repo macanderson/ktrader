@@ -1,9 +1,15 @@
 /**
- * The owner's one number for all signs of the watch: how many false alarms a year.
+ * The owner's one number for all signs of the watch: how many false alarms a year they
+ * aim at.
  *
  * Alarm rates add up, whatever the signs have in common. So the number is divided among
- * the detectors, and the sum stays at the number: one half for the few gap signs, the
- * other for all signs on results (`PARTS`). It is about the alarm "faded". "In
+ * the detectors: one half for the few gap signs, the other for all signs on results and
+ * odds (`PARTS`). Those on results and odds keep their half, by the proof in
+ * e-detector.ts. For the gap signs it only sets the line, and they can ring by mistake
+ * more often than their half: `gap-sign-lean.ts` in packages/live says why. So no text may
+ * call the number what the watch gives, or say that all signs together keep it.
+ *
+ * It is about the alarm "faded". "In
  * doubt" is the same detector read ten times earlier (`DOUBT_TIMES_SHORTER`), so it
  * comes up to ten times as often by chance and sends a message only when the owner
  * wants that.
@@ -17,7 +23,7 @@ export const FALSE_ALARMS_KEY = "watchFalseAlarms"
 export const TELLS_DOUBT_KEY = "watchTellsDoubt"
 
 /**
- * What can be chosen, as the setting keeps it, and how many false alarms a year that is.
+ * What can be chosen, as the setting keeps it, and at how many false alarms a year that aims.
  * Words and no numbers: a text such as "4" comes back from the database as the number 4.
  */
 const A_YEAR = {
@@ -34,7 +40,7 @@ export const FALSE_ALARM_CHOICES = Object.keys(
 export const USUAL_FALSE_ALARMS: FalseAlarmChoice = "yearly"
 
 export interface WatchChoice {
-  /** Over all signs together. Above zero. */
+  /** What all signs together aim at. Above zero. */
   falseAlarmsAYear: number
   /** Whether a sign that gets into doubt sends a message too. */
   tellsDoubt: boolean
@@ -66,8 +72,8 @@ export type SignKind = "gaps" | "results"
 const PARTS: Readonly<Record<SignKind, number>> = { gaps: 0.5, results: 0.5 }
 
 /**
- * Once in how many years each detector of a kind may ring by mistake, so that all of
- * them together keep to the owner's number. For `runLengthFor` and `daySignRunLength`.
+ * Once in how many years each detector of a kind may ring by mistake, so that the
+ * numbers of all of them add up to the owner's. For `runLengthFor` and `daySignRunLength`.
  *
  * @param detectors How many detectors of this kind the watch feeds.
  */

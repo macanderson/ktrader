@@ -20,10 +20,18 @@ import {
   recordOf,
   shape,
 } from "@ktrader/db/check"
+import { CALENDAR_DAYS } from "@ktrader/feeds/calendar/load"
 import type { Calendar } from "@ktrader/feeds/calendar/load"
 import type { NewsPoll, NewsState } from "@ktrader/feeds/news/poll"
 
-import { isCalendarEvent, isImpact, isTopic, keepNewsDays } from "../news-days"
+import {
+  isCalendarEvent,
+  isImpact,
+  isTopic,
+  keepHeldReading,
+  keepNewsDays,
+  newsDayDocument,
+} from "../news-days"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { reportOf } from "./report"
@@ -56,7 +64,7 @@ interface NewsMemory {
   /** The start of the last run that changed something. */
   ts: number
   poll: NewsState
-  /** When the offices were last asked for their dates, and what they said. */
+  /** When the offices were last asked for their dates, and what they said. Null when that could not be filed (`news-days.ts`): they are asked again. */
   calendarTs: number | null
   calendar: Calendar
 }
@@ -111,10 +119,19 @@ const memory = jsonDocument<NewsMemory>("jobs/news.json", (saved) =>
   isMemory(saved) ? saved : null
 )
 
-/** The headlines and dates as the job left them. Null before its first run. One read. */
+/**
+ * "news/latest.json" and its etag, in one read. Both null: the job has never written it.
+ * A null value with an etag: it is there and cannot be read.
+ */
+export const loadNewsDocument = (
+  store: DocumentStore
+): Promise<{ value: NewsDocument | null; etag: string | null }> =>
+  latest.load(store)
+
+/** The headlines and dates as the job left them. Null before its first run, and when they cannot be read. One read. */
 export const readNewsDocument = async (
   store: DocumentStore
-): Promise<NewsDocument | null> => (await latest.load(store)).value
+): Promise<NewsDocument | null> => (await loadNewsDocument(store)).value
 
 export interface NewsRequest extends JobTools {
   pollNews: (
@@ -180,14 +197,20 @@ export async function runNews(
     const isWhole = calendar.statuses.every(({ error }) => error === null)
     const kept = isWhole ? CALENDAR_KEPT_MS : PARTIAL_CALENDAR_KEPT_MS
     if (calendarTs === null || now - calendarTs >= kept) {
+      const held = calendarTs !== null && {
+        ts: calendarTs,
+        events: calendar.events,
+      }
       calendar = await request.loadCalendar({ now })
       did.calendarRead = true
       try {
+        if (held) await keepHeldReading(store, held, now, CALENDAR_DAYS)
         await keepNewsDays(store, now, calendar.events)
         calendarTs = now
       } catch (error) {
-        // A bot goes by "news/latest.json", so nothing here may hold that up. The memory
-        // keeps the moment of the time before, so the next run asks the offices again.
+        // A bot goes by "news/latest.json", so nothing here may hold that up. Without
+        // a moment in the memory the next run asks the offices again, and files nothing wrong.
+        calendarTs = null
         did.problem = sentenceOf(error)
         failed = `What the calendar says of today and tomorrow was not kept. ${did.problem}`
       }
@@ -234,4 +257,31 @@ export async function runNews(
     failed = `No news was saved. ${did.problem}`
     return done("The news could not be read. The next run tries again.")
   }
+}
+
+/**
+ * Files what an old copy of "jobs/news.json" says of the UTC day `place`, when the reading in it
+ * held at the midnight that began the day. Returns why it cannot be used, or null when the day is
+ * known now. `news-days-cli.ts` calls it, with a copy out of a backup.
+ */
+export async function keepDayFromCopy(
+  store: DocumentStore,
+  place: number,
+  copy: unknown
+): Promise<string | null> {
+  const midnight = place * 86_400_000
+  if (!isMemory(copy)) return "This is no copy of jobs/news.json."
+  const { ts, calendarTs, calendar } = copy
+  // `ts` proves that the copy was made after midnight, so no newer reading came before it.
+  if (calendarTs === null || calendarTs > midnight || ts < midnight)
+    return "The copy does not say what the calendar was when the day began."
+  const { value } = await newsDayDocument(place).load(store)
+  // Without them the copy would stand for the whole day, also for hours with a newer reading.
+  if (!value?.readings.length) return "The later readings of the day are gone."
+  const reading = { ts: calendarTs, events: calendar.events }
+  await keepHeldReading(store, reading, midnight, CALENDAR_DAYS)
+  const { value: after } = await newsDayDocument(place).load(store)
+  return after?.readings.some((one) => one.ts <= midnight)
+    ? null
+    : "The copy does not reach that day."
 }

@@ -43,12 +43,14 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest"
 
 import type { Clock } from "../clock"
 import { runBooks } from "./books"
 import { openAccount } from "./books-account"
 import type { BooksRequest } from "./books-days"
+import { countAnswers, noAnswers } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { blobLike } from "./testing/market"
 
@@ -746,6 +748,59 @@ describe("the books of the bots with real money", () => {
     expect((await books()).failed).toContain("invalid parameters")
     expect((await books()).did.real).toMatchObject({ days: [TODAY] })
     expect((await readBooksCheck(store, REAL))?.problem).toBeNull()
+  })
+
+  const broken = () => books({ account: { problem: "There is no key." } })
+  const savedDays = async () =>
+    (await readBooksCheck(store, REAL))?.days.map(({ day }) => day)
+
+  it("go on after an outage of more than a week from the newest day that was compared", async () => {
+    await saveFills([])
+    now = AFTER
+    await books()
+    expect(await savedDays()).toEqual([TODAY])
+    // Traded on the second day with a fee that the bot books wrong.
+    now = NOON + DAY
+    const market = list(now)
+    now += MINUTE
+    await saveFills([fillOf(buy(market, "m1-A-1"), { fee: 0 })])
+    await settle(market)
+    for (let day = 1; day <= 10; day++) {
+      now = AFTER + day * DAY
+      expect((await broken()).failed).toContain("There is no key.")
+    }
+    expect((await books()).did.real?.differ).toEqual(["2027-01-06"])
+    expect(await savedDays()).toEqual(
+      [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(
+        (day) => `2027-01-${String(day).padStart(2, "0")}`
+      )
+    )
+  })
+
+  it("reach no more than 30 days back after an outage, however long it was", async () => {
+    await saveFills([])
+    now = AFTER
+    await books()
+    now = AFTER + 45 * DAY
+    const { did } = await books()
+    // The 45th day before this one is long gone from Kalshi's recent lists.
+    expect(did.real?.days.at(0)).toBe("2027-01-21")
+    expect(did.real?.days).toHaveLength(30)
+  })
+
+  it("leave what is older than the first run's week alone on the runs after it", async () => {
+    await saveBotHistory(db, ME, {
+      run: run({ id: "m1", mode: "live", startedTs: NOON - 40 * DAY }),
+      fills: [],
+      equity: [],
+    })
+    now = AFTER
+    await books()
+    const first = await savedDays()
+    expect(first?.at(0)).toBe("2026-12-30")
+    now += HOUR
+    expect((await books()).did.real).toMatchObject({ days: [] })
+    expect(await savedDays()).toEqual(first)
   })
 })
 
@@ -1609,6 +1664,28 @@ describe("the account that the web app reads", () => {
     expect(
       openAccount(key(), { KALSHI_TRADE_SUBACCOUNT: " 3 " })
     ).toMatchObject({ subaccount: 3 })
+  })
+
+  it("counts its requests and refusals for the run that reads it", async () => {
+    const account = openAccount(key(), {})
+    if ("problem" in account) throw new Error(account.problem)
+    vi.stubGlobal("fetch", () =>
+      Promise.resolve(
+        new Response("{}", { status: 429, headers: { "retry-after": "3600" } })
+      )
+    )
+    const answers = noAnswers()
+    try {
+      await expect(
+        countAnswers(answers, () => account.rest.read("/portfolio/fills"))
+      ).rejects.toMatchObject({ status: 429 })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(answers).toEqual({
+      ...noAnswers(),
+      account: { asked: 1, refused: 1 },
+    })
   })
 
   it("is nothing but a sentence without a key or with a wrong number", () => {

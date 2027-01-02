@@ -204,19 +204,21 @@ describe("the trust in the odds of the nightly numbers", () => {
     expect(asked).toEqual([])
     expect(await nightly(store)).toBeNull()
 
-    expect(await beginNightlyTrust(store, SERIES, days(30))).toBe(true)
+    expect(await beginNightlyTrust(store, SERIES, days(30), NOW)).toBe(true)
     const from = MIDNIGHT - 30 * DAY
     expect(await nightly(store)).toEqual({
+      begunTs: NOW,
       through: MIDNIGHT,
       ...learnFrom(null, windows(from, MIDNIGHT, 0.7)),
     })
     // It has begun, and is not begun again.
-    expect(await beginNightlyTrust(store, SERIES, days(30))).toBe(false)
+    expect(await beginNightlyTrust(store, SERIES, days(30), NOW)).toBe(false)
 
     expect(await go(NOW)).toBe(false)
     const wanted = { series: SERIES, from: MIDNIGHT + WINDOW, to: CLOSE }
     expect(asked).toEqual([{ ...wanted, numbers: "nightly" }])
     expect(await nightly(store)).toEqual({
+      begunTs: NOW,
       through: CLOSE,
       ...learnFrom(null, windows(from, CLOSE, 0.7)),
     })
@@ -228,7 +230,7 @@ describe("the trust in the odds of the nightly numbers", () => {
     const { load } = fakePast({ ours: 0.3, nightly: 0.7 })
     await catchUp(alone, usual.load, NOW)
     await catchUp(both, load, NOW)
-    await beginNightlyTrust(both, SERIES, days(30))
+    await beginNightlyTrust(both, SERIES, days(30), NOW)
     await advanceTrust(both, SERIES, load, NOW, undefined, "nightly")
     const bytes = async (store: Store) =>
       new TextDecoder().decode((await store.read(`trust/${SERIES}.json`))?.body)
@@ -246,11 +248,12 @@ describe("the trust in the odds of the nightly numbers", () => {
 
   it("leaves out the days from before there were such odds", async () => {
     const store = memoryStore()
-    expect(await beginNightlyTrust(store, SERIES, days(5, 5))).toBe(false)
+    expect(await beginNightlyTrust(store, SERIES, days(5, 5), NOW)).toBe(false)
     expect(await nightly(store)).toBeNull()
-    expect(await beginNightlyTrust(store, SERIES, days(30, 10))).toBe(true)
+    expect(await beginNightlyTrust(store, SERIES, days(30, 10), NOW)).toBe(true)
     const from = MIDNIGHT - 20 * DAY
     expect(await nightly(store)).toEqual({
+      begunTs: NOW,
       through: MIDNIGHT,
       ...learnFrom(null, windows(from, MIDNIGHT, 0.7)),
     })
@@ -258,7 +261,7 @@ describe("the trust in the odds of the nightly numbers", () => {
 
   it("waits for markets whose night is not there yet", async () => {
     const store = memoryStore()
-    await beginNightlyTrust(store, SERIES, days(20))
+    await beginNightlyTrust(store, SERIES, days(20), NOW)
     const before = await store.read(NAME)
     const { load } = fakePast({ ours: 0.3 })
     expect(
@@ -277,7 +280,7 @@ describe("the trust in the odds of the nightly numbers", () => {
     const [without, early, late] = [memoryStore(), memoryStore(), memoryStore()]
     await early.write(name, earlier)
     for (const store of [without, early, late])
-      await beginNightlyTrust(store, SERIES, days(20))
+      await beginNightlyTrust(store, SERIES, days(20), NOW)
     await late.write(name, earlier)
     for (const store of [without, early, late])
       await advanceTrust(store, SERIES, load, NOW, undefined, "nightly")
@@ -305,7 +308,7 @@ describe("a day from before the trust in the odds of the nightly numbers began",
   }
   async function begun(): Promise<Store> {
     const store = memoryStore()
-    await beginNightlyTrust(store, SERIES, own())
+    await beginNightlyTrust(store, SERIES, own(), NOW)
     return store
   }
   /** Without the last digits: the same numbers were added up in another order. */
@@ -347,7 +350,7 @@ describe("a day from before the trust in the odds of the nightly numbers began",
   it("leaves the word that the bot's server has learned last", async () => {
     // The earlier days are a job's work too. They say nothing about who learns the new ones.
     const store = memoryStore()
-    await beginNightlyTrust(store, SERIES, own(), true)
+    await beginNightlyTrust(store, SERIES, own(), NOW, true)
     await addEarlierDay(store, SERIES, dayBefore(FIRST))
     const standInFrom = async () =>
       (await readLearning(store, [SERIES], "nightly")).standInFrom
@@ -422,7 +425,7 @@ describe("a day from before the trust in the odds of the nightly numbers began",
     expect(await nightlyTrustFrom(store, SERIES)).toBeNull()
     expect(await readTrust(store, SERIES, "nightly")).toBeNull()
     // It is not lost: the trust takes it in when it begins.
-    await beginNightlyTrust(store, SERIES, own())
+    await beginNightlyTrust(store, SERIES, own(), NOW)
     expect(await known(store)).toEqual(inARow(FIRST - DAY))
   })
 })
@@ -489,15 +492,27 @@ describe("readLearned", () => {
     expect(await readLearning(store)).toEqual({
       learned: { [SERIES]: learned },
       through: { [SERIES]: CLOSE },
+      taughtDay: { [SERIES]: Math.floor(CLOSE / DAY) },
       standInFrom: {},
     })
     expect(await readLearning(store, ["KXBTCD"])).toEqual({
       learned: {},
       through: {},
+      taughtDay: {},
       standInFrom: {},
     })
     // A day without a trade taught nothing.
     await advanceTrust(store, "KXBTCD", () => Promise.resolve([]), NOW)
     expect(await readLearned(store)).toEqual({ [SERIES]: learned })
+  })
+
+  it("says by which day a market taught last, while learning goes on without one", async () => {
+    const store = memoryStore()
+    await catchUp(store, fakePast().load, NOW)
+    // Kalshi answers for none of the markets any more.
+    await catchUp(store, () => Promise.resolve([]), NOW + 2 * DAY)
+    const { through, taughtDay } = await readLearning(store, [SERIES])
+    expect(through[SERIES]).toBeGreaterThan(CLOSE + DAY)
+    expect(taughtDay[SERIES]).toBe(Math.floor(CLOSE / DAY))
   })
 })

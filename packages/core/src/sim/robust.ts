@@ -3,7 +3,7 @@
  *
  * A backtest says what a rule made. The questions that come after it are answered here:
  *
- * - Was it luck? The same trades are settled again as fair bets, many times over.
+ * - Was it luck? The entries, held to their result, are settled again as fair bets, many times over.
  * - Was it the signal? The rule runs again on signals that know nothing about the market.
  * - Did it last? Month by month, and the newest days against all the days before.
  * - Does it need fast and cheap fills? The same run a moment later, where an order
@@ -21,7 +21,7 @@ import type {
 } from "../backtest"
 import { errorsFor95 } from "../learning/margins"
 import { logit, sigmoid } from "../learning/odds"
-import { learnFrom, trustOn } from "../learning/trust"
+import { trustOn } from "../learning/trust"
 import type { Night } from "../learning/trust"
 import { wasQuiet } from "../live/calendar"
 import { impliedOdds, paidFor } from "../market"
@@ -34,8 +34,21 @@ import type { Rule } from "../rule"
 import { newYorkDay } from "../time"
 import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
-import { backtestProblem, marketsFor, replayRun, runSettings } from "./backtest"
-import type { BacktestInput, BacktestRun } from "./backtest"
+import {
+  backtestProblem,
+  factsOf,
+  marketsFor,
+  replayRun,
+  runSettings,
+  startLearning,
+  startReplays,
+} from "./backtest"
+import type {
+  BacktestInput,
+  BacktestRun,
+  BacktestSetup,
+  MarketFacts,
+} from "./backtest"
 import { offeredAt } from "./gone"
 import { contractsOf } from "./ladder-hour"
 import { replayMarket, startMarket } from "./replay"
@@ -109,32 +122,26 @@ type Replay = (
   missed?: MissedOrders
 ) => BacktestTrade[]
 
-/** Everything of a run that does not depend on which markets are traded, and the run's own markets. */
-function replayOf(input: BacktestInput): { own: TestMarket[]; on: Replay } {
-  const { rule, reaction, dataset, locked } = input
-  const known = marketsFor(rule, input.markets)
-  const own = known.filter(
-    ({ closeTs }) => closeTs > dataset.lockedFrom === locked
-  )
-  const problem = backtestProblem(rule, own)
-  if (problem !== null) throw new Error(problem)
+/**
+ * Everything of a run that does not depend on which markets are traded.
+ *
+ * @param nights How far our own odds were trusted, night by night: learned from the real
+ * markets, and read each time one is replayed.
+ */
+function replayWith(input: BacktestSetup, nights: readonly Night[]): Replay {
+  const { rule, reaction } = input
   if (!(reaction.delayMs >= 0 && reaction.delayMs < Infinity))
     throw new Error("The reaction time has to be zero or more.")
 
   // What the run sets alike in every market, said once by the run itself.
   const same = runSettings(input)
-  // How far our own odds were trusted, night by night: learned from the real markets.
-  const nights: Night[] = learnFrom(
-    null,
-    usesBlendedOdds(rule) ? contractsOf(known) : []
-  ).nights
-  const on: Replay = (others, missed) => {
+  return (others, missed) => {
     const markets = marketsFor(rule, others)
     const news = rule.filters.skipNews
       ? eventsAround(input.calendar ?? [], markets)
       : []
-    return markets
-      .flatMap((market, i) => {
+    return inOrder(
+      markets.flatMap((market, i) => {
         const events = news[i] ?? []
         const settings: ReplaySettings = {
           ...same,
@@ -145,14 +152,31 @@ function replayOf(input: BacktestInput): { own: TestMarket[]; on: Replay } {
           ? hardReplay(market, settings, missed)
           : replayMarket(market, settings).trades
       })
-      .sort(
-        (a, b) =>
-          a.exitTs - b.exitTs ||
-          a.entryTs - b.entryTs ||
-          compare(a.ticker, b.ticker)
-      )
+    )
   }
-  return { own, on }
+}
+
+/** Trades in the order they ended. */
+const inOrder = (trades: BacktestTrade[]): BacktestTrade[] =>
+  trades.sort(
+    (a, b) =>
+      a.exitTs - b.exitTs ||
+      a.entryTs - b.entryTs ||
+      compare(a.ticker, b.ticker)
+  )
+
+/** `replayWith` for a run whose markets are all at hand, and the run's own markets. */
+function replayOf(input: BacktestInput): { own: TestMarket[]; on: Replay } {
+  const { rule, dataset, locked } = input
+  const known = marketsFor(rule, input.markets)
+  const own = known.filter(
+    ({ closeTs }) => closeTs > dataset.lockedFrom === locked
+  )
+  const problem = backtestProblem(rule, own)
+  if (problem !== null) throw new Error(problem)
+  const learning = startLearning()
+  if (usesBlendedOdds(rule)) learning.add(known)
+  return { own, on: replayWith(input, learning.nights) }
 }
 
 /**
@@ -193,12 +217,49 @@ function settled(trade: BacktestTrade, yesWins: boolean): BacktestTrade {
   }
 }
 
+/** Whether a trade got out before its result, or sold a part before it. */
+const leftEarly = ({ exit, sold }: BacktestTrade): boolean =>
+  exit !== "result" || sold !== undefined
+
+/**
+ * Every entry as if it had been held to its market's real result: what was paid and
+ * the fees stay, those of an early exit too, and the result pays for all of it.
+ *
+ * This is what the luck check may settle again. A stop leaves mostly winners to be
+ * held, and a target mostly losers, so what a run holds to the end is no fair bet.
+ * Every entry is one, because it was chosen before anything happened to it.
+ */
+export function heldToResult(
+  trades: readonly BacktestTrade[],
+  contracts: readonly Pick<MarketBars, "ticker" | "closeTs" | "result">[]
+): BacktestTrade[] {
+  const byTicker = new Map(contracts.map((one) => [one.ticker, one]))
+  return trades.map((trade) => {
+    if (!leftEarly(trade)) return trade
+    const contract = byTicker.get(trade.ticker)
+    if (!contract)
+      throw new Error(`There is no result for the trade of ${trade.ticker}.`)
+    const { sold: _, ...entry } = trade
+    const { side, qty, entryPrice, fees } = entry
+    const pays = paidFor(side, contract.result)
+    return {
+      ...entry,
+      exit: "result",
+      exitTs: contract.closeTs,
+      exitPrice: pays,
+      pnl: (pays - entryPrice) * qty - fees,
+    }
+  })
+}
+
 /**
  * The same trades with made-up results. Every trade that was held to the result is
  * settled as a fair bet at the price it paid: one that paid 60¢ wins 6 times in 10.
  * So it loses its fee on average and nothing else, and no rule has an edge here.
  *
- * Trades that got out earlier stay as they were: no result ever decided them.
+ * Trades that got out earlier stay as they were: no result ever decided them. Such
+ * a run has to be given to it as `heldToResult` sees it, or the trades that are left
+ * to settle are picked by the way the price went.
  * Trades that ended at the same moment were decided by the same move, so one
  * draw decides them all.
  *
@@ -280,11 +341,14 @@ export interface Luck extends Standing {
   tries: number
   /** How many of the runs a result has to beat after that many tries: `luckBar`. Null when the runs cannot tell. */
   needed: number | null
-  /** The trades that were held to the result, and so settled again. With none of them every run is the real one. */
-  held: number
+  /**
+   * The trades that got out or sold before the result. The check reads them as held to
+   * it (`heldToResult`), so with any of them `real` is not what the rule made.
+   */
+  early: number
   /** The contracts in all the trades, for saying the sums below per contract. */
   qty: Qty
-  /** What the rule really made. */
+  /** What the trades made that were handed in: what these entries made at the real results. */
   real: Micros
   /** What the made-up runs made: the worst twentieth, the middle and the best twentieth. */
   low: Micros
@@ -344,7 +408,7 @@ export function luckOf(
     ...standingAmong(real, made),
     tries,
     needed: luckBar(tries, runs),
-    held: bets.length,
+    early: trades.filter(leftEarly).length,
     qty,
     real,
     low: shareOf(made, 0.05),
@@ -384,7 +448,11 @@ const priceAt = (column: Uint16Array, bar: number): Price | null =>
  * as far from the price as they stood there, in log-odds. 0 when either price or
  * the old odds are missing.
  */
-function movedOdds(market: MarketBars, old: MarketBars, bar: number): number {
+export function movedOdds(
+  market: MarketBars,
+  old: MarketBars,
+  bar: number
+): number {
   const mine = impliedOdds({
     bid: priceAt(market.bid, bar),
     ask: priceAt(market.ask, bar),
@@ -749,10 +817,10 @@ export function fadingOf(
 // ---------------------------------------------------------------------------
 
 /** The same run with every order reaching the exchange later. A second if not said otherwise. */
-export const withLaterFills = (
-  input: BacktestInput,
+export const withLaterFills = <Input extends BacktestSetup>(
+  input: Input,
   laterMs = 1_000
-): BacktestInput => ({
+): Input => ({
   ...input,
   reaction: {
     ...input.reaction,
@@ -925,7 +993,7 @@ export interface OldSignals {
 export interface Checks {
   /** The run itself with every trade in it: what `runBacktest` says of all of them. */
   real: BacktestStats
-  /** Whether luck alone could have made it. */
+  /** Whether luck alone could have made it: every entry held to its market's result. */
   luck: Luck
   /** The rule on signals that know nothing about the market. Null for a rule that reads only Kalshi's prices. */
   oldSignals: OldSignals[] | null
@@ -955,45 +1023,107 @@ export interface Checks {
  * Throws what `runBacktest` throws when the rule cannot be tested on this data.
  */
 export function runChecks(
-  input: BacktestInput,
+  { markets, ...input }: BacktestInput,
+  settings?: CheckSettings
+): Checks {
+  const checks = startChecks(input, factsOf(input, markets), settings)
+  checks.add(markets)
+  return checks.end()
+}
+
+/** `runChecks` for markets that come day by day, in the order that `startBacktest` asks for. */
+export function startChecks(
+  given: BacktestSetup,
+  facts: MarketFacts,
   {
     seed = 1,
-    runs = luckRuns(input.tried),
+    runs = luckRuns(given.tried),
     daysBack = [1],
     window = 30,
     laterMs = 1_000,
     worseBy = CENT,
   }: CheckSettings = {}
-): Checks {
-  const known = marketsFor(input.rule, input.markets)
-  // Every check trades these markets, the very same objects.
-  const run = { ...input, markets: known }
-  const { markets, trades } = ownRun(run)
-  const days = tallyDays(trades)
-  const end = markets.reduce((ts, one) => Math.max(ts, one.closeTs), 0)
-  const start = markets.reduce((ts, one) => Math.min(ts, one.closeTs), end)
-  // A market that closes at midnight belongs to the day before.
-  const data = { from: newYorkDay(start - 1), until: newYorkDay(end - 1) }
-  const onOthers = readsSignals(input.rule) ? replayOf(run).on : null
-  const later = laterFills(run, laterMs)
+): { add: (markets: readonly TestMarket[]) => void; end: () => Checks } {
+  // The money of a run is left out, as in `ownRun`.
+  const input: BacktestSetup = { ...given, account: undefined }
+  const { rule, dataset, locked } = input
+  const own = startReplays(input, facts)
+  const learning = startLearning()
+  const onOthers = readsSignals(rule)
+    ? replayWith(input, learning.nights)
+    : null
+  const onLater = replayWith(withLaterFills(input, laterMs), learning.nights)
+  const furthest = Math.max(0, ...daysBack) * DAY
+
+  /** The contracts behind the trades. */
+  const results = new Map<
+    string,
+    Pick<MarketBars, "ticker" | "closeTs" | "result">
+  >()
+  const later: BacktestTrade[] = []
+  const missed: MissedOrders = { orders: 0, qty: 0, paper: 0 }
+  const old = daysBack.map((days) => ({ days, trades: [] as BacktestTrade[] }))
+  /** The newest markets, for as long as one that comes can need their signals. */
+  let recent: TestMarket[] = []
+  let [start, end] = [Infinity, 0]
   return {
-    real: summarize(trades),
-    luck: luckOf(trades, createRandom(seed), runs, input.tried),
-    oldSignals:
-      onOthers &&
-      daysBack.map((back) => ({
-        days: back,
-        stats: summarize(onOthers(marketsWithOldSignals(markets, back, known))),
-      })),
-    months: walkForward(days, "month"),
-    window,
-    edge: edgeOverTime(days, window, data),
-    fading: fadingOf(days, window, data.until),
-    later: {
-      ms: laterMs,
-      stats: summarize(later.trades),
-      missed: later.missed,
+    add(some) {
+      const known = marketsFor(rule, some)
+      if (usesBlendedOdds(rule)) learning.add(known)
+      // Every check trades these markets, the very same objects.
+      const markets = known.filter(
+        ({ closeTs }) => closeTs > dataset.lockedFrom === locked
+      )
+      for (const { closeTs } of markets) {
+        start = Math.min(start, closeTs)
+        end = Math.max(end, closeTs)
+      }
+      const traded = new Set(own.add(known).trades.map(({ ticker }) => ticker))
+      for (const { ticker, closeTs, result } of contractsOf(markets))
+        if (traded.has(ticker)) results.set(ticker, { ticker, closeTs, result })
+      for (const trade of onLater(markets, missed)) later.push(trade)
+      if (!onOthers) return
+      const since =
+        known.reduce((ts, one) => Math.min(ts, one.openTs), Infinity) - furthest
+      recent = [...recent.filter(({ openTs }) => openTs >= since), ...known]
+      for (const { days, trades } of old)
+        for (const trade of onOthers(
+          marketsWithOldSignals(markets, days, recent)
+        ))
+          trades.push(trade)
     },
-    worse: { by: worseBy, stats: summarize(withWorseFills(trades, worseBy)) },
+    end() {
+      const { trades } = own.end()
+      const days = tallyDays(trades)
+      // A market that closes at midnight belongs to the day before.
+      const data = { from: newYorkDay(start - 1), until: newYorkDay(end - 1) }
+      return {
+        real: summarize(trades),
+        luck: {
+          ...luckOf(
+            heldToResult(trades, [...results.values()]),
+            createRandom(seed),
+            runs,
+            input.tried
+          ),
+          early: trades.filter(leftEarly).length,
+        },
+        oldSignals:
+          onOthers &&
+          old.map(({ days, trades }) => ({
+            days,
+            stats: summarize(inOrder(trades)),
+          })),
+        months: walkForward(days, "month"),
+        window,
+        edge: edgeOverTime(days, window, data),
+        fading: fadingOf(days, window, data.until),
+        later: { ms: laterMs, stats: summarize(inOrder(later)), missed },
+        worse: {
+          by: worseBy,
+          stats: summarize(withWorseFills(trades, worseBy)),
+        },
+      }
+    },
   }
 }

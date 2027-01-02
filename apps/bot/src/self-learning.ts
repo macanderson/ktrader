@@ -235,7 +235,7 @@ export function createSelfLearning({
           : isOutOfMemory
             ? "Its process ran out of memory."
             : "Its process crashed."
-        : report.state === "behind" && !done
+        : report.state === "behind" && !done && report.daysRead === 0
           ? (report.problem ?? "Its time was over before anything was learned.")
           : report.problem
     const goesOn = report?.state === "behind" && problem === null

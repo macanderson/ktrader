@@ -58,6 +58,10 @@ export const PATHS = {
   ownTrades: "/api/bot/own-trades",
   deleteRun: "/api/bot/runs/delete",
   report: "/api/bot/report",
+  /** `PositionMarks` of `marks.ts`: both sides, the book and the coin for what one bot holds. */
+  marks: "/api/bot/marks",
+  /** The signs of the watch: `WatchStanding` for one bot. */
+  watch: "/api/bot/watch",
 } as const
 
 /** What one of the two accounts is worth, for the bar at the top of every page. */
@@ -85,6 +89,21 @@ export interface Accounts {
 
 /** The size of the trades and, on paper, the account. The server adds when an account was opened. */
 export type MoneySettings = Omit<BotMoney, "openedTs">
+
+/**
+ * A command with the `revision` of the commands that it was made for (`onRevision`). It is
+ * refused when they have changed since. A stop is never refused for it. Without one it is
+ * carried out on whatever there is.
+ *
+ * Limits and money replace settings as a whole, so whoever sends one has to say which ones it
+ * saw: undefined only when they could not be read.
+ */
+export type SentCommand =
+  | (Extract<BotCommand, { kind: ReplacesSettings }> & {
+      onRevision: number | undefined
+    })
+  | (Exclude<BotCommand, { kind: ReplacesSettings }> & { onRevision?: number })
+type ReplacesSettings = "limits" | "money"
 
 /** What the owner can tell the bot from the page. */
 export type BotCommand =
@@ -172,6 +191,12 @@ export type CommandOutcome =
   /** File storage did not take it. Whether it arrived is not known. */
   | { kind: "failed"; ts: number }
 
+/** `Caller` of `@ktrader/core/platform/capability` as the record keeps it. The account is the one that the record belongs to. */
+export type GivenBy =
+  | { kind: "person"; userId: string }
+  /** `change` is the id of its entry in the log of changes (`approvals_list`), when it has one. */
+  | { kind: "agent"; agentId: string; change: string | null }
+
 /** One line of the list of commands. Written before the command is carried out. */
 export interface CommandEntry {
   id: string
@@ -185,6 +210,8 @@ export interface CommandEntry {
    * read what a newer one wrote. `givenBy` has the words.
    */
   by?: string
+  /** The person or the agent, with the agent's entry in the log of changes. An older entry has none. */
+  caller?: GivenBy
   command: PastCommand
   /** Null when the answer was never written down: the command may or may not have been carried out. */
   outcome: CommandOutcome | null
@@ -362,6 +389,8 @@ export type TradeRecord =
       every: { all: RecordSums; run: RecordSums | null }
       /** The newest runs one by one, newest first. */
       runs: RunSum[]
+      /** Every series that the plan or an order of these runs names, whatever was chosen: what can be chosen. Missing from a backend older than the pages. */
+      series?: string[]
     }
 
 /** What the trades of a bot made between two days, over all its runs. `bot_report` is made of the same. */
@@ -415,6 +444,8 @@ export interface BotHistory {
         state: "ready"
         /** The newest lines that are sound, newest first. */
         entries: SignalEntry[]
+        /** The lines about an order among the newest of every contract, newest first: what the alert of a buy reads. Only where `entries` are narrowed to some contracts. */
+        orderLines?: SignalEntry[]
         /** What each signal among them cost, by the number of its line. */
         costs: SignalCost[]
         /** The line to go on before, for older ones. Null at the start of the log. Left out where no page was asked for. */
@@ -449,6 +480,7 @@ export type RefusalReason =
   | "not_written_down"
   | "bad_plan"
   | "plan_changed"
+  | "settings_changed"
   | "bad_limits"
   | "bad_money"
   | "bad_account"

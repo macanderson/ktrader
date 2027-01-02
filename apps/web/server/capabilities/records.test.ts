@@ -2,7 +2,10 @@
 import { planFor } from "@ktrader/core"
 import { newRunId } from "@ktrader/core/bots/run-id"
 import { findVersion } from "@ktrader/core/strategy/catalog"
-import { DOLLAR } from "@ktrader/core/units"
+import {
+  FALSE_ALARMS_KEY,
+  TELLS_DOUBT_KEY,
+} from "@ktrader/core/watch/false-alarms"
 import { saveBotHistory } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { insertMinute } from "@ktrader/db/journal"
@@ -16,9 +19,11 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
 import { saveAccount } from "../../app/api/settings/service"
 import { DEFAULT_SETTINGS } from "../../lib/settings/values"
+// An agent says why with every change. These tests are about what is saved, so one is given for them.
+import { invokeWithWhy as invoke } from "../testing/invoke"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { type Asker, invoke } from "./invoke"
+import type { Asker } from "./invoke"
 
 const HOUR = 3_600_000
 
@@ -63,27 +68,44 @@ it("reads the orders of the run that was asked for, or says that it is not among
   })
 })
 
-it("reads the settings in dollars and percent, and the defaults as they are", async () => {
-  const { saved: none, note } = await ask("settings_read", {})
+it("reads the settings, and the defaults as they are", async () => {
+  const { saved: none, defaults, note } = await ask("settings_read", {})
   expect(none).toEqual({})
-  expect(DEFAULT_SETTINGS).toMatchObject({
-    ...{ bankroll: 100 * DOLLAR, risk: 5_000, maxTrade: 0 },
+  expect(defaults).toEqual({
+    [FALSE_ALARMS_KEY]: DEFAULT_SETTINGS[FALSE_ALARMS_KEY],
+    [TELLS_DOUBT_KEY]: DEFAULT_SETTINGS[TELLS_DOUBT_KEY],
   })
-  expect(note).toContain(
-    "a bankroll of $100, 50% of the Kelly stake, and no cap on a trade"
+  expect(note).toContain("aims at one false alarm a year")
+  await saveAccount(
+    { ...tools, viewer: OWNER },
+    { values: { watchTellsDoubt: true } }
   )
-  expect(note).toContain("one false alarm a year")
+  expect((await ask("settings_read", {})).saved).toEqual({
+    watchTellsDoubt: true,
+  })
+})
 
-  const save = (values: object) =>
-    saveAccount({ ...tools, viewer: OWNER }, { values })
-  await save({ bankroll: 500 * DOLLAR, risk: 2_500, maxTrade: 25 * DOLLAR })
-  expect((await ask("settings_read", {})).saved).toEqual({
-    ...{ bankrollDollars: 500, kellySharePercent: 25, maxTradeDollars: 25 },
+it("saves every setting of the account that it reads, and never one that a person could not", async () => {
+  await ask("settings_save", {
+    falseAlarms: "every_three_months",
+    mailWhenInDoubt: true,
   })
-  await save({ risk: "standard", maxTrade: 0 })
-  expect((await ask("settings_read", {})).saved).toEqual({
-    ...{ bankrollDollars: 500, kellySharePercent: 10, maxTradeDollars: null },
+  const { saved, defaults } = await ask("settings_read", {})
+  expect(saved).toEqual({
+    [FALSE_ALARMS_KEY]: "every_three_months",
+    [TELLS_DOUBT_KEY]: true,
   })
+  expect(Object.keys(defaults as object)).toEqual(Object.keys(saved as object))
+  await ask("settings_save", { mailWhenInDoubt: false })
+  expect((await ask("settings_read", {})).saved).toEqual({
+    [FALSE_ALARMS_KEY]: "every_three_months",
+    [TELLS_DOUBT_KEY]: false,
+  })
+  for (const wrong of [{ falseAlarms: "never" }, { bankrollDollars: 750 }])
+    expect(await invoke("settings_save", wrong, asker)).toMatchObject({
+      ok: false,
+      status: 400,
+    })
 })
 
 it("pages through the journal without leaving a prediction out", async () => {

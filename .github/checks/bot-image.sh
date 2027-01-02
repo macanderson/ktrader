@@ -33,7 +33,7 @@ echo "== Starts, reads its settings and refuses to run without its keys"
 refuses() {
   code=0
   docker run --rm --network none --read-only --tmpfs /tmp \
-    --cap-drop ALL --security-opt no-new-privileges --memory 1g \
+    --cap-drop ALL --security-opt no-new-privileges --memory 2560m \
     --volume "$box/bot.env:/run/ktrader/bot.env:ro" \
     ktrader-bot \
     node --env-file=/run/ktrader/bot.env --import tsx src/main.ts \

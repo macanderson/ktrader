@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import type { OddsSource, Prediction } from "../journal"
 import { joinOutcomes } from "../records/prediction"
 import type { Resolved } from "../records/prediction"
-import { outcome, prediction } from "../records/testing"
+import { hourOfLevels, outcome, prediction } from "../records/testing"
 import { createRandom } from "../testing/random"
 import { logLoss } from "./odds"
 import { scoreboard } from "./scoreboard"
@@ -68,6 +68,43 @@ describe("scoreboard", () => {
     expect(many?.margin).toBeCloseTo(few?.margin ?? 0, 12)
   })
 
+  it("counts an hour once, however many of its price levels were priced", () => {
+    // Each day the blend wins a window by a little and loses the hour by a little.
+    const mixed = (levels: number): Resolved[] => {
+      const parts = [0, 1, 2].flatMap((day) => {
+        const window = day * DAY
+        const said = {
+          market: 0.5,
+          model: 0.6,
+          blended: day === 0 ? 0.55 : 0.6,
+        }
+        return [
+          {
+            predictions: [prediction(window, 5, said)],
+            outcomes: [outcome(window, "yes")],
+          },
+          hourOfLevels(window + 1, levels, "no", {
+            ...{ market: 0.5, model: 0.55, blended: 0.55 },
+          }),
+        ]
+      })
+      return joinOutcomes(
+        parts.flatMap((part) => part.predictions),
+        parts.flatMap((part) => part.outcomes)
+      )
+    }
+    const [one, twenty] = [mixed(1), mixed(20)]
+    for (const source of ["blended", "model"] as const) {
+      const few = line(one, source)
+      const many = line(twenty, source)
+      expect(many?.n).toBe(63)
+      expect(many?.versusMarket).toBeCloseTo(few?.versusMarket ?? 0, 12)
+      expect(many?.margin).toBeCloseTo(few?.margin ?? 0, 12)
+      expect(many?.brier).toBeCloseTo(few?.brier ?? 0, 12)
+      expect(many?.logLoss).toBeCloseTo(few?.logLoss ?? 0, 12)
+    }
+  })
+
   it("claims nothing after a single day", () => {
     const model = line(TWO_DAYS.slice(0, 2), "model")
     expect(model?.days).toBe(1)
@@ -80,6 +117,15 @@ describe("scoreboard", () => {
     const extra = board([{ window: 2, won: 1, said }])
     expect(scoreboard([...TWO_DAYS, ...extra])).toEqual(scoreboard(TWO_DAYS))
     expect(scoreboard(extra)).toEqual([])
+  })
+
+  it("leaves out contracts that ktrader had no odds for, so all three answer the same questions", () => {
+    const extra = board([{ window: 2, won: 1, said: { market: 0.9 } }])
+    const without = extra.map((row) => ({
+      ...row,
+      prediction: { ...row.prediction, model: null, blended: null },
+    }))
+    expect(scoreboard([...TWO_DAYS, ...without])).toEqual(scoreboard(TWO_DAYS))
   })
 
   it("holds the truth about 95 times out of 100 when whole days go one way", () => {

@@ -16,7 +16,7 @@
  * nothing else.
  *
  * Its parts: the limits; `runUnderlyingValues`; `beginDays` and `nextOf`, which say what
- * comes next; `Reading`, which goes through a day; `weighDay`, which says where the way
+ * comes next; `Reading`, which goes through a day; `corrected`, for a day whose hours changed; `weighDay`, which says where the way
  * back ends.
  */
 import { tradingStretches } from "@ktrader/core/trading-hours"
@@ -45,6 +45,8 @@ import type { DrawnChart, UnderlyingDay } from "../underlying-values"
 import {
   DRAWS,
   drawsOf,
+  firstDayOf,
+  hoursNameOf,
   readUnderlyingsKept,
   saveUnderlyingsKept,
 } from "../underlyings-kept"
@@ -88,6 +90,8 @@ const MOST_DAY_FAILURES = 2
 const MOST_FAILURES = 3
 /** How long to leave Kalshi alone after it asked for fewer requests, on top of the patience of `bulkRest`. */
 const PAUSE_MS = 10 * MINUTE
+/** How many saved days are read at once when the hours of a row changed. */
+const DAYS_AT_ONCE = 10
 const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 
@@ -287,6 +291,9 @@ function nextOf(
   for (const row of rows) {
     const own = kept[row.id]
     if (!own) continue
+    // Its hours were corrected: today is gone through once more, and `reopenDays` before it.
+    if (part === "new" && own.hours !== hoursNameOf(row))
+      due.push({ row, own, day: Date.parse(own.to) })
     for (const [name, ts] of Object.entries(own.open)) {
       const day = Date.parse(name)
       if (ts <= now && day >= yesterday === (part === "new"))
@@ -342,6 +349,9 @@ class Reading {
 
   /** Asks for every chart of a day that is due, saves what came, and writes down when to look at the day again. */
   async goThrough({ row, own, day }: Next): Promise<void> {
+    // Before any document is corrected, or nothing would show that its day has to be read again.
+    if (own.hours !== hoursNameOf(row) && !(await this.reopenDays(row, own)))
+      return
     const name = dayNameOf(day)
     for (const draws of drawsOf(row)) {
       const back = own[draws]
@@ -370,6 +380,47 @@ class Reading {
     own.empty = isEmpty ? [...others, name].sort() : others
   }
 
+  /**
+   * Opens every saved day again that has other hours than its row, because the row was
+   * corrected. Otherwise a trading day that was once taken for a holiday stays empty.
+   * False when the run ended meanwhile.
+   */
+  private async reopenDays(
+    row: UnderlyingChart,
+    own: KeptUnderlying
+  ): Promise<boolean> {
+    const { store } = this.request
+    const starts: number[] = []
+    for (
+      let start = Date.parse(own.to);
+      start >= Date.parse(firstDayOf(row, own));
+      start -= DAY
+    )
+      starts.push(start)
+    const reopened: string[] = []
+    for (let i = 0; i < starts.length; i += DAYS_AT_ONCE) {
+      if (this.signal.aborted) return false
+      await Promise.all(
+        starts.slice(i, i + DAYS_AT_ONCE).map(async (start) => {
+          const saved = await readUnderlyingDay(store, row.id, start).catch(
+            (error: unknown) => {
+              // Left alone, as in `documentOf`.
+              if (error instanceof DamagedDayError) return null
+              throw error
+            }
+          )
+          if (saved && !hasHoursOf(row, start, saved))
+            reopened.push(dayNameOf(start))
+        })
+      )
+    }
+    for (const name of reopened) own.open[name] = 0
+    own.hours = hoursNameOf(row)
+    // A run that is killed after it corrected a document must not lose that its day is open.
+    if (reopened.length > 0) await saveUnderlyingsKept(store, this.state)
+    return true
+  }
+
   /** From when on the day has something to ask for. Infinity when it is finished. */
   private async readDay(
     row: UnderlyingChart,
@@ -378,7 +429,7 @@ class Reading {
   ): Promise<number> {
     const { clock } = this.request
     const name = dayNameOf(day)
-    const saved = await this.documentOf(row, day)
+    const saved = await this.documentOf(row, own, day)
     if (!saved) return clock.now() + MISSING_AGAIN_MS
     const all = chartEventsOf(row, day)
     // A day without trading has no chart. It is saved for what it says: closed.
@@ -519,7 +570,7 @@ class Reading {
     for (let start = dayStartOf(fromTs); start < closeTs; start += DAY) {
       if (!chartEventsOf(row, start).some((other) => other.ticker === ticker))
         continue
-      const day = await this.documentOf(row, start)
+      const day = await this.documentOf(row, own, start)
       if (!day) continue
       const list = isFound ? "events" : "without"
       const noted = [...new Set([...day[list], ticker])].sort()
@@ -539,15 +590,19 @@ class Reading {
   /** What is saved of a day, or a new document. Null when it is damaged: it is then left alone, for somebody to look at. */
   private async documentOf(
     row: UnderlyingChart,
+    own: KeptUnderlying,
     start: number
   ): Promise<UnderlyingDay | null> {
     const known = this.days.get(start)
     if (known !== undefined) return known
     let day: UnderlyingDay | null = null
     try {
-      day =
-        (await readUnderlyingDay(this.request.store, row.id, start)) ??
-        emptyUnderlyingDay(row, start)
+      day = await readUnderlyingDay(this.request.store, row.id, start)
+      if (!day) day = emptyUnderlyingDay(row, start)
+      else if (!hasHoursOf(row, start, day)) {
+        day = corrected(row, own, start, day)
+        this.added.set(start, this.added.get(start) ?? [])
+      }
     } catch (error) {
       if (!(error instanceof DamagedDayError)) throw error
       this.did.problem ??= error.message
@@ -572,6 +627,47 @@ class Reading {
       own.firstTs = Math.min(own.firstTs ?? Infinity, known[0])
       own.newestTs = Math.max(own.newestTs ?? 0, known[1])
     }
+  }
+}
+
+/** Whether a saved day says what its row says about when the market was closed. */
+const hasHoursOf = (
+  row: UnderlyingChart,
+  start: number,
+  { closed }: UnderlyingDay
+): boolean =>
+  JSON.stringify(closed) ===
+  JSON.stringify(emptyUnderlyingDay(row, start).closed)
+
+/**
+ * A saved day with the hours that its row has now. A chart that covers time which was taken
+ * for closed is asked for again, also one that is saved: that time was left out of it.
+ */
+function corrected(
+  row: UnderlyingChart,
+  own: KeptUnderlying,
+  start: number,
+  saved: UnderlyingDay
+): UnderlyingDay {
+  const again = new Set<string>()
+  for (const { ticker, draws, fromTs, closeTs } of chartEventsOf(row, start)) {
+    const isOpened = saved.closed.some(([from, to]) => {
+      const [begins, ends] = [Math.max(from, fromTs), Math.min(to, closeTs)]
+      return (
+        begins < ends &&
+        tradingStretches(row.tradingHours, begins, ends).length > 0
+      )
+    })
+    if (!isOpened) continue
+    again.add(ticker)
+    // The way back comes to an older one by itself.
+    if (saved.events.includes(ticker) && saved.day >= own[draws].from)
+      own.again[ticker] = 0
+  }
+  return {
+    ...saved,
+    closed: emptyUnderlyingDay(row, start).closed,
+    without: saved.without.filter((ticker) => !again.has(ticker)),
   }
 }
 

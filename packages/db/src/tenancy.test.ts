@@ -140,8 +140,14 @@ describe("every table with an account", () => {
       "bot_orders",
       "bot_runs",
       "deleted_runs",
+      "experiment_readings",
+      "experiment_steps",
+      "experiment_strategies",
+      "experiments",
       "saved_rules",
       "settings",
+      "strategies",
+      "strategy_versions",
       "trials",
     ]
     expect(rows).toEqual(

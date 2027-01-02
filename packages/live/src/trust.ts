@@ -44,6 +44,7 @@ import {
 import {
   type BarsLoader,
   goOnFrom,
+  isClosedDay,
   type NextBars,
   nextBars,
   PAST_SERIES,
@@ -68,6 +69,8 @@ export interface TrustState {
    * and the notes of the job's runs cannot say who has learned.
    */
   standInFrom?: number
+  /** Only of the odds of the nightly numbers: when `beginNightlyTrust` began it, with days that were long over. Missing in what an older version wrote. */
+  begunTs?: number
 }
 
 /** One for every part of a contract's life. */
@@ -99,6 +102,7 @@ const isState = shape<TrustState>({
     })
   ),
   standInFrom: orMissing(isMoment),
+  begunTs: orMissing(isMoment),
 })
 
 const folderOf = (numbers: Numbers): string =>
@@ -157,6 +161,8 @@ export interface Learning {
   learned: Record<string, Learned>
   /** By series, the moment up to which it learned from what had closed. */
   through: Record<string, number>
+  /** By series, the UTC day (days since 1970) of the newest finished market that it learned from (`isUntaught`). */
+  taughtDay: Record<string, number>
   /** Only the series that the bot's server learned last: how far the web app had come before (`TrustState`). */
   standInFrom: Record<string, number>
 }
@@ -170,16 +176,38 @@ export async function readLearning(
   const states = await Promise.all(
     wanted.map((series) => readTrust(store, series, numbers))
   )
-  const learning: Learning = { learned: {}, through: {}, standInFrom: {} }
+  const learning: Learning = {
+    learned: {},
+    through: {},
+    taughtDay: {},
+    standInFrom: {},
+  }
   states.forEach((state, index) => {
     const series = wanted[index]
     if (series === undefined || !state?.learned) return
     learning.learned[series] = state.learned
     learning.through[series] = state.through
+    learning.taughtDay[series] = state.learned.day
     if (state.standInFrom !== undefined)
       learning.standInFrom[series] = state.standInFrom
   })
   return learning
+}
+
+/**
+ * Whether a whole UTC day with contracts to close lies between the newest market that the
+ * learning took in and how far it has come. `through` also moves on where no market is
+ * to be had, so that closed days are passed. So only this shows that the weights grow
+ * old although the learning goes on.
+ */
+export function isUntaught(
+  series: PastSeries,
+  through: number,
+  taughtDay: number
+): boolean {
+  for (let day = taughtDay + 1; (day + 1) * DAY <= through; day++)
+    if (!isClosedDay(series, (day + 1) * DAY)) return true
+  return false
 }
 
 /** What was learned about every series, the way the engine wants it. */
@@ -236,13 +264,14 @@ export interface Lessons extends Pick<NextBars, "through"> {
  * Begins the trust in the odds of the nightly numbers with days that are saved, oldest
  * first: reading those weeks from Kalshi again would take hours. It goes as far as the
  * last day with such odds, and `advanceTrust` goes on from there. Says whether it has
- * begun now. It does not where it had, and where no market has such odds. `isStandIn` as
- * in `advanceTrust`.
+ * begun now. It does not where it had, and where no market has such odds. `now` is kept as
+ * `begunTs`. `isStandIn` as in `advanceTrust`.
  */
 export async function beginNightlyTrust(
   store: DocumentStore,
   series: PastSeries,
   days: AsyncIterable<Lessons>,
+  now: number,
   isStandIn = false
 ): Promise<boolean> {
   const document = documentOf(series, "nightly")
@@ -256,7 +285,11 @@ export async function beginNightlyTrust(
       state = learnMore(state, earlier, { bars: known, through })
   }
   if (!state) return false
-  const begun = isStandIn ? { ...state, standInFrom: state.through } : state
+  const begun = {
+    ...state,
+    begunTs: now,
+    ...(isStandIn && { standInFrom: state.through }),
+  }
   return (await document.replace(store, begun, etag)) !== null
 }
 
@@ -336,5 +369,6 @@ function learnMore(
     through,
     learned,
     nights: [...(value?.nights ?? []), ...nights].slice(-NIGHTS),
+    ...(value?.begunTs !== undefined && { begunTs: value.begunTs }),
   }
 }

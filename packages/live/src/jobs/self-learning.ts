@@ -29,7 +29,7 @@ import { createNightsOf, readNights, readNightsState } from "../nights"
 import { beginNightlyTrust, readLearning, readTrust } from "../trust"
 import type { Lessons } from "../trust"
 import { DATASETS, isDatasetBehind, readHistoryState } from "./history"
-import { bulkRest } from "./kalshi"
+import { steadyBulkRest } from "./kalshi"
 import { learn, sentenceOf } from "./learn"
 import { KALSHI_LEASE, SERVER_PLACE, waitForLease } from "./lease"
 import { indexFrom } from "./nightly-days"
@@ -80,6 +80,11 @@ export interface SelfLearningReport {
   problem: string | null
   /** Only what this turn has moved. */
   moved: SelfLearningProgress
+  /**
+   * Days of the index that this turn read for the nights. A coin gets its nights only once
+   * all its days are there, so for many turns this can be all that shows of the work.
+   */
+  daysRead: number
 }
 
 export interface SelfLearningRequest {
@@ -101,7 +106,7 @@ export function selfLearningReaders(
   clock: Pick<Clock, "now">,
   signal: AbortSignal
 ): Pick<SelfLearningRequest, "load" | "openIndex"> {
-  const rest = bulkRest(signal)
+  const rest = steadyBulkRest(signal)
   const nightsOf = createNightsOf(() => store)
   return {
     load: withSavedBars(
@@ -131,20 +136,24 @@ export async function runSelfLearning(
   const waitUntil = until - LEFT_AFTER_WAIT_MS
   const before = await progressOf(store, order)
   const problems: string[] = []
+  let daysRead = 0
   const reportOf = async (
     state: SelfLearningReport["state"]
   ): Promise<SelfLearningReport> => ({
     state,
     problem: problems.length > 0 ? problems.join(" ") : null,
     moved: movedSince(before, await progressOf(store, order)),
+    daysRead,
   })
 
   // The nights come first: a day without its night has no nightly odds to learn from.
   let isBehind = false
   // Whoever has the lease holds up only what comes from Kalshi. Saved days are learned from all the same.
   let isBusy = false
+  /** The sentence of the nights job while a day is not in Kalshi's chart yet. */
+  let waits: string | null = null
   if (nights.length > 0) {
-    const { did } = await runNights({
+    const { did, left } = await runNights({
       store,
       clock,
       openIndex,
@@ -154,8 +163,10 @@ export async function runSelfLearning(
       isStandIn: true,
       waitUntil,
     })
+    daysRead = Object.values(did.days).reduce((all, one) => all + one, 0)
     if (did.state === "busy") isBusy = true
     else if (did.state !== "up_to_date") isBehind = true
+    if (did.state === "waiting") waits = left
     if (did.problem !== null) problems.push(did.problem)
   }
 
@@ -179,7 +190,17 @@ export async function runSelfLearning(
   if (problem !== null) problems.push(problem)
   if (state === "busy") isBusy = true
   else if (state !== "up_to_date" || problems.length > 0) isBehind = true
-  return reportOf(isBusy ? "busy" : isBehind ? "behind" : "up_to_date")
+  const report = await reportOf(
+    isBusy ? "busy" : isBehind ? "behind" : "up_to_date"
+  )
+  // A turn that did nothing did not run out of time when it waits for Kalshi, so it says
+  // why. After one that did something the wait is no problem: the next one comes soon.
+  const didNothing =
+    daysRead === 0 &&
+    Object.values(report.moved).every((side) => Object.keys(side).length === 0)
+  return report.state === "behind" && report.problem === null && didNothing
+    ? { ...report, problem: waits }
+    : report
 }
 
 async function progressOf(
@@ -252,6 +273,7 @@ async function beginMissing(
         store,
         series,
         daysOf(store, series, isOver),
+        clock.now(),
         true
       )
     return "done"

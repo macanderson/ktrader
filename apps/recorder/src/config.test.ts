@@ -59,9 +59,15 @@ describe("the recorder's settings", () => {
         ETH: "ETHUSD_RTI",
         SOL: "SOLUSD_RTI",
         XRP: "XRPUSD_RTI",
+        DOGE: "DOGEUSD_RTI",
+        HYPE: "HYPEUSD_RTI",
+        ZEC: "ZECUSD_RTI",
+        BNB: "BNBUSD_RTI",
+        NEAR: "NEARUSD_RTI",
       },
       flushMs: 200,
       minFreeBytes: 1024 * 1024 * 1024,
+      lowFreeBytes: 20_480 * 1024 * 1024,
       verifyMs: 300_000,
       nightlyUtcHour: 6,
       notifyUrl: null,
@@ -86,6 +92,7 @@ describe("the recorder's settings", () => {
         RECORDER_INDEX_IDS: "BTC=BRTI, ETH=ETHUSD_RTI",
         RECORDER_FLUSH_MS: "50",
         RECORDER_MIN_FREE_MB: "2048",
+        RECORDER_LOW_FREE_MB: "4096",
         RECORDER_VERIFY_SECONDS: "0",
         RECORDER_NIGHTLY_UTC_HOUR: "9",
         RECORDER_NOTIFY_URL: "https://ntfy.sh",
@@ -103,6 +110,7 @@ describe("the recorder's settings", () => {
       indexIds: { BTC: "BRTI", ETH: "ETHUSD_RTI" },
       flushMs: 50,
       minFreeBytes: 2048 * 1024 * 1024,
+      lowFreeBytes: 4096 * 1024 * 1024,
       verifyMs: 0,
       nightlyUtcHour: 9,
       notifyUrl: "https://ntfy.sh",
@@ -279,8 +287,8 @@ describe("settings that are wrong", () => {
       "RECORDER_FAMILIES is empty. Leave it out to record the usual families.",
     ],
     [
-      { RECORDER_INDEX_IDS: "BTC=BRTI,DOGE=DOGEUSD_RTI" },
-      'RECORDER_INDEX_IDS holds "DOGE=DOGEUSD_RTI". Write it like BTC=BRTI,ETH=ETHUSD_RTI with the coins BTC, ETH, SOL, XRP.',
+      { RECORDER_INDEX_IDS: "BTC=BRTI,TON=TONUSD_RTI" },
+      'RECORDER_INDEX_IDS holds "TON=TONUSD_RTI". Write it like BTC=BRTI,ETH=ETHUSD_RTI with the coins BTC, ETH, SOL, XRP, DOGE, HYPE, ZEC, BNB, NEAR.',
     ],
     [
       { RECORDER_NOTIFY_URL: "slack" },
@@ -298,7 +306,7 @@ describe("settings that are wrong", () => {
     expect(problemsOf(change)).toContain(problem)
   })
 
-  it.each(["coinbase", "Gemini", "crypto.com", "BULLISH"])(
+  it.each(["Gemini", "crypto.com", "BULLISH"])(
     "a setting that names %s is refused",
     (name) => {
       expect(

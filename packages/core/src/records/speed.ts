@@ -21,6 +21,10 @@ export type SpeedKey =
   | "sent"
   /** and until the exchange had answered. */
   | "answered"
+  /** The whole way: from the moment that the index reading in the odds describes until the order was handed over. */
+  | "tick"
+  /** The bot's own part of that way: from hearing the reading. */
+  | "heard"
 
 export const SPEED_KEYS: readonly SpeedKey[] = [
   "index",
@@ -29,6 +33,8 @@ export const SPEED_KEYS: readonly SpeedKey[] = [
   "saved",
   "sent",
   "answered",
+  "tick",
+  "heard",
 ]
 
 /** Times in milliseconds. One that nobody can tell is null or left out. */
@@ -151,11 +157,14 @@ export function speedReport(counts: SpeedCounts, now: number): SpeedReport {
 /**
  * The step that takes longest in the middle, of those that were measured. The age of
  * the newest minute is no step: it says what the forecast rests on, not how long
- * something took. Null when there are not two steps to compare.
+ * something took. The way from the index is none either: it holds the others. Null when there are not two steps to compare.
  */
 export function slowestStep({
   day,
-}: Pick<SpeedReport, "day">): Exclude<SpeedKey, "minute"> | null {
+}: Pick<SpeedReport, "day">): Exclude<
+  SpeedKey,
+  "minute" | "tick" | "heard"
+> | null {
   const steps = (
     ["index", "decided", "saved", "sent", "answered"] as const
   ).flatMap((key) => {

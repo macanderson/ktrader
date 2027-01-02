@@ -74,7 +74,9 @@ describe("learn", () => {
       [...PAST_SERIES].sort()
     )
     for (const series of PAST_SERIES)
-      expect(await readStrategies(store, viewer, series)).not.toBeNull()
+      expect(
+        await readStrategies(store, viewer, series, "person")
+      ).not.toBeNull()
 
     asked.length = 0
     const version = (await store.read(LEASE))?.etag
@@ -109,7 +111,7 @@ describe("learn", () => {
         through: MIDNIGHT,
       })
     }
-    await beginNightlyTrust(store, "KXBTC15M", saved())
+    await beginNightlyTrust(store, "KXBTC15M", saved(), clock.now())
     expect((await learn(request)).state).toBe("up_to_date")
     expect((await nightly("KXBTC15M"))?.through).toBe(NOW - 20 * SECOND)
     expect(await nightly("KXETH15M")).toBeNull()
@@ -138,7 +140,7 @@ describe("learn", () => {
         through,
       })
     }
-    await beginNightlyTrust(store, "KXBTC15M", saved())
+    await beginNightlyTrust(store, "KXBTC15M", saved(), clock.now())
     await rememberNights(store, { nights: { BTC: MIDNIGHT - 24 * HOUR } })
     const run = () =>
       learn({ store, load, viewer, clock, until: clock.now() + 10 * MINUTE })
@@ -174,7 +176,7 @@ describe("learn", () => {
         through: MIDNIGHT,
       })
     }
-    await beginNightlyTrust(store, "KXETH15M", saved())
+    await beginNightlyTrust(store, "KXETH15M", saved(), clock.now())
     await rememberNights(store, { nights: { ETH: MIDNIGHT - DAY } })
     const through = async () => {
       const until = clock.now() + 10 * MINUTE
@@ -285,7 +287,8 @@ describe("learn", () => {
           (async function* () {
             const bars = [windowAt(MIDNIGHT, 0.7, 0.6)]
             yield await Promise.resolve({ bars, through: MIDNIGHT })
-          })()
+          })(),
+          MIDNIGHT
         )
       return store
     }
@@ -362,7 +365,8 @@ describe("learn", () => {
             bars: [windowAt(MIDNIGHT, 0.7, 0.7)],
             through: MIDNIGHT,
           })
-        })()
+        })(),
+        MIDNIGHT
       )
     const past = fakePast({ ...SHORT, nightly: 0.7 })
     const ODD = MIDNIGHT + 3 * HOUR
@@ -469,9 +473,9 @@ describe("learn", () => {
       expect(through).toBeGreaterThan(reached)
       reached = through
       // The strategies go by the same markets, and nobody read them twice.
-      expect((await readStrategies(store, viewer, "KXBTCD"))?.through).toBe(
-        through
-      )
+      expect(
+        (await readStrategies(store, viewer, "KXBTCD", "person"))?.through
+      ).toBe(through)
     }
     const hourly = past.asked.filter(({ series }) => series === "KXBTCD")
     expect(hourly[0]?.from).toBe(archivedTs + 25 * HOUR)
@@ -496,9 +500,9 @@ describe("learn", () => {
       problem: null,
     })
     expect((await readTrust(store, "KXETH15M"))?.through).toBe(MIDNIGHT)
-    expect((await readStrategies(store, viewer, "KXETH15M"))?.through).toBe(
-      MIDNIGHT
-    )
+    expect(
+      (await readStrategies(store, viewer, "KXETH15M", "person"))?.through
+    ).toBe(MIDNIGHT)
     expect(asked).toEqual([])
   })
 
@@ -511,7 +515,7 @@ describe("learn", () => {
       return Promise.all(
         ["KXBTC15M", "KXETH15M"].map(async (series) => [
           await readTrust(store, series),
-          await readStrategies(store, viewer, series),
+          await readStrategies(store, viewer, series, "person"),
         ])
       )
     }
@@ -712,9 +716,9 @@ describe("learn", () => {
     })
     const through = (await readTrust(store, "KXBTC15M"))?.through
     expect(through).toBe(NOW - 20 * SECOND - 15 * MINUTE)
-    expect((await readStrategies(store, viewer, "KXBTC15M"))?.through).toBe(
-      through
-    )
+    expect(
+      (await readStrategies(store, viewer, "KXBTC15M", "person"))?.through
+    ).toBe(through)
   })
 
   it("leaves the reading to a job that waits for its turn", async () => {

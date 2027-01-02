@@ -164,12 +164,12 @@ describe("the record job", () => {
   it("does nothing while a setting names an exchange that must never be recorded", async () => {
     const { options, plans } = stage({
       forbidden:
-        "RECORDER_FAMILIES names coinbase, which must never be recorded. Remove it.",
+        "RECORDER_FAMILIES names gemini, which must never be recorded. Remove it.",
     })
     const report = await runRecord(options)
     expect(plans).toEqual([])
     expect(report.left).toBe(
-      "Nothing is recorded. RECORDER_FAMILIES names coinbase, which must never be recorded. Remove it."
+      "Nothing is recorded. RECORDER_FAMILIES names gemini, which must never be recorded. Remove it."
     )
   })
 

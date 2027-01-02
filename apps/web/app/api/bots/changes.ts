@@ -42,6 +42,11 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import { isObject } from "../../../server/http"
 import { logError } from "../../../server/log"
+import {
+  type AgentGiver,
+  type Giver,
+  givenFields,
+} from "../../../server/record/giver"
 import type { BotReading, RefusalReason } from "../../bot/api"
 import { accountProblem, withoutAccounts } from "../../bot/kalshi-account"
 import { isSetLegs, onlyLegs } from "../../bot/plan-set"
@@ -52,7 +57,7 @@ import { changeWords } from "../../bots/words"
 import {
   type Answer,
   type BotTools,
-  type Giver,
+  mustHavePassed,
   mustHaveSeries,
   mustKnowPlan,
   NO_FILE_STORAGE,
@@ -60,7 +65,11 @@ import {
   Refused,
   sendCommand,
 } from "../bot/service"
-import { type ListLogEntry, writeListLog } from "./list-log"
+import {
+  type ListLogEntry,
+  recordListChange,
+  recordListOutcome,
+} from "./list-log"
 import { NOT_ALLOWED } from "./runs"
 
 const refused = (
@@ -242,6 +251,7 @@ export async function planOfNewBot(
   if (problem !== null) throw new Refused("bad_bot", problem)
   const account = await accountOfNew(tools, change, status)
   const trades = await planNamed(change.legs, null, tools)
+  mustHavePassed(side, trades)
   mustKnowPlan(status, trades)
   const id = freeId(bots, tools.newId())
   await mustHaveSeries(
@@ -256,7 +266,7 @@ export async function planOfNewBot(
 async function create(
   tools: BotTools,
   change: Create,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const { name, side, legs, starts } = change
@@ -316,7 +326,7 @@ function lastTraded(reading: BotReading): string | null {
 async function takeAway(
   tools: BotTools,
   id: string,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<ListAnswer> {
   const { store, viewer, now } = tools
   const list = await readBotList(store, viewer)
@@ -378,7 +388,7 @@ async function shareOut(
 const make = (
   tools: BotTools,
   change: BotListChange,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<ListAnswer> => {
   switch (change.kind) {
     case "create":
@@ -402,7 +412,7 @@ const STATUS: Partial<Record<RefusalReason, number>> = {
 export async function changeBots(
   tools: BotTools,
   body: unknown,
-  by?: Giver
+  by?: Giver | AgentGiver
 ): Promise<Answer<ListAnswer>> {
   const { store, viewer } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
@@ -414,12 +424,12 @@ export async function changeBots(
     id: tools.newId(),
     ts: tools.now(),
     userId: viewer.userId,
-    ...(by && { by }),
+    ...givenFields(by, viewer.userId),
     what: changeWords(change, list?.bots ?? []),
     outcome: null,
   }
   try {
-    await writeListLog(store, viewer, entry)
+    await recordListChange(store, viewer, entry)
   } catch (error) {
     logError("writing a change of the list of bots down", error)
     return refused(
@@ -446,10 +456,10 @@ export async function changeBots(
     }
   }
   // Without this the line stays, as a change whose outcome is not known.
-  await writeListLog(store, viewer, { ...entry, outcome }).catch(
-    (error: unknown) => {
-      logError("writing down what came of a change of the list", error)
-    }
-  )
+  await recordListOutcome(store, viewer, {
+    ...{ id: entry.id, ts: tools.now(), outcome },
+  }).catch((error: unknown) => {
+    logError("writing down what came of a change of the list", error)
+  })
   return answer
 }

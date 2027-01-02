@@ -156,10 +156,42 @@ it("shows the two scores of the newest backtest, with words for a screen reader"
   expect(shown).toMatch(
     /62<span class="sr-only"> out of 100,<\/span> <span[^>]*>Fair</
   )
-  expect(shown).toContain("$100 became $1,740 in 90 days")
+  // The range comes first and with its source. The middle is behind the icon, and one order of days comes last.
+  const [range, mark, single] = [
+    "In 90 days $100 became between $1 and $2,000",
+    "From an older test that does not say what it rests on",
+    "$100 became $140 in 45 days",
+  ].map((words) => shown.indexOf(words))
+  expect(range).toBeGreaterThan(-1)
+  expect(mark).toBeGreaterThan(range ?? 0)
+  expect(single).toBeGreaterThan(mark ?? 0)
+  expect(shown).not.toContain("$1,740")
 })
 
 it("shows no scores for a strategy whose runs worked none out", () => {
   expect(html).not.toContain("K Profit Score")
   expect(html).toContain("K scores: not tested yet.")
+})
+
+it("says once why a strategy cannot be tested", () => {
+  const problem = "This data does not say how large orders were."
+  const shown = renderToStaticMarkup(
+    <StrategyResults
+      row={{
+        ...row,
+        coins: [],
+        nightly: [
+          {
+            series: "KXBTC15M",
+            market: "Bitcoin",
+            line: { ts: Date.UTC(2026, 11, 28), problem },
+          },
+        ],
+      }}
+      title="Every minute"
+    />
+  )
+  expect(shown.split(problem)).toHaveLength(2)
+  expect(shown).toContain(`No test. ${problem}`)
+  expect(shown).toContain("K scores: none.")
 })

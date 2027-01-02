@@ -42,6 +42,7 @@ import {
 } from "@ktrader/kalshi/coins"
 import type { Candle } from "@ktrader/kalshi/normalize"
 import type { KalshiRest, MarketRow } from "@ktrader/kalshi/rest"
+import { isListed } from "@ktrader/kalshi/tickers"
 
 import { newestFullDay } from "./history"
 import { KALSHI_LEASE, takeTurns, TurnLost } from "./lease"
@@ -50,7 +51,7 @@ import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { abortAt, problemOf, reportOf } from "./report"
 import { forgetParts, partsFolder } from "./saved-bars"
-import { isSealedDay } from "./seal"
+import { type Caller, isSealedDay } from "./seal"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
@@ -70,7 +71,8 @@ const PART_MS = 3 * HOUR
 /**
  * How long a day waits for a part that Kalshi answers without a single market, while other
  * parts of the day have some. Such an answer looks like one that is right, and a saved day is
- * never read again. Below the twelve hours after which the archive counts as late.
+ * never read again. Below the twelve hours after which the archive counts as late. The part of
+ * the weekly maintenance waits for nothing (`hasListedHour`).
  */
 const EMPTY_PART_PATIENCE_MS = 6 * HOUR
 const END_MARGIN_MS = 15 * SECOND
@@ -234,6 +236,16 @@ const partsOf = (series: string, dayEnd: number): number[] =>
     : []
 
 /**
+ * Whether anything can close in the part that ends then. On Thursdays the weekly maintenance
+ * leaves one part empty, and every series of price levels would wait `EMPTY_PART_PATIENCE_MS`
+ * for it at the same time, with nothing else left to read.
+ */
+const hasListedHour = (series: string, partEnd: number): boolean =>
+  Array.from({ length: PART_MS / HOUR }, (_, i) => partEnd - i * HOUR).some(
+    (closeTs) => isListed(series, closeTs)
+  )
+
+/**
  * One day of one series. Null when it was never saved or is damaged, and also
  * while the day is sealed: see `isSealedDay`. The job saves those days without
  * anybody reading them.
@@ -242,9 +254,10 @@ export async function readArchiveDay(
   store: DocumentStore,
   series: string,
   day: string,
-  now: number
+  now: number,
+  caller: Caller
 ): Promise<ArchiveDay | null> {
-  return isSealedDay(series, day, now)
+  return isSealedDay(series, day, now, caller)
     ? null
     : readDocument(store, nameOf(series, day))
 }
@@ -433,7 +446,7 @@ export async function runArchive(
             part = await readPeriod(to - PART_MS, to)
             if (!part) return null
             if (part.markets.length > 0) await saveDocument(store, name, part)
-            else isWhole = false
+            else if (hasListedHour(next.name, to)) isWhole = false
           }
           markets.push(...part.markets)
         }

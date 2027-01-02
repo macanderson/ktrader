@@ -20,10 +20,11 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
 import { huesOf, unitOf } from "./charts"
 import { CHANGES as CHANGERS } from "./handlers"
-import { type Asker, forModel, invoke } from "./invoke"
+import { type Asker, forModel, invoke as sendAsIs } from "./invoke"
 import { readApprovals } from "./store"
 
 const REAL = { ...OWNER, side: "real" } as const
@@ -110,6 +111,7 @@ describe("a change", () => {
   })
 
   it("is not open to another account", async () => {
+    const warned = vi.spyOn(console, "warn").mockReturnValue()
     const viewer = { userId: "someone", role: "member" as const }
     const answer = await invoke(
       "bot_start",
@@ -118,6 +120,18 @@ describe("a change", () => {
     )
     expect(answer.ok).toBe(false)
     expect(await isOn()).toBe(false)
+    // A refused change leaves its line, and a refused read none.
+    await invoke("bot_status", { bot: "real" }, { ...asker, viewer })
+    expect(warned.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual(
+      [
+        expect.objectContaining({
+          event: "request_refused",
+          reason: "not_allowed",
+          account: "someone",
+        }),
+      ]
+    )
+    warned.mockRestore()
   })
 })
 
@@ -357,7 +371,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { ticker: "KXBTC15M-26DEC281430-30", contract: "yes", cents: 40 },
     null,
   ],
-  settings_save: [{ bankrollDollars: 500 }, null],
+  settings_save: [{ mailWhenInDoubt: true }, null],
   // No provider has a key here.
   agent_settings_save: [{ effort: "high" }, /has no key/],
   job_run: [{ job: "news" }, null],
@@ -377,10 +391,80 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     null,
   ],
+  // `experiments.test.ts` has a database for them.
+  experiment_register: [
+    {
+      id: "sample-exit-65",
+      title: "A sample exit",
+      question: "Does it earn?",
+      hypothesis: "It earns 1 cent a contract.",
+      subject: "sample-rule",
+      variation: { exit: 65 },
+      data: { source: "made-up books" },
+    },
+    /No database/,
+  ],
+  experiment_record_result: [
+    { id: "sample-exit-65", status: "running" },
+    /No database/,
+  ],
+  experiment_plan_revise: [
+    { id: "sample-exit-65", killIf: "It earns less." },
+    /No database/,
+  ],
+  experiment_reading_add: [
+    {
+      ...{ id: "sample-exit-65", kind: "learn", metric: "net" },
+      ...{ unit: "cents", value: 1, runUrl: "run-1" },
+    },
+    /No database/,
+  ],
+  experiment_steps_set: [{ id: "sample-exit-65", done: [1] }, /No database/],
+  experiment_run_start: [
+    { id: "sample-exit-65", program: "notes/sample/run.py" },
+    /No database/,
+  ],
+  strategy_register: [
+    {
+      ...{ id: "sample", name: "A sample", thesis: "It pays." },
+      contractTypeId: "test-15m",
+    },
+    /No database/,
+  ],
+  strategy_version_add: [
+    { strategyId: "sample", name: "The first", body: {} },
+    /No database/,
+  ],
+  strategy_version_publish: [{ versionId: "sample@1" }, /No database/],
+  strategy_retire: [{ id: "sample", why: "It lost." }, /No database/],
+  experiment_import: [
+    {
+      marks: [
+        {
+          id: "sample-exit-65",
+          imported: { file: "notes/old.md", line: 3, date: "2026-12-01" },
+        },
+      ],
+    },
+    /No database/,
+  ],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
   coding_stop: [{ id: "abcd1234" }, /no server/],
+  // `issues.test.ts` has a server for them.
+  issue_create: [
+    { repository: "macanderson/ktrader-data", title: "A test", body: "" },
+    /no way to GitHub/,
+  ],
+  issue_update: [
+    { repository: "macanderson/ktrader-data", number: 1, state: "closed" },
+    /no way to GitHub/,
+  ],
+  issue_comment: [
+    { repository: "macanderson/ktrader-data", number: 1, body: "Done." },
+    /no way to GitHub/,
+  ],
 }
 
 describe("every capability", () => {
@@ -411,6 +495,10 @@ describe("every capability", () => {
     bot_history: { bot: "paper" },
     bot_activity: { bot: "paper" },
     bot_report: { bot: "paper" },
+    bot_positions: { bot: "paper" },
+    bot_delays: { bot: "paper" },
+    bot_capture: { bot: "paper" },
+    bot_review: { bot: "paper" },
     bot_ledger: { bot: "paper" },
     strategy_runs: { strategy: "version:above-98@1" },
     journal_read: {},
@@ -422,7 +510,12 @@ describe("every capability", () => {
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
     backtest_result: { run: "gone" },
     coding_read: { id: "abcd1234" },
+    experiment_read: { id: "sample-exit-65" },
     arxiv_search: { search: "all:odds" },
+    web_search: { search: "bitcoin price data" },
+    web_read: { url: "https://example.com/", question: "What is it?" },
+    issues_list: { repository: "macanderson/ktrader" },
+    issue_read: { repository: "macanderson/ktrader", number: 1 },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",
@@ -607,7 +700,7 @@ describe("a chart", () => {
       await draw({
         title: "Contract",
         minutes: 60,
-        panes: [{ series: [{ data: "contract_price", ticker: "KXBTC15M-X" }] }],
+        panes: [{ series: [{ data: "contract_price", ticker: "KXETH15M-X" }] }],
       })
     ).toMatch(/nothing to draw/)
   })
@@ -667,4 +760,13 @@ describe("the colours and units of a pane", () => {
       ])
     ).toBeNull()
   })
+})
+
+it("makes no change for an agent that does not say why", async () => {
+  const answer = await sendAsIs("bot_start", { bot: "paper" }, asker)
+  expect(answer).toMatchObject({ refusal: { reason: "bad_input" } })
+  expect(!answer.ok && answer.refusal.error).toMatch(
+    /^reason: Say why you make this change.*\nexpected: Say what you expect/
+  )
+  expect(await readApprovals(tools.store, OWNER)).toEqual([])
 })

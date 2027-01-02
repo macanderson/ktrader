@@ -1,6 +1,7 @@
 import { memoryStore } from "@ktrader/db/blob"
 import type { DocumentStore } from "@ktrader/db/blob"
 import type { Exchange } from "@ktrader/feeds/exchanges/exchange"
+import type { Dial } from "@ktrader/kalshi/connection"
 import { NOON } from "@ktrader/kalshi/testing/markets"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -149,6 +150,59 @@ describe("a shift", () => {
     )
     expect(whole).toHaveLength(2)
     expect(whole.every(({ seenTs }) => seenTs < start + 56 * SECOND)).toBe(true)
+  })
+
+  it("writes the doubt about a book that is still open when it ends", async () => {
+    const start = NOON + 10 * MINUTE
+    const { shift, run, lines, kalshi, clock } = stage(start)
+    const [ticker] = TICKERS
+    let clocks = 0
+    /** The clock of the last message about the first market. */
+    let ours = 0
+    /** Kalshi's messages with a clock on them. The last whole book of the first market is another one than ours, with the same clock. */
+    const dial: Dial = (events) =>
+      kalshi.dial({
+        ...events,
+        onMessage(text) {
+          const frame = JSON.parse(text) as {
+            type: string
+            msg?: Record<string, unknown>
+          }
+          if (!frame.type.startsWith("orderbook_")) {
+            events.onMessage(text)
+            return
+          }
+          const isLast =
+            clock.now() > start + 55 * SECOND - 1 &&
+            frame.type === "orderbook_snapshot" &&
+            frame.msg?.market_ticker === ticker
+          const msg = {
+            ...frame.msg,
+            clock: isLast ? ours : ++clocks,
+            ...(isLast && { yes_dollars_fp: [["0.0100", "7.00"]] }),
+          }
+          if (frame.msg?.market_ticker === ticker) ours = msg.clock
+          events.onMessage(JSON.stringify({ ...frame, msg }))
+          if (isLast) void one.end()
+        },
+      })
+    const one = shift(MINUTE, { dial })
+    await run(start + MINUTE)
+    const { endedTs } = await one.done
+    const recorded = await lines(one.id)
+    const end = recorded.slice(-4)
+    expect(end.map(({ t }) => t)).toEqual([
+      "snapshot",
+      "gap",
+      "snapshot",
+      "resume",
+    ])
+    expect(end[1]).toMatchObject({
+      cause: "book mismatch",
+      scope: ticker,
+      seenTs: endedTs,
+    })
+    expect(end[2]).toMatchObject({ src: "checkpoint", seenTs: endedTs })
   })
 
   it("starts a new hour by saying which markets it records and how every book stands", async () => {
@@ -364,12 +418,11 @@ describe("a shift", () => {
     const forbidden = (id: string, url: string): Exchange =>
       ({ id, url, subscribe: [], silenceMs: 1_000, read: () => null }) as never
     for (const [id, url] of [
-      ["coinbase", "wss://ws-feed.exchange.coinbase.com"],
       ["gemini", "wss://api.gemini.com/v2/marketdata"],
       ["crypto.com", "wss://stream.crypto.com/exchange/v1/market"],
       ["bullish", "wss://api.exchange.bullish.com"],
       // A permitted name does not make a forbidden address acceptable.
-      ["kraken", "wss://ws-feed.exchange.coinbase.com"],
+      ["kraken", "wss://api.gemini.com/v2/marketdata"],
     ] as const)
       expect(
         () => shift(MINUTE, { spotExchanges: () => [forbidden(id, url)] }),

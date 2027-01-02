@@ -259,12 +259,144 @@ describe("the health of the jobs and the recorder", () => {
     expect(round({ jobs: late("news", "archive") })).toEqual([])
   })
 
+  it("is told again when a job is late again while another one never got well", () => {
+    const round = rounds()
+    const stuck = late("shepherd")
+    const both = late("shepherd", "news")
+    round({ jobs: stuck })
+    expect(round({ jobs: stuck })).toHaveLength(1)
+    round({ jobs: both })
+    expect(round({ jobs: both })).toHaveLength(1)
+    // One good round, or a web app that does not answer, forgets nothing.
+    for (const between of [stuck, quiet, quiet]) round({ jobs: between })
+    expect(round({ jobs: both })).toEqual([])
+    expect(round({ jobs: both })).toEqual([])
+    round({ jobs: stuck })
+    round({ jobs: stuck })
+    expect(round({ jobs: both })).toEqual([])
+    expect(round({ jobs: both })[0]?.text).toContain("The news job is late.")
+  })
+
+  const full = {
+    status: 503,
+    body: { ok: false, late: [], problems: ["The database is 80% full."] },
+  }
+  /** As `apps/web/app/api/jobs/health/health.ts` answers when it cannot read, and without file storage. */
+  const unread = {
+    status: 503,
+    body: { ok: false, problems: ["The jobs' records could not be read."] },
+  }
+  const unstored = {
+    status: 503,
+    body: {
+      ...{ ok: false, late: [], missing: ["file_storage"] },
+      problems: ["File storage is not connected."],
+    },
+  }
+
+  /** How many messages came in all, with each answer in two rounds. */
+  const sent = (...answers) => {
+    const round = rounds()
+    return answers.flatMap((jobs) => [...round({ jobs }), ...round({ jobs })])
+      .length
+  }
+
+  it("keeps a trouble without a job's name while a job is late as well", () => {
+    const news = late("news")
+    // The database, then the news job, which got well once and is late anew.
+    expect(sent(full, news, full, news, full)).toBe(3)
+  })
+
+  it("forgets no job over an answer that cannot read the jobs' records", () => {
+    const stuck = late("shepherd")
+    for (const blind of [unread, unstored])
+      expect(sent(stuck, blind, stuck)).toBe(2)
+  })
+
+  it.each([
+    ["away", quiet],
+    ["unread", unread],
+  ])("needs two good rounds after one that is %s", (_name, blind) => {
+    const round = rounds()
+    const both = late("shepherd", "news")
+    round({ jobs: both })
+    expect(round({ jobs: both })).toHaveLength(1)
+    round({ jobs: blind })
+    round({ jobs: late("shepherd") })
+    expect(round({ jobs: both })).toEqual([])
+    expect(round({ jobs: both })).toEqual([])
+  })
+
+  it("calls all well also when every job that was told of is forgotten by then", () => {
+    const round = rounds()
+    round({ jobs: late("news") })
+    round({ jobs: late("news") })
+    // Each of the other two is late for one round, so neither is told.
+    expect(round({ jobs: late("archive") })).toEqual([])
+    expect(round({ jobs: late("scores") })).toEqual([])
+    expect(subjects(round())).toEqual([
+      "ktrader: the scheduled jobs are well again",
+    ])
+    expect(round()).toEqual([])
+  })
+
+  it("says nothing of the minute job in any week's maintenance while another job stays late", () => {
+    const week = 7 * 24 * HOUR
+    // Thursdays, 3:00 AM in New York.
+    for (const first of [Date.UTC(2026, 11, 31, 8), Date.UTC(2027, 0, 7, 8)]) {
+      const round = rounds(first - week)
+      const stuck = late("shepherd")
+      round({ jobs: stuck })
+      expect(round({ jobs: stuck })).toHaveLength(1)
+      const next = rounds(first)
+      next({ jobs: stuck })
+      next({ jobs: stuck })
+      for (let count = 0; count < 4; count++)
+        expect(next({ jobs: late("shepherd", "minute") })).toEqual([])
+    }
+    let memory = readMemory("")
+    const told = []
+    for (let count = 0; count < 3; count++)
+      for (const [after, jobs] of [
+        [0, late("shepherd")],
+        [5, late("shepherd")],
+        [10, late("shepherd", "minute")],
+        [15, late("shepherd", "minute")],
+        [150, late("shepherd")],
+      ]) {
+        const ts = Date.UTC(2026, 11, 31, 8) + count * week + after * MINUTE
+        const health = { ts, jobs, recorder: null }
+        const facts = { bots: {}, server: null, release: null, health }
+        const news = newsFor(memory, { now: ts, ...facts })
+        memory = readMemory(JSON.stringify(news.memory))
+        told.push(...news.messages)
+      }
+    expect(told.map(({ text }) => text.split("\n")[0])).toEqual([
+      "The shepherd job is late.",
+    ])
+  })
+
+  it("does not count Kalshi's maintenance as a good round of the minute job", () => {
+    // Thursday, 2:40 AM in New York.
+    let memory = readMemory("")
+    const look = (hour, minute, ...names) => {
+      const ts = Date.UTC(2026, 11, 31, hour, minute)
+      const health = { ts, jobs: late(...names), recorder: null }
+      const facts = { bots: {}, server: null, release: null, health }
+      const news = newsFor(memory, { now: ts, ...facts })
+      memory = readMemory(JSON.stringify(news.memory))
+      return news.messages.length
+    }
+    look(7, 40, "shepherd", "minute")
+    expect(look(7, 45, "shepherd", "minute")).toBe(1)
+    look(10, 15, "shepherd", "minute")
+    look(10, 25, "shepherd")
+    expect(look(10, 30, "shepherd", "minute")).toBe(0)
+    expect(look(10, 35, "shepherd", "minute")).toBe(0)
+  })
+
   it("is told when nothing is late and the jobs are not well all the same", () => {
     const round = rounds()
-    const full = {
-      status: 503,
-      body: { ok: false, late: [], problems: ["The database is 80% full."] },
-    }
     round({ jobs: full })
     expect(round({ jobs: full })[0]?.text).toContain("80% full")
   })
@@ -855,4 +987,83 @@ it("keeps every subject short and plain, because AWS refuses others", () => {
     expect(subject).toMatch(/^[ -~]{1,99}$/)
     expect(id).toMatch(/^[\w.-]+$/)
   }
+})
+
+describe("Kalshi's messages that come late", () => {
+  /** Late from one minute to another, all of that time unless told otherwise. */
+  const late = (sinceMin, lastMin, heartbeatMin = lastMin, lateMs) => ({
+    heartbeatTs: NOW + heartbeatMin * MINUTE,
+    lateMessages: {
+      longestPauseMs: 9_000,
+      spell: {
+        sinceTs: NOW + sinceMin * MINUTE,
+        lastTs: NOW + lastMin * MINUTE,
+        lateMs: lateMs ?? (lastMin - sinceMin) * MINUTE,
+        worstMs: 35_000,
+        busy: 99,
+        processor: 48,
+      },
+    },
+  })
+
+  it("are told once after more than a minute, and once when an hour went well", () => {
+    const { paper } = owner()
+    expect(paper(late(0, 0))).toEqual([])
+    expect(paper(late(0, 1))).toEqual([])
+    const [message, ...rest] = paper(late(0, 2))
+    expect(rest).toEqual([])
+    expect(message?.subject).toBe("ktrader: the paper bot hears Kalshi late")
+    expect(message?.text).toContain(
+      "late for 120 seconds in all, by up to 35.0 seconds"
+    )
+    expect(message?.text).toContain("work for 99%")
+    expect(message?.text).toContain("a processor for 48%")
+    expect(paper(late(0, 17))).toEqual([])
+    // Short ones belong to the same trouble, and so does another long one.
+    expect(paper(late(40, 40))).toEqual([])
+    expect(paper(late(60, 65))).toEqual([])
+    expect(paper(late(60, 65, 124))).toEqual([])
+    expect(subjects(paper(late(60, 65, 125)))).toEqual([
+      "ktrader: the paper bot hears Kalshi in time again",
+    ])
+    expect(paper(late(60, 65, 126))).toEqual([])
+    expect(subjects(paper(late(130, 132)))).toEqual([
+      "ktrader: the paper bot hears Kalshi late",
+    ])
+  })
+
+  it("are no news when they were late for less than a minute in all, however long it went on and off", () => {
+    const { paper } = owner()
+    expect(paper(late(0, 20, 20, 60_000))).toEqual([])
+    expect(subjects(paper(late(0, 21, 21, 61_000)))).toEqual([
+      "ktrader: the paper bot hears Kalshi late",
+    ])
+  })
+
+  it("are told for each bot, because one with real money has a thread of its own", () => {
+    const { look } = owner()
+    const one = (changes) => ({
+      status: status(changes),
+      before: null,
+      startedTs: 0,
+    })
+    const fine = { lateMessages: { longestPauseMs: 3, spell: null } }
+    expect(
+      subjects(look({ bots: { real: one(fine), paper: one(late(0, 5)) } }))
+    ).toEqual(["ktrader: the paper bot hears Kalshi late"])
+  })
+
+  it("are never called over by a bot that is silent or too old to say it", () => {
+    const { paper } = owner()
+    expect(paper(late(0, 5))).toHaveLength(1)
+    // Its last status stands still while the hours pass.
+    expect(paper(late(0, 5), {}, 3 * HOUR)).toEqual([])
+    expect(paper({ heartbeatTs: NOW + 5 * HOUR }, {}, HOUR)).toEqual([])
+  })
+
+  it("are no news from a version that does not measure it", () => {
+    const { paper } = owner()
+    expect(paper()).toEqual([])
+    expect(paper({ heartbeatTs: NOW + 2 * HOUR }, {}, 2 * HOUR)).toEqual([])
+  })
 })

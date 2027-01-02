@@ -7,7 +7,7 @@
 import type { LiveEvent } from "@ktrader/core"
 
 import { CLOCK_GAP_MS } from "./clock"
-import type { FiveTimes } from "./order-times"
+import type { OrderMoments } from "./order-times"
 import { redact } from "./redact"
 
 export type Level = "info" | "warn" | "error"
@@ -52,6 +52,8 @@ export type LogEvent =
   | "rule_turn"
   | "look_failed"
   | "look_slow"
+  | "thread_paused"
+  | "messages_late"
   | "signal_log_checked"
   | "signal_log_failed"
   | "signal_log_restarted"
@@ -80,8 +82,8 @@ export interface LogAbout {
   event: LogEvent
   /** Null when the line is not about a run. */
   runId?: string | null
-  /** For `order_times`: the five moments of one order, in epoch milliseconds. */
-  times?: FiveTimes
+  /** For `order_times`: the moments of one order, in epoch milliseconds. */
+  times?: OrderMoments
   /** More for whoever looks for the cause, such as where in the code it went wrong. Only in the log. */
   detail?: string
 }
