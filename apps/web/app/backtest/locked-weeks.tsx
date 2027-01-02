@@ -110,7 +110,7 @@ export function LockedWeeks({
             {steps.committed ? (
               `Committed as "${steps.committed.name}" on ${dayWords(dayOf(steps.committed.committedTs ?? 0))}. It cannot be changed any more.`
             ) : !hasDatabase ? (
-              "A committed rule is kept in the database, and there is none. Connect a Neon database to the project on Vercel and deploy again."
+              "A committed rule is kept in the database, and there is none. Set DATABASE_URL on the server and restart it."
             ) : !rule ? (
               "The rule in the settings cannot run yet. Correct it first."
             ) : (

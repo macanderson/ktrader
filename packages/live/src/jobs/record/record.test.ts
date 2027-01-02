@@ -144,7 +144,7 @@ describe("the record job", () => {
     expect(report.missing).toEqual(["file_storage"])
     expect(report.did).toMatchObject({ shift: null, parts: 0, lines: 0 })
     expect(report.left).toBe(
-      "Nothing is recorded: the Blob store is not connected, so a shift has nowhere to keep its parts. Connect a private Blob store to the project on Vercel and deploy again."
+      "Nothing is recorded: the document store is not connected, so a shift has nowhere to keep its parts. Set DOCUMENTS_BUCKET on the server and restart it."
     )
     expect(report.did.notStarted).toBe(report.left)
   })

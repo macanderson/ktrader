@@ -1,0 +1,38 @@
+# The gap scanner (apps/gap-scan) beside the web app, from the same image. See docs/gap-scan.md.
+# It reads from Kalshi and trades on paper only. `ktrader-web setup` puts it on the server without
+# the jobs, and on no server with a bot or the recorder.
+
+[Unit]
+Description=ktrader gap scanner: groups of contracts that pay more than they cost, on paper
+After=network-online.target docker.service ktrader-web.service
+Wants=network-online.target
+Requires=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# The web app's unit fetched them. Without them it is tried again.
+ExecStartPre=/usr/bin/test -s /run/ktrader/web.secrets
+ExecStartPre=-/usr/bin/docker rm -f ktrader-gap-scan
+# The bound: it gets at most 0.8 of one of the two processors and 1 GB, and the web app goes first
+# when both want the processor. It listens on nothing.
+ExecStart=/usr/bin/docker run --rm --name ktrader-gap-scan \
+  --network host --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --cpus 0.8 --cpu-shares 128 --memory 1g --log-driver none \
+  --env-file /etc/ktrader/web.env \
+  --volume /run/ktrader/web.secrets:/run/ktrader/web.secrets:ro \
+  --volume /etc/ktrader/ca:/etc/ktrader/ca:ro \
+  --workdir /app/apps/gap-scan ktrader-web:latest \
+  node --max-old-space-size=800 --env-file=/run/ktrader/web.secrets --import tsx src/main.ts
+# SIGTERM ends it cleanly: what it found is saved first.
+ExecStop=/usr/bin/docker stop --time 30 ktrader-gap-scan
+TimeoutStopSec=45
+SuccessExitStatus=143
+Restart=always
+RestartSec=30
+# Wrong settings: starting again does not help.
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=multi-user.target

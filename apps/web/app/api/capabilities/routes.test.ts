@@ -163,7 +163,11 @@ function logOfCalls(): () => object[] {
 }
 
 it("lists at no door what the account's features leave out", async () => {
-  getViewer.mockResolvedValue({ userId: "someone", role: "member" })
+  getViewer.mockResolvedValue({
+    userId: "someone",
+    role: "member",
+    accountId: "someones",
+  })
   const open = NAMES.filter((name) => CAPABILITIES[name].needs === "signed_in")
   expect(await listed()).toEqual({ http: open, mcp: open, openapi: open })
 })

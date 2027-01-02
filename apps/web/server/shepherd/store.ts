@@ -9,6 +9,7 @@
  * Only the job writes here, one run at a time (its lease).
  */
 import type { DocumentStore, Viewer } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   type Check,
   isAmount,
@@ -115,7 +116,8 @@ const isWake = shape<ShepherdWake>({
   models: listOf(isId),
 })
 
-const folderOf = ({ userId }: Viewer): string => `agent/${userId}/shepherd/`
+const folderOf = (viewer: Viewer): string =>
+  `${tenantFolder("agent", viewer)}shepherd/`
 const wakesOf = (viewer: Viewer): string => `${folderOf(viewer)}wakes/`
 
 const stateOf = (viewer: Viewer): JsonDocument<ShepherdState> =>

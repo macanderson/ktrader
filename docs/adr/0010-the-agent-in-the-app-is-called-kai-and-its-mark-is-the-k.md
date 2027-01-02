@@ -1,9 +1,9 @@
 ---
-status: accepted
+status: superseded
 date: 2026-12-31
 decided-by: the owner
 supersedes: none
-superseded-by: none
+superseded-by: 0017
 reservation: 5e1ad316e35d1461bfed8418778fc5b88fd83d52
 ---
 

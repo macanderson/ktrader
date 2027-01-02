@@ -23,6 +23,7 @@ import {
   can,
   readBotStatus,
   readSignals,
+  tenantOf,
   withoutRuns,
 } from "@ktrader/db"
 import { loadKrakenPrices } from "@ktrader/feeds/kraken-prices"
@@ -144,25 +145,24 @@ export function createMarketsReader(sources: MarkSources) {
 
 export type MarketsReader = ReturnType<typeof createMarketsReader>
 
-/** One that remembers, for each bot of each store, the buys of what it held when it was last asked. */
+/** One that remembers, for each bot of each tenant, the buys of what it held when it was last asked. */
 export function createEntryReader() {
-  const stores = new WeakMap<
-    object,
-    Map<
-      string,
-      { held: string; entries: ReadonlyMap<string, EntrySeen | null> }
-    >
+  // Not by the store: every request gets its tenant's sight of it anew (`server/storage.ts`).
+  const known = new Map<
+    string,
+    { held: string; entries: ReadonlyMap<string, EntrySeen | null> }
   >()
   /** @returns Null when the log could not be read. */
   return async (
-    tools: Pick<BotTools, "store" | "viewer" | "openDb">,
+    tools: Pick<BotTools, "store" | "viewer" | "openDb" | "sample">,
     positions: readonly Position[],
     last: number
   ): Promise<ReadonlyMap<string, EntrySeen | null> | null> => {
-    const { store, viewer } = tools
-    const known = stores.get(store) ?? new Map()
-    stores.set(store, known)
-    const bot = `${viewer.userId} ${viewer.side} ${botIdOf(viewer)}`
+    const { store, viewer, sample } = tools
+    const bot = [
+      ...[sample ?? "", tenantOf(viewer)],
+      ...[viewer.side, botIdOf(viewer)],
+    ].join(" ")
     const held = positions.map(({ ticker, qty }) => `${ticker} ${qty}`).join()
     const before = known.get(bot)
     if (before?.held === held) return before.entries

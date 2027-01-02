@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect } from "@playwright/test"
 import type { Page } from "@playwright/test"
 
 import {
@@ -9,7 +9,12 @@ import {
   NO_KEY_PORT,
   PORT,
 } from "./servers"
-import { accessibilityProblems, SCHEMES, seen } from "./support"
+import {
+  accessibilityProblems,
+  SCHEMES,
+  seen,
+  watched as test,
+} from "./support"
 
 /**
  * The owner lock, in a real browser. The same build runs four times: with a
@@ -19,7 +24,8 @@ import { accessibilityProblems, SCHEMES, seen } from "./support"
  * through the server, and no test depends on what it says.
  *
  * These tests expect answers of 401, so they do not use the shared `test`
- * that fails on every refused request. A script that throws still fails them.
+ * that fails on every refused request. A script that throws still fails them, and so does
+ * whatever the content policy stops.
  */
 const SCREENS = "test-results/screens"
 const SESSION = "ktrader-owner"
@@ -122,6 +128,7 @@ test.describe("locked with a key", () => {
       "/lab/experiments/sample-early-exit",
       "/lab/strategies",
       "/lab/strategies/learned-odds",
+      "/lab/gaps",
       "/lab/odds",
       "/shepherd",
       "/strategies",

@@ -49,5 +49,5 @@ it("does not repeat the token that Stella refused", async () => {
   })
   await expect(
     stella.start({} as never, new AbortController().signal)
-  ).rejects.toThrow(/^kAI answered 401: Bearer \[hidden\] is unknown$/)
+  ).rejects.toThrow(/^K Agent answered 401: Bearer \[hidden\] is unknown$/)
 })

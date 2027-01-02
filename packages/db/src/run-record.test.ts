@@ -11,12 +11,17 @@ import { type Db, ensureSchema } from "./client"
 import { saveBotHistory } from "./personal"
 import { listRunFills, readRunSignals } from "./run-record"
 import { outcomes } from "./schema"
+import { addTenant } from "./testing/accounts"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import { fill, NOW, order, outcome, run } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
-const viewer: Viewer = { userId: "first", role: "owner" }
-const stranger: Viewer = { userId: "second", role: "member" }
+const viewer: Viewer = { userId: "owner", role: "owner" }
+const stranger: Viewer = {
+  userId: "second",
+  role: "member",
+  accountId: "second",
+}
 
 let test: TestDatabase
 let db: Db
@@ -24,6 +29,7 @@ beforeAll(async () => {
   test = await openTestDatabase()
   db = test.db
   await ensureSchema(db)
+  await addTenant(db, stranger)
 })
 afterAll(() => test.close())
 
@@ -230,7 +236,7 @@ describe("the log of a run", () => {
     async (_what, lost, part) => {
       const { store, entries } = await written()
       // The search for the end of the third run asks for the first line of this file.
-      const name = "bot/first/signals/0000000601.jsonl"
+      const name = "bot/owner/signals/0000000601.jsonl"
       const file = await store.read(name)
       const body = new TextDecoder().decode(file?.body)
       await store.write(name, body.replace(part, "{"))
@@ -248,7 +254,7 @@ describe("the log of a run", () => {
   it("ends in front of a stretch behind the run that cannot be read", async () => {
     const { store, entries } = await written()
     // The search for the end of the first run asks for this one, and the file before it says where to go on.
-    await store.write("bot/first/signals/0000000601.jsonl", "")
+    await store.write("bot/owner/signals/0000000601.jsonl", "")
     const lines = await readRunSignals(
       store,
       owner,

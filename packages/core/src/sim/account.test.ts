@@ -1703,7 +1703,8 @@ describe("the cost of an account", () => {
     // The first run also pays for getting the code ready, so the cheaper of two counts.
     const short = Math.min(costOf(2_500), costOf(2_500))
     expect(costOf(20_000)).toBeLessThan(3 * short)
-  }, 120_000)
+    // Only for a test that hangs: it takes 57 s on one of CI's machines and 121 s on another.
+  }, 600_000)
 })
 
 describe("the months of an account", () => {

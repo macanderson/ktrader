@@ -1,7 +1,6 @@
-import { getDocuments } from "@ktrader/db"
-
 import { isObject, route } from "../../../server/http"
 import { sharedLimiter } from "../../../server/limits"
+import { systemDocuments } from "../../../server/storage"
 import { botTools } from "../bot/tools"
 import { changeBots } from "./changes"
 import { readBots } from "./list"
@@ -15,7 +14,7 @@ const often = sharedLimiter({
   most: 120,
   withinMs: 60_000,
   now: () => Date.now(),
-  store: getDocuments,
+  store: systemDocuments,
 })
 
 /** All bots: how each one is, its share of the capital, and what its newest run made. */

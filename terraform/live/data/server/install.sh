@@ -102,7 +102,7 @@ install -d -o postgres -g postgres /var/lib/ktrader-database
 install -m 0755 "$here/backup.sh" /usr/local/bin/ktrader-backup
 rm -f /usr/local/bin/ktrader-restore-test # Its name before ktrader-restore.
 install -m 0755 "$here/health.sh" /usr/local/bin/ktrader-database-health
-install -m 0755 "$here/copy-neon.py" /usr/local/bin/ktrader-copy-neon
+rm -f /usr/local/bin/ktrader-copy-neon # The copy from Neon, over since 1 January 2027.
 install -m 0644 "$here"/units/* /etc/systemd/system/
 
 # Security updates and new minor versions of Postgres come by themselves, at a quiet time. When

@@ -36,7 +36,7 @@ test.describe("News with nothing connected", () => {
     await expect(main(page).getByRole("status")).toHaveCount(0)
     await expect(main(page)).toContainText("No news yet")
     await expect(main(page)).toContainText(
-      "Headlines and scheduled releases are kept in file storage, and this deployment has none. Connect a Blob store, then deploy again."
+      "Headlines and scheduled releases are kept in file storage, and this server has none. Set DOCUMENTS_BUCKET on the server and restart it."
     )
     // The list of what to set names the settings, never a value.
     await expect(main(page)).toContainText("BLOB_STORE_ID")

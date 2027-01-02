@@ -30,6 +30,7 @@ import {
   shape,
 } from "./check"
 import { type JsonDocument, jsonDocument, updateDocument } from "./documents"
+import { tenantFolder } from "./tenant-documents"
 import type { Viewer } from "./viewer"
 
 /** 40 hexadecimal digits. */
@@ -72,8 +73,8 @@ const isRelease = shape<BotRelease>({
   problem: orNull(isText),
 })
 
-const documentOf = ({ userId }: Viewer): JsonDocument<BotRelease> =>
-  jsonDocument(`bot/${userId}/release.json`, (saved) =>
+const documentOf = (viewer: Viewer): JsonDocument<BotRelease> =>
+  jsonDocument(`${tenantFolder("bot", viewer)}release.json`, (saved) =>
     isRelease(saved) ? saved : null
   )
 

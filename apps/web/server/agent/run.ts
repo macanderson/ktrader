@@ -89,6 +89,9 @@ export const isFree = (answer: Answer | null, now: number): boolean =>
   (answer.state === "running" &&
     (answer.run === null || answer.aliveTs < now - LEASE_MS))
 
+const NOT_MADE =
+  "ktrader's server stopped before this was done, so it did not happen."
+
 /** What the run before left open is closed. A change among it has an unknown outcome. */
 function closeCalls(answer: Answer): Answer {
   const shown = new Map(
@@ -107,7 +110,14 @@ function closeCalls(answer: Answer): Answer {
     if (event.type === "tool" && shown.get(event.id) === "started") {
       // One that was shown and never written down was not made.
       const state = states.get(event.id) ?? "failed"
-      events.push({ ...event, state })
+      // What it was asked stands in its first event.
+      const { input: _input, ...step } = event
+      events.push({
+        ...step,
+        state,
+        ...(event.isChange &&
+          state === "failed" && { output: JSON.stringify(NOT_MADE) }),
+      })
       shown.set(event.id, state)
       if (state === "unknown")
         events.push({
@@ -149,7 +159,7 @@ async function claim(
     const now = tools.now()
     const { value, etag } = await chats.loadAnswer(key)
     if (value && value.state !== "running") {
-      await chats.notRunning(key)
+      await chats.over(key, value)
       return null
     }
     if (!isFree(value, now)) return null
@@ -195,7 +205,7 @@ async function claim(
     if (saved === null) continue
     wake(chats.wakeName(key.chat))
     if (!over) return { chat, at, answer: next, etag: saved, run }
-    await chats.notRunning(key)
+    await chats.over(key, next)
     return null
   }
 }
@@ -225,14 +235,19 @@ async function historyBefore(
 /**
  * These bring words that others wrote. What a run did goes into the owner's message when the next
  * one goes on, and nobody else may speak there. All are reads, so they can be called again.
+ * `run.test.ts` finds one that is missing, by what its description says.
  */
-const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
+export const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
   "news_read",
   "arxiv_search",
   "web_search",
   "web_read",
   "coding_list",
   "coding_read",
+  "session_list",
+  "conversation_read",
+  "issues_list",
+  "issue_read",
 ])
 
 /** Tells the model what the run before did. Null for the first run. */
@@ -244,7 +259,9 @@ function soFarOf({ runs, calls, events }: Answer): string | null {
         ? ["\n"]
         : event.type === "text"
           ? [event.text]
-          : []
+          : event.type === "question"
+            ? [`\nYou asked the owner: ${event.text}\n`]
+            : []
     )
     .join("")
     .trim()
@@ -293,6 +310,9 @@ const NO_LOOK: ReadonlySet<string> = new Set<CapabilityName>([
   "arxiv_search",
   "web_search",
   "web_read",
+  "conversation_read",
+  "issues_list",
+  "issue_read",
 ])
 
 const NOT_SAVED =
@@ -392,8 +412,10 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
     const last = events.at(-1)
     change({
       events:
-        event.type === "text" && last?.type === "text" && events.length > sealed
-          ? events.with(-1, { type: "text", text: last.text + event.text })
+        (event.type === "text" || event.type === "thinking") &&
+        last?.type === event.type &&
+        events.length > sealed
+          ? events.with(-1, { ...event, text: last.text + event.text })
           : [...events, event],
     })
   }
@@ -555,7 +577,7 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
   const isOver = answer.state !== "running"
   try {
     await save()
-    if (isOver) await chats.notRunning(key)
+    if (isOver) await chats.over(key, { ...answer, aliveTs: savedTs })
   } catch (error) {
     // The next one finds it as it was last saved, and makes no change again.
     if (!(error instanceof Lost))

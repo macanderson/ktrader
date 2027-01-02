@@ -1,6 +1,5 @@
-import { getDocuments } from "@ktrader/db"
-
 import { sharedLimiter } from "../limits"
+import { systemDocuments } from "../storage"
 
 const oftenAt = (name: string) =>
   sharedLimiter({
@@ -8,7 +7,7 @@ const oftenAt = (name: string) =>
     most: 120,
     withinMs: 60_000,
     now: () => Date.now(),
-    store: getDocuments,
+    store: systemDocuments,
   })
 
 /**

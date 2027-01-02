@@ -1,5 +1,8 @@
 /** Asks the server for the same thing again every few seconds, while somebody looks at the page. */
-import type { Reply } from "../app/bot/store"
+
+/** An answer, or why there is none: `offline` when the server did not answer at all. */
+export type Heard<T> =
+  { ok: true; value: T } | { ok: false; refusal: { error: string } | "offline" }
 
 export interface PollState<T> {
   /** Null until it has been read for the first time. */
@@ -27,7 +30,7 @@ export function createPoll<T>({
   /** What the page came with. The first question then waits its turn. */
   first?: T | null
   /** Never rejects. */
-  ask: () => Promise<Reply<T>>
+  ask: () => Promise<Heard<T>>
   everyMs: number
   /** Whether somebody is looking at the page. */
   isSeen: () => boolean

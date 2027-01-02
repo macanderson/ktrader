@@ -1,15 +1,10 @@
-import { requireOwner } from "../../../owner"
-
 import { startRun } from "../../../../lib/backtest/server/service"
+import { route } from "../../../../server/http"
 
-import { answer, bodyOf, refuseOtherSite } from "../tools"
+import { backtestTools } from "../tools"
 
 /** Counts a run and answers with what it may load. The lock is decided here. */
-export async function POST(request: Request): Promise<Response> {
-  const stranger = await requireOwner()
-  if (stranger) return stranger
-  const otherSite = refuseOtherSite(request)
-  if (otherSite) return otherSite
-  const body = await bodyOf(request)
-  return answer(request, (tools) => startRun(tools, body))
-}
+export const POST = route(
+  { feature: "backtest", changes: true },
+  async ({ viewer, body }) => startRun(await backtestTools(viewer), body)
+)

@@ -10,17 +10,22 @@ import {
 } from "./sources"
 
 describe("price sources", () => {
-  it("allows Kraken and Bitstamp and nobody else", () => {
-    expect(VENUES).toEqual(["kraken", "bitstamp"])
+  it("allows the exchanges that have a feed here and nobody else", () => {
+    expect(VENUES).toEqual([
+      "kraken",
+      "bitstamp",
+      "coinbase",
+      "coinbase-derivatives",
+    ])
     expect(checkVenue("kraken", "wss://ws.kraken.com/v2")).toBe("kraken")
     expect(checkVenue("bitstamp", "wss://ws.bitstamp.net")).toBe("bitstamp")
     for (const [name, url] of [
       ["binance", "wss://stream.binance.com"],
       // Not forbidden, but without a feed here.
-      ["coinbase", "wss://ws-feed.exchange.coinbase.com"],
+      ["okx", "wss://ws.okx.com:8443/ws/v5/public"],
     ] as const)
       expect(() => checkVenue(name, url)).toThrow(
-        "Only kraken and bitstamp are allowed"
+        "is not an exchange this project may use"
       )
   })
 
