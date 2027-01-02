@@ -41,7 +41,7 @@ it("has room for a dozen bots with real money beside the process that learns", a
 
 it("starts in CI with as much as on the server", async () => {
   const [limit] = limitsIn(await read("ktrader-bot@.service"))
-  const ci = await read("../../../../.github/workflows/ci.yml")
+  const ci = await read("../../../../.github/checks/bot-image.sh")
   const [, start = ""] =
     /refuses\(\) \{([^}]*?ktrader-bot \\\n[^}]*?src\/main\.ts)/.exec(ci) ?? []
   expect(limitsIn(start)).toEqual([limit])

@@ -111,8 +111,50 @@
       "env": ["SIM_SEEDS"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/.github/checks/bot-image.sh",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
+      ]
+    },
+    "e2e:part": {
+      "dependsOn": ["transit", "bot#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".env*",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/.github/actions/setup/action.yml"
+      ]
+    },
+    "image": {
+      "dependsOn": ["transit"],
+      "passThroughEnv": ["BRANCH", "GITHUB_SHA", "GITHUB_REPOSITORY"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/.github/actions/setup/action.yml",
+        "$TURBO_ROOT$/.github/checks/*-image.sh",
+        "$TURBO_ROOT$/.github/checks/bot-*.sh",
+        "$TURBO_ROOT$/.github/checks/recorder-releases.sh",
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
+        "$TURBO_ROOT$/pnpm-workspace.yaml",
+        "$TURBO_ROOT$/apps/*/package.json",
+        "$TURBO_ROOT$/packages/*/package.json"
+      ]
+    },
+    "//#tape": {
+      "inputs": [
+        ".github/checks/tape*.sh",
+        "apps/tape/**",
+        "apps/stella/deploy/**",
+        "terraform/**"
+      ]
+    },
+    "//#aws-templates": {
+      "inputs": [
+        ".github/checks/aws-templates.sh",
+        ".github/checks/stacks.py",
+        "apps/bot/deploy/aws/**",
+        "apps/recorder/deploy/aws/**"
       ]
     }
   }

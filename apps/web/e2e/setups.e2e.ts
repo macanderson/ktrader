@@ -9,6 +9,7 @@ import type { BrowserContext, Locator, Page } from "@playwright/test"
 import type { BotScene } from "./bot-samples"
 import {
   ask,
+  askUntil,
   looksRight,
   open,
   openReal,
@@ -129,7 +130,9 @@ test.describe("Setups", () => {
     await expect(setups).toContainText(
       "7 strategies are assigned. The next start trades them."
     )
-    await expect(seven).toContainText("The next start trades this.")
+    await askUntil(page, (soon) =>
+      expect(seven).toContainText("The next start trades this.", soon)
+    )
     await expect(press).toHaveCount(0)
     // The others stay one press away.
     const five = await openSetup(setups, FIVE)
@@ -210,7 +213,9 @@ test.describe("Setups", () => {
       .getByRole("button", { name: /^Start over with \$100 on/ })
       .click()
     await confirmSetup(page, "Start over with $100")
-    await expect(only).toContainText("The bot is on with this.")
+    await askUntil(page, (soon) =>
+      expect(only).toContainText("The bot is on with this.", soon)
+    )
     const main = await open(page)
     await expect(
       main.getByRole("button", { name: "Stop the bot" })
@@ -250,7 +255,12 @@ test.describe("Setups", () => {
     await over(SEVEN).click()
     await confirmSetup(page, "Start over with $100")
     await expect(setups).toContainText("The bot is started on 7 strategies.")
-    await expect(setup(setups, SEVEN)).toContainText("The bot is on with this.")
+    await askUntil(page, (soon) =>
+      expect(setup(setups, SEVEN)).toContainText(
+        "The bot is on with this.",
+        soon
+      )
+    )
     await expect(over(SEVEN)).toHaveCount(0)
     const newest = async (): Promise<Locator> => {
       const main = await open(page)
@@ -288,11 +298,9 @@ test.describe("Setups", () => {
     await confirmSetup(other, "Start over with $100")
     await expect(elsewhere).toContainText("The bot is started on 2 strategies.")
     await other.close()
-    // The page asks again when somebody comes back to it.
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange"))
+    await askUntil(page, (soon) =>
+      expect(both).toContainText("The bot is on with this.", soon)
     )
-    await expect(both).toContainText("The bot is on with this.")
   })
 
   test("says that a bot is too old for a setup, and offers no button that the server would refuse", async ({

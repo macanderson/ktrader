@@ -10,7 +10,9 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run --passWithNoTests --testTimeout 60000",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:part": "node e2e/part.mjs",
+    "image": "bash ../../.github/checks/web-image.sh"
   },
   "dependencies": {
     "@better-auth/passkey": "catalog:",
@@ -43,6 +45,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/share-out": "workspace:*",
     "@ktrader/typescript-config": "workspace:*",
     "@playwright/test": "1.63.0",
     "@tailwindcss/postcss": "^4",

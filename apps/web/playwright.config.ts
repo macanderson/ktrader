@@ -25,10 +25,15 @@ import {
  *   pnpm --filter web e2e
  *
  * The tests always build and start their own servers, so they never run
- * against another build. If the port is taken, set E2E_PORT to a free one. The
+ * against another build. Only .github/workflows/ci.yml sets E2E_BUILT: it has built the app
+ * in the step before. If the port is taken, set E2E_PORT to a free one. The
  * other five take the next five ports, or the ones that `e2e/servers.ts` names.
  */
 const next = "node_modules/.bin/next"
+const build = process.env.E2E_BUILT ? "" : `${next} build && `
+
+/** Set by `e2e/part.mjs` for a part that has no test of `e2e/frontend.e2e.ts`: it saves a build. */
+const isWithFrontend = !process.env.E2E_NO_FRONTEND
 
 /** What all servers have in common. They start one after the other. */
 const server = (port: number, env: Record<string, string>) => ({
@@ -56,7 +61,10 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   use: {
     baseURL: addressOf(PORT),
-    trace: "retain-on-failure",
+    // What a failed test did: every step with the page as it was, and a picture of the end. A film
+    // of the page as well takes a quarter of the processor time of every test, also in those that pass.
+    trace: { mode: "retain-on-failure", screenshots: false },
+    screenshot: "only-on-failure",
     // Its own test allows it: see `e2e/offline.e2e.ts`.
     serviceWorkers: "block",
     // The browser in CI rounds the width of every letter, and one on another machine may not.
@@ -82,7 +90,7 @@ export default defineConfig({
         // No key, and the lock taken off: the tests of the pages need no sign-in.
         ...NO_LOCK,
       }),
-      command: `${next} build && ${next} start -p ${PORT}`,
+      command: `${build}${next} start -p ${PORT}`,
     },
     {
       // The same build behind the owner lock: see `e2e/lock.e2e.ts`.
@@ -109,17 +117,21 @@ export default defineConfig({
       }),
       command: `${next} start -p ${BARE_PORT}`,
     },
-    {
-      // A frontend in front of the locked server: see `e2e/frontend.e2e.ts`.
-      ...server(FRONTEND_PORT, {
-        ...FRONTEND,
-        BACKEND_URL: addressOf(LOCKED_PORT),
-      }),
-      command: `${next} build && ${next} start -p ${FRONTEND_PORT}`,
-    },
-    {
-      ...server(ALONE_PORT, { ...FRONTEND, BACKEND_URL: NOBODY }),
-      command: `${next} start -p ${ALONE_PORT}`,
-    },
+    ...(isWithFrontend
+      ? [
+          {
+            // A frontend in front of the locked server: see `e2e/frontend.e2e.ts`.
+            ...server(FRONTEND_PORT, {
+              ...FRONTEND,
+              BACKEND_URL: addressOf(LOCKED_PORT),
+            }),
+            command: `${next} build && ${next} start -p ${FRONTEND_PORT}`,
+          },
+          {
+            ...server(ALONE_PORT, { ...FRONTEND, BACKEND_URL: NOBODY }),
+            command: `${next} start -p ${ALONE_PORT}`,
+          },
+        ]
+      : []),
   ],
 })

@@ -67,11 +67,12 @@ export const MAY_IMPORT = {
   ],
 
   "packages/eslint-config": [],
+  "packages/share-out": [],
   "packages/typescript-config": [],
 }
 
-/** Settings of the tools, which every workspace shares. */
-export const TOOLS = ["eslint-config", "typescript-config"]
+/** What the tools need, which every workspace shares. */
+export const TOOLS = ["eslint-config", "share-out", "typescript-config"]
 
 /**
  * Modules that only the bot may import, with everything below them. In the package that

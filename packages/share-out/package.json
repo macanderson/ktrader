@@ -1,0 +1,13 @@
+{
+  "name": "@ktrader/share-out",
+  "version": "0.0.0",
+  "description": "Shares work out between machines by how long each piece takes",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
+  "exports": {
+    ".": "./share-out.mjs"
+  }
+}

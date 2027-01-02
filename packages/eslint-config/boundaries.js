@@ -55,6 +55,7 @@ export const MAY_IMPORT = {
   stella: ["agent"],
 
   "eslint-config": [],
+  "share-out": [],
   "typescript-config": [],
 }
 
@@ -69,8 +70,8 @@ export const APPS = [
   "stella",
 ]
 
-/** The settings of the tools, which every workspace shares. */
-const TOOLS = ["eslint-config", "typescript-config"]
+/** What the tools need, which every workspace shares. */
+const TOOLS = ["eslint-config", "share-out", "typescript-config"]
 
 /** The only app that may place an order. */
 const MAY_ORDER = "bot"
