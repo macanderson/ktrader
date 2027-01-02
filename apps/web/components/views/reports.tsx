@@ -45,25 +45,29 @@ function useStatement(query: string | null): {
   } | null>(null)
   React.useEffect(() => {
     if (query === null) return
-    const stop = new AbortController()
-    void askServer<StatementAnswer>(ownerFetch, STATEMENT_URL + query, {
-      signal: stop.signal,
-    }).then((reply) => {
-      if (stop.signal.aborted) return
-      setRead((before) =>
-        reply.ok
-          ? { query, answer: reply.value, problem: null }
-          : {
-              query,
-              answer: before?.answer ?? null,
-              problem:
-                reply.refusal === "offline"
-                  ? "The server did not answer. What you see is from before."
-                  : reply.refusal.error,
-            }
-      )
-    })
-    return () => stop.abort()
+    // An answer that comes after the next choice is dropped. The request is not stopped:
+    // the server keeps the ledger, so the answer costs it nothing.
+    let isStale = false
+    void askServer<StatementAnswer>(ownerFetch, STATEMENT_URL + query, {}).then(
+      (reply) => {
+        if (isStale) return
+        setRead((before) =>
+          reply.ok
+            ? { query, answer: reply.value, problem: null }
+            : {
+                query,
+                answer: before?.answer ?? null,
+                problem:
+                  reply.refusal === "offline"
+                    ? "The server did not answer. What you see is from before."
+                    : reply.refusal.error,
+              }
+        )
+      }
+    )
+    return () => {
+      isStale = true
+    }
   }, [query])
   return {
     answer: read?.answer ?? null,
