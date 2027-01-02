@@ -72,7 +72,7 @@ function closure(start: readonly string[]): string[] {
 
 /** What hands out history and does not ask for whom. */
 const RAW =
-  /(?<!function )\b(loadDataset|loadEarlierDataset|listDatasets|readDatasets|loadWholeDatasets?|readShard|readCandidateSeriesDay|listPredictions|listTierDays|listTierTotals|listWhaleOrders|listTrials|readOffers|readCandidateTests|scoresDocument|setScoresDocument|trackDocument)\(|(?:\brest|\btools\.rest)\.(markets|books|trades|candles|event)\(|\b(?:tools\.|backtest\.)?store\.(read|list)\(|\bdb\b[\s.]*\.(select|execute)\(/g
+  /(?<!function )\b(loadDataset|loadEarlierDataset|listDatasets|readDatasets|loadWholeDatasets?|readShard|readCandidateSeriesDay|listPredictions|listTierDays|listTierTotals|listWhaleOrders|listTrials|readOffers|readCandidateTests|newestBenchMoves|listBenchMoves|scoresDocument|setScoresDocument|trackDocument)\(|(?:\brest|\btools\.rest)\.(markets|books|trades|candles|event)\(|\b(?:tools\.|backtest\.)?store\.(read|list)\(|\bdb\b[\s.]*\.(select|execute)\(/g
 
 const rawIn = (path: string): string[] => [
   ...new Set(
@@ -140,6 +140,10 @@ const READERS: Readonly<
   "apps/web/server/artifacts/store.ts": {
     uses: ["store.list"],
     seal: "open: the versions of one report. What it holds of a market came through a capability, asked as an agent",
+  },
+  "apps/web/server/capabilities/bench-moves.ts": {
+    uses: ["listBenchMoves", "newestBenchMoves"],
+    seal: "sealed",
   },
   "apps/web/server/capabilities/charts.ts": {
     uses: ["rest.candles", "rest.markets"],
@@ -251,7 +255,7 @@ describe("what a capability can read", () => {
     for (const [path, { seal }] of Object.entries(READERS))
       if (seal === "sealed")
         expect(codeOf(path), path).toMatch(
-          /\b(sealedFor|sealedAfter|sealedAfterIn|sealedSeries|isSealedMarket|isSealedTicker|isSealedDay|backtestHistory|candidatesShownTo)\(/
+          /\b(sealedFor|sealedAfter|sealedAfterIn|sealedSeries|isSealedMarket|isSealedTicker|isSealedDay|backtestHistory|candidatesShownTo|benchMovesKept)\(/
         )
   })
 

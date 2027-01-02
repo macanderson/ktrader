@@ -7,7 +7,10 @@ import {
   botWords,
   luckWords,
   marginWords,
+  moveEvidenceWords,
+  moveWords,
   needWords,
+  sinceWords,
 } from "@/lib/lab/bench/words"
 import type {
   BenchBotTold,
@@ -15,7 +18,9 @@ import type {
   StrategyBench,
 } from "@/server/capabilities/bench"
 
-import { LabBench } from "./bench"
+import type { BenchMoveTold } from "@/server/capabilities/bench-moves"
+
+import { LabBench, LabBenchSkeleton } from "./bench"
 import { StrategyBenchView } from "./view"
 
 const { pageReading } = vi.hoisted(() => ({
@@ -92,6 +97,95 @@ describe("the page", () => {
     const text = shown({ ...bench, found: 0, legs: [], experiments: null })
     expect(text).toContain("|No strategy is on the bench yet|")
     expect(text).toContain("|How many are planned or running is not known.|")
+  })
+})
+
+describe("the log of moves", () => {
+  const bench = practiceBench()
+  const movesOf = (more: Partial<StrategyBench>): string => {
+    const text = shown({ ...bench, ...more })
+    return text.slice(
+      text.indexOf("|Last moves|"),
+      text.indexOf("|Experiments|") + 1
+    )
+  }
+  const move: BenchMoveTold = {
+    ...{ at: "2027-01-02T08:35:00.000Z", ref: null, version: null },
+    ...{ name: "Sample", series: "SAMPLE-A", contracts: "Sample coin A" },
+    ...{ from: "candidate", to: "ready", condition: "judge_said_yes" },
+    ...{ why: "The judge said yes.", numbers: { wealth: 50, needs: 40 } },
+    ...{ candidate: 1, experiment: null, bots: [], by: "bench-moves" },
+  }
+
+  it("says under the list what moved last, when and why", () => {
+    expect(movesOf({ moves: [move] })).toContain(
+      "|Sample, Sample coin A|Jan 2, 3:35 AM|Candidate, then ready|The judge said yes.|Evidence for the judge: 50 of 40|"
+    )
+    const text = shown(bench)
+    expect(text.indexOf("|Last moves|")).toBeGreaterThan(
+      text.indexOf("|Strategies|")
+    )
+    expect(bench.moves?.length).toBeGreaterThan(2)
+  })
+
+  it("never says that a strategy moved on the day that it was first seen", () => {
+    const text = movesOf({ moves: [{ ...move, from: null, numbers: {} }] })
+    expect(text).toContain("|Seen first: ready|The judge said yes.|")
+    expect(text).not.toContain("Evidence")
+  })
+
+  it("leads to the strategy and to its experiment", () => {
+    const html = renderToStaticMarkup(
+      <StrategyBenchView
+        bench={{
+          ...bench,
+          moves: [
+            { ...move, ref: "version:learned-odds@2", experiment: "a-try" },
+          ],
+        }}
+      />
+    )
+    expect(html).toContain('href="/lab/experiments/a-try"')
+    expect(html).toMatch(/href="[^"]*learned-odds[^"]*"[^>]*>Sample, Sample/)
+  })
+
+  it("has words for an empty log, for one that is not told, and for what is left out", () => {
+    expect(movesOf({ moves: [] })).toContain("|Nothing in the log yet|")
+    const movesNote = "The log of moves could not be read."
+    expect(movesOf({ moves: null, movesNote })).toContain(`|${movesNote}|`)
+    expect(movesOf({ moves: [move], movesNote: "Some are left out." })).toMatch(
+      /\|Some are left out\.\|Sample, /
+    )
+    expect(renderToStaticMarkup(<LabBenchSkeleton />)).toContain("the bench")
+  })
+
+  it("says in each row since when it stands there, and when that is not known", () => {
+    const at = "2027-01-02T08:35:00.000Z"
+    const row = (more: Partial<BenchLegTold>): string =>
+      rowsOf(
+        shown({
+          ...bench,
+          legs: [{ ...bench.legs[0], ...more } as BenchLegTold],
+        })
+      )
+    expect(row({ since: { at, isFirstSeen: false } })).toContain(
+      "|Live|Since Jan 2, 3:35 AM|"
+    )
+    expect(row({ since: { at, isFirstSeen: true } })).toContain(
+      "|Live|Seen here first Jan 2, 3:35 AM|"
+    )
+    expect(row({ since: null, whyNoSince: "No row." })).toContain(
+      "|Live|Not known since when|"
+    )
+    // One on no kind of contract stands nowhere.
+    expect(sinceWords({ since: null, whyNoSince: null })).toBeNull()
+  })
+
+  it("names both states, whatever they are", () => {
+    expect(moveWords({ from: "idle", to: "paper" })).toBe(
+      "On no bot, then on paper"
+    )
+    expect(moveEvidenceWords({ wealth: 2 })).toBeNull()
   })
 })
 

@@ -4,7 +4,12 @@ import type { BenchState } from "@ktrader/core/bench/states"
 import { CENT } from "@ktrader/core/units"
 import { cents, decimal, signedCents } from "@ktrader/ui/lib/format"
 
+import { dayAndTime } from "@/lib/records"
 import type { BenchBotTold, BenchMade } from "@/server/capabilities/bench"
+import type {
+  BenchMoveTold,
+  BenchSinceTold,
+} from "@/server/capabilities/bench-moves"
 
 export const NOT_KNOWN = "Not known"
 
@@ -101,3 +106,37 @@ export const botWords = ({
       : `${stakePercent.toString()}% of a whole stake`
   return `${name}${isSaid ? "" : `, ${MONEY_WORDS[money]}`}: ${on}${stake}${note === null ? "" : `. ${note}`}`
 }
+
+/** When the log has it, in New York: "Jan 2, 3:35 AM". */
+export const loggedWords = (iso: string): string => dayAndTime(Date.parse(iso))
+
+/** "Since Jan 2, 3:35 AM". The first row of a strategy is no move, so it says no more than where it was seen. Null for one on no kind of contract. */
+export const sinceWords = ({
+  since,
+  whyNoSince,
+}: BenchSinceTold): string | null =>
+  since !== null
+    ? `${since.isFirstSeen ? "Seen here first" : "Since"} ${loggedWords(since.at)}`
+    : whyNoSince === null
+      ? null
+      : "Not known since when"
+
+/** "Candidate, then ready", and "Seen first: on paper" for one that the log knew nothing of before. */
+export const moveWords = ({
+  from,
+  to,
+}: Pick<BenchMoveTold, "from" | "to">): string => {
+  const now = BENCH_STATE_WORDS[to].name.toLowerCase()
+  return from === null
+    ? `Seen first: ${now}`
+    : `${BENCH_STATE_WORDS[from].name}, then ${now}`
+}
+
+/** What the sentence of a move does not say: "Evidence for the judge: 50 of 40". Null when there is none. */
+export const moveEvidenceWords = ({
+  wealth,
+  needs,
+}: BenchMoveTold["numbers"]): string | null =>
+  wealth === undefined || needs === undefined
+    ? null
+    : needWords({ text: "Evidence for the judge", have: wealth, want: needs })
