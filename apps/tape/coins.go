@@ -1,7 +1,7 @@
 // `tape coins` records what the price sources say in public: every change of the order book and every trade
-// of each pair on Kraken and Bitstamp. Coins, currencies, gold, and the stocks and funds that Kraken lists as
-// tokens. No key, reads only. It shares the files and the bucket code with the recorder of Kalshi and runs on
-// a machine of its own. README.md, "The coins".
+// of each pair on Kraken, Bitstamp and Coinbase (coinbase.go). Coins, currencies, gold, and the stocks and funds that Kraken lists as
+// tokens. No key, reads only. It shares the files and the bucket code with the recorder of Kalshi, and can
+// run beside it on the same machine. README.md, "The coins".
 //
 // The parts, in this order: `source` (one connection, one stream) and what Kraken and Bitstamp want to
 // hear. `run` and `connect`. `heed` and the pairs that an exchange refuses. The whole book over REST.
@@ -75,6 +75,9 @@ type source struct {
 	// In every frame that has an order, for an exchange whose heartbeat does not say that orders still come.
 	// Empty: it does (`watchOrders`).
 	orders string
+	// What has to come within `owedWithin` of connecting, for an exchange that does not say when it refuses. Empty: nothing.
+	owed       string
+	owedWithin time.Duration
 	// Runs at every full hour. Tests strike the hour themselves.
 	hour func(ctx context.Context, run func())
 	// Shared by all connections to one exchange, each with a rank of its own: the lowest goes first.
@@ -329,6 +332,21 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			}
 		})
 	}
+	owed := make(chan struct{})
+	if s.owed != "" {
+		workers.Go(func() {
+			late := time.NewTimer(s.owedWithin)
+			defer late.Stop()
+			select {
+			case <-ctx.Done():
+			case <-owed:
+			case <-late.C:
+				s.refusal.Store("no book came")
+				giveUp(fmt.Errorf("no %s within %s: the exchange may not know the pair", s.owed, s.owedWithin))
+			}
+		})
+	}
+	came := s.owed == ""
 	if s.orders != "" {
 		for _, pair := range wanted {
 			workers.Go(func() {
@@ -363,6 +381,10 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			s.order, s.orderAt, s.orderless = data, time.Now(), ""
 			s.mu.Unlock()
 		}
+		if !came && bytes.Contains(data[:min(len(data), 500)], []byte(s.owed)) {
+			came = true
+			close(owed)
+		}
 		why, pair, leave := heed(data)
 		if pair != "" {
 			leave = s.refuse(pair, why)
@@ -377,7 +399,7 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			return errors.New(why)
 		}
 		// A refusal comes within a second. Until then nothing says that this connection is good.
-		if at-began.UnixNano() > int64(s.settling) {
+		if came && at-began.UnixNano() > int64(s.settling) {
 			s.refusal.Store("")
 			s.stats.connected.Store(true)
 		}
@@ -455,15 +477,19 @@ func (s *source) missing() (all []string) {
 // subscribe, so that the others of its connection go on. leave: connect again.
 func heed(data []byte) (why, pair string, leave bool) {
 	// Nearly every message is a price, and none of those is this short.
-	if len(data) > 2000 || !(bytes.Contains(data, []byte(`"success":false`)) || bytes.Contains(data, []byte(`"bts:error"`)) || bytes.Contains(data, []byte(`"bts:request_reconnect"`))) {
+	if len(data) > 2000 || !(bytes.Contains(data, []byte(`"success":false`)) || bytes.Contains(data, []byte(`"bts:error"`)) || bytes.Contains(data, []byte(`"bts:request_reconnect"`)) || bytes.HasPrefix(data, []byte(`{"type":"error"`))) {
 		return "", "", false
 	}
 	var said struct {
-		Event  string `json:"event"`
-		Error  string `json:"error"`
-		Method string `json:"method"`
-		Symbol string `json:"symbol"`
-		Data   struct {
+		// Coinbase: `{"type":"error","message":…,"reason":…}`. It holds one pair a connection.
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Reason  string `json:"reason"`
+		Event   string `json:"event"`
+		Error   string `json:"error"`
+		Method  string `json:"method"`
+		Symbol  string `json:"symbol"`
+		Data    struct {
 			Message string `json:"message"`
 		} `json:"data"`
 	}
@@ -472,6 +498,9 @@ func heed(data []byte) (why, pair string, leave bool) {
 	}
 	if said.Event == "bts:request_reconnect" {
 		return "the exchange asked for a new connection", "", true
+	}
+	if said.Type == "error" {
+		return strings.TrimSpace("refused: " + said.Message + " " + said.Reason), "", true
 	}
 	why = "refused: " + said.Error + said.Data.Message
 	// Seen on Kraken: these two say that the connection holds something else than the recorder thinks, and
@@ -687,10 +716,14 @@ func followTokens(ctx context.Context, set coinSettings, address string) *tokenL
 
 type coinSettings struct {
 	bucket, region, dir string
+	// This recorder among those that write the same. Empty: it is the only one, and its keys have no `node=`.
+	node string
 	// Pairs as Kraken's WebSocket v2 spells them: BTC/USD, USD/JPY, DOGE/USD and not XDG/USD.
 	kraken []string
 	// Pairs as Bitstamp spells them: btcusd, eurusd.
 	bitstamp []string
+	// Products as Coinbase spells them: BTC-USD on its Exchange, BIP-20DEC30-CDE among its futures.
+	coinbase, coinbaseFutures []string
 	// How many connections share all the stocks and funds that Kraken lists as tokens. 0: none of them.
 	tokenConnections int
 	port             int
@@ -699,6 +732,7 @@ type coinSettings struct {
 var (
 	krakenPair   = regexp.MustCompile(`^[A-Za-z0-9.]+/[A-Z0-9]+$`)
 	bitstampPair = regexp.MustCompile(`^[a-z0-9]+$`)
+	nodeName     = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
 )
 
 func readCoinSettings(env func(string) string) (coinSettings, error) {
@@ -707,6 +741,16 @@ func readCoinSettings(env func(string) string) (coinSettings, error) {
 		if value == "" {
 			return s, fmt.Errorf("%s is missing", name)
 		}
+	}
+	if s.node = env("TAPE_NODE"); !nodeName.MatchString(s.node) {
+		return s, fmt.Errorf("TAPE_NODE is %q, want letters and digits", s.node)
+	}
+	if text := env("TAPE_HEALTH_PORT"); text != "" {
+		port, err := strconv.Atoi(text)
+		if err != nil || port < 1 || port > 65535 {
+			return s, fmt.Errorf("TAPE_HEALTH_PORT is %q, want a number from 1 to 65535", text)
+		}
+		s.port = port
 	}
 	if env("TAPE_COINS") != "" {
 		return s, errors.New("TAPE_COINS is no setting any more: name the pairs in TAPE_KRAKEN_PAIRS (BTC/USD,USD/JPY) and TAPE_BITSTAMP_PAIRS (btcusd,eurusd)")
@@ -737,13 +781,19 @@ func readCoinSettings(env func(string) string) (coinSettings, error) {
 	if s.bitstamp, err = list("TAPE_BITSTAMP_PAIRS", bitstampPair, strings.ToLower, bitstampName); err != nil {
 		return s, err
 	}
+	if s.coinbase, err = list("TAPE_COINBASE_PAIRS", coinbasePair, strings.ToUpper, coinbaseName); err != nil {
+		return s, err
+	}
+	if s.coinbaseFutures, err = list("TAPE_COINBASE_FUTURES", coinbaseFuture, strings.ToUpper, coinbaseName); err != nil {
+		return s, err
+	}
 	if text := env("TAPE_KRAKEN_TOKEN_CONNECTIONS"); text != "" {
 		if s.tokenConnections, err = strconv.Atoi(text); err != nil || s.tokenConnections < 0 || s.tokenConnections > 99 {
 			return s, fmt.Errorf("TAPE_KRAKEN_TOKEN_CONNECTIONS is %q, want a number from 0 to 99", text)
 		}
 	}
-	if len(s.kraken)+len(s.bitstamp)+s.tokenConnections == 0 {
-		return s, errors.New("nothing to record: name pairs in TAPE_KRAKEN_PAIRS (BTC/USD,USD/JPY) or TAPE_BITSTAMP_PAIRS (btcusd,eurusd), or set TAPE_KRAKEN_TOKEN_CONNECTIONS")
+	if len(s.kraken)+len(s.bitstamp)+len(s.coinbase)+len(s.coinbaseFutures)+s.tokenConnections == 0 {
+		return s, errors.New("nothing to record: name pairs in TAPE_KRAKEN_PAIRS (BTC/USD,USD/JPY) or TAPE_BITSTAMP_PAIRS (btcusd,eurusd) or TAPE_COINBASE_PAIRS (BTC-USD), or set TAPE_KRAKEN_TOKEN_CONNECTIONS")
 	}
 	return s, nil
 }
@@ -766,13 +816,28 @@ func coinSources(set coinSettings, tokens *tokenList) (all []*source) {
 	for _, pair := range set.bitstamp {
 		bitstamp = append(bitstamp, bitstampSource(pair))
 	}
-	for _, exchange := range [][]*source{all, bitstamp} {
+	var coinbase, futures []*source
+	for _, product := range set.coinbase {
+		coinbase = append(coinbase, coinbaseSource(product))
+	}
+	for _, product := range set.coinbaseFutures {
+		futures = append(futures, coinbaseFutureSource(product))
+	}
+	for _, exchange := range [][]*source{all, bitstamp, coinbase, futures} {
 		gate := newDialGate(len(exchange))
 		for rank, s := range exchange {
 			s.gate, s.rank = gate, rank
 		}
 	}
-	return append(all, bitstamp...)
+	return slices.Concat(all, bitstamp, coinbase, futures)
+}
+
+// prefix is where the files go. apps/lake/sources.go reads both forms.
+func (s coinSettings) prefix() string {
+	if s.node == "" {
+		return "live/v1/"
+	}
+	return "live/v1/node=" + s.node + "/"
 }
 
 func recordCoins(set coinSettings) error {
@@ -786,7 +851,7 @@ func recordCoins(set coinSettings) error {
 	if err != nil {
 		return err
 	}
-	bucket := &store{client: s3.NewFromConfig(aws), bucket: set.bucket, dir: set.dir, prefix: "live/v1/", queue: make(chan string, 1<<16)}
+	bucket := &store{client: s3.NewFromConfig(aws), bucket: set.bucket, dir: set.dir, prefix: set.prefix(), queue: make(chan string, 1<<16)}
 	// The last files are sent after ctx has ended.
 	sending, giveUp := context.WithCancel(context.Background())
 	defer giveUp()
@@ -799,12 +864,17 @@ func recordCoins(set coinSettings) error {
 	}
 	tokens := followTokens(ctx, set, krakenTokensURL)
 	sources := coinSources(set, tokens)
+	clock := watchClock(ctx, chronyAddress, clockEvery)
 	var running sync.WaitGroup
 	broken := make(chan error, len(sources))
-	for _, s := range sources {
+	for i, s := range sources {
 		running.Go(func() { s.run(ctx) })
 		running.Go(func() {
-			if err := drain(s.frames, &tapeWriter{dir: set.dir, stream: s.name, closed: bucket.add}); err != nil {
+			w := &tapeWriter{dir: set.dir, stream: s.name, closed: bucket.add}
+			if i == 0 {
+				w.notes = clock
+			}
+			if err := drain(s.frames, w); err != nil {
 				broken <- fmt.Errorf("%s cannot be written: %w", s.name, err)
 				stop()
 				// Keeps the source from hanging on a full queue while it ends.

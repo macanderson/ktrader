@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -62,13 +63,15 @@ func TestAMarketIsFollowedBeforeItOpens(t *testing.T) {
 	defer stop()
 	l := newLine("books-00", credentials{}, &pacer{})
 	var asked []string
+	var unlisted atomic.Int32
+	unlisted.Store(2)
 	keepListing(ctx, kalshi, "exclude", time.Hour, func(ticker string) *line {
 		asked = append(asked, ticker)
 		if len(asked) == 2 {
 			stop()
 		}
 		return l
-	})
+	}, &unlisted)
 	if !slices.Equal(asked, []string{"open", "unopened"}) {
 		t.Fatalf("followed %v", asked)
 	}
@@ -96,7 +99,7 @@ func TestTheListOfOpenMarketsAsksAgainForARefusedOne(t *testing.T) {
 				stop()
 			}
 			return l
-		})
+		}, new(atomic.Int32))
 		return l.books.missing(9)
 	}
 
