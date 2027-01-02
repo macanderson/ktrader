@@ -66,6 +66,16 @@ export type SettingsWish = Partial<Pick<LoopWish, "isOn" | "workers">> & {
   budget?: Partial<LoopWish["budget"]>
 }
 
+/** Why a change of a part is refused when the document is damaged. */
+export const GIVE_ALL =
+  "factory/settings.json cannot be read, so nothing of it can stay. Give every setting: isOn, workers and the four limits."
+export const isWhole = ({
+  isOn,
+  workers,
+  budget = {},
+}: SettingsWish): boolean =>
+  ![isOn, workers, ...LIMITS.map((name) => budget[name])].includes(undefined)
+
 /** What is left out stays as it is. */
 export const settingsAfter = (
   before: FactorySettings,
@@ -85,12 +95,7 @@ export const changeFactorySettings = (
   now: number
 ): Promise<void> =>
   updateDocument(store, factorySettings, (saved, isDamaged) => {
-    const { isOn, workers, budget = {} } = wish
-    const given = [isOn, workers, ...LIMITS.map((name) => budget[name])]
-    if (isDamaged && given.includes(undefined))
-      throw new Error(
-        "factory/settings.json cannot be read, so nothing of it can stay. Give every setting: isOn, workers and the four limits."
-      )
+    if (isDamaged && !isWhole(wish)) throw new Error(GIVE_ALL)
     return settingsAfter(saved ?? FIRST_SETTINGS, wish, by, now)
   })
 

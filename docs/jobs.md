@@ -21,6 +21,7 @@ with its report.
 | `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake             |
 | `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days   |
 | `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since       |
+| `/api/cron/factory`           | every 5 minutes        | 120 s | One step of the loop of the factory, once that is on     |
 | `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm         |
 | `/api/cron/underlying-values` | at 26 and 56 past      | 800 s | Saves the prices of Kalshi's other underlyings           |
 
@@ -72,6 +73,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   | scores            | something went wrong before a single strategy or setup was tested                                |
   | watch             | a sign could not be fed, also when others were                                                   |
   | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
+  | factory           | its ledger is missing or is not the one that was copied, or others were faster each time         |
   | underlying-values | something went wrong and not one chart with prices came                                          |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
@@ -669,6 +671,13 @@ what a candidate is, what a round is and what an earned place shows.
 - **A rule that skips news** takes rounds from the first day on whose calendar was kept
   (`no_calendar`). A day from before that never gets one.
 
+## The factory's job
+
+`runFactory` in `packages/live/src/jobs/factory.ts`. `docs/factory.md` says what it does. Until
+`factory_set` turns the factory on, a run reads that one setting and ends. A run first checks the ledger
+against its last daily copy and copies the days that are over. Then it takes one step of the loop. Two runs at once
+do no harm: the second one finds the rows of the first and decides again.
+
 ## The shepherd's job
 
 `runShepherd` in `apps/web/server/shepherd/job.ts`. It wakes the shepherd, the agent that looks
@@ -1020,7 +1029,7 @@ interface JobsHealth {
 ```
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
-  (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
+  (news), 30 minutes (record), an hour (history, factory), two and a half hours (pack) or three
   hours (archive, books, bot-records, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
@@ -1043,6 +1052,7 @@ interface JobsHealth {
   has learned nothing by itself for six hours, and the nights job when the server has made two
   nights in a row (`standInFrom`). One night proves nothing, because the job cannot make it
   again.
+- The factory is late as well when it is on and stands still (`factoryProblems` in `factory-loop/settings.ts`).
 - The watch is late as well when a gap sign is silent for a reason that no run notices
   (`silentSigns` in `jobs/health.ts`). A saved day that it has not taken ended more than
   four days ago, while its dataset is not behind: time and no count of days, because the
@@ -1153,6 +1163,9 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `agent/<userId>/shepherd/state.json`        | shepherd                 | `ShepherdState`: the reasons that are over, the wake that is open, and why the last one ended badly                                              |
 | `agent/<userId>/shepherd/wakes/<name>.json` | shepherd                 | `ShepherdWake`: why it woke, what it knew and asked, its report and its cost. The newest name comes first. Never removed                         |
 | `jobs/leases/shepherd.json`                 | shepherd                 | `{ holder, until }`: which run is awake right now                                                                                                |
+| `factory/settings.json`                     | `factory_set`            | `FactorySettings`: whether the factory is on, its workers and what it may spend                                                                  |
+| `factory/status.json`                       | factory                  | `FactoryStatus`: what the last run found wrong with the factory as a whole                                                                       |
+| `factory/ledger/<day>.json`                 | factory                  | `{ day, rows, links }`: the rows of the factory's ledger of one UTC day. Made once and never written again                                       |
 
 Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.

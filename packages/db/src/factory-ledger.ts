@@ -270,7 +270,11 @@ export const listLinks = async (
 }
 
 /** The ids of these that the ledger has: a link may only point at one of them, or at an address. */
-export const knownIds = async (
+export const knownIds = (
   db: Db,
   ids: readonly string[]
-): Promise<Set<string>> => new Set((await revsOf(db, ids)).keys())
+): Promise<Set<string> | NoFactoryLedger> =>
+  unlessMissing(
+    revsOf(db, ids).then((revs) => new Set(revs.keys())),
+    NO_FACTORY_LEDGER
+  )

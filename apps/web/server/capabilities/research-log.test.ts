@@ -22,6 +22,8 @@ const A_BOT = "changes a bot, and the log shows it whole"
 const A_SETTING = "changes a setting, and the log shows it whole"
 const A_SESSION = "names a session by its title, and holds nothing of it"
 const AN_ISSUE = "writes a text to GitHub, and no command of the Lab"
+const A_FACTORY =
+  "belongs to the ledger of the factory, where nothing is kept from agents but under a seal"
 const A_RULE = "is about a rule for a test, and no command of the Lab"
 /** The changes without a line in `RESEARCH_LOG`, each with the reason. `experiment` of `why.ts` is only the id that led to one. */
 const WITHOUT_LINE: Readonly<Record<string, string>> = {
@@ -45,6 +47,10 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   settings_save: A_SETTING,
   agent_settings_save: A_SETTING,
   gap_scan_switch: A_SETTING,
+  factory_set: A_SETTING,
+  factory_take: A_FACTORY,
+  factory_report: A_FACTORY,
+  factory_write: A_FACTORY,
   job_run: "names a job and nothing else",
   rule_commit: A_RULE,
   rule_delete: A_RULE,

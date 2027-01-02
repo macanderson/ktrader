@@ -388,6 +388,14 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
   strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
   gap_scan_switch: [{ isOn: true }, null],
+  factory_set: [{ isOn: true }, null],
+  // `factory.test.ts` has a database for them.
+  factory_take: [{}, /No database/],
+  factory_report: [
+    { id: "test:a", how: "done", cost: 0, usage: 0 },
+    /No database/,
+  ],
+  factory_write: [{ lines: [{}] }, /No database/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {
