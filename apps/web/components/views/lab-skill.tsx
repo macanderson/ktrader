@@ -1,4 +1,9 @@
-import type { SkillLine } from "@ktrader/core/learning/skill"
+import {
+  EVERYTHING,
+  FEWEST_DAYS,
+  type SkillLine,
+} from "@ktrader/core/learning/skill"
+import { MIN_LOSSES } from "@ktrader/core/sim/stats"
 import type { SkillRead } from "@ktrader/live/odds-skill"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
@@ -42,7 +47,10 @@ export function Skill({ skill }: { skill: SkillRead | null }) {
             Better by is the difference of the two errors. To be sure of a line
             it has to be further from zero than the number beside it. That
             number is larger than for a single question, because 21 parts are
-            looked at and one of them would look good by luck.
+            looked at and one of them would look good by luck. It is larger
+            still with few days. There is none yet with fewer than {FEWEST_DAYS}{" "}
+            days, or while fewer than {MIN_LOSSES} results went against the
+            likelier side.
           </p>
           <p>
             Likely is the same difference with part of the luck taken out: it
@@ -65,6 +73,8 @@ export function Skill({ skill }: { skill: SkillRead | null }) {
               : `${days.count} days, ${utcDate(Date.parse(days.from))} to ${utcDate(Date.parse(days.to))}.`}
             {skill.unsettled > 0 &&
               ` Left out without a result: ${skill.unsettled.toLocaleString("en-US")}.`}
+            {skill.sealedAfter !== null &&
+              ` Without Bitcoin contracts of 15 minutes or less from ${utcDate(skill.sealedAfter)} on, until the January test has its result.`}
           </p>
           <SkillTable lines={skill.lines} />
         </div>
@@ -99,12 +109,12 @@ function SkillTable({ lines }: { lines: readonly SkillLine[] }) {
         {
           head: "Better by",
           numeric: true,
-          cell: ({ skill, bar, margin }) => (
+          cell: ({ id, skill, bar, margin }) => (
             <>
               {number(skill, true)}
               {skill !== null && (
                 <span className="block text-xs text-muted-foreground">
-                  ± {number(bar ?? margin)}
+                  ± {number(id === EVERYTHING ? margin : bar)}
                 </span>
               )}
             </>

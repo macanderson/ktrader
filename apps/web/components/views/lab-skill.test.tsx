@@ -30,6 +30,7 @@ describe("where the odds are better", () => {
   it("shows all 21 parts, each with what it needs to be sure and what it is called", () => {
     const page = html({
       ...{ lines: skillBoard(days), version: "engine-1", unsettled: 3 },
+      sealedAfter: null,
       days: { from: "2026-10-01", to: "2026-10-20", count: 20 },
     })
     expect(page).toContain("20 days, Oct 1, 2026 to Oct 20, 2026.")
@@ -40,10 +41,32 @@ describe("where the odds are better", () => {
     expect(rowOf(page, "ETH")).toMatch(/–.*No results/)
   })
 
+  it("says that the contracts of the January test are left out, and only where they are", () => {
+    const shown = (sealedAfter: number | null) =>
+      html({
+        ...{ lines: skillBoard(days), version: "engine-1", unsettled: 0 },
+        days: { from: "2026-12-01", to: "2026-12-28", count: 20 },
+        sealedAfter,
+      })
+    expect(shown(Date.UTC(2026, 11, 6))).toContain(
+      "Without Bitcoin contracts of 15 minutes or less from Dec 6, 2026 on"
+    )
+    expect(shown(null)).not.toContain("Without Bitcoin contracts")
+  })
+
+  it("shows no number to be sure by where nobody can say one, and not the smaller one of a single question", () => {
+    const page = html({
+      ...{ lines: skillBoard(days.slice(0, 3)), version: "engine-1" },
+      ...{ unsettled: 0, sealedAfter: null },
+      days: { from: "2026-10-01", to: "2026-10-03", count: 3 },
+    })
+    expect(rowOf(page, "1 to 2 minutes")).toMatch(/\+0\.0\d+ *± *–.*Unclear/)
+  })
+
   it("says what to wait for when nothing was scored, or when it could not be read", () => {
     const nothing: SkillRead = {
       ...{ lines: skillBoard([]), version: "engine-1" },
-      ...{ days: null, unsettled: 0 },
+      ...{ days: null, unsettled: 0, sealedAfter: null },
     }
     for (const page of [html(nothing), html(null)])
       expect(page).toContain("No whole day yet")

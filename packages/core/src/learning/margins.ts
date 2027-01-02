@@ -36,20 +36,26 @@ export interface Weighed {
 }
 
 /**
- * How far the average of these observations can be off with 95% certainty. Null when nobody can say.
- *
- * Observations of very different weight are worth fewer: (sum of w)² / sum of w² of them (Kish).
- * Counted as so many as there are, the margin is too narrow. The number is rounded down.
+ * How many observations of one weight these are worth. Those of very different weight are worth fewer than there are:
+ * (sum of w)² / sum of w² of them (Kish), rounded down. Counted as so many as there are, a margin is too narrow.
  */
-export function marginOf(observations: readonly Weighed[]): number | null {
-  let [total, squares, spread] = [0, 0, 0]
-  for (const { weight, off } of observations) {
+export function worthOf(weights: readonly number[]): number {
+  let [total, squares] = [0, 0]
+  for (const weight of weights) {
     total += weight
     squares += weight ** 2
+  }
+  return squares === 0 ? 0 : Math.floor(total ** 2 / squares + 1e-9)
+}
+
+/** How far the average of these observations can be off with 95% certainty, by what they are worth. Null when nobody can say. */
+export function marginOf(observations: readonly Weighed[]): number | null {
+  let [total, spread] = [0, 0]
+  for (const { weight, off } of observations) {
+    total += weight
     spread += off ** 2
   }
-  if (squares === 0) return null
-  const worth = Math.floor(total ** 2 / squares + 1e-9)
+  const worth = worthOf(observations.map(({ weight }) => weight))
   return worth < 2
     ? null
     : (errorsFor95(worth) * Math.sqrt((spread * worth) / (worth - 1))) / total

@@ -15,6 +15,8 @@ import { jsonDocument } from "@ktrader/db"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { isBoolean, isCount, isId, shape } from "@ktrader/db/check"
 
+import { SEALED_AFTER } from "./jobs/seal"
+
 const DAY = 86_400_000
 /** How many whole days the board is about. */
 export const SKILL_DAYS = 28
@@ -56,6 +58,11 @@ export interface SkillRead {
   /** The first and the last day with a result, and how many there are between them. Null while there is none. */
   days: { from: string; to: string; count: number } | null
   unsettled: number
+  /**
+   * Markets on Bitcoin's price of 15 minutes or less that closed after this moment are in none of the numbers, whoever reads
+   * them. Null when none of the days had to leave any out. A page has to say so, or "BTC" would read as all of Bitcoin.
+   */
+  sealedAfter: number | null
 }
 
 /** The newest `SKILL_DAYS` whole days that were scored. */
@@ -76,5 +83,11 @@ export async function readSkill(
     days:
       from && to ? { from: from.day, to: to.day, count: days.length } : null,
     unsettled: days.reduce((sum, one) => sum + one.unsettled, 0),
+    sealedAfter: days.some(
+      ({ day, withoutSealed }) =>
+        withoutSealed && Date.parse(day) >= SEALED_AFTER
+    )
+      ? SEALED_AFTER
+      : null,
   }
 }

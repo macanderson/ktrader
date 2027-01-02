@@ -573,11 +573,16 @@ and the 21 slices: six by price, five by time left, seven coins and three by how
   on without those that never got one, and says how many.
 - **Log loss decides.** `skill` is Kalshi's log loss less ours: above zero ours were better. The Brier score
   is split into calibration and sharpness, which say why.
-- **The bar.** Each day is one observation (`margins.ts`). With 21 slices one would look good by luck, so a
-  slice has to clear the bar for 21 tries (`tries.ts`), 3.04 standard errors, and more with few days.
+- **The bar.** Each day is one observation (`margins.ts`), and days of very different size are worth fewer
+  (`worthOf`). With 21 slices one would look good by luck, so a slice has to clear the bar for 21 tries, the same as
+  in `triesBar`: 4.1 standard errors with 28 days and 11.2 with five. There is no bar, and so no verdict, with
+  fewer than four days or while fewer than 10 events ended against the side that Kalshi's price called the likelier
+  one. Without those, bolder odds look better every day, until the first of them costs more than all days
+  brought. `skill.test.ts` sends odds that are exactly as wrong as the price through all 21.
   `pulled` moves each slice toward the whole as far as luck explains how slices differ.
 - **Sealed markets** are in no document, whoever reads it. Once the result of the January test is
-  recorded (`jobs/seal-lifted.ts`), the days that were made without them are made again.
+  recorded (`jobs/seal-lifted.ts`), the days that were made without them are made again. Until then the page and
+  `lab_read` say so: `SkillRead.sealedAfter`.
 
 `readSkill` in `../odds-skill.ts` adds up the newest 28 days for the Odds tab of the Lab and `lab_read`.
 

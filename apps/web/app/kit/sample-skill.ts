@@ -42,6 +42,7 @@ export function sampleSkill(): SkillRead {
   })
   return {
     ...{ lines: skillBoard(days), version: "sample", unsettled: 0 },
+    sealedAfter: null,
     days: { from: "2026-10-01", to: "2026-10-21", count: DAYS },
   }
 }

@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest"
 
+import { MODELLED_COINS } from "../pricing/volatility-coins"
+import { neededT } from "../sim/stats"
 import { createRandom } from "../testing/random"
 import { errorsForTries } from "../tries"
 import { errorsFor95 } from "./margins"
 import { logLoss } from "./odds"
 import {
   EVERYTHING,
+  FEWEST_DAYS,
   skillBoard,
   skillDay,
   skillDayOf,
@@ -99,12 +102,12 @@ describe("a day", () => {
 function madeUp(
   count: number,
   ours: (truth: number, kalshi: number) => number,
-  { seed = 7, coin = "BTC" } = {}
+  { seed = 7, coin = "BTC", events = 200 } = {}
 ) {
   const random = createRandom(seed)
   return Array.from({ length: count }, (_, n) => {
     const closeTs = FIRST + n * DAY + DAY / 2
-    const rows = Array.from({ length: 200 }, (_, event): SkillRow => {
+    const rows = Array.from({ length: events }, (_, event): SkillRow => {
       const truth = 0.05 + 0.9 * random.uniform()
       const kalshi = Math.min(
         0.98,
@@ -114,6 +117,55 @@ function madeUp(
         ...{ event: `${n}-${event}`, coin, closeTs, ts: closeTs - 3 * MINUTE },
         ...{ ours: ours(truth, kalshi), kalshi, liveliness: 1 },
         won: random.uniform() < truth ? 1 : 0,
+      }
+    })
+    return { day: skillDayOf(closeTs), sums: skillDay(rows) }
+  })
+}
+
+/** How much log loss odds cost on average above the truth. */
+const costOf = (truth: number, odds: number): number =>
+  truth * Math.log(truth / odds) +
+  (1 - truth) * Math.log((1 - truth) / (1 - odds))
+
+/** The odds on the other side of the truth that cost as much as these. */
+function twinOf(truth: number, odds: number): number {
+  const cost = costOf(truth, odds)
+  let [near, far] = [truth, odds < truth ? 1 : 0]
+  for (let step = 0; step < 40; step++) {
+    const middle = (near + far) / 2
+    if (costOf(truth, middle) > cost) far = middle
+    else near = middle
+  }
+  return near
+}
+
+/** Days on which our odds and Kalshi's are as good as each other in every slice, though never the same. */
+function asWrong(
+  seed: number,
+  about: { days: number; isUneven: boolean; isBolder: boolean }
+) {
+  const random = createRandom(1_000 + seed)
+  return Array.from({ length: about.days }, (_, n) => {
+    const closeTs = FIRST + n * DAY + DAY / 2
+    const count = !about.isUneven ? 168 : n % 4 === 0 ? 336 : 21
+    const rows = Array.from({ length: count }, (_, event): SkillRow => {
+      const likelier =
+        random.uniform() < 0.5
+          ? 0.5 + 0.49 * random.uniform()
+          : 0.998 - 0.1 * random.uniform() ** 2
+      const isAbove = about.isBolder || random.uniform() < 0.5
+      const off = (1 - likelier) * (0.05 + 0.4 * random.uniform())
+      const truth = likelier + (isAbove ? off : -off)
+      const isTurned = random.uniform() < 0.5
+      const of = (odds: number): number => (isTurned ? 1 - odds : odds)
+      return {
+        ...{ event: `${n}-${event}`, closeTs },
+        coin: MODELLED_COINS[Math.floor(random.uniform() * 7)] ?? null,
+        ts: closeTs - 1 - 20 * MINUTE * random.uniform(),
+        ...{ ours: of(twinOf(truth, likelier)), kalshi: of(likelier) },
+        liveliness: 0.3 + 1.7 * random.uniform(),
+        won: random.uniform() < truth !== isTurned ? 1 : 0,
       }
     })
     return { day: skillDayOf(closeTs), sums: skillDay(rows) }
@@ -159,17 +211,76 @@ describe("the board", () => {
     expect(line).toMatchObject({ skill: 0, margin: 0, verdict: "unclear" })
   })
 
-  it("asks more of a slice than of the whole, because 21 are looked at", () => {
-    const days = madeUp(400, (truth) => truth)
-    const line = lineOf(days, "coin_BTC")
-    expect((line.bar ?? 0) / (line.margin ?? 1)).toBeCloseTo(
-      errorsForTries(21) / errorsForTries(1),
-      12
-    )
-    // With many days that is the 3.04 standard errors of 21 tries.
-    const error = (line.margin ?? 0) / errorsFor95(400)
-    expect((line.bar ?? 0) / error).toBeCloseTo(3.04, 1)
-    expect(lineOf(days, EVERYTHING).bar).toBeNull()
+  it("asks more of a slice than of the whole, because 21 are looked at, and far more with few days", () => {
+    for (const count of [FEWEST_DAYS, 7, 28, 400]) {
+      const days = madeUp(count, (truth) => truth)
+      const { bar, margin } = lineOf(days, "coin_BTC")
+      // Every day has as many events, so each is worth a day.
+      const error = (margin ?? 0) / errorsFor95(count)
+      expect((bar ?? 0) / error).toBeCloseTo(
+        Math.max(errorsForTries(21), neededT(21, count)),
+        8
+      )
+      expect(lineOf(days, EVERYTHING).bar).toBeNull()
+    }
+  })
+
+  it("says nothing of a slice with too few days, also when one day has nearly all of its events", () => {
+    const few = madeUp(FEWEST_DAYS - 1, (truth) => truth)
+    expect(lineOf(few, "coin_BTC")).toMatchObject({
+      ...{ bar: null, verdict: "unclear", days: FEWEST_DAYS - 1 },
+    })
+    const uneven = [
+      ...madeUp(1, (truth) => truth, { events: 2_000 }),
+      ...madeUp(20, (truth) => truth, { events: 4 }).slice(1),
+    ]
+    expect(lineOf(uneven, "coin_BTC")).toMatchObject({
+      ...{ margin: null, bar: null, verdict: "unclear", days: 20 },
+    })
+  })
+
+  it("does not call bolder odds better while nearly nothing ended against the likelier side", () => {
+    const days = (upsets: number) =>
+      Array.from({ length: 20 }, (_, n) => {
+        const closeTs = FIRST + n * DAY + DAY / 2
+        const rows = Array.from({ length: 100 }, (_, event) =>
+          row({
+            ...{ event: `${n}-${event}`, closeTs, ts: closeTs - MINUTE },
+            ...{ kalshi: 0.992, ours: 0.995 - 0.0001 * (n % 3) },
+            won: event === 0 && n < upsets ? 0 : 1,
+          })
+        )
+        return { day: skillDayOf(closeTs), sums: skillDay(rows) }
+      })
+    const none = lineOf(days(0), "price_99_100")
+    // By the days alone nobody could be surer.
+    expect(none.skill).toBeGreaterThan(20 * (none.margin ?? Infinity))
+    expect(none).toMatchObject({ bar: null, verdict: "unclear" })
+    expect(lineOf(days(9), "price_99_100").bar).toBeNull()
+    expect(lineOf(days(10), "price_99_100").bar).not.toBeNull()
+  })
+
+  // Counted in runs and not in slices: whoever reads the table sees all 21 at once.
+  it.each([
+    ["few days", { days: 5, isUneven: false, isBolder: false }],
+    [
+      "few days, each time the bolder odds",
+      { days: 7, isUneven: false, isBolder: true },
+    ],
+    [
+      "a few large days among small ones",
+      { days: 10, isUneven: true, isBolder: false },
+    ],
+    ["four weeks of both", { days: 28, isUneven: true, isBolder: true }],
+  ])("finds nothing in odds that are as wrong as the price: %s", (_, about) => {
+    const runs = 60
+    const wrong = Array.from({ length: runs }, (_, seed) =>
+      skillBoard(asWrong(seed, about)).some(
+        ({ id, verdict }) =>
+          id !== EVERYTHING && (verdict === "better" || verdict === "worse")
+      )
+    ).filter(Boolean).length
+    expect(wrong / runs).toBeLessThanOrEqual(0.05)
   })
 
   it("has no margin and no verdict after a single day", () => {

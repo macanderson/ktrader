@@ -595,7 +595,7 @@ export const CAPABILITIES = {
   lab_read: capability({
     title: "Read the odds of the Lab",
     description:
-      "What the Odds tab of the Lab shows: the score of every source of odds, how much weight past results give to ktrader's own, and under whereOurOddsAreBetter how ours did against Kalshi's price on the newest 28 whole days, for everything and 21 fixed slices. skill is Kalshi's log loss less ours, so above 0 ours were better. bar is how far from 0 it has to be with 21 looked at, and pulled is skill with part of the luck taken out.",
+      "What the Odds tab of the Lab shows: the score of every source of odds, how much weight past results give to ktrader's own, and under whereOurOddsAreBetter how ours did against Kalshi's price on the newest 28 whole days, for everything and 21 fixed slices. skill is Kalshi's log loss less ours, so above 0 ours were better. bar is how far from 0 it has to be with 21 looked at, more with few days, and null while there are too few days or too few results against the likelier side to say. pulled is skill with part of the luck taken out.",
     needs: "system",
     effect: "read",
     input: nothing,

@@ -196,7 +196,10 @@ export const recordReaders: Pick<
           newest: newest && { day: at(newest.ts), parts: newest.trust },
         }
       }),
-      whereOurOddsAreBetter: skill,
+      whereOurOddsAreBetter: skill && {
+        ...skill,
+        sealedAfter: skill.sealedAfter && at(skill.sealedAfter),
+      },
       sealedUntil: held && at(held.until),
       ...sealedNote(),
       problems,

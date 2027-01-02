@@ -9,8 +9,9 @@
  * One event counts as one result, however many rows are about it, and one day as one observation (`margins.ts`).
  */
 import { MODELLED_COINS } from "../pricing/volatility-coins"
+import { MIN_LOSSES, neededT } from "../sim/stats"
 import { errorsForTries } from "../tries"
-import { averageByDay, errorsFor95 } from "./margins"
+import { averageByDay, errorsFor95, worthOf } from "./margins"
 import { logLoss } from "./odds"
 
 /** What was known of a contract at one moment, with its result. */
@@ -202,9 +203,12 @@ export interface SkillLine {
   kalshi: SourceScore | null
   /** Kalshi's log loss less ours: above 0 our odds were the better ones. Null without a row. */
   skill: number | null
-  /** How far `skill` can be off with 95% certainty. Null with fewer than two days. */
+  /** How far `skill` can be off with 95% certainty. Null with fewer than two days, counted by what they are worth (`worthOf`). */
   margin: number | null
-  /** How far from 0 it has to be, because 21 slices are looked at. Null with fewer than two days, and for `EVERYTHING`, which is one look. */
+  /**
+   * How far from 0 it has to be, because 21 slices are looked at. Null for `EVERYTHING`, which is one look, and where nobody
+   * can say yet: `saysEnough`.
+   */
   bar: number | null
   /** `skill`, moved toward that of all slices as far as luck explains how they differ. Null without a row. */
   pulled: number | null
@@ -240,6 +244,25 @@ const scoreOf = (sums: readonly SourceSums[]): SourceScore => {
   }
 }
 
+/** With fewer days than this their spread can be small by luck, and no bar makes up for that: below it `neededT` rises no further. */
+export const FEWEST_DAYS = 4
+
+/** Events that ended against the side that Kalshi's price called the likelier one. */
+const upsetsIn = ({ bins }: SourceSums): number =>
+  bins.reduce(
+    (sum, [weight, , wins], at) =>
+      sum + ((SKILL_BINS[at] ?? 0) < 0.5 ? wins : weight - wins),
+    0
+  )
+
+/**
+ * Whether a slice has enough behind it for a verdict. Without upsets it has not: bolder odds then look better every day by
+ * about the same, so the days hardly differ, and nobody has seen yet what one upset costs.
+ */
+const saysEnough = (worth: number, kalshi: readonly SourceSums[]): boolean =>
+  worth >= FEWEST_DAYS &&
+  kalshi.reduce((sum, one) => sum + upsetsIn(one), 0) >= MIN_LOSSES
+
 interface Measured {
   line: SkillLine
   error: number
@@ -273,16 +296,21 @@ function measure(
       value: (kalshi.logLoss - ours.logLoss) / events,
     }))
   )
-  const isKnown = Number.isFinite(error)
-  const margin = isKnown ? errorsFor95(found.length) * error : null
-  // With few days nobody knows well how much days differ. The bar grows by as much as the margin does.
-  const bar =
-    margin === null || id === EVERYTHING
-      ? null
-      : (margin * errorsForTries(SLICES.length)) / errorsForTries(1)
-  const needed = id === EVERYTHING ? margin : bar
+  // A day with hundreds of events beside days with a few is worth hardly more than that one day.
+  const worth = worthOf(found.map(({ events }) => events))
+  const margin = worth < 2 ? null : errorsFor95(worth) * error
+  // The higher of both, as in `triesBar`. With few days that is `neededT`.
+  const ofTries =
+    Math.max(errorsForTries(SLICES.length), neededT(SLICES.length, worth)) *
+    error
+  const isEnough = saysEnough(
+    worth,
+    found.map(({ kalshi }) => kalshi)
+  )
+  const bar = isEnough && id !== EVERYTHING ? ofTries : null
+  const needed = isEnough ? (bar ?? margin) : null
   return {
-    error,
+    error: worth < 2 ? Infinity : error,
     line: {
       ...about,
       ours: scoreOf(found.map(({ ours }) => ours)),
