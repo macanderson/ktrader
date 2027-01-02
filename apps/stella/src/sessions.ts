@@ -51,7 +51,9 @@ export interface Tools {
 export class Refusal extends Error {
   constructor(
     readonly status: number,
-    message: string
+    message: string,
+    /** A code for a program that reads it. */
+    readonly reason?: string
   ) {
     super(message)
   }

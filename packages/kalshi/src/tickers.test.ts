@@ -10,6 +10,7 @@ import {
   nextWindow,
   parseEvent,
   parseMarket,
+  strikeInTicker,
   windowsAround,
 } from "./tickers"
 
@@ -151,6 +152,23 @@ describe("reading and writing tickers", () => {
     expect(() => formatEvent("KXETHD", at("2027-01-05T20:15:00Z"))).toThrow(
       RangeError
     )
+  })
+})
+
+describe("strikeInTicker", () => {
+  it("is the level of an hourly contract, which pays only above it", () => {
+    expect(strikeInTicker("KXBTCD-26DEC2715-T50199.99")).toEqual({
+      floor: 50_199.99,
+      cap: null,
+      floorInclusive: false,
+    })
+  })
+
+  it("is nothing where the ticker names no edge", () => {
+    expect(strikeInTicker("KXBTC15M-26DEC271530-30")).toBeNull()
+    expect(strikeInTicker("KXBTC-26DEC2715-B50150")).toBeNull()
+    expect(strikeInTicker("KXBTC-26DEC2715-T39200")).toBeNull()
+    expect(strikeInTicker("SOMETHING-ELSE")).toBeNull()
   })
 })
 

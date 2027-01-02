@@ -97,16 +97,17 @@ it("asks the guard of agents where a change comes in", () => {
 })
 
 it("refuses programs and other sites where the owner writes to the agent", () => {
-  const file = "apps/web/app/api/agent/turn/route.ts"
-  const text = texts.get(file) ?? ""
-  expect(text).toContain('senderOf(request.headers) !== "this_site"')
-  expect(text).not.toContain("programs:")
+  for (const name of ["message", "stop"]) {
+    const text = texts.get(`apps/web/app/api/agent/${name}/route.ts`) ?? ""
+    expect(text).toContain('senderOf(request.headers) !== "this_site"')
+    expect(text).not.toContain("programs:")
+  }
 })
 
 it("writes down whatever a bot is told", () => {
   for (const { name, effect } of listAll())
     if (name.startsWith("bot_") && effect === "read")
       expect(name).toMatch(
-        /^bot_(status|history|report|activity|ledger|delays|capture|review)$/
+        /^bot_(status|history|report|activity|ledger|positions|delays|capture|review)$/
       )
 })

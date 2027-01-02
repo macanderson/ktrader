@@ -1,6 +1,7 @@
 import type { BookSide, Fill, Order, OrderRequest } from "@ktrader/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createBudget } from "./budget"
 import { upDownOf } from "./coins"
 import { KalshiGateway } from "./gateway"
 import type { GatewayOptions } from "./gateway"
@@ -910,6 +911,72 @@ describe("placing", () => {
     gateway.stop()
     expect((await ask("late")).error).toBe("The gateway is not running.")
     await expect(gateway.resume()).rejects.toThrow("not running")
+  })
+})
+
+describe("the place in the line", () => {
+  const QUEUE = "GET /portfolio/orders/"
+  const asked = ({ requests }: MockExchange) =>
+    requests.filter(({ call }) => call.endsWith("/queue_position")).length
+
+  it("is what Kalshi says, in its own words, also of an order that is over", async () => {
+    const { gateway, request } = await setUp()
+    const order = await gateway.place(request())
+    const position = {
+      ...{ position: "10.00", error: null },
+      ...{ reach: "answered", isLimited: false },
+    }
+    expect(await gateway.queuePositionOf(order.orderId ?? "")).toEqual(position)
+    await gateway.cancel(order)
+    expect(await gateway.queuePositionOf(order.orderId ?? "")).toEqual(position)
+  })
+
+  it("is null with a reason when Kalshi has none, and never a zero", async () => {
+    const { gateway, exchange, request } = await setUp()
+    const missing = async () => {
+      const { orderId } = await gateway.place(request({ postOnly: true }))
+      return gateway.queuePositionOf(orderId ?? "")
+    }
+    expect(await gateway.queuePositionOf("unknown")).toEqual({
+      position: null,
+      error: "404 not_found",
+      reach: "answered",
+      isLimited: false,
+    })
+    exchange.trouble(QUEUE, { kind: "answer wrong", status: 200, body: {} })
+    expect(await missing()).toMatchObject({
+      position: null,
+      error: "The answer has no queue position.",
+    })
+    exchange.trouble(QUEUE, { kind: "request lost" })
+    expect(await missing()).toMatchObject({
+      position: null,
+      error: "The connection to Kalshi failed.",
+      reach: "sent",
+    })
+    exchange.trouble(QUEUE, { kind: "refused", status: 429, code: "too_many" })
+    expect(await missing()).toEqual({
+      position: null,
+      error: "429 too_many",
+      reach: "answered",
+      isLimited: true,
+    })
+    // From then on the next ones stay back until the budget has filled up again.
+    expect((await missing()).error).toBe("Not asked: the rate limit is near.")
+  })
+
+  it("is not asked for while the reads of trading need the rate limit, and is asked once at most", async () => {
+    const budget = createBudget({ capacity: 155, perSecond: 1 })
+    const { gateway, exchange, request } = await setUp({}, { budget })
+    const { orderId } = await gateway.place(request())
+    const before = asked(exchange)
+    expect(await gateway.queuePositionOf(orderId ?? "")).toEqual({
+      position: null,
+      error: "Not asked: the rate limit is near.",
+      reach: "kept",
+      isLimited: true,
+    })
+    expect(asked(exchange)).toBe(before)
   })
 })
 

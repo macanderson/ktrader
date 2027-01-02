@@ -3,6 +3,7 @@
  * when a webhook is set, there as JSON. The line is checked first. It must
  * never carry a key, a webhook address or anything about a market.
  */
+import { readFileSync } from "node:fs"
 import { appendFile, mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -33,6 +34,7 @@ export interface Sent {
   posted: boolean | null
 }
 
+const LATEST = "nightly.txt"
 const TRIES = 3
 const TIMEOUT = 10 * SECOND
 /** A market's ticker, such as KXBTC15M-26DEC281515-15. A family's name alone is fine. */
@@ -57,6 +59,19 @@ export const bodyFor = (line: string, topic: string | null): object =>
     ? { text: line }
     : { topic, title: "ktrader recorder", message: line }
 
+/** The line of the last check and its day, so that a restart does not forget them. Null when there is none. */
+export function readNightlyLine(
+  statusDir: string
+): { day: string; line: string } | null {
+  try {
+    const line = readFileSync(join(statusDir, LATEST), "utf8").trimEnd()
+    const day = /^ktrader recorder (\d{4}-\d\d-\d\d): /.exec(line)?.[1]
+    return day === undefined ? null : { day, line }
+  } catch {
+    return null
+  }
+}
+
 export async function sendLine(
   text: string,
   options: NotifyOptions
@@ -71,7 +86,7 @@ export async function sendLine(
       : "ktrader recorder: the nightly check ran, but its line could not be sent safely. Read the report next to the day's files."
 
   await mkdir(statusDir, { recursive: true })
-  const latest = join(statusDir, "nightly.txt")
+  const latest = join(statusDir, LATEST)
   await writeFile(`${latest}.tmp`, `${line}\n`)
   await rename(`${latest}.tmp`, latest)
   await appendFile(

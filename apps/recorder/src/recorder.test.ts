@@ -161,6 +161,7 @@ async function run(
       indexIds: { BTC: "BRTI" },
       flushMs: 20,
       minFreeBytes: 1_024 * MB,
+      lowFreeBytes: 20_480 * MB,
       verifyMs: 0,
       listMs: 5 * MINUTE,
       nightlyUtcHour: 6,
@@ -464,7 +465,12 @@ describe("the recorder as a whole", () => {
     }
     test.clock.jump(MINUTE)
     await until(async () => (await report()) !== null, "the first report")
-    expect(await report()).toMatchObject({ recording: true, secondCopy: true })
+    // Nothing was recorded before this test began, and nothing else was either.
+    expect(await report()).toMatchObject({
+      recording: true,
+      secondCopy: true,
+      hours: STREAMS.map((stream) => ({ stream, stored: 0 })),
+    })
     expect(await test.primary.read(SERVER_HEALTH)).toBeNull()
     // A store that is down does not disturb the recording.
     store.down = true
@@ -625,6 +631,22 @@ describe("health", () => {
       await new Promise((resolve) => setTimeout(resolve, 100))
       return logged(test, "info: Everything is being recorded again.")
     }, "the all-clear in the log")
+  })
+
+  it("warns when the disk gets full, which is no problem yet, so that an update is not taken back for it", async () => {
+    const test = await run()
+    await flowing(test)
+    expect(test.recorder.health().warnings).toEqual([])
+    test.disk.free = 10_000 * MB
+    await until(() => {
+      test.clock.jump(6_000)
+      return logged(test, "warn: The disk is getting full: less than 10 GB ")
+    }, "the warning")
+    const { recording, problems, warnings } = test.recorder.health()
+    expect(recording).toBe(true)
+    expect(warnings).toEqual([expect.stringContaining("stops at 1 GB")])
+    // `comes_up` in deploy/aws/ktrader-recorder.sh takes an update back for a problem.
+    expect(problems.join(" ")).not.toContain("disk")
   })
 
   it("says which exchange sends no prices", async () => {
@@ -1087,6 +1109,11 @@ describe("the nightly check", () => {
     test.clock.jump(2 * HOUR)
     await new Promise((resolve) => setTimeout(resolve, 400))
     expect(test.posted).toHaveLength(1)
+
+    // A restart, as after every update, does not forget the line.
+    await test.recorder.stop("it was told to with SIGTERM")
+    const next = await test.again()
+    expect(next.health().nightly).toEqual({ day: "2027-01-05", line })
   }, 60_000)
 
   it("does not run before the first day of recording is over", async () => {
@@ -1151,6 +1178,7 @@ describe("exchanges this project may not use", () => {
           indexIds: { BTC: "BRTI" },
           flushMs: 20,
           minFreeBytes: MB,
+          lowFreeBytes: MB,
           verifyMs: 0,
           listMs: 5 * MINUTE,
           nightlyUtcHour: 6,

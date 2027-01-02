@@ -228,6 +228,9 @@ const isRuleState = shape<RuleState>({
   ),
   realized: isInteger,
   canceled: recordOf(isMoment),
+  // Only a rule with a pace has these. An older bot reads past them.
+  lineTurn: orMissing(isMoment),
+  recent: orMissing(listOf(isMoment)),
 })
 
 const isSpec = shape<MarketSpec>({

@@ -1,25 +1,33 @@
 /** What the panel asks of the server. Every failure comes back as a sentence for the owner. */
-import { readEvents } from "@ktrader/agent/sse"
+import { ownerFetch } from "../owner/leave"
 
-import type { TurnAsked, TurnSent } from "./conversation"
 import type {
   AgentSettingsAsked,
   AgentSettingsShown,
   TestShown,
 } from "./provider"
 
-const TURN = "/api/agent/turn"
 const SETTINGS = "/api/agent/settings"
 const UNREACHABLE =
   "ktrader's server did not answer. Check your connection and try again."
 
-export class AgentProblem extends Error {}
+export class AgentProblem extends Error {
+  constructor(
+    message: string,
+    /** Null when no answer came. */
+    readonly status: number | null = null,
+    /** The word of ktrader's own refusal. Null when something else answered. */
+    readonly reason: string | null = null
+  ) {
+    super(message)
+  }
+}
 
 /** The answer, or an error with the sentence that the server gave. */
-async function ask(path: string, init: RequestInit): Promise<Response> {
+export async function ask(path: string, init: RequestInit): Promise<Response> {
   let answer: Response
   try {
-    answer = await fetch(path, init)
+    answer = await ownerFetch(path, init)
   } catch (error) {
     if (init.signal?.aborted) throw error
     throw new AgentProblem(UNREACHABLE)
@@ -27,13 +35,19 @@ async function ask(path: string, init: RequestInit): Promise<Response> {
   if (answer.ok) return answer
   const body = (await answer.json().catch(() => null)) as {
     error?: unknown
+    reason?: unknown
   } | null
   throw new AgentProblem(
-    typeof body?.error === "string" ? body.error : UNREACHABLE
+    typeof body?.error === "string" ? body.error : UNREACHABLE,
+    answer.status,
+    typeof body?.reason === "string" ? body.reason : null
   )
 }
 
-const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
+export const post = (
+  body: unknown,
+  signal?: AbortSignal
+): RequestInit & { body: string } => ({
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
@@ -73,27 +87,3 @@ export const testAgentKey = (id: string): Promise<TestShown> =>
   answerOf(
     ask(SETTINGS, post({ kind: "test", id } satisfies AgentSettingsAsked))
   )
-
-/** Sends a message and hands on what comes back, as it comes. */
-export async function sendMessage(
-  asked: TurnAsked,
-  receive: (sent: TurnSent) => void,
-  signal: AbortSignal
-): Promise<void> {
-  const answer = await ask(TURN, post(asked, signal))
-  let hasEnded = false
-  if (answer.body)
-    try {
-      for await (const { data } of readEvents(answer.body)) {
-        const sent = JSON.parse(data) as TurnSent
-        hasEnded = sent.type === "end"
-        receive(sent)
-      }
-    } catch (error) {
-      if (signal.aborted) throw error
-    }
-  if (!hasEnded)
-    throw new AgentProblem(
-      "The connection ended in the middle of the answer. Send the message again."
-    )
-}

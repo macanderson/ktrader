@@ -7,6 +7,7 @@
  * here: `parity-odds.test.ts` compares those, and says what no test here proves.
  */
 import { DOLLAR } from "@ktrader/core"
+import { followsChanges } from "@ktrader/core/rule"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
@@ -32,10 +33,12 @@ const EVERY_MINUTE = versionOf("learned-odds@2").rule
  * others: those that may buy at any moment, and those that wait at the bid first.
  */
 // `above-98.test.ts` holds the one that buys above 98¢: on these days nothing costs that much.
-// `parity-ladder.test.ts` holds the one that trades whole hours.
+// `parity-ladder.test.ts` holds the one that trades whole hours. A rule that follows every change has
+// no backtest to agree with: the history has one price a minute (`barsProblem` in `sim/backtest.ts`).
 const inTurns = STRATEGY_VERSIONS.filter(
-  ({ rule: { every, order, filters } }) =>
+  ({ rule: { every, order, filters, ...rule } }) =>
     every !== undefined &&
+    !followsChanges(rule) &&
     order.kind === "take" &&
     order.bidFirst === undefined &&
     filters.price.min <= 80

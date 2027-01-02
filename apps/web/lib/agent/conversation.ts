@@ -1,6 +1,7 @@
 /**
  * What the panel and the server say to each other. Types and checks only, so this file is
- * at home on both sides. The conversation itself lives in the browser and is sent along.
+ * at home on both sides. The conversation is kept on the server (`server/agent/chats.ts`), and a
+ * page follows it.
  */
 import { type Effort, isEffort, isModelName } from "@ktrader/agent/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
@@ -16,13 +17,26 @@ export interface TurnAsked {
   /** Made up by the browser when the conversation begins. */
   conversation: string
   message: string
-  /** What was said before, oldest first. */
+  /** What was said before, oldest first. From a page it counts only for a conversation that the server does not have yet. */
   history: Said[]
   /** Picked below the message, which only Anthropic's API offers. Left out: what the settings say. */
   model?: string
   effort?: Effort
 }
 
+/** One message, as the page sends it. */
+export interface MessageAsked extends TurnAsked {
+  /** Made up by the page once for each message, and the same when it is sent again: then it is still one message. */
+  id: string
+}
+
+export interface StopAsked {
+  conversation: string
+  /** The `id` of the message whose answer has to stop. */
+  turn: string
+}
+
+/** A part of an answer. These are saved, in order, and never change afterwards. */
 export type TurnSent =
   /** A new answer begins. The text of this step so far is replaced when `again`. */
   | { type: "answer"; again: boolean }
@@ -31,8 +45,11 @@ export type TurnSent =
       type: "tool"
       id: string
       title: string
-      state: "started" | "done" | "failed"
+      /** `unknown`: the server died while it ran, and nobody knows what came of it. */
+      state: "started" | "done" | "failed" | "unknown"
     }
+  /** Something that the owner has to know in the middle of an answer. */
+  | { type: "notice"; text: string }
   | { type: "chart"; chart: Chart }
   /** A change that the agent made. */
   | { type: "approval"; approval: ApprovalCard }
@@ -44,7 +61,39 @@ export type TurnSent =
       /** Null when the provider does not say it. */
       costUsd: number | null
       models: string[]
+      /** Somebody pressed Stop. That is no failure. */
+      isStopped?: boolean
     }
+
+/** What a page that follows a conversation gets. Those of an answer have a place: see `Place`. */
+export type ChatSent =
+  | TurnSent
+  /** Which conversation it is, for a page that has nothing of it yet. */
+  | { type: "chat"; id: string; before: Said[] }
+  /** A message of the owner, from this page or another. */
+  | { type: "asked"; id: string; text: string }
+  /** The server has no such conversation. Nothing follows. */
+  | { type: "none" }
+  /** The page has all that is saved, or the server is still there. */
+  | { type: "here" }
+
+/**
+ * How far a page has read: the number of the message, and how many parts it has of it. The
+ * message itself is the first part. Written as "2.14".
+ */
+export interface Place {
+  turn: number
+  parts: number
+}
+export const placeText = ({ turn, parts }: Place): string => `${turn}.${parts}`
+export function parsePlace(text: string | null): Place | null {
+  const found = /^(\d{1,9})\.(\d{1,9})$/.exec(text ?? "")
+  return found && { turn: Number(found[1]), parts: Number(found[2]) }
+}
+
+/** It becomes part of the name of a document. */
+export const isChatId = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9][\w-]{0,99}$/.test(value)
 
 export const LONGEST_MESSAGE = 4_000
 export const LONGEST_SAID = 12_000
@@ -79,4 +128,15 @@ export const isTurnAsked = (value: unknown): value is TurnAsked => {
     (model === undefined || isModelName(model)) &&
     (effort === undefined || isEffort(effort))
   )
+}
+
+export const isMessageAsked = (value: unknown): value is MessageAsked =>
+  isTurnAsked(value) &&
+  isChatId(value.conversation) &&
+  isChatId((value as Partial<MessageAsked>).id)
+
+export const isStopAsked = (value: unknown): value is StopAsked => {
+  if (typeof value !== "object" || value === null) return false
+  const { conversation, turn } = value as Partial<StopAsked>
+  return isChatId(conversation) && isChatId(turn)
 }

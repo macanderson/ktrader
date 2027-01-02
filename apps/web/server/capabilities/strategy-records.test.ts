@@ -174,7 +174,8 @@ describe("a strategy", () => {
       [ADD, "mcp", "done"],
       [PUBLISH, "mcp", "done"],
     ])
-    expect(JSON.stringify(await told("changes_list", {}))).toContain(
+    // Every published version of ktrader is in the same list, and a page has 30 of them.
+    expect(JSON.stringify(await told("changes_list", { most: 100 }))).toContain(
       "Published sample@1"
     )
   })

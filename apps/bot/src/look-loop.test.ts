@@ -1,9 +1,15 @@
 /** When a trader looks: at once after an event, at the exact end of a turn, and never twice at a time. */
 import type { LiveEvent } from "@ktrader/core"
+import type { Pace } from "@ktrader/core/rule"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import { describe, expect, it } from "vitest"
 
-import { FollowedMarkets, LOOK_EVERY_MS, lookLoop } from "./look-loop"
+import {
+  FollowedMarkets,
+  LOOK_EVERY_MS,
+  lookLoop,
+  seriesAtChanges,
+} from "./look-loop"
 import { market, OPEN } from "./testing/bench"
 
 const settle = async (): Promise<void> => {
@@ -227,4 +233,20 @@ describe("the followed markets", () => {
     own.forget(spec.closeTs + 60_001)
     expect(own.isAbout(quotes(spec.ticker), one)).toBe(false)
   })
+})
+
+it("only a rule with a pace at every change has its series woken by every change", () => {
+  const leg = (series: string, pace?: Pace) => ({
+    rule: { pace },
+    markets: [{ series }],
+  })
+  const turns: Pace = { entries: "turn", exits: "turn", perMinute: 20 }
+  expect([
+    ...seriesAtChanges([
+      leg("NONE"),
+      leg("TURNS", turns),
+      leg("ENTRIES", { ...turns, entries: "change" }),
+      leg("EXITS", { ...turns, exits: "change" }),
+    ]),
+  ]).toEqual(["ENTRIES", "EXITS"])
 })

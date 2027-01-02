@@ -8,6 +8,7 @@ import type {
   SignalCost,
   SignalEntry,
 } from "@ktrader/core"
+import type { EngineSpeed } from "@ktrader/core/records/engine-speed"
 import type {
   DelayDay,
   DelayOf,
@@ -111,6 +112,40 @@ export function plainReaction(
     ordersWithATimeThatCannotBe: reaction.misdated,
     kalshiClockAheadOfServerMs: reaction.clockGapMs,
   }
+}
+
+/** `engine` of `bot_delays` and of `bot_status`: how fast a bot follows the market, and what that costs. */
+export const plainEngine = (speed: EngineSpeed | undefined) =>
+  speed === undefined
+    ? null
+    : {
+        since: at(speed.sinceTs),
+        seconds: Math.round(speed.forMs / 1_000),
+        eventsASecond: perSecond(speed.events, speed.forMs),
+        looksASecond: perSecond(speed.looks, speed.forMs),
+        eventsJoinedIntoALaterLook: speed.joined,
+        buysHeldBackByTheCap: speed.capped,
+        eventToDecision: plainParts(speed.eventToDecision),
+        decisionToOrder: plainParts(speed.decisionToOrder),
+        threadBusyPercent: Math.round(speed.threadBusy * 1_000) / 10,
+        processorsOfTheProcess: Math.round(speed.cpu * 100) / 100,
+        memoryOfTheProcessMb: Math.round(speed.memory / 1_048_576),
+      }
+
+const perSecond = (count: number, ms: number): number =>
+  ms > 0 ? Math.round((count * 10_000) / ms) / 10 : 0
+
+/** To a hundredth of a millisecond: most of these times are shorter than a whole one. */
+const plainParts = (times: TimeOf | null) => {
+  const round = (ms: number): number => Math.round(ms * 100) / 100
+  return (
+    times &&
+    plainTimes({
+      ...times,
+      middleMs: round(times.middleMs),
+      slowMs: round(times.slowMs),
+    })
+  )
 }
 
 /** One day of `bot_delays`. */

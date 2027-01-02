@@ -157,7 +157,9 @@ describe("a shift", () => {
     const { shift, run, lines, kalshi, clock } = stage(start)
     const [ticker] = TICKERS
     let clocks = 0
-    /** Kalshi's messages with a clock on them. The last whole book of the first market is another one than ours. */
+    /** The clock of the last message about the first market. */
+    let ours = 0
+    /** Kalshi's messages with a clock on them. The last whole book of the first market is another one than ours, with the same clock. */
     const dial: Dial = (events) =>
       kalshi.dial({
         ...events,
@@ -176,9 +178,10 @@ describe("a shift", () => {
             frame.msg?.market_ticker === ticker
           const msg = {
             ...frame.msg,
-            clock: ++clocks,
+            clock: isLast ? ours : ++clocks,
             ...(isLast && { yes_dollars_fp: [["0.0100", "7.00"]] }),
           }
+          if (frame.msg?.market_ticker === ticker) ours = msg.clock
           events.onMessage(JSON.stringify({ ...frame, msg }))
           if (isLast) void one.end()
         },

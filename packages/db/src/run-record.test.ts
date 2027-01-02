@@ -124,6 +124,13 @@ describe("the fills of a run", () => {
     )
   })
 
+  it("come with the strikes of the markets that ended", async () => {
+    const { strikes } = await read([RUN])
+    expect(strikes).toEqual(
+      new Map([["TEST-A", { floor: 50_000.25, cap: null }]])
+    )
+  })
+
   it("are none for no run", async () => {
     expect((await read([])).of(RUN)).toEqual([])
   })

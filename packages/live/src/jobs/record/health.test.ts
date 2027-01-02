@@ -130,6 +130,78 @@ describe("the recorder's health", () => {
     })
   })
 
+  it("shows the hours that the server stored, not those of the shifts from before it", () => {
+    const stored = {
+      stored: 24,
+      missing: [],
+      withGaps: 3,
+      withOneCopy: 24,
+    }
+    const facts = {
+      ...FACTS,
+      shifts: [],
+      // What the shifts left behind: nothing of the last day, and parts that wait.
+      streams: [
+        stream("KXBTC15M", {
+          shiftsAlive: 0,
+          newestPartAgeMs: null,
+          partsWaiting: 525,
+          hoursWaiting: ["2026-12-31T22"],
+          hoursPacked: 0,
+          hoursMissing: ["2027-01-05T13"],
+        }),
+      ],
+      server: {
+        ...SERVER,
+        hours: [
+          { stream: "KXBTC15M", ...stored },
+          { stream: "KXDOGE15M", ...stored },
+        ],
+      },
+    }
+    const health = recorderHealth(input({ facts }))
+    expect(health.problems).toEqual([])
+    expect(health.streams).toMatchObject([
+      {
+        stream: "KXBTC15M",
+        hoursPacked: 24,
+        hoursMissing: [],
+        hoursWithGaps: 3,
+        partsWaiting: 525,
+        hoursWaiting: ["2026-12-31T22"],
+      },
+      { stream: "KXDOGE15M", hoursPacked: 24, partsWaiting: 0 },
+    ])
+  })
+
+  it("makes a problem of an hour that the server did not store, and of what it warns about", () => {
+    const lost = (stream: string, missing: string[]) => ({
+      stream,
+      stored: 24 - missing.length,
+      missing,
+      withGaps: 0,
+      withOneCopy: 0,
+    })
+    const server = {
+      ...SERVER,
+      warnings: ["The disk will be full in about 3 days."],
+      hours: [
+        lost("KXBTC15M", ["2027-01-05T13", "2027-01-05T14"]),
+        lost("KXETH15M", ["2027-01-05T13", "2027-01-05T14"]),
+        lost("SPOT", ["2027-01-05T20"]),
+        lost("INDEX", []),
+      ],
+    }
+    expect(
+      recorderHealth(input({ facts: { ...FACTS, shifts: [], server } }))
+        .problems
+    ).toEqual([
+      "The disk will be full in about 3 days.",
+      "These hours (UTC) are not stored for KXBTC15M, KXETH15M: 2027-01-05T13, 2027-01-05T14. Look at the recorder's log on the server.",
+      "This hour (UTC) is not stored for SPOT: 2027-01-05T20. Look at the recorder's log on the server.",
+    ])
+  })
+
   it("does not believe a server that has gone silent", () => {
     const server = { ...SERVER, ts: NOW - 12 * MINUTE }
     const health = recorderHealth(
