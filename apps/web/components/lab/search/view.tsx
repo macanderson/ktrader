@@ -164,7 +164,7 @@ export function SearchView({
       {lanes.length > 0 && (
         <Panel
           title="Lanes"
-          explain="What the search looks at. A lane whose rules were all tried waits for a new plan or for new days."
+          explain="What the search looks at. A lane whose rules were all tried waits for a new plan."
         >
           <DataTable
             caption="Lanes of the search"

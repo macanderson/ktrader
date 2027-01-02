@@ -219,7 +219,7 @@ export function chosen<T extends { track: Track }>(
  * The range comes from drawing whole days again.
  */
 export function independentEdges(
-  tracks: readonly Track[],
+  tracks: readonly Pick<Track, "growth" | "traded">[],
   seed: number,
   draws = 200
 ): Ranged {

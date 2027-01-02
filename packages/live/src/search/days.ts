@@ -7,7 +7,7 @@
  * (`RESERVED`). Each series has its own days for the search and the check, in its own plan.
  */
 import type { MarketBars } from "@ktrader/core"
-import type { DocumentStore } from "@ktrader/db"
+import type { DatasetManifest, DocumentStore } from "@ktrader/db"
 
 import { DATASETS } from "../jobs/history"
 import { loadWholeDataset } from "../jobs/kept-days"
@@ -56,6 +56,24 @@ export interface Span {
   to: number
 }
 
+const DAY = 86_400_000
+
+/** The first UTC day of a span that is neither saved nor known to have had no market. Null when none is missing. */
+export function missingDay(
+  { shards, emptyDays }: Pick<DatasetManifest, "shards" | "emptyDays">,
+  { from, to }: Span
+): number | null {
+  // A day is known by the close of its last market, which can be the midnight that ends it.
+  const known = new Set(
+    [...shards, ...(emptyDays ?? [])].map((one) =>
+      Math.floor((one.to - 1) / DAY)
+    )
+  )
+  for (let day = Math.floor(from / DAY); day * DAY < to; day++)
+    if (!known.has(day)) return day * DAY
+  return null
+}
+
 /**
  * The markets of a dataset that close in a span, oldest first. Throws when a day in it is
  * missing: two rounds on different days would not be one search.
@@ -73,9 +91,11 @@ export async function marketsIn(
     throw new Error(`Days of ${id} that are shut were asked for.`)
   const manifest = await loadWholeDataset(store, id)
   if (!manifest) throw new Error(`There are no saved days of ${id}.`)
-  const { from: first } = manifest.info
-  if (first > from + 24 * 3_600_000)
-    throw new Error(`The saved days of ${id} begin later than the plan.`)
+  const lost = missingDay(manifest, { from, to })
+  if (lost !== null)
+    throw new Error(
+      `${id} has no saved day ${new Date(lost).toISOString().slice(0, 10)}, and a plan needs all of its days.`
+    )
   const markets = await marketsOf(
     { store, manifest, signal },
     manifest.shards.filter(

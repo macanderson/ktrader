@@ -5,10 +5,14 @@ import { blobLike } from "../jobs/testing/market"
 import {
   datasetProblem,
   marketsIn,
+  missingDay,
   RESERVED,
   SEARCH_SHUT_FROM,
   shutFrom,
 } from "./days"
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
 
 describe("the days that a search may read", () => {
   it("end before the locked days for every series", () => {
@@ -34,6 +38,22 @@ describe("the days that a search may read", () => {
       new AbortController().signal
     )
     await expect(ask).rejects.toThrow(/shut/)
+  })
+
+  it("are all there, or were empty, or the plan does not run", () => {
+    const day = (at: number, more = 0) => ({
+      ...{ name: at.toString(), markets: 96, bytes: 1 },
+      from: at * DAY,
+      to: (at + 1) * DAY - more,
+    })
+    const span = { from: 10 * DAY, to: 14 * DAY }
+    const shards = [day(10), day(11, HOUR), day(13)]
+    expect(missingDay({ shards }, span)).toBe(12 * DAY)
+    const emptyDays = [{ from: 12 * DAY, to: 13 * DAY, missingEvents: 96 }]
+    expect(missingDay({ shards, emptyDays }, span)).toBeNull()
+    expect(missingDay({ shards }, { from: 13 * DAY, to: 15 * DAY })).toBe(
+      14 * DAY
+    )
   })
 
   it("are of datasets whose contracts settle one by one", () => {

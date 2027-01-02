@@ -11,8 +11,8 @@
  *   same order, so what was lost is scored again and counted once.
  * - **Within its limit.** `minutesADay` of computing on a UTC day, and it rests as long as
  *   it works, so that whoever shares the process has half of it.
- * - **It waits and says so** when every lane is through. It never scores the same rules on the
- *   same days again.
+ * - **It waits and says so** when every lane is through. It never scores the same rule on the
+ *   same dataset again.
  *
  * It writes its own documents, one experiment a round in the registry, and candidates. It
  * starts no bot, changes none and touches no money. Who gives a candidate its paper bot is
@@ -29,12 +29,7 @@ import {
   variantsOf,
 } from "@ktrader/core/search/plan"
 import type { Lane, SearchPlan } from "@ktrader/core/search/plan"
-import {
-  newRound,
-  roundSteps,
-  survivorsOf,
-  trackOf,
-} from "@ktrader/core/search/round"
+import { newRound, roundSteps, survivorsOf } from "@ktrader/core/search/round"
 import type { Ledger, RoundState } from "@ktrader/core/search/round"
 import { scorerOf } from "@ktrader/core/search/score"
 import type { Scorer } from "@ktrader/core/search/score"
@@ -67,7 +62,7 @@ import type {
   SearchSettings,
   SearchState,
 } from "./records"
-import { storedTrack } from "./tracks"
+import { storedDays, storedTrack } from "./tracks"
 
 export const SEARCH_LEASE = "search"
 
@@ -241,7 +236,7 @@ async function openLoop(
         return wait("It waits for the time of the next round.", nextTs)
       if (laneOf(plan, state) === null)
         return wait(
-          "Every lane is through: all its rules were tried on these days. It goes on with a new plan or with new days.",
+          "Every lane is through: all its rules were tried on these days. It goes on with a new plan.",
           null
         )
     } else if (state.plan !== planName(plan))
@@ -273,7 +268,7 @@ async function openLoop(
     if (!lane) throw new Error("The round is about a lane that the plan lacks.")
     const variants = variantsOf(plan, lane, state.cuts)
     await turn.rest()
-    const ledger = await readLedger(store, state.parts)
+    const ledger = await readLedger(store, state.parts, plan.dataset)
     if (state.round === null) {
       const from = state.lanes[lane.id]?.next ?? 0
       state.lanes[lane.id] = { next: from, size: variants.length, lastTs: now }
@@ -302,7 +297,9 @@ async function openLoop(
       {
         ...{ plan, lane, cuts: state.cuts, variants, looks, scorer, ledger },
         triesBefore: state.totals.effective,
-        checkedBefore: state.checked,
+        checkedBefore: state.checked.flatMap(({ dataset, rule }) =>
+          dataset === plan.dataset ? [rule] : []
+        ),
         openCheck: async () => {
           const kept = await marketsIn(store, plan.dataset, plan.check, signal)
           const there = looksOf(kept, { learnFrom: [...markets, ...kept] })
@@ -321,6 +318,7 @@ async function openLoop(
         await part.replace(
           store,
           {
+            dataset: plan.dataset,
             hashes: fresh.map(({ hash }) => hash).join(""),
             prints: fresh.map(({ print }) => print),
           },
@@ -422,7 +420,7 @@ async function endRound(
   }
   state.coverage = together(state.coverage, round.coverage)
   state.rounds = [...state.rounds, note].slice(-ROUNDS_KEPT)
-  state.checked.push(...checkedRules(round))
+  state.checked.push(...checkedRules(round).map((rule) => ({ dataset, rule })))
   for (const { rule, hash, check } of survivors)
     state.survivors.push({
       ...{ hash, rule, check, dataset, round: round.number, ts: now },
@@ -430,7 +428,7 @@ async function endRound(
       ...{ candidate: null, candidateTs: null, waitsFor: null },
     })
   state.edges = independentEdges(
-    state.survivors.map(({ rule }) => trackOf(looks, scorer.trades(rule))),
+    await storedDays(store, state.survivors),
     round.number
   )
   state.round = null
@@ -443,7 +441,8 @@ const checkedRules = ({ checks, stands }: RoundState) =>
 
 async function readLedger(
   store: DocumentStore,
-  parts: number
+  parts: number,
+  dataset: string
 ): Promise<Ledger> {
   const ledger: Ledger = { hashes: new Set(), prints: new Set() }
   for (let part = 0; part < parts; part++) {
@@ -452,6 +451,7 @@ async function readLedger(
       throw new Error(
         `Part ${part.toString()} of the scored rules is missing. Without it rules would be counted twice.`
       )
+    if (value.dataset !== dataset) continue
     for (let at = 0; at < value.hashes.length; at += HASH_LENGTH)
       ledger.hashes.add(value.hashes.slice(at, at + HASH_LENGTH))
     for (const print of value.prints) ledger.prints.add(print)

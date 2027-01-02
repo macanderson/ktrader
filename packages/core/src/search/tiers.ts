@@ -14,8 +14,8 @@
  *    late, and with every fill a whole cent worse, is shown and is no bar: the first is the
  *    far end of what bars allow, and near 99 cents a cent is ten steps. A rule whose orders
  *    wait never gets here: it is scored and counted, and needs recorded books to go on.
- * 3. CHECKED, 10 a round and 200 in all at most, each idea once, on days that chose
- *    nothing. It passes when luck alone does as well in one of twenty rounds: the 5% are
+ * 3. CHECKED, 10 a round and 200 in all on the days of one dataset at most, each idea once,
+ *    on days that chose nothing. It passes when luck alone does as well in one of twenty rounds: the 5% are
  *    shared out over the rules that the round checks. Older research has seen these days, and
  *    every round wears them out a little. So this is a filter and no proof.
  * 4. CANDIDATE, 5 in any 7 days at most. Only markets that open after it was written down
@@ -29,7 +29,8 @@ import { MIN_DAYS, MIN_TRADES } from "../sim/stats"
 import type { Confirmed } from "./confirm"
 import { barOfTries, effectiveTries, heightOf, LUCK_CHANCE } from "./luck"
 
-export const TIERS_VERSION = 1
+/** 2: a rule too thin to pass the first bar is counted and goes no further. In 1 it could take a place among the sets that are tried in every way, and blow up the luck of that part. */
+export const TIERS_VERSION = 2
 
 export const MOST_REPLAYS = 50
 export const MOST_CHECKS = 10

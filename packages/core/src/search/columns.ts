@@ -10,11 +10,24 @@ import { priceFromCents } from "../units"
 import { conditionKey, featureKey } from "./rule"
 import type { Condition, Feature } from "./rule"
 import { variableOf } from "./variables"
+import type { SearchVariable } from "./variables"
+
+/** Why the order of a rule would leave before the bot has this variable. Null when it does not. */
+export const lateProblem = (
+  { id, knownAfterMs }: Pick<SearchVariable, "id" | "knownAfterMs">,
+  { delayMs }: Pick<Looks, "delayMs">
+): string | null =>
+  knownAfterMs <= delayMs
+    ? null
+    : `${id} is known ${knownAfterMs} ms after the bar ended, and the order is out after ${delayMs} ms. Let it read the bar before.`
 
 /** The value of a feature in each row. NaN where nobody knew it. */
 export function columnOf(looks: Looks, feature: Feature): Float64Array {
   const { markets, each, rows } = looks
-  const { read, isMirrored } = variableOf(feature.variable)
+  const variable = variableOf(feature.variable)
+  const late = lateProblem(variable, looks)
+  if (late !== null) throw new Error(late)
+  const { read, isMirrored } = variable
   const { lookback, transform } = feature
   const out = new Float64Array(rows)
   markets.forEach((market, at) => {

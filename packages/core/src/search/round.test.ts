@@ -12,7 +12,7 @@ import type { Ledger, RoundInput, RoundState } from "./round"
 import { HOLD, plainly } from "./rule"
 import type { SearchRule } from "./rule"
 import { scorerOf } from "./score"
-import { checkProblem, MOST_CHECKS, MOST_REPLAYS } from "./tiers"
+import { checkProblem, isThick, MOST_CHECKS, MOST_REPLAYS } from "./tiers"
 import { trialOf } from "./trial"
 import { summarize } from "../sim/stats"
 
@@ -176,6 +176,19 @@ describe("a round", () => {
     expect(scored).toBeGreaterThanOrEqual(200)
     expect(passed).toBe(0)
     expect(bar?.effective).toBe(1)
+  })
+
+  it("tries every way only for rules that are thick enough to pass", async () => {
+    const { best, kept } = await runFrom(first, empty())
+    expect(best.length).toBeGreaterThan(0)
+    for (const { rule } of [...best, ...kept])
+      expect(isThick(scorer.score(rule))).toBe(true)
+    // There are thin ones in this lane that earned, so the promise above says something.
+    const thin = variants.slice(0, 200).filter(({ rule }) => {
+      const score = scorer.score(rule)
+      return score.pnl > 0 && !isThick(score)
+    })
+    expect(thin.length).toBeGreaterThan(0)
   })
 
   it("ends the same when it was stopped and stored in between", async () => {

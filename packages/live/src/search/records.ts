@@ -5,8 +5,8 @@
  *   changes it (`search_set`). The plan lies here and not in this repository, because
  *   its numbers are ktrader's own.
  * - `search/state.json`: where the loop is. Only the loop writes it (`loop.ts`).
- * - `search/scored/<part>.json`: every rule ever scored, by its hash, in parts that are
- *   written once. So no rule is scored or counted twice, in no round and by no plan.
+ * - `search/scored/<part>.json`: every rule ever scored on a dataset, by its hash, in parts that
+ *   are written once. So no rule is scored or counted twice on one, in no round and by no plan.
  * - `search/tracks/<round>.json`: what the rules did that passed the first bar and got a
  *   place, day by day and window by window.
  */
@@ -155,8 +155,8 @@ export interface SearchState {
   /** The newest last, and no more than `ROUNDS_KEPT`. */
   rounds: RoundNote[]
   survivors: Survivor[]
-  /** Every rule that was ever checked. An idea is checked once. */
-  checked: SearchRule[]
+  /** Every rule that was ever checked, and on the days of which dataset. An idea is checked once on each. */
+  checked: { dataset: string; rule: SearchRule }[]
   /** How many independent edges the survivors are. */
   edges: Ranged
   /** Computing on the UTC day `day`, in milliseconds. */
@@ -210,6 +210,8 @@ export const stateDocument: JsonDocument<SearchState> = jsonDocument(
 export const HASH_LENGTH = 14
 
 export interface ScoredPart {
+  /** What they were scored on. The same rule on another series is another try. */
+  dataset: string
   /** The hashes, each `HASH_LENGTH` letters, one after the other. */
   hashes: string
   /** One number for the trades of each: `Ledger.prints`. */
@@ -221,6 +223,7 @@ export const scoredDocument = (part: number): JsonDocument<ScoredPart> =>
     isScored(saved) ? saved : null
   )
 const isScored = shape<ScoredPart>({
+  dataset: isText,
   hashes: isText,
   prints: listOf(isNumber),
 })

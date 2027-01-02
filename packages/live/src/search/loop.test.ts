@@ -113,19 +113,22 @@ async function storeWithDays(
   wish: SearchSettings = settings
 ): Promise<DocumentStore> {
   const store = blobLike()
+  await saveDays(store, "btc-15m")
+  await settingsDocument.replace(store, wish, null)
+  return store
+}
+async function saveDays(store: DocumentStore, id: string): Promise<void> {
   const shards = []
   for (const { windows } of days)
-    shards.push(await saveShard(store, "btc-15m", windows))
+    shards.push(await saveShard(store, id, windows))
   await publishDataset(
     store,
     {
-      ...{ id: "btc-15m", title: "Bitcoin", kind: "updown", stepMs: 60_000 },
+      ...{ id, title: id, kind: "updown", stepMs: 60_000 },
       ...{ lockedFrom: Date.UTC(2026, 10, 30), source: "Made up for a test." },
     },
     shards
   )
-  await settingsDocument.replace(store, wish, null)
-  return store
 }
 
 const run = (store: DocumentStore, clock: Clock, seconds = 800) =>
@@ -245,6 +248,32 @@ describe("the loop of the search", () => {
     expect(new Set(hashes).size).toBe(hashes.length)
   })
 
+  it("scores the same rules anew on another series, and counts them as more tries", async () => {
+    const store = await storeWithDays()
+    await saveDays(store, "eth-15m")
+    const clock = clockAt(NOW)
+    await run(store, clock)
+    const other = { ...plan, id: "made-up-eth", dataset: "eth-15m" }
+    const refused = await changeSettings(
+      store,
+      {
+        ...{ plan: other, proof: { ...proof, plan: "made-up-eth@1" } },
+        ...{ by: "test", why: "Another series." },
+      },
+      clock.at
+    )
+    expect(refused).toBeNull()
+    clock.at = NOW + 25 * HOUR
+    expect((await run(store, clock)).failed).toBeUndefined()
+    const { rounds, totals } = await stateOf(store)
+    const [bitcoin, ether] = rounds
+    expect(bitcoin?.scored).toBeGreaterThan(0)
+    expect(ether?.scored).toBe(bitcoin?.scored)
+    expect(ether?.copies).toBe(bitcoin?.copies)
+    expect(totals.scored).toBe(2 * (bitcoin?.scored ?? 0))
+    expect(ether?.bar).toBeGreaterThan(bitcoin?.bar ?? Infinity)
+  })
+
   it("never runs twice at once", async () => {
     const store = await storeWithDays()
     const clock = clockAt(NOW)
@@ -333,6 +362,24 @@ describe("what has to hold before it may run", () => {
     ).toBeNull()
     const read = await readSearch(store, NOW)
     expect(read).toMatchObject({ isOn: false, problem: null, why: "A test." })
+  })
+
+  it("is a plan whose name stands for what it says", async () => {
+    const store = blobLike()
+    const wish = { by: "test", why: "A test." }
+    const other = { ...plan, seed: 10 }
+    expect(await changeSettings(store, { ...wish, plan }, NOW)).toBeNull()
+    expect(await changeSettings(store, { ...wish, plan }, NOW)).toBeNull()
+    expect(await changeSettings(store, { ...wish, plan: other }, NOW)).toMatch(
+      /made-up@1 is there already/
+    )
+    expect(
+      await changeSettings(
+        store,
+        { ...wish, plan: { ...other, version: 2 } },
+        NOW
+      )
+    ).toBeNull()
   })
 
   it("is a plan that keeps to the open days and can be read", () => {

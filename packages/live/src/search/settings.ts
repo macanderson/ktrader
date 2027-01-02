@@ -7,7 +7,7 @@ import { updateDocument } from "@ktrader/db"
 
 import { DATASETS } from "../jobs/history"
 import { datasetProblem, shutFrom } from "./days"
-import { loopProblem } from "./loop"
+import { loopProblem, planName } from "./loop"
 import { FIRST_SETTINGS, settingsDocument } from "./records"
 import type { SearchProof, SearchSettings } from "./records"
 
@@ -46,8 +46,20 @@ const merged = (
 ): SearchSettings => ({ ...was, ...wish, by, why, ts: now })
 
 /** Why the change is refused, in one sentence. Null when it is not. Turning it off is never refused. */
-export const changeProblem = (next: SearchSettings): string | null =>
-  next.isOn ? loopProblem(next) : null
+export function changeProblem(
+  was: SearchSettings,
+  next: SearchSettings
+): string | null {
+  // The places of the lanes count through the rules of a plan in order. Another plan under the same name has others there.
+  if (
+    was.plan &&
+    next.plan &&
+    planName(was.plan) === planName(next.plan) &&
+    JSON.stringify(was.plan) !== JSON.stringify(next.plan)
+  )
+    return `The plan ${planName(next.plan)} is there already and says something else. Give the changed one the next version.`
+  return next.isOn ? loopProblem(next) : null
+}
 
 export async function wouldChange(
   store: DocumentStore,
@@ -55,7 +67,8 @@ export async function wouldChange(
   now: number
 ): Promise<string | null> {
   const { value } = await settingsDocument.load(store)
-  return changeProblem(merged(value ?? FIRST_SETTINGS, wish, now))
+  const was = value ?? FIRST_SETTINGS
+  return changeProblem(was, merged(was, wish, now))
 }
 
 /** Null when it is changed, or why it is not. */
@@ -66,8 +79,9 @@ export async function changeSettings(
 ): Promise<string | null> {
   let problem: string | null = null
   await updateDocument(store, settingsDocument, (value) => {
-    const next = merged(value ?? FIRST_SETTINGS, wish, now)
-    problem = changeProblem(next)
+    const was = value ?? FIRST_SETTINGS
+    const next = merged(was, wish, now)
+    problem = changeProblem(was, next)
     return problem === null ? next : null
   })
   return problem

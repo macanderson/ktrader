@@ -40,10 +40,12 @@ lane is a base, axes to add to it in singles and pairs, drawn triples, and ways 
 same plan gives the same rules in the same order. Singles and pairs come before triples.
 
 - **A plan that began never changes.** Another one has another version.
-- **A rule that was scored is never scored again**, in no lane and by no later plan.
+- **A rule that was scored is never scored again on the same dataset**, in no lane and by no later plan. On
+  another series it is another try, and counts as one.
+- **The name stands for the content.** `search_set` refuses a changed plan under a version that is there.
 - **The results of the check steer nothing.** The next rules come from the seed, not from what won.
 - **The lanes take turns.** One with nothing left waits and says so. It does not repeat itself.
-- **Each series has its own days**, and `days.ts` is the only door to them. It keeps the sealed weeks
+- **Each series has its own days**, and `days.ts` is the only door to them. A plan with a day that is not saved does not run. It keeps the sealed weeks
   shut, the locked days, and the days that a registered experiment keeps for itself (`RESERVED`).
 
 ## The tiers
@@ -54,7 +56,7 @@ same plan gives the same rules in the same order. Singles and pairs come before 
    ever scored would reach by luck in 5 of 100 searches.
 2. **Replayed**, 50 a round at most. Near-copies go as one. The rule has to earn in the real backtest
    with late orders, with dearer fills and in both halves of the days, and so do the rules beside it.
-3. **Checked**, 10 a round and 200 in all at most, each once, on days that chose nothing. Older research has seen those days.
+3. **Checked**, 10 a round and 200 for a dataset at most, each once, on days that chose nothing. Older research has seen those days.
    So this is a filter and no proof.
 4. **Candidate**, 5 in any 7 days at most. Only markets that open later judge it (`docs/shepherd.md`, section 3).
 

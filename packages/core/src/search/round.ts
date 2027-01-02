@@ -146,7 +146,7 @@ export interface RoundInput {
   ledger: Ledger
   /** Independent tries of all rounds before: `Bar.effectiveEver` of the last one. */
   triesBefore: number
-  /** What was checked in earlier rounds, whatever came of it. Each idea is checked once. */
+  /** What was checked in earlier rounds on these days, whatever came of it. Each idea is checked once. */
   checkedBefore: readonly SearchRule[]
   /** The days of the check, which nobody reads before. */
   openCheck: () => Promise<{ looks: Looks; scorer: Scorer }>
@@ -258,8 +258,9 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
       return
     }
     ledger.prints.add(print)
-    // Too thin to pass whatever it made, so it cannot win by luck. In a drawing a few trades on a few days can look endlessly good.
-    if (isThick({ trades, days })) into.add(score)
+    // Too thin to pass whatever it made, so it cannot win by luck and no way to trade it is tried. In a drawing a few trades on a few days can look endlessly good.
+    if (!isThick({ trades, days })) return
+    into.add(score)
     const worst = state.kept.at(-1)
     if (!(t > 0) || (state.kept.length >= MOST_KEPT && t <= (worst?.t ?? 0)))
       return

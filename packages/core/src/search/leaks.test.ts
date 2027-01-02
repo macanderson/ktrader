@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { createRandom } from "../math/random"
 import { bitcoinDays } from "../testing/bitcoin-days"
+import { lateProblem } from "./columns"
 import { leaksOf } from "./leaks"
 import { looksOf } from "./looks"
 import { MISSING_VARIABLES, SEARCH_VARIABLES, variableOf } from "./variables"
@@ -48,6 +49,13 @@ describe("what a variable knows", () => {
     expect(new Set(SEARCH_VARIABLES.map(({ id }) => id)).size).toBe(
       SEARCH_VARIABLES.length
     )
+  })
+
+  it("is there before the order leaves, or the variable is refused", () => {
+    for (const one of SEARCH_VARIABLES)
+      expect(lateProblem(one, looks)).toBe(null)
+    const late = { id: "late@1", knownAfterMs: looks.delayMs + 1 }
+    expect(lateProblem(late, looks)).toMatch(/late@1 is known 251 ms after/)
   })
 
   it("names what the bars cannot say, with what it would take", () => {
