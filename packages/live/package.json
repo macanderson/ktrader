@@ -12,6 +12,7 @@
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "rate": "tsx src/underlying-rate-cli.ts",
     "news-day": "tsx src/news-days-cli.ts",
     "judge": "tsx src/factory/cli.ts",
     "variables": "tsx src/variables/cli.ts",
