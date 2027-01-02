@@ -72,6 +72,8 @@ interface Followed {
   paper: PaperNote | null
   /** A question is out. */
   isAsking: boolean
+  /** `END_AFTER_MS` have passed since it was over: now the last question may go. */
+  isEndDue: boolean
   /** Stops the timer of the next question. */
   stopWaiting: () => void
 }
@@ -204,7 +206,7 @@ export class OrderNotes {
       before: this.bookOf(request),
       ...{ acceptedTs: null, accepted: null, overTs: null },
       ...{ queue: [], paper: null },
-      ...{ isAsking: false, stopWaiting: () => undefined },
+      ...{ isAsking: false, isEndDue: false, stopWaiting: () => undefined },
     })
     const [oldest] = this.followed.values()
     if (this.followed.size > MOST_ORDERS && oldest) this.end(oldest)
@@ -223,6 +225,7 @@ export class OrderNotes {
     one.overTs = this.options.clock.now()
     one.stopWaiting()
     this.options.clock.after(END_AFTER_MS, () => {
+      one.isEndDue = true
       // While a question is out, its answer goes on from here.
       if (!one.isAsking) this.askLast(one)
     })
@@ -234,8 +237,9 @@ export class OrderNotes {
       this.ask(one, one.queue.length === 0 ? "first" : "waiting", (limited) => {
         // Its note was given away while the question was out.
         if (this.followed.get(one.request.clientId) !== one) return
-        if (one.overTs !== null) this.askLast(one)
-        else if (one.queue.length < MOST_READINGS) {
+        if (one.overTs !== null) {
+          if (one.isEndDue) this.askLast(one)
+        } else if (one.queue.length < MOST_READINGS) {
           const everyMs =
             one.queue.length < OFTEN ? READ_EVERY_MS : READ_SELDOM_MS
           const askedTs = one.queue.at(-1)?.askedTs ?? 0
@@ -248,7 +252,15 @@ export class OrderNotes {
 
   /** The order is over. One that waited is asked about once more, and then its note is complete. */
   private askLast(one: Followed): void {
-    if (!asksExchange(one) || one.acceptedTs === null) return this.end(one)
+    const { request, order } = one
+    // An order that took all it wanted was never in a line, and one that was turned down never got there.
+    if (
+      !asksExchange(one) ||
+      (one.acceptedTs === null && !request.postOnly) ||
+      order?.orderId == null ||
+      order.status === "rejected"
+    )
+      return this.end(one)
     if (one.queue.length === 0)
       one.queue.push(
         missing(one, "first", "The order was over before the first question.")
