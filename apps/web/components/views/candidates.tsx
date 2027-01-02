@@ -160,7 +160,7 @@ function TestNumbers({
       : [`Its trial ends on ${timeOf(dropsAt)} if it has no place by then.`]),
     ...(test.earned
       ? [
-          `It earned its place on ${timeOf(test.earned.at)}, with ${threeFigures(test.earned.wealth)} of the ${threeFigures(test.earned.needed)} it needed.${test.earned.isNewIdea ? "" : " It repeats a rule that had earned one before."}`,
+          `It earned its place on ${timeOf(test.earned.at)}, with ${threeFigures(test.earned.wealth)}${test.earned.needed === null ? "" : ` of the ${threeFigures(test.earned.needed)} it needed`}.${test.earned.isNewIdea === false ? " It repeats a rule that had earned one before." : ""}`,
         ]
       : []),
     ...(test.ended

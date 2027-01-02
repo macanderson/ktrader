@@ -109,6 +109,19 @@ describe("ready and candidate", () => {
     })
   })
 
+  it("tells the evidence alone where what it needs is not told", () => {
+    const { because, needs } = standing({
+      candidate: candidate({ needs: null }),
+    })
+    expect(because.text).toBe(
+      "It is on trial, and a stake of 1 on its claim has become 2.5. Place 3 on the list of the judge."
+    )
+    expect(needs[0]).toEqual({
+      text: "A yes of the judge",
+      ...{ have: null, want: 1 },
+    })
+  })
+
   it("is a candidate before the judge has come to it", () => {
     const { state, because } = standing({
       candidate: candidate({ standing: "not_met", wealth: 1 }),

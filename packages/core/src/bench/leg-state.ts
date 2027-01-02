@@ -50,7 +50,7 @@ export interface BenchCandidate {
   place: number
   /** `withheld`: whoever reads may not know yet. `unknown`: the judge's record cannot be read. */
   standing: "not_met" | "running" | "earned" | "ended" | "withheld" | "unknown"
-  /** What a stake of 1 on its claim has become, and what it has to become. Null when not known. */
+  /** What a stake of 1 on its claim has become, and what it has to become. Null when not known, or not told to whoever reads. */
   wealth: number | null
   needs: number | null
   /** Why the judge ended the test or why the standing is not told, as sentences. */
@@ -157,9 +157,11 @@ function judgeFact(candidate: BenchCandidate): BenchFact | null {
     case "running":
       return fact(
         "judge_has_it",
-        wealth === null || needs === null
+        wealth === null
           ? "It is on trial."
-          : `It is on trial, with ${figures(wealth)} of the ${figures(needs)} that it needs.`,
+          : needs === null
+            ? `It is on trial, and a stake of 1 on its claim has become ${figures(wealth)}.`
+            : `It is on trial, with ${figures(wealth)} of the ${figures(needs)} that it needs.`,
         at,
         why
       )

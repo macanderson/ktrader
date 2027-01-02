@@ -554,7 +554,8 @@ forms too: how an experiment on the sealed weeks ends cannot be written down the
 `/lab/bench` shows every leg, a strategy version on one series, with its state, its evidence and what it needs for the next
 state. `packages/core/src/bench/leg-state.ts` has the rule and `apps/web/server/capabilities/bench-legs.ts` says where each fact
 comes from. The state is worked out as somebody asks: nothing stores it and no bot goes by it. What nobody works out is null and
-"not known", never 0. An agent hears nothing of how a trial on sealed markets stands.
+"not known", never 0. An agent hears nothing of how a trial on sealed markets stands, and nothing of another trial that would
+tell it (`packages/live/src/candidate-sealed.ts`).
 
 `/lab/gaps` shows the gap scanner, which trades on paper alone, and `gap_scan_switch` switches it on and off
 (docs/gap-scan.md). `system_health` tells under `jobs.gapScan` whether it does what its switch says.

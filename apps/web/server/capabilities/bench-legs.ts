@@ -32,7 +32,6 @@ import {
   type CandidateTestTold,
   readCandidatesStanding,
 } from "@ktrader/live/candidate-standing"
-import { SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
 
 import type { BotTools } from "../../app/api/bot/service"
 import { readOne } from "../../app/api/bots/list"
@@ -176,11 +175,12 @@ const FURTHEST: readonly BenchCandidate["standing"][] = [
 function candidateOf(
   place: number,
   test: CandidateTestTold | null,
-  isSealed: boolean,
+  whyNoTest: string | null,
   series: number
 ): BenchCandidate {
   const nothing = { place, wealth: null, needs: null }
-  if (isSealed) return { ...nothing, standing: "withheld", why: SEALED_WORDS }
+  if (whyNoTest !== null)
+    return { ...nothing, standing: "withheld", why: whyNoTest }
   if (test === null) return { ...nothing, standing: "unknown", why: null }
   const { state, wealth, needs, ended } = test
   // One trial is about all of its series at once, so it is no proof for one of them alone.
@@ -196,13 +196,15 @@ async function readJudged(
   { store, caller }: Pick<BotTools, "store" | "caller">,
   problems: string[]
 ): Promise<OfJudge[]> {
-  const read = await readCandidatesStanding(store).catch((error: unknown) => {
-    logError("reading the candidates for the bench", error)
-    problems.push(JUDGE_PROBLEM)
-    return null
-  })
+  const read = await readCandidatesStanding(store, caller).catch(
+    (error: unknown) => {
+      logError("reading the candidates for the bench", error)
+      problems.push(JUDGE_PROBLEM)
+      return null
+    }
+  )
   if (read === null) return []
-  const { list, tests, problem } = read
+  const { list, tests, whyNoTest, problem } = read
   for (const one of [list.problem, problem])
     if (one !== null) problems.push(one)
   return list.entries.flatMap(({ place, body, series }, at) => {
@@ -214,11 +216,10 @@ async function readJudged(
       )
       return []
     }
-    const isSealed = series.some((one) => sealedAfter(one, caller) < Infinity)
     const candidate = candidateOf(
       place,
       tests?.[at] ?? null,
-      isSealed,
+      whyNoTest[at] ?? null,
       series.length
     )
     return series.map((one) => ({ hash, series: one, rule, candidate }))
