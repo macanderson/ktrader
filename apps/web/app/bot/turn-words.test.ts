@@ -17,9 +17,9 @@ const DAY = sumsOf({
 })
 
 describe("the words for the bot's looks", () => {
-  it("names the looks, the buys and the reasons that count most", () => {
+  it("names the minutes checked, those cheap enough and the reasons that count most", () => {
     expect(lookWords(DAY)).toBe(
-      "1,248 looks, 37 buys. 1,102 times the price was fair. 61 times there were no odds, as when the price of the coin is too old or missing. 40 times the gap between the two prices was too wide."
+      "1,248 minutes checked, 37 cheap enough. 1,102 times the price was fair. 61 times there were no odds, as when the price of the coin is too old or missing. 40 times the gap between the two prices was too wide."
     )
   })
 
@@ -32,10 +32,10 @@ describe("the words for the bot's looks", () => {
     ).toContain("13 orders sent, 12 filled, 1 still open. That makes 1 trade:")
   })
 
-  it("says so when nothing was looked at or sent", () => {
-    expect(lookWords(sumsOf({}))).toBe("The bot has not looked yet.")
+  it("says so when nothing was checked or sent", () => {
+    expect(lookWords(sumsOf({}))).toBe("The bot has not checked yet.")
     expect(lookWords(sumsOf({ off: 2 }))).toBe(
-      "The bot has not looked yet. 2 looks were left out while the bot was not trading."
+      "The bot has not checked yet. 2 minutes were left out while the bot was not trading."
     )
     expect(orderWords(sumsOf({}))).toBe("No order was sent.")
   })

@@ -519,7 +519,7 @@ describe("several strategies", () => {
       {
         id: "btc",
         decidedInTheRun: expect.stringMatching(
-          /^52 looks, 3 buys\. .* 3 orders sent, 3 filled\./
+          /^52 minutes checked, 3 cheap enough\. .* 3 orders sent, 3 filled\./
         ) as string,
         whyNothingWasBoughtInTheRun: [
           { why: "The price was fair", times: 40, lostLook: false },

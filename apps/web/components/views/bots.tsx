@@ -18,6 +18,7 @@ import type { BotsView as Bots } from "@/app/bots/api"
 import { BOTS_PATH } from "@/app/bots/client"
 import { BotTable } from "@/components/bots/bot-table"
 import { askForChange, type ChangeList } from "@/components/bots/change"
+import { ComparePanel } from "@/components/bots/compare-panel"
 import { EachVersion } from "@/components/bots/each-version"
 import { NewBot } from "@/components/bots/new-bot"
 import { ShareOut } from "@/components/bots/share-out"
@@ -137,6 +138,7 @@ export function BotsView({
             </Folded>
           )}
         </Panel>
+        <ComparePanel />
         {away.length > 0 && <Away away={away} />}
       </div>
     </>

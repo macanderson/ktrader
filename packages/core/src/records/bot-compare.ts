@@ -95,9 +95,7 @@ const DAY = 86_400_000
  * losses that have not come yet (`lossesAhead`). A bot that buys at 3¢ and has not won yet needs the
  * same for the wins, or its loss looks certain after a few days. What one side loses the other wins.
  */
-const mirrored = (
-  trades: ReturnType<typeof replayedLedger>
-): BacktestStats => {
+const mirrored = (trades: ReturnType<typeof replayedLedger>): BacktestStats => {
   const stats = summarize(
     trades.map((trade) => ({
       ...trade,

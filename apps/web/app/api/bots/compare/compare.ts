@@ -127,8 +127,7 @@ export async function readComparedBots(
           ...{ run, trades },
           lastedMs: Math.max(0, until - run.startedTs),
           worth: bot ? await worthOf(tools, bot, run, status, trades) : null,
-          tally:
-            status?.runId === run.id ? (status.counts?.run ?? null) : null,
+          tally: status?.runId === run.id ? (status.counts?.run ?? null) : null,
         }
       })
     )
