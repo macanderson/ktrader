@@ -47,6 +47,9 @@ const NO_WEATHER =
 const UNSAID =
   "The terms do not say what is paid when the number is not published."
 
+const CRYPTO_AVERAGE =
+  /^If the simple average of the sixty seconds of CF Benchmarks' .+ before .+ is \{strike\} at .+, then the market resolves to Yes\.$/
+
 const game = { noData: "a_price", step: WHOLE } as const
 
 export const FAMILIES: readonly Family[] = [
@@ -63,20 +66,30 @@ export const FAMILIES: readonly Family[] = [
       "KXSOLE",
       "KXXRPD",
       "KXXRP",
-      "KXDOGED",
-      "KXDOGE",
       "KXBNBD",
       "KXBNB",
       "KXHYPED",
       "KXHYPE",
     ],
-    terms: ["BTC", "ETH", "CRYPTO", "DOGE"],
-    says: /^If the simple average of the sixty seconds of CF Benchmarks' .+ before .+ is \{strike\} at .+, then the market resolves to Yes\.$/,
+    terms: ["BTC", "ETH", "CRYPTO"],
+    says: CRYPTO_AVERAGE,
     // "If no data is available … then affected strikes resolve to No."
     noData: "all_no",
     step: "as_listed",
     doubtInside: null,
     doubtAcross: null,
+  },
+  {
+    // The same average, with terms of its own that leave out what happens without data.
+    id: "doge-average",
+    version: 1,
+    series: ["KXDOGED", "KXDOGE"],
+    terms: ["DOGE"],
+    says: CRYPTO_AVERAGE,
+    noData: "a_price",
+    step: "as_listed",
+    doubtInside: UNSAID,
+    doubtAcross: UNSAID,
   },
   {
     id: "pump-price",
@@ -89,7 +102,7 @@ export const FAMILIES: readonly Family[] = [
     step: null,
     doubtInside: null,
     doubtAcross:
-      "The day and the week read the same page at two moments. They were settled on different prices on 1 of 52 shared days.",
+      "The day and the week read the same page at two moments, so they can be settled on two prices.",
   },
   {
     id: "diesel-price",
@@ -144,7 +157,7 @@ export const FAMILIES: readonly Family[] = [
     step: { size: 0.01, isInRules: false },
     doubtInside: null,
     doubtAcross:
-      "Kalshi has settled the ranges and the levels of the same day on different values since July 2026.",
+      "Kalshi does not always settle the ranges and the levels of the same day on one value.",
   },
   {
     id: "consumer-prices",
