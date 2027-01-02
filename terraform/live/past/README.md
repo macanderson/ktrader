@@ -34,10 +34,14 @@ allowance. Never start another reader of Kalshi's REST API on it.
 Five walks fetch trades side by side, then one fetches candles. Worked out, not measured on the machine:
 
 - About 2.8 billion trades from December 2025 to 5 December 2026, from samples of one day a month. At 1,000 a
-  page and 14 pages a second for the four walks of that time that is **two to three days**. Every Bitcoin
-  15-minute trade is among them: their first window opened in December 2025.
+  page and 14 pages a second for the four walks of that time that is **two to three days**. The time before
+  has about 200 million and takes about as long with the fifth walk. The walks together hold every trade of every
+  market until then, those of Bitcoin's 15-minute markets too.
 - A page took 0.3 seconds from a cloud session on 2 January 2027. So one walk alone gets 3.5 pages a second, and
   more tokens do not make it faster. More walks do.
+- Tried on 2 January 2027 in a container of Amazon Linux, with small days of 2021 and 2022 and a folder in place of
+  the bucket: the boot took 84 seconds, the walk for candles began when the others had ended, and the contracts of
+  1 July 2021 were Kalshi's own volume to the contract.
 - The candles of a market and day cost 50 tokens when they are old: 3 markets a second. **How many markets trade
   on a day was not counted**, so the log of the first days says how long the year takes. When that is too long,
   take the walk out, or give it a shorter time under a new name.
