@@ -8,7 +8,7 @@
  */
 const US = 1_000
 
-/** A difference within this is the reading's own, such as a number that was rounded. */
+/** A step within this is not told: it may be the reading's own, such as a number that was rounded. */
 const TOLERANCE = 50
 /** Limits this close together are good enough to begin with. */
 const CLOSE = 20
@@ -58,9 +58,11 @@ export class WallClock {
     let stepUs = 0
     if (low <= high) this.limits = { low, high }
     else {
+      // How far this look is outside says nothing of the size: it can find a large step by a hair.
       const before = middle(this.limits)
-      this.limits = low - high > TOLERANCE ? this.learn() : seen
-      if (low - high > TOLERANCE) stepUs = round(middle(this.limits) - before)
+      this.limits = this.learn()
+      const by = round(middle(this.limits) - before)
+      if (Math.abs(by) > TOLERANCE) stepUs = by
     }
     const monoUs = this.clocks.monoUs()
     return {

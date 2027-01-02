@@ -67,4 +67,34 @@ describe("the wall clock to the microsecond", () => {
     }
     expect(Math.abs(stepUs - 400)).toBeLessThan(25)
   })
+
+  // The look that finds such a step can contradict the limits by next to nothing.
+  it.each([200, -200])(
+    "tells a step of %d microseconds whichever look finds it",
+    (by) => {
+      for (let phase = 0; phase < 20; phase++) {
+        const test = clocks()
+        test.wait(phase * 1_050)
+        test.set(by)
+        let stepUs = 0
+        for (let i = 0; i < 60; i++) {
+          test.wait(250_000 - Math.sign(by) * 37)
+          stepUs += test.wall.look().stepUs
+        }
+        expect(Math.abs(stepUs - by), `phase ${phase}`).toBeLessThan(25)
+      }
+    }
+  )
+
+  it("knows the microseconds after a step that is too small to tell", () => {
+    const test = clocks()
+    test.set(40)
+    for (let i = 0; i < 200; i++) {
+      test.wait(250_037)
+      const reading = test.wall.look()
+      expect(reading.stepUs).toBe(0)
+      expect(Math.abs(reading.wallUs - test.nowUs())).toBeLessThan(55)
+    }
+    expect(Math.abs(test.wall.look().wallUs - test.nowUs())).toBeLessThan(12)
+  })
 })

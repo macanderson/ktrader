@@ -491,7 +491,7 @@ The container runs as the user `node` (uid 1000), so that user must be able to
 write to the mounted folders. The local folder must be a volume: it holds the
 write-ahead files, and they must outlive the container. With the host's network the
 recorder can ask the host's chronyd about the clock. Without it every `clock` line says
-unknown, and health makes a problem of it.
+unknown, and health warns of it.
 
 ### Only one at a time
 
