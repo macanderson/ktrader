@@ -92,6 +92,8 @@ type lineStats struct {
 	want, have, refused, channelsRefused  atomic.Int64
 	frames, bytes, missed, breaks, lagSum atomic.Int64
 	lagMax, lagCount, heard, full         atomic.Int64
+	// When this connection began, and when the last one ended.
+	since, left atomic.Int64
 }
 
 func newLine(name string, creds credentials, gate *pacer) *line {
@@ -176,7 +178,9 @@ func (l *line) run(ctx context.Context) {
 	for failures := 1; l.gate.wait(ctx); failures++ {
 		began := time.Now()
 		err := l.connect(ctx)
-		l.stats.connected.Store(false)
+		if l.stats.connected.Swap(false) {
+			l.stats.left.Store(time.Now().UnixNano())
+		}
 		if ctx.Err() != nil {
 			break
 		}
@@ -329,6 +333,7 @@ func (l *line) askAgain(e envelope) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stale = append(l.stale, next...)
+	l.mended = time.Time{}
 }
 
 // heed takes in the refusal of a command about these markets, and gives the batches to ask

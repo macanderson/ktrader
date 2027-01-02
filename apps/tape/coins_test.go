@@ -951,12 +951,23 @@ func TestThePagesSayWhetherAllIsRecordedAndWhetherEveryPairIs(t *testing.T) {
 		t.Fatalf("a source that has heard nothing is not whole: %d, %+v", status, page)
 	}
 	// Five minutes later it has its books. The refused pair holds no upgrade up.
-	s.stats.heard.Store(1)
+	s.stats.since.Store(time.Now().Add(-5 * time.Minute).UnixNano())
 	if h := lookAtCoins(time.Now(), time.Now().Add(-5*time.Minute), []*source{s}, nil, 0, 0); len(h.Lacking) != 0 || len(h.Missing) == 0 {
 		t.Fatalf("after five minutes: %+v", h)
 	}
-	if h := lookAtCoins(time.Now(), time.Now(), []*source{s}, nil, 0, 0); len(h.Lacking) != 1 {
-		t.Fatalf("a recorder that just started is not whole: %+v", h)
+	s.stats.since.Store(time.Now().UnixNano())
+	if h := lookAtCoins(time.Now(), time.Now().Add(-time.Hour), []*source{s}, nil, 0, 0); len(h.Lacking) != 1 {
+		t.Fatalf("a connection that just began is not whole: %+v", h)
+	}
+	// Bitstamp's book comes over REST: one of the connection before does not count.
+	b := bitstampSource("btcusd")
+	b.stats.connected.Store(true)
+	b.stats.since.Store(time.Now().Add(-5 * time.Minute).UnixNano())
+	for ago, lacking := range map[time.Duration]int{time.Minute: 0, 10 * time.Minute: 1} {
+		b.booked.Store(time.Now().Add(-ago).UnixNano())
+		if h := lookAtCoins(time.Now(), time.Now().Add(-time.Hour), []*source{b}, nil, 0, 0); len(h.Lacking) != lacking {
+			t.Fatalf("its book came %s ago: %+v", ago, h)
+		}
 	}
 	if status, page := get("/health/complete"); status != http.StatusServiceUnavailable || page.Complete || !strings.Contains(strings.Join(page.Missing, " "), "GONEx/USD") {
 		t.Fatalf("a refused pair has to answer 503 and be named: %d, %+v", status, page)
