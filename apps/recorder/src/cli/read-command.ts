@@ -59,7 +59,9 @@ const entriesIn = (text: string, file: string): SignalEntry[] =>
     if (one.trim() === "") return []
     try {
       const entry = JSON.parse(one) as Partial<SignalEntry> | null
-      if (typeof entry?.line?.kind === "string") return [entry as SignalEntry]
+      // Lines are told apart by their hash.
+      if (typeof entry?.line?.kind === "string" && entry.hash)
+        return [entry as SignalEntry]
     } catch {
       // Said below.
     }

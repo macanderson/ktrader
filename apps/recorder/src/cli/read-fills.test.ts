@@ -72,7 +72,9 @@ const log = (orders: Sent[]): string =>
         },
       ]
     })
-    .map((line, i) => JSON.stringify({ seq: i + 1, prev: "", hash: "", line }))
+    .map((line, i) =>
+      JSON.stringify({ seq: i + 1, prev: `h${i}`, hash: `h${i + 1}`, line })
+    )
     .join("\n")
 
 const stored = async (): Promise<Recording> => {
@@ -174,7 +176,8 @@ describe("holding the fills of a bot against the recorded books", () => {
     await expect(run(test, log(ORDERS), { bot: "b12345" })).rejects.toThrow(
       /blind test/
     )
-    for (const text of ["[]", `${log(ORDERS)}\nnothing`])
+    const noHash = log(ORDERS).replace('"hash":"h1"', '"hash":""')
+    for (const text of ["[]", `${log(ORDERS)}\nnothing`, noHash])
       await expect(run(test, text)).rejects.toThrow(UsageError)
   })
 })

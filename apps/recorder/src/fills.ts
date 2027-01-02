@@ -21,6 +21,7 @@ import type {
   Print,
   Qty,
   SignalEntry,
+  SignalLine,
 } from "@ktrader/core"
 import { isSaleOrder } from "@ktrader/core/orders"
 import { averageOf } from "@ktrader/core/records/bot-look"
@@ -42,7 +43,11 @@ export interface FilledOrder {
   book: BookSide
   limit: Price
   isSale: boolean
-  /** When the exchange had it. On paper when the pretend one had answered, which is no earlier. Null where the log does not tell. */
+  /**
+   * When the exchange had it. On paper when the pretend one had answered, which is no earlier.
+   * With real money an answer alone does not tell: it comes after the order stands in the
+   * recorded book and may have filled. Null where the log does not say.
+   */
   arrivedTs: number | null
   /** In the order in which they traded. Prices are YES prices. */
   fills: { price: Price; qty: Qty; maker: boolean; ts: number }[]
@@ -89,11 +94,42 @@ const meets = (book: BookSide, limit: Price, price: Price): boolean =>
 const sum = (values: readonly number[]): number =>
   values.reduce((total, value) => total + value, 0)
 
+/**
+ * The lines of one bot's signal log, each once, by their numbers. `hash` tells lines apart and `seq`
+ * does not: when the log was changed under the bot, a new one begins at line 1 (docs/bot.md), and
+ * the lake keeps the lines of both. A fill that waited to be written can then stand in both, under
+ * another number and hash. Two equal fills within one log are two trades.
+ */
+function linesOnce(entries: readonly SignalEntry[]): SignalLine[] {
+  const unique = [...new Map(entries.map((one) => [one.hash, one])).values()]
+  /** The log that a line belongs to, by the hash of the line. Its first line names it. */
+  const logs = new Map<string, string>()
+  const inLog = new Map<string, number>()
+  const kept = new Map<string, number>()
+  return unique
+    .sort((a, b) => a.seq - b.seq)
+    .flatMap<SignalLine>(({ prev, hash, line }) => {
+      const log = logs.get(prev) ?? hash
+      logs.set(hash, log)
+      if (line.kind !== "fill") return [line]
+      const { clientId, price, qty, maker, fillTs } = line
+      const fill = JSON.stringify([clientId, price, qty, maker, fillTs])
+      const count = (inLog.get(`${log} ${fill}`) ?? 0) + 1
+      inLog.set(`${log} ${fill}`, count)
+      if (count <= (kept.get(fill) ?? 0)) return []
+      kept.set(fill, count)
+      return [line]
+    })
+}
+
 /** The orders that filled, out of the lines of one bot's signal log. A line that stands there twice counts once. */
-export function filledOrders(entries: readonly SignalEntry[]): FilledOrder[] {
+export function filledOrders(
+  entries: readonly SignalEntry[],
+  isPaper: boolean
+): FilledOrder[] {
   const orders = new Map<string, FilledOrder>()
-  const lines = [...new Map(entries.map((one) => [one.seq, one])).values()]
-  for (const { line } of lines)
+  const lines = linesOnce(entries)
+  for (const line of lines)
     if (line.kind === "signal" && line.order)
       orders.set(line.order.clientId, {
         ...{ clientId: line.order.clientId, ticker: line.ticker },
@@ -102,7 +138,7 @@ export function filledOrders(entries: readonly SignalEntry[]): FilledOrder[] {
         isSale: isSaleOrder({ reduceOnly: false, reason: line.reason }),
         ...{ arrivedTs: null, fills: [] },
       })
-  for (const { line } of lines) {
+  for (const line of lines) {
     if (line.kind !== "fill" && line.kind !== "order") continue
     const order = orders.get(line.clientId)
     if (!order) continue
@@ -111,7 +147,9 @@ export function filledOrders(entries: readonly SignalEntry[]): FilledOrder[] {
       order.fills.push({ price, qty, maker, ts: fillTs })
     } else
       order.arrivedTs ??=
-        line.times?.exchangeTs ?? line.times?.answeredTs ?? null
+        line.times?.exchangeTs ??
+        (isPaper ? line.times?.answeredTs : null) ??
+        null
   }
   return [...orders.values()]
     .filter(({ fills }) => fills.length > 0)

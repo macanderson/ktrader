@@ -74,7 +74,7 @@ export async function readFills(
   store: FileStore,
   now: number
 ): Promise<object> {
-  const orders = filledOrders(entries)
+  const orders = filledOrders(entries, isPaper)
   const left: Record<NotOpened, number> = { shut: 0, sealed: 0, notRecorded: 0 }
 
   const stored = new Map<string, Promise<ReadonlySet<string>>>()

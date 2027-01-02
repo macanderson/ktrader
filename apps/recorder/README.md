@@ -629,7 +629,8 @@ pnpm --filter recorder read -- fills paper /tmp/paper.jsonl
   before it must have left the line, which nobody can see. `nobodyTradedThere`: the fill has
   nothing to stand on.
 - `bookNotKnown`: a gap, or before the first whole book. `arrivalNotKnown`: it waited, and the
-  log of an older bot does not say since when. Both are in no other number.
+  log does not say since when. With real money only the time that Kalshi gave counts (`exchangeTs`), which
+  the log of an older bot lacks. Both are in no other number.
 - `soldAtTheTarget` has the sales that waited at a profit target. A sale of any other kind has no
   signal in the log and is not here.
 - `real` in place of `paper` is for the bot with real money. Its orders are in the recorded book, so
