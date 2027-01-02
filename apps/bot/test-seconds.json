@@ -50,6 +50,7 @@
   "src/legs-one-rule.test.ts": 0.2,
   "src/legs.test.ts": 1.8,
   "src/live-inputs.test.ts": 0.1,
+  "src/live-variables.test.ts": 37,
   "src/log-keeper.test.ts": 0.8,
   "src/log.test.ts": 0.1,
   "src/look-loop.test.ts": 0.1,
