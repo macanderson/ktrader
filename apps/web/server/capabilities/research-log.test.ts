@@ -20,6 +20,7 @@ const COMMANDS = Object.keys(RESEARCH_LOG) as ResearchChange[]
 
 const A_BOT = "changes a bot, and the log shows it whole"
 const A_SETTING = "changes a setting, and the log shows it whole"
+const AN_ISSUE = "writes a text to GitHub, and no command of the Lab"
 const A_RULE = "is about a rule for a test, and no command of the Lab"
 /** The changes without a line in `RESEARCH_LOG`, each with the reason. `experiment` of `why.ts` is only the id that led to one. */
 const WITHOUT_LINE: Readonly<Record<string, string>> = {
@@ -49,6 +50,9 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   candidate_write: "belongs to the list of candidates, which has its own rules",
   coding_send: "belongs to a session, and names no experiment",
   coding_stop: "belongs to a session, and names no experiment",
+  issue_create: AN_ISSUE,
+  issue_update: AN_ISSUE,
+  issue_comment: AN_ISSUE,
 }
 
 it("has every change, or the change is named here with the reason why not", () => {

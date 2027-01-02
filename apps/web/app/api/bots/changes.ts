@@ -57,6 +57,7 @@ import { changeWords } from "../../bots/words"
 import {
   type Answer,
   type BotTools,
+  mustHavePassed,
   mustHaveSeries,
   mustKnowPlan,
   NO_FILE_STORAGE,
@@ -250,6 +251,7 @@ export async function planOfNewBot(
   if (problem !== null) throw new Refused("bad_bot", problem)
   const account = await accountOfNew(tools, change, status)
   const trades = await planNamed(change.legs, null, tools)
+  mustHavePassed(side, trades)
   mustKnowPlan(status, trades)
   const id = freeId(bots, tools.newId())
   await mustHaveSeries(

@@ -180,6 +180,8 @@ Resources:
         - DeviceName: /dev/xvda
           Ebs:
             VolumeType: gp3
+            # Leave it. The disk has 230 GB and was grown while it ran. Any change of BlockDeviceMappings
+            # REPLACES the server, and the bots on it stop: "The disk" in docs/recorder-on-aws.md.
             VolumeSize: 30
             Encrypted: true
             # The disk holds the running hour and files that wait to be copied.

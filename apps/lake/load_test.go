@@ -77,6 +77,22 @@ func TestEveryLineIsOneRowOnce(t *testing.T) {
 }
 
 // Counts only: the rows that are kept shut are made up here, and still no test prints one.
+// What a file weighs is what it costs for good: pass.go, `loaderSettings`.
+func TestParquetIsPackedTightlyAndHasNoBloomFilter(t *testing.T) {
+	w := newWorld(t)
+	w.corpus()
+	w.load()
+	for _, folder := range []string{"v1", "v1-sealed"} {
+		of := "s3(" + text(w.set.url(lakeBucket, folder+"/**.parquet")) + ", 'ParquetMetadata')"
+		if got := w.ask("SELECT DISTINCT arrayJoin(columns.compression) FROM " + of); got != "ZSTD" {
+			t.Errorf("the columns in %s are packed with %q, wanted ZSTD", folder, got)
+		}
+		if got := w.number("SELECT sum(arraySum(g -> arraySum(c -> greatest(c.bloom_filter_bytes, 0), g.columns), row_groups)) FROM " + of); got != 0 {
+			t.Errorf("the files in %s hold %d bytes of bloom filters, wanted none", folder, got)
+		}
+	}
+}
+
 func TestRowsThatAreKeptShutGoToTheirOwnPlace(t *testing.T) {
 	w := newWorld(t)
 	w.corpus()

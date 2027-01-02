@@ -27,6 +27,7 @@ export interface StreamFacts {
   shiftsAlive: number
   /** Null when no shift of the last hours wrote a part of it. */
   newestPartAgeMs: number | null
+  /** Parts of shifts that are not packed into an hour, and their hours. */
   partsWaiting: number
   hoursWaiting: string[]
   hoursPacked: number
@@ -43,6 +44,15 @@ export interface NightlyFacts {
   posted: boolean | null
 }
 
+/** One stream of a recorder on a server, over the last 24 full hours (UTC). */
+export interface StoredHours {
+  stream: string
+  stored: number
+  missing: string[]
+  withGaps: number
+  withOneCopy: number
+}
+
 /** What a recorder on a server last said about itself. It writes this once a minute. */
 export interface ServerFacts {
   ts: number
@@ -50,6 +60,8 @@ export interface ServerFacts {
   ok: boolean
   recording: boolean
   problems: string[]
+  /** What will go wrong if nobody acts, such as a disk that fills up. A recorder from before this has none. */
+  warnings?: string[]
   notes: string[]
   kalshi: {
     connected: boolean
@@ -80,6 +92,8 @@ export interface ServerFacts {
   }
   nightly: { day: string; line: string } | null
   secondCopy: boolean
+  /** Which hours it stored. Missing from a recorder from before this, null while it cannot read its lists. */
+  hours?: StoredHours[] | null
 }
 
 /** What `readHealth` of the recorder finds in the store. */
@@ -139,6 +153,41 @@ const STALE = 60_000
 /** A server that wrote no report for this long is down, or cannot reach the store. It writes one a minute. */
 const SERVER_SILENT = 3 * 60_000
 
+/** One sentence for each set of hours, with the streams that lack them. */
+function missingHours(hours: readonly StoredHours[]): string[] {
+  const streamsBy = new Map<string, string[]>()
+  for (const { stream, missing } of hours) {
+    if (missing.length === 0) continue
+    const key = missing.join(", ")
+    streamsBy.set(key, [...(streamsBy.get(key) ?? []), stream])
+  }
+  return [...streamsBy].map(
+    ([missing, streams]) =>
+      `${missing.includes(",") ? "These hours (UTC) are" : "This hour (UTC) is"} not stored for ${streams.join(", ")}: ${missing}. Look at the recorder's log on the server.`
+  )
+}
+
+/** The streams of a server. Only the parts that wait are still the shifts': nobody else writes parts. */
+function streamsOf(
+  hours: readonly StoredHours[],
+  shifts: readonly StreamFacts[]
+): StreamFacts[] {
+  return hours.map(({ stream, stored, missing, withGaps, withOneCopy }) => {
+    const old = shifts.find((facts) => facts.stream === stream)
+    return {
+      stream,
+      shiftsAlive: old?.shiftsAlive ?? 0,
+      newestPartAgeMs: old?.newestPartAgeMs ?? null,
+      partsWaiting: old?.partsWaiting ?? 0,
+      hoursWaiting: old?.hoursWaiting ?? [],
+      hoursPacked: stored,
+      hoursMissing: missing,
+      hoursWithGaps: withGaps,
+      hoursWithOneCopy: withOneCopy,
+    }
+  })
+}
+
 /** The answer when a recorder on a server writes into this store. The settings of the shifts do not matter then. */
 function serverHealth(
   { now, minutes, forbidden }: HealthInput,
@@ -147,7 +196,11 @@ function serverHealth(
 ): RecorderHealth {
   const silentMs = now - server.ts
   const silent = silentMs > SERVER_SILENT
-  const problems = [...server.problems]
+  const problems = [
+    ...server.problems,
+    ...(server.warnings ?? []),
+    ...missingHours(server.hours ?? []),
+  ]
   if (silent)
     problems.unshift(
       `The recorder on the server has said nothing for ${Math.floor(silentMs / 60_000)} minutes. It is down, or it cannot reach the store. What follows is its last report.`
@@ -172,7 +225,9 @@ function serverHealth(
     secondCopy: server.secondCopy,
     shiftsAlive,
     shifts: facts.shifts,
-    streams: facts.streams,
+    streams: server.hours
+      ? streamsOf(server.hours, facts.streams)
+      : facts.streams,
     nightly: server.nightly ?? facts.nightly,
     server,
   }

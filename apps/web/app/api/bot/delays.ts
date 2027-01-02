@@ -1,5 +1,6 @@
 /** The seconds from the index to each order of a bot, by the day, and how long the bot needs to react: what `bot_delays` answers with. */
 import { type DelayDay, delayDays } from "@ktrader/core/records/order-delay"
+import type { EngineSpeed } from "@ktrader/core/records/engine-speed"
 import { type Reaction, reactionOf } from "@ktrader/core/records/reaction"
 import { newYorkDay } from "@ktrader/core/time"
 import {
@@ -33,6 +34,8 @@ const REACTION_DAYS = 7
 export interface Delays {
   days: DelayDay[]
   reaction: Reaction & { sinceTs: number }
+  /** By its last whole minute. Left out by a bot that does not measure it. */
+  engine: EngineSpeed | undefined
   /** False when the log goes further back than was read. Then the oldest day shown can lack orders, and days before it are missing. */
   isWhole: boolean
 }
@@ -83,6 +86,7 @@ export async function readDelays(
     )
     return yes({
       reaction: { ...reactionOf(frames, timed), sinceTs },
+      engine: status?.engineSpeed,
       days: delayDays(kept).filter(({ day }) => day >= firstDay),
       isWhole,
     })

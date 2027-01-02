@@ -32,6 +32,7 @@ import type {
   OrderRequest,
   Position,
   Qty,
+  QueueAnswer,
 } from "@ktrader/core"
 import { MAX_ORDER_LIFE_MS } from "@ktrader/core/risk/limits"
 
@@ -52,7 +53,7 @@ import {
   verdictOn,
 } from "./order-wire"
 import { Portfolio } from "./portfolio"
-import { isOk, KalshiError, KalshiRest, worthRetrying } from "./rest"
+import { isOk, KalshiError, KalshiRest, NOT_ASKED, worthRetrying } from "./rest"
 import { authHeaders } from "./sign"
 import type { KalshiCredentials } from "./sign"
 import { closeOf } from "./tickers"
@@ -125,6 +126,13 @@ const CHANNELS = ["fill", "user_orders", "order_group_updates"]
 
 /** Kalshi wants a number for every group. The group is there for the stop: how much is bought is up to the owner's limits. */
 const NO_GROUP_LIMIT = 1_000_000
+
+/**
+ * How a place in the line is asked for. Half of the 300 tokens of the reads stays for what
+ * trading needs: the look-ups of orders, fills and positions. Orders and cancels have a budget
+ * of their own. An answer later than this says nothing of an order that waits for 5 seconds.
+ */
+const QUEUE_READ = { spare: 150, timeoutMs: 2_000 }
 
 const MINUTE = 60_000
 /** Kalshi's lists trail by a fraction of a second. If it is more than this, they or our clock cannot be trusted. */
@@ -464,6 +472,32 @@ export class KalshiGateway implements OrderGateway {
 
   exchangeTsOf(clientId: string): number | null {
     return this.log.get(clientId)?.exchangeTs ?? null
+  }
+
+  async queuePositionOf(orderId: string): Promise<QueueAnswer> {
+    const { status, body, code, message, signedTs } = await this.portfolio
+      .queuePosition(orderId, QUEUE_READ)
+      // Nothing that goes wrong with a note may reach the trading.
+      .catch((error: unknown) => ({
+        ...NOT_ASKED,
+        ...{ code: null, message: String(error) },
+      }))
+    const isLimited = status === 429 || code === NOT_ASKED.code
+    const isSent = signedTs !== NOT_ASKED.signedTs
+    const reach = status !== null ? "answered" : isSent ? "sent" : "kept"
+    const said =
+      status === 200 && typeof body === "object" && body !== null
+        ? (body as Row).queue_position_fp
+        : undefined
+    if (typeof said === "string" && /^\d+(\.\d+)?$/.test(said))
+      return { position: said, error: null, reach, isLimited }
+    const error =
+      status === null
+        ? message
+        : status === 200
+          ? "The answer has no queue position."
+          : [status, code ?? message].join(" ")
+    return { position: null, error, reach, isLimited }
   }
 
   private async send(request: OrderRequest): Promise<Order> {

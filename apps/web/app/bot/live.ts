@@ -107,6 +107,8 @@ export interface Holding {
   kind: MarketKind
   position: Position
   worth: HeldWorth
+  /** The prices of YES that this browser reads by itself and that `worth` went by. Null when it reads none of this contract, or they are old. */
+  quote: { bid: Price | null; ask: Price | null } | null
   closeTs: number | null
   /** The contract has closed and waits for its result. */
   isOver: boolean
@@ -196,6 +198,7 @@ function holdingOf(
     kind: kindOf(ticker),
     position,
     worth,
+    quote: isPriced ? { bid: quote.bid, ask: quote.ask } : null,
     closeTs,
     isOver: closeTs !== null && closeTs <= now,
     target: here?.spec.floorStrike ?? null,

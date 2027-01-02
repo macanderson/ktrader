@@ -92,6 +92,20 @@ const plain = (book: Book | null) =>
   }
 
 describe("order books", () => {
+  it("say which message of Kalshi's they end with", async () => {
+    const { exchange, socket } = await setUp({ books: [A] })
+    await eventually(() => expect(socket.book(A)?.seq).toBe(1))
+    exchange.floor.setBook(A, { bid: [[4_500, 300]] })
+    exchange.floor.setBook(A, { bid: [[4_500, 200]] })
+    await eventually(() =>
+      expect(plain(socket.book(A))).toEqual(truth(exchange, A))
+    )
+    const first = socket.book(A)?.seq ?? 0
+    expect(first).toBeGreaterThan(1)
+    exchange.floor.setBook(A, { bid: [[4_500, 100]] })
+    await eventually(() => expect(socket.book(A)?.seq).toBe(first + 1))
+  })
+
   it("stay the same as Kalshi's through thousands of changes", async () => {
     const { exchange, socket } = await setUp({ books: [A] })
     await eventually(() => expect(socket.book(A)).not.toBeNull())

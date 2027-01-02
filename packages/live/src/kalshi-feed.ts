@@ -123,6 +123,7 @@ function openFeed(
       })
     },
     status: () => socket.status(),
+    book: (ticker) => socket.book(ticker),
     stop() {
       stopping.abort()
       socket.stop()
