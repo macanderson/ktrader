@@ -91,7 +91,7 @@ export function Queue({
     <section
       aria-label="Messages that wait"
       onClickCapture={dropSecondClick}
-      className="flex max-h-[45%] shrink-0 flex-col gap-1.5 border-t px-3 pt-2.5"
+      className="flex max-h-[45%] shrink-0 flex-col gap-1.5 border-t px-3 py-2.5"
     >
       {items.length > 0 && (
         <div className="flex min-h-7 items-center gap-2 text-ui text-muted-foreground">
@@ -136,7 +136,7 @@ export function Queue({
               onKeep={() => keep(editing)}
             />
           ) : (
-            <Row key={item.id} text={item.text}>
+            <Row key={item.id} id={item.id} text={item.text}>
               {item.isNow ? (
                 <span className="px-1.5 text-xs text-muted-foreground">
                   Sending next
@@ -214,16 +214,21 @@ export function Queue({
 }
 
 function Row({
+  id,
   text,
   isFaint = false,
   children,
 }: {
+  id: string
   text: string
   isFaint?: boolean
   children: React.ReactNode
 }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border bg-raised py-1 pr-1 pl-3">
+    <li
+      data-message={id}
+      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border bg-raised py-1 pr-1 pl-3"
+    >
       <p
         className={cn(
           "line-clamp-3 min-w-48 flex-1 py-1 text-ui break-words whitespace-pre-wrap",
@@ -240,7 +245,7 @@ function Row({
 /** One that the server has not confirmed. */
 function OnItsWay({ one, chat }: { one: Pending; chat: Link }) {
   return (
-    <Row text={one.text} isFaint>
+    <Row id={one.id} text={one.text} isFaint>
       {one.problem === undefined ? (
         <span role="status" className="px-1.5 text-xs text-muted-foreground">
           Sending
@@ -286,7 +291,7 @@ function Step({
       variant="ghost"
       size="icon-sm"
       aria-label={label}
-      className="touch-target"
+      className="touch-target aria-disabled:opacity-40"
       // It keeps the focus at the end of the list, where a disabled one would lose it.
       aria-disabled={isOff}
       onClick={() => {

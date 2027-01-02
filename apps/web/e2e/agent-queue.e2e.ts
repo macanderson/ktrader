@@ -141,8 +141,11 @@ async function server(page: Page) {
     asked,
     steps,
     end,
-    says: (...events: TurnSent[]): void =>
-      void turns.at(-1)?.events.push(...events),
+    /** Waits for the message that it answers, which can still be on its way. */
+    async says(...events: TurnSent[]): Promise<void> {
+      await expect.poll(() => turns.length).toBeGreaterThan(0)
+      turns.at(-1)?.events.push(...events)
+    },
     get stops() {
       return stops
     },
@@ -233,7 +236,7 @@ test("interrupts with a message that waits, with a button and with the keyboard"
   await openAgent(page)
   await write(page, "First")
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
-  agent.says(
+  await agent.says(
     { type: "answer", again: false },
     { type: "text", text: "I have read both bots." }
   )
@@ -345,7 +348,7 @@ for (const colorScheme of SCHEMES)
     await openAgent(page)
     await write(page, "How are both bots doing today?")
     await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
-    agent.says(
+    await agent.says(
       {
         ...{ type: "tool", id: "1", title: "Read the status" },
         ...{ state: "started", input: "{}" },
