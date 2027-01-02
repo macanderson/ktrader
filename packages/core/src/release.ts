@@ -14,6 +14,44 @@ export interface BotVersion {
   commit: string
   /** When it was made. */
   ts: number
+  /** The version of ktrader's private package in its image. Left out for a public image, which has none: docs/bot-private-package.md. */
+  package?: string
+}
+
+/** Enough of a version to tell it from another: one commit can be there with a package and without, or with two of them. */
+type Named = Pick<BotVersion, "commit" | "package">
+/** The versions that are on the server. */
+type Versions = { current: Named; ready: Named | null; previous: Named | null }
+/** A version as a move names it. `package`: null for none, left out where only public images are, and by a page from before packages. */
+export type AskedVersion = Pick<BotMove, "commit" | "package">
+
+const isSameVersion = (one: Named, other: Named): boolean =>
+  one.commit === other.commit && one.package === other.package
+
+/** How a move or a press names `version`. While the server has no private image it is the commit alone, as it always was. */
+export function askedPackage(
+  { current, ready, previous }: Versions,
+  version: Named
+): { package?: string | null } {
+  return [current, ready, previous].some((one) => one?.package !== undefined)
+    ? { package: version.package ?? null }
+    : {}
+}
+
+/** Whether a move asks for `version`. One that names no package asks for any of that commit. */
+export const isMoveTo = (move: AskedVersion, version: Named): boolean =>
+  move.commit === version.commit &&
+  (move.package === undefined || move.package === (version.package ?? null))
+
+/** Which of the ready version and the one before a move asks for. Null: neither, or a page from before packages cannot tell which of two. */
+function targetOf(
+  { ready, previous }: Versions,
+  ask: AskedVersion
+): Named | null {
+  const [first, second] = [ready, previous].filter(
+    (one) => one !== null && isMoveTo(ask, one)
+  )
+  return (second === undefined && first) || null
 }
 
 export interface ReadyVersion extends BotVersion {
@@ -52,6 +90,8 @@ export const settingsInUse = (
 export interface BotMove {
   id: string
   commit: string
+  /** See `AskedVersion`. */
+  package?: string | null
   strategies: StrategyPicks
   /** Left out by a page from before it, and by an agent that wants to replace any plan. */
   onPlan?: PicksOn
@@ -135,7 +175,7 @@ const failed = (move: BotMove, now: number, problem: string): BotMove => ({
 /** What is left to do about the last move. Only one process looks at a time, so nobody is at a move when this is asked. */
 function stepOf(
   move: BotMove | null,
-  { current, ready, previous }: ReleaseFacts,
+  facts: ReleaseFacts,
   now: number
 ): { move: BotMove | null; kind: ReleaseStep["kind"] | null } {
   if (move === null || move.state === "done" || move.state === "failed")
@@ -150,8 +190,19 @@ function stepOf(
       ),
       kind: null,
     }
+  const { current, ready, previous } = facts
+  const target = targetOf(facts, move)
   const begun: BotMove = { ...move, state: "moving", ts: now, problem: null }
-  if (move.commit === current.commit) return { move: begun, kind: "finish" }
+  // A click that names no package is done only when nothing else of its commit is there. One
+  // that was under way names a package wherever any version has one: without, it was to the
+  // public image, and another one of that commit can have arrived since.
+  const isThere =
+    move.package === undefined
+      ? move.commit === current.commit &&
+        (move.state === "moving" ||
+          ![ready, previous].some((one) => one?.commit === move.commit))
+      : isMoveTo(move, current)
+  if (isThere) return { move: begun, kind: "finish" }
   if (move.state === "moving")
     return {
       move: failed(
@@ -161,8 +212,12 @@ function stepOf(
       ),
       kind: null,
     }
-  return move.commit === ready?.commit || move.commit === previous?.commit
-    ? { move: begun, kind: "move" }
+  return target
+    ? // From here on the move names exactly one version.
+      {
+        move: { ...begun, ...askedPackage(facts, target) },
+        kind: "move",
+      }
     : {
         move: failed(
           move,
@@ -198,7 +253,9 @@ export function afterLook(
     ready: ready && {
       ...ready,
       readyTs:
-        saved?.ready?.commit === ready.commit ? saved.ready.readyTs : now,
+        saved?.ready && isSameVersion(saved.ready, ready)
+          ? saved.ready.readyTs
+          : now,
     },
     previous,
     strategies: said(saved?.strategies, own.strategies),
@@ -235,12 +292,16 @@ export function afterMove(
     ...saved,
     move: { ...move, state, ts: now, problem },
   }
-  if (!ok || move.commit === current.commit) return ended
-  const isNewest = move.commit === ready?.commit
+  if (!ok || isMoveTo(move, current)) return ended
+  const isNewest = ready !== null && isMoveTo(move, ready)
   const next = isNewest ? ready : previous
   return {
     ...ended,
-    current: { commit: move.commit, ts: next?.ts ?? move.ts },
+    current: {
+      commit: move.commit,
+      ts: next?.ts ?? move.ts,
+      ...(next?.package !== undefined && { package: next.package }),
+    },
     // The next look finds out what else there is.
     ready: isNewest ? null : ready,
     previous: isNewest ? current : null,
@@ -254,7 +315,7 @@ export function afterMove(
  */
 export function moveProblem(
   release: BotRelease | null,
-  { commit, strategies }: Pick<BotMove, "commit" | "strategies">,
+  ask: Pick<BotMove, "commit" | "package" | "strategies">,
   now: number,
   inUse: readonly LateSetting[]
 ): string | null {
@@ -262,13 +323,22 @@ export function moveProblem(
     return "The bot's server does not fetch new versions yet. Update the bot once by hand: docs/bot-on-aws.md says how."
   if (isMoving(release.move, now))
     return "The bot is moving to another version right now. Wait until that has ended."
+  const { commit, strategies } = ask
   const picks = [strategies.paper, strategies.real].filter((id) => id !== null)
-  if (commit === release.ready?.commit)
+  const target = targetOf(release, ask)
+  if (target !== null && target === release.ready)
     return picks.every((id) => release.strategies[commit]?.includes(id))
       ? null
       : "The new version does not know this strategy. Load the page again and choose another one."
-  if (commit !== release.previous?.commit)
-    return "This version is not ready on the server any more. Look at what is new and choose again."
+  if (target === null) {
+    const isTwice =
+      ask.package === undefined &&
+      [release.ready, release.previous].filter((one) => one?.commit === commit)
+        .length > 1
+    return isTwice
+      ? 'Two versions of that commit are there, with different private packages. Name the one that you mean with "package": its version, or null for the one without.'
+      : "This version is not ready on the server any more. Look at what is new and choose again."
+  }
   if (picks.length > 0)
     return "The version before may not know this strategy. Go back first, then assign it on the Strategies page."
   const reads = release.settings?.[commit] ?? []
@@ -280,7 +350,7 @@ export function moveProblem(
 /** The document with a new move in it, for the server to find. */
 export const withMove = (
   release: BotRelease,
-  ask: Pick<BotMove, "id" | "commit" | "strategies" | "onPlan">,
+  ask: Pick<BotMove, "id" | "commit" | "package" | "strategies" | "onPlan">,
   now: number
 ): BotRelease => ({
   ...release,

@@ -27,6 +27,10 @@ one of its jobs is red, did not run although it had to, or when nobody could say
 require the check of `infra.yml`. It only runs when `infra/` changes, and a required check that
 does not run blocks the merge for ever.
 
+Do not require the check of `image-scan.yml` either, "No serious known hole in the bot's and the
+recorder's image". It runs every night and for few pull requests, and a hole that became known
+tonight would hold up every merge.
+
 Do not require the jobs `Hand the ...'s image to its server` for the bot, the recorder and the
 web app either. They run after a merge, not in a pull request, and give the server the image of a commit
 that passed everything else.
@@ -42,6 +46,9 @@ servers does, before that version starts. When one fails, the version before sta
 
 Settings, Advanced Security, Dependency graph. Until then the check for new packages passes
 with the warning that it checked nothing.
+
+In the same place, **Dependabot alerts** and **Dependabot security updates** bring a fix for a known
+hole as a pull request at once. The weekly pull requests of `.github/dependabot.yml` need no setting.
 
 ## 3. Leave on
 
