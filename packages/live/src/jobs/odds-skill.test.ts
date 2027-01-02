@@ -28,6 +28,7 @@ import {
 import { systemClock } from "../clock"
 import { readSkill, SKILL_DAYS, skillDocument } from "../odds-skill"
 import { type OddsSkillDid, runOddsSkill } from "./odds-skill"
+import { SEALED_AFTER } from "./seal"
 import { blobLike } from "./testing/market"
 
 const seal = vi.hoisted(() => ({ result: null as string | null }))
@@ -199,6 +200,9 @@ describe("the job that scores the odds", () => {
     expect(day).toMatchObject({ unsettled: 0, withoutSealed: true })
     expect(day?.sums[EVERYTHING]?.events).toBe(1)
     expect(JSON.stringify(day)).not.toContain("KXBTC15M")
+    // Whoever shows the numbers can say so.
+    const shown = (ts: number) => readSkill(store, ts)
+    expect((await shown(SEALED + 2 * DAY)).sealedAfter).toBe(SEALED_AFTER)
 
     // Once the result of the test is recorded, the day is made again with them.
     seal.result = "made up"
@@ -208,6 +212,7 @@ describe("the job that scores the odds", () => {
       ...{ unsettled: 1, withoutSealed: false },
       sums: { [EVERYTHING]: { events: 2 } },
     })
+    expect((await shown(SEALED + 4 * DAY)).sealedAfter).toBeNull()
   })
 
   it("says what it lacks, and reads nothing without file storage", async () => {
@@ -250,7 +255,8 @@ describe("what the pages read", () => {
     await run(now)
     const skill = await readSkill(store, now)
     expect(skill).toMatchObject({
-      ...{ version: ENGINE_VERSION, unsettled: 0 },
+      // These days are from before the seal, so nothing is missing from them.
+      ...{ version: ENGINE_VERSION, unsettled: 0, sealedAfter: null },
       days: { from: dayOf(OPEN), to: dayOf(OPEN + 2 * DAY), count: 3 },
     })
     expect(skill.lines).toHaveLength(22)
