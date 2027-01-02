@@ -31,6 +31,8 @@ const WIDE_COLUMNS =
   "@min-[75rem]/positions:grid-cols-[minmax(10.5rem,1.2fr)_repeat(7,auto)]"
 const WIDE_ROW =
   "@min-[75rem]/positions:col-span-full @min-[75rem]/positions:grid-cols-subgrid @min-[75rem]/positions:gap-x-5 @min-[75rem]/positions:gap-y-0"
+/** Between a phone and a table: four cells beside each other. */
+const MIDDLE_ROW = "@min-[44rem]/positions:grid-cols-4"
 
 /** A 15-minute contract calls its sides UP and DOWN, every other one YES and NO. Each row says its own word. */
 const SIDE_HEADS = { yes: "Up or yes", no: "Down or no" } as const
@@ -75,7 +77,8 @@ export function PositionTable({
         <div
           role="row"
           className={cn(
-            "sr-only px-4 pt-3 pb-2 text-muted-foreground @min-[75rem]/positions:not-sr-only @min-[75rem]/positions:grid",
+            // `not-sr-only` takes the padding away with the rest, so it is set again after it.
+            "sr-only text-muted-foreground @min-[75rem]/positions:not-sr-only @min-[75rem]/positions:grid @min-[75rem]/positions:px-4! @min-[75rem]/positions:pt-3! @min-[75rem]/positions:pb-2!",
             WIDE_ROW
           )}
         >
@@ -102,7 +105,11 @@ function Row({ row, now }: { row: PositionRow; now: number }) {
   return (
     <div
       role="row"
-      className={cn("grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3", WIDE_ROW)}
+      className={cn(
+        "grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3",
+        MIDDLE_ROW,
+        WIDE_ROW
+      )}
     >
       <Cell head="Position" isRowHead className="col-span-2">
         <span className="flex items-center gap-1 text-base font-semibold">
@@ -169,16 +176,19 @@ function Row({ row, now }: { row: PositionRow; now: number }) {
         ) : (
           <>
             <Line className="font-medium">{coin}</Line>
-            <Fact label="Now">
-              {spot === null ? "no price" : bitcoin(spot, decimals)}
+            <Fact label="Now" missing="no price">
+              {spot === null ? null : bitcoin(spot, decimals)}
             </Fact>
-            <Fact label="At the buy">
-              {entry === null ? "not known" : bitcoin(entry.spot, decimals)}
+            <Fact label="At the buy" missing="not known">
+              {entry === null ? null : bitcoin(entry.spot, decimals)}
             </Fact>
           </>
         )}
       </Cell>
-      <Cell head="Strike and distance" className="col-span-2">
+      <Cell
+        head="Strike and distance"
+        className="col-span-2 @min-[44rem]/positions:col-span-4"
+      >
         {strike === null ? (
           <None>Not known</None>
         ) : (
@@ -229,7 +239,8 @@ function Cell({
     <div
       role={isRowHead ? "rowheader" : "cell"}
       className={cn(
-        "min-w-0 font-normal tabular-nums @min-[75rem]/positions:col-span-1 @min-[75rem]/positions:whitespace-nowrap",
+        // With too little room for every column a line breaks, and nothing is pushed out of the table.
+        "min-w-0 font-normal tabular-nums @min-[75rem]/positions:col-span-1",
         className
       )}
     >
@@ -261,14 +272,20 @@ const None = ({ children }: { children: React.ReactNode }) => (
 
 const Fact = ({
   label,
+  missing,
   children,
 }: {
   label: string
-  children: React.ReactNode
+  /** What to say in place of a number that nobody has. */
+  missing: string
+  children: string | null
 }) => (
   <Line>
-    <span className="text-muted-foreground">{label}</span>{" "}
-    <span className="font-medium">{children}</span>
+    <span className="text-muted-foreground">
+      {label}
+      {children === null && ` ${missing}`}
+    </span>
+    {children !== null && <span className="font-medium"> {children}</span>}
   </Line>
 )
 

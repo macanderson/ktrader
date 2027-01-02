@@ -8,9 +8,12 @@ import { createMarketsReader, type MarkSources } from "./marks"
 
 const QUARTER_MS = 900_000
 
-/** What each coin costs, and the price to beat of its 15-minute contracts: a little below. */
+/**
+ * What each coin costs, and the price to beat of its 15-minute contracts: a little below.
+ * Bitcoin stands where the signal lines of the tests' scenes saw it (`e2e/bot-samples.ts`).
+ */
 const SPOT: Readonly<Record<string, number>> = {
-  BTC: 50_120,
+  BTC: 88_420,
   ETH: 1_503.6,
   SOL: 61.15,
   XRP: 1.0525,
