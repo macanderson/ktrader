@@ -1,10 +1,12 @@
 locals {
-  # Each node records everything, on 8 cores. Two zones, so that no single failure leaves
-  # a gap. `commit` is the version of apps/tape that the machine builds.
+  # Each node records everything, on 8 cores: Kalshi, and the prices of coins.tf. Two zones, so that no single
+  # failure leaves a gap. One version for both: up.mjs brings them to it one after the other.
   nodes = {
-    a = { zone = "a", type = "c8g.2xlarge", commit = "4bf9899cbbcdc8b86f7d3994a271711866b50dbd" }
-    b = { zone = "b", type = "c8g.2xlarge", commit = "4bf9899cbbcdc8b86f7d3994a271711866b50dbd" }
+    a = { zone = "a", type = "c8g.2xlarge" }
+    b = { zone = "b", type = "c8g.2xlarge" }
   }
+  # The version of apps/tape that the machines build, a commit on GitHub.
+  commit = "d3f7537f7eb8e0f227f63d68f9f988906ecdcb3e"
 }
 
 variable "alarm_topic" {
@@ -39,7 +41,7 @@ resource "aws_s3_bucket_versioning" "tape" {
 resource "aws_s3_bucket_lifecycle_configuration" "tape" {
   bucket = aws_s3_bucket.tape.id
   rule {
-    id     = "cheaper-after-a-month"
+    id     = "cheaper-after-three-days"
     status = "Enabled"
     filter {
       prefix = "tape/"
@@ -47,8 +49,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "tape" {
     # Same speed to read. In us-east-2 a GB costs $0.023 a month at first and $0.004 after
     # this, and reading it nothing at first and $0.03 after this. The move costs $0.02 for
     # 1,000 files. Whatever leaves AWS, old or new, costs up to $0.09 a GB on top.
+    # Three days and not thirty: the lake has read a file minutes after it came, and studies ask the lake.
+    # Both nodes stay readable at once: the lake fills a gap of one from the other, also when it converts again.
     transition {
-      days          = 30
+      days          = 3
       storage_class = "GLACIER_IR"
     }
     abort_incomplete_multipart_upload {
@@ -83,7 +87,7 @@ data "aws_iam_policy_document" "tape" {
   for_each = local.nodes
   statement {
     actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.tape.arn}/tape/v1/node=${each.key}/*"]
+    resources = ["${aws_s3_bucket.tape.arn}/tape/v1/node=${each.key}/*", "${local.market_arn}/live/v1/node=${each.key}/*"]
   }
   statement {
     actions   = ["ssm:GetParameter"]
@@ -135,10 +139,20 @@ resource "aws_instance" "tape" {
   user_data_replace_on_change = true
   user_data = templatefile("${path.module}/tape.sh.tpl", {
     node      = each.key
-    commit    = each.value.commit
+    commit    = local.commit
     bucket    = aws_s3_bucket.tape.id
     region    = local.region
     heartbeat = file("${path.module}/tape-heartbeat.sh")
+    coins = templatefile("${path.module}/coins.sh.tpl", {
+      node                     = each.key
+      bucket                   = local.market_bucket
+      region                   = local.region
+      kraken_pairs             = join(",", var.kraken_pairs)
+      bitstamp_pairs           = join(",", var.bitstamp_pairs)
+      coinbase_pairs           = join(",", var.coinbase_pairs)
+      coinbase_futures         = join(",", var.coinbase_futures)
+      kraken_token_connections = var.kraken_token_connections
+    })
   })
 
   metadata_options {
@@ -157,8 +171,23 @@ resource "aws_instance" "tape" {
     # A new image of the system must not replace a machine that records.
     ignore_changes = [ami]
     precondition {
-      condition     = can(regex("^[0-9a-f]{40}$", each.value.commit))
+      condition     = can(regex("^[0-9a-f]{40}$", local.commit))
       error_message = "commit must be the full id of a commit on GitHub."
+    }
+    # The recorder ends with code 78 on a pair that is misspelt or named twice, and the old machine is gone by then.
+    precondition {
+      condition = (
+        alltrue([for pair in var.kraken_pairs : can(regex("^[A-Za-z0-9.]+/[A-Z0-9]+$", pair))]) &&
+        alltrue([for pair in var.bitstamp_pairs : can(regex("^[a-z0-9]+$", pair))]) &&
+        alltrue([for pair in var.coinbase_pairs : can(regex("^[A-Z0-9]+-[A-Z]+$", pair))]) &&
+        alltrue([for name in var.coinbase_futures : can(regex("^[A-Z0-9]+-[0-9]{2}[A-Z]{3}[0-9]{2}-CDE$", name))]) &&
+        alltrue([for list in [var.kraken_pairs, var.bitstamp_pairs, var.coinbase_pairs, var.coinbase_futures] : length(distinct(list)) == length(list)])
+      )
+      error_message = "Spell a pair as its exchange does, once: BTC/USD for Kraken, btcusd for Bitstamp, BTC-USD for Coinbase. readCoinSettings in apps/tape/coins.go has the rule."
+    }
+    precondition {
+      condition     = var.kraken_token_connections >= 0 && var.kraken_token_connections <= 99 && floor(var.kraken_token_connections) == var.kraken_token_connections
+      error_message = "The recorder takes 0 to 99 connections for Kraken's tokens."
     }
   }
   depends_on = [

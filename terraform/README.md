@@ -1,6 +1,7 @@
 # AWS as code
 
-`terraform/run.sh plan`, then `terraform/run.sh apply`. It needs Terraform 1.17 and the AWS
+`terraform/run.sh <folder> plan`, then the same with `apply`. The recorders of `live/platform` are changed with
+`up.mjs` there, below. It needs Terraform 1.17 and the AWS
 profile `ktrader`, or keys in the environment. Each folder of `live/` has a state of its own:
 
 - `live/platform`: the recorders of every market. The rest of this page is about it.
@@ -32,6 +33,9 @@ The files of `live/platform`:
 | `tape.tf`           | The recorders of `apps/tape`: bucket, a role for each node, the machines, the alarms |
 | `tape.sh.tpl`       | First boot of a recorder: builds the pinned commit and starts the services           |
 | `tape-heartbeat.sh` | A recorder's sign of life, once a minute, while its health page is ok                |
+| `coins.tf`          | What both machines record beside Kalshi: Kraken, Bitstamp, Coinbase, and the alarms  |
+| `coins.sh.tpl`      | The second recorder of each machine. Part of its first boot                          |
+| `up.mjs`            | The upgrade: one machine, and the other only when the first holds every book again   |
 
 The server that runs the bot is still in CloudFormation (`apps/recorder/deploy/aws`,
 `apps/bot/deploy/aws`). Nothing here touches it.
@@ -46,24 +50,43 @@ there is none: then there are no alarms either.
 **First apply:** create one node, watch it for an hour, then create the rest.
 
 ```bash
-terraform/run.sh apply -target='aws_instance.tape["a"]' -target=aws_vpc_endpoint.s3 \
+terraform/run.sh plan -out=/tmp/first -target='aws_instance.tape["a"]' -target=aws_vpc_endpoint.s3 \
   -target='aws_cloudwatch_metric_alarm.tape_silent["a"]' \
   -target='aws_cloudwatch_metric_alarm.tape_incomplete["a"]' \
   -target=aws_s3_bucket_public_access_block.tape -target=aws_s3_bucket_versioning.tape \
   -target=aws_s3_bucket_lifecycle_configuration.tape
+terraform/run.sh apply /tmp/first
 aws --profile ktrader --region us-east-2 ssm start-session --target <instance id>
 # there: curl -s 127.0.0.1:8788/health
-terraform/run.sh apply
+node terraform/live/platform/up.mjs go
 ```
 
-**Change a recorder:** edit `nodes` in `live/platform/tape.tf`. `commit` is a commit on GitHub that
-holds the `apps/tape` to run. A new `commit` or `type` replaces or restarts that machine,
-so apply one node at a time with `-target='aws_instance.tape["a"]'`, and wait until
-`/health` is ok before the next. The other one keeps recording meanwhile.
+**Change a recorder:** edit `live/platform/tape.tf`. `commit` is a commit on GitHub that holds the
+`apps/tape` to run. A new `commit`, `type`, pair or setting makes the machines anew:
+
+```bash
+node terraform/live/platform/up.mjs      # how both are, and what would change
+node terraform/live/platform/up.mjs go   # about three hours
+```
+
+It stops a recorder only while the other one holds every book, sends its last files, replaces it, and waits
+until it holds every book too. Then it does the other. The lake fills what each missed from the other
+(`apps/lake/fill.go`), and `lake holes <day>` on the lake's server lists what neither has. The lake has to run a
+version that knows a new kind of file before the recorders write it. For this root
+`run.sh apply` takes a saved plan and nothing else, and refuses one that touches both recorders.
+
+**When the first machine goes wrong:** `up.mjs` ends with the reason, and the other machine was not touched and goes on
+recording. What the first one misses the lake takes from the other, so there is time to mend it. To go back, put the commit
+from before into `tape.tf` and run `up.mjs go` again: it makes only the machine anew that runs another commit. A commit from
+before `/health/whole` was there cannot be judged and is refused. For that one, take `live/platform` of the commit on main
+from before the change and replace the one machine with it: `plan -target='aws_instance.tape["a"]' -out=back.plan`, then
+`apply back.plan`. A backlog of the lake does not hold up an upgrade: raw files wait in the bucket, and gaps are filled when
+the lake gets to them.
 
 ## When a recorder is silent
 
-Each node has two alarms. `-silent` mails the owner when it was not well for five of the
+Each of the two recorders of a node, `tape` and `coins`, has two alarms. What follows says 8788 and
+`ktrader-tape`: for `coins` it is 8789 and `ktrader-coins`. `-silent` mails the owner when it was not well for five of the
 last ten minutes, and once more when it is back. The other node records meanwhile, so
 there is time, but no third one.
 
@@ -74,7 +97,9 @@ there is time, but no third one.
 3. No session either: make the machine anew. What it had not sent yet is lost.
 
    ```bash
-   terraform/run.sh apply -replace='aws_instance.tape["a"]' -target='aws_instance.tape["a"]'
+   terraform/run.sh plan -out=/tmp/anew -replace='aws_instance.tape["a"]' -target='aws_instance.tape["a"]'
+   terraform/run.sh apply /tmp/anew
+   node terraform/live/platform/up.mjs   # until it says "well, with every book"
    ```
 
 `-incomplete` means that a recorder does not get everything, or soon will not. The rest is
@@ -98,15 +123,15 @@ To try an alarm, stop only the sign of life for seven minutes:
 Public prices for us-east-2 on 30 December 2026, for both recorders together. Check them on
 the day you start.
 
-| What                                | A month                         |
-| ----------------------------------- | ------------------------------- |
-| Two machines, `c8g.2xlarge`         | About $464                      |
-| Two disks, 100 GB `gp3` each        | About $16                       |
-| Two public IPv4 addresses           | About $7                        |
-| About 720,000 files, sent and moved | About $18                       |
-| Four alarms and what they read      | At most about $2                |
-| To keep a TB                        | $23 in its first month, then $4 |
+| What                                    | A month                           |
+| --------------------------------------- | --------------------------------- |
+| Two machines, `c8g.2xlarge`             | About $464                        |
+| Two disks, 100 GB `gp3` each            | About $16                         |
+| Two public IPv4 addresses               | About $7                          |
+| About 1.5 million files, sent and moved | About $38                         |
+| Eight alarms and what they read         | At most about $4                  |
+| To keep a TB                            | $5.90 in its first month, then $4 |
 
-Reading a TB costs nothing in its first month and $30 after that, because it has moved to
+Reading a TB costs nothing in its first three days and $30 after that, because it has moved to
 cheaper storage. Whatever leaves AWS costs up to $90 a TB on top, so a study that reads
 much runs on a machine in us-east-2. `bytesStored` on the health page shows how much comes in.

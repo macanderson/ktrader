@@ -45,6 +45,14 @@ if [[ -z $TF_VAR_alarm_topic ]]; then
     "\"The alarm\" in docs/bot-on-aws.md says how to set it." >&2
 fi
 
+# Both recorders made anew or stopped at once is a gap that nothing fills. What an apply touches, also through what depends on
+# what, only its plan says. So here a plan is saved first, and one that touches both is refused.
+if [[ $root == platform && ${1:-} == apply && ! -f ${*: -1} ]]; then
+  echo "Without a saved plan an apply can take both recorders away at once. The upgrade, one after the other:" \
+    "node terraform/live/platform/up.mjs. By hand: plan -out=<full path> with -target=, then apply <full path>." >&2
+  exit 1
+fi
+
 # What a root needs to know that stands in no file of it. `lake`, `cost` and `past` have one.
 if [[ -f before.sh && ${1:-} =~ ^(plan|apply|destroy|refresh|import|console)$ ]]; then
   # shellcheck source=terraform/live/lake/before.sh
@@ -54,4 +62,11 @@ fi
 terraform init -input=false -reconfigure -lockfile=readonly -backend-config="bucket=$state" >/dev/null
 # The provider of Vercel wants this name. `backend` keeps its DNS records there.
 export VERCEL_API_TOKEN="${VERCEL_API_TOKEN:-${VERCEL_TOKEN:-}}"
+if [[ $root == platform && ${1:-} == apply ]]; then
+  machines=$(terraform show -no-color "${*: -1}" | grep -cE '^ *# aws_instance\.tape\["[a-z]+"\] (must|will) be ' || true)
+  if ((machines > 1)); then
+    echo "This plan takes both recorders away at once. One after the other: node terraform/live/platform/up.mjs." >&2
+    exit 1
+  fi
+fi
 exec terraform "$@"

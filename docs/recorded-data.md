@@ -78,20 +78,20 @@ against a broken machine, and not against a lost account: both write to one buck
 **Cost.** About 265 GB a day on a holiday and 320 on a working day. Parquet is about 27 GB a day smaller, and $19 a
 month cheaper, once the lake's server runs the `loaderSettings` of 2 January 2027 (`apps/lake/pass.go`).
 
-|                                                      | A month                                    |
-| ---------------------------------------------------- | ------------------------------------------ |
-| The newest 30 days, 8 to 9.5 TB at $0.023 a GB       | $180 to $220                               |
-| Every month before those, at $0.004 a GB             | $32 to $38 more with each month            |
-| Disks of all servers, 1,060 GB and their extra speed | About $110, of which the recorder's is $18 |
+|                                                                                                             | A month                                    |
+| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| The newest 30 days, 8 to 9.5 TB: the tape at $0.023 a GB for three days and then $0.004, the lake at $0.023 | $100 to $130                               |
+| Every month before those, at $0.004 a GB                                                                    | $32 to $38 more with each month            |
+| Disks of all servers, 1,060 GB and their extra speed                                                        | About $110, of which the recorder's is $18 |
 
 What would lower it, with nothing lost that is recorded only once:
 
-| Choice                                                                            | Saves for the newest 30 days              | And for each month before |
-| --------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------- |
-| One copy of the tape after the two were compared and their gaps joined            | $52 to $68                                | $9 to $12                 |
-| Raw files of the tape only until the lake was checked against them (`lake check`) | The same again for the second copy        | $9 to $12                 |
-| Books of combos not recorded                                                      | About $16, and $7 in the lake             | About $4                  |
-| To Glacier on the first day and not on the 31st                                   | About $150. Reading costs $0.03 a GB then |                           |
+| Choice                                                                                                                                      | Saves for the newest 30 days             | And for each month before |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------- |
+| One copy of the tape after the two were compared and their gaps joined. Then the lake can no longer be converted again with the gaps filled | $13 to $18                               | $9 to $12                 |
+| Raw files of the tape only until the lake was checked against them (`lake check`)                                                           | The same again for the second copy       | $9 to $12                 |
+| Books of combos not recorded                                                                                                                | About $16, and $7 in the lake            | About $4                  |
+| The lake's Parquet to Glacier on the 4th day and not on the 31st, as the tape does                                                          | About $45. Reading costs $0.03 a GB then |                           |
 
 A second copy of all of it in another region in Glacier Instant Retrieval would add about $32 to $38 for each
 month of data, and about $0.02 a GB once to send it.
