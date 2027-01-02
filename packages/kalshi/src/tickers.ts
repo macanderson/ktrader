@@ -5,6 +5,8 @@
  *
  *   KXBTC15M-26DEC271530-30       15 minutes up or down, closing at 3:30 PM
  *   KXETH15M-26DEC271530-30       the same for another coin: see `UPDOWN_SERIES`
+ *   KXEURUSD15M-26DEC021245-30    a currency, closing at 12:45 PM: all of them end in
+ *                                 "-30" (`tickerEnd` in `series-rows.ts`)
  *   KXBTCD-26DEC2715-T50199.99    "$50,200 or above" at 3 PM
  *   KXBTC-26DEC2715-B50150        "$50,100 to 50,199.99", named after its middle
  *   KXBTC-26DEC2715-T39200        the bucket below all others; T57799.99 is the one above
@@ -146,11 +148,20 @@ export function strikeInTicker(ticker: string): StrikeEdges | null {
     : null
 }
 
+/** The last part of an up-or-down contract's ticker. */
+const endOf = (series: string, closeTs: number): string =>
+  heardOf(series)?.tickerEnd ?? two(newYork(closeTs).minute)
+
 function parseStrike(event: EventName, text: string): StrikeName | null {
-  if (heardOf(event.series))
-    return text === two(newYork(event.closeTs).minute)
-      ? { kind: "updown" }
-      : null
+  const upDown = heardOf(event.series)
+  if (upDown) {
+    // An end that is the same for every window says nothing, so another one is no contradiction.
+    const isEnd =
+      upDown.tickerEnd === undefined
+        ? text === endOf(event.series, event.closeTs)
+        : /^\d\d$/.test(text)
+    return isEnd ? { kind: "updown" } : null
+  }
   const match = /^([BT])(\d+(?:\.\d+)?)$/.exec(text)
   if (!match) return null
   const value = Number(match[2])
@@ -178,7 +189,7 @@ export function formatEvent(series: string, closeTs: number): string {
   return `${series}-${date}${time}${secondPass ? "EST" : ""}`
 }
 
-/** The opposite of `parseMarket`. */
+/** The opposite of `parseMarket`: the name that Kalshi gives the market. */
 export function formatMarket({
   series,
   closeTs,
@@ -187,7 +198,7 @@ export function formatMarket({
   const event = formatEvent(series, closeTs)
   switch (strike.kind) {
     case "updown":
-      return `${event}-${two(newYork(closeTs).minute)}`
+      return `${event}-${endOf(series, closeTs)}`
     case "above":
       return `${event}-T${strike.floor}`
     case "range":
