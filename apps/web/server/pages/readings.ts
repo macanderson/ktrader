@@ -65,6 +65,7 @@ import { readContract, readTrading } from "@/app/trading/load"
 import { readSetup } from "@/lib/backtest/server/service"
 import { lockedFields } from "@/lib/settings/access"
 import { fieldsOf, findPage } from "@/lib/settings/registry"
+import { readLabSearch } from "@/lib/lab/search/load"
 import { readLabStrategies, readLabStrategy } from "@/lib/lab/strategies/load"
 import { missingSettings, type SettingId } from "@/lib/setup"
 
@@ -277,6 +278,12 @@ export const READINGS = {
       return context && readLabResults(asked, context)
     }
   ),
+
+  /** How the search for strategies stands. Null for an account without the research. */
+  labSearch: reading(isNothing, async () => {
+    const context = await requestLab()
+    return context && readLabSearch(context)
+  }),
 
   /** The experiment registry. Null for an account without it. */
   experiments: reading(

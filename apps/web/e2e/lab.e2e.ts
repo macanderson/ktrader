@@ -135,6 +135,7 @@ for (const scheme of SCHEMES)
       ["unused", "/lab?show=unused&practice"],
       ["experiments", "/lab/experiments?practice"],
       ["experiment", "/lab/experiments/sample-two-signals?practice"],
+      ["search", "/lab/search?practice"],
     ] as const) {
       await open(page, path)
       await looksRight(page, `lab-${name}-${scheme}`)
@@ -348,7 +349,7 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
   await page.keyboard.press("Tab")
   await enter("Odds", "/lab/odds")
   await looksRight(page, "lab-375-odds")
-  for (let n = 0; n < 4; n++) await page.keyboard.press("Shift+Tab")
+  for (let n = 0; n < 5; n++) await page.keyboard.press("Shift+Tab")
   await enter("Results", "/lab")
   await page.keyboard.press("Tab")
   await enter("Experiments", "/lab/experiments")
@@ -356,6 +357,7 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
     "/lab?practice",
     "/lab/experiments?practice",
     "/lab/experiments/sample-two-signals?practice",
+    "/lab/search?practice",
     "/lab/strategies/learned-odds",
   ]) {
     await open(page, path)

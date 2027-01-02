@@ -85,6 +85,7 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/journal",
     "/lab",
     "/lab/changes",
+    "/lab/search",
     "/lab/experiments",
     "/lab/experiments/sample-exit-65",
     "/lab/strategies",
