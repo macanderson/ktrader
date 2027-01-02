@@ -122,6 +122,9 @@ const order = (main: Locator, name = "Crypto"): Promise<string[]> =>
       )
     )
 
+/** In the card of a proposal. A pattern, because a plain text ignores capitals and finds "No suggestion for the paper bot" too. */
+const CARD = /For the paper bot/
+
 test.describe("Strategies", () => {
   test("lists every strategy by asset class, best first, and which bot has it", async ({
     page,
@@ -351,9 +354,7 @@ test.describe("Strategies", () => {
   }) => {
     const main = await open(page, context)
     await main.getByRole("button", { name: /^Suggestions/ }).click()
-    const proposal = main
-      .getByRole("listitem")
-      .filter({ hasText: "For the paper bot" })
+    const proposal = main.getByRole("listitem").filter({ hasText: CARD })
     await expect(proposal).toContainText("in place of Learned odds 5")
     await looksRight(page, "strategies-proposal")
     // Nobody pressed yet, so the bot still has version 5.
@@ -370,6 +371,11 @@ test.describe("Strategies", () => {
     await expect(row(main, LEARNED_5)).not.toContainText("Paper has it")
     // The better version is on duty: nothing is left to propose for this bot.
     await expect(proposal).toHaveCount(0)
+    await expect(
+      main.getByRole("list", { name: "Bots without a suggestion" })
+    ).toContainText(
+      /No suggestion for the paper bot\. None of the \d+ (other )?versions/
+    )
     // What the press did stays in view after its card is gone.
     await expect(
       main.getByText("is assigned. The next start trades it.")
@@ -534,9 +540,7 @@ test.describe("Strategies", () => {
   }) => {
     const main = await open(page, context, "proof")
     await main.getByRole("button", { name: /^Suggestions/ }).click()
-    const proposal = main
-      .getByRole("listitem")
-      .filter({ hasText: "For the paper bot" })
+    const proposal = main.getByRole("listitem").filter({ hasText: CARD })
     await expect(proposal).toContainText("This ends the paper run")
     await expect(proposal).not.toContainText("Everything else stays")
     const move = proposal.getByRole("button", { name: /^Move the paper bot/ })
@@ -655,9 +659,7 @@ test.describe("Strategies", () => {
   }) => {
     const main = await open(page, context)
     await main.getByRole("button", { name: /^Suggestions/ }).click()
-    const proposal = main
-      .getByRole("listitem")
-      .filter({ hasText: "For the paper bot" })
+    const proposal = main.getByRole("listitem").filter({ hasText: CARD })
     await proposal.getByRole("button", { name: /^Move the paper bot/ }).click()
     // An agent was faster. It gave each bot one for which nothing better is known.
     await assignElsewhere(page, "real", "version:learned-odds@10")

@@ -73,7 +73,7 @@ func (w *world) midnight() *loader {
 		w.t.Fatal(explain(err))
 	}
 	w.clock = time.Unix(0, int64(testdataStart)).UTC().Add(24*time.Hour + time.Second)
-	if _, _, err := l.pass(context.Background(), scope{l.today().AddDate(0, 0, -1), -1}); err != nil {
+	if _, _, err := l.pass(context.Background(), scope{day: l.today().AddDate(0, 0, -1), hour: -1}); err != nil {
 		w.t.Fatal(explain(err))
 	}
 	return l

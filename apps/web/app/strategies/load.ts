@@ -24,7 +24,9 @@ import {
   versionName,
 } from "@ktrader/core/strategy/catalog"
 import { liveByPart, type LivePart } from "@ktrader/core/strategy/compare"
+import type { ProposalEvidence } from "@ktrader/core/strategy/propose"
 import {
+  areTooOld,
   type RecentEdge,
   recentEdges,
   recentPair,
@@ -60,6 +62,7 @@ import {
   usedSealedBooks,
 } from "@ktrader/live/jobs/backtest-history"
 import { DATASETS } from "@ktrader/live/jobs/history"
+import { sealedAfter } from "@ktrader/live/jobs/seal"
 import { readScores, type StrategyScore } from "@ktrader/live/scores"
 import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
 
@@ -77,6 +80,7 @@ import { marketName } from "./markets"
 import { hashOf } from "./hash"
 import { assignedPlan, heldBy } from "./held"
 import { NEWEST_TRIALS, type StrategyRef } from "./names"
+import { type NoProposal, noProposalsFor } from "./no-proposal"
 import { type Proposal, proposalsFor } from "./proposals"
 import { type NamedTrack, readTracks } from "./tracks"
 
@@ -208,8 +212,10 @@ export interface StrategiesRead {
   deleted: DeletedRow[]
   /** When the newest nightly test ran. Null while none has. */
   testedTs: number | null
-  /** What the last days propose for each bot, real money first. Nothing moves a bot but a press. */
+  /** What the last days propose for the two bots from before the list, real money first. Nothing moves a bot but a press. */
   proposals: Proposal[]
+  /** Why nothing is proposed, for every strategy without a proposal on these two bots, real money first. */
+  noProposals: NoProposal[]
   problems: string[]
 }
 
@@ -219,6 +225,9 @@ const STORAGE_PROBLEM =
   "File storage did not answer, so some results are missing. Load the page again in a minute."
 const COMMANDS_PROBLEM =
   "The commands of a bot could not be read, so the page cannot say which strategy it trades."
+
+/** The bots in the order in which the page speaks of what the last days propose. */
+const REAL_FIRST = ["real", "paper"] as const
 
 /** Runs of all bots together that are looked through. */
 const NEWEST = 500
@@ -441,10 +450,10 @@ function marketOf(
 /** What every followed version made on each series, by `bodyHash` and then by series. */
 type FollowedBySeries = Map<string, Map<string, Followed>>
 
-/** `tests` holds the days themselves, by `testKey`. The page never gets them: they are long. */
 interface AllFollowed {
   results: FollowedBySeries
-  tests: Map<string, RecentTest>
+  /** The days themselves, by `testKey`. Null when they could not be read. The page never gets them: they are long. */
+  tests: Map<string, RecentTest> | null
 }
 const testKey = (hash: string, series: string): string => `${series} ${hash}`
 
@@ -463,7 +472,7 @@ async function readFollowed(
     )
   )
   const found: FollowedBySeries = new Map()
-  const tests: AllFollowed["tests"] = new Map()
+  const tests = new Map<string, RecentTest>()
   for (const { series, record } of records)
     for (const { hash, from, days } of record?.versions ?? []) {
       const stats = summarizeDays(days)
@@ -697,6 +706,7 @@ export async function readStrategiesPage(
     deleted,
     testedTs,
     proposals,
+    noProposals,
     problems,
     readings,
     gone,
@@ -711,6 +721,7 @@ export async function readStrategiesPage(
     deleted,
     testedTs,
     proposals,
+    noProposals,
     problems: problem === null ? problems : [...problems, problem],
     ...{ tracks, setupTests, readings, gone },
   }
@@ -781,7 +792,7 @@ export async function readEverything(
       missing<AllFollowed>(
         STORAGE_PROBLEM,
         "reading the results of the strategies",
-        { results: new Map(), tests: new Map() }
+        { results: new Map(), tests: null }
       )
     ),
     readNightly(bots.paper, bots.paper.viewer).catch(
@@ -923,6 +934,19 @@ export async function readEverything(
     unnamed(hash, `trial:${id}`, rule)
   const onPaper = heldBy(readings.paper)
   const withMoney = heldBy(readings.real)
+  const evidence: ProposalEvidence | null =
+    days &&
+    ((from, to, series) => {
+      const [one, other] = [from, to].map((hash) =>
+        days.get(testKey(hash, series))
+      )
+      if (!one || !other) return null
+      if (areTooOld(one, other, now))
+        return sealedAfter(series, bots.paper.caller) < now
+          ? "sealed"
+          : "too_old"
+      return recentPair(one, other, now)
+    })
   return {
     strategies,
     own,
@@ -947,17 +971,18 @@ export async function readEverything(
         (newest, { testedTs }) => Math.max(testedTs, newest ?? 0),
         null
       ),
-    proposals: (["real", "paper"] as const).flatMap((side) =>
-      proposalsFor(
+    proposals: REAL_FIRST.flatMap((side) =>
+      evidence === null
+        ? []
+        : proposalsFor(side, readings[side], evidence, goneHashes)
+    ),
+    noProposals: REAL_FIRST.flatMap((side) =>
+      noProposalsFor(
         side,
         readings[side],
-        (from, to, series) => {
-          const [one, other] = [from, to].map((hash) =>
-            days.get(testKey(hash, series))
-          )
-          return one && other ? recentPair(one, other, now) : null
-        },
-        goneHashes
+        evidence,
+        goneHashes,
+        (hash) => byHash.get(hash)?.title
       )
     ),
     // Storage that does not answer is asked more than once, and says it once.
