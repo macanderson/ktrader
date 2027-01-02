@@ -124,6 +124,27 @@ func TestABookThatDoesNotComeBackMakesTheConnectionAnew(t *testing.T) {
 	}
 }
 
+func TestABookFromBeforeTheQuestionDoesNotAnswerIt(t *testing.T) {
+	var due debt
+	for _, step := range []struct {
+		name        string
+		asked, came int64
+		since       int64
+	}{
+		{"the first book", 10, 20, 0},
+		{"the hour strikes while the reader holds a book", 30, 25, 30},
+		{"the book of that hour", 0, 40, 0},
+		{"a book that nobody asked for", 0, 50, 0},
+	} {
+		if step.asked > 0 {
+			due.owe(step.asked)
+		}
+		if due.pay(step.came); due.since.Load() != step.since {
+			t.Errorf("%s: owed since %d, want %d", step.name, due.since.Load(), step.since)
+		}
+	}
+}
+
 func TestSettingsOfARecorderThatHasATwin(t *testing.T) {
 	env := map[string]string{"TAPE_BUCKET": "b", "AWS_REGION": "r", "TAPE_DIR": "d", "TAPE_COINBASE_PAIRS": "btc-usd,ETH-USD", "TAPE_COINBASE_FUTURES": "BIP-20DEC30-CDE"}
 	read := func() (coinSettings, error) { return readCoinSettings(func(name string) string { return env[name] }) }
