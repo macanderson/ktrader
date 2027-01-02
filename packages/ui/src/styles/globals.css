@@ -401,9 +401,13 @@
   text-box: trim-both cap alphabetic;
 }
 
-/* At least 44 px to press on a touch screen, without changing how the control looks. */
+/*
+ * At least 44 px to press on a touch screen, without changing how the control looks: a link in a
+ * row grows with it, and its words stay in the middle, level with what is beside them.
+ */
 @utility touch-target {
   @media (pointer: coarse) {
+    align-content: center;
     min-block-size: 2.75rem;
     min-inline-size: 2.75rem;
   }

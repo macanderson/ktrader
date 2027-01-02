@@ -66,10 +66,14 @@ function MonthVerdict({ verdict }: Pick<ProjectedMonth, "verdict">) {
   const note = MONTH_NOTES[verdict]
   const isSure = verdict === "low" || verdict === "high" || verdict === "part"
   return (
-    <span className="grid justify-items-end gap-1">
+    <span className="grid min-w-28 justify-items-end gap-1">
       <Badge
         variant={isSure ? "secondary" : "outline"}
-        className={cn(!isSure && "text-muted-foreground")}
+        className={cn(
+          // On a phone it breaks into two lines: in one the longest verdict left the screen.
+          "h-auto min-h-5 rounded-[0.625rem] font-sans tracking-normal whitespace-normal @min-[34rem]/table:whitespace-nowrap [&>svg]:shrink-0",
+          !isSure && "text-muted-foreground"
+        )}
       >
         <Icon aria-hidden="true" data-icon="inline-start" />
         {MONTH_WORDS[verdict]}
@@ -117,8 +121,22 @@ const COLUMNS: Column<ProjectedMonth>[] = [
   {
     head: "Projected at these trades",
     numeric: true,
-    cell: ({ projected }) =>
-      projected === null ? "–" : projectedWords(projected),
+    cell: ({ projected, markets }) =>
+      projected === null ? (
+        "–"
+      ) : (
+        <span className="whitespace-normal @min-[34rem]/table:whitespace-nowrap">
+          {projectedWords(projected)}
+          {/* In a column of its own where there is room for one. */}
+          <span className="font-sans tracking-normal @min-[34rem]/table:hidden">
+            <Small>
+              <span className="whitespace-nowrap">
+                {marketsWords({ markets })} markets
+              </span>
+            </Small>
+          </span>
+        </span>
+      ),
   },
   {
     head: "All / half / no edge",
@@ -130,6 +148,7 @@ const COLUMNS: Column<ProjectedMonth>[] = [
   {
     head: "Markets of projected",
     numeric: true,
+    wideOnly: true,
     cell: marketsWords,
   },
   {

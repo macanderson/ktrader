@@ -60,6 +60,20 @@ test.describe("Reports", () => {
     expect(await accessibilityProblems(page)).toEqual([])
   })
 
+  test("opens with the chosen time frame in view", async ({
+    page,
+    context,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await ask(context, "reports-account")
+    const main = await open(page)
+    await expect(
+      main
+        .getByRole("group", { name: "Time frame" })
+        .getByRole("button", { name: "30 days" })
+    ).toBeInViewport({ ratio: 1 })
+  })
+
   test("shows the cash and the trades by hand when asked, and the PDF follows", async ({
     page,
     context,
