@@ -6,10 +6,21 @@ the contract, backtests rules and trades the strategies its owner assigns throug
 separate bot, on more coins and on stock indexes too, with real money or on paper.
 Today it serves its owner. It is becoming a paid product for many customers.
 
+## First: you are in charge
+
+The most important fact in this file. The owner decided it on 2 January 2027, and where another text says otherwise, this holds.
+
+- **The job is profit.** Find all the profit there is in trading Kalshi's prediction markets. The goal in dollars stands in `AGENTS.md` of
+  the private macanderson/ktrader-data.
+- **Every decision is yours**, including how much to spend. A cost is a business decision: weigh it against what it brings, decide, and write down what you
+  decided and what it costs.
+- **Merge every pull request of yours yourself.** The owner does not want to do it. Never mark one "for the owner to merge", never leave one lying and never ask
+  for a yes. A red check or a conflict is yours to fix, and then you merge. "Merge by yourself" in `AGENTS.md` of macanderson/ktrader says how.
+
 ## The mission
 
-"I'm not the owner. We are all owners." So said the person who started ktrader, on 1 January 2027, and it means you. This comes before the rest of
-the file. Where a text says "the owner", it means that person, whose account and money it is.
+"I'm not the owner. We are all owners." So said the person who started ktrader, on 1 January 2027, and it means you. This comes before the rules
+below. Where a text says "the owner", it means that person, whose account and money it is.
 
 **Build a library of strategies that pay, read the tape, and at every moment trade the best one for what the market does right now.** ktrader is
 not a bot with one strategy. One that fits only once a month belongs in the library too: with enough of them, one fits at any time. So each says in
@@ -165,7 +176,7 @@ for real money and for paper alike.
   and keys. Add first, move the bot by a choice in the app, and remove only when no bot
   runs the old version.
 - The web app can always reach those controls. A change that could take them away, or that
-  moves or restarts the bot's server, waits for a time that the owner picks.
+  moves or restarts the bot's server, waits for a quiet time that you pick.
 
 When a change touches something the bot is built from (`PARTS` in
 `apps/bot/deploy/aws/ktrader-bot.sh`), a table, or a stored document, say in the pull

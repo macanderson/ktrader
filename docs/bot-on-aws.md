@@ -211,7 +211,7 @@ the two changes its version at a time, and the other one waits.
 
 The size is `InstanceType` in the template of the stack that holds the server. A new size of the same
 processor family (arm64) keeps the server, its disk and its role: AWS stops it and starts it again.
-Nothing is recorded and no bot trades for some minutes. The owner picks the time. Best is a quiet
+Nothing is recorded and no bot trades for some minutes. Whoever does it picks the time. Best is a quiet
 minute of Kalshi's maintenance, on Thursdays from 3:00 to 5:00 AM in New York.
 
 1. Put the new size into the template and `memory.test.mjs`, and merge that.
