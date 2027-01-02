@@ -3,7 +3,6 @@ import { WHOLE_CENTS } from "@ktrader/core/ticks"
 import { describe, expect, it } from "vitest"
 
 import { createFactsFeed } from "./facts-feed"
-import type { FactsEvent } from "./facts-feed"
 import { marketFacts } from "./market-facts"
 import { readFrame } from "./wire"
 
@@ -12,7 +11,8 @@ const CLOSE = OPEN + 900
 const A = "KXETH15M-MADEUP-A"
 const B = "KXETH15M-MADEUP-B"
 const EVENT = "KXETH15M-MADEUP"
-const SEEN = 7
+/** When the messages arrived: after all that they say. A time far ahead of it would count as no time. */
+const SEEN = (OPEN + 10_000_000) * 1_000
 
 const message = (
   msg: object,
@@ -67,6 +67,42 @@ const determined = (ticker: string, result: string, sentTs: number) =>
   message({ event_type: "determined", market_ticker: ticker, result }, sentTs)
 
 const AT_OPEN = OPEN * 1_000 + 500
+
+const update = (ticker: string, fields: object, sentTs: number) =>
+  message(
+    { event_type: "metadata_updated", market_ticker: ticker, ...fields },
+    sentTs
+  )
+
+const feesOf = (
+  event: string,
+  kind: string,
+  multiplier: number,
+  sentTs: number
+) =>
+  message(
+    {
+      event_ticker: event,
+      fee_type_override: kind,
+      fee_multiplier_override: multiplier,
+    },
+    sentTs,
+    "event_fee_update"
+  )
+
+/** The facts of A after all of these. Null while there are none. */
+const lastOfA = (news: readonly ReturnType<typeof message>[]) => {
+  const feed = createFactsFeed()
+  const heard = news.flatMap((one) => feed.hear(one, SEEN))
+  return heard.findLast(({ ticker }) => ticker === A)?.facts ?? null
+}
+
+/** The contract that opens when A closes. */
+const NEXT = created(B, {
+  openTs: CLOSE,
+  closeTs: CLOSE + 900,
+  event: "KXETH15M-MADEUP2",
+})
 
 describe("the facts of a market from its lifecycle messages", () => {
   it("gives them when the market is listed, and again when the strike comes at the open", () => {
@@ -164,25 +200,6 @@ describe("the facts of a market from its lifecycle messages", () => {
     expect(feed.hear(moved, SEEN)[0]?.facts.closeTs).toBe((CLOSE + 60) * 1_000)
   })
 
-  it("gives every market of an event the strikes of all of them", () => {
-    const feed = createFactsFeed()
-    const rung = (ticker: string, floor: number, sentTs: number) =>
-      created(ticker, {
-        ...{ event: "KXBTCD-MADEUP", sentTs },
-        strike: { strike_type: "greater", floor_strike: floor },
-      })
-    const strikes = (events: FactsEvent[]) =>
-      events.map(({ ticker, facts }) => [ticker, facts.eventStrikes])
-    const [low, high] = ["KXBTCD-MADEUP-LOW", "KXBTCD-MADEUP-HIGH"]
-    expect(strikes(feed.hear(rung(high, 200, 1), SEEN))).toEqual([
-      [high, [200]],
-    ])
-    expect(strikes(feed.hear(rung(low, 100, 2), SEEN))).toEqual([
-      [low, [100, 200]],
-      [high, [100, 200]],
-    ])
-  })
-
   it("says how the contract before ended once Kalshi has said it, early or late", () => {
     const next = created(B, {
       openTs: CLOSE,
@@ -235,7 +252,7 @@ describe("the facts of a market from its lifecycle messages", () => {
     const feed = createFactsFeed()
     expect(feed.hear(strikeOf(A, 3_000, AT_OPEN), SEEN)).toEqual([])
     expect(feed.hear(created("KXNOBODY-MADEUP-A"), SEEN)).toEqual([])
-    expect(feed.size).toBe(1)
+    expect(feed.held.markets).toBe(1)
   })
 
   it("passes over what cannot be read", () => {
@@ -244,12 +261,6 @@ describe("the facts of a market from its lifecycle messages", () => {
       expect(feed.hear({ ...created(A), msg }, SEEN)).toEqual([])
     const broken = created(A, { strike: { floor_strike: "much" } })
     expect(feed.hear(broken, SEEN)).toEqual([])
-    const odd = message(
-      { event_ticker: EVENT, fee_type_override: "unheard_of" },
-      AT_OPEN,
-      "event_fee_update"
-    )
-    expect(feed.hear(odd, SEEN)).toEqual([])
     expect(feed.hear(strikeOf(A, 3_000, AT_OPEN), SEEN)).toHaveLength(1)
   })
 
@@ -272,7 +283,7 @@ describe("the facts of a market from its lifecycle messages", () => {
         determined(`KXETH15M-MADEUP-${i}`, "yes", sentTs + 900_000),
         SEEN
       )
-      expect(feed.size).toBeLessThanOrEqual(6)
+      expect(feed.held.markets).toBeLessThanOrEqual(6)
     }
   })
 
@@ -287,5 +298,196 @@ describe("the facts of a market from its lifecycle messages", () => {
     expect(createFactsFeed().hear(readFrame(body), SEEN)).toEqual(
       createFactsFeed().hear(created(A, { sentTs: AT_OPEN }), SEEN)
     )
+  })
+})
+
+describe("what a review found", () => {
+  it.each([
+    ["its words", { yes_sub_title: "Target Price: $3,000.50" }],
+    ["a strike in full", { custom_strike: { floor_strike: "3000.5" } }],
+  ])("takes a new number over %s of before", (_, before) => {
+    const facts = lastOfA([
+      created(A),
+      update(A, { floor_strike: 3_000.5, ...before }, AT_OPEN),
+      update(A, { floor_strike: 3_010.5 }, AT_OPEN + 1),
+    ])
+    expect(facts?.floorStrike).toBe(3_010.5)
+  })
+
+  it("gives no facts while an event's fees are of a kind that nobody knows", () => {
+    const feed = createFactsFeed()
+    feed.hear(created(A), SEEN)
+    feed.hear(feesOf(EVENT, "flat", 2, AT_OPEN), SEEN)
+    const odd = feesOf(EVENT, "unheard_of", 1, AT_OPEN + 1)
+    expect(feed.hear(odd, SEEN)).toEqual([])
+    expect(feed.hear(strikeOf(A, 3_000, AT_OPEN + 2), SEEN)).toEqual([])
+    const [event] = feed.hear(feesOf(EVENT, "flat", 3, AT_OPEN + 3), SEEN)
+    expect(event?.facts).toMatchObject({
+      floorStrike: 3_000,
+      fees: { kind: "flat", multiplier: 3 },
+    })
+  })
+
+  it("does not say the strikes of an event of more than one market, which it may have heard in part", () => {
+    for (const series of ["KXBTCD", "KXBTC"]) {
+      const feed = createFactsFeed()
+      const rung = (name: string, floor: number) =>
+        created(`${series}-MADEUP-${name}`, {
+          event: `${series}-MADEUP`,
+          strike: { strike_type: "greater", floor_strike: floor },
+        })
+      const heard = [rung("A", 100), rung("B", 200)].flatMap((one) =>
+        feed.hear(one, SEEN)
+      )
+      // Each is told of itself alone, once.
+      expect(heard.map(({ facts }) => facts.eventStrikes)).toEqual([null, null])
+    }
+    const facts = lastOfA([created(A), strikeOf(A, 3_000, AT_OPEN)])
+    expect(facts?.eventStrikes).toEqual([3_000])
+  })
+
+  const closed = CLOSE * 1_000 + 5_000
+  const moved = message(
+    {
+      event_type: "close_date_updated",
+      market_ticker: A,
+      close_ts: CLOSE - 60,
+    },
+    closed + 1
+  )
+  it.each([
+    ["corrected", determined(A, "no", closed + 1), "no"],
+    ["turned to a value in between", determined(A, "scalar", closed + 1), null],
+    ["of a market whose close has moved", moved, null],
+  ])("takes back a result that is %s", (_, after, before) => {
+    const [listed, result] = [created(A), determined(A, "yes", closed)]
+    for (const order of [
+      [listed, result, after],
+      [listed, after, result],
+    ]) {
+      const feed = createFactsFeed()
+      const heard = [NEXT, ...order].flatMap((one) => feed.hear(one, SEEN))
+      const next = heard.findLast(({ ticker }) => ticker === B)
+      expect(next?.facts.before).toBe(before)
+    }
+  })
+
+  it("counts only the times of the series that it follows, and none that is far ahead", () => {
+    const feed = createFactsFeed()
+    feed.hear(created(A), SEEN)
+    const far = SEEN + 365 * 86_400_000
+    feed.hear(created("KXNOBODY-MADEUP-A", { sentTs: far }), SEEN)
+    feed.hear(strikeOf(A, 3_000, far), SEEN)
+    const [event] = feed.hear(update(A, { cap_strike: 4_000 }, AT_OPEN), SEEN)
+    expect(event).toMatchObject({ ts: AT_OPEN })
+    expect(feed.held.markets).toBe(1)
+    expect(feed.untimed).toBe(1)
+    feed.hear(created(B, { sentTs: null }), SEEN)
+    expect(feed.untimed).toBe(2)
+    // A little ahead is a clock that is a little off.
+    const near = feed.hear(strikeOf(A, 3_001, AT_OPEN + 1), AT_OPEN - 59_000)
+    expect(near).toHaveLength(1)
+    expect(feed.untimed).toBe(2)
+  })
+
+  it("gives no facts while it does not know the prices that the market can trade at", () => {
+    const deci = [{ start: "0.0000", end: "1.0000", step: "0.0010" }]
+    const tenths = [{ from: 10, to: 9_990, step: 10 }]
+    const structure = (fields: object, sentTs: number) =>
+      message(
+        {
+          event_type: "price_level_structure_updated",
+          market_ticker: A,
+          ...fields,
+        },
+        sentTs
+      )
+    const listed = created(A)
+    const tapered = {
+      ...listed,
+      msg: { ...listed.msg, price_level_structure: "deci_cent" },
+    }
+    const feed = createFactsFeed()
+    expect(feed.hear(tapered, SEEN)).toEqual([])
+    const both = { price_level_structure: "deci_cent", price_ranges: deci }
+    const [known] = feed.hear(structure(both, AT_OPEN), SEEN)
+    expect(known?.facts.bands).toEqual(tenths)
+    // Another ladder, of which only the name came.
+    const name = { price_level_structure: "tapered_deci_cent" }
+    expect(feed.hear(structure(name, AT_OPEN + 1), SEEN)).toEqual([])
+    const ranged = { ...listed, msg: { ...tapered.msg, price_ranges: deci } }
+    const [event] = createFactsFeed().hear(ranged, SEEN)
+    expect(event?.facts.bands).toEqual(tenths)
+  })
+
+  it("gives no facts of a market of before a break until it is listed again", () => {
+    const feed = createFactsFeed()
+    feed.hear(created(A), SEEN)
+    feed.hear(created("KXBTC15M-MADEUP-A", { event: "KXBTC15M-M" }), SEEN)
+    feed.hear(determined(A, "yes", CLOSE * 1_000), SEEN)
+    feed.hear(feesOf("KXETH15M-MADEUP2", "flat", 2, AT_OPEN), SEEN)
+    expect(feed.lose(new Set(["KXETH15M"]))).toEqual([A])
+    expect(feed.held).toMatchObject({ markets: 1, results: 0 })
+    expect(feed.hear(strikeOf(A, 3_000, CLOSE * 1_000), SEEN)).toEqual([])
+    // A fee of before may have changed unheard: no facts until Kalshi says it again.
+    expect(feed.hear(NEXT, SEEN)).toEqual([])
+    const fees = feesOf("KXETH15M-MADEUP2", "flat", 2, CLOSE * 1_000)
+    expect(feed.hear(fees, SEEN)[0]?.facts.before).toBeNull()
+    expect(feed.hear(created(A), SEEN)).toHaveLength(1)
+    expect(feed.lose()).toHaveLength(3)
+    expect(feed.held.markets).toBe(0)
+  })
+
+  it("keeps a market for an hour after its close, and then nothing of it", () => {
+    const feed = createFactsFeed()
+    feed.hear(created(A), SEEN)
+    feed.hear(feesOf(EVENT, "flat", 2, AT_OPEN), SEEN)
+    feed.hear(determined(A, "yes", CLOSE * 1_000), SEEN)
+    /** Any message of the same series moves its time on. */
+    const tick = (minutes: number) => {
+      const news = { event_type: "activated", market_ticker: A }
+      feed.hear(message(news, (CLOSE + minutes * 60) * 1_000), SEEN)
+    }
+    tick(50)
+    expect(feed.hear(NEXT, SEEN)[0]?.facts.before).toBe("yes")
+    expect(feed.held).toEqual({ markets: 2, events: 2, results: 1, fees: 1 })
+    tick(62)
+    expect(feed.held).toEqual({ markets: 1, events: 1, results: 0, fees: 0 })
+  })
+
+  it("remembers the fees of only so many events that have no market", () => {
+    const feed = createFactsFeed()
+    feed.hear(created(A), SEEN)
+    feed.hear(feesOf(EVENT, "flat", 2, AT_OPEN), SEEN)
+    for (let i = 0; i < 1_100; i++)
+      feed.hear(feesOf(`KXETH15M-MADEUP${i}`, "flat", 2, AT_OPEN), SEEN)
+    expect(feed.held.fees).toBe(1_000)
+    // The one with a market is not given up for them.
+    const [event] = feed.hear(strikeOf(A, 3_000, AT_OPEN + 1), SEEN)
+    expect(event?.facts.fees).toEqual({ kind: "flat", multiplier: 2 })
+  })
+
+  it("says how the contract before ended of up-or-down contracts alone", () => {
+    const feed = createFactsFeed()
+    const level = (name: string, openTs: number) =>
+      created(`KXBTCD-MADEUP-${name}`, {
+        ...{ openTs, closeTs: openTs + 900, event: `KXBTCD-${name}` },
+        strike: { floor_strike: 100 },
+      })
+    feed.hear(level("A", OPEN), SEEN)
+    feed.hear(determined("KXBTCD-MADEUP-A", "yes", CLOSE * 1_000), SEEN)
+    const [event] = feed.hear(level("B", CLOSE), SEEN)
+    expect(event?.facts.before).toBeNull()
+  })
+
+  it("keeps the time of the first listing, whichever comes first", () => {
+    const [first, second] = [AT_OPEN - 1_000, AT_OPEN]
+    for (const order of [
+      [first, second],
+      [second, first],
+    ]) {
+      const facts = lastOfA(order.map((sentTs) => created(A, { sentTs })))
+      expect(facts?.listedTs).toBe(first)
+    }
   })
 })

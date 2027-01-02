@@ -249,6 +249,7 @@ describe("openHub", SLOW, () => {
       exchange.announce({
         ...{ event_type: "created", market_ticker: ticker },
         ...{ open_ts: openTs / 1_000, close_ts: closeTs / 1_000 },
+        price_level_structure: "linear_cent",
       })
       expect([...heard]).toContain("facts")
     })

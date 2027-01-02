@@ -185,6 +185,41 @@ export function termsFrom(
 }
 
 /**
+ * Of fields that the lifecycle messages said at different times, those that still count: one that a newer one
+ * overtook is left out. Null while the prices that the market can trade at are not known.
+ */
+export function countingFields(
+  row: Row,
+  saidAt: (field: string) => number
+): Row | null {
+  const current = { ...row }
+  const full = row.custom_strike
+  const custom =
+    typeof full === "object" && full !== null ? { ...(full as Row) } : null
+  for (const edge of ["floor_strike", "cap_strike"]) {
+    if (row[edge] === undefined) continue
+    // The words say the floor of an up-or-down contract, and no cap.
+    if (edge === "floor_strike" && saidAt("yes_sub_title") < saidAt(edge))
+      delete current.yes_sub_title
+    if (custom && saidAt("custom_strike") < saidAt(edge)) {
+      delete custom[edge]
+      current.custom_strike = custom
+    }
+  }
+  const ranges = row.price_ranges
+  const isRanged =
+    Array.isArray(ranges) &&
+    ranges.length > 0 &&
+    saidAt("price_ranges") >= saidAt("price_level_structure")
+  if (!isRanged) {
+    // Whole cents, by Kalshi's documentation. Every other name says nothing of the steps that can be relied on.
+    if (row.price_level_structure !== "linear_cent") return null
+    delete current.price_ranges
+  }
+  return current
+}
+
+/**
  * How Kalshi says a market ended. `scalar` means that it was settled at a value
  * between yes and no: `field` then holds what one YES contract pays, in dollars,
  * with up to six decimals. It is rounded to the 1/10,000 dollar that prices are

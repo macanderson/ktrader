@@ -381,9 +381,11 @@ export class KalshiSocket {
           this.onNews(frame)
         },
         onOpen: () => {
+          this.loseFacts()
           this.emit({ type: "missed" })
         },
         onBreak: () => {
+          this.loseFacts()
           // After a disconnect `onOpen` says so, once the news is coming in again.
           if (this.connection.has(NEWS)) this.emit({ type: "missed" })
         },
@@ -494,14 +496,18 @@ export class KalshiSocket {
     const series = typeof ticker === "string" ? ticker.split("-")[0] : null
     if (series === undefined || series === null || !this.series.has(series))
       return
-    if (type === "event_fee_update") {
-      const eventTicker = readText(row, "event_ticker")
-      this.emit({ type: "fees", eventTicker, fees: eventFeesFrom(row) })
-    } else if (type === NEWS) {
-      const news = marketChangeFrom(row)
-      if (news) this.emit({ type: "market", ...news })
+    try {
+      if (type === "event_fee_update") {
+        const eventTicker = readText(row, "event_ticker")
+        this.emit({ type: "fees", eventTicker, fees: eventFeesFrom(row) })
+      } else if (type === NEWS) {
+        const news = marketChangeFrom(row)
+        if (news) this.emit({ type: "market", ...news })
+      }
+    } finally {
+      // Also when the above cannot read it: the feed has to learn of fees that nobody knows.
+      this.tellFacts({ type, msg, sentTs })
     }
-    this.tellFacts({ type, msg, sentTs })
   }
 
   /** After what `onEvent` hears, which the facts must never stand in the way of. */
@@ -515,6 +521,14 @@ export class KalshiSocket {
       return
     }
     for (const event of events) this.onMarketEvent?.(event)
+  }
+
+  private loseFacts(): void {
+    try {
+      this.factsFeed?.lose(this.series)
+    } catch {
+      // As in `tellFacts`.
+    }
   }
 
   private reportGaps(tickers: string[]): void {

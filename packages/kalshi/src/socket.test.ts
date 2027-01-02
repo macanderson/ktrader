@@ -636,6 +636,7 @@ describe("the facts of markets", () => {
       market_ticker: ticker,
       open_ts: openTs / 1_000,
       close_ts: closeTs / 1_000,
+      price_level_structure: "linear_cent",
       additional_metadata: { event_ticker: eventTicker },
     }
     const strike = {
@@ -701,9 +702,10 @@ describe("the facts of markets", () => {
     const hear = vi.fn(() => {
       throw new TypeError("a fault of the feed")
     })
+    const held = { markets: 0, events: 0, results: 0, fees: 0 }
     const faulty = await tell({
       onMarketEvent,
-      factsFeed: { size: 0, hear },
+      factsFeed: { held, untimed: 0, hear, lose: hear },
     })
     expect(hear).toHaveBeenCalled()
     expect(faulty.told).toEqual(without.told)
@@ -711,6 +713,89 @@ describe("the facts of markets", () => {
     expect(faulty.only("missed")).toHaveLength(1)
     expect(faulty.socket.status().isLive).toBe(true)
     expect(heard.filter((event) => event.type === "facts")).toEqual([])
+  })
+
+  const factsIn = (heard: MarketEvent[]) =>
+    heard.flatMap((event) => (event.type === "facts" ? [event] : []))
+
+  /** A line whose facts go into `heard`, once it is up. */
+  async function listen(options: Partial<SocketOptions> = {}) {
+    const heard: MarketEvent[] = []
+    const line = await setUp(
+      {},
+      {},
+      {
+        onMarketEvent: (event) => heard.push(event),
+        factsFeed: createFactsFeed(),
+        ...options,
+      }
+    )
+    await eventually(() => expect(line.only("missed")).toHaveLength(1))
+    return { ...line, heard }
+  }
+
+  it("are dated by Kalshi's time, not by our clock", async () => {
+    // The exchange of this line starts at NOON + 60s, and our clock 20s after it.
+    const ours = testClock(NOON + 80_000)
+    const { exchange, heard } = await listen({ now: ours.now })
+    exchange.announce(news().listed)
+    await eventually(() => expect(factsIn(heard)).toHaveLength(1))
+    const [{ ts, seenTs } = { ts: 0, seenTs: 0 }] = factsIn(heard)
+    expect(seenTs - ts).toBeGreaterThan(10_000)
+  })
+
+  it("follow the fees that an event gets", async () => {
+    const { exchange, heard } = await listen()
+    const { listed } = news()
+    const { eventTicker } = market(2)
+    exchange.announce(listed)
+    exchange.announce(
+      {
+        event_ticker: eventTicker,
+        fee_type_override: "flat",
+        fee_multiplier_override: 2,
+      },
+      "event_fee_update"
+    )
+    await eventually(() =>
+      expect(factsIn(heard).map(({ facts }) => facts.fees.kind)).toEqual([
+        "quadratic",
+        "flat",
+      ])
+    )
+  })
+
+  it("are not given of an event whose fees the socket cannot read either", async () => {
+    const { exchange, heard, only } = await listen()
+    const { listed } = news()
+    const { eventTicker } = market(2)
+    exchange.announce(
+      {
+        event_ticker: eventTicker,
+        fee_type_override: "unheard_of",
+        fee_multiplier_override: 1,
+      },
+      "event_fee_update"
+    )
+    // The socket takes it for a message that it cannot read.
+    await eventually(() => expect(only("missed")).toHaveLength(2))
+    exchange.announce(listed)
+    exchange.announce({ event_type: "settled", market_ticker: A })
+    await eventually(() => expect(only("market")).toHaveLength(1))
+    expect(factsIn(heard)).toEqual([])
+  })
+
+  it("are forgotten when news was missed", async () => {
+    const feed = createFactsFeed()
+    const { exchange, only } = await listen({ factsFeed: feed })
+    const { listed } = news()
+    exchange.announce(listed)
+    await eventually(() => expect(feed.held.markets).toBe(1))
+    exchange.skip("market_lifecycle_v2")
+    exchange.announce({ event_type: "deactivated", market_ticker: A })
+    exchange.announce({ event_type: "settled", market_ticker: "KXHIGHNY-1" })
+    await eventually(() => expect(only("missed")).toHaveLength(2))
+    expect(feed.held.markets).toBe(0)
   })
 })
 
