@@ -4,7 +4,7 @@
  * Every bot can react to each change, and a bot on paper may do so at once. With real money it
  * waits for the side-by-side test: two paper bots with the same rule, one at each pace, on the
  * same windows (`records/paired.ts`). The owner asked for this order, and it is the one gate of
- * the code between the owner and a strategy (docs/adr, "A rule that follows every change").
+ * the code between the owner and a strategy (docs/strategies.md, "The pace of a rule").
  *
  * To open it for one rule, once its test has ended:
  *

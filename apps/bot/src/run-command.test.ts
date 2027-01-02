@@ -15,6 +15,7 @@ import {
   PAPER_RUN_LIMITS,
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
+import { ENTRIES_BY_CHANGE } from "@ktrader/core/rules/pace-test"
 import {
   changeBotControl,
   getViewer,
@@ -127,6 +128,24 @@ describe("a run started and stopped without the web app", () => {
     expect((await runCommand(store, args, OPEN)).ok).toBe(false)
     expect((await readBotControl(store, viewer)).problem).toBe("missing")
     expect((await readBotControl(store, real)).problem).toBe("missing")
+  })
+
+  it("refuses real money to a rule that follows every change, and lets it trade on paper", async () => {
+    const store = memoryStore()
+    for (const who of [viewer, real])
+      await changeBotControl(store, who, OPEN, () => ({
+        plan: {
+          ...{ kind: "rule", rule: ENTRIES_BY_CHANGE },
+          ...{ counted: false, checksum: null },
+        },
+      }))
+    const { ok, lines } = await runCommand(store, ["start", "real"], OPEN + 1)
+    expect(ok).toBe(false)
+    expect(lines.join(" ")).toContain("has not passed its test")
+    expect((await readBotControl(store, real)).control.enabled).toBe(false)
+    expect((await runCommand(store, ["start", "paper"], OPEN + 1)).ok).toBe(
+      true
+    )
   })
 
   it("starts for every part of an hour that it is given", async () => {

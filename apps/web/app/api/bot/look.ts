@@ -38,7 +38,8 @@ const DAY = 24 * HOUR
 /** An order goes out this long before its market closes at most. */
 const BEFORE = 2 * HOUR
 const WEEK = 7
-export const MOST_LOOK_DAYS = 31
+/** Long enough for a test of two paces that needs a month of windows. */
+export const MOST_LOOK_DAYS = 45
 /** The throws of luck are the same for the same days, whoever asks. */
 const SEED = 101
 

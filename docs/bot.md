@@ -627,6 +627,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `openOrders`, `positions`                                         | As the books have them                                                                                                       |
 | `rule`                                                            | `{checksum, counted}` of the run. Null before the first run                                                                  |
 | `strategy`                                                        | `bodyHash` of the rule of the run, which names the strategy version. Missing from an older bot                               |
+| `engineSpeed`                                                     | The last whole minute of the engine: events, looks, times and load. See "Decisions at every change"                          |
 | `openEnds`                                                        | True for a bot that knows limits that are off and a permission without an end                                                |
 | `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                                                         |
 | `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                                                        |
@@ -909,6 +910,8 @@ container can ask. `chronyc tracking` says it in a shell on the server itself, f
 and for each recorder alike: `System time` is the error now, `Root dispersion` plus half of
 `Root delay` the most that it can be.
 
+`engine` of `bot_delays` is how fast the bot runs now, for every rule: "Decisions at every change".
+
 An agent reads the steps with `bot_status` and `timings`: every step of the last 24 hours, and for
 each of `status.turns` the age of the price, how far the index was behind it, and their sum,
 the age of the index. `bot_history` has the same beside each signal, with the price it saw
@@ -1012,6 +1015,11 @@ is no gate and stops nothing. The signs of the watch ring (`docs/shepherd.md`), 
   pairs. "Within" needs 100 at 30 moments on 5 days, because the rare dear pair decides it (`WITHIN_PAIRS`). It is about the prices
   of trades that both made. Two orders that wait at one limit cost the same whenever both fill, so the
   fees, who waited, and what each made alone stand beside it.
+- _One pace against another_ (`windows`, `windowByWindow` for an agent, `paired.ts`): there when one of the two trades a
+  rule with a pace of its own. The unit is the window that both watched, one without a trade is zero, and what closes in
+  the same quarter of an hour is one observation. It gives what the fast one made more after fees, with its margin, the
+  least that it is with 95% certainty, and the chance that luck alone does as well, beside each bot's orders, fills, price, fees and
+  largest fall. It gives no verdict: the bar and the number of windows stand in the experiment, and it is read at the end.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
@@ -1207,6 +1215,44 @@ not take the lease, trades nothing, and says so in its log and in
 not trade on books it cannot read.` Nothing repairs this by itself. The owner
 looks at `state.json`, and removes it only when no order and no position is
 open anywhere.
+
+## Decisions at every change
+
+One engine runs every bot, with real money and on paper, and there is no switch for it. What differs is the pace of the
+rule ("The pace of a rule" in `docs/strategies.md`). A rule without a pace is woken, sees and decides as before.
+
+- _What wakes it._ `hearMarket` in `start.ts` gets every change of a book, every trade and every index reading as the
+  connection brings it. It wakes the bots with a rule at every change on that series, and no other. A look starts at
+  most 20 ms after the event (`LOOK_GAP_MS`), and whatever comes in between is answered by the same look.
+- _Newest state only._ `LiveInputs` is changed in place and nothing queues. Under load there are fewer looks, each by
+  the newest state, and never late ones by an old state. What was joined is counted.
+- _What a rule with a pace sees._ `MarketView.live`: the whole book with sizes, the newest trades with size and side,
+  and the age of each input, beside the newest index and the odds. Both paces see it alike.
+- _Never on a broken or old book._ After a gap in Kalshi's numbering, after a reconnect and until the new snapshot, the
+  book is null. Then, and when the price is older than the limit for its age (5 seconds where that is off), the prices
+  are hidden from the rule: it sends nothing, and its turn stays open. The hub follows the whole book of the current
+  window of each up-or-down series alone, so a rule with a pace trades nothing on a ladder.
+- _One order at a time._ While an order of the rule has no answer, or a cancel is out, nothing new is sent on that
+  market. An order is in the books before it is sent, as for every rule.
+- _Who goes first._ Each bot with real money has a thread of its own. The threads of paper bots after the first say to
+  Linux that they can wait (`thread-priority.ts`), which costs them nothing while there is a processor to spare. In a
+  look, cancels and sales leave before the log is saved.
+
+**How fast it is.** `ChangeMeter` measures each bot by the minute and the status has it (`engineSpeed`): events and
+looks, how many events a later look answered, how often a cap held a purchase back, event to decision and decision to
+order (the middle and the slowest tenth), how busy the thread is, and processor and memory of the process. `bot_delays`
+shows it as `engine`.
+
+**What each order was decided by.** For a rule with a pace `turns/<hour>.json` also has `decisions`: one for every
+order and every cancel, with the event that woke the look, ten prices of each side of the book, the last ten trades,
+the age of each input, the odds and what the rule remembered (`packages/core/src/records/decision-log.ts`). Looks that
+do nothing leave nothing. `replayDecision` makes the same decision again with the same code. What the rule would
+have done between two of its orders cannot be replayed from it: that needs the recorder's order books.
+
+**Kalshi's limits** (docs.kalshi.com/getting_started/rate_limits, January 2027). An order costs 10 tokens and a cancel
+2, in one request or in a batch. The Basic tier refills 100 tokens a second for writes and saves up no more than that:
+ten orders a second for the whole account. The client keeps to it (`packages/kalshi/src/rest.ts`), and a rule's
+`perMinute` and the owner's limit of orders a minute lie far below it.
 
 ## Shifts and the lease
 
