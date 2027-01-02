@@ -144,7 +144,7 @@ stream and the bots all call it. No other code decides who may have what.
 
 ## 6. Accounts
 
-The customer is an **account** with one or more members, so a team can come later without moving data. The owner is
+`docs/tenants.md` says how the web app keeps them apart. The customer is an **account** with one or more members, so a team can come later without moving data. The owner is
 one more account.
 
 - Every customer row carries `account_id`. Postgres row-level security refuses the rows of another account, even

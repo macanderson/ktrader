@@ -51,7 +51,7 @@ New here? If there is a `handoff/` folder, start with `handoff/README.md`: what 
 Read `docs/architecture.md` before changing how parts talk to each other: it
 describes what runs today. Read `docs/platform.md` before any work for customers:
 accounts, access, prices, contract types, strategies, the engine, the stream or
-customers' bots.
+customers' bots. Read `docs/tenants.md` before you store or show anybody's data.
 
 ## Layout
 
@@ -272,6 +272,12 @@ cannot show it, do not merge.
   1/1,000,000 dollar), never floating-point dollars. Prices are YES prices unless named otherwise.
 - **No look-ahead.** A feature used for a prediction at time t may only use
   data with a timestamp at or before t. Tests guard the boundary.
+- **Tenants.** Every person has a tenant, and the owner's is the first. Data is reached through `storageOf(viewer)`
+  (`apps/web/server/storage.ts`) alone, and the viewer comes from the session, never from an address, a body, a tool's input or an id.
+  A document's name begins with `tenantFolder(area, viewer)`, and a table with anything of a person has `account_id` and row-level
+  security. What is the super user's alone needs the feature `system`. A new route, reading or capability gets its line in
+  `apps/web/app/api/tenants.test.ts`. No key, setting or bot of the owner ever stands in for one that another tenant lacks.
+  Read `docs/tenants.md` before you store or show data. `node scripts/check-tenants.mjs` runs in CI.
 - **Ownership.** Rows that belong to a customer carry `account_id` and have
   row-level security, and every query for one takes a viewer. The account comes
   from the session, never from a request. Older tables keep `user_id` until the
