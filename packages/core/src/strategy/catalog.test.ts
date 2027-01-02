@@ -15,6 +15,7 @@ import { ABOVE_98 } from "../rules/above-98"
 import { IDEAS } from "../rules/ideas"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
 import { parseRule, ruleHash } from "../rules/schema"
+import { backtestHash, tradeHash } from "../rules/trade-hash"
 import {
   BEST_SETUPS,
   BEST_VERSIONS,
@@ -114,6 +115,12 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
     "r1-09fd07469146b31163bfa1810b5f",
     "r2-18cf75022bcdf60b0705ada5c0dd",
     "db57402f1419c3fdb38aa9fb2adba9fb7e15f15fe3cf425e060fdf4645439b11",
+  ],
+  [
+    "learned-odds@14",
+    "r1-015874024aed25057e90fe01022a",
+    "r2-1d0d2a6ba2849e18be4a0cf39e88",
+    "ebb00e13456d6be6258b85473cacdc8881004fa78103b2bf7d7bc947ecf87304",
   ],
   [
     "patient-favorite@1",
@@ -247,6 +254,7 @@ const twins = Object.values(TWINS)
 const NIGHTLY_ONLY = [
   "learned-odds@12",
   "learned-odds@13",
+  "learned-odds@14",
   "above-98@1",
   "above-98@2",
   "above-98@3",
@@ -435,20 +443,32 @@ describe("the list of strategies", () => {
     ])
   })
 
-  it("lets no version wait for the minute that nobody has measured with the wait", () => {
-    // A version that waits is a new one, because the wait is in its rule. Name it here with where it was measured.
+  it("lets one version wait for its minute, which differs from learned-odds@12 in nothing else", () => {
+    // A version that waits is a new one, because the wait is in its rule. Only trades can measure it, so the first one is here to be measured.
     expect(
       STRATEGY_VERSIONS.filter(
         ({ rule: { entry } }) =>
           entry.kind === "edge" && entry.waitsForMinute !== undefined
       ).map(({ id }) => id)
-    ).toEqual([])
+    ).toEqual(["learned-odds@14"])
     const known = findVersion("learned-odds@12")!
-    const { entry } = known.rule
-    if (entry.kind !== "edge") throw new Error("It goes by the odds.")
-    expect(
-      versionOf({ ...known.rule, entry: { ...entry, waitsForMinute: true } })
-    ).toBeNull()
+    const waits = findVersion("learned-odds@14")!
+    expect(waits.rule).toEqual({
+      ...known.rule,
+      entry: { ...known.rule.entry, waitsForMinute: true },
+    })
+    // A test on past days takes the two for one. A bot, a run and the measured edge do not.
+    expect(backtestHash(waits.rule)).toBe(backtestHash(known.rule))
+    expect(tradeHash(waits.rule)).not.toBe(tradeHash(known.rule))
+    expect(versionOf(known.rule)).toBe(known)
+    expect(versionOf(waits.rule)).toBe(waits)
+  })
+
+  it("gives no bot the version that waits by itself: no setup and no list of the best names it", () => {
+    const offered = BEST_SETUPS.flatMap(({ strategies }) =>
+      strategies.flatMap(({ versions }) => versions)
+    )
+    expect([...BEST_VERSIONS, ...offered]).not.toContain("learned-odds@14")
   })
 
   it("does on the ladder of an hour what the favorites above 98¢ do in a window, but for the last look", () => {
@@ -506,6 +526,7 @@ describe("the list of strategies", () => {
     expect(naming.map(({ id }) => id)).toEqual([
       "learned-odds@12",
       "learned-odds@13",
+      "learned-odds@14",
       "above-98@2",
       "above-98@3",
       "pace-test@3",
@@ -522,6 +543,7 @@ describe("the list of strategies", () => {
       ["learned-odds@11", 5],
       ["learned-odds@12", 7],
       ["learned-odds@13", 7],
+      ["learned-odds@14", 8],
       ["above-98@1", 5],
       ["above-98@2", 7],
       ["above-98@3", 9],

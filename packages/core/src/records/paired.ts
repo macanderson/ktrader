@@ -1,6 +1,8 @@
 /**
  * Two bots with the same rule at two paces (`Rule.pace`), on the same windows: what deciding at
- * every change is worth, after fees, for one window at the same stake.
+ * every change is worth, after fees, for one window at the same stake. A rule that waits for
+ * its minute (`entry.waitsForMinute`) is held the same way against the one that does not: it
+ * stands in the place of the fast one.
  *
  * The unit is the window, which is one contract, and not the trade: a faster rule trades where
  * the slow one does not, and those trades are most of what it is about. A window in which

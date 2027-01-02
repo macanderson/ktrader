@@ -363,6 +363,20 @@ switch, the pace is part of the version, and this one gate. ADR 0002 says that n
 between the owner and a trade. The owner asked for this exception. Turned down: an engine of its own for paper, a
 setting of the bot, which would change what a published version does, and a mode that switches itself off under load.
 
+## Waiting for the minute
+
+`learned-odds@14` is `learned-odds@12` with `entry.waitsForMinute` and nothing else: each turn is decided once the odds
+have the minute that ends there, one second later at most ("Buying in turns" in `docs/bot.md`). A test on past days always has that
+minute, so both make the same there, they share the name of their test (`backtestHash`), and neither is ever proposed in the place of the
+other. Where such a test speaks for another version of the strategy, `learned-odds@12` is proposed and never its double. Only two bots on the same windows can tell them apart:
+
+1. Two paper bots that are made together, with the same contracts, stake and money, one on each version. The bot that `learned-odds@12`
+   already has is no twin: its account has another size by now, and so have its stakes.
+2. `experiment_register` as `waits-for-the-minute`, before the first result: the number of windows (`windowsNeeded`) and the bar.
+3. `bot_review` of the one that waits `--against` the other gives `windowByWindow`, read once, at the end. `minuteAgeMs` of a turn
+   in the status says whether the wait did its work: near zero with the minute, near 59 seconds without.
+4. `experiment_record_result`. Only a version that passed goes into `BEST_VERSIONS` or a setup, in a pull request of its own.
+
 ## Favorites above 98¢
 
 `above-98@1`, the rule in `packages/core/src/rules/above-98.ts`, for the 15-minute markets.
