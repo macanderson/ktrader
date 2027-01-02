@@ -21,6 +21,7 @@ import {
   STRATEGY_VERSIONS,
 } from "@ktrader/core/strategy/catalog"
 import { engineNeeded } from "@ktrader/core/strategy/version"
+import { followsChanges } from "@ktrader/core/rule"
 import { type DocumentStore, memoryStore } from "@ktrader/db"
 import {
   isReadByOlderBot,
@@ -249,8 +250,18 @@ describe.each(["paper", "real"] as const)(
         })
         const after = await commands()
         expect(isReadByOlderBot(after)).toBe(true)
-        // That bot has the first engine, and its status does not name one.
-        if (engineNeeded(rule) > 1) {
+        if (side === "real" && followsChanges(rule)) {
+          // No bot with real money gets it, however new that bot is.
+          expect(answer).toMatchObject({
+            ok: false,
+            refusal: {
+              reason: "bad_plan",
+              error: expect.stringContaining("trades on paper only"),
+            },
+          })
+          expect(after).toEqual(before)
+          // That bot has the first engine, and its status does not name one.
+        } else if (engineNeeded(rule) > 1) {
           expect(answer).toMatchObject({
             ok: false,
             refusal: {

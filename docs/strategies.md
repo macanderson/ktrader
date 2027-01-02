@@ -101,8 +101,8 @@ engine 2 knows an order that pays up to the edge, engine 3 an order that bids fi
 4 a size of any height and any number of buys per contract, engine 5 odds from the
 numbers that are learned again each night, engine 6 the market `ladder`, an hour of price
 levels, engine 7 a first bid that stands one price step below the offer and a rule with
-a highest edge, engine 8 a turn that waits for its minute, and engine 9 a stop line
-(`exit.stopLine`). `engineNeeded` says which engine a rule needs.
+a highest edge, engine 8 a turn that waits for its minute, engine 9 a stop line
+(`exit.stopLine`), and engine 10 a pace (`pace`). `engineNeeded` says which engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
@@ -317,6 +317,51 @@ A rule that bids first needs engine 3, one whose bid stands just below the offer
 engine 7, and one that pays up to the edge needs engine 2. A
 bot with an older engine would refuse the rule and end its run, so it is never given one:
 "Strategy versions" above says how.
+
+## The pace of a rule
+
+Every bot hears each change of the book, each trade and each index reading, and can decide, send, move and cancel
+within a fraction of a second ("Decisions at every change" in `docs/bot.md`). How often a rule uses that is its
+**pace**, and the pace is part of the strategy version (`Rule.pace` in `packages/core/src/rule.ts`): a rule earned what
+it earned at the pace it was tested at. The same rule at another pace is a new version with a hash of its own.
+
+| Field     | `turn`                                                         | `change`                                                                  |
+| --------- | -------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `entries` | Decides once at the start of each turn (`every`)               | The first change in the turn that the rule wants to buy at takes the turn |
+| `exits`   | Looks at the stop line once a turn. A first bid waits its time | Both at every change. A first bid goes as soon as its signal is gone      |
+
+- `perMinute` caps the orders and cancels on one market in a minute. Only what buys is held back, and only as a whole:
+  an order goes out when there is room for its cancel too. Sales and cancels always go, and they count.
+- `moveBy` (cents) moves a waiting order up once others bid so much more. Without it the order stays.
+- A turn stays one purchase at most, and `maxEntries` and `cooldown` count as before, so a faster pace cannot buy one
+  window again and again. The change that the faster rule buys at is judged by what is known then, and its last order
+  goes out early enough to be over when the next turn begins.
+- A rule without `pace` is from before it, and trades as it always did: once a turn, its stop line at every look. The
+  field is not written then, so no hash moves. `sim/published-looks.test.ts` holds every published rule to the
+  decisions that it made before there was a pace.
+- A backtest refuses a rule that follows every change (`barsProblem`): a bar of a minute does not show what happened
+  inside it. It is tried on paper, against the same rule in turns.
+
+**With real money a rule at every change waits for its test.** The bot with real money has the same engine, and it
+refuses such a rule until that rule has passed side by side with itself in turns. The server refuses to assign or to
+start it, `pnpm bot:run` refuses it, and the bot refuses it once more for itself. A run that is on one already, as
+after a version from before the gate came back, closes what it holds and opens nothing. Paper and the demo exchange
+are open. One function decides: `paceProblem` in `packages/core/src/strategy/pace-gate.ts`. To open it for one rule:
+
+1. Two paper bots trade the rule at both paces, set up alike, until the number of windows that its experiment fixed.
+   `bot_review` of the fast one `--against` the slow one gives `windowByWindow`, which is read once, at the end.
+2. `experiment_record_result` writes the result down.
+3. When it met its bar, a pull request adds the rule's `bodyHash` and the experiment to `PASSED`. It moves no bot.
+4. Once that code runs on the bot's server, the version is chosen for the bot like any other.
+
+`pace-test@1` to `@4` are two such pairs: `@1` and `@2` differ only in when they buy, `@3` and `@4` only in when they
+get out. They are there to compare paces and nobody says that they earn. Every other rule gets its own version at the
+new pace, its own pair and its own line in `PASSED`.
+
+Decided by the owner on 2 January 2027 (no ADR number: cloud session): one engine for paper and real money and no
+switch, the pace is part of the version, and this one gate. ADR 0002 says that no limit of the code's own stands
+between the owner and a trade. The owner asked for this exception. Turned down: an engine of its own for paper, a
+setting of the bot, which would change what a published version does, and a mode that switches itself off under load.
 
 ## Favorites above 98¢
 

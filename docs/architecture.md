@@ -232,6 +232,7 @@ Vercel a scheduled job starts a shift every five minutes, each shift records ele
 always overlap, and an hourly job joins their parts (`docs/recorder-on-vercel.md`). The server on AWS keeps
 every hour in a private S3 bucket and the shifts keep theirs in the Blob store. A reader refuses the newest 28 days unless a reason is logged. The server on AWS
 fetches a new version by itself when a merge changes the recorder, and starts it in a quiet minute.
+`docs/recorded-data.md` lists every kind of data that ktrader stores, since when, where and at what cost.
 
 ## From price to verdict
 
@@ -681,6 +682,9 @@ nothing until they are there. With a night that is old the bot trades on.
 The app runs without either store: predictions are then kept in memory and the
 page says they are not being saved.
 
+The Reports page is apart from all of this: it reads the account's own lists at Kalshi each
+time and keeps nothing (`docs/reports.md`).
+
 ## The owner lock
 
 The app is for one person: without a source right Kalshi's data may be shown to nobody but the account
@@ -830,7 +834,7 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 
 | Page                    | Answers                                                                                    |
 | ----------------------- | ------------------------------------------------------------------------------------------ |
-| `/`                     | What both accounts are worth and made, and every market that the bots are on               |
+| `/`                     | How each account does, whether that gets better or worse, and every market being traded    |
 | `/markets`              | Which contract types there are, and who trades each                                        |
 | `/markets/<contract>`   | One contract type: both bots, the live odds, each strategy against its test, newest trades |
 | `/bots`                 | Every bot: its share of the capital, its trades and its profit against the tests           |
@@ -852,6 +856,16 @@ once, for all of these pages, and each shows another part. So two pages never di
 a number, and none is a copy of another: before you put a block on a second page, link to the
 page that has it. It counts the trades of the first two bots alone, like the track job
 (`docs/jobs.md`). The strategy pages count those of every bot.
+
+The dashboard at `/` is a row of numbers to watch for each account, real money first and
+never added to paper: profit, return, win rate, trades, profit per trade, fees and largest
+fall. Each number has its line over the period beside it and says Better, Worse or Same
+against the period of the same length before (`pulseOf` in
+`packages/core/src/records/pulse.ts`). `pulsesOf` in `apps/web/app/trading/pulses.ts` works
+that out for 7 days, 30 days and all time inside `tradingOf`, so the switch on the page only
+picks one and `trading_overview` tells the same numbers. `PulseTiles` in
+`apps/web/components/pulse-tiles.tsx` draws the row from any pulse, and two charts below it
+show the profit of the period as it added up and day by day, with a scale for each account.
 
 ### Explanations
 

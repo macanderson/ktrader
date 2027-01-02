@@ -115,7 +115,9 @@ log saying "no space left on device" means that something else fills it: `docker
 
 Vercel builds the pages as soon as the merge is there, so they are some minutes ahead of the backend, and one machine
 of the backend is ahead of the other. A page that a machine does not have yet is a 404 there, and `apps/web/server/pages/ask.ts`
-asks again to reach the other one. When none has it, the page says that it is newer than the server. A log line
+asks again to reach the other one. When none has it, the page says that it is newer than the server.
+A page that the backend does have still gets the older answer in that time, so a page has to show without any field that is new
+in a reading: `buySpot` in `apps/web/app/bots/trade-words.ts` is an example. A test takes the field away. A log line
 "runs an older version" that goes on for more than an hour means that a machine is stuck: its health check still
 passes, because the older version answers.
 

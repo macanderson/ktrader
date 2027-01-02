@@ -6,7 +6,8 @@
  * 3. the worth on a line of the signal log
  */
 import type { SignalLine } from "@ktrader/core"
-import { memoryStore, readFrames, readTurns } from "@ktrader/db"
+import type { SavedDecision } from "@ktrader/core/records/decision-log"
+import { memoryStore, readDecisions, readFrames, readTurns } from "@ktrader/db"
 import type { DocumentStore, RunTurn } from "@ktrader/db"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -91,6 +92,23 @@ describe("TurnLog", () => {
     await log.close()
     expect(await readFrames(store, OWNER, ALL)).toEqual(frames)
     expect(await read(store)).toEqual([kept(DAY)])
+  })
+
+  it("saves what a rule with a pace saw at an order within a minute, also when no turn is over", async () => {
+    const store = memoryStore()
+    const log = open(store)
+    const decision = (ts: number) =>
+      ({
+        ...{ ts, runId: "r1", clientId: `r1-a-${ts}`, kind: "buy" },
+        ...{ leg: null, reason: "A good price." },
+      }) as SavedDecision
+    log.addDecision(decision(DAY))
+    await log.flush(DAY + 1)
+    log.addDecision(decision(DAY + 2))
+    await log.close()
+    expect(await readDecisions(store, OWNER, ALL)).toEqual(
+      [DAY, DAY + 2].map(decision)
+    )
   })
 
   it("never rejects, keeps the turns until the store answers, and no more than fit", async () => {

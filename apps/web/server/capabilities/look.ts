@@ -3,6 +3,8 @@ import type { LookAverage, LookPart } from "@ktrader/core/records/bot-look"
 import { REAL_OVER_PAPER } from "@ktrader/core/records/bot-pairs"
 import type { Alone, LookPairs } from "@ktrader/core/records/bot-pairs"
 
+import type { PairedArm, Paired } from "@ktrader/core/records/paired"
+
 import type { Look } from "../../app/api/bot/look"
 import { strategyName } from "../../app/bot/words"
 
@@ -12,6 +14,9 @@ import { plainAgainst } from "./plain-runs"
 
 /** Hundredths of a cent: the edges of favorites are a fraction of one. */
 const cents = (value: number): number => inCents(Math.round(value))
+
+/** An amount of money in cents. */
+const centsOf = (money: number): number => Math.round(money / 100) / 100
 
 const plainAverage = (one: LookAverage | null) =>
   one && {
@@ -77,6 +82,44 @@ const plainPairs = (pairs: LookPairs) => ({
   })),
 })
 
+const plainArm = (arm: PairedArm) => ({
+  windowsWithAnOrder: arm.asked,
+  windowsBought: arm.bought,
+  orders: arm.orders,
+  contractsAskedFor: inContracts(arm.contractsAsked),
+  contractsBought: inContracts(arm.contracts),
+  paidCentsAContract: arm.price === null ? null : cents(arm.price),
+  stakeDollarsAWindow: arm.stake === null ? null : inDollars(arm.stake),
+  feesDollars: inDollars(arm.fees),
+  madeDollars: inDollars(arm.net),
+  largestFallDollars: inDollars(arm.fall),
+})
+
+/** A window more is worth cents at most, so to a hundredth of one. */
+const plainWindows = (one: Paired) => ({
+  windows: one.windows,
+  momentsOfClose: one.moments,
+  withoutResultYet: one.waiting,
+  bothBought: one.both,
+  onlyThisBotBought: {
+    windows: one.onlyFast.windows,
+    madeDollars: inDollars(one.onlyFast.net),
+  },
+  onlyTheOtherBought: {
+    windows: one.onlySlow.windows,
+    madeDollars: inDollars(one.onlySlow.net),
+  },
+  thisBot: plainArm(one.fast),
+  theOther: plainArm(one.slow),
+  madeMoreThanTheOther: one.difference && {
+    centsAWindow: centsOf(one.difference.average),
+    plusOrMinusCents: centsOf(one.difference.margin),
+    atLeastCents: centsOf(one.difference.atLeast),
+    luckDoesAsWellPercent: inPercentOfLuck(one.difference.luck),
+    scatterCentsOfAWindow: centsOf(one.difference.spread),
+  },
+})
+
 /** Never as zero: a chance that small is said as what it is at most. */
 const inPercentOfLuck = (chance: number | null): number | null =>
   chance === null ? null : Math.max(0.01, Math.round(chance * 10_000) / 100)
@@ -96,6 +139,7 @@ export const plainLook = ({
   runs,
   waiting,
   pairs,
+  windows,
 }: Look) => ({
   ...{ from, to },
   daysTraded: Math.round(daysOn * 100) / 100,
@@ -119,4 +163,5 @@ export const plainLook = ({
   })),
   noPriceAfterASignalOf: waiting,
   ...(pairs && { against: plainPairs(pairs) }),
+  ...(windows && { windowByWindow: plainWindows(windows) }),
 })

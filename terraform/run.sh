@@ -44,7 +44,7 @@ if [[ -z $TF_VAR_alarm_topic ]]; then
     "\"The alarm\" in docs/bot-on-aws.md says how to set it." >&2
 fi
 
-# What a root needs to know that stands in no file of it. Only `lake` has one.
+# What a root needs to know that stands in no file of it. `lake` and `cost` have one.
 if [[ -f before.sh && ${1:-} =~ ^(plan|apply|destroy|refresh|import|console)$ ]]; then
   # shellcheck source=terraform/live/lake/before.sh
   . ./before.sh

@@ -76,6 +76,8 @@ export function testTools(
         })),
         statuses: [],
       }),
+    coinPrices: (coins) =>
+      Promise.resolve(new Map(coins.map((coin) => [coin, 90_000]))),
     arxiv: () => Promise.reject(new Error("A test reached for the network.")),
     askProvider: () =>
       Promise.reject(new Error("A test reached for the network.")),
@@ -90,6 +92,7 @@ export function testTools(
     },
     startJob: () => Promise.resolve({ ok: true, value: "Ran the job." }),
     coding: null,
+    issues: null,
     studies: null,
     waitUntil: (work) => void goingOn.push(work),
     cutOffTs: () => clock.now + 800_000,
