@@ -7,7 +7,7 @@ One guard binds it: it cannot send money to anybody else.
 
 ```mermaid
 flowchart LR
-  panel["Panel in the web app"] -->|message, stop| doors["/api/agent/message<br/>/api/agent/stop"]
+  panel["Panel in the web app"] -->|message, queue, stop| doors["/api/agent/message<br/>/api/agent/queue<br/>/api/agent/stop"]
   doors --> turn["runAnswer(), tied to no request"]
   turn -->|each part as it comes| chats[("Conversations")]
   chats -->|"/api/agent/chat: what is new since the page's place"| panel
@@ -39,16 +39,17 @@ flowchart LR
 then on `runAnswer` works the answer out to its end, whoever reads it or nobody. A page that is closed, a phone that
 sleeps or a network that is gone ends nothing. Only Stop, the limits of a message and a failure do.
 
-| File in `apps/web`                  | Its one job                                                                                        |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `server/agent/chats.ts`             | Where conversations lie, and how they are read, copied and deleted                                 |
-| `server/agent/own-document.ts`      | Checks at each read that a document is the tenant's (`tenantOf`)                                   |
-| `server/agent/run.ts`               | Works one answer out, saves each part, hands it on, and holds "no change twice"                    |
-| `server/agent/follow.ts`            | Sends a page what is saved after its place, and then what is added                                 |
-| `server/agent/deployed.ts`          | The agent of this deployment, and the timer that finds answers whose server is gone                |
-| `lib/agent/link.ts`                 | The page's end: connects again by itself, sends again by itself, stops                             |
-| `lib/agent/thread.ts`               | What a conversation looks like after each event. The server builds the model's history with it too |
-| `app/api/agent/{message,chat,stop}` | The three doors. All three need a session, and the two that change need ktrader's own page         |
+| File in `apps/web`                        | Its one job                                                                                        |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `server/agent/chats.ts`                   | Where conversations lie, and how they are read, copied and deleted                                 |
+| `server/agent/own-document.ts`            | Checks at each read that a document is the tenant's (`tenantOf`)                                   |
+| `server/agent/run.ts`                     | Works one answer out, saves each part, hands it on, holds "no change twice", begins what waits     |
+| `server/agent/queue.ts`                   | The messages that wait, and when they are held. Pure. `lib/agent/queue.ts` has the steps           |
+| `server/agent/follow.ts`                  | Sends a page what is saved after its place, and then what is added                                 |
+| `server/agent/deployed.ts`                | The agent of this deployment, and the timer that finds answers whose server is gone                |
+| `lib/agent/link.ts`                       | The page's end: connects again by itself, sends again by itself, stops                             |
+| `lib/agent/thread.ts`                     | What a conversation looks like after each event. The server builds the model's history with it too |
+| `app/api/agent/{message,chat,queue,stop}` | The four doors. All need a session, and the three that change need ktrader's own page              |
 
 - **The place.** Each saved event has a place, such as `2.14`: part 14 of message 2. A page asks for what comes after the
   place that it has, and drops what it has already. So nothing is missing and nothing is doubled, in two tabs as well.
@@ -61,8 +62,8 @@ sleeps or a network that is gone ends nothing. Only Stop, the limits of a messag
   that was done is not made again either.
 - **Words of others** that a tool brought, such as a page of the web, are not told to whoever goes on with an answer: what was
   done so far goes into the owner's message, where only the owner and ktrader speak (`FROM_OUTSIDE` in `run.ts`).
-- **The same message twice** has the same id, which the page makes up once, and is one message. While an answer runs, the
-  conversation takes no other message.
+- **The same message twice** has the same id, which the page makes up once, and is one message. That holds as well after
+  it went out or was removed from the queue.
 - **Stop** is written into the answer, so it works from any page and any server. A change that began comes to its end first.
 - **An update of the server.** On SIGTERM an answer has 60 more seconds and is then handed on to the other server. On Vercel
   the same happens a minute before the function is cut off.
@@ -70,6 +71,28 @@ sleeps or a network that is gone ends nothing. Only Stop, the limits of a messag
   and is checked at each read and each new connection.
 
 `run.test.ts` has all of this with a page that loses its connection, two tabs, and a server that dies.
+
+### Messages that wait, and interrupting
+
+While an answer runs, Enter puts a message into the queue above the input. Each one there can be edited, removed, moved and
+sent now. Ctrl or Command with Enter, or "Send now", interrupts. Stop, and Escape on a keyboard, ends the answer and sends nothing.
+
+- **The queue lies in the conversation's own document.** So a message leaves it and begins in one write by compare-and-swap, and
+  two tabs, two servers or a timer cannot both begin it. `update` in `chats.ts` is the only way in which a conversation changes,
+  and it begins the first message that may go out (`isDue`) in the same write whenever no answer runs.
+- **The server sends the next one,** in `runAnswer`, so the queue goes on with every page closed. The marker of an answer goes only
+  after the next message began, so the timer finds the place when the server dies in between.
+- **Interrupting is Stop with a message in front.** There is one way to end an answer. A change that began comes to its end and is
+  saved first, and only then the next message begins. No call goes to the provider without its result: the next message gets
+  what the stopped answer wrote, and its calls in words (`brokenOff` in `run.ts`).
+- **Held** is a queue from which nothing goes out by itself (`Held`): after Stop, when the answer before failed, when ktrader was
+  away for ten minutes, and while the agent asks something, because what was written before is no reply to that.
+  The reply ends the last one. "Resume" ends each, and "Send now" sends that one message all the same.
+- **One that is being edited** does not go out, and those behind it wait too. An edit that was left open on another page ends with "Resume".
+- **A step of the queue** shows at once and is made again when the connection fails. Each of them can arrive twice and is still one.
+- **Whose it is:** `chatsOf(store, viewer)`, as for the rest of a conversation, and nowhere else.
+
+`queue.test.ts` has each of these against the real runner, and `e2e/agent-queue.e2e.ts` the page.
 
 ## Add something the backend can do
 

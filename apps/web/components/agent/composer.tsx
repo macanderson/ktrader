@@ -6,6 +6,7 @@ import { Textarea } from "@ktrader/ui/components/textarea"
 import { InlineSelect } from "@ktrader/ui/kit/field"
 import { ArrowUpIcon, SquareIcon } from "lucide-react"
 
+import { useSecondClick } from "@/components/agent/second-click"
 import { LONGEST_MESSAGE } from "@/lib/agent/conversation"
 import {
   type AgentSettingsShown,
@@ -40,6 +41,7 @@ export function Composer({
   onStop: () => void
 }) {
   const isEmpty = draft.trim() === ""
+  const dropSecondClick = useSecondClick()
   function send(): void {
     if (isEmpty) return
     onSend(draft)
@@ -51,6 +53,7 @@ export function Composer({
   }
   return (
     <form
+      onClickCapture={dropSecondClick}
       className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       onSubmit={(event) => {
         event.preventDefault()

@@ -27,9 +27,9 @@ const SETTINGS: AgentSettingsShown = {
     {
       ...{ id: "a", name: "Anthropic", provider: "anthropic" },
       ...{ api: "anthropic", endpoint: "https://api.anthropic.com" },
-      ...{ model: "newest:opus", effort: "medium" },
-      ...{ from: "app", savedTs: 0, refused: null },
-    } as unknown as AgentSettingsShown["credentials"][number],
+      ...{ model: "newest:opus", effort: "medium", refused: null },
+      key: { state: "saved", savedTs: Date.UTC(2026, 11, 30) },
+    },
   ],
   claudes: [
     {
@@ -267,6 +267,33 @@ test("interrupts with a message that waits, with a button and with the keyboard"
   await expect(waiting(page)).toHaveCount(0)
 })
 
+test("takes a double click for one, also where the buttons change places", async ({
+  page,
+}) => {
+  const agent = await server(page)
+  await openPractice(page, "/")
+  await openAgent(page)
+  await input(page).fill("First")
+  // Stop comes where this was.
+  await page.getByRole("button", { name: "Send", exact: true }).dblclick()
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
+  await write(page, "Second", "Third")
+  await input(page).fill("Fourth")
+  await page.getByRole("button", { name: "Add to the queue" }).dblclick()
+  await expect(rows(page)).toHaveCount(3)
+  await page.getByRole("button", { name: "Remove: Second" }).dblclick()
+  await expect(rows(page)).toHaveCount(2)
+  await expect.poll(() => agent.steps).toHaveLength(1)
+  await rows(page)
+    .filter({ hasText: "Fourth" })
+    .getByRole("button", { name: "Send now" })
+    .dblclick()
+  await expect.poll(() => agent.sent).toEqual(["First", "Fourth"])
+  await expect(rows(page)).toHaveCount(1)
+  expect(agent.asked).toHaveLength(4)
+  expect(agent.stops).toBe(0)
+})
+
 test("stops with Escape and sends nothing until Resume", async ({ page }) => {
   const agent = await server(page)
   await openPractice(page, "/")
@@ -289,6 +316,23 @@ test("stops with Escape and sends nothing until Resume", async ({ page }) => {
   await input(page).press("Escape")
   await expect(page.getByRole("dialog")).toHaveCount(0)
   expect(agent.stops).toBe(1)
+})
+
+test("leaves the answer alone when Escape is pressed in the list of sessions", async ({
+  page,
+}) => {
+  const agent = await server(page)
+  await openPractice(page, "/")
+  await openAgent(page)
+  await write(page, "First")
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
+  await page.getByRole("button", { name: "Sessions" }).click()
+  await expect(page.getByRole("heading", { name: "Sessions" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await openAgent(page)
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
+  expect(agent.stops).toBe(0)
 })
 
 for (const colorScheme of SCHEMES)

@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
+import { useSecondClick } from "@/components/agent/second-click"
 import { LONGEST_MESSAGE } from "@/lib/agent/conversation"
 import type { Link } from "@/lib/agent/link"
 import type { Held, QueuedShown } from "@/lib/agent/queue"
@@ -49,6 +50,7 @@ export function Queue({
   const items = queue?.items ?? []
   const [editing, setEditing] = React.useState<Editing | null>(null)
   const list = React.useRef<HTMLOListElement>(null)
+  const dropSecondClick = useSecondClick()
 
   // Whoever closes the panel or opens another conversation while editing lets the message go on as it was.
   const open = React.useRef<string | null>(null)
@@ -88,6 +90,7 @@ export function Queue({
   return (
     <section
       aria-label="Messages that wait"
+      onClickCapture={dropSecondClick}
       className="flex max-h-[45%] shrink-0 flex-col gap-1.5 border-t px-3 pt-2.5"
     >
       {items.length > 0 && (
