@@ -271,6 +271,21 @@ describe("the scanner at work", () => {
     expect(log?.gaps[0]?.ending).toEqual({ why: "paused", ticker: HIGH })
   })
 
+  it("goes on with a paused contract once the list has it again, when the news of that was missed", async () => {
+    const stage = new Stage()
+    const scan = await stage.start()
+    stage.news({ event_type: "deactivated", market_ticker: HIGH })
+    await stage.pass(100)
+    gapOn(stage)
+    await stage.pass(500)
+    expect(scan.status().open).toHaveLength(0)
+    await stage.pass(10 * 60_000)
+    gapOn(stage)
+    await stage.pass(500)
+    expect(scan.status().open).toHaveLength(1)
+    await scan.stop()
+  }, 60_000)
+
   it("goes on after a restart: it still waits for the results of its tries", async () => {
     const stage = new Stage()
     const before = await stage.start()

@@ -149,9 +149,11 @@ const hasPace = (runs: readonly RunIn[]): boolean =>
 async function windowsOf(
   [tools, own]: [BotTools, RunIn[]],
   [against, other]: [BotTools, RunIn[]],
-  span: LookSpan
+  { fromTs, toTs }: LookSpan
 ): Promise<Paired | null> {
   if (!hasPace(own) && !hasPace(other)) return null
+  // Today is not over, and neither is the window that is open now.
+  const span = { fromTs, toTs: Math.min(toTs, tools.now()) }
   const turnsOf = ({ store, viewer }: BotTools) =>
     readTurns(store, viewer, span)
   const [mine, theirs] = await Promise.all([turnsOf(tools), turnsOf(against)])
