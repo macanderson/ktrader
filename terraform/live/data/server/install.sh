@@ -20,10 +20,12 @@ mkdir -p /srv/postgres
 grep -q '^LABEL=ktrader-db ' /etc/fstab || echo 'LABEL=ktrader-db /srv/postgres ext4 defaults,noatime 0 2' >>/etc/fstab
 mountpoint -q /srv/postgres || mount /srv/postgres
 
+# curl --retry alone gives up when a connection is cut off: --retry-all-errors.
+
 # Postgres and pgBackRest from the Postgres project itself. Ubuntu has only an older Postgres.
 if [[ ! -e /etc/apt/sources.list.d/pgdg.list ]]; then
   install -d /usr/share/postgresql-common/pgdg
-  curl --fail --silent --show-error --retry 5 -o /usr/share/postgresql-common/pgdg/key.asc \
+  curl --fail --silent --show-error --retry 5 --retry-all-errors -o /usr/share/postgresql-common/pgdg/key.asc \
     https://www.postgresql.org/media/keys/ACCC4CF8.asc
   # The fingerprint is on https://wiki.postgresql.org/wiki/Apt.
   grep -q '^fpr:::::::::B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8:' \
@@ -40,7 +42,7 @@ apt-get install -q -y --no-install-recommends postgresql-$version pgbackrest
 aws=2.44.11
 if [[ ! -x /opt/aws-$aws/dist/aws ]]; then
   file=$(mktemp)
-  curl --fail --silent --show-error --retry 5 -o "$file" "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-$aws.zip"
+  curl --fail --silent --show-error --retry 5 --retry-all-errors -o "$file" "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-$aws.zip"
   echo "663700dbba5c4ec99927bf5b05e136d57f58914f5cf19df19837a0b567d5064b  $file" | sha256sum --check --quiet
   rm -rf /opt/aws-half && mkdir /opt/aws-half
   unzip -q "$file" -d /opt/aws-half
