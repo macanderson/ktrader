@@ -48,7 +48,10 @@ const rows = rowsOf(
   ...row,
   // As `lake/market-rows.sql` gives them: a note names no market.
   ...(row.table !== "index_1s" && {
-    ticker: String(row.ticker ?? "").replace("KXTEST15M", "KXETH15M"),
+    ticker:
+      typeof row.ticker === "string"
+        ? row.ticker.replace("KXTEST15M", "KXETH15M")
+        : "",
   }),
 }))
 const market: TalliedAsset = {

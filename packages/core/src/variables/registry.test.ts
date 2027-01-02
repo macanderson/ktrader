@@ -130,7 +130,9 @@ it("makes a registry again from the columns that it had, whatever was added sinc
   const older = columns.filter((column) => !column.startsWith("index_"))
   const again = createRegistry(TEST_SETTINGS, older)
   expect(again.variables.map(columnOf)).toEqual(older)
-  expect(again.id).toMatchInlineSnapshot(`"ages 0.5/0.5/1; spans 1,5,15,60; big 0.95; small 0.5; past 7 days 600 s late; counts from the first change or trade to the last before the close; bars 15x1,3,10; reach 600; variables 108 d7043724"`)
+  expect(again.id).toMatchInlineSnapshot(
+    `"ages 0.5/0.5/1; spans 1,5,15,60; big 0.95; small 0.5; past 7 days 600 s late; counts from the first change or trade to the last before the close; bars 15x1,3,10; reach 600; variables 108 d7043724"`
+  )
 })
 
 /** What the variables say at `NOON` plus `at` seconds, by column. */

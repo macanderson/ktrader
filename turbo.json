@@ -213,6 +213,7 @@
         "apps/lake/door/**",
         "apps/lake/sql/**",
         "apps/lake/testdata/**",
+        "packages/live/src/variables/lake/**",
         "terraform/live/lake/**",
         "terraform/run.sh"
       ]
@@ -232,6 +233,7 @@
         "apps/lake/door/door.*",
         "apps/lake/sql/**",
         "apps/lake/testdata/**",
+        "packages/live/src/variables/lake/**",
         "packages/share-out/share-out.mjs"
       ]
     },
