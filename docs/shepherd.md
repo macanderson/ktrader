@@ -350,8 +350,14 @@ How a new rule earns its place:
      odds had when the market opened for a rule that reads it, and with what a bot knew that day of the news
      that was due for a rule that stays out around it (`packages/live/src/news-days.ts`). What is not at hand is
      waited for. Then the day is taken without the candidates that read it, and that is written down.
-   - **A test ends** when a round breaks what makes it fair: more contracts than the orders of the rule allow,
-     further below its line than a round can fall, or a trade without a number (`CandidateStop`). Such a
+   - **A candidate is dropped** when it has not earned its place after a year: at the first midnight UTC that lies
+     `CANDIDATE_DAYS` or more after the moment from which its markets count (`candidateDropsAt`). So the day is
+     fixed at its entry, and `candidates_list` gives it as `dropsAt`. Dropping costs nothing in fairness: a test may
+     stop at any time, and the place stays taken. A rule that is still short of its bar by then has not grown a
+     stake by that much in a year either. What can be tried again is a changed rule, as a new candidate. One
+     that has earned its place is not dropped.
+   - **A test ends** on that day, or when a round breaks what makes it fair: more contracts than the orders of the
+     rule allow, further below its line than a round can fall, or a trade without a number (`CandidateStop`). Such a
      candidate keeps its numbers and takes no round any more. One that had not earned its place can never earn
      it. A place that was earned before goes on counting for the bars of the others, and it proves nothing any
      more: `candidates_list` tells such a candidate as ended.
