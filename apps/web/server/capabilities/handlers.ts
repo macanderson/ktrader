@@ -23,6 +23,7 @@ import { positionReaders } from "./positions"
 import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { readShepherd } from "./shepherd"
+import { sessionChanges, sessionReaders } from "./sessions"
 import { statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
@@ -44,6 +45,7 @@ export const READERS: Readers = {
   gap_scan_read: readGapScan,
   ...changeReaders,
   ...codingReaders,
+  ...sessionReaders,
   ...issueReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
@@ -64,6 +66,7 @@ export const CHANGES: Changes = {
   ...runChanges,
   ...strategyRecordChanges,
   ...codingChanges,
+  ...sessionChanges,
   ...issueChanges,
   ...botListChanges,
   ...gapScanChanges,

@@ -248,10 +248,22 @@ it("tells the agent of a member of no tool that is the super user's alone", asyn
     return offered.map(({ function: { name } }) => name)
   }
   // The owner's agent has them all.
-  expect(await offeredTo(OWNER)).toEqual([...NAMES])
+  expect(await offeredTo(OWNER)).toEqual([...NAMES, "ask_owner"])
   const anna: Viewer = { accountId: "anna", userId: "user-a", role: "member" }
   const names = await offeredTo(anna)
   expect(names).toContain("settings_read")
   for (const name of ["issue_create", "issues_list", "coding_start"])
     expect(names).not.toContain(name)
+})
+
+it("asks the owner with a tool, which changes nothing", async () => {
+  const { sent, cards, asked, end } = await say("Look at the spread", [
+    { calls: [{ name: "ask_owner", input: { question: "Which market?" } }] },
+    { text: "" },
+  ])
+  expect(sent).toContainEqual({ type: "question", text: "Which market?" })
+  expect(end).toMatchObject({ type: "end", ok: true })
+  expect(cards).toEqual([])
+  expect(JSON.stringify(asked[1]?.messages)).not.toContain("does not exist")
+  expect(await isOn()).toBe(false)
 })

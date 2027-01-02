@@ -23,6 +23,11 @@ import {
   OTHER_MADE_UP_KEY,
 } from "../../lib/owner/testing"
 
+import { GET as getSessionOf } from "./agent/sessions/[id]/route"
+import {
+  GET as getSessions,
+  POST as postSessions,
+} from "./agent/sessions/route"
 import {
   GET as getAgentSettings,
   POST as postAgentSettings,
@@ -223,6 +228,18 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
       ),
   ],
   ["GET /api/trading", () => getTrading(get("/api/trading"))],
+  ["GET /api/agent/sessions", () => getSessions(get("/api/agent/sessions"))],
+  [
+    "POST /api/agent/sessions",
+    () => postSessions(post("/api/agent/sessions", {}, SAME_SITE)),
+  ],
+  [
+    "GET /api/agent/sessions/[id]",
+    () =>
+      getSessionOf(get("/api/agent/sessions/abc"), {
+        params: Promise.resolve({ id: "abc" }),
+      }),
+  ],
   ["GET /api/agent/settings", () => getAgentSettings()],
   [
     "POST /api/agent/settings",

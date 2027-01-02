@@ -27,7 +27,7 @@ import type { Answer } from "../http"
 import { getDeadline, waitUntil } from "../running"
 import { storageOf } from "../storage"
 
-import { codingServer } from "./coding"
+import { codingServer } from "./coding-server"
 import { issueServer } from "./issues"
 import { startJob } from "./job"
 import { type Studies, studiesOf } from "./study-runs"

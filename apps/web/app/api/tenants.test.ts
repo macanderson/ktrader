@@ -52,6 +52,7 @@ import {
   THE_OWNER,
   watchedStore,
 } from "../../server/testing/tenants"
+import { codingSession } from "../../server/testing/coding"
 import { NOW } from "../../server/testing/tools"
 import { pack } from "../../server/pages/plain"
 import { type ReadingName, READINGS } from "../../server/pages/readings"
@@ -275,6 +276,32 @@ const DECEMBER = "?from=2026-12-01&to=2026-12-31&manual=1&balances=1"
 const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "agent/chat": (ids) => [{}, { query: `?conversation=${ids.chat}` }],
   "agent/message": (ids) => [{ method: "POST", body: aMessage(ids) }],
+  "agent/sessions": (ids) => [
+    {},
+    { query: "?kind=coding&archived=1" },
+    ...[
+      { do: "archive", kind: "chat", id: ids.chat, archived: false },
+      { do: "topic", kind: "chat", id: ids.chat, topic: "markets" },
+      {
+        ...{ do: "branch", id: ids.chat, to: `branch-${ids.chat}` },
+        after: { turn: ids.turn },
+      },
+      // What a browser says that it has is stored as the sender's own, whatever its id is.
+      {
+        do: "keep",
+        id: "only-in-a-tab",
+        said: [{ role: "user", text: "Mine" }],
+      },
+      { do: "archive", kind: "coding", id: "code1", archived: true },
+      { do: "delete", kind: "coding", id: "code1" },
+      { do: "send", id: "code1", text: "Go on" },
+      { do: "stop", id: "code1" },
+    ].map((body) => ({ method: "POST" as const, body })),
+  ],
+  "agent/sessions/[id]": (ids) => [
+    { params: { id: ids.chat } },
+    { params: { id: "code1" }, query: "?kind=coding" },
+  ],
   "agent/settings": () => [
     {},
     { method: "POST", body: { kind: "test", id: "server:anthropic" } },
@@ -703,6 +730,8 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   bots_list: nothing,
   bots_summary: nothing,
   changes_list: nothing,
+  conversation_branch: (ids) => [{ id: ids.chat, turn: ids.turn }],
+  conversation_read: (ids) => [{ id: ids.chat }],
   chart_draw: (ids) => [
     {
       ...{ title: "Theirs", minutes: 60 },
@@ -729,6 +758,16 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   record_read: nothing,
   rule_commit: () => [{ name: "Mine", rule: RULE }],
   rule_delete: (ids) => [{ ruleId: ids.rule }],
+  session_archive: (ids) => [
+    { kind: "chat", id: ids.chat, archived: false },
+    { kind: "coding", id: "code1" },
+  ],
+  // Of a conversation: see "the sessions" below, because a person's own would be gone.
+  session_delete: () => [{ kind: "coding", id: "code1" }],
+  session_list: () => [{}, { kind: "coding", archived: true }],
+  session_topic_set: (ids) => [
+    { kind: "chat", id: ids.chat, topic: "markets" },
+  ],
   settings_read: nothing,
   settings_save: () => [{ mailWhenInDoubt: true }],
   signals_now: nothing,
@@ -847,6 +886,73 @@ describe("an id of somebody else's", () => {
       for (const person of [BERT, THE_OWNER])
         expect(await gists(idsOf(person)), name).toEqual(unknown)
     }
+  })
+})
+
+describe("the sessions", () => {
+  it("of somebody else can be deleted by nobody", async () => {
+    const { POST } = await load("agent/sessions")
+    const door = (await load("capabilities/[name]")).POST
+    if (!POST || !door) throw new Error("The doors are gone.")
+    for (const person of PEOPLE)
+      await expectKeptApart(person, async () => {
+        const answers: Response[] = []
+        for (const other of PEOPLE.filter((one) => one !== person)) {
+          const session = { kind: "chat", id: idsOf(other).chat }
+          const refused = [
+            await send(POST, {
+              method: "POST",
+              body: { do: "delete", ...session },
+            }),
+            await send(door, {
+              ...{ method: "POST", params: { name: "session_delete" } },
+              body: withWhy("session_delete", session),
+            }),
+          ]
+          for (const answer of refused) expect(answer.status).toBe(404)
+          answers.push(...refused)
+        }
+        return answers
+      })
+  })
+
+  it("that write code are shown to the owner alone, and no member reaches their server", async () => {
+    vi.stubEnv("STELLA_URL", "https://stella.test")
+    vi.stubEnv("STELLA_TOKEN", "a-made-up-token-for-this-test")
+    const session = codingSession({ title: `Coding ${THE_OWNER.mark}` })
+    const asked = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          ...{ sessions: [session], lacks: [] },
+          ...{ session, entries: [], next: 0 },
+        })
+      )
+    )
+    const list = await load("agent/sessions")
+    const one = await load("agent/sessions/[id]")
+    const all = async () => {
+      if (!list.GET || !list.POST || !one.GET)
+        throw new Error("The doors are gone.")
+      const code = { params: { id: session.id }, query: "?kind=coding" }
+      return [
+        await send(list.GET, {}),
+        await send(one.GET, code),
+        await send(list.POST, {
+          method: "POST",
+          body: { do: "send", id: session.id, text: "Go on" },
+        }),
+      ]
+    }
+    for (const person of MEMBERS) {
+      const answers = await expectKeptApart(person, all)
+      expect(answers.map(({ status }) => status)).toEqual([200, 404, 404])
+    }
+    expect(asked).not.toHaveBeenCalled()
+    await signIn(THE_OWNER)
+    const [shown] = await all()
+    expect(await shown?.text()).toContain(session.title)
+    expect(asked).toHaveBeenCalled()
+    asked.mockRestore()
   })
 })
 
