@@ -591,9 +591,9 @@ Counts for the order book of <market>. Levels only in ours: 1, only in Kalshi's:
 
 - **Both clocks the same:** ours was still another book a second later. A change
   was lost or counted wrongly, maybe one of several with this clock.
-- **The clock on the book is higher:** it holds changes that never came one by
-  one. Either Kalshi put them into the book instead of sending them, or they were
-  lost.
+- **The clock on the book is higher:** it holds more changes than one action
+  makes, or no change of this market came since the book before, which was higher
+  too. Its changes do not reach us.
 - **The clock on the book is lower:** even with the changes since, it is another
   book than ours.
 - **Many markets at the same second:** look for one loss on the connection in
@@ -602,6 +602,14 @@ Counts for the order book of <market>. Levels only in ours: 1, only in Kalshi's:
 A line `... fresh order books were from another moment than ours` counts the
 books that differed only for that reason since the comparison before. No time is
 marked for them.
+
+A line `... fresh order books held the newest change` counts the books whose clock
+was above that of the last change before them, and that differed in a few levels.
+Kalshi puts the newest change into a book that somebody asks for and does not send
+it as a change too (`OnlyInBook` in `src/contracts.ts` has the proof). The file
+misses nothing: take the whole book as it stands. A study that counts single
+changes finds this one only as the difference between that book and the one before.
+Files that were recorded before this rule mark such a book as a gap `book mismatch`.
 
 ## Check on first run
 

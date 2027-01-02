@@ -1002,7 +1002,7 @@ describe("a fresh book from another moment than ours", () => {
   })
 
   it.each([
-    ["a second later when nothing explains a newer one", "tick"],
+    ["a second later when nothing explains one with the same clock", "tick"],
     ["with the next change after it", "delta"],
     ["when the connection is lost meanwhile", "lose"],
     ["when the recorder stops meanwhile", "stop"],
@@ -1010,7 +1010,7 @@ describe("a fresh book from another moment than ours", () => {
   ] as const)("marks the time %s", (_, then) => {
     const test = asked()
     test.tick(20)
-    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 105)
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 100)
     expect(gapsOf(test.lines)).toEqual([])
     if (then === "tick") {
       test.tick(SECOND - 1)
@@ -1040,8 +1040,65 @@ describe("a fresh book from another moment than ours", () => {
     test.tick(SECOND)
     test.recorder.tick()
     expect(test.logs[1]).toContain(
-      "Kalshi's clock on the last change: 100, on this book: 105."
+      "Kalshi's clock on the last change: 100, on this book: 100."
     )
+  })
+
+  it("marks nothing for a newer one with one more change that Kalshi never sends by itself, and says how many there were", () => {
+    const test = asked()
+    test.delta(A, "yes", "0.4000", "1.00", 101)
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 105)
+    test.delta(A, "yes", "0.4000", "1.00", 106)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toEqual([])
+    expect(rebuilt(test.lines)).toEqual({
+      bids: [[4_000, 1_000]],
+      asks: [[6_000, 500]],
+    })
+    test.tick(5 * MINUTE)
+    test.recorder.tick()
+    expect(test.logs).toEqual([
+      expect.stringContaining("1 fresh order books held the newest change"),
+    ])
+    // The next one is explained too: changes came in between.
+    test.snapshot(A, [["0.4000", "4.00"]], [["0.6000", "5.00"]], 107)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toEqual([])
+  })
+
+  it("marks the time since the first when a second newer one differs and no change came in between", () => {
+    const test = asked()
+    test.snapshot(A, [["0.4000", "9.00"]], [["0.6000", "5.00"]], 105)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toEqual([])
+    test.tick(5 * MINUTE)
+    test.recorder.tick()
+    test.snapshot(A, [["0.4000", "8.00"]], [["0.6000", "5.00"]], 109)
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toMatchObject([
+      { cause: "book mismatch", scope: A, fromTs: T },
+    ])
+  })
+
+  it("marks the time when a newer one differs in more levels than one action changes", () => {
+    const test = asked()
+    const many = Array.from({ length: 21 }, (_, i) => [
+      `0.${String(1_000 + 100 * i)}`,
+      "1.00",
+    ])
+    test.snapshot(
+      A,
+      [...many, ["0.4000", "10.00"]],
+      [["0.6000", "5.00"]],
+      105
+    )
+    test.tick(SECOND)
+    test.recorder.tick()
+    expect(gapsOf(test.lines)).toHaveLength(1)
   })
 
   it("marks the time when a change that a newer one holds does not fit ours", () => {
