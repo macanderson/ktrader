@@ -103,7 +103,6 @@ export function LabView({
           <HowItDecides />
           {skill !== undefined && <Skill skill={skill} />}
           {weights && <Weights weights={weights} empty={noWeights} />}
-          <Credits />
         </div>
         <div className="grid min-w-0 content-start gap-10">
           <Panel
@@ -122,6 +121,8 @@ export function LabView({
           </Panel>
           {setup}
         </div>
+        {/* After both columns: on a phone they stand one below the other. */}
+        <Credits />
       </div>
     </>
   )

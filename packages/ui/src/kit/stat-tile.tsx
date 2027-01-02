@@ -46,7 +46,7 @@ export function StatTile({
   return (
     <div className={cn("@container/stat min-w-0", className)}>
       <dt className="flex items-center gap-0.5 eyebrow text-muted-foreground">
-        <span className="truncate">{label}</span>
+        <span className="min-w-0">{label}</span>
         {explain && <Explain about={label}>{explain}</Explain>}
       </dt>
       <dd className="mt-2">

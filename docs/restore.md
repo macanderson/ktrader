@@ -171,6 +171,7 @@ first: `docs/jobs.md`, "What is stored where", names the writer of each. Take wh
 | --------------------------- | ---------------------------------------------------------------------------- |
 | What was learned            | `trust/ strategies/ model/ jobs/`                                            |
 | The datasets                | `datasets/ jobs/`                                                            |
+| The models over variables   | `variables/models/ variables/model-stamps/`                                  |
 | The journal                 | `journal/ journal-archive/ journal-packed/ journal-progress.json`            |
 | A bot's books               | `state.json` and `signals/` of its folder, as below                          |
 | What the owner set a bot to | `control.json` of its folder. It also brings back whether it was switched on |

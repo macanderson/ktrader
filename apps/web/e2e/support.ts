@@ -51,7 +51,8 @@ export const watched = base.extend<{ blocked: string[]; mustBlock: boolean }>({
  * did not. A request that the app drops while its document stays is none of these.
  *
  * The document lives on until the next one is there, and begins requests until then. It may also
- * change its own address in that time, as Next.js does when it starts: that is no new document.
+ * change its own address in that time, as Next.js does when it starts: that is no new document. Before
+ * a reload both have the same address, and only the server's answer says that the new one is there.
  */
 function endedByLeaving(page: Page): (request: Request) => boolean {
   const ofThisDocument = new Set<Request>()
@@ -67,8 +68,8 @@ function endedByLeaving(page: Page): (request: Request) => boolean {
     else ofThisDocument.add(request)
   })
   page.on("framenavigated", (frame) => {
-    if (frame === page.mainFrame() && next && isSame(frame.url(), next.url()))
-      next = null
+    if (frame !== page.mainFrame() || !next?.existingResponse()) return
+    if (isSame(frame.url(), next.url())) next = null
   })
   // It was not left after all.
   page.on("requestfailed", (request) => {

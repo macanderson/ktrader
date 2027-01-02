@@ -20,7 +20,7 @@ export function EventStrip({
   return (
     <aside
       aria-label="Next event"
-      className="relative flex items-center gap-x-4 gap-y-0.5 rounded-xl bg-warn-wash py-2.5 pr-10 pl-4 text-ui hover:bg-[color-mix(in_oklch,var(--warn-wash),var(--foreground)_4%)]"
+      className="relative mb-4 flex items-center gap-x-4 gap-y-0.5 rounded-xl bg-warn-wash py-2.5 pr-10 pl-4 text-ui hover:bg-[color-mix(in_oklch,var(--warn-wash),var(--foreground)_4%)]"
     >
       <TriangleAlertIcon
         aria-hidden="true"
