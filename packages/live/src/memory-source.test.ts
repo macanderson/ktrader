@@ -63,7 +63,7 @@ function sourceOf(
       ...fake.rest,
       ...{ markets: nobody, candles: nobody, cutoff: nobody },
       ...rest,
-    } as KalshiRest,
+    },
   })
   return { source, asked: fake.asked }
 }
@@ -165,7 +165,7 @@ describe("the contracts", () => {
       ...{ endTs, price: null, qty: 0 },
       bid: { open: 1, high: 1, low: 1, close: 4_000 },
       ask: null,
-    }) as Candle
+    })
 
   it("come with their result and the prices of each minute, from the archive too", async () => {
     const cutoff = NOW - 10 * 15 * MINUTE
