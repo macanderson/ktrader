@@ -24,6 +24,7 @@ import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
 import { underlyingReaders } from "./underlyings"
+import { webReaders } from "./web"
 
 export const READERS: Readers = {
   ...marketReaders,
@@ -38,6 +39,7 @@ export const READERS: Readers = {
   ...codingReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
+  ...webReaders,
   ...underlyingReaders,
   chart_draw: buildChart,
   shepherd_read: readShepherd,

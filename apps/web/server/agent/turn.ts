@@ -21,6 +21,7 @@ import {
 
 import type { Context } from "../capabilities/handler"
 import { forModel, invoke } from "../capabilities/invoke"
+import { openVisit } from "../capabilities/web"
 import { logError } from "../log"
 import { toJson } from "../secrets"
 
@@ -67,8 +68,15 @@ export async function answerMessage(
   context: Context,
   { stella, askers, limitUsd, send, signal }: Parts
 ): Promise<void> {
+  const purse = openPurse(limitUsd)
   const asker = {
     ...context,
+    web: openVisit(purse, [
+      asked.message,
+      ...asked.history.flatMap(({ role, text }) =>
+        role === "user" ? [text] : []
+      ),
+    ]),
     via: "app",
     conversation: asked.conversation,
   } as const
@@ -117,7 +125,7 @@ export async function answerMessage(
         } else send(event)
       },
       signal,
-      purse: openPurse(limitUsd),
+      purse,
     })
     const { ok, costUsd, models } = end
     console.log(JSON.stringify({ event: "agent_turn", ok, costUsd, models }))
