@@ -176,6 +176,12 @@ export interface Book {
   bids: BookLevel[]
   asks: BookLevel[]
   /**
+   * The exchange's number of the last message in it, for the notes of studies alone. It
+   * counts up within one subscription of one connection, so the same number on another
+   * connection, such as the recorder's, is another message. Left out where nobody knows it.
+   */
+  seq?: number
+  /**
    * Only on a book that was cut to its best prices: what each side holds beyond
    * them. Without it every price is listed, and where the list ends nobody waits.
    */

@@ -377,6 +377,23 @@ export class MemoryExchange {
     return this.drop(this.waiting(orderId, subaccount))
   }
 
+  /** Contracts at the same price that trade before an order. Kalshi goes on answering for one that waits no more, so this does too. */
+  aheadOf(orderId: string): Qty {
+    const order = this.orders.get(orderId)
+    if (!order) throw new Refusal(404, "not_found")
+    const { ticker, book, price } = order
+    // Our own orders stand behind everyone else's, the oldest first.
+    const own = this.resting(ticker, book)
+    const at = own.indexOf(order)
+    return own
+      .slice(0, at < 0 ? own.length : at)
+      .filter((one) => one.price === price)
+      .reduce(
+        (sum, { qty, filled }) => sum + qty - filled,
+        this.side(ticker, book).get(price) ?? 0
+      )
+  }
+
   /** The exchange that an order is on. Null for an order that nobody placed. */
   shardOf(orderId: string): number | null {
     return this.orders.get(orderId)?.shard ?? null

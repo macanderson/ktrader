@@ -693,6 +693,12 @@ export class MockExchange {
       return ok({ order_id: amended, ts_ms: this.now() })
     }
 
+    const queued = /^GET \/portfolio\/orders\/([^/]+)\/queue_position$/.exec(
+      call
+    )?.[1]
+    if (queued !== undefined)
+      return ok({ queue_position_fp: formatQtyWire(floor.aheadOf(queued)) })
+
     const where = parts.slice(0, -1).join("/")
     if (where === "GET /series") return ok({ series: this.seriesRow(id) })
     if (where === "GET /events") return ok({ event: this.eventRow(id) })
