@@ -8,6 +8,9 @@
  *                                         really free looks the same, and counts too much here
  *   step_usage, complete false            the provider never said what was used: an estimate
  *   usage_incomplete                      the answer broke off after it was asked for
+ *
+ * Of one that broke off, sometimes nothing is known, not even its tokens. It counts as much as the dearest
+ * answer of its session so far, and in a session without one as what was asked would cost to read.
  */
 import { assumedCost, type TokensUsed } from "@ktrader/agent/claude"
 
@@ -36,9 +39,29 @@ export interface Cost {
   isReported: boolean
 }
 
-/** For one turn. Null for an event that is about no answer. */
-export function openCosts(): (event: UsageEvent) => Cost | null {
-  let dearestUsd = 0
+/** As many letters as one token has at least, so that a text never counts too few. */
+const LETTERS_IN_TOKEN = 3
+
+/** For one turn. What it returns gives null for an event that is about no answer. */
+export function openCosts({
+  model,
+  prompt,
+  dearestUsd: before,
+}: {
+  model: string
+  prompt: string | null
+  /** The most that one answer of the session counted before this turn. */
+  dearestUsd: number
+}): (event: UsageEvent) => Cost | null {
+  let dearestUsd = Math.max(
+    before,
+    assumedCost(model, {
+      read: Math.ceil((prompt?.length ?? 0) / LETTERS_IN_TOKEN),
+      cached: 0,
+      intoCache: 0,
+      written: 0,
+    })
+  )
   return (event) => {
     const isBroken = event.type === "usage_incomplete"
     if (!isBroken && event.type !== "step_usage") return null
@@ -52,7 +75,6 @@ export function openCosts(): (event: UsageEvent) => Cost | null {
       (said > 0 || isEmpty)
     let usd = said
     if (!isReported) {
-      // Nothing is known of it at all: as much as the dearest answer of this turn so far.
       const assumed = isEmpty
         ? dearestUsd
         : assumedCost(event.model ?? "", used)

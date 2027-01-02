@@ -91,7 +91,7 @@ export function openMessages({
     pass,
     turnOf(id, place, withPrompt) {
       const session = need(id)
-      const { stella, model, effort } = session
+      const { stella, model, effort, dearestUsd = 0 } = session
       const given = withPrompt ? session.next : []
       place.given = new Set(given.map((message) => message.id))
       const heard = `what Stella said in ${id}`
@@ -102,6 +102,7 @@ export function openMessages({
           cwd: tools.checkouts.folder(id),
           env: tools.envOf(session),
           model,
+          dearestUsd,
           limitMs: tools.turnLimitMs,
           overlay: effort && tools.overlayOf(effort),
           resume: stella,
@@ -133,10 +134,11 @@ export function openMessages({
           },
           onCost: (usd, isReported) => {
             guard(heard, () => {
-              const { costUsd, isCostReported } = need(id)
+              const { costUsd, isCostReported, dearestUsd = 0 } = need(id)
               change(id, {
                 costUsd: costUsd + usd,
                 isCostReported: isCostReported && isReported,
+                dearestUsd: Math.max(dearestUsd, usd),
               })
             })
           },

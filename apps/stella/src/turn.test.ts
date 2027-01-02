@@ -27,6 +27,7 @@ function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
       overlay: "/etc/stella/medium.toml",
       resume: null,
       prompt,
+      dearestUsd: 0,
       limitMs: LIMIT_MS,
       ...rest,
     },
@@ -198,6 +199,24 @@ describe("what an answer counts that nobody gave a cost for", () => {
       { usd: 0.25, isReported: false },
       { usd: 20, isReported: false },
       { usd: 20, isReported: false },
+    ])
+  })
+
+  it("counts a first answer that broke off as what was asked, or like the dearest of the session", async () => {
+    const first = async (rest: Partial<TurnAsked>) => {
+      const { turn, costs } = run(
+        // The stand-in begins with this one, and no answer before it says a cost.
+        `event ${JSON.stringify({ type: "usage_incomplete", reason: "timeout" })}`,
+        { ...rest, env: { PATH: process.env.PATH, CODING_TEST_FIRST: "none" } }
+      )
+      expect(await turn.ended).toEqual({ ok: true, problem: null })
+      return costs
+    }
+    const [asked] = await first({})
+    expect(asked?.isReported).toBe(false)
+    expect(asked?.usd).toBeGreaterThan(0)
+    expect(await first({ dearestUsd: 3 })).toEqual([
+      { usd: 3, isReported: false },
     ])
   })
 

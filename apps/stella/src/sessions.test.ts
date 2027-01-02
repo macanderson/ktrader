@@ -263,6 +263,11 @@ it("remembers that a part of the cost was never reported", async () => {
   turns[0]?.heard.onCost(2, false)
   turns[0]?.heard.onCost(0.25, true)
   expect(cost()).toEqual({ costUsd: 2.5, isCostReported: false })
+  // The dearest answer so far goes into the next turn: one of which nothing is known counts like it.
+  await turns[0]?.end()
+  await sessions.send(id, "Go on.")
+  await settled()
+  expect(turns.map(({ asked }) => asked.dearestUsd)).toEqual([0, 2])
 })
 
 it("goes on after the machine or the server stopped in the middle", async () => {
