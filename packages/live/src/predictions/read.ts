@@ -28,7 +28,7 @@ import { closeOf } from "@ktrader/kalshi/tickers"
 
 import { loadArchiveDay } from "../jobs/readers"
 import { mayBeSealed } from "../jobs/seal"
-import { type Decisions, TURN_TOLD_MS } from "./check"
+import { type Decisions, LONGEST_TURN_MS } from "./check"
 
 /** Lines of the signal log that are read at once. */
 const PAGE = 1_000
@@ -131,7 +131,7 @@ export async function decisionsOf(
   { fromTs, toTs }: Span
 ): Promise<Decisions> {
   const [turns, signals] = await Promise.all([
-    readTurns(bot.store, bot.owner, { fromTs, toTs: toTs - TURN_TOLD_MS }),
+    readTurns(bot.store, bot.owner, { fromTs, toTs: toTs - LONGEST_TURN_MS }),
     signalsSince(bot, fromTs - LATE_MS),
   ])
   return {

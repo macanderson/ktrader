@@ -61,10 +61,11 @@ export function madeRow(
   const odds = rebuiltOdds({ inputs: made, ...model, raw: 0.5 })
   return {
     ...{ kind: "prediction", runId: "run-1", leg: null, ticker, series },
-    id: `run-1//${ticker}/${madeAt}`,
+    id: `run-1//${ticker}/${madeAt}/turn`,
     event: formatEvent(series, closeTs),
     ...{ openTs: closeTs - HOUR, closeTs, madeAt },
     ...{ use: "turn", outcome: "bought", decisionOf: [], goesBy: "blended" },
+    turn: Math.floor(madeAt / MINUTE) * MINUTE,
     ...{ ...model, role: "champion", inputs: made, inputsHash: hashOf(made) },
     ages: {
       ...{ average_mean: 700, average_sd: 20_000, own_odds_share: HOUR },
@@ -85,11 +86,11 @@ const turnOf = ({
   runId,
   leg,
   ticker,
-  madeAt,
+  turn,
   outcome,
 }: PredictionRow): RunTurn => ({
   ...{ runId, leg, ticker, outcome: outcome ?? "fair" },
-  turn: Math.floor(madeAt / MINUTE) * MINUTE,
+  turn: turn ?? 0,
 })
 
 export type Paper = Pick<ListedBot, "id" | "side">

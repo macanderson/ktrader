@@ -8,8 +8,8 @@ import {
 } from "@ktrader/core/records/prediction-row"
 import type { PredictionsRead, RunTurn } from "@ktrader/db"
 
-/** A turn is written down when it is over: within this of its beginning. */
-export const TURN_TOLD_MS = 2 * 60_000
+/** The longest turn that a rule can have (`every` in `packages/core/src/rules/schema.ts`). Its row was made before its end. */
+export const LONGEST_TURN_MS = 900_000
 
 /** Turns that never came to a look: the bot was off, or nobody saw them. There is nothing that they were decided by. */
 const NO_LOOK: ReadonlySet<string> = new Set(["off", "not_seen"])
@@ -56,37 +56,23 @@ function spread<T>(all: readonly T[], most: number): T[] {
   ).filter((one) => one !== undefined)
 }
 
-const marketOf = ({
+/** As the ledger names a turn: by its strategy, its market and when it began. What came of it has to be the same too. */
+const nameOf = ({
   runId,
   leg,
   ticker,
+  turn,
   outcome,
-}: Pick<PredictionRow, "runId" | "leg" | "ticker" | "outcome">): string =>
-  JSON.stringify([runId, leg, ticker, outcome])
+}: Pick<PredictionRow, "runId" | "leg" | "ticker" | "turn" | "outcome">) =>
+  JSON.stringify([runId, leg, ticker, turn, outcome])
 
-/** Each turn takes the first row about it that no turn before it took, so that one row never stands for two. */
+/** The turns that no row is about, however long after its beginning a turn was decided. */
 function withoutRow(
   turns: readonly RunTurn[],
   rows: readonly PredictionRow[]
 ): number {
-  const free = new Map<string, number[]>()
-  for (const row of rows)
-    if (row.outcome !== null) {
-      const name = marketOf(row)
-      free.set(name, [...(free.get(name) ?? []), row.madeAt])
-    }
-  for (const times of free.values()) times.sort((a, b) => a - b)
-  return turns
-    .toSorted((a, b) => a.turn - b.turn)
-    .filter((turn) => {
-      const times = free.get(marketOf(turn)) ?? []
-      const at = times.findIndex(
-        (madeAt) => madeAt >= turn.turn && madeAt < turn.turn + TURN_TOLD_MS
-      )
-      if (at < 0) return true
-      times.splice(at, 1)
-      return false
-    }).length
+  const known = new Set(rows.map(nameOf))
+  return turns.filter((turn) => !known.has(nameOf(turn))).length
 }
 
 /** The inputs whose age is known wherever they are. */

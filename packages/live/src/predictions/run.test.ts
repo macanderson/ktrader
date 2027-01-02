@@ -103,6 +103,40 @@ describe("check", () => {
     ])
   })
 
+  it("finds the row of a long turn, also when it was decided near its end", async () => {
+    const [close = 0] = closes
+    // Turns of a quarter of an hour: at once, after a while, and in the last seconds.
+    const rows = [0, 200_000, 890_000].map((late, n) => {
+      const turn = close - (n + 1) * 900_000
+      return madeRow(close, {
+        ...{ leftMs: close - turn - late, turn, outcome: "fair" },
+      })
+    })
+    await saveRows(store, PAPER, rows)
+    const { said, problems } = await start("check")
+    expect(said).toMatchObject([{ turns: 3, turnsWithoutRow: 0 }])
+    expect(problems).toEqual([])
+  })
+
+  it("does not take a row for that of another turn, or of another outcome", async () => {
+    const [close = 0] = closes
+    const row = madeRow(close, { outcome: "fair" })
+    await saveRows(store, PAPER, [row])
+    const turn = { runId: "run-1", leg: null, ticker: row.ticker }
+    await updateDocument(
+      store,
+      turnHourOf(ownerOfBot(OWNER, PAPER), FIRST),
+      (saved) =>
+        mergeTurns(saved ?? { runs: {} }, [
+          { ...turn, turn: (row.turn ?? 0) - 60_000, outcome: "fair" },
+          { ...turn, turn: (row.turn ?? 0) + 60_000, outcome: "bought" },
+        ])
+    )
+    expect((await start("check")).said).toMatchObject([
+      { turns: 3, turnsWithoutRow: 2 },
+    ])
+  })
+
   it("names every fault: a turn and a purchase without a row, other odds, other inputs, a row that came too late", async () => {
     const [a = 0, b = 0, c = 0, d = 0, e = 0] = closes
     const good = madeRow(a)
