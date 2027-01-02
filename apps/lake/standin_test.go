@@ -32,12 +32,14 @@ type madeUpS3 struct {
 	objects map[string][]byte
 	// Counts requests by kind, so that a test can say what was read.
 	asked map[string]int
+	// The names of the objects that were read since the test emptied it. A list counts as one, by its bucket and prefix.
+	read map[string]bool
 	*httptest.Server
 }
 
 func newMadeUpS3(t *testing.T) *madeUpS3 {
 	t.Helper()
-	s := &madeUpS3{objects: map[string][]byte{}, asked: map[string]int{}}
+	s := &madeUpS3{objects: map[string][]byte{}, asked: map[string]int{}, read: map[string]bool{}}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(s.Close)
 	return s
@@ -96,6 +98,13 @@ func (s *madeUpS3) serve(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	s.mu.Lock()
 	s.asked[r.Method]++
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if query.Has("list-type") {
+			s.read["list "+strings.Trim(name, "/")+"/"+query.Get("prefix")] = true
+		} else {
+			s.read[name] = true
+		}
+	}
 	s.mu.Unlock()
 	switch {
 	case r.Method == http.MethodPut:

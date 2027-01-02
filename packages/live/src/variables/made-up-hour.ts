@@ -211,12 +211,17 @@ const recvNs = (at: number, line: number): string =>
  */
 export function tapeOf(steps: readonly Step[]): Map<string, string> {
   const files = new Map<string, string>()
+  const names = new Map<string, string>()
   const last = new Map<Channel, number>()
   let line = 0
   const write = (stream: string, at: number, frame: unknown): void => {
     line += 1
     const [date, hour] = new Date(steps[0]?.at ?? 0).toISOString().split(/[T:]/)
-    const name = `tape/v1/node=a/date=${date}/hour=${hour}/stream=${stream}/1.tsv`
+    // A file's name is the time of its first line.
+    const name =
+      names.get(stream) ??
+      `tape/v1/node=a/date=${date}/hour=${hour}/stream=${stream}/${recvNs(at, line)}.tsv`
+    names.set(stream, name)
     files.set(
       name,
       `${files.get(name) ?? ""}${recvNs(at, line)}\t${JSON.stringify(frame)}\n\n`

@@ -12,7 +12,11 @@ import { parseLakeRow } from "./lake-events"
 import type { Lake } from "./nightly"
 import { nameOfDay } from "./tallies"
 
-/** An answer may have 256 MiB (`apps/lake/ask/README.md`). Ten minutes of the busiest hour have to stay below that. */
+/**
+ * An answer may have 256 MiB (`apps/lake/ask/README.md`). Ten minutes of the busiest hour have to stay below that. A
+ * slice opens the files of its own minutes alone, about a hundred for each table (`lake/market-rows.sql`), so a shorter one
+ * is fine. One of an hour and a half would name more than the 1,000 that ClickHouse takes, and then it lists the bucket.
+ */
 const SLICE_MS = 10 * 60_000
 const TRIES = 3
 /** No whole answer came: a session that broke. Every other end is the lake's answer, and the same the next time. */

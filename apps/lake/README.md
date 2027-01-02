@@ -73,6 +73,10 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
 - **Polymarket: what is not there is not missing.** A market of Polymarket is kept shut as the Kalshi market
   is whose twin it is (`match`), and also while `match` names no twin of it, because nobody can tell then. So
   `poly_*` shows fewer markets than were recorded, and a market appears when its twin is known (`twins.go`).
+- **The books are in the bucket only** (`LAKE_FAST_BOOK_DAYS` is 0), and their view opens every file of them that was ever
+  written, whatever you say about `recv_ns`. Ask `<table>_older`, which has every day, and say which files with `_path`:
+  `extract(_path, 'date=([0-9-]+)') = '2026-12-31'` opens one day after a list of all. `_path IN (...)` with up to 1,000
+  names lists nothing: `packages/live/src/variables/lake/market-rows.sql` works the names out from `lake.loaded_fast`.
 - **A file can be away for a while.** When the list of what is kept shut grows, or the loader has learned to sort
   better, nobody reads a row of a file until it is sorted again, newest first (`hidden.go`). Until then a day
   has fewer rows than were recorded: compare with a day before when a count looks low.
