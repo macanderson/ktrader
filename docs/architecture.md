@@ -104,8 +104,8 @@ in which nobody traded from one whose trades are not known.
 
 **Variables.** `packages/core/src/variables` works out numbers about a market second by second, for
 studies and for bots with the same code (its `README.md`). They hear every message through
-`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. No
-strategy reads one yet, so no bot listens.
+`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. A nightly
+workflow keeps what they are measured against in the document store. No strategy reads one yet, so no bot listens.
 
 One worker in the browser owns the stream and connects to public exchanges
 directly, so public data never passes through our server. It runs the engine and

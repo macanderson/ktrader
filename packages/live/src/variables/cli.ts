@@ -7,8 +7,11 @@
  *
  *   DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variables nightly --days 3
  *
+ *   DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variables configure --settings kept.json
+ *
+ * `configure` says what `nightly` keeps: `TallySettings` of `tallies.ts` without `changedTs`. No asset means nothing.
  * `nightly` keeps the tallies of finished days in the document store (`nightly.ts`), and asks the lake by itself with the
- * role of the judge. It ends with 1 when something is wrong. The others reach no store.
+ * role of the judge. It ends with 1 when something is wrong. `describe` and `fill` reach no store.
  * Rows come in and go out as one JSON object a line (`JSONEachRow`).
  * Rows of sealed markets are left out (`without-sealed.ts`), and `sealedRowsLeftOut` counts them.
  */
@@ -21,12 +24,15 @@ import type { DayTally } from "@ktrader/core/variables/past"
 import { createRegistry } from "@ktrader/core/variables/registry"
 import type { VariableSettings } from "@ktrader/core/variables/settings"
 import { openDocuments } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
 
 import { lakeAt } from "./ask-lake"
 import { parseLakeRow } from "./lake-events"
 import type { LakeRow } from "./lake-events"
 import { keepTallies } from "./nightly"
 import { describe, fillSecondTable } from "./second-table"
+import { tallySettings } from "./tallies"
+import type { TallySettings } from "./tallies"
 import { withoutSealed } from "./without-sealed"
 
 const { positionals, values } = parseArgs({
@@ -59,10 +65,15 @@ async function* rowsOf(input: NodeJS.ReadableStream): AsyncGenerator<LakeRow> {
     if (line !== "") yield parseLakeRow(line)
 }
 
-async function nightly(): Promise<void> {
+function openStore(): DocumentStore {
   const store = openDocuments(process.env)
   if (store.kind === "memory")
     throw new Error("Set DOCUMENTS_BUCKET and AWS_REGION: tallies are kept.")
+  return store
+}
+
+async function nightly(): Promise<void> {
+  const store = openStore()
   const most = Number(values.days ?? "3")
   if (!Number.isInteger(most) || most < 1)
     throw new Error("--days is a whole number above 0.")
@@ -77,6 +88,15 @@ async function nightly(): Promise<void> {
 async function main(): Promise<void> {
   const [command] = positionals
   if (command === "nightly") return nightly()
+  if (command === "configure") {
+    const { variables, assets } = readJson(need("settings")) as TallySettings
+    // It says in words what is wrong with the numbers. The document's own check refuses the rest.
+    createRegistry(variables)
+    await tallySettings.save(openStore(), {
+      ...{ variables, assets, changedTs: Date.now() },
+    })
+    return
+  }
   // `createRegistry` checks what the file holds.
   const registry = createRegistry(
     readJson(need("settings")) as VariableSettings
@@ -87,7 +107,7 @@ async function main(): Promise<void> {
     return
   }
   if (command !== "fill")
-    throw new Error("Say `describe`, `fill` or `nightly`.")
+    throw new Error("Say `describe`, `fill`, `configure` or `nightly`.")
   const out = need("save-tallies")
   let sealedRowsLeftOut = 0
   const rows = withoutSealed(rowsOf(process.stdin), "agent", () => {
