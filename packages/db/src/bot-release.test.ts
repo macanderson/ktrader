@@ -59,6 +59,19 @@ describe("the versions of the bot on its server", () => {
     expect(await readBotRelease(store, owner)).toEqual(release)
   })
 
+  it("keep which version of the private package each one has, and that a move asks for none", async () => {
+    const store = memoryStore()
+    const release: BotRelease = {
+      ...RELEASE,
+      current: { ...RELEASE.current, package: "0.1.0" },
+      ready: { ...RELEASE.ready!, package: "0.2.0" },
+      previous: { commit: COMMIT, ts: 2 },
+      move: { ...RELEASE.move!, package: null },
+    }
+    await changeBotRelease(store, owner, () => release)
+    expect(await readBotRelease(store, owner)).toEqual(release)
+  })
+
   it("stay as they are when a change has nothing to say", async () => {
     const store = memoryStore()
     await changeBotRelease(store, owner, () => RELEASE)
