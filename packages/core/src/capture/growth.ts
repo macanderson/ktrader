@@ -10,6 +10,7 @@
  * has none. Such a result is counted in `unknown` and never guessed.
  */
 import type { SignalEntry } from "../bot"
+import { isSaleSignal } from "../bot"
 import type { LedgerTrade } from "../records/run-ledger"
 import type { Micros } from "../units"
 
@@ -71,7 +72,8 @@ function stakesOf({ trades, signals, legName }: GrownRun): Stake[] {
   const nameOf = (leg: string | null, ticker: string): string =>
     `${leg ?? ""} ${eventOf(ticker)}`
   for (const { line } of signals) {
-    if (line.kind !== "signal" || line.order === null) continue
+    if (line.kind !== "signal" || line.order === null || isSaleSignal(line))
+      continue
     const name = nameOf(line.leg ?? null, line.ticker)
     if (!before.has(name))
       before.set(name, { ts: line.ts, worth: line.worth ?? null })

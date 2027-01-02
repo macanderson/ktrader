@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { BotTurn, SignalEntry, SignalLine } from "../bot"
 import { SIGNAL_GENESIS } from "../bot"
+import { WAITING_AT_TARGET } from "../orders"
 import { CLOSE, OPEN, ruleWith, viewWith } from "../sim/testing"
 import { judgeTurn } from "../sim/rule-engine"
 import { turnReading } from "../sim/turn-reading"
@@ -239,6 +240,19 @@ describe("the bot's decisions on one contract", () => {
         why: null,
       },
     ])
+  })
+
+  it("shows no sale that waits at the target as a purchase of the other side", () => {
+    const buy = signal(OPEN + MINUTE)
+    const sale = signal(OPEN + MINUTE + 5_000, {
+      side: "yes",
+      reason: WAITING_AT_TARGET,
+    })
+    const log = logged([buy, sale, fill(2, 5_800, 1_000)])
+    for (const everyMs of [MINUTE, null])
+      expect(decisionsOf(TICKER, { ...NOTHING, log, everyMs })).toMatchObject([
+        { side: "no", outcome: "bought", filled: null },
+      ])
   })
 
   it("says that nothing was bought only once the order is over", () => {

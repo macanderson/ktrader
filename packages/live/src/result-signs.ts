@@ -23,7 +23,7 @@
  * macanderson/ktrader-data, `notes/watch-results/ENTRY.md`. Another idea is another sign.
  */
 import type { BotSide, Rule, SignalEntry } from "@ktrader/core"
-import { signalCosts } from "@ktrader/core/bot"
+import { isSaleSignal, signalCosts } from "@ktrader/core/bot"
 import { isOldBot } from "@ktrader/core/bots/list"
 import type { ListedBot } from "@ktrader/core/bots/list"
 import { bodyHash, versionOf } from "@ktrader/core/strategy/catalog"
@@ -247,7 +247,7 @@ export const isLiveStream = (
   now: number
 ): boolean => seenTs > now - STREAM_LIVES_MS
 
-/** All signals of one strategy on the markets of one series that closed together. */
+/** All signals to buy of one strategy on the markets of one series that closed together. */
 export interface StreamRound extends StreamId {
   rule: Rule
   closeTs: number
@@ -281,7 +281,7 @@ export function roundsOf(
   const rounds = new Map<string, StreamRound>()
   const hashes = new Map<Rule, string>()
   for (const { seq, line } of entries) {
-    if (line.kind !== "signal") continue
+    if (line.kind !== "signal" || isSaleSignal(line)) continue
     const rule = ruleOf(line.runId, line.leg ?? null)
     if (!rule) continue
     const hash = hashes.get(rule) ?? bodyHash(rule)

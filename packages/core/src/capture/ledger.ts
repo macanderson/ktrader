@@ -12,9 +12,9 @@
  * that came nearest to a trade says why it was missed.
  */
 import type { SignalEntry } from "../bot"
+import { isSaleSignal } from "../bot"
 import { paidFor } from "../market"
 import type { Ending, Side } from "../market"
-import { isSaleOrder } from "../orders"
 import { delayOf, delaySums } from "../records/order-delay"
 import type { DelaySums, OrderDelay } from "../records/order-delay"
 import type { LedgerFill, LedgerTrade } from "../records/run-ledger"
@@ -181,7 +181,7 @@ function ownSignals(
     if (line.kind === "order") ends.set(line.clientId, line)
   for (const { line } of signals) {
     if (line.kind !== "signal") continue
-    if (isSaleOrder({ reduceOnly: false, reason: line.reason })) continue
+    if (isSaleSignal(line)) continue
     const leg = legs.find(({ id }) => id === (line.leg ?? null))
     if (!leg) continue
     const { version } = leg
