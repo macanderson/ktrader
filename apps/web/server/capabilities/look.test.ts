@@ -2,14 +2,20 @@
 import { planFor } from "@ktrader/core"
 import type { SignalEntry, SignalLine } from "@ktrader/core"
 import { newRunId } from "@ktrader/core/bots/run-id"
+import {
+  ENTRIES_BY_CHANGE,
+  ENTRIES_BY_TURN,
+} from "@ktrader/core/rules/pace-test"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import { CENT, CONTRACT, DOLLAR } from "@ktrader/core/units"
 import {
   appendSignals,
   chainSignal,
   deleteWholeRun,
+  mergeTurns,
   NO_SIGNALS,
   saveBotHistory,
+  turnHourOf,
   writeBotStatus,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
@@ -62,7 +68,8 @@ beforeEach(async () => {
 async function trade(
   side: "paper" | "real",
   cents: number,
-  tickers = [ETHER, BITCOIN]
+  tickers = [ETHER, BITCOIN],
+  rule = RULE!
 ): Promise<string> {
   const id = newRunId(side === "real", BEGAN)
   const entries: SignalEntry[] = []
@@ -96,7 +103,7 @@ async function trade(
     })
     await saveBotHistory(database.db, OWNER, {
       run: run({
-        ...{ id, startedTs: BEGAN, endedTs: null, plan: planFor(RULE!) },
+        ...{ id, startedTs: BEGAN, endedTs: null, plan: planFor(rule) },
         mode: side === "real" ? "live" : "paper",
       }),
       orders: [order({ clientId, ticker, createdTs: ts })],
@@ -158,7 +165,9 @@ it("says of a week what the orders paid, what they made and how well luck does",
 it("holds the prices of real money against those of its twin on paper", async () => {
   await trade("paper", 80)
   await trade("real", 81)
-  const { against } = await looked({ bot: "real", against: "paper" })
+  const { against, ...rest } = await looked({ bot: "real", against: "paper" })
+  // Neither has a pace of its own, so nobody reads the turns of both.
+  expect(rest).not.toHaveProperty("windowByWindow")
   expect(against).toMatchObject({
     paidMoreThanTheOther: { centsAContract: 1, from: 2, days: 1 },
     bothTookAtOnce: { centsAContract: 1, from: 2 },
@@ -167,6 +176,37 @@ it("holds the prices of real money against those of its twin on paper", async ()
     ...{ atMostCents: 0.3, isWithin: null },
     onlyThisBotMade: { trades: 0 },
     onlyTheOtherMade: { trades: 0 },
+  })
+})
+
+it("holds the two paces of one rule side by side by the window, also where only one traded", async () => {
+  await trade("paper", 80, [ETHER], ENTRIES_BY_TURN)
+  await trade("real", 80, [ETHER, BITCOIN], ENTRIES_BY_CHANGE)
+  // Both watched four windows, and the slow one a fifth.
+  const watched = ["KXSOL15M-W2-00", "KXSOL15M-W3-00", "KXSOL15M-W4-00"]
+  const end = BEGAN + 14 * MINUTE
+  for (const [side, tickers] of [
+    ["real", [ETHER, BITCOIN, ...watched.slice(0, 2)]],
+    ["paper", [ETHER, BITCOIN, ...watched]],
+  ] as const)
+    await turnHourOf({ ...OWNER, side }, end).save(
+      tools.store,
+      mergeTurns(
+        { runs: {} },
+        tickers.map((ticker, n) => ({
+          ...{ runId: "r", leg: null, ticker, outcome: "fair" },
+          turn: end + Math.max(0, n - 1) * 15 * MINUTE,
+        }))
+      )
+    )
+  const { windowByWindow } = await looked({ bot: "real", against: "paper" })
+  expect(windowByWindow).toMatchObject({
+    ...{ windows: 4, momentsOfClose: 3, withoutResultYet: 0, bothBought: 1 },
+    onlyThisBotBought: { windows: 1, madeDollars: 2 },
+    onlyTheOtherBought: { windows: 0, madeDollars: 0 },
+    thisBot: { windowsBought: 2, paidCentsAContract: 80, madeDollars: 4 },
+    theOther: { windowsBought: 1, stakeDollarsAWindow: 8, madeDollars: 2 },
+    madeMoreThanTheOther: { centsAWindow: 50 },
   })
 })
 
