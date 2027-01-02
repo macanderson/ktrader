@@ -14,14 +14,16 @@ import type { Row } from "./wire"
 /** Kalshi's lists by address, and every address that was asked. */
 function listsOf(lists: Record<string, Row[]>) {
   const asked: string[] = []
+  const queries: unknown[] = []
   const rest: ReadOnlyRest = {
     read: () => Promise.reject(new Error("Nothing here reads one row.")),
-    list: (path) => {
+    list: (path, _field, { query }) => {
       asked.push(path)
+      queries.push(query)
       return Promise.resolve(lists[path] ?? [])
     },
   }
-  return { rest, asked }
+  return { rest, asked, queries }
 }
 
 const fill = (id: string, more: Row = {}): Row => ({
@@ -50,13 +52,17 @@ describe("the whole ledger of the account at Kalshi", () => {
   })
 
   it("tells an order that a program placed from one placed by hand", async () => {
-    const { rest } = listsOf({
+    const { rest, queries } = listsOf({
       "/portfolio/orders": [{ order_id: "a", client_order_id: "run-1-7" }],
       "/historical/orders": [{ order_id: "b" }],
     })
-    expect(await readOrderNamesEver(rest)).toEqual([
+    expect(await readOrderNamesEver(rest, 1_798_000_000_500)).toEqual([
       { orderId: "a", clientId: "run-1-7" },
       { orderId: "b", clientId: null },
+    ])
+    expect(queries).toEqual([
+      { limit: 1_000, min_ts: 1_798_000_000 },
+      { limit: 1_000, min_ts: 1_798_000_000 },
     ])
   })
 

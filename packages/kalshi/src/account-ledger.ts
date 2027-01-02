@@ -33,16 +33,22 @@ const NEW_AND_OLD = ["/portfolio", "/historical"] as const
 /** Both addresses, and each row once. */
 async function readEver<T>(
   rest: ReadOnlyRest,
-  list: string,
-  field: string,
-  from: (row: Row) => T,
-  idOf: (item: T) => string,
-  signal?: AbortSignal
+  {
+    list,
+    from,
+    idOf,
+  }: {
+    list: "fills" | "orders"
+    from: (row: Row) => T
+    idOf: (item: T) => string
+  },
+  { fromTs, signal }: { fromTs?: number; signal?: AbortSignal }
 ): Promise<T[]> {
   const found = new Map<string, T>()
+  const min_ts = fromTs === undefined ? undefined : Math.floor(fromTs / 1_000)
   for (const home of NEW_AND_OLD)
-    for (const row of await rest.list(`${home}/${list}`, field, {
-      query: { limit: 1_000 },
+    for (const row of await rest.list(`${home}/${list}`, list, {
+      query: { limit: 1_000, min_ts },
       signal,
     })) {
       const item = from(row)
@@ -58,28 +64,30 @@ export const readFillsEver = (
 ): Promise<AccountFill[]> =>
   readEver(
     rest,
-    "fills",
-    "fills",
-    (row): AccountFill => ({
-      ...fillReportFrom(row),
-      subaccount: subaccountOf(row),
-    }),
-    ({ id }) => id,
-    signal
+    {
+      list: "fills",
+      from: (row): AccountFill => ({
+        ...fillReportFrom(row),
+        subaccount: subaccountOf(row),
+      }),
+      idOf: ({ id }) => id,
+    },
+    { signal }
   )
 
-/** Both names of every order that the account ever placed. One that was placed by hand has no name of its owner's. */
+/**
+ * Both names of every order that the account placed from `fromTs` on, also of those that
+ * never traded. One that was placed by hand has no name of its owner's.
+ */
 export const readOrderNamesEver = (
   rest: ReadOnlyRest,
+  fromTs: number,
   signal?: AbortSignal
 ): Promise<OrderName[]> =>
   readEver(
     rest,
-    "orders",
-    "orders",
-    orderNameFrom,
-    (name) => name.orderId,
-    signal
+    { list: "orders", from: orderNameFrom, idOf: (name) => name.orderId },
+    { fromTs, signal }
   )
 
 /** A settlement with what Kalshi took for it, which is nothing on most markets. */
