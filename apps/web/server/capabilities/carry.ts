@@ -22,7 +22,7 @@ import { approvalWith, changeApprovals } from "./store"
 
 const CHANGED =
   "Something that this rests on has changed since it was asked, so nothing was done. Ask for it again to see how it stands now."
-const UNKNOWN =
+export const UNKNOWN =
   "The storage did not answer while this was carried out. It may or may not have happened: look before you ask for it again."
 
 /** The entry with what came of it. Null when it does not wait any more. */

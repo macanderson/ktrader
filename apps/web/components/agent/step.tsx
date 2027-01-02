@@ -5,7 +5,12 @@ import { Button } from "@ktrader/ui/components/button"
 import { LoadingSteps } from "@ktrader/ui/kit/brand"
 import { delay } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
-import { CheckIcon, ChevronRightIcon, TriangleAlertIcon } from "lucide-react"
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CircleHelpIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import * as React from "react"
 
 import { Markdown } from "@/components/agent/markdown"
@@ -15,11 +20,21 @@ import { hideSecrets } from "@/lib/agent/hide-secrets"
 import { parsed, shortened, summaryOf } from "@/lib/agent/step-words"
 
 type State = ToolStep["state"]
-const STATE_WORDS = { started: "Running", done: "Done", failed: "Failed" }
+const STATE_WORDS = {
+  started: "Running",
+  done: "Done",
+  failed: "Failed",
+  unknown: "Outcome unknown",
+}
+const STATE_ICONS = {
+  done: CheckIcon,
+  failed: TriangleAlertIcon,
+  unknown: CircleHelpIcon,
+}
 
 function StateIcon({ state }: { state: State }) {
   if (state === "started") return <LoadingSteps className="w-3.5" />
-  const Icon = state === "done" ? CheckIcon : TriangleAlertIcon
+  const Icon = STATE_ICONS[state]
   return (
     <Icon
       aria-hidden="true"
@@ -40,7 +55,7 @@ function Step({
   summary: string
   state: State
   ms?: number
-  /** Why a change was not made. It stays in sight. */
+  /** What the owner has to know of a change. It stays in sight. */
   problem?: string
   /** Null when nothing more is known, as in a conversation from before steps could be opened. */
   children: (() => React.ReactNode) | null
@@ -54,7 +69,13 @@ function Step({
         {title}
       </span>
       <span className="min-w-0 flex-1 truncate">{summary}</span>
-      <span className={state === "failed" ? "text-warn" : "sr-only"}>
+      <span
+        className={cn(
+          state === "failed" && "text-warn",
+          state === "unknown" && "shrink-0 font-medium text-foreground",
+          (state === "started" || state === "done") && "sr-only"
+        )}
+      >
         {STATE_WORDS[state]}
       </span>
       {ms !== undefined && <span className="shrink-0 figure">{delay(ms)}</span>}
@@ -185,10 +206,12 @@ function Side({
   )
 }
 
-/** Why a change was not made, or undefined for every other step. */
+/** Why a change was not made or may not have been, or undefined for every other step. */
 function problemOf({ state, isChange, output }: ToolStep): string | undefined {
-  if (state !== "failed" || !isChange) return undefined
+  if ((state !== "failed" && state !== "unknown") || !isChange) return undefined
   const said = parsed(output)
+  // A notice says it when the server died: `closeCalls` in `server/agent/run.ts`.
+  if (state === "unknown" && output === undefined) return undefined
   return typeof said === "string" && said !== ""
     ? shortened(said, 400)
     : "The conversation stopped before the answer came. Look whether this change was made before you ask again."

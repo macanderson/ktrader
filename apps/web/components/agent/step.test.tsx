@@ -54,6 +54,16 @@ it("says why a change was not made without being opened", () => {
   )
 })
 
+it("says in words that nobody knows whether a change happened", () => {
+  const markup = call({ state: "unknown", isChange: true, output: undefined })
+  expect(markup).toContain("Outcome unknown")
+  expect(markup).not.toContain("Failed")
+  expect(markup).not.toContain("did not")
+  expect(
+    call({ state: "unknown", isChange: true, output: '"Look first."' })
+  ).toContain("Look first.")
+})
+
 it("shows a step from before inputs were kept, with nothing to open", () => {
   const markup = renderToStaticMarkup(
     <ToolCall step={{ id: "1", title: "Read the watch", state: "done" }} />

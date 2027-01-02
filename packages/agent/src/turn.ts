@@ -72,7 +72,9 @@ export interface TurnParts {
   callTool: (
     name: string,
     input: unknown,
-    signal: AbortSignal
+    signal: AbortSignal,
+    /** The `id` of its events. */
+    id: string
   ) => Promise<ToolAnswer>
   emit: (event: TurnEvent) => void
   /** Whether somebody reads what the model thinks. */
@@ -156,7 +158,7 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
       return
     }
     emit({ type: "tool", id: request, name, state: "started", input })
-    const call = callTool(name, input, signal)
+    const call = callTool(name, input, signal, request)
     calls.push(call)
     const answer = await call
     emit({

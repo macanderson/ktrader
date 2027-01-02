@@ -1,6 +1,7 @@
 import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
 import { type FakeEngine, fakeEngine } from "@ktrader/agent/testing/engine"
+import { openPurse } from "@ktrader/agent/purse"
 import { fakeOpenAi, type Said as Answer } from "@ktrader/agent/testing/openai"
 import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
@@ -11,7 +12,13 @@ import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 import { withWhy } from "../testing/invoke"
 
 import type { Said, TurnSent } from "../../lib/agent/conversation"
-import { answerMessage } from "./turn"
+import { answerMessage, type CallBook } from "./turn"
+
+/** Lets every call through. `run.test.ts` has the real one. */
+const NO_BOOK: CallBook = {
+  begin: () => Promise.resolve(null),
+  end: () => Promise.resolve(),
+}
 
 const REAL = { ...OWNER, side: "real" } as const
 let engine: FakeEngine
@@ -48,7 +55,9 @@ async function say(message: string, answers: Answer[], history: Said[] = []) {
           }),
         },
       ],
-      limitUsd: 1,
+      purse: openPurse(1),
+      book: NO_BOOK,
+      soFar: null,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
     }
@@ -163,7 +172,9 @@ it("says why when the agent's server cannot be reached", async () => {
           ask: askModel({ provider: AT_OPENROUTER, key: "key" }),
         },
       ],
-      limitUsd: 1,
+      purse: openPurse(1),
+      book: NO_BOOK,
+      soFar: null,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
     }

@@ -39,6 +39,10 @@ import { invokeWithWhy as invoke } from "../testing/invoke"
 import { type Asker, forModel } from "./invoke"
 
 const HOUR = 3_600_000
+/** The versions that get a paper bot each (`each-version.ts`): those of the test of a pace are set up in pairs. */
+const WITH_A_BOT = STRATEGY_VERSIONS.filter(
+  ({ rule }) => rule.pace === undefined
+)
 
 let tools: TestTools
 let asker: Asker
@@ -152,7 +156,7 @@ describe("an agent", () => {
       return { toMake: versionsWithoutPaperBot as ToMake, versionsLeftOut }
     }
     const nothing = { toMake: [], versionsLeftOut: 0 }
-    const [gone, ...kept] = STRATEGY_VERSIONS.map(({ id }) => id)
+    const [gone, ...kept] = WITH_A_BOT.map(({ id }) => id)
     await ask("strategy_delete", { strategies: [`version:${gone}`] })
     const before = await controlOf("paper")
 
@@ -525,7 +529,7 @@ it("tells a model of 60 bots at once, each with its newest run, of versions with
   }
   expect(read.bots).toHaveLength(60)
   expect(read.versionsWithoutPaperBot.length + read.versionsLeftOut).toBe(
-    STRATEGY_VERSIONS.length
+    WITH_A_BOT.length
   )
   expect(read.bots.filter(({ newestRun }) => newestRun !== null)).toHaveLength(
     58

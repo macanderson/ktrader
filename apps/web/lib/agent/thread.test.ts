@@ -2,7 +2,14 @@ import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import { expect, it } from "vitest"
 
 import { isTurnAsked, type TurnSent } from "./conversation"
-import { ask, historyOf, parseThread, receive, type Thread } from "./thread"
+import {
+  arrive,
+  ask,
+  historyOf,
+  parseThread,
+  receive,
+  type Thread,
+} from "./thread"
 
 const EMPTY: Thread = { id: "talk", items: [] }
 const card: ApprovalCard = {
@@ -171,4 +178,57 @@ it("forgets the outputs of the oldest steps before the tab's storage is full", (
   expect(items[0]).not.toHaveProperty("output")
   expect(items.at(-1)).toHaveProperty("output")
   expect(JSON.stringify(items).length).toBeLessThan(310_000)
+})
+
+it("takes each part once, also from two connections", () => {
+  const at = (parts: number) => ({ turn: 0, parts })
+  const parts = [
+    { type: "asked", id: "m", text: "Hello" },
+    { type: "text", text: "Hi" },
+    { ...end, text: "Hi" },
+  ] as const
+  let thread: Thread = { ...EMPTY, pending: { id: "m", text: "Hello" } }
+  for (const [index, part] of [...parts.entries(), ...parts.entries()])
+    thread = arrive(thread, part, at(index + 1))
+  expect(thread.items.map(({ kind }) => kind)).toEqual([
+    "user",
+    "agent",
+    "cost",
+  ])
+  expect(thread).not.toHaveProperty("pending")
+  expect(thread).not.toHaveProperty("running")
+  expect(thread.place).toEqual(at(3))
+})
+
+it("tells the model of a change that an answer made and never spoke of", () => {
+  const thread = after(EMPTY, {
+    type: "approval",
+    approval: { ...card, state: "done", outcome: "Started the bot." },
+  })
+  expect(historyOf(thread)).toEqual([
+    { role: "event", text: "Start the bot: Started the bot." },
+  ])
+})
+
+it("keeps the input of a change whose outcome nobody knows, also once it was stored", () => {
+  const step = { type: "tool", id: "1", title: "Start the bot" } as const
+  const thread = after(
+    EMPTY,
+    { type: "thinking", text: "It is off." },
+    { ...step, state: "started", input: "{}", isChange: true },
+    { ...step, state: "unknown" },
+    { ...end, ok: false, text: "It could not go on." }
+  )
+  expect(thread.items.slice(0, 2)).toEqual([
+    { kind: "agent", text: "", thinking: "It is off." },
+    {
+      kind: "tool",
+      id: "1",
+      title: "Start the bot",
+      state: "unknown",
+      input: "{}",
+      isChange: true,
+    },
+  ])
+  expect(parseThread(JSON.stringify(thread))).toEqual(thread)
 })

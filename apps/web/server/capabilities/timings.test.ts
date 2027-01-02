@@ -247,6 +247,31 @@ describe("bot_delays", () => {
     ])
   })
 
+  it("says how fast the bot follows the market now, and nothing for one that does not measure it", async () => {
+    await leave([])
+    expect(await delays(7)).toMatchObject({ engine: null })
+    await writeBotStatus(tools.store, PAPER, {
+      ...botStatus("paper"),
+      engineSpeed: {
+        ...{ sinceTs: NOW - 60_000, forMs: 60_000, events: 12_000, looks: 900 },
+        ...{ joined: 11_100, capped: 3, threadBusy: 0.123, cpu: 1.5 },
+        memory: 300 * 1_048_576,
+        eventToDecision: { count: 900, middleMs: 1.234_5, slowMs: 20.4 },
+        decisionToOrder: null,
+      },
+    })
+    expect(await delays(7)).toMatchObject({
+      engine: {
+        ...{ seconds: 60, eventsASecond: 200, looksASecond: 15 },
+        ...{ eventsJoinedIntoALaterLook: 11_100, buysHeldBackByTheCap: 3 },
+        eventToDecision: { times: 900, middleMs: 1.23, slowestTenthMs: 20.4 },
+        decisionToOrder: null,
+        ...{ threadBusyPercent: 12.3, processorsOfTheProcess: 1.5 },
+        memoryOfTheProcessMb: 300,
+      },
+    })
+  })
+
   /** Saves prices that were timed `daysAgo`, each of which would have got a look after 15 ms. */
   const time = async (daysAgo: number, count: number): Promise<void> => {
     const hour = hourOfTurn(NOW - daysAgo * DAY)

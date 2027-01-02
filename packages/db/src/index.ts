@@ -68,12 +68,14 @@ export {
   hourOfTurn,
   mergeTurns,
   readFrames,
+  readDecisions,
   readTurns,
   type RunTurn,
   type SavedTurns,
   turnHourOf,
   turnsKeptSince,
 } from "./bot-turns"
+export { readStudyLog, studyFileOf } from "./bot-study-log"
 export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,

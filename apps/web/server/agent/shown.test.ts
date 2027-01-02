@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
 
-import { shownOf } from "./shown"
+import { openRoom, openThoughts, shownOf } from "./shown"
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -39,4 +39,34 @@ it("cuts what is long, says so, and still sends JSON", () => {
     expect(() => JSON.parse(json) as unknown).not.toThrow()
   }
   expect(shownOf(undefined)).toEqual({ json: "null", isCut: false })
+})
+
+it("gives every step of a long answer some room, and no answer without end", () => {
+  const room = openRoom()
+  let all = 0
+  for (let step = 0; step < 40; step++) {
+    const { json } = shownOf(
+      { text: ["x".repeat(3_000)], rows: Array(9_000).fill(step) },
+      room.letters
+    )
+    expect(json.length).toBeGreaterThan(100)
+    room.take(json)
+    all += json.length
+  }
+  expect(all).toBeLessThan(300_000)
+})
+
+it("takes a secret out of a thought that comes in pieces", () => {
+  vi.stubEnv("STELLA_TOKEN", "plain words of the server")
+  const text = `I read:\nplain words of the server\n-----BEGIN PRIVATE KEY-----\nabcd\nefgh\n-----END PRIVATE KEY-----\nThen ghp_${"a1".repeat(12)}, and so on`
+  const sent: string[] = []
+  const thoughts = openThoughts((piece) => sent.push(piece))
+  for (const piece of text.match(/[^]{1,5}/g) ?? []) thoughts.add(piece)
+  // What is whole is shown while it still thinks.
+  expect(sent[0]).toBe("I read:\n")
+  thoughts.end()
+  thoughts.end()
+  expect(sent.join("")).toBe(
+    "I read:\n[hidden]\n[hidden]\nThen [hidden], and so on"
+  )
 })

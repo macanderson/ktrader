@@ -40,6 +40,8 @@ export interface Config {
   flushMs: number
   /** Below this much free disk the recorder stops recording. */
   minFreeBytes: number
+  /** Below this much free disk health warns. */
+  lowFreeBytes: number
   verifyMs: number
   listMs: number
   /** The hour (UTC) at which the day before is checked. */
@@ -204,6 +206,8 @@ export function readConfig(env: Env): Config {
     indexIds,
     flushMs: number("RECORDER_FLUSH_MS", 200, 10, 5_000),
     minFreeBytes: number("RECORDER_MIN_FREE_MB", 1_024, 16, 1e9) * MB,
+    // About three hours of recording that is not compressed.
+    lowFreeBytes: number("RECORDER_LOW_FREE_MB", 20_480, 16, 1e9) * MB,
     verifyMs: number("RECORDER_VERIFY_SECONDS", 300, 0, 86_400) * SECOND,
     listMs: 5 * MINUTE,
     nightlyUtcHour: Math.floor(number("RECORDER_NIGHTLY_UTC_HOUR", 6, 0, 23)),

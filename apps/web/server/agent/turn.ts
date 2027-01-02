@@ -3,7 +3,7 @@
  * change what they are told to at once.
  */
 import { ModelError } from "@ktrader/agent/answer"
-import { openPurse } from "@ktrader/agent/purse"
+import type { Purse } from "@ktrader/agent/purse"
 import { type Stella, StellaError } from "@ktrader/agent/stella"
 import {
   type ModelAsker,
@@ -16,6 +16,7 @@ import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
 import {
   CAPABILITIES,
   isCapabilityName,
+  isChange,
   listAll,
 } from "@ktrader/capabilities/registry"
 
@@ -25,18 +26,52 @@ import { openVisit } from "../capabilities/web"
 import { logError } from "../log"
 import { toJson } from "../secrets"
 
-import type { Said, TurnAsked, TurnSent } from "../../lib/agent/conversation"
+import {
+  type ChatSent,
+  type Place,
+  placeText,
+  type Said,
+  type TurnAsked,
+  type TurnSent,
+} from "../../lib/agent/conversation"
 import { PROMPT } from "./prompt"
-import { shownOf } from "./shown"
+import { openRoom, openThoughts, shownOf } from "./shown"
 
 export interface Parts {
   stella: Stella
   /** Made anew for each message. */
   askers: readonly [ModelAsker, ...ModelAsker[]]
-  limitUsd: number
+  /** Made anew for each run. */
+  purse: Purse
+  /** Writes each call down before it is made. */
+  book: CallBook
+  /** What an earlier run of this answer did, when this one goes on with it. */
+  soFar: string | null
   send(event: TurnSent): void
+  /** Ends the answer. Nothing is sent after it, and a change that began is carried out first. */
   signal: AbortSignal
 }
+
+/** What a tool answered, for the model and for the book. */
+export interface Came extends ToolAnswer {
+  /** It broke off in the middle, so nobody knows whether the change happened. */
+  isUnknown?: boolean
+}
+
+export interface CallBook {
+  /** Resolves with null once the call is saved and may be made, or with the answer in place of it. */
+  begin(call: {
+    id: string
+    name: string
+    input: unknown
+    isChange: boolean
+  }): Promise<ToolAnswer | null>
+  /** What came of it. Never rejects: the call was made. */
+  end(id: string, answer: Came): Promise<void>
+}
+
+const LOOK_FIRST =
+  "It may or may not have happened: look before you ask for it again."
 
 const TOOLS: readonly Tool[] = listAll().map(
   ({ name, description, input, effect }) => ({
@@ -61,15 +96,24 @@ const NEW_YORK = new Intl.DateTimeFormat("en-US", {
 })
 
 /** One event of the stream that the page reads. It can hold the words of a provider's error. */
-export const eventLine = (event: TurnSent): string =>
-  `data: ${toJson(event)}\n\n`
+export const eventLine = (event: ChatSent, place?: Place): string =>
+  `${place ? `id: ${placeText(place)}\n` : ""}data: ${toJson(event)}\n\n`
 
 export async function answerMessage(
   asked: TurnAsked,
   context: Context,
-  { stella, askers, limitUsd, send, signal }: Parts
+  { stella, askers, purse, book, soFar, send: sendNow, signal }: Parts
 ): Promise<void> {
-  const purse = openPurse(limitUsd)
+  const room = openRoom()
+  const thoughts = openThoughts((text) => {
+    if (room.isFull) return
+    room.take(text)
+    sendNow({ type: "thinking", text })
+  })
+  const send = (event: TurnSent): void => {
+    thoughts.end()
+    sendNow(event)
+  }
   const asker = {
     ...context,
     web: openVisit(purse, [
@@ -85,11 +129,33 @@ export async function answerMessage(
   async function callTool(
     name: string,
     input: unknown,
-    over: AbortSignal
+    over: AbortSignal,
+    id: string
   ): Promise<ToolAnswer> {
+    const refused = await book.begin({
+      id,
+      name,
+      input,
+      isChange: isCapabilityName(name) && isChange(name),
+    })
+    if (refused) return refused
+    const answer = await call(name, input, over)
+    if (answer.isUnknown) unknown.add(id)
+    await book.end(id, answer)
+    return answer
+  }
+
+  async function call(
+    name: string,
+    input: unknown,
+    over: AbortSignal
+  ): Promise<Came> {
     try {
       const answer = await invoke(name, input, { ...asker, over })
-      if (!answer.ok) return { ok: false, text: answer.refusal.error }
+      if (!answer.ok) {
+        const { reason, error: text } = answer.refusal
+        return { ok: false, text, isUnknown: reason === "outcome_unknown" }
+      }
       const outcome = answer.value
       if (outcome.approval)
         send({ type: "approval", approval: outcome.approval })
@@ -99,17 +165,22 @@ export async function answerMessage(
         name === "chart_draw"
           ? chartSummary(outcome.value as Chart)
           : outcome.value
-      const { json, isCut } = shownOf(shown)
+      const { json, isCut } = shownOf(shown, room.letters)
       if (isCut) cut.add(json)
       return { ok: true, text: forModel(name, outcome), shown: json }
     } catch (error) {
       logError(`answering the agent's ${name}`, error)
-      return { ok: false, text: "The storage or Kalshi did not answer." }
+      const text = "The storage or Kalshi did not answer."
+      return isCapabilityName(name) && isChange(name)
+        ? { ok: false, text: `${text} ${LOOK_FIRST}`, isUnknown: true }
+        : { ok: false, text }
     }
   }
 
   /** When each call of a tool began, by its id. */
   const began = new Map<string, number>()
+  /** The calls that broke off in the middle, by their id. */
+  const unknown = new Set<string>()
   /** The outputs that are shown in part. */
   const cut = new Set<string>()
   const titles = (name: string): string =>
@@ -124,7 +195,7 @@ export async function answerMessage(
         ...asked.history.map(messageOf),
         {
           role: "user",
-          content: `${asked.message}\n\n${reported(time)}`,
+          content: `${asked.message}\n\n${reported(time)}${soFar === null ? "" : `\n\n${reported(soFar)}`}`,
         },
       ],
       tools: TOOLS,
@@ -138,21 +209,27 @@ export async function answerMessage(
             began.set(id, now)
             const isChange =
               isCapabilityName(name) && CAPABILITIES[name].effect !== "read"
+            const { json } = shownOf(event.input, room.letters)
+            room.take(json)
             send({
               ...step,
-              input: shownOf(event.input).json,
+              input: json,
               ...(isChange && { isChange }),
             })
             return
           }
-          const { text, shown = shownOf(text).json } = event.answer
+          const { text, shown = shownOf(text, room.letters).json } =
+            event.answer
+          room.take(shown)
           send({
             ...step,
+            ...(unknown.has(id) && { state: "unknown" }),
             output: shown,
             ...(cut.has(shown) && { isCut: true }),
             ms: now - (began.get(id) ?? now),
           })
-        } else send(event)
+        } else if (event.type === "thinking") thoughts.add(event.text)
+        else send(event)
       },
       showsThinking: true,
       signal,
@@ -170,7 +247,7 @@ export async function answerMessage(
       text:
         error instanceof StellaError || error instanceof ModelError
           ? error.message
-          : "The agent stopped in the middle. Send the message again.",
+          : "K Agent stopped in the middle. What it did until then is above.",
       costUsd: 0,
       models: [],
     })

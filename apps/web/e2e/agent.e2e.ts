@@ -3,7 +3,14 @@ import type { Chart } from "@ktrader/capabilities/chart"
 import { expect } from "@playwright/test"
 import type { Page } from "@playwright/test"
 
-import type { TurnAsked, TurnSent } from "../lib/agent/conversation"
+import {
+  type ChatSent,
+  type MessageAsked,
+  parsePlace,
+  placeText,
+  type StopAsked,
+  type TurnSent,
+} from "../lib/agent/conversation"
 import type {
   AgentSettingsAsked,
   AgentSettingsShown,
@@ -93,15 +100,47 @@ const card = (): ApprovalCard => ({
   outcome: "Started the bot with real money.",
 })
 
-/** Answers the turns with these, one after the other, and keeps what was sent. */
+/**
+ * The server's side of a conversation: it answers the messages with these, one after the other, and
+ * keeps what was sent. What is added to `turns` later arrives when the page connects again.
+ */
 async function answers(page: Page, ...turns: TurnSent[][]) {
-  const asked: TurnAsked[] = []
-  await page.route("**/api/agent/turn", async (route) => {
-    asked.push(route.request().postDataJSON() as TurnAsked)
-    const sent = turns[asked.length - 1] ?? []
+  const asked: MessageAsked[] = []
+  await page.route("**/api/agent/message", async (route) => {
+    const one = route.request().postDataJSON() as MessageAsked
+    if (!asked.some(({ id }) => id === one.id)) asked.push(one)
+    await route.fulfill({ json: {} })
+  })
+  await page.route("**/api/agent/chat?*", async (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const first = asked[0]
+    const id = query.get("conversation") ?? first?.conversation
+    if (!first || id !== first.conversation)
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: `data: ${JSON.stringify({ type: "none" } satisfies ChatSent)}\n\n`,
+      })
+    const after = parsePlace(query.get("after"))
+    const lines: string[] = []
+    const line = (sent: ChatSent, at?: string) =>
+      lines.push(`${at ? `id: ${at}\n` : ""}data: ${JSON.stringify(sent)}\n\n`)
+    if (!after) line({ type: "chat", id: first.conversation, before: [] })
+    for (const [turn, { id: name, message }] of asked.entries())
+      for (const [index, sent] of [
+        { type: "asked", id: name, text: message } as const,
+        ...(turns[turn] ?? []),
+      ].entries()) {
+        const parts = index + 1
+        const isNew =
+          !after ||
+          turn > after.turn ||
+          (turn === after.turn && parts > after.parts)
+        if (isNew) line(sent, placeText({ turn, parts }))
+      }
+    line({ type: "here" })
     await route.fulfill({
       contentType: "text/event-stream",
-      body: sent.map((one) => `data: ${JSON.stringify(one)}\n\n`).join(""),
+      body: lines.join(""),
     })
   })
   return asked
@@ -368,15 +407,8 @@ for (const colorScheme of SCHEMES)
 test("stays where somebody reads while an answer comes in, and leads to the newest", async ({
   page,
 }) => {
-  let answer = (): void => undefined
-  const looked = new Promise<void>((resolve) => (answer = resolve))
-  await page.route("**/api/agent/turn", async (route) => {
-    await looked
-    await route.fulfill({
-      contentType: "text/event-stream",
-      body: `data: ${JSON.stringify(end("The newest words."))}\n\n`,
-    })
-  })
+  const turn: TurnSent[] = []
+  await answers(page, turn)
   await page.addInitScript(() =>
     sessionStorage.setItem(
       "ktrader-agent",
@@ -405,7 +437,7 @@ test("stays where somebody reads while an answer comes in, and leads to the newe
   await expect.poll(isAtEnd).toBe(true)
   await log.evaluate((box) => (box.scrollTop = 0))
   await expect(toTheNewest).toBeVisible()
-  answer()
+  turn.push(end("The newest words."))
   await expect(page.getByText("The newest words.")).toBeAttached()
   expect(await log.evaluate((box) => box.scrollTop)).toBe(0)
   await toTheNewest.click()
@@ -416,15 +448,8 @@ test("stays where somebody reads while an answer comes in, and leads to the newe
 test("stays where somebody reads when more comes before the browser tells of the scroll", async ({
   page,
 }) => {
-  let answer = (): void => undefined
-  const looked = new Promise<void>((resolve) => (answer = resolve))
-  await page.route("**/api/agent/turn", async (route) => {
-    await looked
-    await route.fulfill({
-      contentType: "text/event-stream",
-      body: `data: ${JSON.stringify(end("The newest words."))}\n\n`,
-    })
-  })
+  const turn: TurnSent[] = []
+  await answers(page, turn)
   await openPractice(page, "/")
   await openAgent(page)
   const log = page.getByRole("log")
@@ -447,7 +472,7 @@ test("stays where somebody reads when more comes before the browser tells of the
     )
     box.scrollTop = 0
   })
-  answer()
+  turn.push(end("The newest words."))
   await expect(page.getByText("The newest words.")).toBeAttached()
   expect(await log.evaluate((box) => box.scrollTop)).toBe(0)
 })
@@ -472,6 +497,41 @@ test("opens a conversation that was saved before steps had an output", async ({
   await openAgent(page)
   await expect(page.getByText("Read the status")).toBeVisible()
   await expect(page.getByText("It is on.")).toBeVisible()
+})
+
+test("goes on with an answer after the page was left, in a new tab too, and stops only by its button", async ({
+  page,
+  context,
+}) => {
+  const turn: TurnSent[] = [
+    { type: "answer", again: false },
+    { type: "text", text: "I look. " },
+  ]
+  await answers(page, turn)
+  const stops: StopAsked[] = []
+  await context.route("**/api/agent/stop", async (route) => {
+    stops.push(route.request().postDataJSON() as StopAsked)
+    await route.fulfill({ json: {} })
+  })
+  await openPractice(page, "/")
+  await openAgent(page)
+  await say(page, "How is the bot?")
+  await expect(page.getByText("I look.")).toBeVisible()
+  await page.reload()
+  await openAgent(page)
+  await expect(page.getByText("I look.")).toHaveCount(1)
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
+  expect(stops).toEqual([])
+  await page.getByRole("button", { name: "Stop" }).click()
+  await expect.poll(() => stops.length).toBe(1)
+  turn.push({ type: "text", text: "It is well." }, end("I look. It is well."))
+  await expect(page.getByText("I look. It is well.")).toHaveCount(1)
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible()
+  // A tab without anything of its own shows the newest conversation.
+  await page.evaluate(() => sessionStorage.clear())
+  await page.reload()
+  await openAgent(page)
+  await expect(page.getByText("I look. It is well.")).toHaveCount(1)
 })
 
 for (const colorScheme of SCHEMES)
@@ -685,15 +745,9 @@ for (const colorScheme of SCHEMES)
       refused: { ts: Date.UTC(2027, 0, 1), text: "No credit." },
     })
     // The answer waits until the spinner was looked at.
-    let answer = (): void => undefined
-    const looked = new Promise<void>((resolve) => (answer = resolve))
-    await page.route("**/api/agent/turn", async (route) => {
-      await looked
-      await route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify(end("Both are up."))}\n\n`,
-      })
-    })
+    const turn: TurnSent[] = []
+    await answers(page, turn)
+    const answer = (): void => void turn.push(end("Both are up."))
     const picture = (name: string) => takePicture(page, colorScheme, name)
     await openPractice(page, "/")
     const button = page.getByRole("button", {

@@ -1,16 +1,19 @@
 /**
- * The conversation as the panel shows it, and the steps it takes. Pure: `panel.tsx` keeps
- * it in the tab's own storage, so it survives a reload and is gone with the tab.
+ * The conversation as the panel shows it, and the steps it takes. Pure. The server has the
+ * conversation (`server/agent/chats.ts`) and builds what the model reads with these same steps.
+ * `panel.tsx` keeps a copy in the tab's own storage, with the place up to which it has read.
  */
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import type { Chart } from "@ktrader/capabilities/chart"
 
 import {
+  type ChatSent,
   LONGEST_SAID,
   MOST_SAID,
+  parsePlace,
+  type Place,
   type Said,
   type ToolStep,
-  type TurnSent,
 } from "./conversation"
 import type { Picked } from "./provider"
 
@@ -28,7 +31,30 @@ export interface Thread {
   items: Item[]
   /** The model and the effort that were picked for it. Without them the settings count. */
   picked?: Picked
+  /** How far this copy goes. The server sends what comes after it. */
+  place?: Place
+  /** The message that is being answered. */
+  running?: string
+  /** A message that the server has not confirmed. */
+  pending?: Pending
+  /** Nobody chose this one: the page shows the newest conversation of the account in its place. */
+  isFresh?: boolean
 }
+
+export interface Pending {
+  /** Stays the same when it is sent again, so that it is never answered twice. */
+  id: string
+  text: string
+  /** Why it did not arrive. Missing while it is on its way. */
+  problem?: string
+}
+
+/** An answer runs, or a message is on its way. */
+export const isAnswering = ({ running, pending }: Thread): boolean =>
+  running !== undefined ||
+  (pending !== undefined && pending.problem === undefined)
+
+export const START: Place = { turn: 0, parts: 0 }
 
 const add = (thread: Thread, ...items: Item[]): Thread => ({
   ...thread,
@@ -48,8 +74,30 @@ function withCard(thread: Thread, approval: ApprovalCard): Thread {
 }
 
 /** One thing that the server sent. */
-export function receive(thread: Thread, sent: TurnSent): Thread {
+export function receive(thread: Thread, sent: ChatSent): Thread {
   switch (sent.type) {
+    case "here":
+    case "none":
+      return thread
+    case "chat":
+      return {
+        id: sent.id,
+        items: sent.before.map(({ role, text }) => ({ kind: role, text })),
+        place: START,
+        ...(thread.picked && { picked: thread.picked }),
+        ...(thread.pending &&
+          thread.id === sent.id && { pending: thread.pending }),
+      }
+    case "asked": {
+      const { pending, ...rest } = ask(thread, sent.text)
+      return {
+        ...rest,
+        running: sent.id,
+        ...(pending && pending.id !== sent.id && { pending }),
+      }
+    }
+    case "notice":
+      return add(thread, { kind: "problem", text: sent.text })
     case "answer": {
       const last = thread.items.at(-1)
       // The words of an attempt that broke off give way to the next one's.
@@ -102,8 +150,9 @@ export function receive(thread: Thread, sent: TurnSent): Thread {
     case "approval":
       return withCard(thread, sent.approval)
     case "end": {
-      const { ok, text, costUsd, models } = sent
-      const kept = finished(thread)
+      const { ok, text, costUsd, models, isStopped } = sent
+      const { running: _, ...over } = thread
+      const kept = finished(over)
       const last = kept.items.at(-1)
       const isSaid = last?.kind === "agent" && last.text.trim() === text.trim()
       return add(
@@ -112,7 +161,9 @@ export function receive(thread: Thread, sent: TurnSent): Thread {
           ? isSaid || text === ""
             ? []
             : [{ kind: "agent" as const, text }]
-          : [{ kind: "problem" as const, text }]),
+          : isStopped
+            ? []
+            : [{ kind: "problem" as const, text }]),
         ...(models.length > 0
           ? [{ kind: "cost" as const, costUsd, models }]
           : [])
@@ -121,15 +172,19 @@ export function receive(thread: Thread, sent: TurnSent): Thread {
   }
 }
 
-/** The letters of inputs and outputs that a conversation keeps. The tab's storage holds about five million in all. */
+/** The letters of inputs, outputs and thoughts that a conversation keeps. The tab's storage holds about five million in all. */
 const MOST_SHOWN = 300_000
 
-/** Without the inputs and outputs of the oldest steps, once there are too many to store. */
+/** Without the inputs, outputs and thoughts of the oldest steps, once there are too many to store. */
 function withRoom(items: Item[]): Item[] {
   let left = MOST_SHOWN
   return items
     .toReversed()
-    .map((item) => {
+    .map((item): Item => {
+      if (item.kind === "agent" && item.thinking) {
+        left -= item.thinking.length
+        return left >= 0 ? item : { kind: "agent", text: item.text }
+      }
       if (item.kind !== "tool") return item
       left -= (item.input?.length ?? 0) + (item.output?.length ?? 0)
       if (left >= 0) return item
@@ -154,8 +209,21 @@ export const finished = (thread: Thread): Thread => ({
 export const ask = (thread: Thread, text: string): Thread =>
   add(finished(thread), { kind: "user", text })
 
-export const say = (thread: Thread, kind: "problem", text: string) =>
-  add(thread, { kind, text })
+/**
+ * One thing that the server sent for a place. What this copy already has changes nothing, so two
+ * connections at once cannot double anything.
+ */
+export function arrive(
+  thread: Thread,
+  sent: ChatSent,
+  place: Place | null
+): Thread {
+  if (place === null) return receive(thread, sent)
+  const { turn, parts } = thread.place ?? START
+  if (place.turn < turn || (place.turn === turn && place.parts <= parts))
+    return thread
+  return { ...receive(thread, sent), place }
+}
 
 /** What was said so far, for the next message. The oldest words go first when it gets long. */
 export const historyOf = ({ items }: Thread): Said[] =>
@@ -172,8 +240,28 @@ export const historyOf = ({ items }: Thread): Said[] =>
           return [
             { role: "event", text: `A chart was drawn: ${item.chart.title}` },
           ]
+        // An answer that broke off did not tell of them in its own words.
         case "approval":
+          return item.approval.outcome
+            ? [
+                {
+                  role: "event",
+                  text: `${item.approval.title}: ${item.approval.outcome}`.slice(
+                    0,
+                    LONGEST_SAID
+                  ),
+                },
+              ]
+            : []
         case "tool":
+          return item.state === "unknown"
+            ? [
+                {
+                  role: "event",
+                  text: `${item.title}: it broke off in the middle, so nobody knows whether it happened.`,
+                },
+              ]
+            : []
         case "problem":
         case "cost":
           return []
@@ -185,10 +273,24 @@ export const historyOf = ({ items }: Thread): Said[] =>
 export function parseThread(text: string | null): Thread | null {
   if (text === null) return null
   try {
-    const { id, items, picked } = JSON.parse(text) as Partial<Thread>
-    return typeof id === "string" && id !== "" && Array.isArray(items)
-      ? finished({ id, items, ...(picked && { picked }) })
-      : null
+    const { id, items, picked, place, running, pending, isFresh } = JSON.parse(
+      text
+    ) as Partial<Thread>
+    if (typeof id !== "string" || id === "" || !Array.isArray(items))
+      return null
+    const read =
+      place && parsePlace(`${String(place.turn)}.${String(place.parts)}`)
+    const thread: Thread = {
+      id,
+      items,
+      ...(picked && { picked }),
+      ...(read && { place: read }),
+      ...(read && typeof running === "string" && { running }),
+      ...(pending && { pending }),
+      ...(isFresh && { isFresh }),
+    }
+    // What still runs on the server is not over.
+    return thread.running === undefined ? finished(thread) : thread
   } catch {
     return null
   }
