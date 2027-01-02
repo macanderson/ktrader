@@ -5,8 +5,8 @@
 
 /**
  * A stake that its own results took below this share of a whole one is no stake worth
- * naming: the leg rests. The issue asks for 14 days below it. Nothing stored says since when
- * a stake stands where it does, so this is about now alone, until the log of moves exists.
+ * naming: the leg rests. The issue asks for 14 days below it. This is about now alone, and
+ * the log of moves (`moves.ts`) says since when a leg rests.
  */
 export const REST_BELOW = 0.1
 
