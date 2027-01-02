@@ -173,8 +173,8 @@ a price counts for them from three prices on, which is what `SWEEP_LEVELS` of `.
 - `book_middle` and `book_log_odds` are Kalshi's own price at the second. The bid and ask that a bot sees at its look are of
   another moment, so a study and a bot that are to have the same number both read these columns.
 - `spread_steps` needs the prices that a contract can have, so it is null until somebody sends `facts`.
-- `is_book_whole` is the one variable of the book that is not null without a book: it is 0 then. So a market has a row from the
-  first thing on that is heard of it, its listing too. A crossed book is whole, and its fault has a flag of its own (`is_book_crossed`).
+- `is_book_whole` is 0 and not null after a gap, and null before the first whole book that a reader hears. A crossed book is
+  whole, and its fault has a flag of its own (`is_book_crossed`).
 - `book_age` and all `seconds_since_*` move every second, so with them a market has a row every second for `barReachSeconds`
   after its last change, although nothing happens in it. None of those seconds counts for "usual" by that.
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.

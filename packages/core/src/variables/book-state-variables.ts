@@ -18,6 +18,9 @@ const CENT = 100
 const { deeperLevels, nearCents, orderContracts } = BOOK_CHOICES
 const SIDES = ["bid", "ask"] as const
 
+const flag = (is: boolean | null): number | null =>
+  is === null ? null : is ? 1 : 0
+
 /** One side of the book, the best price first. */
 type Side = readonly BookLevel[]
 
@@ -199,8 +202,8 @@ export function bookStateOf({
       rawUnit: "1 or 0",
       unit: "itself",
       meaning:
-        "1 while every change since the last whole book was heard, otherwise 0. At 0 every other variable of the book is null.",
-      raw: (view) => (view.isCrossed(age) === null ? 0 : 1),
+        "1 while every change since the last whole book was heard, 0 after one was missed, until the book comes whole again. At 0 every other variable of the book is null. Null before the first whole book that a reader hears.",
+      raw: (view) => flag(view.isBookWhole(age)),
     },
     {
       ...base,
@@ -209,10 +212,7 @@ export function bookStateOf({
       unit: "itself",
       meaning:
         "1 while the best bid is at or above the best ask, otherwise 0: a fault. One of the two has gone and its change is on the way, or something is wrong. Null while the book is not known.",
-      raw(view) {
-        const isCrossed = view.isCrossed(age)
-        return isCrossed === null ? null : isCrossed ? 1 : 0
-      },
+      raw: (view) => flag(view.isCrossed(age)),
     },
     {
       ...base,

@@ -125,6 +125,7 @@ describe("no variable reads what a bot does not have yet", () => {
       (view) => view.depth(5, 100)?.bid ?? null,
       (view) => view.ladder(5)?.bid.length ?? null,
       (view) => (view.isCrossed(5) ? 1 : 0),
+      (view) => (view.isBookWhole(5) ? 1 : 0),
       (view) => view.bookChangeAge(5, 60),
       (view) => view.bookChanges(9, 5),
       (view) => view.bestChanges(9, 5)?.bid ?? null,

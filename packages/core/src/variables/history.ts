@@ -92,6 +92,8 @@ export class BookHistory {
    * noted before a loss goes too, because the loss may be older than the message that showed it.
    */
   private tops: TopAt[] = []
+  /** When the first whole book was, also when it was lost since. Before it nobody can say whether one is missing. */
+  private firstAt: number | null = null
   /** Every change since then, at any price. With them the whole book is taken back to how it stood. */
   private changes: ChangeAt[] = []
   /** How many of them were forgotten. */
@@ -109,6 +111,7 @@ export class BookHistory {
     if (this.book && isSame(this.book, next)) return false
     this.forget()
     this.book = next
+    this.firstAt ??= at
     this.note(at)
     return true
   }
@@ -160,6 +163,12 @@ export class BookHistory {
   isCrossed(at: number): boolean | null {
     const one = this.find(at)
     return one ? isCrossed(one) : null
+  }
+
+  /** Whether every change since the last whole book was heard. Null before the first one. */
+  isWhole(at: number): boolean | null {
+    if (this.find(at)) return true
+    return this.firstAt !== null && this.firstAt <= at ? false : null
   }
 
   /** When the newest change after `from`, up to and including `to`, was. Null without one since the book came whole. */

@@ -172,8 +172,7 @@ describe("a gap in what the contracts say", () => {
       known.flatMap(({ ts, raw }) =>
         raw[column] === null ? [(ts - NOON) / 1_000] : []
       )
-      // At second 0 it is known that the market is there, and its facts are not as old as stated.
-    ).toEqual([0, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110])
+    ).toEqual([101, 102, 103, 104, 105, 106, 107, 108, 109, 110])
   })
 
   it("is nothing to a registry without them", () => {

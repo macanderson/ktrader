@@ -76,6 +76,8 @@ export interface View {
   depth(ago: number, within: Price): Record<BookSide, Qty> | null
   /** The prices at which somebody waits, the best of each side first. Null when the book is not known or crossed. */
   ladder(ago: number): Ladder | null
+  /** Whether the book is known, after it was once. Null before the first whole one. */
+  isBookWhole(ago: number): boolean | null
   /** Whether the best bid is not below the best ask, so that one of them is wrong. Null when the book is not known. */
   isCrossed(ago: number): boolean | null
   /**
@@ -306,6 +308,10 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
           ladders.set(ago, ladder)
         }
         return ladder
+      },
+      isBookWhole(ago) {
+        check("book", ago)
+        return book.isWhole(at(ago))
       },
       isCrossed(ago) {
         check("book", ago)

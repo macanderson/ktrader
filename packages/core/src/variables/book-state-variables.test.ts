@@ -143,9 +143,10 @@ describe("whether the book can be believed", () => {
     expect(again.book_age).toBeNull()
   })
 
-  it("says so of a market that has no book at all", () => {
-    const some = [complete, trade(1, "yes", 4_700, 100)]
-    expect(knownOf(some, 3)).toEqual(["is_book_whole"])
+  it("does not say so before the first book: a reader that just began would call a good book bad", () => {
+    expect(knownOf([complete, trade(1, "yes", 4_700, 100)], 3)).toEqual([])
+    expect(knownOf([gap, whole(25)], 25)).toEqual([])
+    expect(valuesAt([gap, whole(25)], 26).is_book_whole).toBe(1)
   })
 
   it.each([
@@ -238,6 +239,6 @@ describe("no look-ahead", () => {
   it("finds that one when the whole book comes a moment too early", () => {
     // Each arrives a tenth of a second after its time.
     expect(valuesAt([whole(4.5)], 5).is_book_whole).toBe(1)
-    expect(valuesAt([whole(4.501)], 5).is_book_whole).toBe(0)
+    expect(valuesAt([whole(4.501)], 5).is_book_whole).toBeNull()
   })
 })
