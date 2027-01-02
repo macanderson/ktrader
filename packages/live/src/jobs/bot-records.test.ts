@@ -151,6 +151,7 @@ describe("the copy of the bots' records for the lake", () => {
 
   it("has the predictions of every bot, and none of a run that was deleted", async () => {
     const store = blobLike()
+    await bought(store)
     await saveBotHistory(test.db, OWNER, {
       run: run({
         ...{ id: "gone-3", mode: "paper" },
@@ -166,7 +167,7 @@ describe("the copy of the bots' records for the lake", () => {
     )
     await copy(store, FIRST + 80 * MINUTE)
     const lines = (await hourIn(store, FIRST)) ?? []
-    expect(lines.slice(0, -1)).toMatchObject([
+    expect(lines.filter(({ type }) => type === "study")).toMatchObject([
       {
         ns: `${FIRST + 8 * MINUTE}000000`,
         ...{ type: "study", run: "run-1", ticker: TICKER, msg: row },
