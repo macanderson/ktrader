@@ -329,6 +329,7 @@ export function sumsOf(tally: Tally): TallySums {
     off: of("off"),
     buys: of("bought"),
     // `exchange` is left out: most of those looks were over before the rule was asked.
+    // `size` is cheap by the rule's own odds. Where a model of its own sets the stake, that one may have seen no edge: the count does not tell.
     cheap: of("bought") + of("size") + of("limit"),
     sent: Math.max(0, of("ordered") - of("not_sent")),
     filled: of("filled") + of("partly"),
